@@ -646,7 +646,7 @@ impl SidebarView {
                 .justify_between()
                 .border_t_1()
                 .border_color(self.theme.colors.sidebar_border)
-                .text_size(self.theme.typography.text_2xs)
+                .text_xs()
                 .child(
                     h_flex()
                         .gap_1()
@@ -688,7 +688,7 @@ impl Render for SidebarView {
             .id("sidebar-threads")
             .size_full()
             .text_color(self.theme.colors.sidebar_foreground)
-            .text_size(self.theme.typography.interface_size)
+            .text_sm()
             .child(self.render_header(cx))
             .child(
                 div()

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_app::screens;
 use ortres_app::theme::Theme;
@@ -9,7 +10,9 @@ use ortres_app::theme::Theme;
 /// A part of a page at its own width, on the page's background.
 struct Part {
     theme: Theme,
-    width: f32,
+    background: Hsla,
+    /// The page's own width when `None`.
+    width: Option<f32>,
     view: AnyView,
 }
 
@@ -17,26 +20,60 @@ impl Render for Part {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .bg(self.theme.colors.background)
+            .bg(self.background)
             .text_color(self.theme.colors.foreground)
-            .child(div().w(px(self.width)).h_full().child(self.view.clone()))
+            .child(
+                div()
+                    .h_full()
+                    .map(|part| match self.width {
+                        Some(width) => part.w(px(width)),
+                        None => part.w_full(),
+                    })
+                    .child(self.view.clone()),
+            )
     }
 }
 
-fn part(theme: &Theme, width: f32, view: AnyView, cx: &mut App) -> AnyView {
+fn part(theme: &Theme, width: Option<f32>, view: AnyView, cx: &mut App) -> AnyView {
+    on_background(theme, theme.colors.background, width, view, cx)
+}
+
+fn on_background(
+    theme: &Theme,
+    background: Hsla,
+    width: Option<f32>,
+    view: AnyView,
+    cx: &mut App,
+) -> AnyView {
     let theme = theme.clone();
-    cx.new(|_| Part { theme, width, view }).into()
+    cx.new(|_| Part {
+        theme,
+        background,
+        width,
+        view,
+    })
+    .into()
 }
 
 pub fn sidebar(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     let own = theme.clone();
     let view = cx.new(|cx| ortres_app::shell::sidebar::SidebarView::recorded(own, window, cx));
-    part(theme, 288., view.into(), cx)
+    on_background(theme, theme.colors.sidebar, Some(288.), view.into(), cx)
 }
 
 pub fn thread_git(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     let view = cx.new(|cx| screens::thread::git::GitBar::recorded(window, cx));
-    part(theme, 1100., view.into(), cx)
+    part(theme, None, view.into(), cx)
+}
+
+pub fn thread_details(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = cx.new(|cx| screens::thread::panel::details::DetailsView::recorded(window, cx));
+    on_background(theme, theme.colors.card, Some(320.), view.into(), cx)
+}
+
+pub fn script_editor(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = screens::thread::scripts::recorded_editor(window, cx);
+    on_background(theme, theme.colors.popover, Some(512.), view, cx)
 }
 
 macro_rules! recorded {

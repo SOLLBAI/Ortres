@@ -76,6 +76,36 @@ pub struct Status {
     pub remote: Remote,
 }
 
+/// The lines changed on the branch, or in the folder.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Totals {
+    pub added: u64,
+    pub removed: u64,
+    /// What they are compared with; `None` for changes that are not committed.
+    pub base: Option<String>,
+}
+
+/// `resolveChangesTotals` of a status: the branch's changes, or else those not committed.
+pub fn changes(status: &Status) -> Totals {
+    let tree = &status.local.working_tree;
+    let uncommitted = Totals {
+        added: tree.insertions,
+        removed: tree.deletions,
+        base: None,
+    };
+    let Some(branch) = &status.local.branch_changes else {
+        return uncommitted;
+    };
+    if branch.insertions + branch.deletions == 0 && tree.insertions + tree.deletions > 0 {
+        return uncommitted;
+    }
+    Totals {
+        added: branch.insertions,
+        removed: branch.deletions,
+        base: branch.base_ref.clone(),
+    }
+}
+
 /// What the host calls a pull request (`changeRequestTermKind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Term {
@@ -85,6 +115,17 @@ pub enum Term {
 }
 
 impl Term {
+    /// The words of the host named `kind`.
+    pub fn of(kind: &str) -> Self {
+        if kind == "gitlab" {
+            Self::MergeRequest
+        } else if HOSTS.iter().any(|host| host.kind == kind) {
+            Self::PullRequest
+        } else {
+            Self::ChangeRequest
+        }
+    }
+
     pub fn short(self) -> &'static str {
         match self {
             Self::PullRequest => "PR",
@@ -164,13 +205,8 @@ pub const HOSTS: [Host; 8] = [
 
 impl Status {
     pub fn term(&self) -> Term {
-        match &self.local.source_control_provider {
-            Some(provider) if provider.kind == "gitlab" => Term::MergeRequest,
-            Some(provider) if !HOSTS.iter().any(|host| host.kind == provider.kind) => {
-                Term::ChangeRequest
-            }
-            _ => Term::PullRequest,
-        }
+        let provider = self.local.source_control_provider.as_ref();
+        provider.map_or(Term::PullRequest, |provider| Term::of(&provider.kind))
     }
 
     pub fn has_open_request(&self) -> bool {

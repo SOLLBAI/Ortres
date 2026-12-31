@@ -211,7 +211,7 @@ impl Picker {
             .children(item.detail.clone().map(|detail| {
                 div()
                     .flex_shrink_0()
-                    .text_size(theme.typography.text_2xs)
+                    .text_xs()
                     .text_color(muted)
                     .child(detail)
             }))
@@ -248,7 +248,7 @@ impl Render for Picker {
         v_flex()
             .w(px(288.))
             .gap_1()
-            .text_size(theme.typography.interface_size)
+            .text_sm()
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(false, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(true, cx)))
             .child(InputField::new("picker-search", self.input.clone()).size(InputSize::Compact))

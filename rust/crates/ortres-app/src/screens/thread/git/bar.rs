@@ -20,6 +20,7 @@ use crate::data::{DataError, ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
 use crate::live::commands::{detach_sessions, dispatch, holds, notify_failure};
 use crate::live::{self, Live};
 use crate::screens::thread::page::{NewThread, ThreadContext};
+use crate::screens::thread::panel::details::row;
 use crate::shell::sidebar::picker::{Item, Picker, PickerEvent};
 use crate::theme::Theme;
 use crate::ui::{Switch, SwitchSize, Tooltip};
@@ -86,8 +87,17 @@ struct OpenPicker {
     _picked: Subscription,
 }
 
+/// How much of the bar is drawn: all of it in the header, one row each in the details.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shows {
+    Bar,
+    WorkspaceRow,
+    BranchRow,
+}
+
 pub struct BranchBar {
     context: Entity<ThreadContext>,
+    shows: Shows,
     place: Place,
     checkout: Option<Entity<Checkout>>,
     picker: Option<OpenPicker>,
@@ -102,10 +112,11 @@ pub struct BranchBar {
 }
 
 impl BranchBar {
-    pub fn new(context: Entity<ThreadContext>, cx: &mut Context<Self>) -> Self {
+    pub fn new(context: Entity<ThreadContext>, shows: Shows, cx: &mut Context<Self>) -> Self {
         let changed = cx.observe(&context, |this, _, cx| this.follow(cx));
         let mut this = Self {
             context,
+            shows,
             place: Place::default(),
             checkout: None,
             picker: None,
@@ -125,9 +136,10 @@ impl BranchBar {
         context: Entity<ThreadContext>,
         place: Place,
         checkout: Entity<Checkout>,
+        shows: Shows,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::new(context, cx);
+        let mut this = Self::new(context, shows, cx);
         this.place = place;
         this.checkout = Some(checkout);
         this.recorded = true;
@@ -607,12 +619,19 @@ impl BranchBar {
         };
         if self.place.thread.is_some() {
             let full = self.place.cwd().unwrap_or_default().to_owned();
+            if self.shows == Shows::WorkspaceRow {
+                let content = row::content(row::icon(icon, theme), label, theme);
+                return row::plain("thread-workspace-row", content)
+                    .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                    .into_any_element();
+            }
             return h_flex()
                 .id("thread-workspace")
                 .min_w_0()
                 .max_w(px(180.))
                 .gap_1()
                 .px_1()
+                .text_xs()
                 .text_color(theme.colors.muted_foreground)
                 .child(Icon::new(icon).size(px(14.)))
                 .child(div().min_w_0().truncate().child(label))
@@ -620,11 +639,18 @@ impl BranchBar {
                 .into_any_element();
         }
         let view = cx.entity();
-        KitButton::new("thread-workspace")
-            .icon(icon)
-            .label(label)
-            .ghost()
-            .xsmall()
+        let trigger = if self.shows == Shows::WorkspaceRow {
+            let content = row::content(row::icon(icon, theme), label.clone(), theme)
+                .child(row::icon(IconName::ChevronDown, theme));
+            row::button("thread-workspace-row", label, content)
+        } else {
+            KitButton::new("thread-workspace")
+                .icon(icon)
+                .label(label)
+                .ghost()
+                .xsmall()
+        };
+        trigger
             .dropdown_menu(move |menu, _, cx| {
                 let this = view.read(cx);
                 let choice = |label: String, icon: IconName, checked: bool, next: Choice| {
@@ -745,17 +771,25 @@ impl BranchBar {
         let notes = self.picker_notes();
         let origin = self.picks_base().then_some(self.place.start_from_origin);
         let (view, branch) = (cx.entity(), self.branch(cx));
-        let trigger = KitButton::new("thread-branch-button")
-            .icon(IconName::GitBranch)
-            .label(label.clone())
-            .ghost()
-            .xsmall()
-            .max_w(px(220.))
-            .tooltip(label)
-            .disabled(self.busy);
+        let trigger = if self.shows == Shows::BranchRow {
+            let theme = Theme::installed(cx);
+            let content = row::content(row::icon(IconName::GitBranch, theme), label.clone(), theme)
+                .child(row::icon(IconName::ChevronDown, theme));
+            row::button("thread-branch-row", label.clone(), content)
+        } else {
+            KitButton::new("thread-branch-button")
+                .icon(IconName::GitBranch)
+                .label(label.clone())
+                .ghost()
+                .xsmall()
+                .max_w(px(220.))
+        }
+        .tooltip(label)
+        .disabled(self.busy);
         div()
             .id("thread-branch-area")
             .min_w_0()
+            .when(self.shows == Shows::BranchRow, |area| area.w_full())
             .child(
                 Popover::new("thread-branch")
                     .trigger(trigger)
@@ -797,7 +831,7 @@ impl BranchBar {
                             .children(notes.iter().map(|note| {
                                 div()
                                     .px_2()
-                                    .text_size(theme.typography.text_2xs)
+                                    .text_xs()
                                     .text_color(theme.colors.muted_foreground)
                                     .child(note.clone())
                             }))
@@ -841,13 +875,16 @@ impl Render for BranchBar {
         let theme = Theme::installed(cx).clone();
         // Without a repository there is neither a branch nor a worktree to choose.
         let shown = !self.place.is_scratch() && is_repo(self.checkout.as_ref(), cx);
+        let workspace = shown && self.shows != Shows::BranchRow;
+        let branch = shown && self.shows != Shows::WorkspaceRow;
         h_flex()
             .min_w_0()
+            .when(self.shows != Shows::Bar, |bar| bar.w_full())
             .gap_1()
-            .text_size(theme.typography.interface_size)
-            .when(shown, |bar| {
+            .text_sm()
+            .when(workspace, |bar| {
                 bar.child(self.render_workspace(&theme, cx))
-                    .child(self.render_branch(cx))
             })
+            .when(branch, |bar| bar.child(self.render_branch(cx)))
     }
 }

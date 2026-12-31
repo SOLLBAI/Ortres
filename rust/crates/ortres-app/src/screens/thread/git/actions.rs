@@ -21,6 +21,7 @@ use super::strings;
 use crate::data::{ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
 use crate::live::commands::{dispatch, holds, now_ms};
 use crate::screens::thread::page::ThreadContext;
+use crate::screens::thread::panel::details::row;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Spinner, SpinnerSize, Tooltip};
 
@@ -329,12 +330,57 @@ impl GitActions {
         note(menu, checkout.error())
     }
 
+    fn render_row(
+        &self,
+        quick: rules::QuickAction,
+        icon: IconName,
+        blocked: Option<String>,
+        has_menu: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let view = cx.entity();
+        let label = quick.label.clone();
+        let hint = blocked.clone().unwrap_or_else(|| label.clone());
+        let content = row::content(row::icon(icon, theme), label.clone(), theme);
+        h_flex()
+            .id("git-actions-row")
+            .role(Role::Group)
+            .aria_label("Git actions")
+            .w_full()
+            .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                if *over {
+                    this.refresh(cx);
+                }
+            }))
+            .child(
+                div()
+                    .id("git-row-hint")
+                    .flex_1()
+                    .min_w_0()
+                    .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
+                    .child(
+                        row::button("git-row", label, content)
+                            .disabled(blocked.is_some())
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.run_quick(&quick.quick, window, cx);
+                            })),
+                    ),
+            )
+            .child(
+                row::more("git-row-options", strings::OPTIONS)
+                    .disabled(!has_menu)
+                    .dropdown_menu(move |menu, _, cx| view.read(cx).menu(&view, menu, cx)),
+            )
+            .into_any_element()
+    }
+
     fn render_running(&self, theme: &Theme, cx: &App) -> Option<AnyElement> {
         let checkout = self.checkout.as_ref()?.read(cx);
         let line = |text: &str| {
             div()
                 .truncate()
-                .text_size(theme.typography.text_2xs)
+                .text_xs()
                 .text_color(theme.colors.muted_foreground)
                 .child(text.to_owned())
         };
@@ -382,12 +428,10 @@ fn two_lines(label: String, reason: String) -> PopupMenuItem {
     let name = format!("{label}, {reason}");
     PopupMenuItem::element(move |_, cx| {
         let theme = Theme::installed(cx);
-        v_flex().max_w(px(300.)).child(label.clone()).child(
-            div()
-                .text_size(theme.typography.text_2xs)
-                .whitespace_normal()
-                .child(reason.clone()),
-        )
+        v_flex()
+            .max_w(px(300.))
+            .child(label.clone())
+            .child(div().text_xs().whitespace_normal().child(reason.clone()))
     })
     .accessibility_label(name)
     .disabled(true)
@@ -404,7 +448,7 @@ fn note(menu: PopupMenu, text: Option<&str>) -> PopupMenu {
                     div()
                         .max_w(px(300.))
                         .whitespace_normal()
-                        .text_size(theme.typography.text_2xs)
+                        .text_xs()
                         .text_color(theme.colors.warning_foreground)
                         .child(text.clone())
                 })
@@ -494,6 +538,9 @@ impl Render for GitActions {
             _ => IconName::GitCommitHorizontal,
         };
         let has_menu = status.is_some() || checkout.error().is_some();
+        if wide {
+            return self.render_row(quick, icon, blocked, has_menu, &theme, cx);
+        }
         let view = cx.entity();
         let hint = blocked.clone().unwrap_or_else(|| quick.label.clone());
         let main = Button::new("git-quick")
@@ -511,7 +558,6 @@ impl Render for GitActions {
             .aria_label("Git actions")
             .flex_shrink_0()
             .rounded(theme.sizes.control_radius)
-            .when(wide, |row| row.w_full().justify_between())
             // An edit in a terminal publishes no status, so the pointer coming here asks.
             .on_hover(cx.listener(|this, over: &bool, _, cx| {
                 if *over {

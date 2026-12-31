@@ -2,7 +2,7 @@
 //! actions.
 
 pub mod actions;
-mod bar;
+pub mod bar;
 pub mod checkout;
 mod commit;
 mod header;
@@ -22,7 +22,7 @@ use crate::screens::thread::page::{NewThread, ThreadContext};
 use crate::shell::route::Route;
 use crate::theme::Theme;
 use actions::{GitActions, Look};
-use bar::BranchBar;
+use bar::{BranchBar, Shows};
 use checkout::Checkout;
 use header::Header;
 use place::Place;
@@ -43,7 +43,7 @@ pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) 
     let context = context.clone();
     let view = cx.new(|cx| GitBar {
         header: cx.new(|cx| Header::new(context.clone(), window, cx)),
-        branches: cx.new(|cx| BranchBar::new(context.clone(), cx)),
+        branches: cx.new(|cx| BranchBar::new(context.clone(), Shows::Bar, cx)),
         actions: cx.new(|cx| GitActions::new(context, Look::Header, cx)),
     });
     Some(view.into())
@@ -67,18 +67,24 @@ impl GitBar {
         Self {
             header: cx.new(|cx| Header::recorded(context.clone(), place.clone(), window, cx)),
             branches: cx.new(|cx| {
-                BranchBar::recorded(context.clone(), place.clone(), checkout.clone(), cx)
+                BranchBar::recorded(
+                    context.clone(),
+                    place.clone(),
+                    checkout.clone(),
+                    Shows::Bar,
+                    cx,
+                )
             }),
             actions: cx.new(|cx| GitActions::recorded(context, checkout, Look::Header, cx)),
         }
     }
 }
 
-fn recorded() -> Value {
+pub fn recorded() -> Value {
     serde_json::from_str(include_str!("fixture.json")).unwrap_or_default()
 }
 
-fn recorded_place(recorded: &Value) -> Place {
+pub fn recorded_place(recorded: &Value) -> Place {
     let rows = |name: &str| -> std::sync::Arc<Vec<Row>> {
         let rows = recorded[name].as_array().into_iter().flatten();
         std::sync::Arc::new(rows.cloned().map(Row::from).collect())
@@ -107,7 +113,7 @@ impl Render for GitBar {
             .gap_2()
             .border_b_1()
             .border_color(theme.colors.border)
-            .text_size(theme.typography.interface_size)
+            .text_sm()
             .child(div().flex_1().min_w_0().child(self.header.clone()))
             .child(div().min_w_0().child(self.branches.clone()))
             .child(div().flex_shrink_0().child(self.actions.clone()))

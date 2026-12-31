@@ -221,7 +221,7 @@ impl CommitDialog {
                     .border_1()
                     .border_color(theme.colors.border)
                     .font_family(theme.typography.code_font_family.clone())
-                    .text_size(theme.typography.text_2xs)
+                    .text_xs()
                     .child(rows),
             )
             .child(h_flex().justify_end().child(counts(added, removed, theme)))
@@ -291,7 +291,7 @@ pub(super) fn counts(added: u64, removed: u64, theme: &Theme) -> Div {
     h_flex()
         .gap_2()
         .font_family(theme.typography.code_font_family.clone())
-        .text_size(theme.typography.text_2xs)
+        .text_xs()
         .child(
             div()
                 .text_color(theme.diff.addition_foreground)
@@ -330,7 +330,7 @@ impl Render for CommitDialog {
         };
         v_flex()
             .gap_4()
-            .text_size(theme.typography.interface_size)
+            .text_sm()
             .child(div().text_color(muted).child(strings::COMMIT_DETAIL))
             .child(
                 v_flex()

@@ -24,6 +24,8 @@ use crate::ui::{
 const ROW_HEIGHT: f32 = 36.0;
 /// Lines a title up with the folder's name, past its icon.
 const NESTED_INSET: f32 = 36.0;
+/// Shorter than its place in the list, whose rows are all as high as a thread.
+const FOLDER_HEIGHT: f32 = 32.0;
 
 pub(super) fn thread_key(id: &str) -> String {
     format!("thread:{id}")
@@ -192,7 +194,7 @@ impl SidebarView {
             .track_focus(&focus)
             .h(px(ROW_HEIGHT))
             .w_full()
-            .gap_2()
+            .gap_2p5()
             .px(theme.sizes.sidebar_row_content_inset)
             .rounded(theme.sizes.control_radius)
             .cursor_pointer()
@@ -279,7 +281,8 @@ impl SidebarView {
                 this.pick_project(&project_ids, &root, &pick, window, cx);
             });
         });
-        row.aria_label(name)
+        row.h(px(FOLDER_HEIGHT))
+            .aria_label(name)
             .aria_expanded(!collapsed)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(&key, cx)))
             .child(
@@ -299,7 +302,7 @@ impl SidebarView {
             .when(collapsed && hidden > 0, |row| {
                 row.child(
                     div()
-                        .text_size(theme.typography.text_2xs)
+                        .text_xs()
                         .text_color(theme.colors.sidebar_muted_foreground)
                         .group_hover("sidebar-row", |count| count.invisible())
                         .child(hidden.to_string()),
@@ -398,6 +401,7 @@ impl SidebarView {
                     .flex_1()
                     .min_w_0()
                     .truncate()
+                    .when(!receded, |title| title.font_weight(FontWeight::MEDIUM))
                     .when(receded, |title| {
                         title.text_color(theme.colors.sidebar_muted_foreground)
                     })
@@ -462,7 +466,7 @@ impl SidebarView {
         h_flex()
             .flex_shrink_0()
             .gap_1()
-            .text_size(theme.typography.text_2xs)
+            .text_xs()
             .text_color(tone.color(theme))
             .group_hover("sidebar-row", |label| label.hidden())
             .when(thread.wake_ms.is_some(), |row| {

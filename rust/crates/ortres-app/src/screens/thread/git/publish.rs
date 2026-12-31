@@ -283,7 +283,7 @@ impl PublishDialog {
             .child(title)
             .children(detail.map(|detail| {
                 div()
-                    .text_size(theme.typography.text_2xs)
+                    .text_xs()
                     .text_color(colors.muted_foreground)
                     .child(detail)
             }))
@@ -566,7 +566,7 @@ impl Render for PublishDialog {
         };
         v_flex()
             .gap_4()
-            .text_size(theme.typography.interface_size)
+            .text_sm()
             .child(
                 div()
                     .text_color(theme.colors.muted_foreground)
