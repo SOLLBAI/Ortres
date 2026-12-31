@@ -1,22 +1,34 @@
-//! Placeholder for screen T3 (Device panel).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+//! The device tab of the right panel.
+
+mod model;
+#[cfg(any(test, feature = "shots"))]
+pub mod recorded;
+mod strings;
+mod turn;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+use gpui_kit::*;
+
+pub use view::DeviceView;
+
+use crate::screens::thread::page::ThreadContext;
 
 pub const SCREEN_ID: &str = "T3";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
+/// The panel is a part of the thread page, so its address shows that page.
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    crate::screens::thread::page::render(shell, window, cx)
 }
 
-/// This part of the thread page (`thread/page.rs`); `None` while it has nothing to show.
-pub fn part(
-    _: &gpui_kit::Entity<crate::screens::thread::page::ThreadContext>,
-    _: &mut gpui_kit::Window,
-    _: &mut gpui_kit::App,
-) -> Option<gpui_kit::AnyView> {
-    None
+pub fn part(context: &Entity<ThreadContext>, _: &mut Window, cx: &mut App) -> Option<AnyView> {
+    let thread_id = context.read(cx).thread_id()?.to_owned();
+    Some(cx.new(|cx| DeviceView::new(thread_id, cx)).into())
 }
