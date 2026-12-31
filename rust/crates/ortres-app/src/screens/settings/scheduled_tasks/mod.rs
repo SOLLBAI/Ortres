@@ -1,508 +1,443 @@
-//! Settings → Scheduled tasks (S20, #4184): task list, editor with schedule, run now, pause and
-//! history from `ScheduledTasksSettings.tsx` and `scheduledTasksSettings.logic.ts`. Recorded
-//! fixture state, one mutation callback (F4 serverEnvironment/orchestration commands). Long
-//! lists draw only `visible_rows`.
+//! Settings → Scheduled tasks: the list the server streams, and the dialogs that add or change a
+//! task and show the requests of its webhook (`ScheduledTasksSettings.tsx` and
+//! `scheduledTasksSettings.logic.ts`).
 
 pub mod strings;
 mod view;
 
 pub use view::ScheduledTasksScreen;
 
-use std::sync::Arc;
-
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use crate::theme::Theme;
+use crate::live::commands::{from_local, offset_minutes};
+use crate::screens::settings::connected::{flag, list, text};
+use crate::screens::snooze::iso_from_ms;
 
 pub use strings as copy;
 
-type OnMutation = Arc<dyn Fn(&Value) + Send + Sync>;
+const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-const DEFAULT_TIME: &str = "09:00";
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum LoadState {
-    Loading,
-    Failed,
-    Disconnected,
-    NoPermission,
-    Ready,
+/// `formatTimeOfDay`: `HH:MM` as the person reads times.
+pub fn time_of_day(time: &str, twelve_hour: bool) -> String {
+    let parsed = time
+        .split_once(':')
+        .and_then(|(hour, minute)| Some((hour.parse::<u32>().ok()?, minute)));
+    match parsed {
+        Some((hour, minute)) if twelve_hour => {
+            let half = if hour < 12 { "AM" } else { "PM" };
+            let hour = match hour % 12 {
+                0 => 12,
+                hour => hour,
+            };
+            format!("{hour}:{minute} {half}")
+        }
+        _ => time.to_owned(),
+    }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Schedule {
-    Fixed {
-        time_of_day: String,
-        weekdays: Vec<u8>,
-    },
-    Once {
-        run_at: String,
-    },
-    Interval {
-        every_ms: u64,
-    },
-    Webhook,
+/// The wall clock of an instant here, as `2026-11-02T15:00`.
+pub fn local_wall(instant: &str) -> String {
+    let Some(ms) = from_local(instant) else {
+        return String::new();
+    };
+    let wall = iso_from_ms(ms + offset_minutes(ms) * 60_000);
+    wall.get(..16).unwrap_or_default().to_owned()
 }
 
+/// `scheduleLabel`
+pub fn schedule_label(schedule: &Value, twelve_hour: bool) -> String {
+    match text(schedule, "type") {
+        Some("webhook") => copy::ON_WEBHOOK.to_owned(),
+        Some("once") => {
+            let wall = local_wall(text(schedule, "runAt").unwrap_or_default());
+            let (day, time) = wall.split_once('T').unwrap_or((&wall, ""));
+            format!("Once, {day} {}", time_of_day(time, twelve_hour))
+        }
+        Some("interval") => {
+            let every = schedule["everyMs"].as_u64().unwrap_or_default();
+            if every % 60_000 == 0 {
+                format!("Every {} min", every / 60_000)
+            } else {
+                format!("Every {} sec", (every + 500) / 1000)
+            }
+        }
+        _ => {
+            let days: Vec<u64> = list(schedule, "weekdays")
+                .iter()
+                .filter_map(Value::as_u64)
+                .collect();
+            let time = time_of_day(text(schedule, "timeOfDay").unwrap_or_default(), twelve_hour);
+            if days.is_empty() {
+                format!("Daily at {time}")
+            } else if days.len() == 5 && days.iter().all(|day| (1..=5).contains(day)) {
+                format!("Weekdays at {time}")
+            } else {
+                let names: Vec<&str> = days
+                    .iter()
+                    .filter_map(|day| WEEKDAYS.get(usize::try_from(*day).ok()?).copied())
+                    .collect();
+                format!("{} at {time}", names.join(", "))
+            }
+        }
+    }
+}
+
+/// `relativeLabel`: how long until `at`, or how long ago it was.
+pub fn relative_label(at: &str, now: i64) -> String {
+    let Some(at) = from_local(at) else {
+        return copy::NOT_SCHEDULED.to_owned();
+    };
+    let left = at - now;
+    if left <= 0 {
+        let minutes = -left / 60_000;
+        return match minutes {
+            0 => "just now".to_owned(),
+            1..60 => format!("{minutes}m ago"),
+            60..1440 => format!("{}h ago", minutes / 60),
+            _ => format!("{}d ago", minutes / 1440),
+        };
+    }
+    let minutes = (left + 59_999) / 60_000;
+    let hours = (minutes + 30) / 60;
+    if minutes < 2 {
+        "in under a minute".to_owned()
+    } else if minutes < 60 {
+        format!("in {minutes}m")
+    } else if hours < 24 {
+        format!("in {hours}h")
+    } else {
+        format!("in {}d", (hours + 12) / 24)
+    }
+}
+
+/// The line under a task: when it runs, then whether it is waiting to.
+pub fn status_line(task: &Value, now: i64, twelve_hour: bool) -> String {
+    let schedule = &task["schedule"];
+    let state = if let Some(policy) = text(task, "blockedByPolicy") {
+        policy.to_owned()
+    } else if flag(task, "enabled") != Some(true) {
+        copy::PAUSED.to_owned()
+    } else if text(schedule, "type") == Some("webhook") {
+        copy::LISTENING.to_owned()
+    } else if let Some(next) = text(task, "nextRunAt") {
+        format!("Next run {}", relative_label(next, now))
+    } else {
+        copy::NOT_SCHEDULED.to_owned()
+    };
+    format!("{} · {state}", schedule_label(schedule, twelve_hour))
+}
+
+/// `webhookDeliveryLabel`
+pub fn delivery_label(delivery: &Value) -> String {
+    let outcome = text(delivery, "outcome").unwrap_or_default();
+    let label = match outcome {
+        "accepted" if flag(delivery, "pendingWindow") == Some(true) => "Opened window",
+        "accepted" => "Ran",
+        "dispatch_failed" => "Run failed",
+        "duplicate" => "Duplicate",
+        "coalesced" => "Coalesced",
+        "filtered" => "Filtered",
+        "rejected_signature" => "Bad signature",
+        "disabled" => "Task paused",
+        "rate_limited" => "Rate limited",
+        "expired" => "Too old",
+        _ => return outcome.replace('_', " "),
+    };
+    label.to_owned()
+}
+
+/// One filter of a webhook as its row holds it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Filter {
+    pub path: String,
+    pub op: String,
+    /// The values of "is one of" are separated by commas.
+    pub value: String,
+}
+
+impl Filter {
+    fn read(filter: &Value) -> Self {
+        let value = match &filter["value"] {
+            Value::Array(values) => values
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+            value => value.as_str().unwrap_or_default().to_owned(),
+        };
+        Self {
+            path: text(filter, "path").unwrap_or_default().to_owned(),
+            op: text(filter, "op").unwrap_or("equals").to_owned(),
+            value,
+        }
+    }
+
+    fn write(&self) -> Result<Value, &'static str> {
+        let path = self.path.trim();
+        let root = path.split('.').next().unwrap_or_default();
+        if !matches!(root, "body" | "headers" | "query") {
+            return Err(copy::FILTER_PATH);
+        }
+        Ok(match self.op.as_str() {
+            "exists" => json!({ "path": path, "op": "exists" }),
+            "in" => {
+                let values: Vec<&str> = self
+                    .value
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .collect();
+                if values.is_empty() {
+                    return Err(copy::FILTER_VALUE);
+                }
+                json!({ "path": path, "op": "in", "value": values })
+            }
+            op => json!({ "path": path, "op": op, "value": self.value }),
+        })
+    }
+}
+
+/// What the dialog holds (`DraftState`), without the text of its fields until it saves.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ScheduledTask {
-    pub id: String,
+pub struct Draft {
+    /// The task as it was opened; null for a new one.
+    pub task: Value,
     pub title: String,
     pub prompt: String,
-    pub project_id: String,
     pub enabled: bool,
-    pub schedule: Schedule,
+    /// `fixed_time`, `once`, `interval` or `webhook`.
+    pub mode: String,
+    pub minutes: String,
+    pub time: String,
+    /// Local, as `2026-11-02T15:00` or with a space.
+    pub run_at: String,
+    pub weekdays: Vec<u64>,
+    pub project_id: String,
+    /// Empty for a new thread each run.
+    pub thread_id: String,
     pub thread_mode: String,
-    pub workspace_mode: String,
-    pub last_run_status: Option<String>,
-    pub last_run_at: Option<String>,
-    pub webhook_url: Option<String>,
-    pub deliveries: u32,
+    /// `worktree`, `root` or `existing_worktree`.
+    pub workspace: String,
+    pub base_ref: String,
+    pub from_origin: bool,
+    pub checkout: String,
+    pub model: Value,
+    pub filters: Vec<Filter>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum EditorMode {
-    Closed,
-    New,
-    Existing(String),
+/// The stored filters of a task.
+fn saved_filters(task: &Value) -> Vec<Filter> {
+    list(&task["schedule"], "filters")
+        .iter()
+        .map(Filter::read)
+        .collect()
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct ScheduledTasksModel {
-    pub state: LoadState,
-    pub can_write: bool,
-    pub environment_label: String,
-    pub projects: Vec<(String, String)>,
-    pub tasks: Vec<ScheduledTask>,
-    pub editor: EditorMode,
-    pub draft_title: String,
-    pub draft_prompt: String,
-    pub draft_enabled: bool,
-    pub draft_mode: String,
-    pub draft_interval_minutes: String,
-    pub draft_weekdays: Vec<u8>,
-    pub draft_time_of_day: String,
-    pub draft_run_at: String,
-    pub visible_rows: usize,
-    pub history_open_for: Option<String>,
-    pub running: Option<String>,
-}
-
-impl Default for ScheduledTasksModel {
-    fn default() -> Self {
+impl Draft {
+    pub fn new(project_id: String, model: Value) -> Self {
         Self {
-            state: LoadState::Ready,
-            can_write: true,
-            environment_label: String::new(),
-            projects: Vec::new(),
-            tasks: Vec::new(),
-            editor: EditorMode::Closed,
-            draft_title: String::new(),
-            draft_prompt: String::new(),
-            draft_enabled: true,
-            draft_mode: "fixed".to_owned(),
-            draft_interval_minutes: String::new(),
-            draft_weekdays: Vec::new(),
-            draft_time_of_day: DEFAULT_TIME.to_owned(),
-            draft_run_at: String::new(),
-            visible_rows: 10,
-            history_open_for: None,
-            running: None,
-        }
-    }
-}
-
-impl ScheduledTasksModel {
-    pub fn from_fixture(value: &Value) -> Self {
-        let text = |value: &Value, key: &str| {
-            value
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
-        };
-        let state = match value.get("connection").and_then(Value::as_str) {
-            Some("loading") => LoadState::Loading,
-            Some("failed") => LoadState::Failed,
-            Some("disconnected") => LoadState::Disconnected,
-            _ if value.get("canManageAccess").and_then(Value::as_bool) == Some(false) => {
-                LoadState::NoPermission
-            }
-            _ => LoadState::Ready,
-        };
-        let schedule = |value: &Value| match value.get("type").and_then(Value::as_str) {
-            Some("once") => Schedule::Once {
-                run_at: text(value, "runAt"),
-            },
-            Some("interval") => Schedule::Interval {
-                every_ms: value.get("everyMs").and_then(Value::as_u64).unwrap_or(0),
-            },
-            Some("webhook") => Schedule::Webhook,
-            _ => Schedule::Fixed {
-                time_of_day: text(value, "timeOfDay"),
-                weekdays: value
-                    .get("weekdays")
-                    .and_then(Value::as_array)
-                    .map(|days| {
-                        days.iter()
-                            .filter_map(Value::as_u64)
-                            .map(|day| day as u8)
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-            },
-        };
-        Self {
-            state,
-            can_write: value
-                .get("canWrite")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            environment_label: text(value, "environmentLabel"),
-            projects: value
-                .get("projects")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|item| (text(item, "id"), text(item, "title")))
-                        .collect()
-                })
-                .unwrap_or_default(),
-            tasks: value
-                .get("tasks")
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|task| ScheduledTask {
-                            id: text(task, "id"),
-                            title: text(task, "title"),
-                            prompt: text(task, "prompt"),
-                            project_id: text(task, "projectId"),
-                            enabled: task
-                                .get("enabled")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
-                            schedule: task
-                                .get("schedule")
-                                .map(schedule)
-                                .unwrap_or(Schedule::Webhook),
-                            thread_mode: text(task, "threadMode"),
-                            workspace_mode: text(task, "workspaceMode"),
-                            last_run_status: task
-                                .get("lastRunStatus")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned),
-                            last_run_at: task
-                                .get("lastRunAt")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned),
-                            webhook_url: task
-                                .get("webhookUrl")
-                                .and_then(Value::as_str)
-                                .map(str::to_owned),
-                            deliveries: task.get("deliveries").and_then(Value::as_u64).unwrap_or(0)
-                                as u32,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            ..Self::default()
+            task: Value::Null,
+            title: String::new(),
+            prompt: String::new(),
+            enabled: true,
+            mode: "fixed_time".to_owned(),
+            minutes: "15".to_owned(),
+            time: "09:00".to_owned(),
+            run_at: String::new(),
+            weekdays: vec![1, 2, 3, 4, 5],
+            project_id,
+            thread_id: String::new(),
+            thread_mode: "new_thread".to_owned(),
+            workspace: "worktree".to_owned(),
+            base_ref: String::new(),
+            from_origin: true,
+            checkout: String::new(),
+            model,
+            filters: Vec::new(),
         }
     }
 
-    pub fn recorded() -> Self {
-        Self::from_fixture(&serde_json::from_str(include_str!("fixture.json")).unwrap_or(json!({})))
-    }
-
-    pub fn can_mutate(&self) -> bool {
-        self.state == LoadState::Ready && self.can_write
-    }
-
-    pub fn visible_tasks(&self) -> &[ScheduledTask] {
-        let end = self.tasks.len().min(self.visible_rows);
-        &self.tasks[..end]
-    }
-
-    pub fn open_new(&mut self) {
-        self.reset_draft();
-        self.editor = EditorMode::New;
-    }
-
-    pub fn open_edit(&mut self, id: &str) {
-        let Some(task) = self.tasks.iter().find(|task| task.id == id).cloned() else {
-            return;
-        };
-        self.reset_draft();
-        self.editor = EditorMode::Existing(id.to_owned());
-        self.draft_title = task.title;
-        self.draft_prompt = task.prompt;
-        self.draft_enabled = task.enabled;
-        let mode = match task.schedule {
-            Schedule::Fixed {
-                time_of_day,
-                weekdays,
-            } => {
-                self.draft_time_of_day = time_of_day;
-                self.draft_weekdays = weekdays;
-                "fixed"
-            }
-            Schedule::Once { run_at } => {
-                self.draft_run_at = run_at;
-                "once"
-            }
-            Schedule::Interval { every_ms } => {
-                self.draft_interval_minutes = (every_ms as f64 / 60_000.0).to_string();
-                "interval"
-            }
-            Schedule::Webhook => "webhook",
-        };
-        self.draft_mode = mode.to_owned();
-    }
-
-    fn reset_draft(&mut self) {
-        let defaults = Self::default();
-        self.draft_title.clear();
-        self.draft_prompt.clear();
-        self.draft_enabled = defaults.draft_enabled;
-        self.draft_mode = defaults.draft_mode;
-        self.draft_interval_minutes.clear();
-        self.draft_weekdays.clear();
-        self.draft_time_of_day = defaults.draft_time_of_day;
-        self.draft_run_at.clear();
-    }
-
-    /// The one mutation path: saves the editor, toggles pause, runs now, deletes, or opens history.
-    pub fn mutate(&mut self, action: Value, on_mutation: &OnMutation) {
-        if !self.can_mutate() {
-            return;
+    /// `taskToDraft`
+    pub fn of(task: &Value) -> Self {
+        let string = |value: &Value, key: &str| text(value, key).unwrap_or_default().to_owned();
+        let schedule = &task["schedule"];
+        let workspace = &task["workspaceStrategy"];
+        let thread_id = string(task, "threadId");
+        let mut draft = Self::new(string(task, "projectId"), task["modelSelection"].clone());
+        draft.title = string(task, "title");
+        draft.prompt = string(task, "prompt");
+        draft.enabled = flag(task, "enabled") == Some(true);
+        draft.mode = string(schedule, "type");
+        if let Some(every) = schedule["everyMs"].as_u64() {
+            draft.minutes = (every as f64 / 60_000.0).max(1.0).to_string();
         }
-        match action.get("type").and_then(Value::as_str) {
-            Some("saveDraft") => {
-                let title = self.draft_title.trim().to_owned();
-                if title.is_empty() {
-                    return;
-                }
-                let prompt = self.draft_prompt.clone();
-                let schedule = self.schedule_from_draft();
-                let Some(schedule) = schedule else {
-                    return;
-                };
-                let wire = schedule.to_value();
-                let payload = match &self.editor {
-                    EditorMode::Existing(id) => {
-                        if let Some(task) = self.tasks.iter_mut().find(|task| &task.id == id) {
-                            task.title = title.clone();
-                            task.prompt = prompt.clone();
-                            task.enabled = self.draft_enabled;
-                            task.schedule = schedule.clone();
-                        }
-                        json!({ "type": "scheduledTaskUpsert", "id": id, "input": { "title": title, "prompt": prompt, "enabled": self.draft_enabled, "schedule": wire } })
-                    }
-                    _ => {
-                        let id = format!("task-{}", self.tasks.len() + 1);
-                        self.tasks.push(ScheduledTask {
-                            id: id.clone(),
-                            title: title.clone(),
-                            prompt: prompt.clone(),
-                            project_id: self
-                                .projects
-                                .first()
-                                .map(|(id, _)| id.clone())
-                                .unwrap_or_default(),
-                            enabled: self.draft_enabled,
-                            schedule,
-                            thread_mode: "new_thread".to_owned(),
-                            workspace_mode: "worktree".to_owned(),
-                            last_run_status: None,
-                            last_run_at: None,
-                            webhook_url: None,
-                            deliveries: 0,
-                        });
-                        json!({ "type": "scheduledTaskUpsert", "input": { "title": title, "prompt": prompt, "enabled": self.draft_enabled, "schedule": wire } })
-                    }
-                };
-                self.editor = EditorMode::Closed;
-                on_mutation(&payload);
-            }
-            Some("togglePause") => {
-                if let Some(id) = action.get("id").and_then(Value::as_str)
-                    && let Some(task) = self.tasks.iter_mut().find(|task| task.id == id)
-                {
-                    task.enabled = !task.enabled;
-                    let enabled = task.enabled;
-                    on_mutation(
-                        &json!({ "type": "scheduledTaskSetEnabled", "id": id, "enabled": enabled }),
-                    );
-                }
-            }
-            Some("runNow") => {
-                if let Some(id) = action.get("id").and_then(Value::as_str) {
-                    self.running = Some(id.to_owned());
-                    on_mutation(&json!({ "type": "scheduledTaskRunNow", "id": id }));
-                }
-            }
-            Some("deleteTask") => {
-                if let Some(id) = action.get("id").and_then(Value::as_str) {
-                    self.tasks.retain(|task| task.id != id);
-                    if self.history_open_for.as_deref() == Some(id) {
-                        self.history_open_for = None;
-                    }
-                    on_mutation(&json!({ "type": "scheduledTaskDelete", "id": id }));
-                }
-            }
-            Some("openHistory") => {
-                if let Some(id) = action.get("id").and_then(Value::as_str) {
-                    self.history_open_for = if self.history_open_for.as_deref() == Some(id) {
-                        None
-                    } else {
-                        Some(id.to_owned())
-                    };
-                }
-            }
-            _ => (),
+        if let Some((hour, minute)) =
+            text(schedule, "timeOfDay").and_then(|time| time.split_once(':'))
+        {
+            draft.time = format!("{hour:0>2}:{minute}");
         }
+        draft.run_at = text(schedule, "runAt").map(local_wall).unwrap_or_default();
+        let days: Vec<u64> = list(schedule, "weekdays")
+            .iter()
+            .filter_map(Value::as_u64)
+            .collect();
+        draft.weekdays = if days.is_empty() {
+            (0..7).collect()
+        } else {
+            days
+        };
+        draft.thread_mode = text(task, "threadMode")
+            .unwrap_or(if thread_id.is_empty() {
+                "new_thread"
+            } else {
+                "continue"
+            })
+            .to_owned();
+        draft.thread_id = thread_id;
+        draft.workspace = text(workspace, "type").unwrap_or("worktree").to_owned();
+        draft.base_ref = string(workspace, "baseRef");
+        draft.from_origin = if draft.workspace == "worktree" {
+            flag(workspace, "startFromOrigin") == Some(true)
+        } else {
+            true
+        };
+        draft.checkout = string(workspace, "worktreePath");
+        draft.filters = saved_filters(task);
+        draft.task = task.clone();
+        draft
     }
 
-    pub fn schedule_from_draft(&self) -> Option<Schedule> {
-        match self.draft_mode.as_str() {
+    /// `scheduleFromDraft`, with the title and the text of what is wrong.
+    fn schedule(&self) -> Result<Value, (&'static str, &'static str)> {
+        match self.mode.as_str() {
             "once" => {
-                if self.draft_run_at.trim().is_empty() {
-                    None
-                } else {
-                    Some(Schedule::Once {
-                        run_at: self.draft_run_at.trim().to_owned(),
-                    })
+                let saved = text(&self.task["schedule"], "runAt");
+                if let Some(saved) = saved.filter(|saved| local_wall(saved) == self.run_at) {
+                    return Ok(json!({ "type": "once", "runAt": saved }));
                 }
+                let wall = self.run_at.trim().replace(' ', "T");
+                let instant = from_local(&wall)
+                    .filter(|_| wall.len() == 16)
+                    .ok_or((copy::INVALID_RUN_TIME, copy::PICK_DATE_AND_TIME))?;
+                let run_at = iso_from_ms(instant);
+                if local_wall(&run_at) != wall {
+                    return Err((copy::INVALID_RUN_TIME, copy::TIME_DOES_NOT_EXIST));
+                }
+                Ok(json!({ "type": "once", "runAt": run_at }))
             }
-            "interval" => self
-                .draft_interval_minutes
-                .trim()
-                .parse::<f64>()
-                .ok()
-                .filter(|minutes| minutes.is_finite() && *minutes >= 1.0)
-                .map(|minutes| Schedule::Interval {
-                    every_ms: (minutes * 60_000.0).round() as u64,
-                }),
-            "webhook" => Some(Schedule::Webhook),
-            _ => Some(Schedule::Fixed {
-                time_of_day: self.draft_time_of_day.clone(),
-                weekdays: self.draft_weekdays.clone(),
+            "interval" => {
+                let minutes: f64 = self.minutes.trim().parse().unwrap_or_default();
+                let every = (minutes * 60_000.0).round();
+                if !(60_000.0..=1e15).contains(&every) {
+                    return Err((copy::INVALID_INTERVAL, copy::INTERVAL_TOO_SHORT));
+                }
+                Ok(json!({ "type": "interval", "everyMs": every as u64 }))
+            }
+            "webhook" => {
+                // The signature, the age limit and the deduplication stay as stored.
+                let stored = &self.task["schedule"];
+                let was_webhook = text(stored, "type") == Some("webhook");
+                let mut schedule = json!({ "type": "webhook", "signature": null });
+                if was_webhook {
+                    for key in ["signature", "maxDeliveryAgeMinutes", "dedupe"] {
+                        if let Some(value) = stored.get(key) {
+                            schedule[key] = value.clone();
+                        }
+                    }
+                }
+                if self.filters != saved_filters(&self.task) || !was_webhook {
+                    let filters: Result<Vec<Value>, _> =
+                        self.filters.iter().map(Filter::write).collect();
+                    schedule["filters"] = filters
+                        .map_err(|error| (copy::INVALID_FILTER, error))?
+                        .into();
+                }
+                Ok(schedule)
+            }
+            _ => {
+                let valid = self.time.trim().split_once(':').filter(|(hour, minute)| {
+                    minute.len() == 2
+                        && hour.parse::<u8>().is_ok_and(|hour| hour < 24)
+                        && minute.parse::<u8>().is_ok_and(|minute| minute < 60)
+                });
+                if valid.is_none() {
+                    return Err((copy::INVALID_RUN_TIME, copy::PICK_TIME));
+                }
+                let mut days = self.weekdays.clone();
+                days.sort_unstable();
+                let mut schedule = json!({ "type": "fixed_time", "timeOfDay": self.time.trim() });
+                if !days.is_empty() && days.len() < 7 {
+                    schedule["weekdays"] = json!(days);
+                }
+                Ok(schedule)
+            }
+        }
+    }
+
+    /// The input of `scheduledTasks.upsert`, or the title and the text of what is missing.
+    pub fn upsert(&self) -> Result<Value, (&'static str, &'static str)> {
+        let (title, prompt) = (self.title.trim(), self.prompt.trim());
+        if title.is_empty()
+            || prompt.is_empty()
+            || self.project_id.is_empty()
+            || !self.model.is_object()
+        {
+            return Err((copy::TASK_INCOMPLETE, copy::INCOMPLETE));
+        }
+        let schedule = self.schedule()?;
+        let workspace = match self.workspace.as_str() {
+            "root" => json!({ "type": "root" }),
+            "existing_worktree" => {
+                let path = self.checkout.trim();
+                if path.is_empty() {
+                    return Err((copy::CHECKOUT_REQUIRED, copy::CHECKOUT_DETAIL));
+                }
+                json!({ "type": "existing_worktree", "worktreePath": path })
+            }
+            _ => json!({
+                "type": "worktree",
+                "baseRef": Some(self.base_ref.trim()).filter(|it| !it.is_empty()).unwrap_or("main"),
+                "startFromOrigin": self.from_origin,
             }),
+        };
+        let kept = |key: &str, fallback: &str| text(&self.task, key).unwrap_or(fallback).to_owned();
+        let mut input = json!({
+            "title": title,
+            "prompt": prompt,
+            "enabled": self.enabled,
+            "schedule": schedule,
+            "projectId": self.project_id,
+            "threadId": Some(&self.thread_id).filter(|it| !it.is_empty()),
+            "threadMode": self.thread_mode,
+            "workspaceStrategy": workspace,
+            "modelSelection": self.model,
+            "runtimeMode": kept("runtimeMode", "full-access"),
+            "interactionMode": kept("interactionMode", "default"),
+            "creationSource": "web",
+        });
+        if let Some(id) = text(&self.task, "id") {
+            input["id"] = id.into();
+            input["requireExisting"] = true.into();
         }
+        if self.thread_id.is_empty() && text(&self.task, "threadId").is_some() {
+            input["unbindThread"] = true.into();
+        }
+        Ok(input)
     }
 }
 
-impl Schedule {
-    /// The `schedule` object of the upsert.
-    fn to_value(&self) -> Value {
-        match self {
-            Self::Fixed {
-                time_of_day,
-                weekdays,
-            } => json!({ "type": "fixed", "timeOfDay": time_of_day, "weekdays": weekdays }),
-            Self::Once { run_at } => json!({ "type": "once", "runAt": run_at }),
-            Self::Interval { every_ms } => json!({ "type": "interval", "everyMs": every_ms }),
-            Self::Webhook => json!({ "type": "webhook" }),
-        }
-    }
-}
-
-/// `weekdayShortLabel`, fixed English labels as the web weekday order (0 = Sunday).
-pub fn weekday_short_label(day: u8) -> &'static str {
-    match day {
-        0 => "Su",
-        1 => "Mo",
-        2 => "Tu",
-        3 => "We",
-        4 => "Th",
-        5 => "Fr",
-        6 => "Sa",
-        _ => "",
-    }
-}
-
-/// `scheduleLabel` without timestamp formatting dependencies.
-pub fn schedule_label(schedule: &Schedule, time_zone: Option<&str>) -> String {
-    match schedule {
-        Schedule::Webhook => copy::ON_WEBHOOK.to_owned(),
-        Schedule::Once { run_at } => format!("Once, {run_at}"),
-        Schedule::Interval { every_ms } => {
-            let minutes = *every_ms as f64 / 60_000.0;
-            if minutes.fract() == 0.0 {
-                format!("Every {} min", minutes as u64)
-            } else {
-                format!("Every {} sec", (*every_ms as f64 / 1000.0).round() as u64)
-            }
-        }
-        Schedule::Fixed {
-            time_of_day,
-            weekdays,
-        } => {
-            let zone = time_zone
-                .filter(|zone| !zone.is_empty())
-                .map(|zone| format!(" {zone}"))
-                .unwrap_or_default();
-            let mut days: Vec<u8> = weekdays.clone();
-            days.sort_unstable();
-            days.dedup();
-            if days.is_empty() {
-                format!("Daily at {time_of_day}{zone}")
-            } else if days.len() == 5 && days.iter().all(|day| (1..=5).contains(day)) {
-                format!("Weekdays at {time_of_day}{zone}")
-            } else {
-                let labels: Vec<&str> = days.iter().map(|day| weekday_short_label(*day)).collect();
-                format!("{} at {time_of_day}{zone}", labels.join(", "))
-            }
-        }
-    }
-}
-
-/// `validateScheduledTasksSearch`: keeps non-empty environmentId/taskId strings.
-pub fn validate_scheduled_tasks_search(
-    environment_id: Option<&str>,
-    task_id: Option<&str>,
-) -> (Option<String>, Option<String>) {
-    let clean = |value: Option<&str>| {
-        value
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-    };
-    (clean(environment_id), clean(task_id))
-}
-
-/// `toDateTimeLocalValue` for UTC dates (YYYY-MM-DDTHH:MM).
-pub fn to_date_time_local_value(year: i32, month: u32, day: u32, hour: u32, minute: u32) -> String {
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}")
-}
-
-pub fn open_screen(
-    cx: &mut App,
-    theme: Theme,
-    model: ScheduledTasksModel,
-    on_mutation: OnMutation,
-) -> Task<Result<(AnyWindowHandle, Entity<ScheduledTasksScreen>)>> {
-    gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
-        let theme = theme.clone();
-        let model = model.clone();
-        let on_mutation = Arc::clone(&on_mutation);
-        cx.new(move |_| ScheduledTasksScreen::new(theme, model, on_mutation))
-    })
-}
-
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "S20";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        ScheduledTasksScreen::new(cx)
+    })
 }
 
 #[cfg(test)]
