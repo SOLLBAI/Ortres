@@ -7,6 +7,11 @@ on:
   pull_request:
     paths:
       - "rust/crates/ortres-app/**"
+      - "rust/crates/ortres-client/**"
+      - "rust/crates/ortres-paths/**"
+      - "rust/crates/ortres-protocol/**"
+      - "rust/crates/ortres-shared/**"
+      - "rust/crates/ortres-types/**"
       - "rust/Cargo.toml"
       - "rust/Cargo.lock"
       - ".github/workflows/native-app.yml"
@@ -15,6 +20,11 @@ on:
       - main
     paths:
       - "rust/crates/ortres-app/**"
+      - "rust/crates/ortres-client/**"
+      - "rust/crates/ortres-paths/**"
+      - "rust/crates/ortres-protocol/**"
+      - "rust/crates/ortres-shared/**"
+      - "rust/crates/ortres-types/**"
       - "rust/Cargo.toml"
       - "rust/Cargo.lock"
       - ".github/workflows/native-app.yml"
@@ -61,10 +71,10 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
 
-      - name: Cache rust/target
+      - name: Cache the target folder
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: rust
+          workspaces: rust/crates/ortres-app
           key: native-app
           cache-on-failure: true
 
