@@ -1,3 +1,4 @@
+use futures::stream::StreamExt as _;
 use std::sync::Mutex;
 
 use futures::future::ready;

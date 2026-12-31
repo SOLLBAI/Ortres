@@ -24,13 +24,11 @@ use ortres_shared::host_process;
 use ortres_shared::node_runtime::HostProcess;
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
 use tokio::sync::watch;
 
 use self::cleanup::Cleanups;
 pub use self::cleanup::ValidationAgents;
 use self::free_space::FreeBytes;
-use super::antigravity_auth::AntigravityAuthFailure;
 use super::codex_installation::{
     CodexInstallationServices, InstallTimeouts, ProviderInstallPhase, ProviderInstallState,
 };
@@ -165,11 +163,6 @@ pub fn wrap_failure(
                 installation_error(operation, detail, Some(format!("{cause:#}")))
             })
     }
-}
-
-/// `isAcpProcessExitedError`.
-pub fn is_acp_process_exited_error(failure: &AntigravityAuthFailure) -> bool {
-    matches!(failure, AntigravityAuthFailure::AcpProcessExited { .. })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,28 +326,6 @@ pub struct AntigravityInstallationOptions {
     pub update_checks_enabled: Option<UpdateChecksEnabled>,
     pub validate: Option<ValidateAntigravity>,
     pub host: AntigravityInstallationHost,
-}
-
-/// The options `AntigravityInstallation.layer` builds: update checks follow the server
-/// settings, and stay off when those cannot be read.
-pub fn layer_options(
-    base_dir: PathBuf,
-    get_settings: Arc<dyn Fn() -> BoxFuture<'static, Result<Value, String>> + Send + Sync>,
-) -> AntigravityInstallationOptions {
-    AntigravityInstallationOptions {
-        base_dir,
-        update_checks_enabled: Some(Arc::new(move || {
-            let settings = get_settings();
-            Box::pin(async move {
-                settings
-                    .await
-                    .ok()
-                    .and_then(|value| value["enableProviderUpdateChecks"].as_bool())
-                    .unwrap_or(false)
-            })
-        })),
-        ..AntigravityInstallationOptions::default()
-    }
 }
 
 /// The services `makeAntigravityInstallation` takes from its context, the same set Codex's does.

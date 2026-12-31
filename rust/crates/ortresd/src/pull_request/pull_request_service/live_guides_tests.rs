@@ -24,8 +24,6 @@ use guides::{ReviewGuideInputs, ReviewGuides, ReviewGuidesHost};
 
 const GET: &str = "pullRequests.reviewGuide";
 const GENERATE: &str = "pullRequests.generateReviewGuide";
-const NODE_GET: &str = "internal.reviewGuides.get";
-const NODE_GENERATE: &str = "internal.reviewGuides.generate";
 
 /// What a Node was asked beside the epochs, by tag, and how it answers.
 struct Node {
@@ -79,7 +77,7 @@ fn guide_node(state: Arc<Mutex<Node>>) -> Arc<NodeCalls> {
 /// A client of the public and the internal methods over two in-memory pipes.
 fn client(scopes: &[&str], host: &'static ReviewGuidesHost) -> Client {
     let scopes = Arc::new(scopes.iter().map(|scope| (*scope).to_owned()).collect());
-    let router = guides::node_routes(guides::client_routes(Router::new(), &scopes, host), host);
+    let router = guides::client_routes(Router::new(), &scopes, host);
     let (to_server, from_client) = mpsc::unbounded::<String>();
     let (to_client, from_server) = mpsc::unbounded::<String>();
     tokio::spawn(serve_connection(
@@ -300,43 +298,11 @@ async fn answers_and_writes_like_node_in_the_recorded_cases() {
         prompt["prompt"].as_str().unwrap(),
         fixture("generateReviewGuide", "prompt.txt")
     );
-
-    // Node's tools are also told whether a run began.
-    let mut failing = reference();
-    failing["number"] = json!(12);
-    let answer = within(guided.client.call(NODE_GENERATE, failing)).await;
-    assert_eq!(answer.unwrap()["started"], true);
     within(guided.host.close()).await;
 }
 
 fn is_deferral(answer: &Result<Value, CallError>) -> bool {
     matches!(answer, Err(CallError::Die(defect)) if defect["_tag"] == "OrtresdDefer")
-}
-
-#[tokio::test]
-async fn node_starts_no_run_of_its_own_while_the_guides_are_ortresd_s() {
-    // A Node that takes no requests.
-    let guided = guided(
-        "https://github.com/acme/web.git",
-        Arc::new(NodeCalls::default()),
-        fake_git_hub(Asked::default()),
-    )
-    .await;
-    for (method, defers) in [
-        (GET, true),
-        (GENERATE, true),
-        (NODE_GET, false),
-        (NODE_GENERATE, false),
-    ] {
-        let answer = within(guided.client.call(method, reference())).await;
-        assert!(matches!(answer, Err(CallError::Die(_))), "{answer:?}");
-        assert_eq!(is_deferral(&answer), defers, "{method}");
-    }
-
-    let unsettled = client(&["orchestration:read"], empty_host());
-    let answer = within(unsettled.call(NODE_GET, reference())).await;
-    assert!(matches!(answer, Err(CallError::Die(_))), "{answer:?}");
-    assert!(!is_deferral(&answer));
 }
 
 #[tokio::test]
@@ -358,7 +324,7 @@ async fn the_guides_are_node_s_when_the_tables_or_the_pull_requests_are() {
     })));
     for host in [without, refused] {
         let client = client(&["orchestration:read", "orchestration:operate"], host);
-        for method in [NODE_GET, NODE_GENERATE, GET, GENERATE] {
+        for method in [GET, GENERATE] {
             let answer = within(client.call(method, reference())).await;
             assert!(is_deferral(&answer), "{method}: {answer:?}");
         }

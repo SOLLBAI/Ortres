@@ -124,13 +124,6 @@ fn failures_keep_an_installation_error_and_wrap_anything_else() {
     let wrapped = wrap(anyhow::anyhow!("boom"));
     assert_eq!(wrapped.to_string(), "Could not resolve.");
     assert_eq!(wrapped.cause.as_deref(), Some("boom"));
-    assert!(is_acp_process_exited_error(
-        &AntigravityAuthFailure::AcpProcessExited {
-            code: Some(1),
-            signal: None
-        }
-    ));
-    assert!(!is_acp_process_exited_error(&AntigravityAuthFailure::Other));
 }
 
 #[test]
@@ -291,22 +284,4 @@ fn a_withdrawn_release_is_not_eligible() {
         error.to_string(),
         "This Antigravity release was withdrawn. Check for updates and try again."
     );
-}
-
-#[tokio::test]
-async fn update_checks_follow_the_settings() {
-    for (settings, enabled) in [
-        (Ok(json!({ "enableProviderUpdateChecks": true })), true),
-        (Ok(json!({})), false),
-        (Err("unreadable".to_owned()), false),
-    ] {
-        let options = layer_options(
-            PathBuf::new(),
-            Arc::new(move || {
-                let settings = settings.clone();
-                Box::pin(async move { settings })
-            }),
-        );
-        assert_eq!((options.update_checks_enabled.unwrap())().await, enabled);
-    }
 }

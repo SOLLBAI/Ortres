@@ -43,12 +43,6 @@ pub const METHODS: [(&str, &str); 2] = [
     (GENERATE, "orchestration:operate"),
 ];
 
-/// What Node's service asks here, by the method it stands for.
-const NODE_METHODS: [(&str, &str); 2] = [
-    ("internal.reviewGuides.get", GET),
-    ("internal.reviewGuides.generate", GENERATE),
-];
-
 const PLAN: &str = "reviewGuidePlan";
 const PULL_REQUEST: &str = "reviewGuidePullRequest";
 const WRITE: &str = "reviewGuideWrite";
@@ -464,20 +458,6 @@ impl ReviewGuidesHost {
         }
         Ok(answer)
     }
-
-    /// Only that the guides are Node's may reach Node as a hand-back: its own service would
-    /// answer, and start a run ortresd does not know of.
-    async fn for_node(&self, method: &str, payload: Value) -> Result<Value, Failure> {
-        let unanswered = || Failure::Die(json!(format!("ortresd could not answer {method}")));
-        let guides = self.settled.get().ok_or_else(unanswered)?.clone();
-        let guides = guides.ok_or_else(hand_back)?;
-        guides.tables.ensure_owned(Caller::Node).await?;
-        let answer = guides.answer(Caller::Node, method, &payload).await;
-        answer.map_err(|failure| match failure {
-            Failure::Die(_) => unanswered(),
-            failure => failure,
-        })
-    }
 }
 
 /// The two methods as clients call them.
@@ -493,16 +473,6 @@ pub fn client_routes(
                 Ok(()) => host.for_client(method, payload).boxed(),
                 Err(failure) => std::future::ready(Err(failure)).boxed(),
             }
-        });
-    }
-    router
-}
-
-/// What Node's service asks.
-pub fn node_routes(mut router: Router, host: &'static ReviewGuidesHost) -> Router {
-    for (tag, method) in NODE_METHODS {
-        router = router.unary(tag, move |payload, _| {
-            host.for_node(method, payload).boxed()
         });
     }
     router

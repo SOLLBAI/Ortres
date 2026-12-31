@@ -949,6 +949,7 @@ mod tests {
 
     use super::*;
     use crate::node_calls::ChunkStream;
+    use crate::node_calls::test_link::FakeLink as _;
     use futures::{FutureExt, StreamExt};
     use ortres_protocol::Exit;
     use std::sync::atomic::{AtomicU64, Ordering};

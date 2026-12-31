@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic)]
 use crate::node_calls::test_link::FakeLink as _;
+use futures::stream::StreamExt as _;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 

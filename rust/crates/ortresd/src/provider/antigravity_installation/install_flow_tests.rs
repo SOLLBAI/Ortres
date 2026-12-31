@@ -23,6 +23,7 @@ use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
 use crate::provider::codex_installation::{HttpClientError, HttpClientResponse, lock};
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, ModelManifestData};
 use crate::provider::provider_compatibility::{ProviderCompatibilityPolicy, RangeEntry};
+use serde_json::Value;
 
 const SERVER_CONTENTS: &str = "antigravity runtime\n";
 const PREVIOUS_VERSION: &str = "1.5.3";

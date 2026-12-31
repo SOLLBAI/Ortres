@@ -259,8 +259,7 @@ fn raising_node(refreshes: &'static Refreshes) -> Arc<NodeCalls> {
                     }),
                     "pullRequestWritten" => {
                         epoch += 1;
-                        let raised = json!({ "readers": "pullRequests", "revision": epoch });
-                        refreshes.receive(&raised).unwrap();
+                        refreshes.raise_to(epoch);
                         Value::Null
                     }
                     other => panic!("{other}"),
@@ -315,10 +314,10 @@ async fn a_read_after_a_write_shows_it_and_readers_are_woken_once() {
     assert!(readers.next().now_or_never().is_none());
 }
 
-/// A client of the public and the internal methods over two in-memory pipes.
+/// A client of the public methods over two in-memory pipes.
 fn client(scopes: &[&str]) -> Client {
     let scopes = Arc::new(scopes.iter().map(|scope| (*scope).to_owned()).collect());
-    let router = refreshes::routes(with_pull_requests(Router::new(), &scopes, None), &REFRESHES);
+    let router = with_pull_requests(Router::new(), &scopes, None);
     let (to_server, from_client) = mpsc::unbounded::<String>();
     let (to_client, from_server) = mpsc::unbounded::<String>();
     tokio::spawn(serve_connection(
@@ -330,47 +329,6 @@ fn client(scopes: &[&str]) -> Client {
     let (client, driver) = Client::connect(from_server, to_server, ClientOptions::default());
     tokio::spawn(driver);
     client
-}
-
-/// The only test that moves the server's own revisions.
-#[tokio::test]
-async fn the_streams_follow_node_s_revisions_as_node_s_own_do() {
-    let client = client(&["orchestration:read"]);
-    let refreshed = async |readers: &str, revision: &Value| {
-        let payload = json!({ "readers": readers, "revision": revision });
-        let taken = client.call("internal.pullRequests.refreshed", payload);
-        assert_eq!(within(taken).await, Ok(Value::Null));
-    };
-    for (method, readers) in [
-        ("subscribeRefreshes", "pullRequests"),
-        ("subscribeLinkedThreadRefreshes", "linkedThreads"),
-    ] {
-        let (case, node) = cases(method).remove(0);
-        let raised = node["exit"]["ok"]["chunks"].as_array().unwrap();
-        assert_eq!(raised.len(), 20);
-        // The first was raised before the client came.
-        refreshed(readers, &raised[0]).await;
-        let mut stream =
-            client.subscribe(case["method"].as_str().unwrap(), case["payload"].clone());
-        let mut chunks = vec![within(stream.next()).await.unwrap().unwrap()];
-        for revision in &raised[1..] {
-            refreshed(readers, revision).await;
-            chunks.push(within(stream.next()).await.unwrap().unwrap());
-        }
-        assert_eq!(json!({ "ok": { "chunks": chunks } }), node["exit"]);
-
-        // A restarted Node counts from the start again; its clients here do not.
-        refreshed(readers, &json!(1)).await;
-        let last = raised[19].as_i64().unwrap();
-        assert_eq!(within(stream.next()).await, Some(Ok(json!(last + 1))));
-    }
-    for payload in [
-        json!({ "readers": "nobody", "revision": 1 }),
-        json!({ "readers": "pullRequests" }),
-    ] {
-        let refused = within(client.call("internal.pullRequests.refreshed", payload)).await;
-        assert!(matches!(refused, Err(CallError::Die(_))));
-    }
 }
 
 #[tokio::test]

@@ -8,7 +8,6 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use futures::stream::StreamExt as _;
 use ortres_protocol::Failure;
 use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};

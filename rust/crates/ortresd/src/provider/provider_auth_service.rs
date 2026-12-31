@@ -462,6 +462,7 @@ pub struct ProviderAuthService {
 }
 
 /// `makeProviderAuthService`
+#[cfg(test)]
 pub fn make_provider_auth_service(
     registry: Arc<dyn ProviderAuthInstances>,
     projections: Arc<dyn ProviderAuthProjections>,
