@@ -85,3 +85,13 @@ fn the_recorded_page_and_dialog_draw_light_and_dark(cx: &mut TestAppContext) {
         window.update(|window, cx| window.render_frame(cx));
     }
 }
+
+#[test]
+fn a_row_says_why_the_last_run_failed() {
+    let mut task = tasks()[0].clone();
+    task["lastRunError"] = json!("The model is not available.");
+    assert_eq!(
+        status_line(&task, 0, true),
+        "Weekdays at 9:00 AM · Not scheduled · The model is not available."
+    );
+}

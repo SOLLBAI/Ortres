@@ -125,7 +125,11 @@ pub fn status_line(task: &Value, now: i64, twelve_hour: bool) -> String {
     } else {
         copy::NOT_SCHEDULED.to_owned()
     };
-    format!("{} · {state}", schedule_label(schedule, twelve_hour))
+    let line = format!("{} · {state}", schedule_label(schedule, twelve_hour));
+    match text(task, "lastRunError") {
+        Some(error) => format!("{line} · {error}"),
+        None => line,
+    }
 }
 
 /// `webhookDeliveryLabel`
