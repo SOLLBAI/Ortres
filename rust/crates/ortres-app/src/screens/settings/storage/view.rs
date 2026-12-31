@@ -1,6 +1,7 @@
 //! The Storage page, built from the shared settings controls.
 
 use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::component::Disableable as _;
@@ -10,8 +11,14 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::model::{CleanupEntry, format_bytes};
+use super::model::{CleanupEntry, CleanupReport, DatabaseNotice, format_bytes};
 use super::{CleanupState, LoadState, OnMutation, StorageModel, copy};
+use crate::data::{ENVIRONMENT_MAINTAIN, SETTINGS_WRITE};
+use crate::live::commands::reason;
+use crate::live::{self, Live};
+use crate::screens::settings::connected::{
+    Notice, ServerState, holds_scope, ready_config, update_settings,
+};
 use crate::theme::Theme;
 use crate::ui::{
     AlertDialog, Button, ButtonSize, ButtonVariant, Choice, InputField, SettingResetButton,
@@ -32,6 +39,18 @@ pub struct StorageScreen {
     enabling: Option<&'static str>,
     advanced_open: bool,
     last_run_open: bool,
+    /// Present in the running app, which reads the server; the pictures have none.
+    server: Option<Server>,
+    notice: Option<Notice>,
+}
+
+struct Server {
+    /// What the page changed and has not sent yet.
+    queue: Arc<Mutex<Vec<Value>>>,
+    settings: Value,
+    report: Option<Task<()>>,
+    database: Option<Task<()>>,
+    _live: Subscription,
 }
 
 impl StorageScreen {
@@ -44,6 +63,157 @@ impl StorageScreen {
             enabling: None,
             advanced_open: false,
             last_run_open: false,
+            server: None,
+            notice: None,
+        }
+    }
+
+    /// The page of the server this app is connected to.
+    pub fn connected(cx: &mut Context<Self>) -> Self {
+        let queue = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&queue);
+        let on_mutation: OnMutation = Arc::new(move |action| {
+            if let Ok(mut queue) = sink.lock() {
+                queue.push(action.clone());
+            }
+        });
+        let mut screen = Self::new(
+            Theme::installed(cx).clone(),
+            StorageModel::default(),
+            on_mutation,
+        );
+        screen.server = Some(Server {
+            queue,
+            settings: Value::Null,
+            report: None,
+            database: None,
+            _live: cx.observe_global::<Live>(|this, cx| {
+                this.sync(cx);
+                cx.notify();
+            }),
+        });
+        screen.sync(cx);
+        screen
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let (Some(server), Some(config)) = (&mut self.server, ready_config(cx)) else {
+            return;
+        };
+        self.model.can_write = holds_scope(SETTINGS_WRITE, cx);
+        self.model.environment_label = config["environment"]["label"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        if server.settings != config["settings"] {
+            server.settings = config["settings"].clone();
+            self.model.apply(&server.settings);
+            self.inputs.clear();
+            self.enabling = None;
+        }
+        if server.report.is_none() {
+            self.model.report_loading = true;
+            server.report = Some(live::follow(
+                cx,
+                "server.getStorageCleanupReport",
+                json!({}),
+                |this: &mut Self, report, cx| {
+                    this.model.report =
+                        (!report.is_null()).then(|| CleanupReport::from_json(&report));
+                    this.model.report_loading = false;
+                    this.model.report_failed = false;
+                    cx.notify();
+                },
+                |this, error, cx| {
+                    if let Some(server) = &mut this.server {
+                        server.report = None;
+                    }
+                    this.model.report_loading = false;
+                    this.model.report_failed = error.is_some();
+                    cx.notify();
+                },
+            ));
+        }
+        if server.database.is_none() {
+            server.database = Some(live::follow(
+                cx,
+                "server.getDatabaseStorage",
+                json!({}),
+                |this: &mut Self, status, cx| {
+                    this.model.database = DatabaseNotice::from_status(&status);
+                    if !holds_scope(ENVIRONMENT_MAINTAIN, cx)
+                        && let Some(database) = &mut this.model.database
+                    {
+                        database.can_reclaim = false;
+                    }
+                    cx.notify();
+                },
+                |this, _, _| {
+                    if let Some(server) = &mut this.server {
+                        server.database = None;
+                    }
+                },
+            ));
+        }
+    }
+
+    /// Sends what the model has asked of the server.
+    fn flush(&mut self, cx: &mut Context<Self>) {
+        let Some(server) = &self.server else {
+            return;
+        };
+        let actions: Vec<Value> = match server.queue.lock() {
+            Ok(mut queue) => queue.drain(..).collect(),
+            Err(_) => return,
+        };
+        for action in actions {
+            match action["type"].as_str() {
+                Some("updateSettings") => {
+                    update_settings(
+                        cx,
+                        action["patch"].clone(),
+                        |this: &mut Self, answer, cx| {
+                            if let Err(error) = answer {
+                                this.notice = Some(Notice::error(copy::NOT_SAVED, reason(&error)));
+                                // The server kept the old value, so the page shows it again.
+                                if let Some(server) = &mut this.server {
+                                    server.settings = Value::Null;
+                                }
+                                this.sync(cx);
+                                cx.notify();
+                            }
+                        },
+                    );
+                }
+                Some("runStorageCleanup") => live::call(
+                    cx,
+                    "server.runStorageCleanup",
+                    json!({}),
+                    |this: &mut Self, answer, cx| match answer {
+                        Ok(report) => this
+                            .dispatch(json!({ "type": "cleanupFinished", "report": report }), cx),
+                        Err(error) => {
+                            this.notice = Some(Notice::error(copy::CLEANUP_FAILED, reason(&error)));
+                            this.dispatch(json!({ "type": "cleanupFailed" }), cx);
+                        }
+                    },
+                ),
+                Some("reclaimDatabaseSpace") => live::call(
+                    cx,
+                    "server.reclaimDatabaseSpace",
+                    json!({}),
+                    |this: &mut Self, answer, cx| {
+                        if let Err(error) = answer {
+                            this.model.reclaim_requested = false;
+                            let title = copy::RECLAIM_NOT_STARTED
+                                .replace("{environment}", &this.model.environment_label);
+                            this.notice = Some(Notice::error(title, reason(&error)));
+                            cx.notify();
+                        }
+                    },
+                ),
+                _ => {}
+            }
         }
     }
 
@@ -53,11 +223,13 @@ impl StorageScreen {
 
     fn dispatch(&mut self, action: Value, cx: &mut Context<Self>) {
         self.model.mutate(action, &self.on_mutation);
+        self.flush(cx);
         cx.notify();
     }
 
     fn update(&mut self, patch: Value, cx: &mut Context<Self>) {
         self.model.update(patch, &self.on_mutation);
+        self.flush(cx);
         cx.notify();
     }
 
@@ -101,6 +273,7 @@ impl StorageScreen {
             if self.enabling == Some(key) {
                 self.enabling = None;
             }
+            self.flush(cx);
         }
         cx.notify();
     }
@@ -205,6 +378,7 @@ impl StorageScreen {
                 } else {
                     this.enabling = None;
                     this.model.set_retention(key, None, &this.on_mutation);
+                    this.flush(cx);
                 }
                 cx.notify();
             }));
@@ -772,7 +946,22 @@ fn format_gib(bytes: u64) -> String {
 
 impl Render for StorageScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = self.page(window, cx);
+        if self.server.is_some() {
+            self.theme = Theme::installed(cx).clone();
+        }
+        let blocked = ServerState::read(cx)
+            .notice()
+            .filter(|_| self.server.is_some());
+        let mut page = match blocked {
+            Some(blocked) => SettingsPageContainer::new("settings-storage-page").child(blocked),
+            None => self.page(window, cx),
+        };
+        if let Some(notice) = &self.notice {
+            page = page.child(notice.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.notice = None;
+                cx.notify();
+            })));
+        }
         let dialog = self.reclaim_dialog(cx);
         div()
             .relative()
