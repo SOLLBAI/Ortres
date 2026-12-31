@@ -1,6 +1,8 @@
 //! A searchable list in a popup, as the web app's `Combobox` with a search field: type to
 //! narrow, arrows to move, Enter to choose. The popover around it closes with Escape.
 
+#![allow(dead_code)] // TEMP
+
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName;

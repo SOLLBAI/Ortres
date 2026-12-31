@@ -166,8 +166,14 @@ impl SidebarView {
             .push(cx.observe_global::<Live>(Self::follow));
         this._tick = Some(cx.spawn(async move |this, cx| {
             loop {
-                let wait = MINUTE_MS - now_ms().rem_euclid(MINUTE_MS);
-                let wait = Duration::from_millis(wait.unsigned_abs());
+                let now = now_ms();
+                let minute = MINUTE_MS - now.rem_euclid(MINUTE_MS);
+                // A snoozed thread comes back on its second, not on the next whole minute.
+                let Ok(wake) = this.read_with(cx, |this, _| this.list.next_wake_ms) else {
+                    return;
+                };
+                let wake = wake.map_or(minute, |wake| (wake - now).clamp(1, minute));
+                let wait = Duration::from_millis(wake.unsigned_abs());
                 cx.background_executor().timer(wait).await;
                 // Ages, wake times and "today" move with the minute.
                 if this.update(cx, |this, cx| this.rebuild(cx)).is_err() {
