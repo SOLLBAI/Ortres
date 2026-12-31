@@ -14,6 +14,7 @@ use super::strings as copy;
 use crate::live::{Live, PreferencesError, save_preferences};
 use crate::theme::{
     Appearance, Contrast, DarkStyle, DiffColorScheme, FontPreferences, Theme, ThemeIdPalette,
+    platform_code_font, platform_interface_font,
 };
 
 const THEME: &str = "ortres:theme";
@@ -316,23 +317,28 @@ impl Library {
 
     pub fn painted(&self, appearance: Appearance, colors: Option<&Colors>) -> Theme {
         let values = &self.values;
-        let text = |key: &str| {
-            let name = values[key].as_str().unwrap_or_default().trim();
-            (!name.is_empty()).then(|| name.to_owned())
+        // The user's own families come before the one of the platform, as in the web app's CSS.
+        let family = |key: &str, platform: &str| {
+            let names = values[key].as_str().unwrap_or_default().trim();
+            if names.is_empty() {
+                platform.to_owned()
+            } else {
+                format!("{names}, {platform}")
+            }
         };
         let size = |key: &str, fallback: f32| values[key].as_f64().map_or(fallback, |it| it as f32);
-        let code = text("fontFamilyCode");
+        let code = family("fontFamilyCode", platform_code_font());
         let fonts = FontPreferences {
             interface_font_size: size("fontSizeInterface", 16.),
             prompt_font_size: size("fontSizePrompt", 14.),
             code_font_size: size("fontSizeCode", 13.),
             terminal_font_size: size("fontSizeTerminal", 12.),
-            interface_font_family: if values["fontMonospace"] == true {
+            interface_font_family: Some(if values["fontMonospace"] == true {
                 code.clone()
             } else {
-                text("fontFamilySans")
-            },
-            code_font_family: code,
+                family("fontFamilySans", platform_interface_font())
+            }),
+            code_font_family: Some(code),
         };
         let contrast = values["appearanceContrast"].as_u64().unwrap_or(100);
         let diff = if values["diffColorScheme"] == "blue-orange" {
@@ -461,6 +467,7 @@ pub fn apply(cx: &mut App) {
     cx.defer(|cx| {
         let library = Library::read(cx);
         let theme = super::editor::painted(&library, cx).unwrap_or_else(|| library.theme());
+        let theme = theme.with_installed_fonts(cx);
         if cx.try_global::<Theme>() != Some(&theme) {
             crate::shell::set_theme(theme, cx);
         }
