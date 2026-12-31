@@ -16,8 +16,8 @@ use self::entry::{Kind, WorkKind};
 pub use self::folds::{Fold, FoldLabel};
 use crate::composer_dispatch::is_compact_command;
 use crate::store::{Row, ThreadProjection};
-use ortres_shared::date_parse::date_parse;
 use crate::thread_workflows::{active_run, activity_run, is_active_run, run_status};
+use ortres_shared::date_parse::date_parse;
 
 /// `ToolCallVisibility`
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

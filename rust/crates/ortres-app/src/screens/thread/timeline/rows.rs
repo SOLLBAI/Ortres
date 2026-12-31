@@ -479,7 +479,8 @@ impl Rows {
                 same.resize(self.items.len() - kept_rows, true);
             } else {
                 let start = self.items.len();
-                self.push_working(index, projection);
+                self.items
+                    .extend(working_before(self.working, index, projection));
                 let shown = Shown {
                     row: &next[index],
                     entry: &self.entries[index],
@@ -495,7 +496,8 @@ impl Rows {
             }
             self.ends.push(self.items.len());
         }
-        self.push_working(next.len(), projection);
+        self.items
+            .extend(working_before(self.working, next.len(), projection));
         self.push_live(projection, i18n);
         let end = kept_rows + same.len();
         same.extend(self.items[end..].iter().map(|built| {
@@ -559,14 +561,6 @@ impl Rows {
         Ok(None)
     }
 
-    fn push_working(&mut self, before: usize, projection: &ThreadProjection) {
-        if let Some((_, since)) = self.working.filter(|(at, _)| *at == before) {
-            let kind = RowKind::Working(since);
-            let row = headed("working-indicator-row", &projection.thread, kind);
-            self.items.push(row);
-        }
-    }
-
     /// The row after the last item's; the next sync drops it with what follows the kept rows.
     fn push_live(&mut self, projection: &ThreadProjection, i18n: &I18n) {
         let has_activity = self
@@ -589,6 +583,16 @@ impl Rows {
         self.items
             .push(headed("live-activity-row", &projection.thread, kind));
     }
+}
+
+fn working_before(
+    working: Option<(usize, Option<i64>)>,
+    entry: usize,
+    projection: &ThreadProjection,
+) -> Option<TimelineRow> {
+    let (_, since) = working.filter(|(at, _)| *at == entry)?;
+    let kind = RowKind::Working(since);
+    Some(headed("working-indicator-row", &projection.thread, kind))
 }
 
 fn author(item: &Row) -> Author {
