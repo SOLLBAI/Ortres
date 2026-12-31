@@ -170,48 +170,33 @@ fn source_copy_exists_in_the_web_access_files() {
     let squash = |text: &str| text.split_whitespace().collect::<String>();
     let sources = squash(&sources);
     for text in [
+        copy::AUTHORIZED_CLIENTS,
         copy::CONNECT_DEVICES,
         copy::CREATE_PAIRING_LINK,
+        copy::CREATE_PAIRING_LINK_DESCRIPTION,
         copy::CREATE_LINK,
-        copy::CREATE_LINK_DESCRIPTION,
         copy::CLIENT_LABEL,
         copy::CLIENT_LABEL_PLACEHOLDER,
         copy::PERMISSIONS,
         copy::PERMISSIONS_DESCRIPTION,
         copy::READ_ONLY,
         copy::STANDARD,
-        copy::SELECT_PERMISSION,
-        copy::SHARE,
-        copy::COPY_CODE,
-        copy::COPY_LINK,
-        copy::COPY_CODE_ONLY,
         copy::SHOW_LINK,
         copy::SHOW_CODE,
         copy::DONE,
         copy::CANCEL,
+        copy::COPY_CODE,
+        copy::PAIRING_CODE,
+        copy::PAIRING_LINK,
+        copy::THIS_DEVICE,
         copy::APPROVE,
         copy::DENY,
         copy::REVOKE,
         copy::REVOKE_OTHERS,
-        copy::REVOKING,
-        copy::SAVING,
-        copy::CREATING,
-        copy::PAIRING_CODE,
-        copy::PAIRING_LINK,
-        copy::HOSTED_APP_PAIRING_LINK,
-        copy::PAIRING_LINK_SCOPES,
-        copy::CLIENT_SCOPES,
-        copy::GRANTED_SCOPES,
-        copy::THIS_DEVICE,
-        copy::USE_IN_ANOTHER_APP,
-        copy::REACH_THIS_MACHINE,
-        copy::REACHABLE_AT,
-        copy::DEFAULT,
-        copy::NO_LINKS,
-        copy::NO_CONNECT_DEVICES,
-        copy::NOT_CONNECTED,
-        copy::CONNECTED,
         copy::TRUSTED_SINCE,
+        copy::NO_LINKS,
+        copy::APPROVE_ONLY_IF,
+        copy::WAITING_FOR_APPROVAL,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -220,10 +205,18 @@ fn source_copy_exists_in_the_web_access_files() {
     }
 }
 
+#[test]
+fn the_header_counts_clients_and_links_and_times_stop_at_the_minute() {
+    assert_eq!(view::summary(1, 0), "1 client");
+    assert_eq!(view::summary(2, 1), "2 clients · 1 pairing link");
+    assert_eq!(view::minute("2026-01-01T09:00:00Z"), "2026-01-01 09:00");
+}
+
 #[gpui_kit::test]
 fn renders_all_access_lists_in_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let model = AccessModel::recorded();
         let screen_theme = theme.clone();
         let opening = cx.update(|cx| open_screen(cx, screen_theme, model, Arc::new(|_| {})));

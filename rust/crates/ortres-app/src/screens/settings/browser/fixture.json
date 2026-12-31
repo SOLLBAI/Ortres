@@ -1,19 +1,25 @@
 {
   "settings": {
-    "agentBrowserAccess": "allow",
     "browserProfiles": [
-      { "id": "profile-default", "name": "Default" }
+      {
+        "id": "work",
+        "name": "Work",
+        "kind": "persistent"
+      }
     ],
-    "browserLinkTarget": "preview",
+    "browserLinkTarget": "system",
     "browserAutoShowFloatingPreview": true,
-    "browserSleepAfterMinutes": 30,
+    "browserSleepAfterMinutes": 10,
     "browserSearchEngine": "duckduckgo",
-    "browserDefaultViewport": { "_tag": "fill" },
+    "browserDefaultViewport": {
+      "_tag": "fill"
+    },
     "browserDefaultZoomFactor": 1.0,
     "browserDefaultAppearance": "system",
     "browserRecordingFrameRate": 30,
     "browserRecordingShowKeyPresses": false,
-    "browserRecordingShowMousePresses": false
+    "browserRecordingShowMousePresses": false,
+    "enableAgentBrowserAccess": true
   },
   "desktop": true,
   "canWrite": true,
@@ -21,10 +27,18 @@
   "importSource": {
     "browser": "chrome",
     "profiles": [
-      { "id": "p1", "name": "Work", "directory": "Default", "cookieCount": 12 }
+      {
+        "id": "p1",
+        "name": "Work",
+        "directory": "Default",
+        "cookieCount": 12
+      }
     ]
   },
   "importTargetProfiles": [
-    { "id": "profile-default", "name": "Default" }
+    {
+      "id": "default",
+      "name": "Default"
+    }
   ]
 }

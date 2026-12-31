@@ -40,9 +40,10 @@ fn recorded_fixture_has_all_browser_settings() {
     assert_eq!(model.state, LoadState::Ready);
     assert!(model.desktop);
     assert!(model.can_write);
-    assert_eq!(model.agent_browser_access, "allow");
-    assert_eq!(model.profiles.len(), 1);
-    assert_eq!(model.sleep_after_minutes, 30);
+    assert!(model.agent_browser_access);
+    let names: Vec<&str> = model.profiles.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["Default", "Incognito", "Work"]);
+    assert_eq!(model.sleep_after_minutes, 10);
     assert_eq!(model.recording_frame_rate, 30);
     assert!(!model.recording_show_key_presses);
     assert_eq!(model.import_source_profiles.len(), 1);
@@ -59,14 +60,14 @@ fn changing_a_browser_setting_sends_the_expected_patch() {
         &[("browserRecordingShowKeyPresses", json!(true))],
         &on_mutation,
     );
-    model.mutate(&[("agentBrowserAccess", json!("blocked"))], &on_mutation);
+    model.mutate(&[("enableAgentBrowserAccess", json!(false))], &on_mutation);
     assert_eq!(model.sleep_after_minutes, 15);
     assert!(model.recording_show_key_presses);
-    assert_eq!(model.agent_browser_access, "blocked");
+    assert!(!model.agent_browser_access);
     let sent = sent.lock().unwrap();
     assert_eq!(sent[0], json!({ "browserSleepAfterMinutes": 15 }));
     assert_eq!(sent[1], json!({ "browserRecordingShowKeyPresses": true }));
-    assert_eq!(sent[2], json!({ "agentBrowserAccess": "blocked" }));
+    assert_eq!(sent[2], json!({ "enableAgentBrowserAccess": false }));
 }
 
 #[test]
@@ -94,6 +95,36 @@ fn read_only_and_unavailable_states_send_nothing_and_map_correctly() {
     );
     assert!(sent.lock().unwrap().is_empty());
     assert!(model.auto_show_floating_preview);
+}
+
+#[test]
+fn defaults_are_those_of_the_contract() {
+    let model = BrowserModel::from_fixture(&json!({}));
+    assert!(model.agent_browser_access && model.auto_show_floating_preview);
+    assert_eq!(model.link_target, "system");
+    assert_eq!(model.sleep_after_minutes, 10);
+    assert_eq!(model.search_engine, "duckduckgo");
+    assert_eq!(model.viewport, Viewport::Fill);
+    assert_eq!(model.recording_frame_rate, 30);
+    assert_eq!(model.default_profile_id, "default");
+}
+
+#[test]
+fn viewports_store_what_the_contract_reads() {
+    let phone = Viewport::Fill.picked("iphone-se").unwrap();
+    assert_eq!(
+        phone.to_value(),
+        json!({ "_tag": "preset", "width": 375, "height": 667, "presetId": "iphone-se" })
+    );
+    assert_eq!(Viewport::from_value(&phone.to_value()), phone);
+    assert_eq!(
+        phone.picked("responsive").unwrap().to_value(),
+        json!({ "_tag": "freeform", "width": 375, "height": 667 })
+    );
+    assert_eq!(Viewport::freeform(239, 500), None);
+    assert_eq!(Viewport::freeform(3840, 3840), None);
+    assert!(is_search_url_template("https://example.com/?q=%s"));
+    assert!(!is_search_url_template("ftp://example.com/?q=%s"));
 }
 
 #[test]
@@ -179,6 +210,9 @@ fn source_copy_exists_in_the_web_browser_files() {
         "apps/web/src/components/settings/IntegrationsSettings.tsx",
         "apps/web/src/components/settings/BrowserImportWizard.tsx",
         "apps/web/src/components/settings/browserImportWizard.logic.ts",
+        "apps/web/src/components/settings/settingsSearch.ts",
+        "apps/web/src/components/settings/AdvancedSettings.tsx",
+        "packages/contracts/src/browserProfile.ts",
     ] {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
@@ -196,35 +230,57 @@ fn source_copy_exists_in_the_web_browser_files() {
         copy::RESET_AUTO_SHOW_FLOATING_PREVIEW,
         copy::SLEEP_HIDDEN_TABS,
         copy::RESET_SLEEPING_TABS,
-        copy::NEW_PROFILE,
         copy::DEFAULT,
-        copy::REMOVE_PROFILE,
-        copy::REMOVING,
-        copy::CONNECT_BEFORE_REMOVE,
-        copy::PROFILE_DATA_NOT_DELETED,
-        copy::FULL_DISK_ACCESS,
-        copy::PROFILE_UNAVAILABLE,
-        copy::PROFILE_LIMIT,
-        copy::FROM,
-        copy::INTO,
-        copy::CREATED_FOR_COOKIES,
-        copy::EXISTING_PROFILE,
-        copy::IMPORT,
-        copy::IMPORTING_COOKIES,
-        copy::MAY_TAKE_A_MOMENT,
-        copy::CHECKING_FULL_DISK_ACCESS,
-        copy::CHECKING_BROWSER_CLOSED,
-        copy::CHECKING_ACCESS,
-        copy::CHECKING,
-        copy::NO_COOKIES_FOUND,
-        copy::NO_COOKIES,
-        copy::SKIPPED,
-        copy::DONE,
-        copy::CLOSE,
-        copy::TRY_AGAIN,
-        copy::CANCEL,
-        copy::CONTINUE,
-        copy::QUIT_BROWSER,
+        copy::INCOGNITO,
+        copy::BROWSER_PROFILES,
+        copy::PROFILES_DESCRIPTION,
+        copy::SET_AS_DEFAULT,
+        copy::OPEN_LINKS_IN,
+        copy::LINKS_DESCRIPTION,
+        copy::RESET_LINK_TARGET,
+        copy::YOUR_BROWSER,
+        copy::ORTRES,
+        copy::PREVIEW_DESCRIPTION,
+        copy::SLEEP_DESCRIPTION,
+        copy::NEVER,
+        copy::AFTER_5,
+        copy::AFTER_10,
+        copy::AFTER_30,
+        copy::AFTER_60,
+        copy::SEARCH_ENGINE,
+        copy::SEARCH_DESCRIPTION,
+        copy::RESET_SEARCH_ENGINE,
+        copy::CUSTOM,
+        copy::CUSTOM_URL,
+        copy::CUSTOM_URL_DESCRIPTION,
+        copy::CUSTOM_URL_INVALID,
+        copy::CUSTOM_URL_EXAMPLE,
+        copy::ADVANCED,
+        copy::DEFAULT_VIEWPORT,
+        copy::VIEWPORT_DESCRIPTION,
+        copy::RESET_VIEWPORT,
+        copy::FILL_PANEL,
+        copy::RESPONSIVE,
+        copy::VIEWPORT_WIDTH,
+        copy::VIEWPORT_HEIGHT,
+        copy::ROTATE_LANDSCAPE,
+        copy::ROTATE_PORTRAIT,
+        copy::DEFAULT_ZOOM,
+        copy::ZOOM_DESCRIPTION,
+        copy::RESET_ZOOM,
+        copy::DEFAULT_APPEARANCE,
+        copy::APPEARANCE_DESCRIPTION,
+        copy::RESET_APPEARANCE,
+        copy::SYSTEM,
+        copy::LIGHT,
+        copy::DARK,
+        copy::FRAME_RATE,
+        copy::FRAME_RATE_DESCRIPTION,
+        copy::RESET_FRAME_RATE,
+        copy::KEY_PRESSES,
+        copy::KEY_PRESSES_DESCRIPTION,
+        copy::MOUSE_PRESSES,
+        copy::MOUSE_PRESSES_DESCRIPTION,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -237,6 +293,7 @@ fn source_copy_exists_in_the_web_browser_files() {
 fn renders_browser_settings_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let opening =
             cx.update(|cx| open_screen(cx, theme, BrowserModel::recorded(), Arc::new(|_| {})));
         cx.run_until_parked();
