@@ -47,3 +47,19 @@ pub const SKIPPED: &str = "skipped";
 pub const DETAILS: &str = "Details";
 pub const OPEN_TERMINAL: &str = "Open terminal";
 pub const CANCEL: &str = "Cancel";
+pub const OPEN_THREAD: &str = "Open thread";
+pub const STOP_WORK: &str = "Stop";
+pub const STOPPING_WORK: &str = "Stopping...";
+pub const STOP_WORK_FAILED: &str = "Failed to stop background work";
+pub const RESTORE_BRANCH: &str = "Restore branch";
+pub const RESTORING: &str = "Restoring...";
+pub const DISMISS_BRANCH: &str = "Dismiss branch change notice";
+pub const SWITCH_FAILED: &str = "Failed to switch checkout";
+
+pub fn branch_changed(branch: &str) -> String {
+    format!("Branch changed from {branch}")
+}
+
+pub fn branch_detail(branch: &str, current: &str) -> String {
+    format!("This thread last ran on {branch}. Sending will continue on {current}.")
+}

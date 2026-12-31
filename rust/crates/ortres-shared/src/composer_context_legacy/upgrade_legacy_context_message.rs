@@ -48,7 +48,7 @@ fn trimmed_len(value: &str) -> usize {
         .count()
 }
 
-pub(crate) fn sanitize_composer_context_label(label: &str, kind: &str) -> String {
+pub fn sanitize_composer_context_label(label: &str, kind: &str) -> String {
     let separated = label.replace(['[', ']', '\\', '\r', '\n'], " ");
     let collapsed = collapse_js_spaces(&separated);
     let mut units = 0;

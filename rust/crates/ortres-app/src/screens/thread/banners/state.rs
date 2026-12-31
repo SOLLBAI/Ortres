@@ -16,6 +16,7 @@ use crate::data::StreamWatch;
 use crate::screens::thread::composer::draft::Notice;
 use crate::screens::thread::composer::state::{Composer, now_ms, preference};
 use crate::screens::thread::composer::submit::capability;
+use crate::screens::thread::git::checkout::Checkout;
 
 const CHATGPT_LIMIT_CODE: &str = "subscription_sharing_usage_limit_exceeded";
 const WORKSPACE_LIMIT_CODE: &str = "subscription_sharing_workplace_individual_usage_limit_exceeded";
@@ -87,6 +88,12 @@ pub struct Banners {
     pub(super) refreshing: bool,
     pub(super) changing_recovery: bool,
     pub(super) force_stopping: bool,
+    pub(super) checkout: Option<(Entity<Checkout>, Subscription)>,
+    /// The branch mismatch whose banner has shown, by thread and both branches.
+    pub(super) mismatch_shown: Option<String>,
+    pub(super) restoring: bool,
+    /// Holds "Stopping..." on the background work until the button can be pressed again.
+    pub(super) stopping_background: Option<Task<()>>,
     /// Draws again every second while a duration on screen grows.
     tick: Option<Task<()>>,
 }
@@ -563,6 +570,7 @@ impl Composer {
 
     /// Follows the setup of the thread's worktree, and the clock while something runs.
     pub fn follow_banners(&mut self, cx: &mut Context<Self>) {
+        self.follow_checkout(cx);
         if self.banners.follows_setup && !self.banners.asked_setup && self.is_connected(cx) {
             self.banners.asked_setup = true;
             let input = json!({ "threadId": self.thread_id() });

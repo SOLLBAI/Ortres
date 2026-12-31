@@ -4,7 +4,9 @@
 use serde_json::{Value, json};
 
 use super::patch::{Document, Section};
+use super::tool_call;
 use super::turns::Turn;
+use crate::screens::thread::page::ToolDiff;
 
 /// What the diff tab compares.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -16,6 +18,8 @@ pub enum Selection {
     /// A turn, by its run.
     Turn(String),
     Commit(String),
+    /// What one step of the agent changed.
+    Tool(ToolDiff),
 }
 
 /// One diff the server can be asked for. The same target gives the same diff.
@@ -27,6 +31,11 @@ pub enum Target {
         to: u64,
         ignore_whitespace: bool,
         revision: String,
+    },
+    Tool {
+        diff: ToolDiff,
+        /// The thread's folder, from which the files are named.
+        root: Option<String>,
     },
     Git {
         selection: Selection,
@@ -44,6 +53,10 @@ pub struct Loaded {
     pub base: Option<String>,
     pub head: Option<String>,
     pub commit_subject: Option<String>,
+    /// What the step recorded when it recorded no diff.
+    pub content: Vec<(&'static str, String)>,
+    /// The files the step changed; more than the diff has when the record left some out.
+    pub recorded_files: usize,
 }
 
 impl Target {
@@ -83,6 +96,14 @@ impl Target {
                 payload["fromTurnCount"] = (*from).into();
                 ("orchestration.getTurnDiff", payload)
             }
+            Self::Tool { diff, .. } => (
+                "orchestration.getTurnItem",
+                json!({
+                    "threadId": diff.thread,
+                    "itemId": diff.item,
+                    "revision": diff.revision,
+                }),
+            ),
             Self::Git {
                 selection,
                 cwd,
@@ -112,6 +133,7 @@ impl Target {
                     ..Loaded::default()
                 });
             }
+            Self::Tool { root, .. } => return tool_call::read(&reply, root.as_deref()),
             Self::Git { selection, .. } => selection,
         };
         let kind = match selection {
@@ -143,6 +165,7 @@ impl Target {
             base,
             head,
             commit_subject,
+            ..Loaded::default()
         })
     }
 }

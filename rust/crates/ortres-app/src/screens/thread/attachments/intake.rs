@@ -19,12 +19,15 @@ use crate::screens::thread::composer::draft::{DraftAttachment, Notice};
 use crate::screens::thread::composer::state::{BoxId, Composer};
 use crate::screens::thread::composer::submit::{MAX_INPUT_CHARS, capability};
 
+const NO_ROOM: &str = "Make room for this message's attachments in the composer before rewinding.";
+const STILL_PREPARING: &str = "Wait for attachments to finish preparing before rewinding.";
+
 /// `PROVIDER_SEND_TURN_MAX_ATTACHMENTS`
 const MAX_ATTACHMENTS: usize = 100;
 /// `PROVIDER_SEND_TURN_MAX_FILE_BYTES`
 const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
 
-fn image_format(mime_type: &str) -> Option<ImageFormat> {
+pub(crate) fn image_format(mime_type: &str) -> Option<ImageFormat> {
     Some(match mime_type {
         "image/png" => ImageFormat::Png,
         "image/jpeg" => ImageFormat::Jpeg,
@@ -45,6 +48,20 @@ fn clipboard_mime_type(format: ImageFormat) -> Option<&'static str> {
 }
 
 impl Composer {
+    /// Whether the box can take `count` files of a message that is rewound.
+    pub fn room_for(&self, count: usize) -> Result<(), &'static str> {
+        let Some(draft) = self.drafts.get(&BoxId::Thread) else {
+            return Ok(());
+        };
+        if count > 0 && !draft.preparing.is_empty() {
+            return Err(STILL_PREPARING);
+        }
+        if draft.attachments.len() + count > MAX_ATTACHMENTS {
+            return Err(NO_ROOM);
+        }
+        Ok(())
+    }
+
     /// The largest file the server takes; `None` when it takes images only.
     fn file_limit(&self, cx: &App) -> Option<u64> {
         let config = self.config(cx);
