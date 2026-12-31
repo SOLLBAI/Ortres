@@ -310,3 +310,22 @@ fn a_server_that_is_gone_is_a_card_inside_a_narrow_window(cx: &mut TestAppContex
         }
     });
 }
+
+#[gpui_kit::test]
+fn a_sent_thread_keeps_its_branch_only_when_settings_say_so(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(Some(json!({})), cx);
+    let shown = |cx: &mut VisualTestContext| {
+        composer.update(cx, |composer, cx| composer.draw_strip(cx).is_some())
+    };
+    cx.update(|_, cx| {
+        let strip = crate::screens::thread::git::recorded_strip(false, cx);
+        composer.update(cx, |composer, _| composer.strip = Some(strip));
+    });
+    assert!(!shown(cx));
+    cx.update(|_, cx| {
+        let chosen = [("persistComposerContextStrip", json!(true))];
+        crate::live::save_preferences(cx, &chosen).unwrap();
+    });
+    assert!(shown(cx));
+}

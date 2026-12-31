@@ -195,7 +195,6 @@ fn every_search_result_finds_its_row(cx: &mut TestAppContext) {
 const NOT_NATIVE: &[&str] = &[
     // No such row yet.
     "cli-command",
-    "composer-context",
     "font-smoothing",
     "html-preview-width",
     "keep-running-in-background",

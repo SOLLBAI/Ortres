@@ -23,6 +23,10 @@ pub const THREAD_DETAILS_DESCRIPTION: &str =
     "Choose what the thread details card shows. You can also right-click the card.";
 pub const RESET_THREAD_DETAILS: &str = "Reset thread details to default";
 pub const THREAD_DETAILS_ON: &str = "{enabled} of {total} on";
+pub const COMPOSER_CONTEXT: &str = "Composer context";
+pub const COMPOSER_CONTEXT_DESCRIPTION: &str =
+    "Keep branch and worktree controls below the composer after a thread starts.";
+pub const RESET_COMPOSER_CONTEXT: &str = "Reset composer context to default";
 pub const ADVANCED: &str = "Advanced";
 pub const TYPOGRAPHY: &str = "Typography";
 pub const USE_MONOSPACE_FONT: &str = "Use monospace font";

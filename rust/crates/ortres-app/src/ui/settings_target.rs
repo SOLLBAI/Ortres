@@ -48,6 +48,7 @@ const NATIVE: &[(&str, &str)] = &[
 /// The folds of `fields::advanced`, and the results that lie in each.
 const FOLDS: &[(&str, &[&str])] = &[
     ("appearance-advanced-typography", &["separate-fonts"]),
+    ("appearance-advanced-interface", &["composer-context"]),
     ("advanced", &["skills-in-slash-menu"]),
     ("worktrees-advanced", &["worktree-submodules"]),
     (

@@ -103,6 +103,7 @@ pub struct AppearanceScreen {
     notice: Option<Notice>,
     contrast: Option<(Entity<SliderState>, Subscription)>,
     is_advanced_open: bool,
+    is_interface_open: bool,
     _live: Subscription,
 }
 
@@ -158,6 +159,7 @@ impl AppearanceScreen {
             notice: None,
             contrast: None,
             is_advanced_open: false,
+            is_interface_open: false,
             _live: cx.observe_global::<Live>(|_, cx| cx.notify()),
         }
     }
@@ -424,6 +426,17 @@ fn thread_details_row(stored: &Stored, cx: &mut Context<AppearanceScreen>) -> Se
     ))
 }
 
+fn composer_context_row(stored: &Stored, cx: &mut Context<AppearanceScreen>) -> SettingsRow {
+    let setting = setting(
+        "persistComposerContextStrip",
+        copy::COMPOSER_CONTEXT,
+        copy::COMPOSER_CONTEXT_DESCRIPTION,
+        json!(false),
+        copy::RESET_COMPOSER_CONTEXT,
+    );
+    fields::switch(&setting, stored, cx)
+}
+
 impl Render for AppearanceScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut stored = self.stored(cx);
@@ -451,6 +464,18 @@ impl Render for AppearanceScreen {
             .child(chat_width_row(&stored, cx))
             .child(thread_details_row(&stored, cx))
             .child(effort_row(&stored, cx));
+        let advanced = if self.is_interface_open {
+            vec![composer_context_row(&stored, cx).into_any_element()]
+        } else {
+            Vec::new()
+        };
+        let interface = interface.child(fields::advanced(
+            "appearance-advanced-interface",
+            advanced,
+            self.is_interface_open,
+            cx,
+            |this| this.is_interface_open = !this.is_interface_open,
+        ));
         page.child(interface)
             .child(self.typography(&stored, window, cx))
     }
