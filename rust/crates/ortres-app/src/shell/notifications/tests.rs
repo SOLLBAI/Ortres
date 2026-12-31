@@ -1,6 +1,6 @@
 use core::prelude::v1::test;
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{AppContext as _, SystemNotificationResponse, TestAppContext};
 use ortres_client::store::Row;
 use serde_json::{Value, json};
 
