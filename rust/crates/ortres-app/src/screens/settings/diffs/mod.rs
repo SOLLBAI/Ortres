@@ -1,18 +1,19 @@
 //! Settings → Diffs and Worktrees (S13, #4177): diff layout/whitespace/file state, worktree
 //! creation/branch naming and t3.json worktree layout approvals from `DiffsSettingsPanel`,
 //! `WorktreesSettings.tsx`, `BranchNamingSettings.tsx` and `ProjectWorktreeLayoutSettings.tsx`.
-//! Recorded fixture state, one mutation callback (F4 server settings/filesystem commands), F2
-//! theme tokens, private controls per F3 #4145 until F3 lands.
 
 pub mod strings;
 
 use std::sync::Arc;
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::theme::Theme;
+use crate::ui::{
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, SettingResetButton,
+    SettingsPageContainer, SettingsRow, SettingsSection, Switch,
+};
 
 pub use strings as copy;
 
@@ -65,7 +66,7 @@ impl Default for DiffsModel {
             can_write_all: true,
             can_approve_layout: true,
             is_project_scope: false,
-            diff_layout: "split".to_owned(),
+            diff_layout: "stacked".to_owned(),
             diff_ignore_whitespace: true,
             diff_files_collapsed: true,
             new_worktrees_start_from_origin: true,
@@ -312,356 +313,303 @@ impl DiffsScreen {
     }
 }
 
+impl DiffsScreen {
+    fn mutate(&mut self, key: &'static str, value: Value, cx: &mut Context<Self>) {
+        let on_mutation = Arc::clone(&self.on_mutation);
+        self.model
+            .mutate(json!({ "key": key, "value": value }), &on_mutation);
+        cx.notify();
+    }
+
+    fn switch(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        checked: bool,
+        cx: &mut Context<Self>,
+    ) -> Switch {
+        Switch::new(format!("diffs-{key}"))
+            .checked(checked)
+            .disabled(!self.model.can_mutate())
+            .aria_label(label)
+            .on_change(cx.listener(move |this, next: &bool, _: &mut Window, cx| {
+                this.mutate(key, json!(next), cx);
+            }))
+    }
+
+    fn choice(
+        &self,
+        key: &'static str,
+        label: &'static str,
+        value: &str,
+        options: &[(&'static str, &'static str)],
+        cx: &mut Context<Self>,
+    ) -> Choice {
+        Choice::new(format!("diffs-{key}"), value.to_owned())
+            .options(options.iter().copied())
+            .disabled(!self.model.can_mutate())
+            .aria_label(label)
+            .on_pick(
+                cx.listener(move |this, value: &SharedString, _: &mut Window, cx| {
+                    let value = match value.as_ref() {
+                        "true" => json!(true),
+                        "false" => json!(false),
+                        text => json!(text),
+                    };
+                    this.mutate(key, value, cx);
+                }),
+            )
+    }
+
+    /// Adds the reset button when the value is not the default one.
+    fn with_reset(
+        &self,
+        row: SettingsRow,
+        key: &'static str,
+        label: &'static str,
+        current: Value,
+        default: Value,
+        cx: &mut Context<Self>,
+    ) -> SettingsRow {
+        if current == default || !self.model.can_mutate() {
+            return row;
+        }
+        row.reset_action(
+            SettingResetButton::new(format!("diffs-reset-{key}"), label).on_click(cx.listener(
+                move |this, _: &ClickEvent, _: &mut Window, cx| {
+                    this.mutate(key, default.clone(), cx);
+                },
+            )),
+        )
+    }
+
+    fn diff_section(&self, defaults: &DiffsModel, cx: &mut Context<Self>) -> SettingsSection {
+        let model = &self.model;
+        let layout = SettingsRow::new("diff-layout", copy::DIFF_LAYOUT)
+            .description(copy::DIFF_LAYOUT_DESCRIPTION)
+            .control(self.choice(
+                "diffLayout",
+                copy::DIFF_LAYOUT,
+                &model.diff_layout,
+                &[("stacked", copy::STACKED), ("split", copy::SPLIT)],
+                cx,
+            ));
+        let whitespace = SettingsRow::new("diff-whitespace", copy::HIDE_WHITESPACE)
+            .description(copy::HIDE_WHITESPACE_DESCRIPTION)
+            .control(self.switch(
+                "diffIgnoreWhitespace",
+                copy::HIDE_WHITESPACE,
+                model.diff_ignore_whitespace,
+                cx,
+            ));
+        let files = SettingsRow::new("diff-files", copy::DEFAULT_DIFF_FILE_STATE)
+            .description(copy::DEFAULT_DIFF_FILE_STATE_DESCRIPTION)
+            .control(self.choice(
+                "diffFilesCollapsed",
+                copy::DEFAULT_DIFF_FILE_STATE,
+                if model.diff_files_collapsed {
+                    "true"
+                } else {
+                    "false"
+                },
+                &[("true", copy::COLLAPSED), ("false", copy::EXPANDED)],
+                cx,
+            ));
+        SettingsSection::new("diffs", copy::DIFFS)
+            .child(self.with_reset(
+                layout,
+                "diffLayout",
+                copy::RESET_DIFF_LAYOUT,
+                json!(model.diff_layout),
+                json!(defaults.diff_layout),
+                cx,
+            ))
+            .child(self.with_reset(
+                whitespace,
+                "diffIgnoreWhitespace",
+                copy::RESET_DIFF_WHITESPACE,
+                json!(model.diff_ignore_whitespace),
+                json!(defaults.diff_ignore_whitespace),
+                cx,
+            ))
+            .child(self.with_reset(
+                files,
+                "diffFilesCollapsed",
+                copy::RESET_DEFAULT_DIFF_FILE_STATE,
+                json!(model.diff_files_collapsed),
+                json!(defaults.diff_files_collapsed),
+                cx,
+            ))
+    }
+
+    fn creation_section(&self, defaults: &DiffsModel, cx: &mut Context<Self>) -> SettingsSection {
+        let model = &self.model;
+        let row = SettingsRow::new("worktrees-remote", copy::START_FROM_REMOTE)
+            .description(copy::START_FROM_REMOTE_DESCRIPTION)
+            .control(self.switch(
+                "newWorktreesStartFromOrigin",
+                copy::START_FROM_REMOTE,
+                model.new_worktrees_start_from_origin,
+                cx,
+            ));
+        SettingsSection::new("worktree-creation", copy::CREATION).child(self.with_reset(
+            row,
+            "newWorktreesStartFromOrigin",
+            copy::RESET_START_FROM_REMOTE,
+            json!(model.new_worktrees_start_from_origin),
+            json!(defaults.new_worktrees_start_from_origin),
+            cx,
+        ))
+    }
+
+    fn branches_section(&self, defaults: &DiffsModel, cx: &mut Context<Self>) -> SettingsSection {
+        let model = &self.model;
+        let mode = model.branch_naming_mode.as_str();
+        let naming = SettingsRow::new("branch-naming", copy::WORKTREE_BRANCH_NAMING)
+            .description(if mode == "semantic" {
+                copy::SEMANTIC_DESCRIPTION
+            } else {
+                copy::BRANCH_NAMING_DESCRIPTION
+            })
+            .control(self.choice(
+                "branchNamingMode",
+                copy::WORKTREE_BRANCH_NAMING,
+                mode,
+                &[
+                    ("static", copy::STATIC_PREFIX),
+                    ("semantic", copy::SEMANTIC_PREFIX),
+                    ("custom", copy::CUSTOM_INSTRUCTIONS),
+                ],
+                cx,
+            ));
+        let section = SettingsSection::new("branches", copy::BRANCHES).child(self.with_reset(
+            naming,
+            "branchNamingMode",
+            copy::RESET_BRANCH_NAMING,
+            json!(model.branch_naming_mode),
+            json!(defaults.branch_naming_mode),
+            cx,
+        ));
+        match mode {
+            "static" => {
+                let prefix = if model.branch_name_prefix.is_empty() {
+                    copy::NO_PREFIX.to_owned()
+                } else {
+                    model.branch_name_prefix.clone()
+                };
+                let row = SettingsRow::new("branch-prefix", copy::BRANCH_PREFIX)
+                    .description(copy::BRANCH_PREFIX_DESCRIPTION)
+                    .control(div().text_sm().child(prefix));
+                section.child(self.with_reset(
+                    row,
+                    "branchNamePrefix",
+                    copy::RESET_BRANCH_PREFIX,
+                    json!(model.branch_name_prefix),
+                    json!(defaults.branch_name_prefix),
+                    cx,
+                ))
+            }
+            "custom" => {
+                let row = SettingsRow::new("branch-instructions", copy::BRANCH_INSTRUCTIONS)
+                    .description(copy::BRANCH_INSTRUCTIONS_DESCRIPTION)
+                    .status(model.branch_name_instructions.clone());
+                section.child(self.with_reset(
+                    row,
+                    "branchNameInstructions",
+                    copy::RESET_BRANCH_INSTRUCTIONS,
+                    json!(model.branch_name_instructions),
+                    json!(defaults.branch_name_instructions),
+                    cx,
+                ))
+            }
+            _ => section,
+        }
+    }
+
+    fn layout_section(&self, cx: &mut Context<Self>) -> SettingsSection {
+        let mut section = SettingsSection::new("worktree-layout", copy::WORKTREE_LAYOUT);
+        for command in &self.model.layout_commands {
+            let (status, variant) = if self.model.policy_denial.is_some() {
+                (copy::OFF, BadgeVariant::Secondary)
+            } else if command.approved {
+                (copy::APPROVED, BadgeVariant::Success)
+            } else {
+                (copy::NEEDS_APPROVAL, BadgeVariant::Warning)
+            };
+            let kind = command.kind.clone();
+            section = section.child(
+                SettingsRow::new(
+                    format!("layout-row-{}", command.kind),
+                    DiffsModel::command_title(&command.kind),
+                )
+                .description(command.command.clone())
+                .control(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            Badge::new(format!("layout-status-{}", command.kind), status)
+                                .variant(variant),
+                        )
+                        .child(
+                            Button::new(format!("layout-{}", command.kind))
+                                .label(if command.approved {
+                                    copy::REVOKE
+                                } else {
+                                    copy::APPROVE
+                                })
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .disabled(!self.model.can_approve(command))
+                                .on_click(cx.listener(
+                                    move |this, _: &ClickEvent, _: &mut Window, cx| {
+                                        this.mutate("toggleLayoutApproval", json!(kind), cx);
+                                    },
+                                )),
+                        ),
+                ),
+            );
+        }
+        section
+    }
+}
+
 impl Render for DiffsScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme.clone();
-        let muted = theme.colors.muted_foreground;
-        let enabled = self.model.can_mutate();
-        let button = |id: String,
-                      label: &'static str,
-                      action: Value,
-                      disabled: bool,
-                      cx: &mut Context<Self>| {
-            div()
-                .id(SharedString::from(id))
-                .px_2()
-                .py_1()
-                .rounded(theme.sizes.radius_sm)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.secondary)
-                .text_color(theme.colors.secondary_foreground)
-                .when(enabled && !disabled, |el| {
-                    el.cursor_pointer().on_click(cx.listener(
-                        move |this, _: &ClickEvent, _: &mut Window, cx| {
-                            let on = Arc::clone(&this.on_mutation);
-                            this.model.mutate(action.clone(), &on);
-                            cx.notify();
-                        },
-                    ))
-                })
-                .child(label)
-                .into_any_element()
+        let notice = match self.model.state {
+            LoadState::Loading => Some(copy::LOADING),
+            LoadState::Failed => Some(copy::ERROR),
+            LoadState::Disconnected => Some(copy::DISCONNECTED),
+            LoadState::NoPermission => Some(copy::NO_PERMISSION),
+            LoadState::Ready => None,
         };
-        let row = |title: String, description: String, control: AnyElement| {
-            div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .gap_4()
-                .py_3()
-                .border_b_1()
-                .border_color(theme.colors.border)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().child(title))
-                        .when(!description.is_empty(), |el| {
-                            el.child(
-                                div()
-                                    .text_size(theme.typography.text_2xs)
-                                    .text_color(muted)
-                                    .child(description),
-                            )
-                        }),
-                )
-                .child(control)
-                .into_any_element()
-        };
-        let card = |rows: Vec<AnyElement>| {
-            div()
-                .flex()
-                .flex_col()
-                .rounded(theme.sizes.radius_xl)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.card)
-                .px_4()
-                .children(rows)
-                .into_any_element()
-        };
-        let content: AnyElement = match self.model.state {
-            LoadState::Loading => div()
-                .text_color(muted)
-                .child(copy::LOADING)
-                .into_any_element(),
-            LoadState::Failed => div()
-                .text_color(muted)
-                .child(copy::ERROR)
-                .into_any_element(),
-            LoadState::Disconnected => div()
-                .text_color(muted)
-                .child(copy::DISCONNECTED)
-                .into_any_element(),
-            LoadState::NoPermission => div()
-                .text_color(muted)
-                .child(copy::NO_PERMISSION)
-                .into_any_element(),
-            LoadState::Ready => {
-                let mut sections = Vec::new();
-                let diff_rows = vec![
-                    row(
-                        copy::DIFF_LAYOUT.to_owned(),
-                        copy::DIFF_LAYOUT_DESCRIPTION.to_owned(),
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(button(
-                                "diffs-layout-stacked".to_owned(),
-                                copy::STACKED,
-                                json!({ "key": "diffLayout", "value": "stacked" }),
-                                false,
-                                cx,
-                            ))
-                            .child(button(
-                                "diffs-layout-split".to_owned(),
-                                copy::SPLIT,
-                                json!({ "key": "diffLayout", "value": "split" }),
-                                false,
-                                cx,
-                            ))
-                            .into_any_element(),
-                    ),
-                    row(
-                        copy::HIDE_WHITESPACE.to_owned(),
-                        copy::HIDE_WHITESPACE_DESCRIPTION.to_owned(),
-                        button(
-                            "diffs-whitespace".to_owned(),
-                            if self.model.diff_ignore_whitespace {
-                                copy::ON
-                            } else {
-                                copy::OFF
-                            },
-                            json!({ "key": "diffIgnoreWhitespace", "value": !self.model.diff_ignore_whitespace }),
-                            false,
-                            cx,
-                        ),
-                    ),
-                    row(
-                        copy::DEFAULT_DIFF_FILE_STATE.to_owned(),
-                        copy::DEFAULT_DIFF_FILE_STATE_DESCRIPTION.to_owned(),
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(button(
-                                "diffs-files-expanded".to_owned(),
-                                copy::EXPANDED,
-                                json!({ "key": "diffFilesCollapsed", "value": false }),
-                                false,
-                                cx,
-                            ))
-                            .child(button(
-                                "diffs-files-collapsed".to_owned(),
-                                copy::COLLAPSED,
-                                json!({ "key": "diffFilesCollapsed", "value": true }),
-                                false,
-                                cx,
-                            ))
-                            .into_any_element(),
-                    ),
-                ];
-                sections.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(theme.typography.text_2xs)
-                                .text_color(muted)
-                                .child(copy::DIFFS),
-                        )
-                        .child(card(diff_rows))
-                        .into_any_element(),
-                );
-                let creation_rows = vec![
-                    row(
-                        copy::START_FROM_REMOTE.to_owned(),
-                        copy::START_FROM_REMOTE_DESCRIPTION.to_owned(),
-                        button(
-                            "worktrees-start-remote".to_owned(),
-                            if self.model.new_worktrees_start_from_origin {
-                                copy::ON
-                            } else {
-                                copy::OFF
-                            },
-                            json!({ "key": "newWorktreesStartFromOrigin", "value": !self.model.new_worktrees_start_from_origin }),
-                            false,
-                            cx,
-                        ),
-                    ),
-                    row(
-                        copy::WORKTREE_BRANCH_NAMING.to_owned(),
-                        if self.model.branch_naming_mode == "semantic" {
-                            copy::SEMANTIC_DESCRIPTION.to_owned()
-                        } else {
-                            copy::BRANCH_NAMING_DESCRIPTION.to_owned()
-                        },
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(button(
-                                "branch-naming-static".to_owned(),
-                                copy::STATIC_PREFIX,
-                                json!({ "key": "branchNamingMode", "value": "static" }),
-                                false,
-                                cx,
-                            ))
-                            .child(button(
-                                "branch-naming-semantic".to_owned(),
-                                copy::SEMANTIC_PREFIX,
-                                json!({ "key": "branchNamingMode", "value": "semantic" }),
-                                false,
-                                cx,
-                            ))
-                            .child(button(
-                                "branch-naming-custom".to_owned(),
-                                copy::CUSTOM_INSTRUCTIONS,
-                                json!({ "key": "branchNamingMode", "value": "custom" }),
-                                false,
-                                cx,
-                            ))
-                            .into_any_element(),
-                    ),
-                ];
-                sections.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(
-                            div()
-                                .text_size(theme.typography.text_2xs)
-                                .text_color(muted)
-                                .child(copy::CREATION),
-                        )
-                        .child(card(creation_rows))
-                        .into_any_element(),
-                );
-                if self.model.branch_naming_mode == "static" {
-                    sections.push(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(theme.typography.text_2xs)
-                                    .text_color(muted)
-                                    .child(copy::BRANCHES),
-                            )
-                            .child(card(vec![row(
-                                copy::BRANCH_PREFIX.to_owned(),
-                                copy::BRANCH_PREFIX_DESCRIPTION.to_owned(),
-                                div()
-                                    .child(if self.model.branch_name_prefix.is_empty() {
-                                        copy::NO_PREFIX.to_owned()
-                                    } else {
-                                        self.model.branch_name_prefix.clone()
-                                    })
-                                    .into_any_element(),
-                            )]))
-                            .into_any_element(),
-                    );
-                } else if self.model.branch_naming_mode == "custom" {
-                    sections.push(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(theme.typography.text_2xs)
-                                    .text_color(muted)
-                                    .child(copy::BRANCHES),
-                            )
-                            .child(card(vec![row(
-                                copy::BRANCH_INSTRUCTIONS.to_owned(),
-                                copy::BRANCH_INSTRUCTIONS_DESCRIPTION.to_owned(),
-                                div()
-                                    .child(self.model.branch_name_instructions.clone())
-                                    .into_any_element(),
-                            )]))
-                            .into_any_element(),
-                    );
-                }
-                if !self.model.layout_commands.is_empty() {
-                    let layout_rows = self
-                        .model
-                        .layout_commands
-                        .iter()
-                        .map(|command| {
-                            let status = if self.model.policy_denial.is_some() {
-                                copy::OFF
-                            } else if command.approved {
-                                copy::APPROVED
-                            } else {
-                                copy::NEEDS_APPROVAL
-                            };
-                            let can_approve = self.model.can_approve(command);
-                            row(
-                                format!(
-                                    "{} · {}",
-                                    DiffsModel::command_title(&command.kind),
-                                    status
-                                ),
-                                command.command.clone(),
-                                button(
-                                    format!("layout-{}", command.kind),
-                                    if command.approved {
-                                        copy::REVOKE
-                                    } else {
-                                        copy::APPROVE
-                                    },
-                                    json!({ "key": "toggleLayoutApproval", "value": command.kind }),
-                                    !can_approve,
-                                    cx,
-                                ),
-                            )
-                        })
-                        .collect();
-                    sections.push(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(theme.typography.text_2xs)
-                                    .text_color(muted)
-                                    .child(copy::WORKTREE_LAYOUT),
-                            )
-                            .child(card(layout_rows))
-                            .into_any_element(),
-                    );
-                }
+        let mut page = SettingsPageContainer::new("settings-diffs-page");
+        if let Some(notice) = notice {
+            page = page.child(
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .children(sections)
-                    .into_any_element()
+                    .text_sm()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(notice),
+            );
+        } else {
+            let defaults = DiffsModel::default();
+            page = page
+                .child(self.diff_section(&defaults, cx))
+                .child(self.creation_section(&defaults, cx))
+                .child(self.branches_section(&defaults, cx));
+            if !self.model.layout_commands.is_empty() {
+                page = page.child(self.layout_section(cx));
             }
-        };
+        }
         div()
             .id("settings-diffs")
             .size_full()
+            .overflow_y_scroll()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
-            .text_size(theme.typography.interface_size)
-            .child(
-                div()
-                    .max_w(px(900.0))
-                    .mx_auto()
-                    .p_8()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(div().text_size(px(20.0)).child(copy::DIFFS))
-                    .child(content),
-            )
+            .child(page)
     }
 }
 

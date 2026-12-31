@@ -328,6 +328,7 @@ pub struct SettingsRow {
     managed_tooltip: Option<SharedString>,
     mixed: bool,
     unavailable: bool,
+    nested: Vec<AnyElement>,
 }
 
 impl SettingsRow {
@@ -344,6 +345,7 @@ impl SettingsRow {
             managed_tooltip: None,
             mixed: false,
             unavailable: false,
+            nested: Vec::new(),
         }
     }
 
@@ -385,6 +387,12 @@ impl SettingsRow {
 
     pub fn unavailable(mut self, unavailable: bool) -> Self {
         self.unavailable = unavailable;
+        self
+    }
+
+    /// Rows that belong to this setting, set off under it by a line.
+    pub fn nested(mut self, child: impl IntoElement) -> Self {
+        self.nested.push(child.into_any_element());
         self
     }
 
@@ -471,6 +479,15 @@ impl RenderOnce for SettingsRow {
             .when(self.unavailable, |this| this.opacity(0.6))
             .child(text)
             .child(right)
+            .when(!self.nested.is_empty(), |this| {
+                this.child(
+                    div()
+                        .w_full()
+                        .border_l_2()
+                        .border_color(cx.theme().border.opacity(0.6))
+                        .children(self.nested),
+                )
+            })
             .into_any_element()
     }
 }

@@ -262,6 +262,8 @@ fn every_source_string_exists_in_the_web_app() {
         copy::SIMLOCK_HOSTS,
         copy::SIMLOCK,
         copy::DEVICES,
+        copy::SIMLOCK_DESCRIPTION_1,
+        copy::SIMLOCK_POOL,
         copy::SIMLOCK_DESCRIPTION_2,
         copy::FAST_WORKTREE,
         copy::FAST_WORKTREE_DESCRIPTION,
