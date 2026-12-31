@@ -31,7 +31,6 @@ const OTHERS: &[&str] = &[
     "acpRegistryUninstallLeaseRelease",
     "acpRegistryUninstallLeaseRenew",
     "applySecret",
-    "databaseStorageRestart",
     "deviceSecrets",
     "deviceSettingsUpdate",
     "environmentThemeApply",
@@ -98,7 +97,6 @@ const OTHERS: &[&str] = &[
     "workflowJob",
     "workflowJobStop",
     "workflowLoad",
-    "workflowMilestone",
     "workflowSkippedRunsKept",
 ];
 
@@ -115,8 +113,6 @@ const TOPICS_AND_OPS: &[&str] = &[
 const WORDS: &[&str] = &[
     "inferenceServerId",
     "inferenceServers",
-    "mcpApps",
-    "mcpSignIn",
     "providerCatalogsOnDemand",
     "providerHealthRefreshInterval",
     "providerInstanceId",

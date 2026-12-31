@@ -5,7 +5,6 @@
 //! A payload the contract schema would reject, or would rewrite by trimming, goes back to Node,
 //! which answers with its own schema error. The sign-in methods trim as Node does instead, so
 //! that no sign-in starts in one process and is waited for in the other.
-#![allow(dead_code)]
 
 use std::sync::Arc;
 use std::time::Duration;

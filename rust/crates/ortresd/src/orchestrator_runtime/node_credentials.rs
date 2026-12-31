@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `McpSessionRegistry` of the orchestrator. Node keeps the credentials: it checks them for `/mcp`
 //! and answers the inference gateway (apps/server/src/ortresd/OrtresdThreadCredentials.ts).
 

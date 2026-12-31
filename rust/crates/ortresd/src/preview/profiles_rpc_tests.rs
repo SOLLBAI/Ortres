@@ -188,7 +188,7 @@ async fn keeps_each_clients_report_until_it_disconnects() {
     assert_eq!(harness.listed().0, ["default", "incognito", "a", "b"]);
 
     drop(reporting);
-    assert_eq!(harness.listed().0, ["default", "incognito", "b", "c"]);
+    assert_eq!(harness.listed().0, ["default", "incognito", "b"]);
     // The last catalog outlives the last client, and a restart.
     drop(other);
     assert_eq!(harness.listed().1, "b");

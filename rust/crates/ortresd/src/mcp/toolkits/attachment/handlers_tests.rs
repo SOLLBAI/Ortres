@@ -160,12 +160,9 @@ async fn an_upload_is_prepared_and_only_its_caller_discards_it() {
     let discarded = call(fixture.tools(), parent, tool, discard.clone()).await;
     assert_eq!(succeeded(discarded), json!({}));
     assert!(!file.exists());
-    // Unknown now, so Node answers: it may hold the upload itself.
+    // Unknown now.
     let parent = scope(Some("parent"));
-    let again = call(fixture.tools(), parent, tool, discard.clone()).await;
-    assert!(matches!(again, ToolOutcome::ToNode));
-    let alone = AttachmentTools { ..fixture.tools() };
-    let again = call(alone, scope(Some("parent")), tool, discard).await;
+    let again = call(fixture.tools(), parent, tool, discard).await;
     assert_eq!(
         refusal(again).1,
         "Only the caller that prepared a pending upload can discard it."

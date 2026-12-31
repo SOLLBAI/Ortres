@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/provider/AntigravityInstallation.ts`. Lines 1–454 are here: the
 //! shared types and the managed-directory helpers. `invalid_record` resolves and validates,
 //! `existing` installs and `cancel` cancels, removes and starts the service up.
@@ -218,7 +216,6 @@ impl Drop for AntigravityLease {
 
 /// `AntigravityInstallationService`.
 pub trait AntigravityInstallationService: Send + Sync {
-    fn managed_directory(&self) -> &Path;
     fn resolve<'a>(
         &'a self,
         binary_path: Option<&'a str>,

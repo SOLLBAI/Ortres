@@ -423,15 +423,6 @@ async fn resolving_a_conversation_is_reported_to_node() {
 }
 
 #[tokio::test]
-async fn another_hosts_project_goes_back_to_node_unasked() {
-    let server = server_with("https://gitlab.com/acme/web.git", None).await;
-    for method in ["stack", "filesViewed"] {
-        assert_eq!(server.call(method, json!({})).await, Err(hand_back()));
-    }
-    assert_eq!(lock(&server.asked).len(), 0);
-}
-
-#[tokio::test]
 async fn without_node_nothing_is_asked_of_the_host() {
     let server = server_with(
         "https://github.com/acme/web.git",

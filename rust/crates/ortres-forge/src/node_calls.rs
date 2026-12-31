@@ -37,6 +37,8 @@ pub type AnswerHere = Box<
 #[derive(Default)]
 pub struct NodeCalls {
     here: OnceLock<AnswerHere>,
+    #[cfg(any(test, feature = "test-link"))]
+    link: std::sync::Mutex<Option<(u64, AnswerHere)>>,
 }
 
 impl NodeCalls {
@@ -58,6 +60,8 @@ impl NodeCalls {
     pub async fn call(&self, tag: &str, payload: Value, timeout: Duration) -> Answer {
         tokio::time::timeout(timeout, async {
             let answer = self.ask_here(tag, &payload);
+            #[cfg(any(test, feature = "test-link"))]
+            let answer = answer.or_else(|| self.ask_link(tag, &payload));
             let answer = answer.ok_or(NodeCallError::NotConnected)?;
             answer.await.map_err(NodeCallError::Failed)
         })

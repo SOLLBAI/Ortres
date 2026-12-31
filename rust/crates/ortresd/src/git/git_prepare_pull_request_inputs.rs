@@ -227,13 +227,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn leaves_what_node_did_not_answer_to_node() {
+    async fn says_that_the_state_could_not_be_read_where_nobody_answers() {
         let inputs = NodePullRequestInputs {
             vcs: Arc::new(VcsState::default()),
         };
         let refused = inputs.with_checkout_lease("/a").await.err();
-        assert_eq!(refused, Some(hand_back_because(HandBack::Lease)));
+        let unknown = "The state of this repository could not be read.";
+        assert_eq!(refused, Some(manager_failure("/a", unknown)));
         let refused = inputs.worktree_creation_options("/a", None).await.err();
-        assert_eq!(refused, Some(hand_back_because(HandBack::NodeCall)));
+        assert_eq!(refused, Some(manager_failure("/a", unknown)));
     }
 }

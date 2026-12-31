@@ -123,6 +123,7 @@ fn saved_settings(path: &Path, secrets_dir: &Path) -> Option<Value> {
 }
 
 pub struct ServerListTextGeneratorModels {
+    get_settings: GetSettings,
     text_generators: TextGenerators,
     /// Whether no administrator's policy applies.
     answers: bool,
@@ -142,7 +143,8 @@ impl ServerListTextGeneratorModels {
                 .boxed()
         });
         Self {
-            text_generators: make(get_settings, None, secrets),
+            text_generators: make(Arc::clone(&get_settings), None, secrets),
+            get_settings,
             answers: !managed_policy,
         }
     }
@@ -156,6 +158,8 @@ impl ServerListTextGeneratorModels {
         if !ortres_fs::collation::ported() {
             return Err(hand_back_because(HandBack::Locale));
         }
+        // Refused before anything is sent.
+        (self.get_settings)().await.ok_or_else(unsupported)?;
         match self.text_generators.list_models(input).await {
             Ok(listed) => {
                 if !sorts_like_node(&listed.models) {

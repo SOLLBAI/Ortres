@@ -535,13 +535,14 @@ fn names_a_command_the_way_this_program_takes_it() {
     assert!(own.contains(&program), "{own}");
     // For PowerShell every argument is quoted, as `hostShellWord` of cli/invocation.ts does.
     let expected = if cfg!(windows) {
-        " --without-node pair \"--json\""
+        " pair \"--json\""
     } else {
-        " --without-node pair --json"
+        " pair --json"
     };
     assert!(own.ends_with(expected), "{own}");
     let start = host.command("service start", &[]);
-    assert!(start.ends_with(" --without-node service start"), "{start}");
+    assert!(start.ends_with(" service start"), "{start}");
+    assert!(!start.contains("--without-node"), "{start}");
     let alone = host.command("", &[]);
     assert!(alone.ends_with(" --without-node start"), "{alone}");
     assert!(host.command("elsewhere", &[]).ends_with(" elsewhere"));
@@ -575,7 +576,6 @@ fn leaves_every_other_line_to_whoever_had_it() {
     for args in [
         &[][..],
         &["up"],
-        &["connect"],
         &["--help"],
         &["--attach"],
         &["--node", "node", "serve"],

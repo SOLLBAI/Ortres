@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `ServerSettingsService` of the project and workspace services. Node owns the settings and their
 //! file: each read asks it, and so does each change (OrtresdOrchestrationHost.ts).
 

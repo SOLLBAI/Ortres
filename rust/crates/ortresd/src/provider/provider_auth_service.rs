@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Port of `apps/server/src/provider/ProviderAuthService.ts`.
 //!
 //! What the service asks of the provider instance registry, the projection store and the provider

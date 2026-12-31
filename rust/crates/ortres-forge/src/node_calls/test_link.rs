@@ -9,7 +9,9 @@ use ortres_protocol::{CauseReason, Exit};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 
-use super::{ChunkStream, NodeCalls};
+use super::{AnswerHere, ChunkStream, NodeCalls};
+
+type Answering = futures::future::BoxFuture<'static, Result<Value, Vec<CauseReason>>>;
 
 type Waiting = oneshot::Sender<Result<Value, Vec<CauseReason>>>;
 
@@ -20,18 +22,29 @@ fn pending() -> std::sync::MutexGuard<'static, HashMap<u64, (u64, Waiting)>> {
     PENDING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+fn fail(link: u64) {
+    pending().retain(|_, (of, _)| *of != link);
+}
+
+impl NodeCalls {
+    pub(super) fn ask_link(&self, tag: &str, payload: &Value) -> Option<Answering> {
+        let link = self.link.lock().unwrap_or_else(PoisonError::into_inner);
+        link.as_ref().and_then(|(_, ask)| ask(tag, payload))
+    }
+}
+
 /// Fails what still waits when the stream of requests is dropped.
 struct Link(u64);
 
 impl Drop for Link {
     fn drop(&mut self) {
-        pending().retain(|_, (link, _)| *link != self.0);
+        fail(self.0);
     }
 }
 
 pub trait FakeLink {
-    /// Each request as `{id, tag, payload}`, one per value. Once per [`NodeCalls`]. Dropping it
-    /// leaves every later request without an answer.
+    /// Each request as `{id, tag, payload}` that `call` makes for a tag nothing here knows, one
+    /// per value. A later one takes over, and what still waits on the earlier one fails.
     fn subscribe(&self) -> ChunkStream;
 
     /// An answer nobody waits for is dropped.
@@ -42,7 +55,7 @@ impl FakeLink for NodeCalls {
     fn subscribe(&self) -> ChunkStream {
         let (sender, requests) = mpsc::unbounded_channel();
         let link = NEXT.fetch_add(1, Ordering::Relaxed);
-        self.answer_here(Box::new(move |tag, payload| {
+        let ask: AnswerHere = Box::new(move |tag, payload| {
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
             let request = json!({ "id": id, "tag": tag, "payload": payload });
             let (answer, answered) = oneshot::channel();
@@ -54,7 +67,14 @@ impl FakeLink for NodeCalls {
                     .map(move |answer| answer.unwrap_or_else(|_| gone()))
                     .boxed(),
             )
-        }));
+        });
+        let replaced = {
+            let mut current = self.link.lock().unwrap_or_else(PoisonError::into_inner);
+            current.replace((link, ask))
+        };
+        if let Some((replaced, _)) = replaced {
+            fail(replaced);
+        }
         stream::unfold((requests, Link(link)), |(mut requests, link)| async move {
             let request = requests.recv().await?;
             Some((Ok(vec![request]), (requests, link)))

@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/provider/AntigravityInstallation.ts` lines 455–917: resolving and
 //! leasing an executable, starting a runtime to validate it, and pruning old releases.
 

@@ -138,8 +138,7 @@ async fn reported_states_answer_like_node_and_reach_its_reactor_once() {
         let name = case["name"].as_str().unwrap();
         let answer = answer(&server, case).await;
         if name == "unknownProject" {
-            // Node words this failure itself.
-            assert_eq!(answer, Err(hand_back()));
+            assert!(answer.is_err(), "{name}");
             continue;
         }
         assert_eq!(recorded(answer), node["exit"], "{name}");

@@ -152,12 +152,13 @@ async fn imports_under_nodes_permit_and_gives_it_back() {
 }
 
 #[tokio::test]
-async fn goes_to_node_before_any_write_without_the_permit() {
+async fn refuses_before_any_write_without_the_permit() {
     let fixture = fixture();
     let node = Arc::new(NodeCalls::default());
     let asked = permits(&node, false);
     let imported = import(fixture.sessions, Arc::clone(&node), input()).await;
-    assert_eq!(imported, Err(hand_back_because(HandBack::Lease)));
+    let refused = crate::acp_registry_management::no_turn("session_import_failed");
+    assert_eq!(imported, Err(refused));
     assert!(fixture.world.launches.lock().unwrap().is_empty());
     assert_eq!(asked.lock().unwrap().last().unwrap(), DELETE_TAGS.release);
 }

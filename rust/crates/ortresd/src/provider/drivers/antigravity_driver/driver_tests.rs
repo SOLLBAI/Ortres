@@ -578,9 +578,6 @@ impl Installation {
 }
 
 impl AntigravityInstallationService for Installation {
-    fn managed_directory(&self) -> &Path {
-        &self.managed_directory
-    }
     fn resolve<'a>(
         &'a self,
         _binary_path: Option<&'a str>,

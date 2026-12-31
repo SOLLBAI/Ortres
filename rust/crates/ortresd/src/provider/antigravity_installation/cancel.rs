@@ -242,10 +242,6 @@ impl AntigravityInstallation {
 
 /// `AntigravityInstallation.of({ … })`.
 impl AntigravityInstallationService for Arc<AntigravityInstallation> {
-    fn managed_directory(&self) -> &Path {
-        &self.managed_directory
-    }
-
     fn resolve<'a>(
         &'a self,
         binary_path: Option<&'a str>,

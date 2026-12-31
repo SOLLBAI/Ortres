@@ -1,4 +1,4 @@
-#![allow(dead_code, clippy::result_large_err, clippy::type_complexity)]
+#![allow(clippy::result_large_err, clippy::type_complexity)]
 
 //! `AcpRegistryAdapterV2Driver` of `packages/provider-acp-registry/src/server/adapter.ts` with the
 //! services of this process, and the sessions its adapters have open. An instance that runs on
@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::future::{BoxFuture, join_all};
-use futures::{FutureExt as _, StreamExt as _, stream};
+use futures::{FutureExt as _, StreamExt as _};
 use ortres_provider::provider_acp::server_adapter::AcpCallback;
 use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
 use ortres_provider::provider_acp::server_adapter::acp_mcp_call_launcher::AcpMcpContext;
@@ -40,7 +40,7 @@ use ortres_provider::provider_adapter_input::ProviderAdapterV2OpenSessionInput;
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
 use ortres_provider::provider_core::server_provider_adapter::{
-    ProviderAdapterV2, ProviderAdapterV2EventStream, ProviderAdapterV2SessionRuntime,
+    ProviderAdapterV2, ProviderAdapterV2SessionRuntime,
 };
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequest;
 use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
@@ -491,24 +491,6 @@ impl AcpRegistryHost {
         };
         ended.wait().await;
         true
-    }
-
-    /// The events of an open session, up to the last one it sent before it was closed.
-    pub fn events(&self, provider_session_id: &str) -> Option<ProviderAdapterV2EventStream> {
-        let (events, ended) = {
-            let sessions = lock(&self.sessions);
-            let session = sessions.by_id.get(provider_session_id)?;
-            (session.runtime.as_ref()?.events(), session.ended.clone())
-        };
-        let events = stream::unfold((events, ended), |(mut events, ended)| async move {
-            let event = tokio::select! {
-                biased;
-                event = events.next() => event,
-                () = ended.wait() => events.next().now_or_never().flatten(),
-            };
-            Some((event?, (events, ended)))
-        });
-        Some(events.boxed())
     }
 
     /// Starts to stop every session, also those that are opening, and opens no more.

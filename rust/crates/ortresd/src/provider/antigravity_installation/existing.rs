@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/provider/AntigravityInstallation.ts` lines 918–1369: `install`,
 //! which downloads, verifies, publishes and repairs a release, `refreshRelease` and `start`.
 

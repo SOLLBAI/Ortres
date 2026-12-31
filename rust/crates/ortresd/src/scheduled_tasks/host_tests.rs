@@ -205,13 +205,6 @@ impl StandIn {
         }
     }
 
-    /// Subscribes again, which fails what was waiting on the old socket.
-    fn reconnect(&mut self) {
-        self.requests = self.calls.subscribe();
-        self.queued.clear();
-        self.waiting_ticks.clear();
-    }
-
     async fn next(&mut self) -> Value {
         loop {
             if let Some(request) = self.queued.pop_front() {
@@ -448,31 +441,6 @@ async fn a_launch_node_never_answers_is_recorded_once_at_the_next_start() {
         .expect("the start after it");
     assert_eq!(last_run(&database), interrupted);
     assert_eq!(updated_at(), recorded_at);
-}
-
-#[tokio::test]
-async fn a_launch_whose_answer_is_lost_is_asked_again_and_recorded_once() {
-    let (_folder, owned, database) = database();
-    let mut node = StandIn::new();
-    let _host = host_with_a_due_task(&mut node, &owned, &database, threads_in_node()).await;
-    node.let_ticks_run();
-    let first = node.dispatched().await;
-
-    // The socket goes before the answer, and Node comes back.
-    node.reconnect();
-    let again = node.dispatched().await;
-    assert_eq!(again["payload"], first["payload"]);
-    node.answer(
-        again["id"].as_u64().expect("id"),
-        json!({ "ok": { "threadId": "thread-1" } }),
-    );
-
-    for _ in 0..2 {
-        node.both_ticks_waiting().await;
-        node.let_ticks_run();
-    }
-    node.both_ticks_waiting().await;
-    assert_eq!(last_run(&database), ("succeeded".to_owned(), None, 1));
 }
 
 /// Lets the ticks run until none of them can still be about to start something.

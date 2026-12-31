@@ -238,7 +238,7 @@ mod tests {
     fn a_line_has_the_fixed_fields_in_order() {
         assert_eq!(
             line(&entry("projects.readFile", Outcome::Failed, Some("locale"))),
-            r#"{"t":1700000000000,"m":"projects.readFile","o":"handed_back","r":"locale","ms":3}"#
+            r#"{"t":1700000000000,"m":"projects.readFile","o":"failed","r":"locale","ms":3}"#
         );
         assert_eq!(
             line(&entry("server.getSettings", Outcome::Answered, None)),
@@ -378,7 +378,7 @@ mod tests {
             outcomes,
             [
                 r#""server.getSettings" "answered" null"#,
-                r#""vcs.pull" "handed_back" "lease""#,
+                r#""vcs.pull" "failed" "lease""#,
             ]
         );
     }

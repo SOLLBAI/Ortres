@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! The `pull_requests` methods ortresd answers, over the server's own GitHub clients and, without a
 //! Node, over the other forges of `forge_adapters`.
 //!
@@ -178,7 +176,6 @@ fn store_error(operation: &str, detail: &str) -> PullRequestFilesViewedRepositor
 /// pull requests are Node's, so there Node is the only writer.
 struct ViewedMarks {
     database_path: String,
-    node: Arc<NodeCalls>,
 }
 
 impl ViewedMarks {
@@ -279,7 +276,6 @@ pub struct PullRequestLive {
 
 fn pull_requests(
     services: &Arc<SourceControlServices>,
-    node: &Arc<NodeCalls>,
     database_path: &str,
 ) -> Result<PullRequestService, String> {
     let github = &services.github;
@@ -344,7 +340,6 @@ fn pull_requests(
         rate_limits: Arc::clone(&services.limits),
         files_viewed_store: Arc::new(ViewedMarks {
             database_path: database_path.to_owned(),
-            node: Arc::clone(node),
         }),
         // Not Node's folder: each server holds its revisions in memory and would undo the other's.
         read_cache: Arc::new(PullRequestReadCache::new(Arc::new(
@@ -369,7 +364,7 @@ impl PullRequestLive {
         database_path: &str,
     ) -> Result<Self, String> {
         let rpc = PullRequestRpc {
-            pull_requests: pull_requests(&services, &node, database_path)?,
+            pull_requests: pull_requests(&services, database_path)?,
             review_guides: None,
             // Node asks for it on the report of an action, once its own reads are gone.
             sync: None,

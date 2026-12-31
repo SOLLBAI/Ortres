@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/auth/MtlsServer.ts`: local TLS 1.3 mutual-TLS (mTLS) HTTPS server and
 //! client helpers.
 //!

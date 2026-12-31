@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Port of `apps/server/src/provider/antigravityAuthSupport.ts` lines 335–749 (part 2): profile
 //! preparation, the `agy acp` launch, and the sign-in links read from its stdout and stderr.
 
@@ -1410,40 +1408,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn runs_the_browser_helper_with_installed_node_in_standalone_builds() {
-        let fixture = Fixture::new();
-        let node = if HOST_WINDOWS { "node.exe" } else { "node" };
-        fixture.write(&["bin", node], "");
-        #[cfg(unix)]
-        make_private(&fixture.path(&["bin", node])).unwrap();
-        let input = PrepareAntigravityProfileInput {
-            base_env: Some(env(&[("PATH", &fixture.path(&["bin"]))])),
-            ..fixture.input()
-        };
-        let profile = prepare_antigravity_profile(input, &packaged_services())
-            .await
-            .unwrap();
-        assert!(!profile.browser_command.contains("/packaged/t3"));
-        assert!(profile.browser_command.contains("/bin/node"));
-        assert!(Path::new(&profile.acp_directory).exists());
-    }
-
-    #[tokio::test]
-    async fn reports_missing_node_before_creating_the_standalone_sign_in_profile() {
-        let fixture = Fixture::new();
-        let input = PrepareAntigravityProfileInput {
-            base_env: Some(env(&[("PATH", "")])),
-            ..fixture.input()
-        };
-        let error = prepare_antigravity_profile(input, &packaged_services())
-            .await
-            .unwrap_err();
-        assert!(error.detail.contains("Install Node.js"));
-        assert!(error.cause.is_some());
-        assert!(!Path::new(&fixture.path(&["profile"])).exists());
-    }
-
-    #[tokio::test]
     async fn stands_in_for_the_browser_itself_without_any_node() {
         let fixture = Fixture::new();
         let commands = Arc::new(Mutex::new(Vec::new()));
@@ -1497,8 +1461,10 @@ mod tests {
             let commands = commands.lock().unwrap();
             assert_eq!(commands.len(), 1);
             assert_eq!(commands[0].command, "/fake/node");
-            assert_eq!(commands[0].args[0], "-e");
-            assert_eq!(commands[0].args[2..], ["--", BROWSER_PREFLIGHT_URL]);
+            assert_eq!(
+                commands[0].args,
+                ["__antigravity-browser", BROWSER_PREFLIGHT_URL]
+            );
             assert_eq!(commands[0].env["BROWSER"], profile.browser_command);
         }
 

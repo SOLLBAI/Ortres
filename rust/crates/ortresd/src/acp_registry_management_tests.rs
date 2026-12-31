@@ -214,22 +214,11 @@ async fn answers_every_recorded_case_like_node() {
             continue;
         }
         let answer = host.exit(tag, payload).await;
-        if name == "exits.list" {
-            // Node words an agent that broke off, and may ask it again: it changed nothing.
-            let handed_back = Exit::Failure(vec![ortres_protocol::CauseReason::Die(
-                match hand_back_because(HandBack::Io) {
-                    Failure::Die(defect) => defect,
-                    other => panic!("{other:?}"),
-                },
-            )]);
-            assert_eq!(answer, handed_back.encode(), "{name}");
-            continue;
-        }
         answers.push(json!([name, answer]));
         recorded.push(json!([name, case["exit"]]));
     }
     assert_eq!(answers, recorded);
-    assert_eq!(answers.len(), 39);
+    assert_eq!(answers.len(), 40);
 }
 
 #[tokio::test]
@@ -304,20 +293,17 @@ fn valid_requests() -> [(&'static str, Value); 5] {
 }
 
 #[tokio::test]
-async fn hands_back_while_node_is_not_connected() {
+async fn says_that_the_agent_was_not_ready_where_nobody_answers() {
     let mut host = Host::new("node");
     host.calls = Arc::new(NodeCalls::default());
     for (tag, payload) in valid_requests() {
         let exit = host.exit(tag, &payload).await;
         let reason = if tag == DELETE_SESSION {
-            HandBack::Lease
+            "session_delete_failed"
         } else {
-            HandBack::NodeCall
+            "probe_failed"
         };
-        let Failure::Die(defect) = hand_back_because(reason) else {
-            panic!("a hand-back dies");
-        };
-        assert_eq!(exit["cause"][0]["defect"], defect, "{tag}");
+        assert_eq!(exit["cause"][0]["error"]["reason"], reason, "{tag}");
     }
 }
 

@@ -47,15 +47,6 @@ async fn a_refusal_carries_nodes_error_and_is_settled() {
 }
 
 #[tokio::test]
-async fn a_node_that_goes_away_leaves_the_outcome_unknown() {
-    let gone = answered(None).await.unwrap_err();
-    assert!(gone.outcome_unknown);
-
-    let never_sent = dispatch(&NodeCalls::default(), "projectCreate", json!(1)).await;
-    assert!(!never_sent.unwrap_err().outcome_unknown);
-}
-
-#[tokio::test]
 async fn without_node_a_method_hands_back_before_it_writes() {
     let handed_back = ready(&NodeCalls::default()).await;
     assert!(

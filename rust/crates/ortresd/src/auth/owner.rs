@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! Which process signs clients in, writes the auth tables, the signing key and the DPoP replay
 //! markers, and runs Ortres Connect (`ORTRES_RUST_AUTH`, off by default).
 //!
@@ -74,7 +72,7 @@ impl fmt::Display for Refusal {
 }
 
 /// The exclusive transaction that is the lock. The OS releases it even when the process is killed.
-struct AuthLock(Connection);
+struct AuthLock(#[allow(dead_code)] Connection);
 
 impl AuthLock {
     fn take(state_dir: &Path) -> Result<Self, Refusal> {
@@ -136,7 +134,7 @@ enum State {
     Undecided,
     Prepared(Box<Prepared>),
     /// Kept after a failed start too, so that no other process writes beside what is left of it.
-    Ortresd(Option<AuthLock>),
+    Ortresd(#[allow(dead_code)] Option<AuthLock>),
 }
 
 /// Who answers the auth routes now.

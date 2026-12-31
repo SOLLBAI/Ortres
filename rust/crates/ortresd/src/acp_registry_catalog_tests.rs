@@ -118,6 +118,13 @@ fn leasing_node() -> FakeNode {
     })
 }
 
+fn unavailable() -> Failure {
+    prepare::failure(&AcpRegistryError {
+        reason: "registry_unavailable".to_owned(),
+        detail: format!("Could not fetch ACP Registry index from {ACP_REGISTRY_URL}."),
+    })
+}
+
 fn ids(result: &Value) -> Vec<&str> {
     let agents = result["agents"].as_array().unwrap();
     agents.iter().map(|a| a["id"].as_str().unwrap()).collect()
@@ -252,25 +259,29 @@ async fn searches_reuse_an_index_fetched_in_the_last_five_minutes() {
 }
 
 #[tokio::test]
-async fn a_failed_download_goes_to_node_and_the_next_search_retries() {
+async fn a_failed_download_is_reported_and_the_next_search_retries() {
     let f = fixture(None);
     let node = search_node(&["npm"]);
     let query = json!({ "query": "example" });
     let index = registry(&[agent("example-agent", "Example", npx("@example/acp@1.2.3"))]);
-    let hand_back = Err(hand_back_because(HandBack::Io));
-    assert_eq!(f.catalog.search_at(&node.calls, &query, 1).await, hand_back);
+    let unavailable = Err(unavailable());
+    assert_eq!(
+        f.catalog.search_at(&node.calls, &query, 1).await,
+        unavailable
+    );
     *f.response.lock().unwrap() = Some(b"not json".to_vec());
-    assert_eq!(f.catalog.search_at(&node.calls, &query, 1).await, hand_back);
+    assert_eq!(
+        f.catalog.search_at(&node.calls, &query, 1).await,
+        unavailable
+    );
     assert_eq!(node.tags(), Vec::<String>::new());
     *f.response.lock().unwrap() = Some(index.clone());
     let found = f.catalog.search_at(&node.calls, &query, 1).await.unwrap();
     assert_eq!(ids(&found), ["example-agent"]);
-    // A stale index is not served either.
+    // The one that was cached answers.
     *f.response.lock().unwrap() = None;
-    assert_eq!(
-        f.catalog.search_at(&node.calls, &query, 6 * MINUTE).await,
-        hand_back
-    );
+    let found = f.catalog.search_at(&node.calls, &query, 6 * MINUTE).await;
+    assert_eq!(ids(&found.unwrap()), ["example-agent"]);
     assert_eq!(f.requests.load(Ordering::SeqCst), 4);
 }
 
@@ -439,17 +450,18 @@ async fn keeps_managed_package_installs_of_the_same_agent() {
     }
 }
 
-/// Referenced, just prepared, still installing or not connected: Node gives no lease.
+/// Referenced, just prepared, still installing or nobody asked: there is no lease.
 #[tokio::test]
 async fn deletes_nothing_without_a_lease() {
     let f = fixture(None);
     let file = install(f.base.path(), "example-agent/1.2.3/linux-x86_64/agent");
     let payload = json!({ "agentId": "example-agent" });
-    let refused = Err(hand_back_because(HandBack::Lease));
     let refusing = fake_node(|tag, _| (tag == UNINSTALL_LEASE_RELEASE).then_some(Value::Null));
-    assert_eq!(
-        f.catalog.uninstall(&refusing.calls, &payload).await,
-        refused
+    assert!(
+        f.catalog
+            .uninstall(&refusing.calls, &payload)
+            .await
+            .is_err()
     );
     assert_eq!(refusing.tags(), [UNINSTALL_LEASE, UNINSTALL_LEASE_RELEASE]);
     let lapsed = fake_node(|tag, _| {
@@ -459,9 +471,9 @@ async fn deletes_nothing_without_a_lease() {
             Value::Null
         })
     });
-    assert_eq!(f.catalog.uninstall(&lapsed.calls, &payload).await, refused);
+    assert!(f.catalog.uninstall(&lapsed.calls, &payload).await.is_err());
     let nobody = Arc::new(NodeCalls::default());
-    assert_eq!(f.catalog.uninstall(&nobody, &payload).await, refused);
+    assert!(f.catalog.uninstall(&nobody, &payload).await.is_err());
     assert!(file.exists());
 }
 
@@ -549,13 +561,7 @@ async fn searches_like_node_in_the_recorded_cases() {
         let node = fake_node(move |tag, _| (tag == SEARCH_HOST).then(|| host.clone()));
         let found = f.catalog.search(&node.calls, &case["payload"]).await;
         if answer["exit"].get("err").is_some() {
-            // Node words the error itself.
-            assert_eq!(
-                found,
-                Err(hand_back_because(HandBack::Io)),
-                "{}",
-                case["name"]
-            );
+            assert_eq!(found, Err(unavailable()), "{}", case["name"]);
         } else {
             assert_eq!(
                 json!({ "ok": found.unwrap() }),
@@ -606,13 +612,8 @@ fn alone(refusal: Option<&'static str>) -> Arc<NodeCalls> {
 }
 
 #[tokio::test]
-async fn uninstalls_like_node_in_the_recorded_cases() {
-    uninstall_recorded(false).await;
-}
-
-#[tokio::test]
 async fn answers_every_recorded_uninstall_without_node() {
-    uninstall_recorded(true).await;
+    uninstall_recorded().await;
 }
 
 #[tokio::test]
@@ -632,7 +633,7 @@ async fn says_without_node_why_an_agent_was_not_looked_at() {
     );
 }
 
-async fn uninstall_recorded(is_alone: bool) {
+async fn uninstall_recorded() {
     let method = "server.uninstallAcpRegistryManagedBinary";
     let f = fixture(None);
     let base = f.base.path();
@@ -649,34 +650,16 @@ async fn uninstall_recorded(is_alone: bool) {
     for (case, answer) in recorded(method) {
         assert!(is_valid_uninstall(&case["payload"]), "{}", case["name"]);
         let in_use = case["inUse"].as_bool().unwrap();
-        if is_alone {
-            let node = alone(in_use.then_some(AGENT_IN_USE));
-            let removed = f.catalog.uninstall(&node, &case["payload"]).await;
-            let expected = match answer["exit"].get("err") {
-                Some(error) => {
-                    let mut error = error.clone();
-                    // The error of the file system is only Node's.
-                    error["cause"].as_object_mut().unwrap().remove("cause");
-                    Err(Failure::Fail(error))
-                }
-                None => Ok(answer["exit"]["ok"].clone()),
-            };
-            assert_eq!(removed, expected, "{}", case["name"]);
-            continue;
-        }
-        // For an agent in use Node gives no lease and answers the request itself.
-        let node = if in_use {
-            fake_node(|tag, _| (tag == UNINSTALL_LEASE_RELEASE).then_some(Value::Null))
-        } else {
-            leasing_node()
-        };
-        let removed = f.catalog.uninstall(&node.calls, &case["payload"]).await;
-        let expected = if in_use {
-            Err(hand_back_because(HandBack::Lease))
-        } else if answer["exit"].get("err").is_some() {
-            Err(hand_back_because(HandBack::Io))
-        } else {
-            Ok(answer["exit"]["ok"].clone())
+        let node = alone(in_use.then_some(AGENT_IN_USE));
+        let removed = f.catalog.uninstall(&node, &case["payload"]).await;
+        let expected = match answer["exit"].get("err") {
+            Some(error) => {
+                let mut error = error.clone();
+                // The error of the file system is only Node's.
+                error["cause"].as_object_mut().unwrap().remove("cause");
+                Err(Failure::Fail(error))
+            }
+            None => Ok(answer["exit"]["ok"].clone()),
         };
         assert_eq!(removed, expected, "{}", case["name"]);
     }

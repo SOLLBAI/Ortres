@@ -309,54 +309,6 @@ async fn answers_and_writes_like_node_in_the_recorded_cases() {
     within(guided.host.close()).await;
 }
 
-#[tokio::test]
-async fn pull_requests_of_other_hosts_are_read_by_node() {
-    let refused = json!({
-        "_tag": "PullRequestOperationError", "operation": "detail", "detail": "Not here.",
-    });
-    let state = Arc::new(Mutex::new(Node {
-        enabled: true,
-        reads: json!({
-            "account": { "value": null },
-            "detail": { "value": { "headSha": "abc" } },
-        }),
-        asked: Vec::new(),
-    }));
-    let asked = Asked::default();
-    let guided = guided(
-        "https://gitlab.com/acme/web.git",
-        guide_node(Arc::clone(&state)),
-        fake_git_hub(Arc::clone(&asked)),
-    )
-    .await;
-    let nothing = json!({ "guide": null, "run": null, "currentHeadSha": "abc" });
-    let answer = within(guided.client.call(GET, reference())).await;
-    assert_eq!(answer, Ok(nothing.clone()));
-
-    // Node checks whose credential it is before anything is read.
-    let mut routed = reference();
-    routed["expectedAccountId"] = json!("42");
-    let answer = within(guided.client.call(NODE_GET, routed.clone())).await;
-    assert_eq!(answer, Ok(nothing));
-    let reads = |state: &Mutex<Node>| -> Vec<Value> {
-        let mut state = lock(state);
-        let asked = std::mem::take(&mut state.asked);
-        asked
-            .iter()
-            .map(|(_, payload)| payload["read"].clone())
-            .collect()
-    };
-    assert_eq!(reads(&state), ["detail", "account", "detail"]);
-
-    lock(&state).reads["account"] = json!({ "error": refused });
-    for method in [GET, GENERATE, NODE_GET, NODE_GENERATE] {
-        let answer = within(guided.client.call(method, routed.clone())).await;
-        assert_eq!(answer, Err(CallError::Fail(refused.clone())), "{method}");
-        assert_eq!(reads(&state), ["account"], "{method}");
-    }
-    assert_eq!(*lock(&asked), Vec::<String>::new());
-}
-
 fn is_deferral(answer: &Result<Value, CallError>) -> bool {
     matches!(answer, Err(CallError::Die(defect)) if defect["_tag"] == "OrtresdDefer")
 }

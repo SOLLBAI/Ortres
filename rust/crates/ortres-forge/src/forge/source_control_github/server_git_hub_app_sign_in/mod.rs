@@ -3,7 +3,6 @@
 //! `layer` is `GitHubAppSignIn::make`. HTTP, clock and sleep are passed in.
 //! `through_node` leaves the refresh, and every write of a session, to the Node server, as ortresd
 //! must.
-#![allow(dead_code)]
 
 use super::server_git_hub_rest::{self, HttpRequest};
 use crate::node_calls::{NodeCallError, NodeCalls};

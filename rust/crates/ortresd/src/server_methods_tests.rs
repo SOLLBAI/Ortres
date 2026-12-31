@@ -243,24 +243,18 @@ async fn discovers_source_control_as_node_did() {
 }
 
 #[tokio::test]
-async fn leaves_discovery_with_node_when_it_cannot_answer_like_it() {
+async fn hands_back_discovery_without_a_working_directory() {
     let folder = tempfile::tempdir().unwrap();
-    for (name, node_cwd) in [
-        ("another folder", Some("/elsewhere".to_owned())),
-        ("a silent server", None),
-    ] {
-        let services = source_control(folder.path(), json!({})).await;
-        let methods = ServerMethods::new(ServerMethodsInput {
-            node: Arc::default(),
-            source_control: Some(services),
-            node_cwd,
-        });
-        assert_eq!(
-            methods.answer(DISCOVER_SOURCE_CONTROL, json!({})).await,
-            Err(hand_back()),
-            "{name}"
-        );
-    }
+    let services = source_control(folder.path(), json!({})).await;
+    let methods = ServerMethods::new(ServerMethodsInput {
+        node: Arc::default(),
+        source_control: Some(services),
+        node_cwd: None,
+    });
+    assert_eq!(
+        methods.answer(DISCOVER_SOURCE_CONTROL, json!({})).await,
+        Err(hand_back())
+    );
 }
 
 #[tokio::test]

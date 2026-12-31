@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `ResourceOwners` of the orchestrator. Which process holds a terminal, a tab or a device is
 //! Node's to know, so Node's own services close them (apps/server/src/ortresd/OrtresdThreadCleanup.ts).
 

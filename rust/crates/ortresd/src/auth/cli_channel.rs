@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! How the `t3` commands reach sign-in while ortresd owns it (`apps/server/src/cli/cliAuth.ts`).
 //!
 //! One route on a loopback listener of its own, never on a public one. Its secret

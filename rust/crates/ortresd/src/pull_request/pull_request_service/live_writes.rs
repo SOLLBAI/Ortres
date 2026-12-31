@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! What Node is told of a write ortresd made, so that everything Node does after one of its own
 //! still happens there.
 

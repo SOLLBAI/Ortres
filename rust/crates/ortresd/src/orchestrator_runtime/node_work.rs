@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! What a turn has Node do: write a thread's title with one of its providers, and refresh what it
 //! keeps of a checkout and its pull requests (apps/server/src/ortresd/OrtresdThreadTitles.ts).
 

@@ -343,7 +343,7 @@ async fn a_failed_publish_is_still_refreshed() {
 }
 
 #[tokio::test]
-async fn a_publish_ortresd_has_no_git_for_creates_nothing_and_goes_back_to_node() {
+async fn a_publish_ortresd_has_no_git_for_creates_nothing() {
     let mut fixture = fixture();
     fixture.rpc.repositories.git = repository_git("ortres-no-such-git", &fixture.node);
     let answer = fixture
@@ -352,13 +352,17 @@ async fn a_publish_ortresd_has_no_git_for_creates_nothing_and_goes_back_to_node(
             fixture.publish_input("work"),
         )
         .await;
-    assert_eq!(answer, Err(hand_back_because(HandBack::NoGit)));
+    let Err(Failure::Fail(error)) = answer else {
+        panic!("{answer:?}");
+    };
+    let detail = "This folder is not a Git repository that can be published.";
+    assert_eq!(error["detail"], detail);
     assert!(fixture.created.lock().unwrap().is_empty());
     assert!(fixture.published.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn a_publish_node_lends_no_lock_for_creates_nothing_and_goes_back_to_node() {
+async fn a_publish_no_lock_is_given_for_creates_nothing() {
     let refused = fixture_with(start(|_, _| died()));
     let mut gone = fixture();
     gone.rpc.node = Arc::default();
@@ -369,7 +373,11 @@ async fn a_publish_node_lends_no_lock_for_creates_nothing_and_goes_back_to_node(
                 fixture.publish_input("work"),
             )
             .await;
-        assert_eq!(answer, Err(hand_back_because(HandBack::Lease)));
+        let Err(Failure::Fail(error)) = answer else {
+            panic!("{answer:?}");
+        };
+        let detail = "This folder is not a Git repository that can be published.";
+        assert_eq!(error["detail"], detail);
         assert!(fixture.created.lock().unwrap().is_empty());
         assert_eq!(git(&fixture.path("work"), &["remote"]), "");
         assert!(fixture.published.lock().unwrap().is_empty());

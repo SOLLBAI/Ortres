@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `ServerSettingsService` of the orchestrator: Node owns the settings, so each read asks it
 //! (apps/server/src/ortresd/OrtresdOrchestration.ts).
 
