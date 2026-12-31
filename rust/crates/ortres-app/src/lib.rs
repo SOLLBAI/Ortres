@@ -59,6 +59,7 @@ pub(crate) fn run(
         .with_assets(ui::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            theme::load_fonts(cx);
             // What the system files the app's notifications under.
             cx.set_app_identity("com.sollbai.ortres", "Ortres");
             ortres_client::connection::trust_certificates(|| {
