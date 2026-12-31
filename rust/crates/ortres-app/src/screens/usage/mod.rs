@@ -1635,13 +1635,10 @@ fn trimmed_number(value: f64) -> String {
         2
     };
     let formatted = format!("{value:.digits$}");
-    if formatted.contains('.') {
-        formatted
-            .trim_end_matches('0')
-            .trim_end_matches('.')
-            .to_owned()
-    } else {
-        formatted
+    // Only a whole number loses its zeros: 1.50K stays, as on the web.
+    match formatted.split_once('.') {
+        Some((whole, rest)) if rest.bytes().all(|digit| digit == b'0') => whole.to_owned(),
+        _ => formatted,
     }
 }
 
