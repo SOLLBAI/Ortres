@@ -474,3 +474,30 @@ fn a_text_generator_gets_its_name_address_and_id_like_the_web() {
     let config = json!({ "settings": { "textGenerators": { "openai": {} } } });
     assert_eq!(next_id(&config, "openai"), "openai-2");
 }
+
+#[test]
+fn a_setup_waits_for_its_own_installation_and_sign_in_page() {
+    use super::setup::{runtime_line, settled_install, settled_page};
+    let started = json!({ "phase": "downloading", "operationId": "b", "installedVersion": null });
+    let before = json!({ "phase": "succeeded", "operationId": "a", "installedVersion": "1" });
+    assert_eq!(settled_install(&started, Some(&before)), None);
+    let done = json!({ "phase": "succeeded", "operationId": "b", "installedVersion": "2" });
+    assert_eq!(settled_install(&started, Some(&done)), Some(true));
+    let failed = json!({ "phase": "failed", "operationId": "b", "installedVersion": null });
+    assert_eq!(settled_install(&started, Some(&failed)), Some(false));
+    let waiting = json!({
+        "flowId": "f", "phase": "waiting",
+        "interaction": { "type": "browser", "url": "https://example.com/in" },
+    });
+    assert_eq!(settled_page(Some(&waiting), Some("g")), None);
+    assert_eq!(
+        settled_page(Some(&waiting), Some("f")),
+        Some(Some("https://example.com/in".to_owned()))
+    );
+    let half =
+        json!({ "phase": "downloading", "downloadedBytes": 1_500_000, "totalBytes": 3_000_000 });
+    assert_eq!(
+        runtime_line(Some(&half), true, false, false, true),
+        "Downloading 1.5 of 3.0 MB."
+    );
+}

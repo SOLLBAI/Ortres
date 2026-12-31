@@ -163,11 +163,11 @@ fn tabs_open_from_other_parts_and_from_the_keyboard(cx: &mut TestAppContext) {
     assert!(!opened.panel.read_with(cx, |panel, _| panel.is_open()));
     opened.show(PanelTab::Files, cx);
     assert_eq!(opened.open_tabs(cx), [PanelTab::Files]);
+    // The drawer under the chat answers for the terminal.
     opened.show(PanelTab::Terminal, cx);
-    assert_eq!(opened.open_tabs(cx), [PanelTab::Files, PanelTab::Terminal]);
-    opened.show(PanelTab::Files, cx);
+    assert_eq!(opened.open_tabs(cx), [PanelTab::Files]);
     opened.press("ctrl-w", cx);
-    assert!(opened.open_tabs(cx) == [PanelTab::Terminal] || cfg!(target_os = "macos"));
+    assert!(opened.open_tabs(cx).is_empty() || cfg!(target_os = "macos"));
 }
 
 #[gpui_kit::test]
@@ -178,7 +178,6 @@ fn what_a_new_thread_opened_stays_with_the_thread_made_of_it(cx: &mut TestAppCon
         context.work_id().map(str::to_owned)
     });
     let id = id.unwrap();
-    draft.show(PanelTab::Terminal, cx);
     draft.show(PanelTab::Changes, cx);
     draft.show(PanelTab::Files, cx);
     assert_eq!(
@@ -186,10 +185,7 @@ fn what_a_new_thread_opened_stays_with_the_thread_made_of_it(cx: &mut TestAppCon
         [json!({"cwd": "/work"})]
     );
     let opened = draft.open_tabs(cx);
-    assert_eq!(
-        opened,
-        [PanelTab::Terminal, PanelTab::Changes, PanelTab::Files]
-    );
+    assert_eq!(opened, [PanelTab::Changes, PanelTab::Files]);
     // The page of the thread that the first message makes of the draft.
     let sent = cx.add_window(|window, cx| {
         let route = Route::parse(&format!("/env/{id}"));

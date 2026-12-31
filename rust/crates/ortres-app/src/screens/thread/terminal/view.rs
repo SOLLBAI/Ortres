@@ -33,6 +33,12 @@ pub struct Launch {
 /// A shortcut of the terminal, for the tabs around it.
 pub struct TerminalCommand(pub &'static str);
 
+/// What a relayed terminal has for the program behind it.
+pub enum Typed {
+    Data(String),
+    Size { rows: u16, cols: u16 },
+}
+
 pub struct TerminalView {
     launch: Launch,
     screen: Screen,
@@ -51,9 +57,14 @@ pub struct TerminalView {
     /// The stream ended; a change of the connection asks again.
     failed: bool,
     _live: Subscription,
+    /// Its program is not a shell of a thread: what is typed leaves as [`Typed`].
+    relayed: bool,
+    /// How much of the relayed output is on the screen.
+    shown: u64,
 }
 
 impl EventEmitter<TerminalCommand> for TerminalView {}
+impl EventEmitter<Typed> for TerminalView {}
 
 /// Takes `Tab` from the window's focus order while a terminal has the keyboard.
 fn bind_keys(cx: &mut App) {
@@ -90,7 +101,56 @@ impl TerminalView {
             stream: None,
             failed: false,
             _live: live,
+            relayed: false,
+            shown: 0,
         }
+    }
+
+    /// A screen for a program that someone else runs, such as a sign-in.
+    pub fn relayed(cx: &mut Context<Self>) -> Self {
+        let launch = Launch {
+            thread_id: String::new(),
+            terminal_id: String::new(),
+            cwd: String::new(),
+            worktree_path: None,
+            env: Value::Null,
+        };
+        let mut view = Self::new(launch, true, cx);
+        view.relayed = true;
+        view
+    }
+
+    /// Takes in the output so far: `offset` counts all of it, `output` may hold only its end.
+    pub fn show_output(&mut self, output: &str, offset: u64, cx: &mut Context<Self>) {
+        if offset == self.shown {
+            return;
+        }
+        let length = output.encode_utf16().count() as u64;
+        let fresh = offset.checked_sub(self.shown).filter(|it| *it <= length);
+        let skipped = match fresh {
+            Some(fresh) => length - fresh,
+            // Output was dropped or started over, so the screen starts over too.
+            None => {
+                self.screen.apply(&json!({ "type": "cleared" }));
+                0
+            }
+        };
+        let mut units = 0;
+        let tail: String = output
+            .chars()
+            .skip_while(|it| {
+                units += it.len_utf16() as u64;
+                units <= skipped
+            })
+            .collect();
+        self.shown = offset;
+        if let Some(reply) = self
+            .screen
+            .apply(&json!({ "type": "output", "data": tail }))
+        {
+            self.write(reply, cx);
+        }
+        cx.notify();
     }
 
     /// A screen of recorded output, for pictures and tests. It asks no server.
@@ -108,7 +168,12 @@ impl TerminalView {
 
     fn attach(&mut self, cx: &mut Context<Self>) {
         let connected = Live::get(cx).is_some_and(|live| live.data().is_some());
-        if self.stream.is_some() || self.failed || !connected || !holds(cx, TERMINAL_OPERATE) {
+        if self.relayed
+            || self.stream.is_some()
+            || self.failed
+            || !connected
+            || !holds(cx, TERMINAL_OPERATE)
+        {
             return;
         }
         let (rows, cols) = self.screen.size();
@@ -145,6 +210,12 @@ impl TerminalView {
 
     /// Sends bytes to the shell, after what is already on its way.
     fn write(&mut self, data: String, cx: &mut Context<Self>) {
+        if self.relayed {
+            if !data.is_empty() {
+                cx.emit(Typed::Data(data));
+            }
+            return;
+        }
         self.pending.push_str(&data);
         if self.writing || self.pending.is_empty() {
             return;
@@ -196,6 +267,9 @@ impl TerminalView {
             return;
         }
         self.selection = None;
+        if self.relayed {
+            return cx.emit(Typed::Size { rows, cols });
+        }
         if self.stream.is_none() {
             return;
         }

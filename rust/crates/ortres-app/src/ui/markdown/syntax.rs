@@ -2,23 +2,25 @@
 //! darkened `pierre-light` (`apps/web/src/lib/readableSyntaxTheme.ts`) in the light one.
 //!
 //! The kit asks for colours while it draws, so this answers from a cache and hands what it does
-//! not have to the app's background threads, which load syntect's languages on the first code of
-//! a run. When they are done the views are drawn again. Code that is asked for while it grows
+//! not have to one background task, which loads syntect's languages on the first code of a run.
+//! When the worker is done the views are drawn again. Code that is asked for while it grows
 //! keeps the colours of its start meanwhile.
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::str::FromStr as _;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use gpui_kit::{App, BackgroundExecutor, FontStyle, Global, HighlightStyle, rgb};
+use gpui_kit::{App, BackgroundExecutor, FontStyle, Global, HighlightStyle};
 use syntect::highlighting::{
     Color, FontStyle as SyntectFont, HighlightIterator, HighlightState, Highlighter,
     ScopeSelectors, StyleModifier, Theme, ThemeItem, ThemeSettings,
 };
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
-use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use crate::theme::terminal;
 
 /// Longer code stays plain.
 const LONGEST_CODE: usize = 100_000;
@@ -129,19 +131,20 @@ struct Key {
 
 #[derive(Default)]
 struct Cache {
-    /// `None` while the code is being coloured.
+    /// `None` while the worker has the code.
     entries: HashMap<Key, Option<Spans>>,
     bytes: usize,
+    jobs: Option<UnboundedSender<Key>>,
 }
 
 /// The colours of code, shared by the Markdown views and the diffs.
 #[derive(Clone)]
 pub struct Syntax {
     cache: Arc<Mutex<Cache>>,
-    data: Arc<OnceLock<Data>>,
-    background: BackgroundExecutor,
-    /// Tells the app that there are new colours.
+    /// Tells the app that the worker has new colours.
     ready: UnboundedSender<()>,
+    /// Not a thread of its own: tests allow no wake from a thread they do not run.
+    executor: BackgroundExecutor,
 }
 
 impl Global for Syntax {}
@@ -163,9 +166,8 @@ impl Syntax {
         .detach();
         let syntax = Self {
             cache: Arc::default(),
-            data: Arc::default(),
-            background: cx.background_executor().clone(),
             ready,
+            executor: cx.background_executor().clone(),
         };
         cx.set_global(syntax.clone());
         syntax
@@ -193,45 +195,18 @@ impl Syntax {
             }
             cache.bytes += key.code.len();
             cache.entries.insert(key.clone(), None);
-            drop(cache);
-            self.start(key);
+            let jobs = cache.jobs.get_or_insert_with(|| self.start_worker());
+            let _ = jobs.send(key);
         }
         start
     }
 
-    /// Colours on the app's own background threads, which the tests' scheduler drives too.
-    fn start(&self, key: Key) {
+    fn start_worker(&self) -> UnboundedSender<Key> {
+        let (jobs, asked) = unbounded_channel();
         let cache = Arc::clone(&self.cache);
-        let data = Arc::clone(&self.data);
         let ready = self.ready.clone();
-        let work = async move {
-            let data = data.get_or_init(Data::load);
-            let theme = &data.themes[usize::from(key.dark)];
-            let spans = colour(&data.syntaxes, theme, &key.language, &key.code);
-            let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(entry) = cache.entries.get_mut(&key) {
-                *entry = Some(spans.into());
-            }
-            drop(cache);
-            // Nobody listens once the app is closing.
-            let _ = ready.send(());
-        };
-        self.background.spawn(work).detach();
-    }
-}
-
-/// The languages and the two palettes, read on the first code.
-struct Data {
-    syntaxes: SyntaxSet,
-    themes: [Theme; 2],
-}
-
-impl Data {
-    fn load() -> Self {
-        Self {
-            syntaxes: two_face::syntax::extra_newlines(),
-            themes: [theme(false), theme(true)],
-        }
+        self.executor.spawn(work(asked, cache, ready)).detach();
+        jobs
     }
 }
 
@@ -249,6 +224,40 @@ fn start_of(cache: &Cache, key: &Key) -> Spans {
         .max_by_key(|(length, _)| *length)
         .map(|(_, spans)| Arc::clone(spans))
         .unwrap_or_default()
+}
+
+static SYNTAXES: LazyLock<SyntaxSet> = LazyLock::new(two_face::syntax::extra_newlines);
+
+async fn work(
+    mut asked: UnboundedReceiver<Key>,
+    cache: Arc<Mutex<Cache>>,
+    ready: UnboundedSender<()>,
+) {
+    let themes = [theme(false), theme(true)];
+    let mut next = asked.recv().await;
+    while let Some(key) = next {
+        let spans = colour(
+            &SYNTAXES,
+            &themes[usize::from(key.dark)],
+            &key.language,
+            &key.code,
+        );
+        {
+            let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(entry) = cache.entries.get_mut(&key) {
+                *entry = Some(spans.into());
+            }
+        }
+        match asked.try_recv() {
+            Ok(more) => next = Some(more),
+            Err(_) => {
+                if ready.send(()).is_err() {
+                    return;
+                }
+                next = asked.recv().await;
+            }
+        }
+    }
 }
 
 fn theme(dark: bool) -> Theme {
@@ -325,7 +334,7 @@ fn colour(
             }
             let Color { r, g, b, .. } = style.foreground;
             let shown = HighlightStyle {
-                color: Some(rgb(u32::from_be_bytes([0, r, g, b])).into()),
+                color: Some(terminal::color((r, g, b))),
                 font_style: style
                     .font_style
                     .contains(SyntectFont::ITALIC)
@@ -358,13 +367,12 @@ mod tests {
 
     #[test]
     fn code_has_the_colours_of_the_web() {
-        let syntaxes = two_face::syntax::extra_newlines();
         let code = "// note\nlet name = \"demo\";\n";
         for (dark, comment, keyword, string) in [
             (true, 0x737373, 0xff678d, 0x5ecc71),
             (false, 0x5c5c5c, 0xb12251, 0x106a2b),
         ] {
-            let spans = colour(&syntaxes, &theme(dark), "ts", code);
+            let spans = colour(&SYNTAXES, &theme(dark), "ts", code);
             let at = |text: &str| code.find(text).and_then(|at| colour_at(&spans, at));
             assert_eq!(at("// note"), Some(comment));
             assert_eq!(at("let"), Some(keyword));
@@ -374,7 +382,6 @@ mod tests {
 
     #[test]
     fn an_unknown_language_stays_plain() {
-        let syntaxes = two_face::syntax::extra_newlines();
-        assert!(colour(&syntaxes, &theme(true), "nothing-knows-this", "let a = 1;").is_empty());
+        assert!(colour(&SYNTAXES, &theme(true), "nothing-knows-this", "let a = 1;").is_empty());
     }
 }
