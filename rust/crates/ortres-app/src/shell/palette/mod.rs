@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::input::{Backspace, Enter, InputEvent, InputState, MoveDown, MoveUp};
+use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -19,7 +20,8 @@ use self::items::{Group, Item, Page, Run, Source};
 use crate::data::ORCHESTRATION_OPERATE;
 use crate::live::Live;
 use crate::live::commands::{holds, new_id, notify_failure, now_ms};
-use crate::screens::thread::page::ThreadContext;
+use crate::screens::add_project;
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::screens::worktrees::parallel::ParallelWorktrees;
 use crate::shell::route::Route;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
@@ -252,6 +254,7 @@ impl Palette {
                 scratch_root: held("/scratchWorkspaceRoot").and_then(Value::as_str),
                 issues: capable("issues"),
                 workflows: held("/settings/workflowsEnabled") == Some(&Value::Bool(true)),
+                thread_find: held("/threadFind") == Some(&Value::Bool(true)),
                 can_pin: capable("projectOrganization") && self.data.can_operate,
                 now_ms,
             },
@@ -360,6 +363,30 @@ impl Palette {
                     context.update(cx, |context, cx| {
                         ParallelWorktrees::open(context, window, cx)
                     });
+                });
+            }
+            Run::Copy { text, done } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                window.close_dialog(cx);
+                window.push_notification(Notification::success(done), cx);
+            }
+            Run::FindInThread => {
+                window.close_dialog(cx);
+                crate::shell::tell_thread(ThreadEvent::Find, window, cx);
+            }
+            Run::OpenChanges => {
+                window.close_dialog(cx);
+                let event = ThreadEvent::OpenPanel(PanelTab::Changes);
+                crate::shell::tell_thread(event, window, cx);
+            }
+            Run::Search(mode) => {
+                window.close_dialog(cx);
+                crate::shell::open_search(mode, window, cx);
+            }
+            Run::NewProject => {
+                window.close_dialog(cx);
+                window.defer(cx, |window, cx| {
+                    add_project::open(add_project::Start::Folder, window, cx);
                 });
             }
             Run::Pin { project_id, pinned } => {

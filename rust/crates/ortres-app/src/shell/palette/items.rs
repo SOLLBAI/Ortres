@@ -9,10 +9,12 @@ use ortres_shared::palette_search::{
     ThreadSearchMatch, ThreadSearchOptions, ThreadSearchSubject, fold_search_query,
     rank_search_groups, score_search_terms, score_thread_search,
 };
+use ortres_shared::thread_links::{ScopedThreadRef, hosted_thread_link};
 use serde_json::Value;
 
 use super::strings;
 use crate::screens::pull_requests::detail::model::relative_time;
+use crate::screens::search::SearchMode;
 use crate::screens::worktrees::rules::Origin;
 use crate::shell::sidebar::encode;
 use crate::shell::sidebar::model::{is_listed, sort_input};
@@ -36,6 +38,8 @@ pub struct Source<'a> {
     pub issues: bool,
     /// Workflows are on in the server's Labs.
     pub workflows: bool,
+    /// The server searches inside a thread.
+    pub thread_find: bool,
     /// The server organizes projects and this connection may change them.
     pub can_pin: bool,
     pub now_ms: i64,
@@ -55,6 +59,11 @@ pub enum Run {
     ParallelWorktrees,
     ToggleActions,
     Pin { project_id: String, pinned: bool },
+    Copy { text: String, done: &'static str },
+    FindInThread,
+    OpenChanges,
+    Search(SearchMode),
+    NewProject,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -75,6 +84,27 @@ pub struct Item {
 pub struct Group {
     pub label: &'static str,
     pub items: Vec<Item>,
+}
+
+/// The pull request the thread stands on: the newest open link, else the newest one. The web
+/// app takes the top of a stack instead.
+fn pull_request_url(thread: &Row) -> Option<&str> {
+    let links = thread.get("pullRequests").and_then(Value::as_array);
+    let newest = links
+        .into_iter()
+        .flatten()
+        .filter(|link| link.get("source").and_then(Value::as_str) != Some("stack-dismissed"))
+        .max_by_key(|link| {
+            let state = link.pointer("/snapshot/state").and_then(Value::as_str);
+            let open = state.is_none_or(|state| state == "open");
+            let linked = link.get("linkedAt").and_then(Value::as_str);
+            (open, linked.unwrap_or_default())
+        });
+    newest
+        .or_else(|| thread.get("linkedPullRequest"))
+        .or_else(|| thread.get("branchPullRequest"))
+        .and_then(|link| link.get("url"))
+        .and_then(Value::as_str)
 }
 
 fn item(value: &str, title: &str, icon: IconName, run: Run, hidden: &[&str]) -> Item {
@@ -165,6 +195,53 @@ impl<'a> Source<'a> {
             entry.description = Some(strings::PARALLEL_DESCRIPTION.to_owned());
             actions.push(entry);
         }
+        if let Some(thread) = self.thread() {
+            self.thread_actions(thread, &mut actions);
+        }
+        let mut files = item(
+            "action:open-file-picker",
+            strings::GO_TO_FILE,
+            IconName::FileSearch,
+            Run::Search(SearchMode::Files),
+            &[
+                "go to file",
+                "open file",
+                "file picker",
+                "find file",
+                "quick open",
+            ],
+        );
+        files.shortcut = Some("filePicker.toggle");
+        actions.push(files);
+        let mut contents = item(
+            "action:search-project-contents",
+            strings::SEARCH_CONTENTS,
+            IconName::TextSearch,
+            Run::Search(SearchMode::Content),
+            &[
+                "search project",
+                "find in files",
+                "grep",
+                "content search",
+                "text search",
+            ],
+        );
+        contents.shortcut = Some("projectSearch.toggle");
+        actions.push(contents);
+        actions.push(item(
+            "action:new-project",
+            strings::NEW_PROJECT,
+            IconName::FolderGit2,
+            Run::NewProject,
+            &[
+                "new project",
+                "create project",
+                "empty",
+                "repository",
+                "repo",
+                "git init",
+            ],
+        ));
         actions.push(item(
             "action:pull-requests",
             strings::OPEN_PULL_REQUESTS,
@@ -291,6 +368,70 @@ impl<'a> Source<'a> {
             actions.push(settings);
         }
         actions
+    }
+
+    /// What acts on the thread of the page.
+    fn thread_actions(&self, thread: &Row, actions: &mut Vec<Item>) {
+        if self.thread_find {
+            let mut find = item(
+                "find-current-thread",
+                strings::FIND_IN_THREAD,
+                IconName::TextSearch,
+                Run::FindInThread,
+                &["find", "search", "messages", "plans"],
+            );
+            find.shortcut = Some("chat.find");
+            actions.push(find);
+        }
+        let link = ScopedThreadRef {
+            environment_id: self.environment_id.to_owned(),
+            thread_id: thread.id().to_owned(),
+        };
+        let reference = match pull_request_url(thread) {
+            Some(url) => Some((
+                strings::COPY_PR_LINK,
+                url.to_owned(),
+                url.to_owned(),
+                strings::PR_LINK_COPIED,
+                ["copy", "pull request", "link", "reference"],
+            )),
+            None => hosted_thread_link(&link, None).ok().map(|link| {
+                (
+                    strings::COPY_THREAD,
+                    thread.str("title").unwrap_or_default().to_owned(),
+                    link,
+                    strings::THREAD_COPIED,
+                    ["copy", "thread", "thread id", "reference"],
+                )
+            }),
+        };
+        if let Some((title, description, text, done, terms)) = reference {
+            let mut copy = item(
+                "action:copy-thread-reference",
+                title,
+                IconName::Link,
+                Run::Copy { text, done },
+                &terms,
+            );
+            copy.description = Some(description);
+            actions.push(copy);
+        }
+        let mut changes = item(
+            "action:open-changes",
+            strings::OPEN_CHANGES,
+            IconName::FileDiff,
+            Run::OpenChanges,
+            &[
+                "changes",
+                "diff",
+                "patch",
+                "review",
+                "working tree",
+                "files",
+            ],
+        );
+        changes.shortcut = Some("diff.toggle");
+        actions.push(changes);
     }
 
     /// The first few actions with a row that shows the rest, and the reverse.
