@@ -10,7 +10,12 @@ use crate::supervisor::reducer::{
 };
 use reqwest::{Method, Url};
 use serde_json::Value;
+use std::future::Future;
+use std::pin::Pin;
+use std::task::{Context, Poll};
 use std::time::Duration;
+use tokio::runtime::Handle;
+use tokio::time::error::Elapsed;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 /// `NEARBY_DESCRIPTOR_TIMEOUT_MS`
@@ -120,14 +125,45 @@ pub struct EnvironmentHttp {
     client: reqwest::Client,
     endpoint: Endpoint,
     token: AccessToken,
+    runtime: Handle,
+}
+
+/// A future whose sockets and timers belong to `runtime`, whoever polls it. A window has an
+/// executor of its own, where tokio would panic for want of a runtime.
+struct OnRuntime<F> {
+    runtime: Handle,
+    future: Pin<Box<F>>,
+}
+
+impl<F: Future> Future for OnRuntime<F> {
+    type Output = F::Output;
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = &mut *self;
+        let _entered = this.runtime.enter();
+        this.future.as_mut().poll(cx)
+    }
 }
 
 impl EnvironmentHttp {
+    /// Call it on the runtime that runs the connection.
     pub(super) fn new(client: reqwest::Client, endpoint: Endpoint, token: AccessToken) -> Self {
         Self {
             client,
             endpoint,
             token,
+            runtime: Handle::current(),
+        }
+    }
+
+    fn within<F: Future>(
+        &self,
+        timeout: Duration,
+        exchange: F,
+    ) -> OnRuntime<impl Future<Output = Result<F::Output, Elapsed>> + use<F>> {
+        OnRuntime {
+            runtime: self.runtime.clone(),
+            future: Box::pin(async move { tokio::time::timeout(timeout, exchange).await }),
         }
     }
 
@@ -152,10 +188,11 @@ impl EnvironmentHttp {
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body.to_string());
         }
-        Self::exchange(request, shown, timeout).await
+        self.exchange(request, shown, timeout).await
     }
 
     async fn exchange(
+        &self,
         request: reqwest::RequestBuilder,
         shown: String,
         timeout: Duration,
@@ -165,7 +202,8 @@ impl EnvironmentHttp {
             let status = response.status();
             Ok::<_, reqwest::Error>((status, response.bytes().await?))
         };
-        let (status, body) = tokio::time::timeout(timeout, exchange)
+        let (status, body) = self
+            .within(timeout, exchange)
             .await
             .map_err(|_| HttpError::Timeout {
                 url: shown.clone(),
@@ -243,7 +281,8 @@ impl EnvironmentHttp {
             let status = response.status().as_u16();
             Ok::<_, reqwest::Error>((status, response.bytes().await?))
         };
-        let (status, body) = tokio::time::timeout(timeout, exchange)
+        let (status, body) = self
+            .within(timeout, exchange)
             .await
             .map_err(|_| HttpError::Timeout {
                 url: shown.clone(),
@@ -281,7 +320,9 @@ impl EnvironmentHttp {
             ("client_label", client_label),
             ("client_device_type", "desktop"),
         ]);
-        let answer = Self::exchange(request, shown.clone(), REQUEST_TIMEOUT).await?;
+        let answer = self
+            .exchange(request, shown.clone(), REQUEST_TIMEOUT)
+            .await?;
         answer
             .get("access_token")
             .and_then(Value::as_str)
@@ -327,7 +368,8 @@ impl EnvironmentHttp {
             }
             Ok::<_, reqwest::Error>((status, Some(body)))
         };
-        let (status, body) = tokio::time::timeout(timeout, read)
+        let (status, body) = self
+            .within(timeout, read)
             .await
             .map_err(|_| HttpError::Timeout {
                 url: shown.clone(),
@@ -371,7 +413,8 @@ impl EnvironmentHttp {
             }
             Ok::<_, reqwest::Error>((status, Some(body)))
         };
-        let (status, body) = tokio::time::timeout(timeout, read)
+        let (status, body) = self
+            .within(timeout, read)
             .await
             .map_err(|_| HttpError::Timeout {
                 url: shown.clone(),
@@ -404,13 +447,14 @@ impl EnvironmentHttp {
             .split('/')
             .filter(|segment| !segment.is_empty())
             .collect();
-        let exchange = self
+        let request = self
             .client
             .post(self.endpoint.url(&segments))
             .header(reqwest::header::CONTENT_TYPE, content_type)
-            .body(bytes)
-            .send();
-        let response = tokio::time::timeout(timeout, exchange)
+            .body(bytes);
+        let exchange = async { request.send().await };
+        let response = self
+            .within(timeout, exchange)
             .await
             .map_err(|_| HttpError::Timeout {
                 url: shown.clone(),
@@ -469,7 +513,8 @@ impl EnvironmentHttp {
             }
             Ok::<_, reqwest::Error>((status, Some(body)))
         };
-        let (status, body) = tokio::time::timeout(timeout, exchange)
+        let (status, body) = self
+            .within(timeout, exchange)
             .await
             .map_err(|_| HttpError::Timeout {
                 url: shown.clone(),
@@ -493,7 +538,8 @@ impl EnvironmentHttp {
         url.query_pairs_mut()
             .extend_pairs(query)
             .append_pair("wsTicket", &ticket);
-        let response = tokio::time::timeout(REQUEST_TIMEOUT, self.client.get(url).send())
+        let response = self
+            .within(REQUEST_TIMEOUT, self.client.get(url).send())
             .await
             .map_err(|_| HttpError::Timeout {
                 url: shown.clone(),
@@ -642,5 +688,57 @@ mod tests {
             );
         }
         assert_eq!(HttpError::declared(&json!({"_tag": "Other"})), None);
+    }
+
+    /// Waits for `future` on this thread, which no runtime has entered.
+    fn wait<F: Future>(future: F) -> F::Output {
+        struct Wake(std::thread::Thread);
+        impl std::task::Wake for Wake {
+            fn wake(self: std::sync::Arc<Self>) {
+                self.0.unpark();
+            }
+        }
+        let waker = std::sync::Arc::new(Wake(std::thread::current())).into();
+        let mut future = std::pin::pin!(future);
+        loop {
+            match future.as_mut().poll(&mut Context::from_waker(&waker)) {
+                Poll::Ready(output) => return output,
+                Poll::Pending => std::thread::park(),
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_can_wait_for_a_request_on_its_own_thread() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let http = runtime.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = format!("http://{}", listener.local_addr().unwrap());
+            tokio::spawn(async move {
+                while let Ok((mut peer, _)) = listener.accept().await {
+                    let _ = peer.read(&mut [0; 4096]).await;
+                    let answer = "HTTP/1.1 200 OK\r\nconnection: close\r\ncontent-length: 11\r\n\r\n{\"ok\":true}";
+                    let _ = peer.write_all(answer.as_bytes()).await;
+                }
+            });
+            EnvironmentHttp::new(
+                reqwest::Client::builder().no_proxy().build().unwrap(),
+                Endpoint::parse(&address).unwrap(),
+                AccessToken::new("token"),
+            )
+        });
+        let limit = Duration::from_secs(10);
+        let ok = json!({ "ok": true });
+        let route = ["api", "m3-plugins"];
+        assert_eq!(wait(http.get(&route, &[], limit)), Ok(ok.clone()));
+        assert_eq!(
+            wait(http.answered(false, &route, None, limit)),
+            Ok((200, ok))
+        );
+        let icon = wait(http.asset("/api/assets/icon", 1024, limit));
+        assert_eq!(icon, Ok(b"{\"ok\":true}".to_vec()));
+        let sent = wait(http.upload("/api/attachments/upload/1", "text/plain", vec![1], limit));
+        assert_eq!(sent, Ok(()));
     }
 }
