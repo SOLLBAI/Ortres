@@ -165,6 +165,7 @@ impl Default for FontPreferences {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Typography {
+    /// The lists of the web app. The text system takes one name: draw with the families below.
     pub sans_stack: String,
     pub mono_stack: String,
     pub interface_font_family: String,
@@ -235,12 +236,43 @@ impl Default for Typography {
 }
 
 /// The web app's stack: the font of the system on a Mac, elsewhere the Inter that comes along.
-fn platform_interface_font() -> &'static str {
+pub fn platform_interface_font() -> &'static str {
     if cfg!(target_os = "macos") {
         ".SystemUIFont"
     } else {
         "Inter"
     }
+}
+
+impl Theme {
+    /// Takes the first installed family of each list that the user wrote, such as
+    /// `Fira Code, Menlo`, or its last one. The text system takes one name, and draws one it does
+    /// not know with letters of unequal width.
+    #[must_use]
+    pub fn with_installed_fonts(mut self, cx: &gpui_kit::App) -> Self {
+        let fonts = &mut self.typography;
+        let families = [
+            &mut fonts.interface_font_family,
+            &mut fonts.code_font_family,
+        ];
+        if families.iter().any(|family| family.contains(',')) {
+            let installed = cx.text_system().all_font_names();
+            for family in families {
+                *family = first_installed(family, &installed);
+            }
+        }
+        self
+    }
+}
+
+pub(super) fn first_installed(list: &str, installed: &[String]) -> String {
+    let mut names = list
+        .split(',')
+        .map(|name| name.trim().trim_matches(['"', '\'']));
+    let last = names.clone().next_back().unwrap_or(list);
+    names
+        .find_map(|name| installed.iter().find(|it| it.eq_ignore_ascii_case(name)))
+        .map_or_else(|| last.to_owned(), Clone::clone)
 }
 
 /// Makes Inter known to the text system, before the first window is drawn. The files are the web
@@ -258,11 +290,12 @@ pub fn load_fonts(cx: &gpui_kit::App) {
     }
 }
 
-fn platform_code_font() -> &'static str {
+/// macOS keeps "SF Mono", the web app's first choice, to Apple's own apps.
+pub fn platform_code_font() -> &'static str {
     if cfg!(target_os = "windows") {
         "Consolas"
     } else if cfg!(target_os = "macos") {
-        "SF Mono"
+        "Menlo"
     } else {
         "monospace"
     }
