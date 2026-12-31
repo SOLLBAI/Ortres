@@ -233,8 +233,8 @@ pub fn link_destination(address: &str) -> String {
 pub fn load_preference(weights: &Value, environment: &str) -> &'static str {
     match weights[environment].as_f64() {
         None => "50",
-        Some(weight) if weight == 50. => "50",
-        Some(weight) if weight == 0. => "0",
+        Some(50.) => "50",
+        Some(0.) => "0",
         Some(weight) if weight < 50. => "25",
         Some(_) => "100",
     }
