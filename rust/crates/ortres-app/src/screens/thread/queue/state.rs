@@ -1,6 +1,7 @@
 //! The messages that wait for their turn: sending one now, removing it, and rewriting it in the
 //! box, from `QueuedRunsControl.tsx` and `useQueuedRunEdit.ts`.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -29,6 +30,8 @@ pub struct Queue {
     /// The run a command is on its way for.
     pub(super) busy: Option<String>,
     pub(super) show_all: bool,
+    /// The messages of agents and automations that are open, by run.
+    pub(super) open: HashSet<String>,
 }
 
 /// A queued message open in the box. Its text is a draft of its own, so the thread's stays.

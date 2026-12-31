@@ -54,9 +54,9 @@ pub fn render(
     super::page::render(shell, window, cx)
 }
 
-/// This part of the thread page (`thread/page.rs`). A new thread has no panel yet.
+/// This part of the thread page (`thread/page.rs`).
 pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
-    context.read(cx).thread_id()?;
+    context.read(cx).work_id()?;
     let context = context.clone();
     Some(cx.new(|cx| PanelView::new(context, window, cx)).into())
 }
@@ -134,8 +134,8 @@ impl PanelView {
             let context = context.read(cx);
             format!(
                 "{}/{}",
-                context.environment_id().unwrap_or_default(),
-                context.thread_id().unwrap_or_default()
+                context.server_environment_id(cx).unwrap_or_default(),
+                context.work_id().unwrap_or_default()
             )
         };
         let tabs = Tabs::read(stored(cx).as_ref(), &thread, |tab| is_known(tab, &others));
@@ -280,7 +280,7 @@ impl PanelView {
         let id = self
             .context
             .read(cx)
-            .thread_id()
+            .work_id()
             .unwrap_or_default()
             .to_owned();
         if Layout::panel_open(&id, cx) != self.tabs.open {
@@ -299,7 +299,7 @@ impl PanelView {
         };
         let (presses, is_mine) = (
             layout.right_presses,
-            self.context.read(cx).thread_id() == Some(layout.right_for.as_str()),
+            self.context.read(cx).work_id() == Some(layout.right_for.as_str()),
         );
         if presses != self.pressed {
             self.pressed = presses;

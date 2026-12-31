@@ -71,7 +71,7 @@ pub fn part(context: &Entity<ThreadContext>, _: &mut Window, cx: &mut App) -> Op
 
 /// The terminals as the drawer under the chat (`thread/page.rs`).
 pub fn drawer(context: &Entity<ThreadContext>, cx: &mut App) -> Option<AnyView> {
-    context.read(cx).thread_id()?;
+    context.read(cx).work_id()?;
     let tabs = shared(context, cx);
     Some(cx.new(|cx| Drawer::new(tabs, cx)).into())
 }

@@ -51,7 +51,8 @@ pub fn control(
                 .size(px(16.))
                 .text_color(colors.muted_foreground)
         }))
-        .child(label)
+        // Ends in dots where a button is given less room than its words.
+        .child(div().min_w_0().truncate().child(label))
 }
 
 /// What the round button at the end of the box is for.

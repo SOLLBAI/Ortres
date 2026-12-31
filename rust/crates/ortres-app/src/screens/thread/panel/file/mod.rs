@@ -193,7 +193,7 @@ impl FileView {
         let place = folder.and_then(|folder| {
             self.project = folder.project;
             Some(Place {
-                thread_id: context.thread_id()?.to_owned(),
+                thread_id: context.work_id()?.to_owned(),
                 cwd: folder.cwd,
                 path: self.path.clone(),
             })

@@ -1,6 +1,7 @@
 pub mod attachments;
 pub mod banners;
 pub mod composer;
+pub mod draft_id;
 pub mod find;
 pub mod git;
 pub mod mcp_view;
