@@ -11,13 +11,13 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::super::composer::state::{Composer, preference};
-use super::{api, strings as copy};
+use super::{api, mic, order, strings as copy};
 use crate::data::{DataError, SETTINGS_WRITE};
 use crate::live;
 use crate::screens::settings::connected::holds_scope;
 use crate::screens::settings::voice::language_label;
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant};
+use crate::ui::{Button, ButtonSize, ButtonVariant, Choice};
 
 const POLL: Duration = Duration::from_secs(1);
 
@@ -95,6 +95,8 @@ pub struct Setup {
     catalog_failed: bool,
     error: Option<&'static str>,
     ready: bool,
+    /// The connected microphones, listed once the model is ready.
+    devices: Vec<order::Entry>,
     /// Counts downloads, so that a cancelled one changes nothing.
     attempt: u64,
 }
@@ -123,6 +125,7 @@ pub fn open(
             catalog_failed: false,
             error: None,
             ready: false,
+            devices: Vec::new(),
             attempt: 0,
         };
         setup.load(cx);
@@ -242,6 +245,7 @@ impl Setup {
                 Ok(status) if status["supported"] == true && status["state"] != "missing-model" => {
                     this.downloading = false;
                     this.ready = true;
+                    this.devices = mic::list();
                 }
                 Ok(_) => this.stop_with(copy::NOT_READY),
                 Err(_) => this.stop_with(copy::DOWNLOAD_FAILED),
@@ -369,6 +373,34 @@ impl Setup {
     }
 }
 
+impl Setup {
+    /// Puts the picked microphone first in the saved order.
+    fn microphone_choice(&self, cx: &mut Context<Self>) -> Choice {
+        let held = live::Live::get(cx).map(|live| live.preferences().values().clone());
+        let mut saved = order::read(&held.unwrap_or_default());
+        order::remember(&mut saved, &self.devices);
+        let chosen = order::preferred(&saved, &self.devices);
+        let mut options = vec![(String::new(), copy::SYSTEM_DEFAULT.to_owned())];
+        options.extend(self.devices.clone());
+        Choice::new("voice-setup-microphone", chosen)
+            .options(options)
+            .width(440.)
+            .on_pick(
+                cx.listener(move |_, value: &SharedString, _: &mut Window, cx| {
+                    let mut order = saved.clone();
+                    if let Some(at) = order.iter().position(|(id, _)| id == value.as_ref()) {
+                        let entry = order.remove(at);
+                        order.insert(0, entry);
+                    }
+                    // A failed save still holds for this run.
+                    let _ =
+                        live::save_preferences(cx, &[("voiceMicrophones", order::value(&order))]);
+                    cx.notify();
+                }),
+            )
+    }
+}
+
 fn footer_button(id: &'static str, label: &'static str, variant: ButtonVariant) -> Button {
     Button::new(id)
         .label(label)
@@ -422,8 +454,15 @@ impl Render for Setup {
                 cx.listener(|this, _: &ClickEvent, window, cx| this.open_settings(window, cx)),
             );
             return dialog
-                // The app records from the system's default microphone.
-                .child(div().text_color(muted).child(copy::SYSTEM_DEFAULT))
+                .child(
+                    div()
+                        // A microphone plugged in since is listed once the menu opens.
+                        .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            this.devices = mic::list();
+                            cx.notify();
+                        }))
+                        .child(self.microphone_choice(cx)),
+                )
                 .child(h_flex().justify_between().child(settings).child(start));
         }
         let may = holds_scope(SETTINGS_WRITE, cx);

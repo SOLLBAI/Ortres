@@ -19,9 +19,11 @@ use ortres_shared::composer_context_references::{
 use ortres_shared::js_text::{en_us_integer, js_trim};
 use serde_json::{Value, json};
 
+use super::super::draft_id;
 use super::draft::{Notice, Outgoing, used_contexts};
 use super::send::{Launch, Message, SendError, deliver, launch, not_connected};
-use super::state::{BoxId, Composer};
+use super::side::gate;
+use super::state::{BoxId, Composer, checkout_of, keep_checkout};
 use super::strings as copy;
 use crate::live::commands::dispatch;
 use crate::screens::pull_requests::detail::model::parse_change_request_url;
@@ -82,6 +84,9 @@ impl Composer {
 
     /// Sends the box on screen, or says why not and leaves it as it is.
     pub fn submit(&mut self, alternate: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.send_after_voice(alternate, cx) {
+            return;
+        }
         match self.active_box() {
             BoxId::Queued => self.save_edit(alternate, cx),
             BoxId::Answer { .. } => self.advance_question(window, cx),
@@ -93,6 +98,9 @@ impl Composer {
     /// Sends the message to this thread, then opens a new one in its project.
     pub fn send_and_start_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !matches!(self.active_box(), BoxId::Thread) {
+            return;
+        }
+        if self.send_and_new_after_voice(cx) {
             return;
         }
         self.then_new = true;
@@ -110,6 +118,9 @@ impl Composer {
         let can_operate = self.can_operate(cx);
         let has_project = self.thread_id().is_some() || self.project.is_some();
         let has_model = self.selection(cx).is_some();
+        let side_reason = self
+            .context()
+            .and_then(|context| gate(context.read(cx), can_operate, cx).reason);
         let draft = self.draft(&BoxId::Thread, window, cx);
         if draft.is_blank(cx) {
             return;
@@ -124,10 +135,12 @@ impl Composer {
             self.edited(&BoxId::Thread, window, cx);
             return;
         }
+        let side = parse_side_chat_command(prompt);
+        let side_refused = side.as_ref().and(side_reason);
         let refusal = if draft.sending.is_some() {
             Some(still_sending())
-        } else if parse_side_chat_command(prompt).is_some() {
-            Some(Notice::error(copy::SIDE_CHAT_NOT_STARTED).detail(copy::UNAVAILABLE))
+        } else if let Some(reason) = side_refused {
+            Some(Notice::error(copy::SIDE_CHAT_NOT_STARTED).detail(reason))
         } else if is_usage_limits_command(prompt) {
             Some(Notice::error(copy::UNAVAILABLE))
         } else if let Some(notice) = length_notice(prompt) {
@@ -151,6 +164,18 @@ impl Composer {
             draft.held_send = Some(alternate);
             return;
         }
+        // A side question leaves what this thread waits for alone.
+        if let Some(question) = side {
+            if question.is_empty() && only_text {
+                draft.set_text("", window, cx);
+                draft.notice = None;
+                self.edited(&BoxId::Thread, window, cx);
+                self.start_side_chat(None, cx);
+            } else {
+                self.send(alternate, window, cx);
+            }
+            return;
+        }
         if self.answer_approvals(alternate, window, cx) {
             self.send(alternate, window, cx);
         }
@@ -170,6 +195,10 @@ impl Composer {
         if let Some(record) = &outgoing.reply_to {
             prompt = replying(record, &prompt);
             context.push(record.clone());
+        }
+        let side = parse_side_chat_command(&prompt);
+        if let Some(question) = &side {
+            prompt.clone_from(question);
         }
         let names: Vec<(bool, &str)> = (outgoing.attachments.iter())
             .map(|held| (held.is_image, held.name.as_str()))
@@ -203,6 +232,11 @@ impl Composer {
             return;
         };
         let fresh_context = outgoing.fresh_session && can_start_fresh;
+        let queued = self.info.running && (mode == ComposerDispatchMode::Queue || fresh_context);
+        let draft = self.drafts.get_mut(&BoxId::Thread);
+        if let Some(sending) = draft.and_then(|draft| draft.sending.as_mut()) {
+            sending.queued = queued;
+        }
         let message = Message {
             thread_id,
             text,
@@ -219,6 +253,16 @@ impl Composer {
             context,
             fresh_context,
         };
+        if side.is_some() {
+            // The side chat is new, so there is no turn to steer and no session to leave.
+            let message = Message {
+                mode: ComposerDispatchMode::Auto,
+                fresh_context: false,
+                ..message
+            };
+            self.start_side_chat(Some(message), cx);
+            return;
+        }
         self.ask(cx, |data| deliver(data, message), Self::sent);
     }
 
@@ -263,11 +307,10 @@ impl Composer {
 
     /// The checked-out pull request, while the new thread still starts on its branch.
     fn checkout_to_link(&self, project: &str, cx: &App) -> Option<String> {
-        let mark = self.checked_out.as_ref()?;
+        let (branch, url) = checkout_of(project, cx)?;
         let context = self.context()?;
-        let branch = context.read(cx).new_thread().branch.clone();
-        (mark.project == project && branch.as_deref() == Some(mark.branch.as_str()))
-            .then(|| mark.url.clone())
+        let asked = context.read(cx).new_thread().branch.clone();
+        (asked.as_deref() == Some(branch.as_str())).then_some(url)
     }
 
     #[expect(clippy::too_many_arguments, reason = "all of it is one message")]
@@ -284,14 +327,17 @@ impl Composer {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let thread_id = match &self.new_thread_id {
-            Some(id) => Ok(id.clone()),
+        // The one that was sent before, so that a lost answer cannot make two; else the draft's,
+        // under which its terminals and panels were opened.
+        let thread_id = match self.new_thread_id.clone().or_else(|| draft_id::claim(cx)) {
+            Some(id) => Ok(id),
             None => uuid_v4(),
         };
         let runtime_mode = self.runtime_mode(cx);
         let profile = self.picks.profile.clone();
         let workspace = self.new_workspace(&project, cx);
         let link = self.checkout_to_link(project.id(), cx);
+        let project_id = project.id().to_owned();
         let environment_id = self
             .config(cx)
             .and_then(|config| {
@@ -323,7 +369,8 @@ impl Composer {
                 this.sent(result, window, cx);
                 if started && let Ok(thread_id) = opened {
                     this.new_thread_id = None;
-                    this.checked_out = None;
+                    draft_id::spend(&thread_id, cx);
+                    keep_checkout(&project_id, None, cx);
                     if let Some(url) = link {
                         link_pull_request(&thread_id, &url, cx);
                     }

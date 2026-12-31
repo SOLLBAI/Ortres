@@ -15,6 +15,7 @@ on:
       - "rust/Cargo.toml"
       - "rust/Cargo.lock"
       - ".github/workflows/native-app.yml"
+      - "rust/tools/native-memory/**"
   push:
     branches:
       - main
@@ -28,10 +29,15 @@ on:
       - "rust/Cargo.toml"
       - "rust/Cargo.lock"
       - ".github/workflows/native-app.yml"
+      - "rust/tools/native-memory/**"
   workflow_dispatch:
     inputs:
       linux_only:
         description: "Only Linux, for a quick answer on a branch without a pull request"
+        type: boolean
+        default: false
+      memory_only:
+        description: "Only the memory job"
         type: boolean
         default: false
 
@@ -45,6 +51,7 @@ concurrency:
 jobs:
   native-app:
     name: Native app (${{ matrix.os }})
+    if: ${{ !inputs.memory_only }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -121,3 +128,78 @@ jobs:
           name: native-shots-${{ matrix.os }}
           path: rust/crates/ortres-app/target/shots
           if-no-files-found: error
+
+  # App and server together with a long chat open (#4240). It reports and does not fail, until a
+  # maintainer has set the limit. The runner has no graphics card, so Windows draws in software.
+  memory:
+    name: Native app memory (windows-latest)
+    if: ${{ !inputs.linux_only }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Cache the target folders
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            rust
+            rust/crates/ortres-app
+          key: native-memory
+          cache-on-failure: true
+
+      # Without link-time optimisation: it builds much sooner and changes the program file, not
+      # the memory the program asks for.
+      - name: Build the app
+        working-directory: rust/crates/ortres-app
+        shell: bash
+        run: |
+          cargo build --locked --release -p ortres-app \
+            --config 'profile.release.lto="off"' \
+            --config 'profile.release.codegen-units=16'
+
+      - name: Build ortresd
+        working-directory: rust
+        shell: bash
+        run: |
+          cargo build --locked --release -p ortresd \
+            --config 'profile.release.lto="off"' \
+            --config 'profile.release.codegen-units=16'
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Memory with a long chat open
+        shell: pwsh
+        env:
+          TMP: ${{ runner.temp }}
+          TEMP: ${{ runner.temp }}
+        run: |
+          # The runner's screen is too small for the window that is measured.
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          node rust/tools/native-memory/run.mjs `
+            --ortresd rust/target/release/ortresd.exe `
+            --app rust/crates/ortres-app/target/release/ortres-app.exe `
+            --out "$env:RUNNER_TEMP/native-memory"
+
+      - name: Upload the numbers and the picture
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-memory
+          path: ${{ runner.temp }}/native-memory
+          if-no-files-found: ignore
+          retention-days: 7

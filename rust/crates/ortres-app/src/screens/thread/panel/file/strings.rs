@@ -30,3 +30,4 @@ pub const RESOLVES_OUTSIDE: &str = "The path resolves to a location outside the 
 pub const UNREADABLE: &str =
     "The file could not be accessed or read. It may be missing or inaccessible.";
 pub const LINES: &str = "{count} lines · {size}";
+pub const DELETE_COMMENT: &str = "Delete comment";

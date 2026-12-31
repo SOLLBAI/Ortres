@@ -25,6 +25,7 @@
 //!   chunk per `(method, payload)` key and hands out an aborting [`StreamWatch`].
 
 mod permissions;
+mod pr_routing;
 mod subscriptions;
 
 pub use permissions::{
@@ -32,6 +33,7 @@ pub use permissions::{
     PROVIDERS_MANAGE, SETTINGS_WRITE, SOURCE_CONTROL_WRITE, TERMINAL_OPERATE, has_required_scopes,
     required_scopes,
 };
+pub use pr_routing::RoutingPermission;
 pub use subscriptions::{DataStream, StreamWatch, StreamWatchState};
 
 use std::collections::{HashMap, HashSet};
@@ -41,7 +43,7 @@ use std::sync::{Arc, Mutex};
 
 use ortres_client::connection::{
     AccessToken, ChangeCallback, Connection, ConnectionOptions, ConnectionStatus, RpcError,
-    RpcStream, Session,
+    RpcStream, Session, StandbyRoute,
 };
 use ortres_client::store::{ClientStore, OpenThread, ShellState, ShellStatus};
 use ortres_client::supervisor::reducer::SupervisorConnectionState;
@@ -68,6 +70,10 @@ pub trait EnvironmentTransport: Send + Sync {
         None
     }
     fn open_thread(&self, _thread_id: &str) -> Option<OpenThread> {
+        None
+    }
+    /// The address in use, or being tried.
+    fn address(&self) -> Option<String> {
         None
     }
     /// The session, for requests over HTTP such as attachments. `None` while not connected.
@@ -195,6 +201,10 @@ impl Environment {
         }
     }
 
+    pub fn address(&self) -> Option<String> {
+        self.transport.address()
+    }
+
     pub fn server_config(&self) -> Option<Arc<Value>> {
         self.transport.server_config()
     }
@@ -237,6 +247,10 @@ impl EnvironmentTransport for ConnectedEnvironment {
 
     fn status(&self) -> ConnectionStatus {
         self.connection.status()
+    }
+
+    fn address(&self) -> Option<String> {
+        Some(self.connection.address().to_owned())
     }
 
     fn connection_state(&self) -> Option<SupervisorConnectionState> {
@@ -295,6 +309,7 @@ impl EnvironmentTransport for ConnectedEnvironment {
 struct DataState {
     environments: HashMap<String, Arc<Environment>>,
     active: Option<String>,
+    routing: pr_routing::Routing,
 }
 
 /// Every environment the app knows and the one screens show. Clones share the environments.
@@ -318,6 +333,7 @@ impl Data {
             state: Arc::new(Mutex::new(DataState {
                 environments: HashMap::new(),
                 active: None,
+                routing: pr_routing::Routing::default(),
             })),
             pinned: None,
         }
@@ -375,7 +391,18 @@ impl Data {
         address: &str,
         token: &str,
     ) -> Result<Arc<Environment>, DataError> {
-        let connection = Connection::open(
+        self.connect_with_standby(environment_id, address, token, Vec::new())
+    }
+
+    /// Like [`Self::connect`], with further addresses of a saved environment.
+    pub fn connect_with_standby(
+        &self,
+        environment_id: &str,
+        address: &str,
+        token: &str,
+        standby: Vec<StandbyRoute>,
+    ) -> Result<Arc<Environment>, DataError> {
+        let connection = Connection::open_with_standby(
             &self.runtime,
             ConnectionOptions {
                 address: address.to_owned(),
@@ -384,6 +411,7 @@ impl Data {
                     .then(|| environment_id.to_owned()),
                 on_change: Arc::clone(&self.on_change),
             },
+            standby,
         )
         .map_err(|error| DataError::Connect(error.to_string()))?;
         let store = ClientStore::new(&self.runtime, &connection, Arc::clone(&self.on_change));
@@ -470,7 +498,8 @@ impl Data {
             .ok_or_else(|| DataError::UnknownEnvironment(id.to_owned()))
     }
 
-    /// The app's own server first, then by id, so that lists keep their order.
+    /// The app's own server first, then by id, so that lists keep their order. A server reached
+    /// twice, such as the own one that was also paired with, is there once, as in the web.
     pub fn environments(&self) -> Vec<Arc<Environment>> {
         let mut environments: Vec<Arc<Environment>> =
             lock(&self.state).environments.values().cloned().collect();
@@ -478,6 +507,8 @@ impl Data {
             let place = |it: &Environment| (it.id != LOCAL_ENVIRONMENT, it.id.clone());
             place(left).cmp(&place(right))
         });
+        let mut seen = HashSet::new();
+        environments.retain(|it| seen.insert(it.server_id().unwrap_or_else(|| it.id.clone())));
         environments
     }
 
@@ -491,6 +522,9 @@ impl Data {
     ) -> Result<Value, DataError> {
         let environment = self.environment(environment_id)?;
         environment.check_permission(method, &payload)?;
+        if method.starts_with("pullRequests.") {
+            return self.pull_request_call(environment, method, payload).await;
+        }
         environment
             .transport
             .call(method.to_owned(), payload)

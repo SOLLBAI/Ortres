@@ -44,14 +44,14 @@ jobs:
 
       # On windows-latest %TEMP% is an 8.3 short path; see rust-workspace.yml.
       - name: Test the updater, the launcher and the app's server
-        working-directory: rust
+        working-directory: rust/crates/ortres-app
         env:
           TMP: ${{ runner.temp }}
           TEMP: ${{ runner.temp }}
         shell: bash
         run: |
-          cargo test --locked -p ortres-desktop --lib -- update:: local_server:: instance:: options:: tray:: i18n::
-          cargo test --locked -p ortres-desktop --test launcher --test local_server
+          cargo test --locked -p ortres-app --features shots --lib -- app:: live::options::
+          cargo test --locked -p ortres-app --features shots --test launcher --test local_server
 
       # ortresd compiles in the version of apps/server/package.json.
       - name: Align package versions to the installer's version
@@ -59,21 +59,28 @@ jobs:
         run: node .github/scripts/set-release-version.cjs "$VERSION"
 
       # A test version builds faster, and somewhat larger, than a release.
+      # The app is a workspace of its own.
       - name: Build
-        working-directory: rust
+        shell: bash
         env:
           CARGO_PROFILE_RELEASE_LTO: ${{ contains(inputs.version, '-test.') && 'off' || 'fat' }}
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ contains(inputs.version, '-test.') && '16' || '1' }}
-        run: cargo build --locked --release -p ortresd -p ortres-desktop
+          CARGO_PROFILE_RELEASE_STRIP: "true"
+        run: |
+          set -euo pipefail
+          (cd rust && cargo build --locked --release -p ortresd)
+          (cd rust/crates/ortres-app && cargo build --locked --release -p ortres-app)
+          mkdir -p "$RUNNER_TEMP/programs"
+          cp rust/target/release/ortresd.exe \
+            rust/crates/ortres-app/target/release/ortres-app.exe \
+            rust/crates/ortres-app/target/release/ortres-launcher.exe "$RUNNER_TEMP/programs/"
+          ls -l "$RUNNER_TEMP/programs"
 
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: native-installer-rust
-          path: |
-            rust/target/release/ortresd.exe
-            rust/target/release/ortres-desktop.exe
-            rust/target/release/ortres-launcher.exe
+          path: ${{ runner.temp }}/programs
           if-no-files-found: error
           retention-days: 7
 
@@ -104,6 +111,9 @@ jobs:
 
       - name: Install
         run: vp install
+
+      - name: Test the layout of the package
+        run: vp test run scripts/native-installer.test.ts
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master

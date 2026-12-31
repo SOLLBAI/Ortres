@@ -895,7 +895,7 @@ impl DiffView {
             .id(id)
             .flex()
             .items_center()
-            .gap_1()
+            .gap_2()
             .w_full()
             .h(px(FILE_HEIGHT))
             .px_2()
@@ -918,7 +918,7 @@ impl DiffView {
                     },
                 )
                 .label(toggle.replace("{path}", &path))
-                .size(ButtonSize::IconXs)
+                .size(ButtonSize::IconMicro)
                 .variant(ButtonVariant::GhostMuted)
                 .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(index, cx))),
             )

@@ -15,6 +15,7 @@ mod profile;
 pub mod recorded;
 pub mod reply;
 pub mod send;
+pub mod side;
 pub mod state;
 pub mod strings;
 mod subagent;

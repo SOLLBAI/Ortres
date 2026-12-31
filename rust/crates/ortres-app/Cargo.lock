@@ -5492,6 +5492,7 @@ dependencies = [
  "syntect",
  "thiserror 2.0.27",
  "tokio",
+ "tokio-tungstenite",
  "tray-icon",
  "two-face",
  "vt100",

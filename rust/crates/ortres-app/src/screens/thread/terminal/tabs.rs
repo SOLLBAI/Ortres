@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_shared::project_scripts::project_script_runtime_env;
@@ -24,6 +24,8 @@ use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner};
 
 pub struct TerminalTabs {
     context: Entity<ThreadContext>,
+    /// The thread or draft whose terminals these are.
+    of: Option<String>,
     groups: Groups,
     /// Whether the drawer holds the terminals, rather than the panel: never both.
     pub(super) drawer_open: bool,
@@ -42,7 +44,15 @@ pub struct TerminalTabs {
 
 impl TerminalTabs {
     pub fn new(context: Entity<ThreadContext>, cx: &mut Context<Self>) -> Self {
-        let changed = cx.observe(&context, |_, _, cx| cx.notify());
+        let changed = cx.observe(&context, |this, _, cx| {
+            this.follow_id(cx);
+            cx.notify();
+        });
+        let of = context.read(cx).work_id().map(str::to_owned);
+        // A drawer that was open for the draft stays open for the thread made of it.
+        let drawer_open = of
+            .as_deref()
+            .is_some_and(|thread| Layout::drawer_open(thread, cx));
         let live = cx.observe_global::<Live>(|this, cx| {
             this.error = None;
             cx.notify();
@@ -72,8 +82,9 @@ impl TerminalTabs {
         });
         Self {
             context,
+            of,
             groups: Groups::default(),
-            drawer_open: false,
+            drawer_open,
             maximized: false,
             views: HashMap::new(),
             following: None,
@@ -83,6 +94,25 @@ impl TerminalTabs {
             wants_first: true,
             _subscriptions: [changed, live, events],
         }
+    }
+
+    /// A draft gets another id once a thread was made of it, or on another machine.
+    fn follow_id(&mut self, cx: &mut Context<Self>) {
+        let id = self.context.read(cx).work_id().map(str::to_owned);
+        if id == self.of {
+            return;
+        }
+        self.of = id;
+        self.groups = Groups::default();
+        self.views.clear();
+        self.following = None;
+        self.listed = false;
+        self.error = None;
+        self.wants_first = true;
+        self.drawer_open = self
+            .of
+            .as_deref()
+            .is_some_and(|thread| Layout::drawer_open(thread, cx));
     }
 
     /// A list and a screen of recorded data, for pictures and tests.
@@ -126,14 +156,14 @@ impl TerminalTabs {
 
     /// The title bar's button shows whether the drawer is open.
     fn tell_layout(&self, cx: &mut Context<Self>) {
-        if let Some(thread) = self.context.read(cx).thread_id().map(str::to_owned) {
+        if let Some(thread) = self.context.read(cx).work_id().map(str::to_owned) {
             Layout::set_drawer(&thread, self.drawer_open, cx);
         }
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
         let connected = Live::get(cx).is_some_and(|live| live.data().is_some());
-        let thread = self.context.read(cx).thread_id().map(str::to_owned);
+        let thread = self.context.read(cx).work_id().map(str::to_owned);
         let Some(thread) = thread.filter(|_| connected && self.following.is_none()) else {
             return;
         };
@@ -160,7 +190,7 @@ impl TerminalTabs {
 
     fn place(&self, cx: &App) -> Option<(String, String, Option<String>, Value)> {
         let context = self.context.read(cx);
-        let thread_id = context.thread_id()?.to_owned();
+        let thread_id = context.work_id()?.to_owned();
         let place = Place::read(context, cx);
         let (cwd, root) = (place.cwd()?.to_owned(), place.project_root()?.to_owned());
         let worktree = place.worktree_path.clone();
@@ -247,7 +277,7 @@ impl TerminalTabs {
     }
 
     fn close(&mut self, id: &str, window: AnyWindowHandle, cx: &mut Context<Self>) {
-        let Some(thread_id) = self.context.read(cx).thread_id() else {
+        let Some(thread_id) = self.context.read(cx).work_id() else {
             return;
         };
         let request = json!({
@@ -454,18 +484,21 @@ impl TerminalTabs {
                     )),
                 )
             })
-            .child(
-                Self::action(
-                    "terminal-close-all",
-                    IconName::X,
-                    strings::CLOSE_ALL,
-                    !operates,
+            // The panel's own tab closes it, so only the drawer offers to close them all.
+            .when(self.drawer_open, |actions| {
+                actions.child(
+                    Self::action(
+                        "terminal-close-all",
+                        IconName::X,
+                        strings::CLOSE_ALL,
+                        !operates,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let ids = this.groups.ids().map(str::to_owned).collect();
+                        this.ask_close(ids, window, cx);
+                    })),
                 )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    let ids = this.groups.ids().map(str::to_owned).collect();
-                    this.ask_close(ids, window, cx);
-                })),
-            );
+            });
         div()
             .flex()
             .flex_none()
@@ -550,27 +583,65 @@ impl TerminalTabs {
                     close
                 };
                 let (selected, closed) = (id.clone(), id.clone());
+                let row = SharedString::from(format!("terminal-entry-{id}"));
                 list = list.child(
                     div()
                         .flex()
                         .items_center()
                         .h_6()
                         .gap_0p5()
+                        .pl_1p5()
+                        .pr_2()
                         .rounded_md()
+                        .group(row.clone())
                         .when(*id == active, |row| row.bg(theme.colors.accent))
                         .when(*id != active, |row| {
                             row.text_color(theme.colors.muted_foreground)
                         })
+                        // The terminal's icon gives way to the close button under the pointer.
                         .child(
-                            IconButton::new(format!("terminal-close-{id}"), IconName::X)
-                                .label(close.clone())
-                                .tooltip(close)
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::IconXs)
-                                .disabled(!operates)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.ask_close(vec![closed.clone()], window, cx);
-                                })),
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size_5()
+                                .child(
+                                    div()
+                                        .when(operates, |icon| {
+                                            icon.group_hover(row.clone(), |icon| icon.opacity(0.))
+                                        })
+                                        .child(Icon::new(IconName::SquareTerminal).size(px(12.))),
+                                )
+                                .when(operates, |slot| {
+                                    slot.child(
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .opacity(0.)
+                                            .group_hover(row, |close| close.opacity(1.))
+                                            .child(
+                                                IconButton::new(
+                                                    format!("terminal-close-{id}"),
+                                                    IconName::X,
+                                                )
+                                                .label(close.clone())
+                                                .tooltip(close)
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ButtonSize::IconMicro)
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.ask_close(
+                                                            vec![closed.clone()],
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    },
+                                                )),
+                                            ),
+                                    )
+                                }),
                         )
                         .child(
                             Button::new(format!("terminal-row-{id}"))
@@ -692,7 +763,7 @@ impl Render for TerminalTabs {
                     .w_full()
                     .child(self.render_group(&theme, cx))
                     .when(self.groups.len() > 1, |row| {
-                        row.child(self.render_list(&theme, cx))
+                        row.gap_1p5().child(self.render_list(&theme, cx))
                     }),
             )
             .into_any_element()

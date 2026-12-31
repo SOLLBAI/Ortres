@@ -4,10 +4,10 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::*;
 
-use super::super::composer::state::Composer;
+use super::super::composer::state::{BoxId, Composer};
+use super::destination;
 use super::session::{Action, Failure, Phase};
 use super::strings as copy;
-use crate::live::Live;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, Tooltip};
 
@@ -32,16 +32,7 @@ impl Composer {
     /// Before a destination is chosen the button leads to the settings. After that it is there
     /// while the chosen environment can transcribe.
     fn voice_is_offered(cx: &App) -> bool {
-        let Some(destination) = Self::voice_destination(cx) else {
-            return true;
-        };
-        let environments = Live::get(cx).map(Live::environments).unwrap_or_default();
-        environments.into_iter().any(|environment| {
-            environment.id == destination
-                && environment.config.is_some_and(|config| {
-                    config["environment"]["capabilities"]["voiceTranscription"] == true
-                })
-        })
+        destination::chosen(cx).is_none_or(|destination| destination.is_supported(cx))
     }
 
     /// The microphone, or the capsule of the state it is in; nothing where voice input is off.
@@ -90,10 +81,23 @@ impl Composer {
                 .into_any_element(),
             Phase::Transcribing => normal()
                 .child(dismiss("voice-cancel", copy::CANCEL, cx))
+                .children(self.voice_preview(cx))
                 .child(status(copy::TRANSCRIBING))
+                .into_any_element(),
+            Phase::Cleaning(_) => normal()
+                .child(dismiss("voice-cancel", copy::CANCEL, cx))
+                .child(status(copy::CLEANING_UP))
+                .child(
+                    Button::new("voice-skip")
+                        .label(copy::SKIP)
+                        .size(ButtonSize::Sm)
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.skip_cleanup(cx))),
+                )
                 .into_any_element(),
             Phase::Recording { since, levels, .. } => normal()
                 .child(dismiss("voice-cancel", copy::CANCEL, cx))
+                .children(self.voice_preview(cx))
                 .child(div().size_2().rounded_full().bg(colors.destructive))
                 .child(
                     div()
@@ -131,6 +135,89 @@ impl Composer {
                 .into_any_element(),
             Phase::Failed(failure) => self.voice_failure(failure, dismiss, cx),
         })
+    }
+
+    /// The window's own capsule, with the thread it records into, while the box is not on
+    /// screen. Follows `GlobalVoiceInputIndicator.tsx`.
+    pub(super) fn draw_voice_indicator(
+        &mut self,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let presented = std::mem::take(&mut self.voice.drawn) && !self.voice.covered;
+        let Some(capsule) = (!presented && !self.voice.is_idle())
+            .then(|| self.draw_voice(cx))
+            .flatten()
+        else {
+            return Empty.into_any_element();
+        };
+        let theme = Theme::installed(cx);
+        let title = self.info.title.clone();
+        let label = if title.is_empty() {
+            copy::UNTITLED_THREAD.to_owned()
+        } else {
+            title
+        };
+        // A new thread's box is at home; an answer to a question is only in its own box.
+        let path = match self.thread_id() {
+            Some(thread) => format!("/{}/{thread}", self.environment_id()),
+            None => "/".to_owned(),
+        };
+        let has_route = matches!(self.active_box(), BoxId::Thread);
+        div()
+            .absolute()
+            .top_3()
+            .left_0()
+            .right_0()
+            .flex()
+            .justify_center()
+            .px_4()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .max_w_full()
+                    .p_0p5()
+                    .rounded_full()
+                    .bg(theme.colors.popover)
+                    .shadow_lg()
+                    .occlude()
+                    .child(
+                        Button::new("voice-owner")
+                            .label(label)
+                            .size(ButtonSize::Sm)
+                            .variant(ButtonVariant::Ghost)
+                            .disabled(!has_route)
+                            .on_click(move |_, _, cx| crate::shell::navigate(path.clone(), cx)),
+                    )
+                    .child(capsule),
+            )
+            .into_any_element()
+    }
+
+    /// The words heard so far, the newest at the end: settled ones plain, the rest muted.
+    fn voice_preview(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let (committed, tentative) = &self.voice.preview;
+        if committed.is_empty() && tentative.is_empty() {
+            return None;
+        }
+        let colors = Theme::installed(cx).colors;
+        Some(
+            div()
+                .flex()
+                .justify_end()
+                .max_w(px(240.))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_sm()
+                .child(div().child(committed.clone()))
+                .child(
+                    div()
+                        .text_color(colors.muted_foreground)
+                        .child(tentative.clone()),
+                ),
+        )
     }
 
     fn voice_failure(

@@ -39,7 +39,7 @@ fn recorded_fixture_has_microphones_models_and_language() {
     assert_eq!(model.destination, "environment");
     assert_eq!(model.microphone_order, ["mic-1", "mic-2", "default"]);
     assert_eq!(model.microphone_in_use(), Some("mic-1"));
-    assert_eq!(model.visible_models().len(), 2);
+    assert_eq!(model.models.len(), 2);
     assert_eq!(
         VoiceModel::model_facts(&model.models[0]),
         "2 languages · 100 MB"
@@ -347,4 +347,24 @@ fn preferences_stay_on_the_device_and_shared_words_go_to_the_server() {
     let (device, server) = live::split_patch(&patch);
     assert_eq!(device, vec![("speechLanguage", json!("en"))]);
     assert!(server.contains_key("speechProjectCustomWords"));
+}
+
+#[test]
+fn the_model_list_is_searched_and_sorted() {
+    let model = VoiceModel::from_fixture(&json!({ "models": [
+        { "id": "a", "name": "Large", "description": "Slow", "size": 900, "state": "missing",
+          "errorPercent": 3.0 },
+        { "id": "b", "name": "Small", "size": 100, "state": "downloaded", "errorPercent": 9.0,
+          "secondsPer30s": 1.0 },
+        { "id": "c", "name": "Middle", "size": 500, "state": "selected" },
+    ] }));
+    let ids = |search, sort| {
+        let found = browser::browse(&model.models, search, sort);
+        found.iter().map(|it| it.id.as_str()).collect::<Vec<_>>()
+    };
+    assert_eq!(ids("", "recommended"), ["c", "b", "a"]);
+    assert_eq!(ids("", "size"), ["b", "c", "a"]);
+    assert_eq!(ids("", "accuracy"), ["a", "b", "c"]);
+    assert_eq!(ids("", "speed"), ["b", "c", "a"]);
+    assert_eq!(ids(" SLOW ", "size"), ["a"]);
 }

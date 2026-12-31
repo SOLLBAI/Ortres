@@ -671,3 +671,16 @@ fn a_team_moved_to_another_project_leaves_nothing_behind() {
     assert!(saved.groups.is_empty() && saved.agents.is_empty());
     assert!(saved.group_requests.is_empty() && saved.tasks.is_empty());
 }
+
+#[test]
+fn refreshes_that_wait_for_the_same_read_are_one() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    server.calls.clear();
+    for _ in 0..20 {
+        app.refresh(server.now);
+    }
+    server.run();
+    let reads = server.calls.iter().filter(|call| **call == Call::Load);
+    assert_eq!(reads.count(), 2);
+}

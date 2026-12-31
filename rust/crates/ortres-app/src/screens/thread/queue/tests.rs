@@ -1,10 +1,12 @@
 use core::prelude::v1::test;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
+use serde_json::json;
 
 use super::stash::Stash;
 use super::state::{before_after_move, plain_words, without_file_references};
 use crate::screens::thread::composer::recorded::{composer, config, connect, working, write};
-use crate::screens::thread::composer::state::{BoxId, Composer};
+use crate::screens::thread::composer::state::{BoxId, Composer, Part};
 use crate::theme::{Theme, apply_to_gpui_kit};
 
 fn open(cx: &mut TestAppContext) -> (Entity<Composer>, &mut VisualTestContext) {
@@ -16,6 +18,73 @@ fn open(cx: &mut TestAppContext) -> (Entity<Composer>, &mut VisualTestContext) {
     let cx = cx.add_empty_window();
     let composer = cx.update(|window, cx| composer(Some(&working()), window, cx));
     (composer, cx)
+}
+
+struct Shown(AnyView);
+
+impl Render for Shown {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn a_message_sent_behind_a_turn_is_shown_while_it_is_saved(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+        connect(config(), cx).unwrap();
+    });
+    let window = cx.add_window(|window, cx| {
+        let made = composer(Some(&json!({})), window, cx);
+        write(&made, "and then this", window, cx);
+        made.update(cx, |composer, cx| {
+            let draft = composer.draft(&BoxId::Thread, window, cx);
+            draft.start_sending(window, cx);
+            if let Some(sending) = &mut draft.sending {
+                sending.queued = true;
+            }
+        });
+        Shown(Part::of(made, Composer::draw_queue, cx))
+    });
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("queued-saving").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
+fn a_queued_message_of_an_agent_is_folded_behind_its_sender(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+        connect(config(), cx).unwrap();
+    });
+    let lists = json!({
+        "runs": [{ "id": "q", "ordinal": 1, "status": "queued", "userMessageId": "m" }],
+        "messages": [{ "id": "m", "text": "Check the sidebar", "createdBy": "agent",
+            "senderThreadId": "other", "createdAt": "2026-06-20T00:00:00.000Z" }],
+    });
+    let window = cx.add_window(|window, cx| {
+        let made = composer(Some(&lists), window, cx);
+        Shown(Part::of(made, Composer::draw_queue, cx))
+    });
+    let is_open = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            window.find("queued-head-q").expanded()
+        })
+        .unwrap()
+    };
+    assert_eq!(is_open(cx), Some(false));
+    cx.update_window(window.into(), |_, window, cx| {
+        window.find("queued-head-q").click(window, cx);
+    })
+    .unwrap();
+    assert_eq!(is_open(cx), Some(true));
 }
 
 #[gpui_kit::test]

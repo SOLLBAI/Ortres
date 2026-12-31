@@ -11,6 +11,7 @@ use super::view::VoiceScreen;
 use super::{LANGUAGE_NAMES, OnMutation, VoiceModel, copy};
 use crate::data::SETTINGS_WRITE;
 use crate::live::{self, Live};
+use crate::screens::thread::voice::{mic, order};
 use crate::theme::Theme;
 
 /// The keys of a patch that belong to the server; the rest stay on this device.
@@ -64,7 +65,29 @@ impl VoiceScreen {
         let mut screen = Self::new(theme, VoiceModel::default(), Arc::new(|_| {}));
         screen.live = Some(cx.observe_global::<Live>(Self::follow));
         screen.follow(cx);
+        screen.refresh_microphones(cx);
         screen
+    }
+
+    /// Lists the connected microphones and adds the new ones to the saved order.
+    pub(super) fn refresh_microphones(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            let devices = cx.background_spawn(async { mic::list() }).await;
+            let _ = this.update(cx, |this, cx| {
+                let preferences = Live::get(cx).map(|live| live.preferences().values().clone());
+                let mut saved = order::read(&preferences.unwrap_or_default());
+                this.devices = devices;
+                if order::remember(&mut saved, &this.devices) {
+                    let changes = [("voiceMicrophones", order::value(&saved))];
+                    if let Err(error) = live::save_preferences(cx, &changes) {
+                        this.alert = Some(Notice::error(copy::NOT_SAVED, error));
+                    }
+                }
+                this.follow(cx);
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(super) fn follow(&mut self, cx: &mut Context<Self>) {
@@ -81,6 +104,9 @@ impl VoiceScreen {
                 .map_or(&Value::Null, |config| &config["settings"]),
         );
         model.advanced_open = self.model.advanced_open;
+        for microphone in &mut model.microphones {
+            microphone.connected = self.devices.iter().any(|(id, _)| *id == microphone.id);
+        }
         self.with_catalog(&mut model, cx);
         let selection = config.as_ref().map_or(Value::Null, |config| {
             config["settings"]["speechPostProcessingModelSelection"].clone()

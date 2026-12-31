@@ -644,7 +644,7 @@ fn working_before(
     Some(headed("working-indicator-row", &projection.thread, kind))
 }
 
-fn author(item: &Row) -> Author {
+pub(crate) fn author(item: &Row) -> Author {
     let has = |key| item.get(key).is_some_and(|value| !value.is_null());
     let guest = item.get("context").and_then(|context| context.get("guest"));
     if let Some(name) = guest.and_then(|guest| guest.get("name")?.as_str()) {

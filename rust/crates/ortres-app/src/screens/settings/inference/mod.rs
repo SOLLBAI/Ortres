@@ -4,7 +4,7 @@
 
 mod health;
 mod live;
-mod secret;
+pub(super) mod secret;
 mod setup;
 pub mod strings;
 mod view;

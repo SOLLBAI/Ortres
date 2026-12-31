@@ -22,9 +22,16 @@ use crate::theme::Theme;
 pub struct Server {
     config: Arc<Value>,
     calls: Mutex<Vec<(String, Value)>>,
+    refused: Mutex<Vec<&'static str>>,
 }
 
 impl Server {
+    /// Lets the next call to `method` fail.
+    pub fn refuse_once(&self, method: &'static str) {
+        let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        refused.push(method);
+    }
+
     /// The payloads of the calls to `method` so far.
     pub fn calls(&self, method: &str) -> Vec<Value> {
         let calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
@@ -42,8 +49,14 @@ impl EnvironmentTransport for Server {
     }
     fn call(&self, method: String, payload: Value) -> RpcFuture<Value> {
         let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut refused = self.refused.lock().unwrap_or_else(PoisonError::into_inner);
+        let held = refused.iter().position(|held| *held == method);
         calls.push((method, payload));
-        Box::pin(async { Ok(json!({})) })
+        let answer = match held.map(|at| refused.remove(at)) {
+            Some(method) => Err(RpcError::Fail(json!({ "message": method }))),
+            None => Ok(json!({})),
+        };
+        Box::pin(async { answer })
     }
     fn subscribe(&self, _: String, _: Value) -> RpcFuture<RpcStream> {
         Box::pin(async { Err(RpcError::Disconnected) })
@@ -93,6 +106,7 @@ pub fn connect(config: Value, cx: &mut App) -> std::io::Result<Arc<Server>> {
     let server = Arc::new(Server {
         config: Arc::new(config),
         calls: Mutex::default(),
+        refused: Mutex::default(),
     });
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     let data = Data::new(runtime.handle(), || {});

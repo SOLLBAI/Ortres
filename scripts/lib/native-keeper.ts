@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalFetch:off -- plain requests to a server on this machine.
 // Plays the native app towards its keeper, which starts and ends the app's own server
-// (rust/crates/ortres-desktop/src/local_server/{protocol,keeper,sign_in}.rs).
+// (rust/crates/ortres-app/src/app/local_server/{protocol,keeper,sign_in}.rs).
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeReadline from "node:readline";
