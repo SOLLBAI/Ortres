@@ -14,6 +14,7 @@ mod strings;
 mod texts;
 pub mod tools;
 pub mod view;
+mod visits;
 mod words;
 
 use gpui_kit::*;
@@ -38,7 +39,10 @@ pub fn render(
 pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
     let view = cx.new(|cx| TimelineView::for_thread(context, cx));
     let composer = composer::state::for_context(context, window, cx);
-    view.update(cx, |view, cx| view.answer_with(composer, cx));
+    view.update(cx, |view, cx| {
+        view.answer_with(composer, cx);
+        view.follow_window(window, cx);
+    });
     Some(view.into())
 }
 

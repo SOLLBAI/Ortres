@@ -23,6 +23,7 @@ use super::images::Images;
 use super::rows::{Edit, RowKind, Rows, TimelineRow};
 use super::texts::Texts;
 use super::tools::detail::{Fetch, Fetched};
+use super::visits::Visits;
 use super::words::I18n;
 use super::{status, strings};
 use crate::live::{self, Live};
@@ -78,6 +79,7 @@ pub struct TimelineView {
     pub(super) details: HashMap<Fetch, Fetched>,
     pub(super) work: HashMap<String, WorkLoad>,
     pub(super) images: Images,
+    pub(super) visits: Visits,
     pub(super) open_messages: HashSet<Arc<str>>,
     pub(in crate::screens::thread) minimap: Minimap,
     pub(super) matched: Option<FindMatch>,
@@ -185,6 +187,7 @@ impl TimelineView {
             problem: None,
             composer: None,
             approvals: ApprovalsShown::default(),
+            visits: Visits::default(),
             sync_status: None,
             sync_wait: None,
             timer: None,
@@ -250,6 +253,7 @@ impl TimelineView {
         let snapshot = shell.as_ref().and_then(|shell| shell.snapshot.as_ref());
         let state = state.unwrap_or_else(|| Arc::clone(&self.shown));
         self.show(state, snapshot, cx);
+        self.visit(cx);
     }
 
     #[cfg(test)]
