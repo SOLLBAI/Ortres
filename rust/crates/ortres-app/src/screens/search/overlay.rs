@@ -47,9 +47,13 @@ pub fn overlay(
 
 /// Shows the picked file in the thread's right panel.
 pub fn open_file(main: Option<AnyView>, at: &str, path: String, line: Option<u32>, cx: &mut App) {
+    let tab = PanelTab::File { path, line };
+    tell_thread(main, at, ThreadEvent::OpenPanel(tab), cx);
+}
+
+/// Tells the parts of the thread on screen.
+pub fn tell_thread(main: Option<AnyView>, at: &str, event: ThreadEvent, cx: &mut App) {
     if let Some(context) = thread_at(main, at, cx) {
-        context.update(cx, |_, cx| {
-            cx.emit(ThreadEvent::OpenPanel(PanelTab::File { path, line }));
-        });
+        context.update(cx, |_, cx| cx.emit(event));
     }
 }

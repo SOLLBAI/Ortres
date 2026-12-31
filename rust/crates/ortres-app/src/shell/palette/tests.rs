@@ -27,6 +27,7 @@ fn source<'a>(projects: &'a [Row], threads: &'a [Row], open: Option<&'a str>) ->
         scratch_root: None,
         issues: true,
         workflows: false,
+        thread_find: false,
         can_pin: true,
         now_ms: 1_798_675_200_000,
     }
@@ -60,9 +61,9 @@ fn lists_the_first_actions_and_the_recent_threads() {
                     "action:new-thread",
                     "action:new-thread-in",
                     "action:parallel-worktrees",
-                    "action:pull-requests",
-                    "action:issues",
-                    "action:usage",
+                    "action:copy-thread-reference",
+                    "action:open-changes",
+                    "action:open-file-picker",
                     "action:more-actions",
                 ]
             ),
@@ -88,6 +89,9 @@ fn offers_only_what_the_page_and_the_server_allow() {
         [
             "action:new-thread",
             "action:new-thread-in",
+            "action:open-file-picker",
+            "action:search-project-contents",
+            "action:new-project",
             "action:pull-requests",
             "action:usage",
             "action:agents",
