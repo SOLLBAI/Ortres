@@ -17,6 +17,7 @@ use crate::screens::pull_requests::detail::model::relative_time;
 use crate::screens::search::SearchMode;
 use crate::screens::worktrees::rules::Origin;
 use crate::shell::sidebar::encode;
+use crate::shell::sidebar::merge::Sources;
 use crate::shell::sidebar::model::{is_listed, sort_input};
 use crate::shell::sidebar::search::{opens, pull_requests};
 
@@ -43,6 +44,8 @@ pub struct Source<'a> {
     /// The server organizes projects and this connection may change them.
     pub can_pin: bool,
     pub now_ms: i64,
+    /// Which environment each row is from; `None` for recorded rows.
+    pub sources: Option<&'a Sources>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -251,6 +254,35 @@ impl<'a> Source<'a> {
             })
     }
 
+    fn environment_of(&self, id: &str) -> &str {
+        let owner = self.sources.and_then(|sources| sources.environment_of(id));
+        owner.unwrap_or(self.environment_id)
+    }
+
+    /// A project of another machine names it, so that the new thread is made there.
+    fn new_thread_path(&self, project_id: &str) -> String {
+        let path = format!("/new?project={}", encode(project_id));
+        let elsewhere = self
+            .sources
+            .is_some_and(|sources| sources.machine_of(project_id).is_some());
+        if elsewhere {
+            let environment = encode(self.environment_of(project_id));
+            format!("{path}&environment={environment}")
+        } else {
+            path
+        }
+    }
+
+    /// The project's own server says whether it organizes projects.
+    fn can_pin(&self, project: &Row) -> bool {
+        let pointer = "/environment/capabilities/projectOrganization";
+        let owner = self
+            .sources
+            .and_then(|sources| sources.config_of(project.id()));
+        self.can_pin
+            && owner.is_none_or(|config| config.pointer(pointer) == Some(&Value::Bool(true)))
+    }
+
     fn actions(&self) -> Vec<Item> {
         let mut actions = Vec::new();
         if let Some(project) = self.current_project() {
@@ -259,7 +291,7 @@ impl<'a> Source<'a> {
                 "action:new-thread",
                 &strings::NEW_THREAD_IN_PROJECT.replace("{project}", title),
                 IconName::SquarePen,
-                Run::Navigate(new_thread_path(project.id())),
+                Run::Navigate(self.new_thread_path(project.id())),
                 &["new thread", "chat", "create", "draft"],
             );
             new_thread.shortcut = Some("chat.newLocal");
@@ -429,7 +461,7 @@ impl<'a> Source<'a> {
             Run::Plugins,
             &["plugins", "extensions", "add-ons", "manage plugins"],
         ));
-        if let Some(project) = self.current_project().filter(|_| self.can_pin) {
+        if let Some(project) = self.current_project().filter(|it| self.can_pin(it)) {
             let pinned = project.str("pinnedAt").is_some();
             let (title, icon) = if pinned {
                 (strings::UNPIN_PROJECT, IconName::PinOff)
@@ -579,7 +611,7 @@ impl<'a> Source<'a> {
                     &format!("new-thread-in:{}", project.id()),
                     title,
                     IconName::Folder,
-                    Run::Navigate(new_thread_path(project.id())),
+                    Run::Navigate(self.new_thread_path(project.id())),
                     &[folder],
                 );
                 entry.description = Some(folder.to_owned());
@@ -613,7 +645,11 @@ impl<'a> Source<'a> {
             &format!("thread:{}", thread.id()),
             title,
             IconName::MessageSquare,
-            Run::Navigate(format!("/{}/{}", self.environment_id, thread.id())),
+            Run::Navigate(format!(
+                "/{}/{}",
+                self.environment_of(thread.id()),
+                thread.id()
+            )),
             &[],
         );
         entry.description = (!description.is_empty()).then(|| description.join(" · "));
@@ -631,7 +667,10 @@ impl<'a> Source<'a> {
                 .and_then(|id| self.project(id))
                 .and_then(|project| project.str("title"))
                 .map(str::to_owned),
-            environment_label: None,
+            environment_label: self
+                .sources
+                .and_then(|sources| sources.machine_of(thread.id()))
+                .map(str::to_owned),
             pull_requests: pull_requests(thread),
             activity_at: used_at(thread),
             opens: opens(thread),
@@ -660,10 +699,6 @@ impl<'a> Source<'a> {
 fn used_at(thread: &Row) -> Option<f64> {
     get_thread_sort_timestamp(&sort_input(thread), SidebarThreadSortOrder::UpdatedAt)
         .map(|at| at as f64)
-}
-
-fn new_thread_path(project_id: &str) -> String {
-    format!("/new?project={}", encode(project_id))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
