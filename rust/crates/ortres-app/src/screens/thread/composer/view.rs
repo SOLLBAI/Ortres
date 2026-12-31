@@ -334,6 +334,10 @@ impl Composer {
             return notices;
         };
         let (notice, fresh_session) = (draft.notice.clone(), draft.fresh_session);
+        let reply_to = draft.reply_to.clone();
+        if let Some(record) = reply_to {
+            notices.push(self.reply_card(&record, cx));
+        }
         if fresh_session {
             let words = Notice::info(copy::FRESH_SESSION).detail(copy::FRESH_SESSION_DETAIL);
             let keep = |this: &mut Self| {

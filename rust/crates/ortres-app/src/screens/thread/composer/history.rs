@@ -1,6 +1,8 @@
 //! ArrowUp and ArrowDown through the messages the user sent before, from
 //! `navigatePromptHistory` in `composerCommandKey.ts`.
 
+use std::sync::Arc;
+
 use gpui_kit::*;
 use ortres_client::store::{Row, ThreadProjection};
 use ortres_shared::composer_context_references::collect_composer_context_references;
@@ -10,7 +12,9 @@ use ortres_shared::composer_prompt_history::{
 };
 use serde_json::Value;
 
+use super::draft::DraftAttachment;
 use super::state::{BoxId, Composer};
+use crate::screens::thread::attachments::intake::image_format;
 
 /// The recalled message the box still shows.
 pub struct Recalled(HistoryPosition);
@@ -76,6 +80,55 @@ fn entries(projection: &ThreadProjection) -> Vec<HistoryEntry<Value>> {
 }
 
 impl Composer {
+    /// Puts a message that was rewound back into the box, after what is written there.
+    pub fn restore_rewound(
+        &mut self,
+        message: &Row,
+        files: Vec<(Value, Vec<u8>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let restored = entry(message);
+        let mut number = self.next_attachment;
+        let files: Vec<DraftAttachment> = files
+            .into_iter()
+            .map(|(file, bytes)| {
+                number += 1;
+                let word = |key: &str| file[key].as_str().unwrap_or_default().to_owned();
+                let mime_type = word("mimeType");
+                let preview = image_format(&mime_type)
+                    .map(|format| Arc::new(Image::from_bytes(format, bytes.clone())));
+                DraftAttachment {
+                    id: number,
+                    is_image: word("type") == "image",
+                    name: word("name"),
+                    mime_type,
+                    bytes: Arc::new(bytes),
+                    pasted_text: false,
+                    preview,
+                    stored: None,
+                }
+            })
+            .collect();
+        self.next_attachment = number;
+        let draft = self.draft(&BoxId::Thread, window, cx);
+        let held = draft.text(cx);
+        let text = if held.trim().is_empty() {
+            restored.prompt
+        } else {
+            format!("{held}\n\n{}", restored.prompt)
+        };
+        for record in restored.records {
+            if !draft.contexts.contains(&record) {
+                draft.contexts.push(record);
+            }
+        }
+        draft.attachments.extend(files);
+        draft.set_text(text, window, cx);
+        self.edited(&BoxId::Thread, window, cx);
+        self.focus(window, cx);
+    }
+
     /// Whether an arrow may leave the text for the history.
     fn can_recall(&self, cx: &App) -> bool {
         let Some(draft) = self.drafts.get(&BoxId::Thread) else {

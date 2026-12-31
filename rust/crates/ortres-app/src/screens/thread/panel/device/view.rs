@@ -92,6 +92,8 @@ struct Touch {
 
 pub struct DeviceView {
     thread_id: String,
+    /// Whether the panel holds the tab.
+    present: bool,
     shown: bool,
     /// Shows a recorded state and asks no server.
     pub(super) recorded: bool,
@@ -124,6 +126,7 @@ impl DeviceView {
             .detach();
         Self {
             thread_id,
+            present: false,
             shown: false,
             recorded: false,
             state: None,
@@ -155,7 +158,7 @@ impl DeviceView {
     /// Whether the panel holds the tab, and whether the tab is the one that is looked at. Hiding
     /// it ends the stream; the device stays open on the server.
     pub fn set_panel(&mut self, present: bool, shown: bool, cx: &mut Context<Self>) {
-        if !present {
+        if std::mem::replace(&mut self.present, present) && !present {
             // Opened again, the tab offers the list.
             self.chosen = None;
             self.follows = false;
@@ -598,7 +601,12 @@ impl DeviceView {
                 .px_6()
                 .text_xs()
                 .text_center()
-                .child(div().text_color(theme.colors.destructive).child(why))
+                .child(
+                    div()
+                        .w_full()
+                        .text_color(theme.colors.destructive)
+                        .child(why),
+                )
                 .when(can_retry, |cover| {
                     cover.child(
                         Button::new("device-reconnect")
@@ -774,7 +782,7 @@ impl DeviceView {
             };
             column = column
                 .child(Icon::new(AssetIcon::Smartphone).size(px(24.)))
-                .child(div().max_w(px(384.)).child(words));
+                .child(div().w_full().max_w(px(384.)).child(words));
         }
         if ready {
             for (ios, devices) in grouped {
@@ -936,7 +944,7 @@ impl DeviceView {
                 .items_start()
                 .justify_between()
                 .gap_4()
-                .child(div().flex_1().text_color(muted).child(words))
+                .child(div().flex_1().min_w_0().text_color(muted).child(words))
                 .child(switch)
         };
         let view = cx.entity();
@@ -1208,7 +1216,7 @@ impl DeviceView {
             notices.push(
                 line()
                     .text_color(theme.colors.muted_foreground)
-                    .child(words)
+                    .child(div().flex_1().min_w_0().child(words))
                     .into_any_element(),
             );
         }
@@ -1251,6 +1259,7 @@ fn loading(name: &str, description: &str, words: &str, theme: &Theme) -> AnyElem
         .text_center()
         .child(
             div()
+                .w_full()
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
                 .child(name.to_owned()),
@@ -1258,6 +1267,7 @@ fn loading(name: &str, description: &str, words: &str, theme: &Theme) -> AnyElem
         .when(!description.is_empty(), |view| {
             view.child(
                 div()
+                    .w_full()
                     .text_xs()
                     .text_color(theme.colors.muted_foreground)
                     .child(description.to_owned()),
@@ -1266,6 +1276,7 @@ fn loading(name: &str, description: &str, words: &str, theme: &Theme) -> AnyElem
         .child(Spinner::new("device-loading"))
         .child(
             div()
+                .w_full()
                 .text_xs()
                 .text_color(theme.colors.muted_foreground)
                 .child(words.to_owned()),

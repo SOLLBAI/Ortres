@@ -15,6 +15,7 @@ pub struct Choice {
     options: Vec<(SharedString, SharedString)>,
     several: Option<(SharedString, Vec<SharedString>)>,
     disabled: bool,
+    tall: bool,
     aria_label: Option<SharedString>,
     on_pick: Option<PickHandler>,
 }
@@ -27,9 +28,16 @@ impl Choice {
             options: Vec::new(),
             several: None,
             disabled: false,
+            tall: false,
             aria_label: None,
             on_pick: None,
         }
+    }
+
+    /// As high as a field and an icon button, to stand in one row with them.
+    pub fn tall(mut self) -> Self {
+        self.tall = true;
+        self
     }
 
     pub fn option(
@@ -100,11 +108,13 @@ impl RenderOnce for Choice {
         let mut trigger = KitButton::new(ElementId::Name(self.id))
             .secondary()
             .outline()
-            .small()
             .label(label)
             .dropdown_caret(true)
             .disabled(self.disabled)
             .min_w(px(160.));
+        if !self.tall {
+            trigger = trigger.small();
+        }
         if let Some(label) = self.aria_label {
             trigger = trigger.accessibility_label(label);
         }
@@ -133,7 +143,8 @@ pub struct ActionMenu {
     id: SharedString,
     aria_label: SharedString,
     disabled: bool,
-    items: Vec<(SharedString, RunHandler)>,
+    /// An entry without a handler is shown and cannot be picked.
+    items: Vec<(SharedString, Option<RunHandler>)>,
 }
 
 impl ActionMenu {
@@ -156,7 +167,12 @@ impl ActionMenu {
         label: impl Into<SharedString>,
         on_click: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
-        self.items.push((label.into(), Rc::new(on_click)));
+        self.items.push((label.into(), Some(Rc::new(on_click))));
+        self
+    }
+
+    pub fn disabled_item(mut self, label: impl Into<SharedString>) -> Self {
+        self.items.push((label.into(), None));
         self
     }
 }
@@ -174,11 +190,13 @@ impl RenderOnce for ActionMenu {
                 items
                     .iter()
                     .fold(menu.min_w(px(160.)), |menu, (label, on_click)| {
-                        let on_click = on_click.clone();
-                        menu.item(
-                            PopupMenuItem::new(label.clone())
-                                .on_click(move |_, window, cx| on_click(window, cx)),
-                        )
+                        let item = PopupMenuItem::new(label.clone());
+                        menu.item(match on_click.clone() {
+                            Some(on_click) => {
+                                item.on_click(move |_, window, cx| on_click(window, cx))
+                            }
+                            None => item.disabled(true),
+                        })
                     })
             })
     }

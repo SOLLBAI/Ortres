@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_shared::team_workflow::{WorkflowIssue, WorkflowIssueCode};
@@ -258,9 +259,13 @@ impl Render for MermaidPanel {
                 )
             })
             .child(s::ARROWS);
-        let field = self
-            .code
-            .field("mermaid-code", s::CODE, px(160.))
+        // As the web's box: no frame of its own, as tall as the panel leaves.
+        let field = Textarea::new(&self.code.state)
+            .appearance(false)
+            .bordered(false)
+            .h_full()
+            .text_xs()
+            .aria_label(s::CODE)
             .disabled(locked);
         let writing = div()
             .flex_1()
@@ -299,11 +304,9 @@ impl Render for MermaidPanel {
             }))
             .child(
                 div()
-                    .id("mermaid-code-place")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .p_3()
+                    .p_1()
                     .font_family(theme.typography.code_font_family.clone())
                     .child(field),
             )

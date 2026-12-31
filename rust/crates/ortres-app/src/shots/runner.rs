@@ -17,12 +17,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use gpui_kit::assets::AllAssets;
 use gpui_kit::{
     AnyView, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
     TaskExt as _, Window, div,
 };
 use ortres_app::theme::{Theme, apply_to_gpui_kit};
+use ortres_app::ui::Assets;
 use serde_json::Value;
 
 use crate::manifest;
@@ -148,17 +148,15 @@ fn run_child(id: &str, theme_name: &str, size_name: &str) -> Result<(), String> 
     let screen = *registry::find(id).ok_or_else(|| format!("unknown screen {id:?}"))?;
     let theme = theme_for(theme_name)?;
     let (width, height) = size_for(size_name)?;
-    gpui_kit::application()
-        .with_assets(AllAssets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            apply_to_gpui_kit(&theme, cx);
-            gpui_kit::open_window(window_options(width, height), cx, move |window, cx| {
-                let view = (screen.build)(&theme, window, cx);
-                cx.new(|_| ShotWindow { view })
-            })
-            .detach_and_log_err(cx);
-        });
+    gpui_kit::application().with_assets(Assets).run(move |cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&theme, cx);
+        gpui_kit::open_window(window_options(width, height), cx, move |window, cx| {
+            let view = (screen.build)(&theme, window, cx);
+            cx.new(|_| ShotWindow { view })
+        })
+        .detach_and_log_err(cx);
+    });
     Ok(())
 }
 
@@ -205,7 +203,7 @@ fn capture(
 
     let mut cx = HeadlessAppContext::with_platform(
         gpui_kit::platform::current_platform(true).text_system(),
-        Arc::new(AllAssets),
+        Arc::new(Assets),
         gpui_kit::platform::current_headless_renderer,
     );
     cx.update(gpui_kit::init);
@@ -225,6 +223,15 @@ fn capture(
     drop(opening);
     let mut session = Session::new();
     session.add_window(handle);
+    for step in registry::steps(shot.id) {
+        let reply = cx
+            .update(|cx| session.execute(step, cx))
+            .ok_or_else(|| format!("the driver gave no reply for {:?}", shot.id))?;
+        if !reply.contains("\"ok\":true") {
+            return Err(format!("{step:?} failed for {:?}: {reply}", shot.id));
+        }
+        cx.run_until_parked();
+    }
     let absolute = absolute_path(path)?;
     let command = format!("screenshot {}", quote_driver_path(&absolute));
     let reply = cx
@@ -279,17 +286,26 @@ fn capture(
         .stdout
         .take()
         .ok_or_else(|| format!("the Windows driver for {:?} has no stdout", shot.id))?;
+    for step in registry::steps(shot.id) {
+        writeln!(stdin, "{step}").map_err(|error| format!("write {step:?}: {error}"))?;
+    }
     writeln!(stdin, "screenshot {}", quote_driver_path(&absolute))
         .map_err(|error| format!("write the screenshot command: {error}"))?;
     stdin
         .flush()
         .map_err(|error| format!("flush the screenshot command: {error}"))?;
     let (sender, receiver) = std::sync::mpsc::channel();
+    let before = registry::steps(shot.id).len();
     let reader = std::thread::spawn(move || {
         let reader = BufReader::new(stdout);
+        let mut skipped = 0;
         for line in reader.lines() {
             let Ok(line) = line else { break };
             if let Ok(value) = serde_json::from_str::<Value>(&line) {
+                if skipped < before {
+                    skipped += 1;
+                    continue;
+                }
                 let _ = sender.send(value);
                 return;
             }

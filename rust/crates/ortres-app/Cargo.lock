@@ -5207,6 +5207,7 @@ dependencies = [
  "ortres-client",
  "ortres-paths",
  "ortres-shared",
+ "rustls-native-certs",
  "serde",
  "serde_json",
  "thiserror 2.0.27",
@@ -5225,6 +5226,7 @@ dependencies = [
  "ortres-protocol",
  "ortres-shared",
  "reqwest",
+ "rustls",
  "serde_json",
  "thiserror 2.0.27",
  "tokio",
@@ -7462,7 +7464,10 @@ checksum = "489a59b6730eda1b0171fcfda8b121f4bee2b35cba8645ca35c5f7ba3eb736c1"
 dependencies = [
  "futures-util",
  "log",
+ "rustls",
+ "rustls-pki-types",
  "tokio",
+ "tokio-rustls",
  "tungstenite",
 ]
 
@@ -7708,6 +7713,8 @@ dependencies = [
  "httparse",
  "log",
  "rand 0.9.5",
+ "rustls",
+ "rustls-pki-types",
  "sha1",
  "thiserror 2.0.27",
  "utf-8",

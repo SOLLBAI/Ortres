@@ -525,7 +525,13 @@ impl Chat {
                 .py_1()
                 .text_size(theme.typography.text_4xs)
                 .text_color(theme.colors.muted_foreground)
-                .child(words::shown_text(text(quoted, "text")).to_owned())
+                // One paragraph, as the web's `white-space: normal` draws it.
+                .child(
+                    words::shown_text(text(quoted, "text"))
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
         });
         let is_applied = flag(message, "workflowApplied");
         let can_apply = !is_applied

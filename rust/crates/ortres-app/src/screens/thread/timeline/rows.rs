@@ -25,6 +25,7 @@ use super::tools::groups::{Group, Scene, Step, entry_key, exact_plural};
 use super::tools::labels::{self as tool_labels, Tool};
 use super::tools::subagents::{Agent, AgentGroup};
 use super::words::{I18n, msg};
+use crate::screens::thread::page::ToolDiff;
 
 /// Names a row across rebuilds: the timeline item and which part of it.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -741,6 +742,11 @@ impl Shown<'_> {
             bare: is_open && self.step.bare,
             expands,
             fetch: is_open.then(fetch).flatten(),
+            diff: (is_open && item.str("type") == Some("file_change")).then(|| ToolDiff {
+                thread: source_thread_id.to_string(),
+                item: source_item_id.to_string(),
+                revision: tool_detail::revision(item),
+            }),
             body,
             thread: tool.opens.clone(),
             reads: self.step.title.clone().zip(tool.reads.clone()),

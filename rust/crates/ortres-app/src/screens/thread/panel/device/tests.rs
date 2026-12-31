@@ -55,6 +55,8 @@ fn open(cx: &mut TestAppContext) -> (Server, gpui_kit::Entity<DeviceView>) {
             streams.held.borrow_mut().push((frames, events));
             Some((Box::new(Recorded(streams.clone())), newest, receiver))
         }));
+        // The panel is built before it holds the tab.
+        view.set_panel(false, false, cx);
         view.set_panel(true, true, cx);
         view.set_state(&state(true, true), cx);
     });
