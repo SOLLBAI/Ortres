@@ -347,6 +347,33 @@ impl InferenceScreen {
         );
     }
 
+    /// Sends a model test images. The verdict arrives with the server's next snapshot, so only
+    /// a check that could not finish needs words.
+    pub(super) fn check_images(&mut self, key: (String, String), cx: &mut Context<Self>) {
+        if self.live.is_none() {
+            return;
+        }
+        self.image_notes.remove(&key);
+        self.checking_images.insert(key.clone());
+        live::call(
+            cx,
+            "server.checkInferenceModelImages",
+            json!({ "serverId": key.0, "model": key.1 }),
+            move |this: &mut Self, result, cx| {
+                this.checking_images.remove(&key);
+                match result {
+                    Ok(value) if value["outcome"] == "unknown" => {
+                        let detail = value["detail"].as_str().unwrap_or_default().to_owned();
+                        this.image_notes.insert(key, detail);
+                    }
+                    Ok(_) => {}
+                    Err(error) => this.fail(copy::REQUEST_FAILED, error),
+                }
+                cx.notify();
+            },
+        );
+    }
+
     /// Looks for model servers on the host of a server that does not answer.
     pub(super) fn find_server(&mut self, id: String, address: &str, cx: &mut Context<Self>) {
         self.open = Some(Open::Find(id.clone(), Found::Searching));

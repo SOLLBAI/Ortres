@@ -10,6 +10,10 @@ use serde_json::{Map, Value, json};
 use core::prelude::v1::test;
 
 use super::*;
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::live::Live;
+use gpui_kit::{SharedString, px, size};
+use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
 
 fn ready<T: 'static>(task: Task<T>) -> T {
     let mut task = std::pin::pin!(task);
@@ -321,6 +325,11 @@ fn every_source_string_exists_in_the_web_app() {
         copy::DISABLED,
         copy::NOT_CHECKED,
         copy::NO_MODELS_REPORTED,
+        copy::READS_IMAGES,
+        copy::TEXT_ONLY,
+        copy::CHECK_IMAGES,
+        copy::CHECK_IMAGES_AGAIN,
+        copy::CHECKING_IMAGES,
         copy::LOCAL_MODEL_ENGINES,
         copy::SCANNING,
         copy::SCANNING_ENGINES,
@@ -548,4 +557,85 @@ fn a_key_leaves_a_secret_provider_only_when_asked() {
     );
     assert_eq!(key_override(None, "", "", true), Some(json!("")));
     assert_eq!(key_override(None, "", "", false), None);
+}
+
+struct Recorded {
+    calls: Mutex<Vec<(String, Value)>>,
+}
+
+type Reply<T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, RpcError>> + Send>>;
+
+impl EnvironmentTransport for Recorded {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
+    }
+    fn server_config(&self) -> Option<Arc<Value>> {
+        Some(Arc::new(json!({
+            "environment": { "label": "This machine" },
+            "settings": { "inferenceServers": {
+                "rtx": { "baseUrl": "http://example.invalid/v1", "enabled": true },
+            }},
+            "inferenceServers": [{
+                "id": "rtx",
+                "status": "ready",
+                "models": [{ "id": "qwen" }],
+            }],
+        })))
+    }
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        self.calls.lock().unwrap().push((method, payload));
+        Box::pin(async { Ok(json!({ "outcome": "unknown", "detail": "The server timed out." })) })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+#[gpui_kit::test]
+fn a_model_is_checked_for_images(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Recorded {
+        calls: Mutex::new(Vec::new()),
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Live::with_data(Arc::new(data)));
+    });
+    let (screen, cx) = cx.add_window_view(|_, cx| InferenceScreen::live(Theme::light(), cx));
+    cx.simulate_resize(size(px(900.), px(2000.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(SharedString::from("check-images-rtx-qwen"), cx);
+    });
+    cx.run_until_parked();
+    assert!(server.calls.lock().unwrap().contains(&(
+        "server.checkInferenceModelImages".to_owned(),
+        json!({ "serverId": "rtx", "model": "qwen" })
+    )));
+    screen.read_with(cx, |screen, _| {
+        assert!(screen.checking_images.is_empty());
+        assert_eq!(
+            screen.image_notes.values().next().map(String::as_str),
+            Some("The server timed out.")
+        );
+    });
+}
+
+#[test]
+fn an_image_check_is_offered_again_after_a_day() {
+    use super::health::{image_check, image_words};
+    let day = 24 * 60 * 60_000;
+    let model = json!({ "capabilities": { "image": {
+        "supported": false, "source": "checked", "checkedAt": "1970-01-01T00:00:00.000Z",
+    }}});
+    assert_eq!(image_words(&model), Some("Text only"));
+    assert_eq!(image_check(&model, day), None);
+    assert_eq!(image_check(&model, day + 1), Some("Check images again"));
+    assert_eq!(image_check(&json!({}), 0), Some("Check images"));
 }
