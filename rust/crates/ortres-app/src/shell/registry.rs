@@ -1313,8 +1313,6 @@ pub fn screen_for_route(route: &Route) -> Option<&'static ScreenSpec> {
         "/settings/appearance" if !crate::screens::settings::appearance::IMPLEMENTED => {
             return screen_by_id("S7");
         }
-        // So do the limits until the usage page is connected.
-        "/usage" if !crate::screens::usage::IMPLEMENTED => return screen_by_id("U2"),
         _ => {}
     }
     if route.is_chat_pathname() {
@@ -1512,7 +1510,7 @@ mod tests {
                 .id,
             "P10"
         );
-        assert_eq!(screen_for_route(&Route::parse("/usage")).unwrap().id, "U2");
+        assert_eq!(screen_for_route(&Route::parse("/usage")).unwrap().id, "U1");
         assert_eq!(
             screen_for_route(&Route::parse("/marketplace")).unwrap().id,
             "U3"

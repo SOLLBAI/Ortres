@@ -207,18 +207,33 @@ macro_rules! recorded {
     };
 }
 
+fn marketplace_picture(
+    picture: screens::marketplace::Picture,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    ortres_app::theme::apply_to_gpui_kit(theme, cx);
+    screens::marketplace::recorded(picture, window, cx).into()
+}
+
+pub fn marketplace(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    marketplace_picture(screens::marketplace::Picture::Catalog, theme, window, cx)
+}
+
+pub fn marketplace_detail(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    marketplace_picture(screens::marketplace::Picture::Detail, theme, window, cx)
+}
+
+pub fn marketplace_install(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    marketplace_picture(screens::marketplace::Picture::Install, theme, window, cx)
+}
+
 recorded!(
     settings_about,
     settings::about,
     AboutScreen,
     AboutModel,
-    Arc::new(|_| {})
-);
-recorded!(
-    settings_access,
-    settings::access,
-    AccessScreen,
-    AccessModel,
     Arc::new(|_| {})
 );
 recorded!(
@@ -271,20 +286,6 @@ recorded!(
     Arc::new(|_| {})
 );
 recorded!(
-    settings_projects,
-    settings::projects,
-    ProjectsScreen,
-    ProjectsModel,
-    Arc::new(|_| {})
-);
-recorded!(
-    settings_scheduled_tasks,
-    settings::scheduled_tasks,
-    ScheduledTasksScreen,
-    ScheduledTasksModel,
-    Arc::new(|_| {})
-);
-recorded!(
     settings_secrets,
     settings::secrets,
     SecretsScreen,
@@ -325,23 +326,68 @@ recorded!(
     usage,
     UsageScreen,
     UsageModel,
-    Arc::new(|_| screens::usage::ActionOutcome::Success),
-    Arc::new(|| {})
+    Arc::new(|_| screens::usage::ActionOutcome::Success)
 );
-recorded!(
-    add_project,
-    add_project,
-    AddProjectScreen,
-    AddProjectModel,
-    Arc::new(|_| screens::add_project::ActionOutcome::Success)
-);
-recorded!(
-    welcome,
-    welcome,
-    WelcomeScreen,
-    WelcomeModel,
-    Arc::new(|_| screens::welcome::ActionOutcome::Success)
-);
+fn welcome_picture(
+    picture: screens::welcome::Picture,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    ortres_app::theme::apply_to_gpui_kit(theme, cx);
+    screens::welcome::recorded(picture, window, cx)
+}
+
+pub fn welcome(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    welcome_picture(screens::welcome::Picture::Start, theme, window, cx)
+}
+
+pub fn welcome_review(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    welcome_picture(screens::welcome::Picture::Review, theme, window, cx)
+}
+
+fn add_project_picture(
+    picture: screens::add_project::Picture,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let view = screens::add_project::recorded(picture, window, cx);
+    on_background(theme, theme.colors.popover, Some(576.), view, cx)
+}
+
+pub fn add_project(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::Folder, theme, window, cx)
+}
+
+pub fn add_project_machine(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::Machine, theme, window, cx)
+}
+
+pub fn add_project_browse(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::Browse, theme, window, cx)
+}
+
+pub fn add_project_repository(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::Repository, theme, window, cx)
+}
+
+pub fn add_project_sources(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::Sources, theme, window, cx)
+}
+
+pub fn add_project_clone(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(
+        screens::add_project::Picture::Destination,
+        theme,
+        window,
+        cx,
+    )
+}
+
+pub fn add_project_new(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    add_project_picture(screens::add_project::Picture::New, theme, window, cx)
+}
 
 pub fn settings_source_control_hosts(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     use screens::settings::source_control::SourceControlScreen;
@@ -695,6 +741,21 @@ pub fn thread_find(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView 
         find,
     })
     .into()
+}
+
+pub fn settings_projects(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::projects::ProjectsScreen::recorded)
+        .into()
+}
+
+pub fn settings_scheduled_tasks(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::scheduled_tasks::ScheduledTasksScreen::recorded)
+        .into()
+}
+
+pub fn settings_access(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::access::AccessScreen::recorded)
+        .into()
 }
 
 fn agents_page(

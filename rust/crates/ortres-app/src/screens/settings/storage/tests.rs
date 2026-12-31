@@ -31,6 +31,22 @@ fn sink() -> (Arc<Mutex<Vec<Value>>>, OnMutation) {
 }
 
 #[test]
+fn only_a_gibibyte_of_freed_space_is_offered() {
+    const GIB: u64 = 1 << 30;
+    let status = |reclaimable: u64| {
+        json!({
+            "databaseBytes": 9 * GIB, "reclaimableBytes": reclaimable,
+            "compactCommand": "ortres doctor", "canReclaim": true
+        })
+    };
+    assert_eq!(DatabaseNotice::from_status(&status(GIB - 1)), None);
+    assert_eq!(DatabaseNotice::from_status(&Value::Null), None);
+    let notice = DatabaseNotice::from_status(&status(GIB)).unwrap();
+    assert_eq!(notice.restart_minutes, 4);
+    assert!(notice.can_reclaim);
+}
+
+#[test]
 fn recorded_fixture_has_maintenance_sections_and_report() {
     let model = StorageModel::recorded();
     assert_eq!(model.state, LoadState::Ready);

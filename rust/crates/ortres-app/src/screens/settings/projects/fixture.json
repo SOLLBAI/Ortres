@@ -1,33 +1,36 @@
 {
-  "connection": "ready",
-  "canWrite": true,
-  "canWriteAll": true,
+  "config": {
+    "environment": {
+      "label": "This machine",
+      "capabilities": { "projectSettingsOverrides": true }
+    },
+    "settings": {
+      "projectSettingsOverrides": { "project-1": { "defaultThreadEnvMode": "worktree" } }
+    },
+    "providers": [
+      {
+        "instanceId": "codex",
+        "driver": "codex",
+        "displayName": "Codex",
+        "enabled": true,
+        "installed": true,
+        "status": "ready",
+        "models": [{ "slug": "gpt-6", "name": "GPT-6" }]
+      }
+    ]
+  },
   "projects": [
     {
       "id": "project-1",
-      "environmentId": "env-1",
-      "environmentLabel": "This machine",
       "title": "Example Project",
-      "isScratch": false,
-      "hasCustomTitle": true,
-      "faviconPath": null,
-      "projectIcon": null,
-      "pinned": false,
-      "archived": false,
       "workspaceRoot": "/workspace/example",
-      "workspace": "worktree",
-      "model": null,
-      "fallbackModel": null,
-      "defaultEnvironment": "automatic",
-      "permissions": "default",
-      "autoPull": false,
-      "folders": [
-        { "name": "app", "path": "app", "state": "git" },
-        { "name": "notes", "path": "notes", "state": "plain" }
-      ],
-      "actions": [
-        { "name": "Test", "script": "vp test run" }
-      ]
-    }
+      "defaultModelSelection": null,
+      "trackedFolders": [{ "name": "notes", "path": "/workspace/notes" }]
+    },
+    { "id": "project-2", "title": "Second Project", "workspaceRoot": "/workspace/second" }
+  ],
+  "threads": [
+    { "id": "thread-1", "projectId": "project-1", "lineage": { "relationshipToParent": null } },
+    { "id": "thread-2", "projectId": "project-1", "lineage": { "relationshipToParent": "subagent" } }
   ]
 }

@@ -122,6 +122,7 @@ impl Shell {
         cx.set_global(OpenShell(this));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        crate::screens::welcome::watch(cx);
         let live = cx.observe_global::<Live>(|shell, cx| {
             let connection = Live::get(cx).and_then(Live::connection);
             if shell.connection != connection {
@@ -281,6 +282,12 @@ impl Shell {
     }
 
     pub fn navigate_to_screen(&mut self, screen_id: &str, cx: &mut Context<Self>) {
+        // Adding a project is a dialog over the page, as the web app's "New project".
+        if screen_id == "U7" {
+            self.close_menu(cx);
+            let start = crate::screens::add_project::Start::Folder;
+            return crate::screens::add_project::request(start, cx);
+        }
         let Some(spec) = registry::screen_by_id(screen_id) else {
             return;
         };

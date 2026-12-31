@@ -78,12 +78,48 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::foundation::markdown,
     },
     ScreenShot {
+        id: "marketplace",
+        build: crate::screens::marketplace,
+    },
+    ScreenShot {
+        id: "marketplace.detail",
+        build: crate::screens::marketplace_detail,
+    },
+    ScreenShot {
+        id: "marketplace.install",
+        build: crate::screens::marketplace_install,
+    },
+    ScreenShot {
         id: "add-project",
         build: crate::screens::add_project,
     },
     ScreenShot {
         id: "pair",
         build: crate::screens::pair,
+    },
+    ScreenShot {
+        id: "add-project.machine",
+        build: crate::screens::add_project_machine,
+    },
+    ScreenShot {
+        id: "add-project.browse",
+        build: crate::screens::add_project_browse,
+    },
+    ScreenShot {
+        id: "add-project.repository",
+        build: crate::screens::add_project_repository,
+    },
+    ScreenShot {
+        id: "add-project.sources",
+        build: crate::screens::add_project_sources,
+    },
+    ScreenShot {
+        id: "add-project.clone",
+        build: crate::screens::add_project_clone,
+    },
+    ScreenShot {
+        id: "add-project.new",
+        build: crate::screens::add_project_new,
     },
     ScreenShot {
         id: "search",
@@ -296,6 +332,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
     ScreenShot {
         id: "welcome",
         build: crate::screens::welcome,
+    },
+    ScreenShot {
+        id: "welcome.review",
+        build: crate::screens::welcome_review,
     },
     ScreenShot {
         id: "agents",

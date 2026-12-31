@@ -1574,3 +1574,48 @@ fn long_card_lists_draw_only_the_visible_window_and_stay_pure() {
     assert!(ui::layout_at(600.0).columns == 1);
     assert!(ui::layout_at(1400.0).columns == 3);
 }
+
+#[test]
+fn the_servers_snapshot_becomes_the_pages_items() {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("recorded.json")).unwrap_or_default();
+    let mut snapshot = data["snapshot"].clone();
+    let items = server::items(&snapshot);
+    assert_eq!(items.len(), 3);
+    assert_eq!(items[1].credential_fields[0].key, "DEMO_TOKEN");
+    assert!(items[1].installation.is_none());
+    assert!(items[2].installation.is_some());
+    assert_eq!(
+        server::field_entry(&snapshot, "demo/mcp", "DEMO_TOKEN"),
+        (true, Some("token".to_owned()))
+    );
+    server::apply_test(
+        &mut snapshot,
+        "demo/skill",
+        &serde_json::json!({ "health": "error", "message": "No", "tools": [] }),
+    );
+    let tested = server::items(&snapshot);
+    let installation = tested[2].installation.as_ref().map(|it| it.health);
+    assert_eq!(installation, Some(Health::Error));
+}
+
+#[test]
+fn an_assignment_sends_only_the_ids_of_its_scope() {
+    let ids = vec!["one".to_owned()];
+    let sent = server::assignment("item", InstallScope::Project, &ids, &ids);
+    assert_eq!(sent["projectIds"][0], "one");
+    assert_eq!(sent["agentIds"], serde_json::json!([]));
+    let credentials = std::collections::HashMap::from([
+        ("kept".to_owned(), " value ".to_owned()),
+        ("blank".to_owned(), "  ".to_owned()),
+    ]);
+    let cleared = std::collections::HashSet::from(["old".to_owned()]);
+    let entries = server::credential_entries(&credentials, &cleared);
+    assert_eq!(
+        entries,
+        vec![
+            serde_json::json!({ "key": "kept", "value": "value" }),
+            serde_json::json!({ "key": "old", "value": "" }),
+        ]
+    );
+}

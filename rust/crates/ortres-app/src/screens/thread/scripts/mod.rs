@@ -80,11 +80,29 @@ pub fn recorded_editor(window: &mut Window, cx: &mut App) -> AnyView {
         .into()
 }
 
+/// One action as the project's settings list it.
+pub(crate) struct Listed {
+    pub id: String,
+    pub name: String,
+    pub command: String,
+    pub shortcut: Option<String>,
+}
+
+/// The actions of one project, for its settings page: the page of a new thread in it reads the
+/// same list.
+pub(crate) fn for_project(project_id: &str, cx: &mut App) -> Entity<ScriptsRow> {
+    let route = crate::shell::route::Route::parse(&format!("/new?project={project_id}"));
+    cx.new(|cx| {
+        let context = cx.new(|cx| ThreadContext::new(&route, cx));
+        ScriptsRow::new(context, cx)
+    })
+}
+
 fn fixture() -> Value {
     serde_json::from_str(include_str!("fixture.json")).unwrap_or_default()
 }
 
-pub(super) struct ScriptsRow {
+pub(crate) struct ScriptsRow {
     context: Entity<ThreadContext>,
     place: Place,
     scripts: Vec<Value>,
@@ -157,6 +175,51 @@ impl ScriptsRow {
                 cx.notify();
             },
         );
+    }
+
+    pub(crate) fn listed(&self, cx: &App) -> Vec<Listed> {
+        let listed = |script: &Value| Listed {
+            id: text(script, "id").to_owned(),
+            name: text(script, "name").to_owned(),
+            command: text(script, "command").to_owned(),
+            shortcut: self
+                .keybinding(script, cx)
+                .map(|keys| rules::shortcut_label(&keys)),
+        };
+        self.scripts.iter().map(listed).collect()
+    }
+
+    /// The names of the actions that `t3.json` has and the project does not.
+    pub(crate) fn offered_names(&self) -> Vec<String> {
+        let names = self.offered.iter().map(|script| text(script, "name"));
+        names.map(str::to_owned).collect()
+    }
+
+    pub(crate) fn import_offered(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let offered = self
+            .offered
+            .iter()
+            .find(|script| text(script, "name") == name);
+        if let Some(offered) = offered.cloned() {
+            self.import(&offered, window, cx);
+        }
+    }
+
+    /// Opens the dialog for one action, or for a new one.
+    pub(crate) fn open_editor(
+        &mut self,
+        id: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let script = id.and_then(|id| self.scripts.iter().find(|script| script["id"] == id));
+        let script = script.cloned();
+        self.edit(script.as_ref(), window, cx);
     }
 
     fn keybinding(&self, script: &Value, cx: &App) -> Option<String> {
