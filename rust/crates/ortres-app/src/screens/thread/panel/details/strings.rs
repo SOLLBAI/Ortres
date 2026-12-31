@@ -1,0 +1,74 @@
+//! The words of the thread details, as the web app has them.
+
+pub const WORKSPACE: &str = "Workspace";
+pub const VERSION_CONTROL: &str = "Version Control";
+pub const USAGE_LIMITS: &str = "Usage limits";
+pub const CONTEXT_WINDOW: &str = "Context window";
+pub const LAST_REQUEST: &str = "Last request";
+pub const CHOOSE: &str = "Choose what to show";
+pub const SHOW_IN_DETAILS: &str = "Show in thread details";
+pub const RESET: &str = "Reset to default";
+pub const SHOW_LESS: &str = "Show less";
+pub const SHOW_MORE: &str = "Show {count} more";
+pub const SAVE_FAILED: &str = "Could not save";
+
+pub const OPEN_IN: &str = "Open in {editor}";
+pub const OPEN_IN_EDITOR: &str = "Open in editor";
+pub const CHOOSE_EDITOR: &str = "Choose editor";
+pub const NO_EDITORS: &str = "No installed editors found";
+pub const OPEN_FAILED: &str = "Unable to open editor";
+pub const FINDER: &str = "Finder";
+pub const EXPLORER: &str = "Explorer";
+pub const FILES: &str = "Files";
+
+pub const CHANGES: &str = "Changes";
+pub const UNCOMMITTED: &str = "Uncommitted";
+pub const VERSUS: &str = "vs {ref}";
+
+pub const RESOLVE: &str = "Resolve";
+pub const READY: &str = "Ready";
+pub const MARKING: &str = "Marking...";
+pub const FIX: &str = "Fix";
+pub const MERGE: &str = "Merge";
+pub const MERGING: &str = "Merging...";
+pub const RESOLVE_HINT: &str = "Resolve the conflicts in this thread";
+pub const READY_HINT: &str = "Mark this {long} as ready for review";
+pub const FIX_HINT: &str = "Fix the failing checks in this thread";
+pub const MERGE_HINT: &str = "Merge this {long} ({method})";
+pub const MERGE_TITLE: &str = "Merge {long}?";
+pub const MERGE_DETAIL: &str = "This merges #{number} using {method}.";
+pub const MERGE_REQUESTED: &str = "Merge requested";
+pub const MARKED_READY: &str = "Marked ready for review";
+pub const MERGE_FAILED: &str = "Could not merge this {long}";
+pub const READY_FAILED: &str = "Could not mark this ready for review";
+pub const ADDED: &str = "Added to the composer";
+pub const ADDED_DETAIL: &str = "The task is in the composer. Read it over, then send.";
+pub const STOP_WATCHING: &str = "Stop watching #{number}";
+pub const WATCHING: &str = "Watching: the agent wakes when checks finish, someone comments, or the branch conflicts. Click to stop.";
+pub const STOP_WATCHING_FAILED: &str = "Could not stop watching";
+pub const OPEN_CHECKS: &str = "Open checks: {summary}";
+pub const DETAILS: &str = "Details";
+pub const CHECKS_PASSED: &str = "All checks have passed";
+pub const CHECKS_FAILED: &str = "Some checks were not successful";
+pub const CHECKS_PENDING: &str = "Some checks haven't completed yet";
+pub const ISSUE: &str = "Issue {key}: {title}";
+
+pub const LIMITS: &str = "Limits";
+pub const UNAVAILABLE: &str = "Unavailable";
+pub const NO_SUBSCRIPTION: &str = "This account has no subscription limits.";
+pub const LIMITS_UNREADABLE: &str = "Could not read limits.";
+pub const NO_LIMITS: &str = "No limits reported.";
+pub const PERCENT_LEFT: &str = "{label}: {left}% left";
+pub const WINDOW_LEFT: &str = "{pace} · {left}% of the window left";
+pub const AHEAD: &str = "Ahead of pace";
+pub const ON_PACE: &str = "On pace";
+pub const UNDER: &str = "Under pace";
+pub const RESETS_IN: &str = "Resets in {duration} · {time}";
+pub const TOMORROW_AT: &str = "tomorrow at {time}";
+pub const OPEN_USAGE: &str = "Open usage";
+pub const CONTEXT: &str = "Context";
+pub const CONTEXT_PERCENT: &str = "Context: {used}% used";
+pub const CONTEXT_TOKENS: &str = "Context: {used} tokens used";
+pub const TOKENS_OF: &str = "{used} of {max} tokens";
+pub const COMPACTS_AT: &str = "Compacts automatically at about {tokens} tokens.";
+pub const MEASURED: &str = "Measured by T3's gateway";

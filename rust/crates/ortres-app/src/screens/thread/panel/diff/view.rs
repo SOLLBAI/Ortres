@@ -1,0 +1,969 @@
+//! Draws a diff: a [`Document`] in, a view out. The diff tab and the review of a pull request
+//! both use it. It knows nothing about the server.
+//!
+//! Keys: the arrows, Page Up/Down, Home and End move through the rows, with Shift they mark
+//! lines; Enter folds a file or comments on the marked lines.
+
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::input::{InputEvent, TextareaState};
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ortres_client::pull_request_diff_fold::{
+    DiffFoldOverride, FileDiffFoldChoices, is_file_diff_collapsed,
+};
+use ortres_shared::changed_file_kind::is_test_changed_file;
+
+use super::comment::{Comment, on_diff};
+use super::patch::{Change, Document, File, Line, LineKind};
+use super::rows::{Row, rows};
+use super::strings;
+use crate::screens::thread::panel::shared::{code_column, code_font};
+use crate::screens::thread::panel::tree::step;
+use crate::theme::{Appearance, Theme};
+use crate::ui::input::textarea_state;
+use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, TextareaField};
+
+const LINE_HEIGHT: f32 = 20.;
+const FILE_HEIGHT: f32 = 32.;
+/// Longer lines are cut on screen: laying one out would hold up the window.
+const LONGEST_LINE: usize = 4_000;
+/// The height of the strip that says how many lines were left out.
+const SEPARATOR_HEIGHT: f32 = 24.;
+/// The bar before a changed line.
+const BAR_WIDTH: f32 = 4.;
+const HORIZONTAL_STEP: f32 = 40.;
+
+pub type OnComment = Rc<dyn Fn(Comment, &mut Window, &mut App)>;
+/// What a page adds at the end of the row that names a file.
+pub type FileExtra = Rc<dyn Fn(&File, &mut App) -> AnyElement>;
+pub type OnOpenFile = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DiffOptions {
+    /// Two columns instead of one.
+    pub split: bool,
+    pub wrap: bool,
+    pub hide_tests: bool,
+    /// Files start folded.
+    pub collapsed: bool,
+}
+
+struct Draft {
+    file: usize,
+    first: usize,
+    last: usize,
+    input: Entity<TextareaState>,
+    _submit: Subscription,
+}
+
+pub struct DiffView {
+    document: Arc<Document>,
+    options: DiffOptions,
+    folds: FileDiffFoldChoices,
+    rows: Vec<Row>,
+    list: ListState,
+    /// How far the code is scrolled sideways while lines do not wrap.
+    offset: f32,
+    focus: FocusHandle,
+    /// The row that the keys are on, and where the marked lines began.
+    at: Option<usize>,
+    mark: Option<usize>,
+    draft: Option<Draft>,
+    on_comment: Option<OnComment>,
+    on_open_file: Option<OnOpenFile>,
+    file_extra: Option<FileExtra>,
+    /// What the button that sends a comment says.
+    comment_label: &'static str,
+}
+
+impl DiffView {
+    pub fn new(options: DiffOptions, cx: &mut Context<Self>) -> Self {
+        let list = ListState::new(0, ListAlignment::Top, px(400.));
+        let view = cx.weak_entity();
+        // The name of the file at the top changes while the list scrolls by itself.
+        list.set_scroll_handler(move |_, _, cx| {
+            let _ = view.update(cx, |_, cx| cx.notify());
+        });
+        Self {
+            document: Arc::default(),
+            options,
+            folds: FileDiffFoldChoices::new(),
+            rows: Vec::new(),
+            list,
+            offset: 0.,
+            focus: cx.focus_handle(),
+            at: None,
+            mark: None,
+            draft: None,
+            on_comment: None,
+            on_open_file: None,
+            file_extra: None,
+            comment_label: strings::COMMENT,
+        }
+    }
+
+    /// Lets the reader comment on lines. Without it the lines cannot be marked.
+    pub fn on_comment(mut self, handler: OnComment) -> Self {
+        self.on_comment = Some(handler);
+        self
+    }
+
+    /// Makes the name of a file open that file.
+    pub fn on_open_file(mut self, handler: OnOpenFile) -> Self {
+        self.on_open_file = Some(handler);
+        self
+    }
+
+    pub fn comment_label(mut self, label: &'static str) -> Self {
+        self.comment_label = label;
+        self
+    }
+
+    pub fn file_extra(mut self, extra: FileExtra) -> Self {
+        self.file_extra = Some(extra);
+        self
+    }
+
+    /// Whether the reader is close enough to the end to need the next part of the diff.
+    pub fn is_near_end(&self) -> bool {
+        const AHEAD: usize = 200;
+        self.list.logical_scroll_top().item_ix + AHEAD >= self.rows.len()
+    }
+
+    /// Folds or unfolds files by their keys.
+    pub fn fold(&mut self, files: Vec<(String, bool)>, cx: &mut Context<Self>) {
+        if !files.is_empty() {
+            self.folds.extend(files);
+            self.lay_out(cx);
+        }
+    }
+
+    pub fn document(&self) -> &Arc<Document> {
+        &self.document
+    }
+
+    /// Shows another diff. Files folded by hand stay so while they are in it.
+    pub fn set_document(&mut self, document: Arc<Document>, cx: &mut Context<Self>) {
+        self.document = document;
+        self.draft = None;
+        self.at = None;
+        self.mark = None;
+        self.offset = 0.;
+        self.lay_out(cx);
+        self.list.scroll_to(ListOffset::default());
+    }
+
+    /// Shows a newer version of the same diff and keeps the file at the top where it was.
+    pub fn refresh_document(&mut self, document: Arc<Document>, cx: &mut Context<Self>) {
+        if document == self.document {
+            return;
+        }
+        let top = self.list.logical_scroll_top();
+        let file = self.rows.get(top.item_ix).and_then(|row| row.file());
+        let from = file.and_then(|file| {
+            let start = self.rows.iter().position(|row| *row == Row::File(file))?;
+            Some((
+                self.document.files.get(file)?.key.clone(),
+                top.item_ix - start,
+            ))
+        });
+        self.set_document(document, cx);
+        let Some((key, rows_in)) = from else {
+            return;
+        };
+        let place = self.document.files.iter().position(|file| file.key == key);
+        let start = place.and_then(|file| self.rows.iter().position(|row| *row == Row::File(file)));
+        if let Some(start) = start {
+            let rows = self.rows[start + 1..]
+                .iter()
+                .take_while(|row| !matches!(row, Row::File(_)))
+                .count();
+            self.list.scroll_to(ListOffset {
+                item_ix: start + rows_in.min(rows),
+                offset_in_item: top.offset_in_item,
+            });
+        }
+    }
+
+    #[cfg(test)]
+    pub fn top_row(&self) -> usize {
+        self.list.logical_scroll_top().item_ix
+    }
+
+    /// Whether a comment is being written, which another diff would throw away.
+    pub fn is_writing(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    pub fn set_options(&mut self, options: DiffOptions, cx: &mut Context<Self>) {
+        if options == self.options {
+            return;
+        }
+        if options.collapsed != self.options.collapsed {
+            self.folds.clear();
+        }
+        self.options = options;
+        self.offset = 0.;
+        self.lay_out(cx);
+    }
+
+    /// Unfolds a file and scrolls to it.
+    pub fn reveal(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Some(file) = self
+            .document
+            .files
+            .iter()
+            .position(|file| file.path == path)
+        else {
+            return;
+        };
+        let key = self.document.files[file].key.clone();
+        self.folds.insert(key, false);
+        self.lay_out(cx);
+        if let Some(item_ix) = self.rows.iter().position(|row| *row == Row::File(file)) {
+            self.at = Some(item_ix);
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: px(0.),
+            });
+        }
+    }
+
+    pub fn is_collapsed(&self, file: &File) -> bool {
+        let all = if self.options.collapsed {
+            DiffFoldOverride::Folded
+        } else {
+            DiffFoldOverride::Expanded
+        };
+        is_file_diff_collapsed(&file.key, Some(all), &self.folds, false)
+    }
+
+    /// Lays the rows out again and keeps the row at the top where it was, if it is still there.
+    fn lay_out(&mut self, cx: &mut Context<Self>) {
+        let top = self.list.logical_scroll_top();
+        let was = self.rows.get(top.item_ix).copied();
+        let at = self.at.and_then(|at| self.rows.get(at).copied());
+        let draft = self.draft.as_ref().map(|draft| (draft.file, draft.last));
+        let hide_tests = self.options.hide_tests;
+        self.rows = rows(
+            &self.document,
+            self.options.split,
+            draft,
+            |file| hide_tests && is_test_changed_file(&file.path),
+            |file| self.is_collapsed(file),
+        );
+        self.list
+            .reset_with_uniform_height(self.rows.len(), px(LINE_HEIGHT));
+        let place = |row: Option<Row>| {
+            let row = row?;
+            self.rows
+                .iter()
+                .position(|held| *held == row)
+                .or_else(|| {
+                    let line = row.lines().next()?;
+                    self.rows.iter().position(|held| {
+                        held.file() == row.file() && held.lines().any(|held| held == line)
+                    })
+                })
+                .or_else(|| {
+                    let file = Row::File(row.file()?);
+                    self.rows.iter().position(|held| *held == file)
+                })
+        };
+        let (item_ix, at) = (place(was), place(at));
+        self.at = at;
+        self.mark = None;
+        if let Some(item_ix) = item_ix {
+            self.list.scroll_to(ListOffset {
+                item_ix,
+                offset_in_item: top.offset_in_item,
+            });
+        }
+        cx.notify();
+    }
+
+    fn toggle_file(&mut self, file: usize, cx: &mut Context<Self>) {
+        let Some(held) = self.document.files.get(file) else {
+            return;
+        };
+        let (key, collapsed) = (held.key.clone(), !self.is_collapsed(held));
+        self.folds.insert(key, collapsed);
+        self.lay_out(cx);
+    }
+
+    fn select(&mut self, row: usize, extend: bool, cx: &mut Context<Self>) {
+        self.mark = if extend { self.mark.or(self.at) } else { None };
+        self.at = Some(row);
+        self.list.scroll_to_reveal_item(row);
+        cx.notify();
+    }
+
+    /// The marked lines: the file, and its first and last line. They end where the file does.
+    fn marked(&self) -> Option<(usize, usize, usize)> {
+        let at = self.at?;
+        let file = self.rows.get(at)?.file()?;
+        let from = self.mark.unwrap_or(at);
+        let range = from.min(at)..=from.max(at);
+        let lines = self.rows.get(range)?.iter();
+        let mut lines = lines
+            .filter(|row| row.file() == Some(file))
+            .flat_map(|row| row.lines());
+        let first = lines.next()?;
+        let (first, last) = lines.fold((first, first), |(first, last), line| {
+            (first.min(line), last.max(line))
+        });
+        Some((file, first, last))
+    }
+
+    fn write_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((file, first, last)) = self.marked() else {
+            return;
+        };
+        self.write_comment_on(file, first, last, window, cx);
+    }
+
+    fn write_comment_on(
+        &mut self,
+        file: usize,
+        first: usize,
+        last: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let comments = self.on_comment.is_some() && !self.document.raw;
+        let on_code = self
+            .document
+            .files
+            .get(file)
+            .is_some_and(|held| on_diff(&self.document, held, first, last, "").is_some());
+        if !comments || !on_code {
+            return;
+        }
+        let input = textarea_state(window, cx, strings::COMMENT_PLACEHOLDER);
+        input.update(cx, |input, cx| input.focus(window, cx));
+        let submit = cx.subscribe_in(&input, window, |this, _, event, window, cx| {
+            if let InputEvent::PressEnter {
+                secondary: true, ..
+            } = event
+            {
+                this.send_comment(window, cx);
+            }
+        });
+        self.draft = Some(Draft {
+            file,
+            first,
+            last,
+            input,
+            _submit: submit,
+        });
+        self.lay_out(cx);
+        if let Some(row) = self.rows.iter().position(|row| *row == Row::Draft) {
+            self.list.scroll_to_reveal_item(row);
+        }
+    }
+
+    fn send_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(draft), Some(handler)) = (&self.draft, self.on_comment.clone()) else {
+            return;
+        };
+        let text = draft.input.read(cx).value();
+        if text.trim().is_empty() {
+            return;
+        }
+        let comment = self
+            .document
+            .files
+            .get(draft.file)
+            .and_then(|file| on_diff(&self.document, file, draft.first, draft.last, &text));
+        self.close_draft(window, cx);
+        if let Some(comment) = comment {
+            handler(comment, window, cx);
+        }
+    }
+
+    fn close_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.draft = None;
+        self.lay_out(cx);
+        window.focus(&self.focus, cx);
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if !self.focus.is_focused(window)
+            || modifiers.control
+            || modifiers.alt
+            || modifiers.platform
+        {
+            return;
+        }
+        if let Some(row) = step(&keystroke.key, self.at, self.rows.len()) {
+            self.select(row, modifiers.shift, cx);
+            cx.stop_propagation();
+            return;
+        }
+        match keystroke.key.as_str() {
+            "enter" | "space" => match self.at.and_then(|at| self.rows.get(at).copied()) {
+                Some(Row::File(file)) => self.toggle_file(file, cx),
+                Some(_) => self.write_comment(window, cx),
+                None => return,
+            },
+            "left" => self.scroll_sideways(-HORIZONTAL_STEP, cx),
+            "right" => self.scroll_sideways(HORIZONTAL_STEP, cx),
+            "escape" if self.mark.is_some() => {
+                self.mark = None;
+                cx.notify();
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
+    }
+
+    fn scroll_sideways(&mut self, by: f32, cx: &mut Context<Self>) {
+        if self.options.wrap || by == 0. {
+            return;
+        }
+        let columns = self
+            .document
+            .files
+            .iter()
+            .filter(|file| !self.is_collapsed(file))
+            .map(|file| file.columns.min(LONGEST_LINE as u32))
+            .max()
+            .unwrap_or(0);
+        let widest = columns as f32 * code_column(Theme::installed(cx));
+        let next = (self.offset + by).clamp(0., widest);
+        if next != self.offset {
+            self.offset = next;
+            cx.notify();
+        }
+    }
+
+    fn row(&self, index: usize, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.rows.get(index).copied() else {
+            return div().into_any_element();
+        };
+        let marked = self.is_marked(index);
+        match row {
+            Row::File(file) => self.file_row(("diff-file", file).into(), file, look, cx),
+            Row::NoLines(file) => {
+                let binary = self.document.files.get(file).is_some_and(|it| it.binary);
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_xs()
+                    .text_color(look.theme.colors.muted_foreground)
+                    .child(if binary {
+                        strings::BINARY
+                    } else {
+                        strings::NO_LINES
+                    })
+                    .into_any_element()
+            }
+            Row::Draft => self.draft_row(look, cx),
+            Row::Line { file, line } => {
+                let Some((held, shown)) = self.line(file, line) else {
+                    return div().into_any_element();
+                };
+                if matches!(shown.kind, LineKind::Hunk | LineKind::Note) {
+                    return self.hunk_row(index, held, line, marked, look);
+                }
+                self.code_row(index, marked, look)
+                    .child(self.gutter(index, line, shown, false, look, cx))
+                    .child(self.code(held, shown, look))
+                    .into_any_element()
+            }
+            Row::Pair { file, old, new } => {
+                let half = |line: Option<usize>, before: bool, cx: &mut Context<Self>| {
+                    let half = div().flex().flex_1().min_w_0().overflow_hidden();
+                    let Some((line, (held, shown))) =
+                        line.and_then(|line| Some((line, self.line(file, line)?)))
+                    else {
+                        return half.bg(look.theme.colors.foreground.opacity(0.1));
+                    };
+                    let id = index * 2 + usize::from(!before);
+                    half.child(self.gutter(id, line, shown, before, look, cx))
+                        .child(self.code(held, shown, look))
+                };
+                self.code_row(index, marked, look)
+                    .child(
+                        half(old, true, cx)
+                            .border_r_1()
+                            .border_color(look.theme.colors.border),
+                    )
+                    .child(half(new, false, cx))
+                    .into_any_element()
+            }
+        }
+    }
+
+    fn line(&self, file: usize, line: usize) -> Option<(&File, &Line)> {
+        let file = self.document.files.get(file)?;
+        Some((file, file.lines.get(line)?))
+    }
+
+    fn is_marked(&self, index: usize) -> bool {
+        let Some(at) = self.at else {
+            return false;
+        };
+        let from = self.mark.unwrap_or(at);
+        (from.min(at)..=from.max(at)).contains(&index)
+    }
+
+    fn code_row(&self, index: usize, marked: bool, look: &Look) -> Stateful<Div> {
+        div()
+            .id(("diff-row", index))
+            .flex()
+            .w_full()
+            .min_h(px(LINE_HEIGHT))
+            .line_height(px(LINE_HEIGHT))
+            .font_family(look.font.clone())
+            .text_size(look.theme.typography.code_size)
+            .when(marked, |row| {
+                row.border_l_2().border_color(look.theme.colors.ring)
+            })
+    }
+
+    fn hunk_row(
+        &self,
+        index: usize,
+        file: &File,
+        line: usize,
+        marked: bool,
+        look: &Look,
+    ) -> AnyElement {
+        let Some(held) = file.lines.get(line) else {
+            return div().into_any_element();
+        };
+        let text = if held.kind == LineKind::Hunk {
+            match Document::left_out(file, line) {
+                1 => strings::ONE_UNCHANGED.into(),
+                count => strings::UNCHANGED
+                    .replace("{count}", &count.to_string())
+                    .into(),
+            }
+        } else {
+            shown_text(self.document.text(file, held))
+        };
+        let theme = &look.theme;
+        div()
+            .id(("diff-row", index))
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(SEPARATOR_HEIGHT))
+            .pl(px(look.number_width + BAR_WIDTH + 8.))
+            .when(marked, |row| {
+                row.border_l_2().border_color(theme.colors.ring)
+            })
+            .bg(theme.colors.foreground.opacity(0.03))
+            .text_size(theme.typography.text_2xs)
+            .text_color(theme.colors.foreground.opacity(0.5))
+            .child(div().min_w_0().truncate().child(text))
+            .into_any_element()
+    }
+
+    /// The bar and the line number. A click comments on the line, with Shift on all from the
+    /// line before.
+    fn gutter(
+        &self,
+        id: usize,
+        line: usize,
+        shown: &Line,
+        before: bool,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &look.theme;
+        let (bar, color, kind) = match shown.kind {
+            LineKind::Added => (
+                theme.diff.addition,
+                theme.diff.addition_foreground,
+                strings::ADDED,
+            ),
+            LineKind::Removed => (
+                theme.diff.deletion,
+                theme.diff.deletion_foreground,
+                strings::REMOVED,
+            ),
+            _ => (theme.colors.transparent, theme.colors.muted_foreground, ""),
+        };
+        let can_comment = self.on_comment.is_some() && !self.document.raw;
+        let row = if self.options.split { id / 2 } else { id };
+        let number = shown.number(before);
+        let label = strings::COMMENT_ON_LINE.replace("{line}", &number.to_string());
+        div()
+            .id(("diff-gutter", id))
+            .flex()
+            .flex_none()
+            .bg(tint(shown.kind, true, theme))
+            .text_color(color)
+            .child(div().flex_none().w(px(BAR_WIDTH)).bg(bar))
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(look.number_width))
+                    .pr_2()
+                    .text_right()
+                    .child(number.to_string()),
+            )
+            .when(can_comment, |gutter| {
+                gutter
+                    .role(Role::Button)
+                    .aria_label(format!("{kind} {label}").trim().to_owned())
+                    .cursor_pointer()
+                    .hover(|gutter| gutter.bg(theme.colors.accent))
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        let extend = event.modifiers().shift && this.at.is_some();
+                        this.select(row, extend, cx);
+                        if extend {
+                            this.write_comment(window, cx);
+                        } else if let Some(file) = this.rows.get(row).and_then(|row| row.file()) {
+                            this.write_comment_on(file, line, line, window, cx);
+                        }
+                    }))
+            })
+            .into_any_element()
+    }
+
+    fn code(&self, file: &File, line: &Line, look: &Look) -> AnyElement {
+        let text = shown_text(self.document.text(file, line));
+        div()
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden()
+            .px_2()
+            .bg(tint(line.kind, false, &look.theme))
+            .text_color(look.theme.colors.code_foreground)
+            .child(if self.options.wrap {
+                div().w_full().child(text)
+            } else {
+                div()
+                    .relative()
+                    .left(px(-self.offset))
+                    .whitespace_nowrap()
+                    .child(text)
+            })
+            .into_any_element()
+    }
+
+    fn file_row(
+        &self,
+        id: ElementId,
+        index: usize,
+        look: &Look,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(file) = self.document.files.get(index) else {
+            return div().into_any_element();
+        };
+        let theme = &look.theme;
+        let collapsed = self.is_collapsed(file);
+        let focused = self
+            .at
+            .and_then(|at| self.rows.get(at))
+            .is_some_and(|row| *row == Row::File(index));
+        let path = file.path.clone();
+        let name = path.clone();
+        let toggle = if collapsed {
+            strings::EXPAND_FILE
+        } else {
+            strings::COLLAPSE_FILE
+        };
+        let open = self.on_open_file.clone();
+        let copied = path.clone();
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap_1()
+            .w_full()
+            .h(px(FILE_HEIGHT))
+            .px_2()
+            .pr_3()
+            .bg(theme.colors.background)
+            .border_1()
+            .border_color(if focused {
+                theme.colors.ring
+            } else {
+                theme.colors.transparent
+            })
+            .text_xs()
+            .child(
+                IconButton::new(
+                    format!("diff-fold-{index}"),
+                    if collapsed {
+                        IconName::ChevronRight
+                    } else {
+                        IconName::ChevronDown
+                    },
+                )
+                .label(toggle.replace("{path}", &path))
+                .size(ButtonSize::IconXs)
+                .variant(ButtonVariant::GhostMuted)
+                .on_click(cx.listener(move |this, _, _, cx| this.toggle_file(index, cx))),
+            )
+            .child(
+                Icon::new(change_icon(file.change))
+                    .size(px(16.))
+                    .flex_none()
+                    .text_color(change_color(file.change, theme)),
+            )
+            .when_some(file.previous.clone(), |row, previous| {
+                row.child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(theme.colors.muted_foreground)
+                        .child(previous),
+                )
+                .child(
+                    Icon::new(IconName::ArrowRight)
+                        .size(px(12.))
+                        .flex_none()
+                        .text_color(theme.colors.muted_foreground),
+                )
+            })
+            .child(
+                div()
+                    .id(("diff-name", index))
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.colors.code_foreground)
+                    .map(|name| match open {
+                        Some(open) => name
+                            .cursor_pointer()
+                            .hover(|name| name.text_color(theme.colors.primary))
+                            .on_click(move |_, window, cx| open(&path, window, cx)),
+                        None => name,
+                    })
+                    .child(name),
+            )
+            .child(
+                IconButton::new(format!("diff-copy-{index}"), IconName::Copy)
+                    .label(strings::COPY_PATH)
+                    .tooltip(strings::COPY_PATH)
+                    .size(ButtonSize::IconMicro)
+                    .variant(ButtonVariant::GhostMuted)
+                    .on_click(move |_, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                    }),
+            )
+            .child(div().flex_1())
+            .child(file_stat(file, look))
+            .children(self.file_extra.as_ref().map(|extra| extra(file, cx)))
+            .into_any_element()
+    }
+
+    fn draft_row(&self, look: &Look, cx: &mut Context<Self>) -> AnyElement {
+        let Some(draft) = &self.draft else {
+            return div().into_any_element();
+        };
+        let theme = &look.theme;
+        div()
+            .id("diff-comment")
+            .px_3()
+            .py_2()
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" {
+                    cx.stop_propagation();
+                    this.close_draft(window, cx);
+                }
+            }))
+            .child(
+                TextareaField::new("diff-comment-text", draft.input.clone())
+                    .height(px(72.))
+                    .aria_label(strings::COMMENT),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(theme.typography.text_3xs)
+                            .text_color(theme.colors.muted_foreground.opacity(0.7))
+                            .child(strings::COMMENT_HINT),
+                    )
+                    .child(
+                        Button::new("diff-comment-cancel")
+                            .label(strings::CANCEL)
+                            .size(ButtonSize::Xs)
+                            .variant(ButtonVariant::GhostMuted)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.close_draft(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("diff-comment-send")
+                            .label(self.comment_label)
+                            .size(ButtonSize::Xs)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.send_comment(window, cx)),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+/// What every row of one frame shares.
+struct Look {
+    theme: Theme,
+    font: SharedString,
+    number_width: f32,
+}
+
+/// Mixes the change into the code surface as `DIFF_SURFACE_THEME_UNSAFE_CSS` does.
+fn tint(kind: LineKind, gutter: bool, theme: &Theme) -> Hsla {
+    let strength = match (theme.appearance == Appearance::Dark, gutter) {
+        (false, false) => 0.5,
+        (false, true) => 0.65,
+        (true, false) => 0.3,
+        (true, true) => 0.4,
+    };
+    match kind {
+        LineKind::Added => theme.diff.addition.opacity(strength),
+        LineKind::Removed => theme.diff.deletion.opacity(strength),
+        _ => theme.colors.foreground.opacity(0.03),
+    }
+}
+
+pub fn change_color(change: Change, theme: &Theme) -> Hsla {
+    match change {
+        Change::Added => theme.diff.added_icon,
+        Change::Deleted => theme.diff.deletion_foreground,
+        Change::Modified | Change::Renamed => theme.diff.modified_icon,
+    }
+}
+
+fn change_icon(change: Change) -> AssetIcon {
+    match change {
+        Change::Added => AssetIcon::SquarePlus,
+        Change::Deleted => AssetIcon::SquareMinus,
+        Change::Modified => AssetIcon::SquareDot,
+        Change::Renamed => AssetIcon::SquareArrowRight,
+    }
+}
+
+/// The counts at the end of a file's row, in the order of the web's diff library.
+fn file_stat(file: &File, look: &Look) -> Div {
+    let (added, removed) = (file.added, file.removed);
+    let count = |color: Hsla, text: String| div().text_color(color).child(text);
+    let diff = &look.theme.diff;
+    div()
+        .flex()
+        .flex_none()
+        .gap_1()
+        .font_family(look.font.clone())
+        .text_size(look.theme.typography.text_2xs)
+        .when(removed > 0 || added == 0, |counts| {
+            counts.child(count(diff.deletion_foreground, format!("-{removed}")))
+        })
+        .when(added > 0 || removed == 0, |counts| {
+            counts.child(count(diff.addition_foreground, format!("+{added}")))
+        })
+}
+
+/// `+12 -3`
+pub fn stat(added: u64, removed: u64, font: SharedString, theme: &Theme) -> Div {
+    div()
+        .flex()
+        .flex_none()
+        .gap_1()
+        .font_family(font)
+        .text_size(theme.typography.text_2xs)
+        .child(
+            div()
+                .text_color(theme.diff.addition_foreground)
+                .child(format!("+{added}")),
+        )
+        .child(
+            div()
+                .text_color(theme.diff.deletion_foreground)
+                .child(format!("-{removed}")),
+        )
+}
+
+/// The line with its tabs as spaces, cut when it is very long.
+fn shown_text(text: &str) -> SharedString {
+    let mut shown = String::with_capacity(text.len().min(LONGEST_LINE) + 4);
+    for (index, character) in text.chars().enumerate() {
+        if index == LONGEST_LINE {
+            shown.push('…');
+            break;
+        }
+        match character {
+            '\t' => shown.push_str("    "),
+            // One row is one line, whatever the text holds.
+            '\r' | '\n' => {}
+            other => shown.push(other),
+        }
+    }
+    shown.into()
+}
+
+impl Focusable for DiffView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+impl Render for DiffView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let column = code_column(&theme);
+        let digits = self.document.last_line_number.max(1).ilog10() + 1;
+        let look = Rc::new(Look {
+            font: code_font(cx),
+            number_width: digits.max(3) as f32 * column + 8.,
+            theme,
+        });
+        // The name of the file at the top stays in sight while its lines scroll by.
+        let top = self.list.logical_scroll_top();
+        let above = match self.rows.get(top.item_ix) {
+            Some(Row::File(_)) if top.offset_in_item <= px(0.) => None,
+            Some(Row::File(file)) if self.is_collapsed(&self.document.files[*file]) => None,
+            Some(row) if !self.document.raw => row.file(),
+            _ => None,
+        };
+        let held = above.map(|file| self.file_row("diff-file-above".into(), file, &look, cx));
+        let row_look = Rc::clone(&look);
+        div()
+            .id("diff")
+            .track_focus(&self.focus)
+            .tab_index(0)
+            .on_key_down(cx.listener(Self::on_key))
+            .on_scroll(cx.listener(|this, event: &ScrollEvent, _, cx| {
+                let delta = event.delta.pixel_delta(px(LINE_HEIGHT));
+                this.scroll_sideways(-f32::from(delta.x), cx);
+            }))
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(look.theme.colors.background)
+            .child(
+                list(
+                    self.list.clone(),
+                    cx.processor(move |this, index, _, cx| this.row(index, &row_look, cx)),
+                )
+                .size_full(),
+            )
+            .when_some(held, |view, file| {
+                view.child(div().absolute().top_0().left_0().right_0().child(file))
+            })
+            .vertical_scrollbar(&self.list)
+    }
+}

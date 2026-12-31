@@ -200,6 +200,7 @@ impl TextareaField {
 impl RenderOnce for TextareaField {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut textarea = KitTextarea::new(&self.state)
+            .h(self.height)
             .disabled(self.disabled)
             .readonly(self.readonly);
         if let Some(label) = self.aria_label {

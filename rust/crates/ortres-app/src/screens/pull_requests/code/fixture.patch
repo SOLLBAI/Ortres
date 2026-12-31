@@ -1,0 +1,28 @@
+diff --git a/src/pump.ts b/src/pump.ts
+index 1a2b3c4..5d6e7f8 100644
+--- a/src/pump.ts
++++ b/src/pump.ts
+@@ -36,9 +36,12 @@ export class Pump {
+   private readonly schedule: Schedule;
+ 
+   async water(bed: Bed): Promise<void> {
+-    if (!this.schedule.isDue(bed)) return;
+-    await this.open(bed.valve);
++    const moisture = await this.sensor.read(bed);
++    if (moisture === null) {
++      if (!this.schedule.isDue(bed)) return;
++    } else if (moisture >= bed.threshold) return;
++    await this.open(bed.valve, bed.duration);
+   }
+ 
+   close(valve: Valve): void {
+     valve.close();
+diff --git a/src/pump.test.ts b/src/pump.test.ts
+new file mode 100644
+index 0000000..9f8e7d6
+--- /dev/null
++++ b/src/pump.test.ts
+@@ -0,0 +1,3 @@
++it("falls back to the schedule when the sensor is silent", async () => {
++  await expect(waterWith(null)).resolves.toBe("scheduled");
++});

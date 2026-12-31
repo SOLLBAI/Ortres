@@ -1,0 +1,786 @@
+//! What the menus and buttons of the sidebar do (`Sidebar.tsx`, `useThreadActions.ts`).
+
+use std::collections::HashSet;
+use std::time::Duration;
+
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::input::InputEvent;
+use gpui_kit::component::notification::Notification;
+use gpui_kit::*;
+use ortres_client::store::Row;
+use ortres_client::thread_sort::{SidebarThreadSortOrder, sort_threads};
+use ortres_paths::normalize_project_path_for_comparison;
+use ortres_shared::project_settings::resolve_worktree_cleanup;
+use ortres_shared::thread_links::{ScopedThreadRef, hosted_thread_link};
+use serde_json::{Value, json};
+
+use super::commands::{Op, top_of_pinned_order_key};
+use super::menu::{BulkMenu, Entry, Pick, ThreadMenu, bulk_entries, thread_entries};
+use super::model::{self, field};
+use super::{Rename, SidebarView, Undo, groups, snooze, strings};
+use crate::data::{DataError, ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
+use crate::live::call;
+use crate::live::commands::{
+    Question, ask, ask_either, detach_sessions, dispatch, holds, notify, notify_failure, reason,
+    twelve_hour,
+};
+use crate::screens::snooze::iso_from_ms;
+use crate::shell::navigate;
+use crate::ui::input::input_state;
+
+const UNDO_TIME: Duration = Duration::from_secs(5);
+
+/// A worktree that goes with its thread, and the project it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Worktree {
+    pub path: String,
+    pub project_root: String,
+}
+
+fn is_side_chat_of(thread: &Row, parent: &str) -> bool {
+    thread.get("lineage").is_some_and(|lineage| {
+        lineage.get("sideChat") == Some(&Value::Bool(true))
+            && field(lineage, "parentThreadId") == Some(parent)
+    })
+}
+
+/// `getOrphanedWorktreePathForThread`, for a delete that also takes `deleted` and the thread's
+/// side chats.
+pub fn orphaned_worktree<'a>(
+    threads: &'a [Row],
+    id: &str,
+    deleted: &HashSet<String>,
+) -> Option<&'a str> {
+    let thread = threads.iter().find(|thread| thread.id() == id)?;
+    let path = thread.str("worktreePath").map(str::trim)?;
+    let key = normalize_project_path_for_comparison(path);
+    let shared = threads.iter().any(|other| {
+        other.id() != id
+            && !deleted.contains(other.id())
+            && !is_side_chat_of(other, id)
+            && other
+                .str("worktreePath")
+                .is_some_and(|other| normalize_project_path_for_comparison(other) == key)
+    });
+    (!path.is_empty() && !shared).then_some(path)
+}
+
+/// `formatWorktreePathForDisplay`
+pub fn worktree_name(path: &str) -> &str {
+    let name = path.trim().trim_end_matches(['/', '\\']);
+    match name.rsplit(['/', '\\']).next() {
+        Some(name) if !name.is_empty() => name,
+        _ => path,
+    }
+}
+
+/// `isWorktreeLocalChangesError`
+pub fn has_local_changes(message: &str) -> bool {
+    message
+        .to_lowercase()
+        .contains("contains modified or untracked files")
+}
+
+/// `encodeURIComponent`, for the query of an address.
+pub fn encode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+impl SidebarView {
+    pub(super) fn can_operate(&self, cx: &App) -> bool {
+        self.fixed_time || holds(cx, ORCHESTRATION_OPERATE)
+    }
+
+    fn capability(&self, name: &str) -> bool {
+        let capabilities = self.config.as_ref().and_then(|config| {
+            config
+                .get("environment")?
+                .get("capabilities")?
+                .get(name)
+                .cloned()
+        });
+        capabilities == Some(Value::Bool(true))
+    }
+
+    fn is_scratch(&self, project: &Row) -> bool {
+        let root = self
+            .config
+            .as_ref()
+            .and_then(|config| field(config, "scratchWorkspaceRoot"));
+        project.get("isScratch") == Some(&Value::Bool(true))
+            || root.is_some_and(|root| {
+                let folder = project.str("workspaceRoot").unwrap_or_default();
+                normalize_project_path_for_comparison(root)
+                    == normalize_project_path_for_comparison(folder)
+            })
+    }
+
+    pub(super) fn can_pin_projects(&self, cx: &App) -> bool {
+        self.capability("projectOrganization") && self.can_operate(cx)
+    }
+
+    fn folder_of(&self, thread: &Row) -> Option<(String, String)> {
+        let project = self.project(thread.str("projectId")?)?;
+        let key = groups::logical_key(project, self.settings.separate_projects);
+        self.list
+            .projects
+            .iter()
+            .find(|(held, _)| *held == key)
+            .cloned()
+    }
+
+    /// The menu of `id`, or of every chosen thread when it is one of several.
+    pub(super) fn thread_menu(&self, id: &str, cx: &App) -> Vec<Entry> {
+        let Some(snapshot) = self.snapshot() else {
+            return Vec::new();
+        };
+        let presets = snooze::presets(
+            self.config.as_deref(),
+            self.now_ms,
+            twelve_hour(&self.preferences),
+        );
+        let requests = model::subagent_requests(&snapshot.threads);
+        let can_snooze = |thread: &Row| {
+            let request = requests.get(thread.id()).copied();
+            model::can_snooze(thread, request, self.now_ms)
+        };
+        let targets = self.targets(id);
+        if targets.len() > 1 {
+            let threads: Vec<&Row> = targets.iter().filter_map(|id| self.thread(id)).collect();
+            let count = |test: &dyn Fn(&Row) -> bool| threads.iter().filter(|it| test(it)).count();
+            return bulk_entries(&BulkMenu {
+                can_operate: self.can_operate(cx),
+                config_loaded: self.settings.loaded,
+                count: threads.len(),
+                pinned: count(&|it| it.str("pinnedAt").is_some()),
+                unsettled: count(&|it| it.str("settledOverride") != Some("settled")),
+                can_snooze: self.settings.loaded && threads.iter().all(|it| can_snooze(it)),
+                regeneratable: count(&|it| it.get("titleRegeneration").is_none_or(Value::is_null)),
+                presets,
+            });
+        }
+        self.menu_of(id, false, presets, cx)
+    }
+
+    /// The menu in the header of the thread's own page, which can search it.
+    pub fn header_menu(&self, id: &str, cx: &App) -> Vec<Entry> {
+        let presets = snooze::presets(
+            self.config.as_deref(),
+            self.now_ms,
+            twelve_hour(&self.preferences),
+        );
+        self.menu_of(id, true, presets, cx)
+    }
+
+    fn menu_of(
+        &self,
+        id: &str,
+        can_find: bool,
+        presets: Vec<snooze::Preset>,
+        cx: &App,
+    ) -> Vec<Entry> {
+        let (Some(snapshot), Some(thread)) = (self.snapshot(), self.thread(id)) else {
+            return Vec::new();
+        };
+        let requests = model::subagent_requests(&snapshot.threads);
+        let running = !model::can_archive(thread);
+        let project = self.folder_of(thread);
+        thread_entries(&ThreadMenu {
+            can_operate: self.can_operate(cx),
+            can_find,
+            can_rename: can_find || self.query(cx).is_empty(),
+            branch: thread.str("branch").map(str::to_owned),
+            project: project.map(|(key, title)| (title, self.scope == [key])),
+            config_loaded: self.settings.loaded,
+            pinned: thread.str("pinnedAt").is_some(),
+            settled: thread.str("settledOverride") == Some("settled"),
+            snoozed: model::snoozed_until(thread, requests.get(id).copied(), self.now_ms).is_some(),
+            can_snooze: model::can_snooze(thread, requests.get(id).copied(), self.now_ms),
+            auto_settle: self
+                .capability("threadAutoSettleOptOut")
+                .then(|| thread.str("autoSettleDisabledAt").is_none()),
+            regenerating: thread
+                .get("titleRegeneration")
+                .is_some_and(|it| !it.is_null()),
+            running,
+            has_completed_run: model::has_completed_run(thread),
+            can_turn_into_project: self.capability("threadProjectFromScratch")
+                && thread.str("worktreePath").is_some()
+                && thread
+                    .str("projectId")
+                    .and_then(|id| self.project(id))
+                    .is_some_and(|project| self.is_scratch(project)),
+            presets,
+        })
+    }
+
+    /// The threads an action on `id` changes.
+    fn targets(&self, id: &str) -> Vec<String> {
+        if self.selected.len() > 1 && self.selected.iter().any(|held| held == id) {
+            self.selected.clone()
+        } else {
+            vec![id.to_owned()]
+        }
+    }
+
+    pub(super) fn pick(
+        &mut self,
+        id: &str,
+        pick: Pick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = self.targets(id);
+        if targets.len() > 1 {
+            self.selected.clear();
+            cx.notify();
+            if pick == Pick::Delete {
+                self.ask_delete(targets, window, cx);
+                return;
+            }
+        }
+        for id in targets {
+            self.pick_one(&id, pick.clone(), window, cx);
+        }
+    }
+
+    /// Changes only `id`, whatever else is chosen in the list.
+    pub fn pick_one(&mut self, id: &str, pick: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(thread) = self.thread(id).cloned() else {
+            return;
+        };
+        let title = thread.str("title").unwrap_or_default();
+        let handle = window.window_handle();
+        let copy = |text: Option<&str>, cx: &mut App| {
+            if let Some(text) = text {
+                cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+            }
+        };
+        match pick {
+            Pick::Pin => {
+                let threads = self.snapshot().map(|snapshot| &snapshot.threads);
+                let order_key = threads.and_then(|threads| top_of_pinned_order_key(threads));
+                self.send(id, Op::Pin { order_key }, handle, cx);
+            }
+            Pick::Unpin if thread.str("pinnedAt").is_none() => {}
+            Pick::Unpin if self.preference("confirmThreadUnpin", false) => {
+                let question = Question {
+                    title: strings::ASK_UNPIN.replace("{title}", title).into(),
+                    description: strings::ASK_UNPIN_DETAIL.into(),
+                    confirm: strings::UNPIN.into(),
+                    destructive: false,
+                };
+                self.ask_then_send(id, Op::Unpin, question, window, cx);
+            }
+            Pick::Unpin => self.send(id, Op::Unpin, handle, cx),
+            Pick::Settle if thread.str("settledOverride") == Some("settled") => {}
+            Pick::Settle => self.send(id, Op::Settle, handle, cx),
+            Pick::Unsettle => self.send(id, Op::Unsettle, handle, cx),
+            Pick::Snooze { until_ms } => {
+                let until = iso_from_ms(until_ms);
+                self.send(id, Op::Snooze { until }, handle, cx);
+            }
+            Pick::Wake => self.send(id, Op::Unsnooze, handle, cx),
+            Pick::Rename => self.start_rename(id, window, cx),
+            Pick::RegenerateTitle => {
+                if thread.get("titleRegeneration").is_none_or(Value::is_null) {
+                    self.send(id, Op::RegenerateTitle, handle, cx);
+                }
+            }
+            Pick::MarkUnread => self.send(id, Op::MarkUnread, handle, cx),
+            Pick::AutoSettle(enabled) => self.send(id, Op::AutoSettle { enabled }, handle, cx),
+            Pick::Archive if self.preference("confirmThreadArchive", false) => {
+                let question = Question {
+                    title: strings::ASK_ARCHIVE.replace("{title}", title).into(),
+                    description: SharedString::default(),
+                    confirm: strings::ARCHIVE.into(),
+                    destructive: false,
+                };
+                self.ask_then_send(id, Op::Archive, question, window, cx);
+            }
+            Pick::Archive => self.send(id, Op::Archive, handle, cx),
+            Pick::Delete => self.ask_delete(vec![id.to_owned()], window, cx),
+            Pick::FilterByProject => {
+                if let Some((key, _)) = self.folder_of(&thread) {
+                    let only_this = self.scope == [key.clone()];
+                    self.set_scope(if only_this { Vec::new() } else { vec![key] }, cx);
+                }
+            }
+            Pick::ProjectSettings => navigate("/settings/projects", cx),
+            Pick::TurnIntoProject => {
+                let payload = json!({ "threadId": id });
+                call(
+                    cx,
+                    "projects.createFromThread",
+                    payload,
+                    move |_, answer, cx| match answer {
+                        Ok(_) => {
+                            notify(handle, Notification::success(strings::PROJECT_CREATED), cx)
+                        }
+                        Err(error) => notify_failure(handle, strings::FAILED_TURN, &error, cx),
+                    },
+                );
+            }
+            Pick::CopyPath => {
+                let project = thread.str("projectId").and_then(|id| self.project(id));
+                let path = thread
+                    .str("worktreePath")
+                    .or_else(|| project?.str("workspaceRoot"));
+                if path.is_none() {
+                    window.push_notification(
+                        Notification::error(strings::NO_PATH_DETAIL).title(strings::NO_PATH),
+                        cx,
+                    );
+                }
+                copy(path, cx);
+            }
+            Pick::CopyBranch => copy(thread.str("branch"), cx),
+            Pick::CopyThreadId => copy(Some(id), cx),
+            Pick::CopyThread => {
+                let reference = ScopedThreadRef {
+                    environment_id: self.environment_id.clone(),
+                    thread_id: id.to_owned(),
+                };
+                if let Ok(link) = hosted_thread_link(&reference, None) {
+                    copy(Some(&link), cx);
+                    window.push_notification(Notification::success(strings::THREAD_COPIED), cx);
+                }
+            }
+            Pick::NewThreadOnBranch => self.new_thread(Some(&thread), cx),
+            Pick::Find | Pick::NewThread | Pick::PinProject(_) => {}
+        }
+    }
+
+    /// Opens a new thread, on the project and checkout of `beside` when there is one.
+    pub(super) fn new_thread(&mut self, beside: Option<&Row>, cx: &mut Context<Self>) {
+        let mut path = "/new".to_owned();
+        let project = beside.and_then(|thread| thread.str("projectId"));
+        if let Some(project) = project {
+            path.push_str(&format!("?project={}", encode(project)));
+            for (name, key) in [("branch", "branch"), ("worktreePath", "worktreePath")] {
+                if let Some(value) = beside.and_then(|thread| thread.str(key)) {
+                    path.push_str(&format!("&{name}={}", encode(value)));
+                }
+            }
+        }
+        navigate(path, cx);
+    }
+
+    pub(super) fn pick_project(
+        &mut self,
+        project_ids: &[String],
+        root: &str,
+        pick: &Pick,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match pick {
+            Pick::NewThread => match project_ids.first() {
+                Some(id) => navigate(format!("/new?project={}", encode(id)), cx),
+                None => navigate("/new", cx),
+            },
+            Pick::CopyPath => cx.write_to_clipboard(ClipboardItem::new_string(root.to_owned())),
+            Pick::ProjectSettings => navigate("/settings/projects", cx),
+            Pick::PinProject(pinned) => {
+                let (pinned, handle) = (*pinned, window.window_handle());
+                for id in project_ids {
+                    let command = json!({
+                        "type": "project.update",
+                        "commandId": crate::live::commands::new_id(),
+                        "projectId": id,
+                        "pinned": pinned,
+                    });
+                    call(cx, "projects.mutate", command, move |_, answer, cx| {
+                        if let Err(error) = answer {
+                            let title = if pinned {
+                                strings::FAILED_PIN_PROJECT
+                            } else {
+                                strings::FAILED_UNPIN_PROJECT
+                            };
+                            notify_failure(handle, title, &error, cx);
+                        }
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn ask_then_send(
+        &self,
+        id: &str,
+        op: Op,
+        question: Question,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (view, id) = (cx.weak_entity(), id.to_owned());
+        ask(window, cx, question, move |window, cx| {
+            let handle = window.window_handle();
+            let _ = view.update(cx, |this, cx| this.send(&id, op.clone(), handle, cx));
+        });
+    }
+
+    /// Sends one change, and offers to take it back once the server has it.
+    pub fn send(&mut self, id: &str, op: Op, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        let undo = self.thread(id).and_then(|thread| op.undo(thread));
+        let id = id.to_owned();
+        dispatch(cx, op.payload(&id), move |this, answer, cx| match answer {
+            Ok(_) => {
+                if op == Op::Archive && this.open_thread.as_deref() == Some(id.as_str()) {
+                    navigate("/new", cx);
+                }
+                if let Some((word, step)) = undo {
+                    this.offer_undo(word, id, step, cx);
+                }
+            }
+            Err(error) => notify_failure(window, op.failure(), &error, cx),
+        });
+    }
+
+    fn offer_undo(&mut self, word: &'static str, id: String, step: Op, cx: &mut Context<Self>) {
+        let expiry = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(UNDO_TIME).await;
+            let _ = this.update(cx, |this, cx| {
+                this.undo = None;
+                cx.notify();
+            });
+        });
+        // Changes of one kind made together are taken back together.
+        let mut steps = match self.undo.take() {
+            Some(undo) if undo.word == word => undo.steps,
+            _ => Vec::new(),
+        };
+        steps.push((id, step));
+        self.undo = Some(Undo {
+            word,
+            steps,
+            _expiry: expiry,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn take_back(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        for (id, op) in self.undo.take().map(|undo| undo.steps).unwrap_or_default() {
+            self.send(&id, op, window, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn start_rename(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(title) = self.thread(id).and_then(|thread| thread.str("title")) else {
+            return;
+        };
+        if !self.can_operate(cx) {
+            return;
+        }
+        let title = title.to_owned();
+        let input = input_state(window, cx, strings::THREAD_TITLE);
+        input.update(cx, |input, cx| {
+            input.set_value(title, window, cx);
+            input.focus(window, cx);
+        });
+        let done = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } | InputEvent::Blur => this.finish_rename(window, cx),
+            InputEvent::Change | InputEvent::Focus => {}
+        });
+        self.rename = Some(Rename {
+            thread_id: id.to_owned(),
+            input,
+            _input: done,
+        });
+        cx.notify();
+    }
+
+    fn finish_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rename) = self.rename.take() else {
+            return;
+        };
+        let title = rename.input.read(cx).value().trim().to_owned();
+        let held = self
+            .thread(&rename.thread_id)
+            .and_then(|thread| thread.str("title"));
+        if !title.is_empty() && held != Some(title.as_str()) {
+            let handle = window.window_handle();
+            self.send(&rename.thread_id, Op::Rename { title }, handle, cx);
+        }
+        cx.notify();
+    }
+
+    fn ask_delete(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.preference("confirmThreadDelete", true) {
+            self.delete(&ids, window, cx);
+            return;
+        }
+        let question = match ids.as_slice() {
+            [id] => {
+                let title = self.thread(id).and_then(|thread| thread.str("title"));
+                Question {
+                    title: strings::ASK_DELETE
+                        .replace("{title}", title.unwrap_or_default())
+                        .into(),
+                    description: strings::ASK_DELETE_DETAIL.into(),
+                    confirm: strings::DELETE.into(),
+                    destructive: true,
+                }
+            }
+            _ => Question {
+                title: strings::ASK_DELETE_MANY
+                    .replace("{count}", &ids.len().to_string())
+                    .into(),
+                description: strings::ASK_DELETE_MANY_DETAIL.into(),
+                confirm: strings::DELETE.into(),
+                destructive: true,
+            },
+        };
+        let view = cx.weak_entity();
+        ask(window, cx, question, move |window, cx| {
+            let _ = view.update(cx, |this, cx| this.delete(&ids, window, cx));
+        });
+    }
+
+    fn delete(&mut self, ids: &[String], window: &mut Window, cx: &mut Context<Self>) {
+        let deleted: HashSet<String> = ids.iter().cloned().collect();
+        for id in ids {
+            match self.removable_worktree(id, &deleted, cx) {
+                Some(worktree) => self.check_worktree(id, worktree, &deleted, window, cx),
+                None => self.stop_and_delete(id, None, window.window_handle(), cx),
+            }
+        }
+    }
+
+    /// The worktree to ask about when `id` goes; `None` when the server's cleanup decides.
+    fn removable_worktree(
+        &self,
+        id: &str,
+        deleted: &HashSet<String>,
+        cx: &App,
+    ) -> Option<Worktree> {
+        let threads = &self.snapshot()?.threads;
+        let path = orphaned_worktree(threads, id, deleted)?;
+        let project_id = self.thread(id)?.str("projectId")?;
+        let project = self.project(project_id)?;
+        let settings = self.config.as_ref()?.get("settings")?.as_object()?;
+        let automatic = resolve_worktree_cleanup(settings, Some(project_id)).worktree_on_delete;
+        if self.is_scratch(project) || automatic || !holds(cx, SOURCE_CONTROL_WRITE) {
+            return None;
+        }
+        Some(Worktree {
+            path: path.to_owned(),
+            project_root: project.str("workspaceRoot")?.to_owned(),
+        })
+    }
+
+    /// The rows here may leave out idle subagents, so the server says who else uses the worktree.
+    fn check_worktree(
+        &mut self,
+        id: &str,
+        worktree: Worktree,
+        deleted: &HashSet<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let families = self
+            .config
+            .as_ref()
+            .and_then(|config| config.get("shellThreadFamilies").cloned());
+        if families != Some(Value::Bool(true)) {
+            self.ask_worktree(id, worktree, window, cx);
+            return;
+        }
+        let mut going = deleted.clone();
+        if let Some(snapshot) = self.snapshot() {
+            let side_chats = snapshot.threads.iter().filter(|it| is_side_chat_of(it, id));
+            going.extend(side_chats.map(|it| it.id().to_owned()));
+        }
+        let (id, handle) = (id.to_owned(), window.window_handle());
+        let request = json!({ "worktreePath": worktree.path });
+        call(
+            cx,
+            "orchestration.getWorktreeThreadIds",
+            request,
+            move |this, answer, cx| {
+                let free = answer.ok().is_some_and(|answer| {
+                    answer
+                        .get("threadIds")
+                        .and_then(Value::as_array)
+                        .is_some_and(|ids| {
+                            ids.iter()
+                                .filter_map(Value::as_str)
+                                .all(|other| other == id || going.contains(other))
+                        })
+                });
+                if !free {
+                    this.stop_and_delete(&id, None, handle, cx);
+                    return;
+                }
+                let view = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        view.update(cx, |this, cx| this.ask_worktree(&id, worktree, window, cx))
+                    });
+                });
+            },
+        );
+    }
+
+    fn ask_worktree(
+        &mut self,
+        id: &str,
+        worktree: Worktree,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = worktree_name(&worktree.path);
+        let question = Question {
+            title: strings::ASK_WORKTREE.into(),
+            description: format!("{name}\n{}", strings::ASK_WORKTREE_DETAIL).into(),
+            confirm: strings::DELETE.into(),
+            destructive: true,
+        };
+        let answer = |worktree: Option<Worktree>| {
+            let (view, id) = (cx.weak_entity(), id.to_owned());
+            move |window: &mut Window, cx: &mut App| {
+                let handle = window.window_handle();
+                let _ = view.update(cx, |this, cx| {
+                    this.stop_and_delete(&id, worktree.clone(), handle, cx);
+                });
+            }
+        };
+        let (yes, no) = (answer(Some(worktree)), answer(None));
+        ask_either(window, cx, question, yes, no);
+    }
+
+    /// Lets go of the running agent first, as `stopThreadSession` does; a failure there does not
+    /// keep the thread.
+    fn stop_and_delete(
+        &mut self,
+        id: &str,
+        worktree: Option<Worktree>,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let running = self
+            .thread(id)
+            .and_then(|thread| thread.get("runtime"))
+            .is_some_and(|runtime| !runtime.is_null());
+        let id = id.to_owned();
+        if !running {
+            self.delete_now(id, worktree, window, cx);
+            return;
+        }
+        detach_sessions(cx, id.clone(), move |this, cx| {
+            this.delete_now(id, worktree, window, cx);
+        });
+    }
+
+    /// `getFallbackThreadIdAfterDelete`: the thread to show in the place of `id`.
+    fn fallback(&self, id: &str) -> Option<String> {
+        let snapshot = self.snapshot()?;
+        let project = self.thread(id)?.str("projectId")?;
+        let requests = model::subagent_requests(&snapshot.threads);
+        let rows: Vec<_> = snapshot
+            .threads
+            .iter()
+            .filter(|thread| {
+                let request = requests.get(thread.id()).copied();
+                thread.id() != id
+                    && thread.str("projectId") == Some(project)
+                    && model::is_listed(thread)
+                    && thread.str("settledOverride") != Some("settled")
+                    && model::snoozed_until(thread, request, self.now_ms).is_none()
+            })
+            .map(|thread| (thread.id(), model::sort_input(thread)))
+            .collect();
+        sort_threads(&rows, |(_, input)| input, SidebarThreadSortOrder::UpdatedAt)
+            .first()
+            .map(|(id, _)| (*id).to_owned())
+    }
+
+    fn delete_now(
+        &mut self,
+        id: String,
+        worktree: Option<Worktree>,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let next = self.fallback(&id);
+        dispatch(cx, Op::Delete.payload(&id), move |this, answer, cx| {
+            if let Err(error) = answer {
+                notify_failure(window, strings::FAILED_DELETE, &error, cx);
+                return;
+            }
+            if this.open_thread.as_deref() == Some(id.as_str()) {
+                match next {
+                    Some(next) => this.open(&next, cx),
+                    None => navigate("/", cx),
+                }
+            }
+            if let Some(worktree) = worktree {
+                this.remove_worktree(worktree, false, window, cx);
+            }
+        });
+    }
+
+    fn remove_worktree(
+        &mut self,
+        worktree: Worktree,
+        force: bool,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        let request = json!({
+            "cwd": worktree.project_root,
+            "path": worktree.path,
+            "force": force,
+        });
+        call(cx, "vcs.removeWorktree", request, move |_, answer, cx| {
+            let Err(error) = answer else {
+                return;
+            };
+            let message = reason(&error);
+            if force || !has_local_changes(&message) {
+                failed_worktree(&worktree, &error, window, cx);
+                return;
+            }
+            let question = Question {
+                title: strings::ASK_DIRTY_WORKTREE.into(),
+                description: format!(
+                    "{}\n{}",
+                    worktree_name(&worktree.path),
+                    strings::ASK_DIRTY_WORKTREE_DETAIL
+                )
+                .into(),
+                confirm: strings::DELETE.into(),
+                destructive: true,
+            };
+            let view = cx.weak_entity();
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    ask(window, cx, question, move |window, cx| {
+                        let (worktree, handle) = (worktree.clone(), window.window_handle());
+                        let _ = view.update(cx, |this, cx| {
+                            this.remove_worktree(worktree, true, handle, cx);
+                        });
+                    });
+                });
+            });
+        });
+    }
+}
+
+fn failed_worktree(worktree: &Worktree, error: &DataError, window: AnyWindowHandle, cx: &mut App) {
+    let message = strings::COULD_NOT_REMOVE
+        .replace("{path}", worktree_name(&worktree.path))
+        .replace("{message}", &reason(error));
+    let note = Notification::error(message).title(strings::FAILED_DELETE_WORKTREE);
+    notify(window, note, cx);
+}
