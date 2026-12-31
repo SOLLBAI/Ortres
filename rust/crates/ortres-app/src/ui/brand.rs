@@ -122,6 +122,8 @@ fn document(view_box: &str, layer: &Layer) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use core::prelude::v1::test;
+
     use super::*;
 
     #[test]
