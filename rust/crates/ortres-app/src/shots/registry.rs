@@ -210,6 +210,114 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::welcome,
     },
     ScreenShot {
+        id: "agents",
+        build: crate::screens::agents,
+    },
+    ScreenShot {
+        id: "agents-team",
+        build: crate::screens::agents_team,
+    },
+    ScreenShot {
+        id: "agents-lone",
+        build: crate::screens::agents_lone,
+    },
+    ScreenShot {
+        id: "agents-tasks",
+        build: crate::screens::agents_tasks,
+    },
+    ScreenShot {
+        id: "agents-new",
+        build: crate::screens::agents_new,
+    },
+    ScreenShot {
+        id: "agents-new-skills",
+        build: crate::screens::agents_new_skills,
+    },
+    ScreenShot {
+        id: "agents-new-placement",
+        build: crate::screens::agents_new_placement,
+    },
+    ScreenShot {
+        id: "agents-team-settings",
+        build: crate::screens::agents_team_settings,
+    },
+    ScreenShot {
+        id: "agents-team-pace",
+        build: crate::screens::agents_team_pace,
+    },
+    ScreenShot {
+        id: "agents-new-team",
+        build: crate::screens::agents_new_team,
+    },
+    ScreenShot {
+        id: "agents-new-team-advanced",
+        build: crate::screens::agents_new_team_advanced,
+    },
+    ScreenShot {
+        id: "agents-new-team-member",
+        build: crate::screens::agents_new_team_member,
+    },
+    ScreenShot {
+        id: "agents-overview",
+        build: crate::screens::agents_overview,
+    },
+    ScreenShot {
+        id: "agents-overview-agent",
+        build: crate::screens::agents_overview_agent,
+    },
+    ScreenShot {
+        id: "agents-rules",
+        build: crate::screens::agents_rules,
+    },
+    ScreenShot {
+        id: "agents-rule-line",
+        build: crate::screens::agents_rule_line,
+    },
+    ScreenShot {
+        id: "agents-add-member",
+        build: crate::screens::agents_add_member,
+    },
+    ScreenShot {
+        id: "agents-edit-team",
+        build: crate::screens::agents_edit_team,
+    },
+    ScreenShot {
+        id: "agents-member",
+        build: crate::screens::agents_member,
+    },
+    ScreenShot {
+        id: "agents-member-instructions",
+        build: crate::screens::agents_member_instructions,
+    },
+    ScreenShot {
+        id: "agents-member-tasks",
+        build: crate::screens::agents_member_tasks,
+    },
+    ScreenShot {
+        id: "agents-session",
+        build: crate::screens::agents_session,
+    },
+    ScreenShot {
+        id: "agents-new-session",
+        build: crate::screens::agents_new_session,
+    },
+    ScreenShot {
+        id: "agents-workflow",
+        build: crate::screens::agents_workflow,
+    },
+    ScreenShot {
+        id: "agents-designer",
+        build: crate::screens::agents_designer,
+    },
+    ScreenShot {
+        id: "agents-mermaid",
+        build: crate::screens::agents_mermaid,
+    },
+    ScreenShot {
+        id: "agents-chat",
+        build: crate::screens::agents_chat,
+    },
+    ScreenShot {
         id: "pull-requests.list",
         build: crate::screens::pull_requests_list,
     },
