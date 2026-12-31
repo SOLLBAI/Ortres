@@ -26,7 +26,7 @@ pub const LEGAL: &str = "Legal";
 pub const PRIVACY_POLICY: &str = "Privacy policy";
 pub const PRIVACY_DESCRIPTION: &str = "How we handle your data.";
 pub const VIEW_POLICY: &str = "View policy";
-pub const OPEN_SOURCE_LICENSES: &str = "Open-source licenses";
+pub const OPEN_SOURCE_LICENSES: &str = "Open source licenses";
 pub const LICENSES_DESCRIPTION: &str =
     "Notices for dependencies, assets, and optional tools used by Ortres.";
 pub const VIEW_LICENSES: &str = "View licenses";

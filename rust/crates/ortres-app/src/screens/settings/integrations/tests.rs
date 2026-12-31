@@ -666,14 +666,18 @@ fn every_source_string_exists_in_the_web_app() {
         copy::NOT_CONNECTED,
         copy::REJECTED_CREDENTIAL,
         copy::CONNECTED_NO_PROJECTS,
-        copy::CONNECTED_ONE_PROJECT,
-        copy::CONNECTED_PROJECTS,
     ] {
         assert!(
             sources.contains(&squash(text)),
             "copy is not from the web app: {text}"
         );
     }
+    let plural = format!(
+        "one {{{}}} other {{{}}}",
+        copy::CONNECTED_ONE_PROJECT.replace("1 project", "{count} project"),
+        copy::CONNECTED_PROJECTS
+    );
+    assert!(sources.contains(&squash(&plural)));
 }
 
 #[gpui_kit::test]

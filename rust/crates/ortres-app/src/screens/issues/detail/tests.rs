@@ -62,7 +62,11 @@ fn fixture_shows_content_in_web_order() {
     assert_eq!(screen.state_label(), "Open");
     assert_eq!(screen.state_aria(), "Issue state, Open");
     assert_eq!(screen.open_on_provider_aria(), "Open #12 on GitHub");
-    assert!(screen.description_text().contains("saved views"));
+    assert!(
+        screen
+            .description_text()
+            .contains("the filters people use most")
+    );
     assert_eq!(screen.activity_title(), "Activity (3)");
     let visible = screen.visible_comments();
     let comments: Vec<&str> = visible.iter().map(|c| c.id.as_str()).collect();

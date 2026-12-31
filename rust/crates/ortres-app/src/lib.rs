@@ -17,7 +17,15 @@
 //! and assert that no windows remain. Tests use the `test-support` dev feature and the gpui-kit
 //! test platform (headless), so they run on CI without a desktop session.
 
-#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::field_reassign_with_default
+    )
+)]
 
 extern crate gpui_kit as gpui;
 

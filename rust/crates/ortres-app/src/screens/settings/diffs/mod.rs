@@ -283,7 +283,7 @@ impl DiffsModel {
                     self.saving_kind = None;
                 }
             }
-            _ => return,
+            _ => (),
         }
     }
 

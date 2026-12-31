@@ -230,7 +230,7 @@ impl ScreenState {
         }
     }
     pub fn can_change(&self) -> bool {
-        matches!(self.environment_id, Some(_))
+        self.environment_id.is_some()
             && matches!(self.connection, Connection::Connected { can_install: true })
     }
     pub fn choose_environment_visible(&self) -> bool {
