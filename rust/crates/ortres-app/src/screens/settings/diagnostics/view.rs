@@ -12,16 +12,19 @@ use serde_json::{Value, json};
 
 use super::super::connected::{Notice, ServerState, holds_scope, ready_config, update_settings};
 use super::{
-    AccessState, DiagnosticsAction, DiagnosticsModel, OnAction, RESOURCE_HISTORY_WINDOWS, copy,
-    format_bytes, format_cpu_time, format_diagnostics_duration, format_duration_micros,
-    format_process_name, format_process_type, format_rate, server, visible_server_processes,
+    AccessState, DiagnosticsAction, DiagnosticsModel, HistoryBucket, OnAction,
+    RESOURCE_HISTORY_WINDOWS, category_label, copy, format_bytes, format_cpu_time,
+    format_diagnostics_duration, format_duration_micros, format_process_name, format_process_type,
+    format_rate, io_semantics_label, monitor_process_name, process_identity_key, server,
+    visible_monitor_processes, visible_server_processes,
 };
 use crate::data::{ENVIRONMENT_MAINTAIN, SETTINGS_WRITE};
 use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
     AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Dialog,
-    IconButton, SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection,
+    IconButton, SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection, Switch,
+    Tooltip,
 };
 
 /// How often the web app reads the processes again while the page is open.
@@ -41,6 +44,7 @@ pub struct DiagnosticsScreen {
     model: DiagnosticsModel,
     on_action: OnAction,
     collapsed_processes: HashSet<u64>,
+    collapsed_tree: HashSet<String>,
     background_dialog_open: bool,
     live: Option<Following>,
     confirm_kill: Option<(u64, u64)>,
@@ -55,6 +59,7 @@ impl DiagnosticsScreen {
             model,
             on_action,
             collapsed_processes: HashSet::new(),
+            collapsed_tree: HashSet::new(),
             background_dialog_open: false,
             live: None,
             confirm_kill: None,
@@ -122,6 +127,7 @@ impl DiagnosticsScreen {
             "subscribeResourceMonitor",
             json!({}),
             |this: &mut Self, value, cx| {
+                this.model.monitor_processes = server::monitor_processes(&value);
                 this.model.monitor = Some(server::monitor_snapshot(&value));
                 this.model.monitor_error = None;
                 this.model.monitor_loading = false;
@@ -193,6 +199,8 @@ impl DiagnosticsScreen {
                 this.model.monitor_retrying = false;
                 match result {
                     Ok(value) => {
+                        this.model.monitor_processes =
+                            server::monitor_processes(&value["snapshot"]);
                         this.model.monitor = Some(server::monitor_snapshot(&value["snapshot"]));
                         this.model.monitor_error = None;
                         let monitor = this.follow_monitor(cx);
@@ -699,6 +707,196 @@ impl DiagnosticsScreen {
         )
     }
 
+    /// The monitor's own processes, as a tree with their I/O.
+    fn process_tree(&self, cx: &mut Context<Self>) -> SettingsSection {
+        let section = SettingsSection::new("diagnostics-tree", copy::LIVE_PROCESS_TREE);
+        let visible =
+            visible_monitor_processes(&self.model.monitor_processes, &self.collapsed_tree);
+        if visible.is_empty() {
+            return section.child(self.muted(copy::WAITING_NATIVE_MONITOR));
+        }
+        let mut rows = Vec::new();
+        for process in visible {
+            let key = process_identity_key(&process);
+            let (pid, start) = (process.pid, process.start_time_ms);
+            let name = monitor_process_name(&process);
+            let collapsed = self.collapsed_tree.contains(&key);
+            let mut name_cell = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .pl(rems(process.depth.min(7) as f32 * 0.625));
+            if !process.child_pids.is_empty() {
+                let words = if collapsed {
+                    copy::EXPAND
+                } else {
+                    copy::COLLAPSE
+                };
+                let toggled = key.clone();
+                name_cell = name_cell.child(
+                    IconButton::new(
+                        SharedString::from(format!("toggle-tree-{key}")),
+                        if collapsed {
+                            IconName::ChevronRight
+                        } else {
+                            IconName::ChevronDown
+                        },
+                    )
+                    .label(words.replace("{name}", &name))
+                    .variant(ButtonVariant::GhostMuted)
+                    .size(ButtonSize::Xs)
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _: &mut Window, cx| {
+                            if !this.collapsed_tree.remove(&toggled) {
+                                this.collapsed_tree.insert(toggled.clone());
+                            }
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+            let signaled = matches!(
+                process.category.as_str(),
+                "server-child" | "provider-root" | "terminal-root"
+            );
+            let mut signals = div().flex().gap_1();
+            if signaled {
+                for (signal, label) in [("SIGINT", "INT"), ("SIGKILL", "KILL")] {
+                    signals = signals.child(
+                        self.button(
+                            SharedString::from(format!("tree-{signal}-{key}")),
+                            label,
+                            ButtonVariant::GhostMuted,
+                            move |this, cx| {
+                                this.act(
+                                    DiagnosticsAction::Signal {
+                                        pid,
+                                        start_time_ms: start,
+                                        signal,
+                                    },
+                                    cx,
+                                )
+                            },
+                            cx,
+                        )
+                        .disabled(!self.model.can_maintain)
+                        .aria_label(copy::SEND_SIGNAL.replace("{signal}", signal)),
+                    );
+                }
+            } else {
+                signals = signals.child("-");
+            }
+            rows.push(vec![
+                name_cell.child(name).into_any_element(),
+                category_label(&process.category).into_any_element(),
+                format!("{:.1}%", process.cpu_percent).into_any_element(),
+                format_cpu_time(process.cpu_time_ms / 1_000.0).into_any_element(),
+                format_bytes(process.rss_bytes).into_any_element(),
+                format_rate(process.io_read_bytes_per_second).into_any_element(),
+                format_rate(process.io_write_bytes_per_second).into_any_element(),
+                format_bytes(process.io_read_bytes).into_any_element(),
+                format!(
+                    "{} · {}",
+                    format_bytes(process.io_write_bytes),
+                    io_semantics_label(&process.io_semantics)
+                )
+                .into_any_element(),
+                pid.to_string().into_any_element(),
+                signals.into_any_element(),
+            ]);
+        }
+        section.child(self.table(
+            "diagnostics-tree-table",
+            &[
+                (copy::COLUMN_PROCESS, 12.0),
+                (copy::CATEGORY, 6.0),
+                (copy::CPU, 3.5),
+                (copy::CPU_TIME, 4.5),
+                (copy::MEMORY, 5.0),
+                (copy::READ_PER_SECOND, 5.0),
+                (copy::WRITE_PER_SECOND, 5.0),
+                (copy::READ_TOTAL, 5.0),
+                (copy::WRITE_TOTAL, 9.0),
+                (copy::PID, 4.0),
+                (copy::KILL, 6.0),
+            ],
+            rows,
+        ))
+    }
+
+    fn history_chart(&self, buckets: &[HistoryBucket]) -> Div {
+        let colors = &self.theme.colors;
+        let (cpu, reads, writes) = (colors.foreground, colors.info, colors.warning);
+        let legend = [
+            (copy::CPU_AVERAGE, cpu),
+            (copy::IO_READS, reads),
+            (copy::IO_WRITES, writes),
+        ];
+        let max_cpu = buckets
+            .iter()
+            .map(|bucket| bucket.avg_cpu_percent)
+            .fold(1.0_f64, f64::max);
+        let max_io = buckets
+            .iter()
+            .map(|bucket| bucket.io_read_bytes + bucket.io_write_bytes)
+            .max()
+            .unwrap_or(0)
+            .max(1) as f64;
+        // `resourceHistoryBarHeight`: nothing for nothing, else at least a sliver.
+        let bar = |value: f64, max: f64, least: f64, color: Hsla| {
+            let share = if value <= 0.0 {
+                0.0
+            } else {
+                (value / max).max(least)
+            };
+            div().flex_1().h(relative(share as f32)).bg(color)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .px_4()
+            .py_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_4()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .children(legend.map(|(words, color)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(div().w(px(12.)).h(px(6.)).bg(color))
+                            .child(words)
+                    })),
+            )
+            .child(div().flex().items_end().gap_1().h(rems(8.0)).children(
+                buckets.iter().enumerate().map(|(index, bucket)| {
+                    let said = format!(
+                        "CPU avg {:.1}%\nCPU peak {:.1}%\nRead {}\nWrite {}",
+                        bucket.avg_cpu_percent,
+                        bucket.max_cpu_percent,
+                        format_bytes(bucket.io_read_bytes),
+                        format_bytes(bucket.io_write_bytes)
+                    );
+                    div()
+                        .id(("diagnostics-bucket", index))
+                        .flex()
+                        .flex_1()
+                        .items_end()
+                        .gap_px()
+                        .h_full()
+                        .tooltip(move |window, cx| Tooltip::new(said.clone()).build(window, cx))
+                        .child(bar(bucket.avg_cpu_percent, max_cpu, 0.02, cpu))
+                        .child(bar(bucket.io_read_bytes as f64, max_io, 0.01, reads))
+                        .child(bar(bucket.io_write_bytes as f64, max_io, 0.01, writes))
+                }),
+            ))
+    }
+
     fn live_processes(&self, cx: &mut Context<Self>) -> SettingsSection {
         let data = self.model.processes.as_ref();
         let mut section = SettingsSection::new("diagnostics-processes", copy::LIVE_PROCESSES)
@@ -905,25 +1103,7 @@ impl DiagnosticsScreen {
         let buckets = history
             .map(|history| history.buckets.as_slice())
             .unwrap_or(&[]);
-        let max_cpu = buckets
-            .iter()
-            .map(|bucket| bucket.max_cpu_percent)
-            .fold(1.0_f64, f64::max);
-        section = section.child(
-            div()
-                .flex()
-                .items_end()
-                .gap_px()
-                .h(rems(4.0))
-                .px_4()
-                .children(buckets.iter().map(|bucket| {
-                    let share = (bucket.max_cpu_percent / max_cpu).max(0.02);
-                    div()
-                        .flex_1()
-                        .h(relative(share as f32))
-                        .bg(self.theme.colors.primary)
-                })),
-        );
+        section = section.child(self.history_chart(buckets));
         let rows = processes
             .iter()
             .map(|process| {
@@ -1025,6 +1205,8 @@ impl DiagnosticsScreen {
         let maintain = self.model.can_write_settings;
         let value = if background.mixed {
             String::new()
+        } else if background.advanced {
+            "advanced".to_owned()
         } else if background.profile.is_empty() {
             "balanced".to_owned()
         } else {
@@ -1035,6 +1217,7 @@ impl DiagnosticsScreen {
             ("balanced", copy::BALANCED),
             ("performance", copy::PERFORMANCE),
             ("battery-saver", copy::BATTERY_SAVER),
+            ("advanced", copy::ADVANCED),
         ];
         if background.mixed {
             options.insert(0, ("", copy::MIXED));
@@ -1045,7 +1228,10 @@ impl DiagnosticsScreen {
             .aria_label(copy::BACKGROUND_PROFILE)
             .on_pick(
                 cx.listener(|this, value: &SharedString, _: &mut Window, cx| {
-                    if !value.is_empty() {
+                    if value.as_ref() == "advanced" {
+                        this.background_dialog_open = true;
+                        cx.notify();
+                    } else if !value.is_empty() {
                         this.set_background(
                             &[("backgroundActivityProfile", json!(value.as_ref()))],
                             cx,
@@ -1054,13 +1240,21 @@ impl DiagnosticsScreen {
                 }),
             );
         let description = match value.as_str() {
-            "performance" => copy::PERFORMANCE_DESCRIPTION,
-            "battery-saver" => copy::BATTERY_SAVER_DESCRIPTION,
-            "balanced" => copy::BALANCED_DESCRIPTION,
-            _ => copy::BACKGROUND_ACTIVITY_DESCRIPTION,
+            "performance" => copy::PERFORMANCE_DESCRIPTION.to_owned(),
+            "battery-saver" => copy::BATTERY_SAVER_DESCRIPTION.to_owned(),
+            "balanced" => copy::BALANCED_DESCRIPTION.to_owned(),
+            "advanced" => {
+                let policy = match background.profile.as_str() {
+                    "performance" => copy::PERFORMANCE,
+                    "battery-saver" => copy::BATTERY_SAVER,
+                    _ => copy::BALANCED,
+                };
+                format!("Uses custom intervals. Shared policy: {policy}.")
+            }
+            _ => copy::BACKGROUND_ACTIVITY_DESCRIPTION.to_owned(),
         };
         let mut control = div().flex().items_center().gap_2().child(profile);
-        if maintain {
+        if maintain && value == "advanced" {
             control = control.child(
                 IconButton::new("diagnostics-background-advanced", IconName::Settings)
                     .label(copy::CONFIGURE_ADVANCED)
@@ -1123,7 +1317,44 @@ impl DiagnosticsScreen {
                 "idleHostPowerIntervalSeconds",
             ),
         ];
-        let mut body = div().px_6().pb_4().flex().flex_col().gap_3();
+        let policy = Choice::new("diagnostics-shared-policy", background.profile.clone())
+            .options([
+                ("balanced", copy::BALANCED),
+                ("performance", copy::PERFORMANCE),
+                ("battery-saver", copy::BATTERY_SAVER),
+            ])
+            .aria_label(copy::SHARED_BACKGROUND_POLICY)
+            .on_pick(
+                cx.listener(|this, value: &SharedString, _: &mut Window, cx| {
+                    this.set_background(&[("sharedPolicy", json!(value.as_ref()))], cx);
+                }),
+            );
+        let words = |label: &'static str, description: &'static str| {
+            div().flex_1().child(div().text_sm().child(label)).child(
+                div()
+                    .text_xs()
+                    .text_color(self.theme.colors.muted_foreground)
+                    .child(description),
+            )
+        };
+        let mut body = div()
+            .id("diagnostics-background-body")
+            .max_h(px(440.))
+            .overflow_y_scroll()
+            .px_6()
+            .pb_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(words(copy::SHARED_POLICY, copy::SHARED_POLICY_DESCRIPTION))
+                    .child(policy),
+            );
         for (id, label, description, value, key) in intervals {
             let step = |suffix: &str, sign: &'static str, next: u32, cx: &mut Context<Self>| {
                 self.button(
@@ -1158,6 +1389,45 @@ impl DiagnosticsScreen {
                             .child(format!("{value} {}", copy::SECONDS))
                             .child(step("more", "+", value.saturating_add(5), cx)),
                     ),
+            );
+        }
+        let pauses = [
+            (
+                "pauseWhenHostLocked",
+                copy::PAUSE_HOST_LOCKED,
+                background.pause_when_host_locked,
+            ),
+            (
+                "pauseWhenHostLowPower",
+                copy::PAUSE_HOST_LOW_POWER,
+                background.pause_when_host_low_power,
+            ),
+            (
+                "pauseWhenClientLowPower",
+                copy::PAUSE_CLIENT_LOW_POWER,
+                background.pause_when_client_low_power,
+            ),
+            (
+                "pauseWhenOnBattery",
+                copy::PAUSE_ON_BATTERY,
+                background.pause_when_on_battery,
+            ),
+        ];
+        for (key, label, on) in pauses {
+            let toggle = Switch::new(key)
+                .checked(on)
+                .aria_label(label)
+                .on_change(cx.listener(move |this, on: &bool, _: &mut Window, cx| {
+                    this.set_background(&[(key, json!(*on))], cx);
+                }));
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(div().text_sm().child(label))
+                    .child(toggle),
             );
         }
         let reset = self.button(
@@ -1261,6 +1531,7 @@ impl Render for DiagnosticsScreen {
             page = page
                 .child(self.resource_monitor(cx))
                 .child(self.host_collection())
+                .child(self.process_tree(cx))
                 .child(self.live_processes(cx))
                 .child(self.resource_history(cx));
             // Warm data is the web client's own cache; this app has none to drop.

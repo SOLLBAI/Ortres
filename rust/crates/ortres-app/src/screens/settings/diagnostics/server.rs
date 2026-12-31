@@ -4,8 +4,8 @@ use ortres_shared::background_activity_settings as activity;
 use serde_json::{Map, Value, json};
 
 use super::{
-    BackgroundActivity, HistorySnapshot, MonitorSnapshot, ProcessSnapshot, parse_history_snapshot,
-    parse_monitor_snapshot, parse_process_snapshot,
+    BackgroundActivity, HistorySnapshot, MonitorProcess, MonitorSnapshot, ProcessSnapshot,
+    parse_history_snapshot, parse_monitor_process, parse_monitor_snapshot, parse_process_snapshot,
 };
 
 /// The value of an `Option`, or null.
@@ -23,6 +23,11 @@ pub fn history_snapshot(value: &Value) -> HistorySnapshot {
     let mut value = value.clone();
     value["error"] = some(&value["error"])["message"].clone();
     parse_history_snapshot(&value)
+}
+
+pub fn monitor_processes(value: &Value) -> Vec<MonitorProcess> {
+    let processes = value["processes"].as_array().into_iter().flatten();
+    processes.map(parse_monitor_process).collect()
 }
 
 pub fn monitor_snapshot(value: &Value) -> MonitorSnapshot {
@@ -55,13 +60,17 @@ fn profile_name(profile: activity::BackgroundActivityProfile) -> &'static str {
 }
 
 fn resolved(settings: &Value) -> activity::ResolvedBackgroundActivitySettings {
+    activity::resolve_server_background_activity_settings(&stored(settings))
+}
+
+fn stored(settings: &Value) -> activity::ServerSettings {
     use activity::BackgroundActivityProfileSelection as Selection;
     let stored = &settings["backgroundActivity"];
     let overrides = &stored["overrides"];
     let millis = |key: &str| overrides[key].as_f64();
     let flag = |key: &str| overrides[key].as_bool();
     let balanced = activity::BackgroundActivityProfile::Balanced;
-    activity::resolve_server_background_activity_settings(&activity::ServerSettings {
+    activity::ServerSettings {
         background_activity: activity::BackgroundActivitySettings {
             schema_version: 1,
             profile: match stored["profile"].as_str() {
@@ -92,7 +101,7 @@ fn resolved(settings: &Value) -> activity::ResolvedBackgroundActivitySettings {
         provider_health_refresh_interval: settings["providerHealthRefreshInterval"]
             .as_f64()
             .unwrap_or(activity::DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL),
-    })
+    }
 }
 
 fn seconds(millis: f64) -> u32 {
@@ -109,6 +118,13 @@ pub fn background(settings: &Value) -> BackgroundActivity {
         provider_health_seconds: seconds(resolved.provider_health_refresh_interval),
         active_host_power_seconds: seconds(resolved.host_power_monitor_active_interval),
         idle_host_power_seconds: seconds(resolved.host_power_monitor_idle_interval),
+        advanced: activity::normalize_server_background_activity_settings(&stored(settings))
+            .profile
+            == activity::BackgroundActivityProfileSelection::Custom,
+        pause_when_host_locked: resolved.pause_when_host_locked,
+        pause_when_host_low_power: resolved.pause_when_host_low_power,
+        pause_when_client_low_power: resolved.pause_when_client_low_power,
+        pause_when_on_battery: resolved.pause_when_on_battery,
     }
 }
 
@@ -129,6 +145,30 @@ pub fn background_patch(settings: &Value, changes: &[(String, Value)]) -> Option
         let field = match key.as_str() {
             "backgroundActivityProfile" => {
                 patch = value.as_str().map(profile_patch);
+                continue;
+            }
+            "sharedPolicy" => {
+                let kept = if settings["backgroundActivity"]["profile"] == "custom" {
+                    overrides.clone()
+                } else {
+                    Map::new()
+                };
+                patch = value.as_str().map(|profile| {
+                    json!({ "backgroundActivity": {
+                        "schemaVersion": 1,
+                        "profile": "custom",
+                        "baseProfile": profile,
+                        "overrides": kept,
+                    } })
+                });
+                continue;
+            }
+            "pauseWhenHostLocked"
+            | "pauseWhenHostLowPower"
+            | "pauseWhenClientLowPower"
+            | "pauseWhenOnBattery" => {
+                overrides.insert(key.clone(), value.clone());
+                changed = true;
                 continue;
             }
             "gitFetchIntervalSeconds" => "automaticGitFetchInterval",
