@@ -233,7 +233,6 @@ impl DevicesModel {
                         .collect()
                 })
                 .unwrap_or_default(),
-            ..Self::default()
         }
     }
 
