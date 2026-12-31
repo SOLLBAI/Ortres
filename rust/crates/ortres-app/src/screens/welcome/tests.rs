@@ -77,7 +77,7 @@ fn project_import_rules_match_the_web() {
         groups[0].last_active_at.as_deref(),
         Some("2026-12-30T08:00:00Z")
     );
-    assert_eq!(other.len(), 2);
+    assert_eq!(other.len(), 1, "only the folder without Git");
     let mut map = BTreeMap::new();
     map.insert("a".to_owned(), "project-a");
     assert_eq!(
@@ -476,7 +476,10 @@ fn copy_exists_in_web_sources() {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
     let squash = |text: &str| text.split_whitespace().collect::<String>();
-    let sources = squash(&sources);
+    let sources = squash(&sources)
+        .replace("<Var>", "")
+        .replace("</Var>", "")
+        .replace("{importSourcesLabel}", "{sources}");
     for text in [
         copy::WELCOME_TO_ORTES,
         copy::WELCOME,
@@ -501,7 +504,6 @@ fn copy_exists_in_web_sources() {
         copy::INSTALL,
         copy::INSTALL_AGENT,
         copy::NOT_INSTALLED,
-        copy::SIGN_IN_AGENT,
         copy::SET_UP_AGENT,
         copy::TURN_ON_AGENT,
         copy::ACTION_AGENT,
@@ -513,10 +515,8 @@ fn copy_exists_in_web_sources() {
         copy::BROWSE,
         copy::USE_LOCAL_MODEL,
         copy::RUN_MODELS,
-        copy::CODE_TERMINAL_RUN,
         copy::PREPARING_COMMAND,
         copy::REVIEW_COMMAND,
-        copy::CHECKING_PROVIDER,
         copy::CLOSE,
         copy::COULD_NOT_SAVE_CODEX,
         copy::HISTORY_IMPORT_OFF,

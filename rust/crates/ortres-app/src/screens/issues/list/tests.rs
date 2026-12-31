@@ -171,23 +171,20 @@ fn every_string_is_verbatim_from_the_web_sources() {
         s::NO_OPEN_ISSUES,
         s::LOADING,
         s::LOAD_MORE,
-        s::ISSUES_BREADCRUMB,
-        s::ALL_WORK_BREADCRUMB,
-        s::ALL_WORK_TITLE,
         s::SELECT_ISSUE_FIRST,
         s::SEARCH_ISSUES,
-        s::SEARCH_ALL_WORK,
         s::SORT_ISSUES,
         s::SORT,
-        s::FILTER_BY_TRACKER,
         s::REFRESH_ISSUES,
-        s::REFRESH_ALL_WORK,
     ];
     for value in page_vox {
         assert!(page.contains(value), "missing from IssuesPage.tsx: {value}");
     }
+    let tabs = include_str!("../../../../../../../apps/web/src/components/TrackerTabs.tsx");
+    assert!(tabs.contains(s::ALL_WORK_TITLE));
     let picker_vox = [
         s::FILTERS,
+        s::TRACKER,
         s::STATE,
         s::INVOLVEMENT,
         s::PROJECTS,
@@ -883,7 +880,6 @@ fn toolbar_and_filter_menus_expose_every_web_control() {
     state.search.who = Involvement::Assigned;
     state.search.labels = vec!["bug".into()];
     let view = super::view(&state, &Theme::dark(), 600.0, 0);
-    assert_eq!(view.toolbar.breadcrumb, s::ISSUES_BREADCRUMB);
     assert_eq!(view.toolbar.title, s::ALL_WORK_TITLE);
     assert_eq!(view.toolbar.search.label, s::SEARCH_ISSUES);
     assert_eq!(view.toolbar.assigned.label, "Assigned to: me");
@@ -959,15 +955,6 @@ fn toolbar_and_filter_menus_expose_every_web_control() {
         two_hosts
             .toolbar_controls()
             .contains(&ToolbarControl::Tracker)
-    );
-    let mut everything = state.clone();
-    everything.search.kinds_all = true;
-    let ev = super::view(&everything, &Theme::dark(), 600.0, 0);
-    assert_eq!(ev.toolbar.breadcrumb, s::ALL_WORK_BREADCRUMB);
-    assert_eq!(ev.toolbar.search.placeholder, s::SEARCH_ALL_WORK);
-    assert_eq!(
-        ev.toolbar.refresh.aria_label.as_deref(),
-        Some(s::REFRESH_ALL_WORK)
     );
     let mut selected = state.clone();
     selected.selected_key = Some(issue_entry_key(&open_entry()));

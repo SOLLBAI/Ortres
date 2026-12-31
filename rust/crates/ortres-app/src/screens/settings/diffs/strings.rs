@@ -57,7 +57,6 @@ pub const CANNOT_APPROVE: &str =
     "This connection cannot approve commands. Use a client that can use the terminal.";
 pub const COULD_NOT_APPROVE: &str = "Could not approve the command";
 pub const COULD_NOT_REVOKE: &str = "Could not revoke the approval";
-pub const ALL_ENVIRONMENTS: &str = "All environments";
 pub const LOADING: &str = "Loading…";
 pub const ERROR: &str = "An error occurred.";
 pub const DISCONNECTED: &str = "Disconnected";

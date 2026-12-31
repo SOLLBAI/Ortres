@@ -1350,7 +1350,6 @@ pub struct VisibleItem {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolbarView {
-    pub breadcrumb: &'static str,
     pub title: &'static str,
     pub search: SearchInput,
     pub assigned: Button,
@@ -1548,12 +1547,6 @@ pub fn build_items(state: &ScreenState) -> Vec<ListItem> {
 
 fn toolbar(state: &ScreenState) -> ToolbarView {
     let enabled = state.can_read();
-    let everything = state.search.kinds_all;
-    let search_label = if everything {
-        s::SEARCH_ALL_WORK
-    } else {
-        s::SEARCH_ISSUES
-    };
     let assigned_who = state.search.assignee.clone().unwrap_or_else(|| {
         if state.search.who == Involvement::Assigned {
             s::ME.to_owned()
@@ -1657,15 +1650,10 @@ fn toolbar(state: &ScreenState) -> ToolbarView {
         ),
     ];
     ToolbarView {
-        breadcrumb: if everything {
-            s::ALL_WORK_BREADCRUMB
-        } else {
-            s::ISSUES_BREADCRUMB
-        },
         title: s::ALL_WORK_TITLE,
         search: SearchInput {
-            label: search_label.to_owned(),
-            placeholder: search_label.to_owned(),
+            label: s::SEARCH_ISSUES.to_owned(),
+            placeholder: s::SEARCH_ISSUES.to_owned(),
             value: state.search.q.clone().unwrap_or_default(),
         },
         assigned: Button {
@@ -1690,8 +1678,8 @@ fn toolbar(state: &ScreenState) -> ToolbarView {
         tracker: has_host_filter.then(|| {
             (
                 Button {
-                    label: s::FILTER_BY_TRACKER.to_owned(),
-                    aria_label: Some(s::FILTER_BY_TRACKER.to_owned()),
+                    label: s::TRACKER.to_owned(),
+                    aria_label: Some(s::TRACKER.to_owned()),
                     disabled: !enabled,
                     busy: false,
                 },
@@ -1700,15 +1688,8 @@ fn toolbar(state: &ScreenState) -> ToolbarView {
             )
         }),
         refresh: Button {
-            label: s::REFRESH_ALL_WORK.to_owned(),
-            aria_label: Some(
-                if everything {
-                    s::REFRESH_ALL_WORK
-                } else {
-                    s::REFRESH_ISSUES
-                }
-                .to_owned(),
-            ),
+            label: s::REFRESH_ISSUES.to_owned(),
+            aria_label: Some(s::REFRESH_ISSUES.to_owned()),
             disabled: !enabled || data.is_some_and(|d| d.refreshing),
             busy: data.is_some_and(|d| d.refreshing),
         },
