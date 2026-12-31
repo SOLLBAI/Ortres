@@ -47,9 +47,11 @@ use serde_json::Value;
 
 use crate::app::own_server::{self, OwnServer, Waiting};
 use crate::live::Live;
+use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
-use crate::screens::thread::page::ThreadEvent;
+use crate::screens::thread::page::{ThreadEvent, ThreadPage};
+use crate::screens::usage::UsageScreen;
 use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
@@ -85,7 +87,7 @@ pub struct Shell {
     _live: Subscription,
     _appearance: Subscription,
     _own_server: Subscription,
-    _notifications: Entity<notifications::Coordinator>,
+    _notifications: [Subscription; 2],
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
     /// The settings sidebar, made when Settings first opens.
@@ -215,7 +217,7 @@ impl Shell {
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
         let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
-        let notifications = notifications::start(window, cx);
+        let notifications = notifications::attach(window, cx);
         let updates = cx.new(updates::Updates::new);
         Self {
             navigator: Navigator::new(Route::parse("/")),
@@ -491,11 +493,12 @@ impl Shell {
         cx.open_url(&placeholder::web_url(base, route));
     }
 
-    fn shortcut_context(&self) -> shortcuts::ShortcutContext {
+    fn shortcut_context(&self, editable_focus: bool) -> shortcuts::ShortcutContext {
         let route = self.route();
         shortcuts::ShortcutContext {
             draft_thread_route: route.pathname().starts_with("/draft/"),
             usage_page_open: route.pathname() == "/usage",
+            editable_focus,
             is_desktop: true,
             ..Default::default()
         }
@@ -528,14 +531,60 @@ impl Shell {
         if let Some(command) = keymap.command_for(
             &event.keystroke.key,
             modifiers,
-            self.shortcut_context(),
+            self.shortcut_context(window.has_focused_input(cx)),
             self.is_mac,
         ) {
             match search::mode_of(command) {
                 Some(mode) => self.toggle_search(mode, window, cx),
+                None if self.run_page_command(command, window, cx) => {}
                 None => self.perform_action(shortcuts::command_action(command), window, cx),
             }
         }
+    }
+
+    /// Hands a command to the part of the window that does it. `false` leaves it to the shell.
+    fn run_page_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let main = self.pages.shown("main");
+        if command.starts_with("usage.") && command != "usage.open" {
+            // A letter typed into a field is not a shortcut.
+            let page = main.and_then(|page| page.downcast::<UsageScreen>().ok());
+            if let Some(page) = page.filter(|_| !window.has_focused_input(cx)) {
+                page.update(cx, |page, cx| page.run_command(command, cx));
+            }
+            return true;
+        }
+        if command == "pullRequest.copyNumber" {
+            if let Some(page) = main
+                .clone()
+                .and_then(|page| page.downcast::<PullRequestScreen>().ok())
+            {
+                page.update(cx, |page, cx| page.run_command(command, cx));
+            }
+            return true;
+        }
+        let in_thread = [
+            "thread.stop",
+            "composer.increaseEffort",
+            "composer.decreaseEffort",
+            "modelPicker.toggle",
+        ];
+        if let Some(command) = in_thread.into_iter().find(|held| *held == command) {
+            if let Some(page) = main.and_then(|page| page.downcast::<ThreadPage>().ok()) {
+                let context = page.read(cx).context().clone();
+                context.update(cx, |_, cx| cx.emit(ThreadEvent::Command(command)));
+            }
+            return true;
+        }
+        if command.starts_with("thread.") {
+            let threads = sidebar::shared(&self.theme, window, cx);
+            return threads.update(cx, |threads, cx| threads.run_command(command, window, cx));
+        }
+        false
     }
 
     fn perform_action(
@@ -880,25 +929,26 @@ impl Shell {
             let active = rail::is_active(item.id, &route);
             let label = rail::label_for(item, capabilities);
             let screen = item.screen;
-            let button = IconButton::new(format!("rail-{}", item.id), item.icon)
-                .label(label)
-                .tooltip(label)
-                .variant(if active {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .size(ButtonSize::Icon)
-                .on_click(cx.listener(
-                    move |shell: &mut Shell,
-                          _: &ClickEvent,
-                          _: &mut Window,
-                          cx: &mut Context<Shell>| {
-                        if let Some(screen) = screen {
-                            shell.navigate_to_screen(screen, cx);
-                        }
-                    },
-                ));
+            let button =
+                IconButton::new(format!("rail-{}", item.id), rail_icon(theme, item, active))
+                    .label(label)
+                    .tooltip(label)
+                    .variant(if active {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ButtonSize::Icon)
+                    .on_click(cx.listener(
+                        move |shell: &mut Shell,
+                              _: &ClickEvent,
+                              _: &mut Window,
+                              cx: &mut Context<Shell>| {
+                            if let Some(screen) = screen {
+                                shell.navigate_to_screen(screen, cx);
+                            }
+                        },
+                    ));
             top.push(
                 h_flex()
                     .w_full()
@@ -913,26 +963,27 @@ impl Shell {
             let active = rail::is_active(item.id, &route);
             let label = rail::label_for(item, capabilities);
             let screen = item.screen;
-            let button = IconButton::new(format!("rail-{}", item.id), item.icon)
-                .label(label)
-                .tooltip(label)
-                .variant(if active {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .size(ButtonSize::Icon)
-                .disabled(screen.is_none())
-                .on_click(cx.listener(
-                    move |shell: &mut Shell,
-                          _: &ClickEvent,
-                          _: &mut Window,
-                          cx: &mut Context<Shell>| {
-                        if let Some(screen) = screen {
-                            shell.navigate_to_screen(screen, cx);
-                        }
-                    },
-                ));
+            let button =
+                IconButton::new(format!("rail-{}", item.id), rail_icon(theme, item, active))
+                    .label(label)
+                    .tooltip(label)
+                    .variant(if active {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ButtonSize::Icon)
+                    .disabled(screen.is_none())
+                    .on_click(cx.listener(
+                        move |shell: &mut Shell,
+                              _: &ClickEvent,
+                              _: &mut Window,
+                              cx: &mut Context<Shell>| {
+                            if let Some(screen) = screen {
+                                shell.navigate_to_screen(screen, cx);
+                            }
+                        },
+                    ));
             bottom.push(
                 h_flex()
                     .w_full()
@@ -947,14 +998,14 @@ impl Shell {
             .h_full()
             .flex_shrink_0()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .py_2()
             .border_r_1()
             .border_color(theme.colors.sidebar_border)
             .bg(theme.colors.sidebar)
-            .child(v_flex().w_full().gap_1().children(top))
+            .child(v_flex().w_full().gap_1p5().children(top))
             .child(div().flex_1())
-            .child(v_flex().w_full().gap_1().children(bottom))
+            .child(v_flex().w_full().gap_1p5().children(bottom))
             .into_any_element()
     }
 
@@ -1081,6 +1132,17 @@ impl Shell {
                 },
             ));
 
+        let toggle = IconButton::new("sidebar-toggle", IconName::PanelLeftClose)
+            .label("Toggle main sidebar")
+            .tooltip("Toggle main sidebar")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconSm)
+            .on_click(
+                cx.listener(|shell: &mut Shell, _: &ClickEvent, window, cx| {
+                    shell.perform_action(CommandAction::ToggleSidebar, window, cx);
+                }),
+            );
+
         v_flex()
             .w(px(self.sidebar_width.get()))
             .h_full()
@@ -1098,12 +1160,14 @@ impl Shell {
                     .child(
                         h_flex()
                             .items_center()
-                            .gap_2()
+                            .pl(px(13.))
+                            .gap(px(11.))
                             .h(px(if cfg!(target_os = "macos") {
                                 52.
                             } else {
                                 layout::TITLEBAR_HEIGHT
                             }))
+                            .child(toggle)
                             .child(
                                 h_flex()
                                     .id("sidebar-brand")
@@ -1112,7 +1176,6 @@ impl Shell {
                                     .flex_1()
                                     .min_w_0()
                                     .overflow_hidden()
-                                    .pl_2()
                                     .child(
                                         h_flex()
                                             .id("sidebar-home")
@@ -1330,6 +1393,16 @@ impl Render for Shell {
         };
         root.children(themes::overlay(cx))
     }
+}
+
+/// A rail destination's icon: 20px, muted until it is the page shown.
+fn rail_icon(theme: &Theme, item: &rail::RailItem, active: bool) -> Icon {
+    let colors = &theme.colors;
+    Icon::new(item.icon).size_5().text_color(if active {
+        colors.sidebar_foreground
+    } else {
+        colors.sidebar_muted_foreground
+    })
 }
 
 /// Placeholder screen entry point: every unwritten screen folder calls this.

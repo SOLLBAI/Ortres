@@ -19,6 +19,17 @@ pub fn icon(name: AssetIcon, size: f32, color: Hsla) -> Icon {
 
 /// The first letter of a login in a circle; the native app loads no pictures of people.
 pub fn avatar(theme: &Theme, actor: Option<&Actor>, size: f32) -> Div {
+    let picture = actor
+        .and_then(|actor| actor.avatar_url.as_deref())
+        .filter(|url| url.starts_with("https://"));
+    if let Some(url) = picture {
+        return div().flex_none().size(px(size)).child(
+            img(SharedString::from(url.to_owned()))
+                .size_full()
+                .rounded_full()
+                .object_fit(ObjectFit::Cover),
+        );
+    }
     let initial = actor
         .and_then(|actor| actor.login.chars().next())
         .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().to_string());

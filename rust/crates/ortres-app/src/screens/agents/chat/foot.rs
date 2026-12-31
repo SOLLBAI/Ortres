@@ -1,8 +1,6 @@
 //! Under the messages: who asks and who works, the box, and the settings of the chat
 //! (`WorkingMembersBar.tsx`, `StopAllButton.tsx`, `ReplyDelayControls.tsx`).
 
-use std::collections::HashSet;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,7 +12,7 @@ use super::super::kit::{self, AvatarSize, pressable};
 use super::super::menus::{self, Entry, Pick, Place};
 use super::super::strings::with;
 use super::super::team_settings::panel::{REPLY_DELAYS, delay_label};
-use super::super::workspace::document::{self as document, flag, list, number, some_text, text};
+use super::super::workspace::document::{self as document, flag, number, some_text, text};
 use super::super::workspace::messages::deadline;
 use super::super::workspace::{Conversation, PageEvent, cards, runs};
 use super::words::{self, Step};
@@ -61,21 +59,6 @@ fn left_until(at: i64, now: i64) -> String {
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
-/// How many members a run that was cut off still waits for.
-fn interrupted(doc: &Value, team: &str) -> usize {
-    list(doc, "groupRequests")
-        .iter()
-        .filter(|request| {
-            text(request, "groupId") == team
-                && text(request, "status") == "running"
-                && request.get("interrupted").is_some()
-                && !flag(request, "stopRequested")
-        })
-        .map(|request| text(request, "agentId"))
-        .collect::<HashSet<_>>()
-        .len()
-}
-
 impl Chat {
     pub(super) fn draw_foot(
         &self,
@@ -110,7 +93,9 @@ impl Chat {
                 .filter(|task| cards::is_waiting_in_queue(task))
                 .count()
         });
-        let cut_off = team.map_or(0, |team| interrupted(doc, team));
+        let cut_off = team
+            .map(|team| runs::interrupted(doc, team))
+            .unwrap_or_default();
         let ends_at = group.and_then(|group| deadline(doc, group));
         let foot = div()
             .relative()
@@ -120,29 +105,13 @@ impl Chat {
             .p(px(10.))
             .children(requests)
             .when(queued > 0, |this| this.child(self.queue(queued, theme, cx)))
-            .when(cut_off > 0, |this| {
-                this.child(
-                    div()
-                        .mb_2()
-                        .rounded(theme.sizes.radius_lg)
-                        .border_1()
-                        .border_color(theme.colors.border)
-                        .bg(theme.colors.muted.opacity(0.4))
-                        .px(px(10.))
-                        .py_1()
-                        .text_size(theme.typography.text_3xs)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(if cut_off == 1 {
-                            s::INTERRUPTED_ONE.to_owned()
-                        } else {
-                            with(s::INTERRUPTED_MANY, "count", &cut_off.to_string())
-                        }),
-                )
+            .when(!cut_off.is_empty(), |this| {
+                this.child(self.cut_off(&cut_off, can_edit, theme, cx))
             })
             .when(!rows.is_empty(), |this| {
                 this.child(self.working_bar(&rows, &stoppable, theme, cx))
             })
-            .children(ends_at.filter(|at| *at > now_ms()).map(|at| {
+            .children(ends_at.map(|at| {
                 div()
                     .mb_1()
                     .flex()
@@ -158,11 +127,25 @@ impl Chat {
                     .text_size(theme.typography.text_3xs)
                     .text_color(theme.colors.muted_foreground)
                     .child(Icon::new(IconName::Clock).size(px(14.)).flex_none())
-                    .child(div().min_w_0().truncate().child(with(
+                    .child(div().flex_1().min_w_0().truncate().child(with(
                         s::GATHERING,
                         "left",
                         &left_until(at, now_ms()),
                     )))
+                    .when(can_edit, |this| {
+                        this.child(
+                            Button::new("chat-send-now")
+                                .icon(IconName::Send)
+                                .label(s::SEND_NOW)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Xs)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let team = this.conversation.id().to_owned();
+                                    this.workspace
+                                        .update(cx, |workspace, cx| workspace.send_now(&team, cx));
+                                })),
+                        )
+                    })
             }));
         foot.children(self.conflict.clone().map(|conflict| {
             div()
@@ -174,6 +157,126 @@ impl Chat {
         .child(self.message_box(&stoppable, theme, window, cx))
         .child(self.settings_row(theme, cx))
         .children(self.offers(theme, cx))
+    }
+
+    /// Members whose runs were cut off, as when the app closed. Nothing goes on by itself
+    /// (`InterruptedMembersBar.tsx`).
+    fn cut_off(
+        &self,
+        members: &[(&Value, Vec<String>)],
+        can_edit: bool,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let colors = &theme.colors;
+        let go_on = |requests: Vec<String>| {
+            cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                this.workspace
+                    .update(cx, |workspace, cx| workspace.go_on(&requests, cx));
+            })
+        };
+        let many = members.len() > 1;
+        let words = if many {
+            with(s::INTERRUPTED_MANY, "count", &members.len().to_string())
+        } else {
+            s::INTERRUPTED_ONE.to_owned()
+        };
+        let all = can_edit.then(|| {
+            let requests = members.iter().flat_map(|(_, requests)| requests.clone());
+            Button::new("chat-continue")
+                .icon(IconName::Play)
+                .label(if many { s::CONTINUE_ALL } else { s::CONTINUE })
+                .size(ButtonSize::Xs)
+                .on_click(go_on(requests.collect()))
+        });
+        let rows = members.iter().map(|(agent, requests)| {
+            let (id, name) = (text(agent, "id"), text(agent, "name"));
+            let one = (can_edit && many).then(|| {
+                IconButton::new(
+                    SharedString::from(format!("chat-continue-{id}")),
+                    IconName::Play,
+                )
+                .label(with(s::CONTINUE_MEMBER, "name", name))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconMicro)
+                .on_click(go_on(requests.clone()))
+            });
+            let dismissed = requests.clone();
+            let dismiss = can_edit.then(|| {
+                IconButton::new(
+                    SharedString::from(format!("chat-dismiss-{id}")),
+                    IconName::X,
+                )
+                .label(with(s::DISMISS_MEMBER, "name", name))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconMicro)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.dismiss(&dismissed, cx));
+                }))
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .rounded(theme.sizes.radius_md)
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.background)
+                .py(px(2.))
+                .pl_1()
+                .pr(px(2.))
+                .child(kit::avatar(
+                    name,
+                    text(agent, "color"),
+                    some_text(agent, "avatar"),
+                    AvatarSize::Xs,
+                    false,
+                    theme,
+                ))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(format!("@{name}")),
+                )
+                .children(one)
+                .children(dismiss)
+        });
+        div()
+            .mb_2()
+            .rounded(theme.sizes.radius_lg)
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.muted.opacity(0.4))
+            .p(px(6.))
+            .text_size(theme.typography.text_3xs)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl(px(2.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colors.muted_foreground)
+                            .child(words),
+                    )
+                    .children(all),
+            )
+            .child(
+                div()
+                    .id("chat-interrupted")
+                    .role(Role::List)
+                    .aria_label(s::INTERRUPTED)
+                    .mt_1()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(rows),
+            )
     }
 
     fn queue(&self, count: usize, theme: &Theme, cx: &Context<Self>) -> impl IntoElement + use<> {

@@ -256,6 +256,24 @@ impl UsageScreen {
         cx.notify();
     }
 
+    /// The page's shortcuts: what is counted, and over how long.
+    pub(crate) fn run_command(&mut self, command: &str, cx: &mut Context<Self>) {
+        if let Some(name) = command.strip_prefix("usage.period.") {
+            let days = match name {
+                "day" => 1,
+                "week" => 7,
+                "month" => 30,
+                "quarter" => 90,
+                _ => return,
+            };
+            if self.model.metric() != UsageMetric::Limits {
+                self.choose(|model, run| model.select_window(days, run), cx);
+            }
+        } else if let Some(metric) = command.strip_prefix("usage.").and_then(UsageMetric::parse) {
+            self.choose(|model, run| model.select_metric(metric, run), cx);
+        }
+    }
+
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.server.is_some() {
             self.fetch(true, cx);

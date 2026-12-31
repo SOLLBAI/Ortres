@@ -371,7 +371,7 @@ impl CreateAgent {
             return;
         };
         let workspace = self.workspace.read(cx);
-        if workspace.is_saving() {
+        if workspace.is_saving(cx) {
             return;
         }
         self.creating = None;

@@ -1,10 +1,9 @@
 //! The turns that the members of a team run now (`groupChat.ts`, `stoppedRecovery.ts`). An app
-//! that holds the team runs them; this reads what it wrote and asks for a stop.
+//! that holds the team runs them; this reads what it wrote.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::document::{self as document, flag, list, some_text, text};
-use super::edits::{item_mut, set_updated};
 
 pub struct Run<'a> {
     pub request: &'a str,
@@ -38,18 +37,34 @@ pub fn working<'a>(doc: &'a Value, group: &'a Value) -> Vec<Run<'a>> {
         .collect()
 }
 
-/// `markStopRequested`
-pub fn mark_stopped(doc: &mut Value, id: &str, whole_team: bool) {
-    let Some(request) =
-        item_mut(doc, "groupRequests", id).filter(|request| text(request, "status") == "running")
-    else {
-        return;
-    };
-    request["stopRequested"] = json!(true);
-    if whole_team {
-        request["teamStop"] = json!(true);
+/// The members whose runs were cut off, with the requests that wait for Continue or Dismiss
+/// (`interruptedMembers`).
+pub fn interrupted<'a>(doc: &'a Value, team: &str) -> Vec<(&'a Value, Vec<String>)> {
+    let mut members: Vec<(&Value, Vec<String>)> = Vec::new();
+    for request in running(doc, team) {
+        if request.get("interrupted").is_none() || flag(request, "stopRequested") {
+            continue;
+        }
+        let (id, agent_id) = (text(request, "id").to_owned(), text(request, "agentId"));
+        let held = members
+            .iter_mut()
+            .find(|(agent, _)| text(agent, "id") == agent_id);
+        if let Some((_, requests)) = held {
+            requests.push(id);
+        } else if let Some(agent) = document::agent(doc, agent_id) {
+            members.push((agent, vec![id]));
+        }
     }
-    set_updated(doc);
+    members
+}
+
+/// `failedRequestForAgent`: what Retry runs again.
+pub fn failed_request<'a>(doc: &'a Value, agent_id: &str) -> Option<&'a str> {
+    list(doc, "groupRequests")
+        .iter()
+        .rfind(|request| text(request, "agentId") == agent_id)
+        .filter(|request| text(request, "status") == "failed")
+        .map(|request| text(request, "id"))
 }
 
 /// `backupModelBadge`: the backup model a member runs on now, and the one it returns to.
@@ -77,6 +92,8 @@ pub fn backup(doc: &Value, agent: &Value) -> Option<(String, String)> {
 mod tests {
     use core::prelude::v1::test;
 
+    use serde_json::json;
+
     use super::*;
     use crate::screens::agents::recorded;
 
@@ -88,9 +105,25 @@ mod tests {
             working(doc, group).iter().map(|run| run.stopping).collect()
         };
         assert_eq!(stopping(&doc), [false]);
-        mark_stopped(&mut doc, "req-leo", true);
+        doc["groupRequests"][0]["stopRequested"] = json!(true);
         assert_eq!(stopping(&doc), [true]);
-        assert_eq!(doc["groupRequests"][0]["teamStop"], true);
+    }
+
+    #[test]
+    fn a_member_that_was_cut_off_twice_is_one_member() {
+        let mut doc = recorded()["workspace"].clone();
+        doc["groupRequests"] = json!([
+            { "id": "r1", "agentId": "leo", "groupId": "team-shop", "status": "running",
+              "interrupted": {} },
+            { "id": "r2", "agentId": "leo", "groupId": "team-shop", "status": "running",
+              "interrupted": {} },
+            { "id": "r3", "agentId": "kim", "groupId": "team-shop", "status": "failed" },
+        ]);
+        let members = interrupted(&doc, "team-shop");
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0].1, ["r1", "r2"]);
+        assert_eq!(failed_request(&doc, "kim"), Some("r3"));
+        assert_eq!(failed_request(&doc, "leo"), None);
     }
 
     #[test]

@@ -1,7 +1,8 @@
 //! Tells the user when another thread finishes, fails or needs them (U6): a toast while the
 //! window has the focus, a system notification while it does not, as the settings ask.
 //! `ThreadNotificationCoordinator.tsx`, for the one server this app shows. The app plays no
-//! sound yet.
+//! sound yet. The one [`Coordinator`] is the app's, not a window's, so it goes on while the window
+//! is closed to the tray; the shell of each window [`attach`]es it.
 
 pub mod rules;
 pub mod strings;
@@ -19,8 +20,14 @@ use serde_json::Value;
 use self::rules::{Gate, Kind, Seen};
 use crate::live::Live;
 use crate::live::commands::now_ms;
+use crate::screens::agents::workspace::Conversation;
 use crate::shell::Shell;
 use crate::shell::sidebar::model::{Status, is_listed, subagent_requests};
+use crate::teams::{TeamEvent, Teams};
+use ortres_shared::team_runtime::runtime::Notice;
+
+/// Members of one team that finish together make one alert.
+const TEAM_ALERT_GAP_MS: i64 = 5_000;
 
 pub const SCREEN_ID: &str = "U6";
 pub const IMPLEMENTED: bool = true;
@@ -50,6 +57,8 @@ pub struct Coordinator {
     /// System notifications that are still up.
     posted: Shown,
     release: Option<Task<()>>,
+    /// When each team's last alert was shown.
+    team_told: HashMap<String, i64>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -62,12 +71,17 @@ fn open_thread(path: &str) -> Option<&str> {
     }
 }
 
-/// Starts watching for the window of `shell`, which keeps the returned entity.
-pub fn start(window: &mut Window, cx: &mut Context<Shell>) -> Entity<Coordinator> {
-    let shell = cx.entity();
-    let coordinator = cx.new(|cx| Coordinator::new(&shell, window, cx));
+struct Shared(Entity<Coordinator>);
+
+impl Global for Shared {}
+
+/// The one coordinator, watching from the first call on.
+pub fn shared(cx: &mut App) -> Entity<Coordinator> {
+    if let Some(Shared(coordinator)) = cx.try_global::<Shared>() {
+        return coordinator.clone();
+    }
+    let coordinator = cx.new(Coordinator::new);
     let weak = coordinator.downgrade();
-    let handle = window.window_handle();
     cx.on_system_notification_response(move |response, cx| {
         let path = weak
             .read_with(cx, |this, _| {
@@ -76,20 +90,19 @@ pub fn start(window: &mut Window, cx: &mut Context<Shell>) -> Entity<Coordinator
             .ok()
             .flatten();
         if let Some(path) = path {
-            cx.activate(true);
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
-            crate::shell::navigate(path, cx);
+            crate::app::window::open_at(path, cx);
         }
     });
+    cx.set_global(Shared(coordinator.clone()));
     coordinator
 }
 
-impl Coordinator {
-    fn new(shell: &Entity<Shell>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let live = cx.observe_global_in::<Live>(window, |this, window, cx| {
-            this.read(window, cx);
-        });
-        let moved = cx.observe_in(shell, window, |this, shell, window, cx| {
+/// Follows the window of `shell`, which keeps the returned subscriptions.
+pub fn attach(window: &mut Window, cx: &mut Context<Shell>) -> [Subscription; 2] {
+    let shell = cx.entity();
+    shared(cx).update(cx, |this, cx| {
+        this.shell = shell.downgrade();
+        let moved = cx.observe_in(&shell, window, |this, shell, window, cx| {
             let opened = open_thread(shell.read(cx).route().pathname()).map(str::to_owned);
             if let Some(opened) = opened {
                 this.close_toast(&opened, window, cx);
@@ -101,8 +114,24 @@ impl Coordinator {
                 this.dismiss_posted(cx);
             }
         });
+        [moved, focused]
+    })
+}
+
+/// Puts `note` into the window, if there is one.
+fn push(note: Notification, cx: &mut App) {
+    if let Some(window) = cx.windows().first().copied() {
+        let _ = window.update(cx, |_, window, cx| window.push_notification(note, cx));
+    }
+}
+
+impl Coordinator {
+    fn new(cx: &mut Context<Self>) -> Self {
+        let live = cx.observe_global::<Live>(Self::read);
+        let teams = Teams::shared(cx);
+        let teams = cx.subscribe(&teams, |this, _, event, cx| this.hear_team(event, cx));
         let mut this = Self {
-            shell: shell.downgrade(),
+            shell: WeakEntity::new_invalid(),
             gate: Gate::default(),
             seen: HashMap::new(),
             rows: None,
@@ -112,9 +141,10 @@ impl Coordinator {
             toasts: Shown::default(),
             posted: Shown::default(),
             release: None,
-            _subscriptions: vec![live, moved, focused],
+            team_told: HashMap::new(),
+            _subscriptions: vec![live, teams],
         };
-        this.read(window, cx);
+        this.read(cx);
         this
     }
 
@@ -132,7 +162,7 @@ impl Coordinator {
     }
 
     /// Takes the settings and the thread rows as they are now, and tells what is new.
-    fn read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn read(&mut self, cx: &mut Context<Self>) {
         let live = Live::get(cx);
         let preferences = live.map(|live| live.preferences().values());
         let text = |key: &str| preferences.and_then(|values| values.get(key));
@@ -166,7 +196,12 @@ impl Coordinator {
             self.seen.clear();
             self.release = None;
             for (tag, _) in std::mem::take(&mut self.toasts.0) {
-                window.remove_notification1::<ThreadToast>(SharedString::from(tag), cx);
+                for window in cx.windows() {
+                    let tag = SharedString::from(tag.clone());
+                    let _ = window.update(cx, |_, window, cx| {
+                        window.remove_notification1::<ThreadToast>(tag, cx);
+                    });
+                }
             }
             return;
         }
@@ -203,66 +238,167 @@ impl Coordinator {
         let seen = &self.seen;
         self.gate.retain(|id| seen.contains_key(id));
         for (id, kind) in news {
-            self.present(&id, kind, window, cx);
+            self.present(&id, kind, cx);
         }
-        self.wait_for_release(window, cx);
+        self.wait_for_release(cx);
     }
 
-    fn wait_for_release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn wait_for_release(&mut self, cx: &mut Context<Self>) {
         let Some(due) = self.gate.next_due() else {
             self.release = None;
             return;
         };
         let wait = Duration::from_millis(u64::try_from(due - now_ms()).unwrap_or_default());
-        self.release = Some(cx.spawn_in(window, async move |this, cx| {
+        self.release = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
-            let _ = this.update_in(cx, |this, window, cx| {
+            let _ = this.update(cx, |this, cx| {
                 for id in this.gate.take_due(due.max(now_ms())) {
-                    this.present(&id, Kind::Completion, window, cx);
+                    this.present(&id, Kind::Completion, cx);
                 }
-                this.wait_for_release(window, cx);
+                this.wait_for_release(cx);
             });
         }));
     }
 
-    fn present(&mut self, id: &str, kind: Kind, window: &mut Window, cx: &mut Context<Self>) {
+    fn present(&mut self, id: &str, kind: Kind, cx: &mut Context<Self>) {
         let Some(seen) = self.seen.get(id) else {
             return;
         };
-        let title = rules::alert_title(kind, seen.status);
-        let body = seen.title.clone();
-        let failed = seen.status == Status::Failed;
-        let tag = rules::tag(&self.environment_id, id);
-        let path = format!("/{}/{id}", self.environment_id);
+        let alert = Alert {
+            kind,
+            failed: seen.status == Status::Failed,
+            title: rules::alert_title(kind, seen.status),
+            body: seen.title.clone(),
+            tag: rules::tag(&self.environment_id, id),
+            path: format!("/{}/{id}", self.environment_id),
+            action: strings::OPEN_THREAD,
+        };
         let here = self
             .shell
             .upgrade()
             .is_some_and(|shell| open_thread(shell.read(cx).route().pathname()) == Some(id));
-        let focused = window.is_window_active();
-        if self.in_app && focused && !here {
-            self.toasts.0.insert(tag.clone(), path.clone());
-            window.push_notification(toast(kind, failed, title, body, tag, path), cx);
-        } else if rules::shows_on_desktop(&self.mode) && !focused {
-            self.posted.0.insert(tag.clone(), path);
+        self.show(alert, here, cx);
+    }
+
+    fn show(&mut self, alert: Alert, here: bool, cx: &mut Context<Self>) {
+        // `None` while the window is away or does not have the focus.
+        let focused = cx.windows().into_iter().find(|window| {
+            window
+                .update(cx, |_, window, _| window.is_window_active())
+                .unwrap_or(false)
+        });
+        if let Some(window) = focused {
+            if self.in_app && !here {
+                self.toasts.0.insert(alert.tag.clone(), alert.path.clone());
+                let _ = window.update(cx, |_, window, cx| {
+                    window.push_notification(toast(alert), cx);
+                });
+            }
+        } else if rules::shows_on_desktop(&self.mode) {
+            self.posted.0.insert(alert.tag.clone(), alert.path);
             cx.show_system_notification(SystemNotification {
-                tag: tag.into(),
-                title: title.into(),
-                body: body.into(),
+                tag: alert.tag.into(),
+                title: alert.title.into(),
+                body: alert.body.into(),
                 actions: Vec::new(),
             });
         }
     }
+
+    /// What the runner of the agent teams says.
+    fn hear_team(&mut self, event: &TeamEvent, cx: &mut Context<Self>) {
+        match event {
+            TeamEvent::Told { notice, .. } => match notice {
+                Notice::SaveFailed(why) => {
+                    let note = Notification::error(why.clone()).title(strings::TEAM_NOT_SAVED);
+                    push(note, cx);
+                }
+                Notice::Finished {
+                    name,
+                    thread_id,
+                    group_id,
+                } => self.team_finished(name, thread_id.as_deref(), group_id.as_deref(), cx),
+                Notice::WorkflowUndone(_) | Notice::Cleared(_) => {}
+            },
+            TeamEvent::WorktreeKept { agent_name, .. } => {
+                let title = strings::KEPT_WORKTREE.replace("{name}", agent_name);
+                let note = Notification::error(strings::KEPT_WORKTREE_WHY).title(title);
+                push(note, cx);
+            }
+            TeamEvent::Changed { .. } | TeamEvent::Unread { .. } => {}
+        }
+    }
+
+    /// `presentWorkspaceCompletion`: a member's alert opens its session, a team's its chat.
+    fn team_finished(
+        &mut self,
+        name: &str,
+        thread_id: Option<&str>,
+        group_id: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        let now = now_ms();
+        if let Some(team) = group_id {
+            let last = self.team_told.insert(team.to_owned(), now);
+            if let Some(last) = last.filter(|last| now - last < TEAM_ALERT_GAP_MS) {
+                self.team_told.insert(team.to_owned(), last);
+                return;
+            }
+        }
+        let (title, action, id, path) = match (thread_id, group_id) {
+            (Some(id), _) => (
+                strings::AGENT_COMPLETED,
+                strings::OPEN_THREAD,
+                id,
+                format!("/{}/{id}", self.environment_id),
+            ),
+            (None, Some(id)) => (
+                strings::TEAM_COMPLETED,
+                strings::OPEN_TEAM,
+                id,
+                Conversation::Team(id.to_owned()).path(),
+            ),
+            (None, None) => return,
+        };
+        let here = self
+            .shell
+            .upgrade()
+            .is_some_and(|shell| shell.read(cx).route().href() == path);
+        let alert = Alert {
+            kind: Kind::Completion,
+            failed: false,
+            title,
+            body: name.to_owned(),
+            tag: rules::tag(&self.environment_id, id),
+            path,
+            action,
+        };
+        self.show(alert, here, cx);
+    }
 }
 
-/// The in-app toast of one thread.
-pub fn toast(
-    kind: Kind,
-    failed: bool,
-    title: &'static str,
-    body: String,
-    tag: String,
-    path: String,
-) -> Notification {
+/// One thing worth telling, and where its button leads.
+pub struct Alert {
+    pub kind: Kind,
+    pub failed: bool,
+    pub title: &'static str,
+    pub body: String,
+    pub tag: String,
+    pub path: String,
+    pub action: &'static str,
+}
+
+/// The in-app toast of an alert.
+pub fn toast(alert: Alert) -> Notification {
+    let Alert {
+        kind,
+        failed,
+        title,
+        body,
+        tag,
+        path,
+        action,
+    } = alert;
     let note = match kind {
         Kind::Completion => Notification::success(body),
         Kind::Input if failed => Notification::error(body),
@@ -273,7 +409,7 @@ pub fn toast(
         .action(move |_, _, cx| {
             let path = path.clone();
             Button::new("open-thread")
-                .label(strings::OPEN_THREAD)
+                .label(action)
                 .on_click(cx.listener(move |note, _, window, cx| {
                     note.dismiss(window, cx);
                     crate::shell::navigate(path.clone(), cx);

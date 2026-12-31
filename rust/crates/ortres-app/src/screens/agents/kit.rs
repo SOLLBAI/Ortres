@@ -217,6 +217,7 @@ pub fn status_pill(status: Status, failed: usize, waiting_for_you: bool, theme: 
         .rounded_full()
         .px_2()
         .py(px(2.))
+        .line_height(px(14.))
         .text_size(theme.typography.text_3xs)
         .font_weight(FontWeight::MEDIUM)
         .text_color(color)
@@ -326,6 +327,7 @@ pub fn centered(
         .child(
             div()
                 .mt_2()
+                .line_height(px(28.))
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.into()),
@@ -335,6 +337,7 @@ pub fn centered(
                 div()
                     .max_w(px(384.))
                     .text_sm()
+                    .line_height(px(20.))
                     .text_color(theme.colors.muted_foreground)
                     .child(detail),
             )

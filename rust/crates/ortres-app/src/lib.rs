@@ -34,6 +34,7 @@ pub mod data;
 pub mod live;
 pub mod screens;
 pub mod shell;
+pub mod teams;
 pub mod theme;
 pub mod ui;
 
@@ -60,14 +61,18 @@ pub(crate) fn run(
     application.on_reopen(app::window::open);
     application.run(move |cx| {
         gpui_kit::init(cx);
+        theme::load_fonts(cx);
         // What the system files the app's notifications under.
         cx.set_app_identity("com.sollbai.ortres", "Ortres");
         ortres_client::connection::trust_certificates(|| {
             rustls_native_certs::load_native_certs().certs
         });
         live::Live::start(&options, cx);
+        teams::Teams::shared(cx);
         app::window::keep(cx);
         app::tray::start(cx);
+        // Also for a start without a window.
+        shell::notifications::shared(cx);
         if !options.background {
             app::window::open(cx);
         }

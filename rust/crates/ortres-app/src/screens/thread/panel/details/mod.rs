@@ -4,6 +4,7 @@
 mod issues;
 pub mod items;
 mod open_in;
+pub use open_in::open_favorite;
 mod pull_requests;
 mod request_rules;
 pub mod row;
