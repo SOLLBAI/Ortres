@@ -343,25 +343,10 @@ fn hour_options(hour12: bool) -> (&'static str, bool) {
 }
 
 fn zone_offset_minutes(time_zone: Option<&str>, instant_ms: i64) -> Result<i64, String> {
-    match time_zone.unwrap_or("UTC") {
-        "UTC" | "Etc/UTC" => Ok(0),
-        "Asia/Kathmandu" => Ok(345),
-        "America/New_York" => {
-            let year = civil_from_days(instant_ms.div_euclid(DAY_MS)).0;
-            let start = days_from_civil(year, 3, 1);
-            let march_first_weekday = (start + 4).rem_euclid(7);
-            let first_sunday = start + (7 - march_first_weekday) % 7;
-            let dst_start = (first_sunday + 7) * DAY_MS + 7 * HOUR_MS;
-            let nov_start = days_from_civil(year, 11, 1);
-            let nov_first_weekday = (nov_start + 4).rem_euclid(7);
-            let first_sunday_nov = nov_start + (7 - nov_first_weekday) % 7;
-            let dst_end = first_sunday_nov * DAY_MS + 6 * HOUR_MS;
-            if instant_ms >= dst_start && instant_ms < dst_end {
-                Ok(-240)
-            } else {
-                Ok(-300)
-            }
-        }
+    let zone = jiff::tz::TimeZone::get(time_zone.unwrap_or("UTC"));
+    let instant = jiff::Timestamp::from_millisecond(instant_ms);
+    match (zone, instant) {
+        (Ok(zone), Ok(instant)) => Ok(i64::from(zone.to_offset(instant).seconds()) / 60),
         _ => Err("RangeError".to_owned()),
     }
 }
@@ -501,15 +486,30 @@ pub struct UsageSummaryInput {
     pub until_time: Option<String>,
 }
 
-pub fn make_window(days: i64, now_ms: i64, resolution: &str) -> UsageSummaryInput {
-    let time_zone = "UTC".to_owned();
-    let until_day = iso_day(now_ms.div_euclid(DAY_MS));
+/// The IANA name of this computer's time zone, `UTC` when it has none.
+pub fn local_time_zone() -> String {
+    let zone = jiff::tz::TimeZone::system();
+    zone.iana_name().unwrap_or("UTC").to_owned()
+}
+
+/// `makeWindow`: the last `days` calendar days of `time_zone`, or the last 24 hours.
+pub fn make_window(days: i64, now_ms: i64, resolution: &str, time_zone: &str) -> UsageSummaryInput {
+    let time_zone = if zone_offset_minutes(Some(time_zone), now_ms).is_ok() {
+        time_zone.to_owned()
+    } else {
+        "UTC".to_owned()
+    };
+    let local_day = |ms: i64| {
+        let offset = zone_offset_minutes(Some(&time_zone), ms).unwrap_or(0);
+        iso_day((ms + offset * 60_000).div_euclid(DAY_MS))
+    };
+    let until_day = local_day(now_ms);
     if resolution == "hour" {
         let until_time_ms = now_ms.div_euclid(60_000) * 60_000;
         let since_time_ms = until_time_ms - 24 * HOUR_MS;
         return UsageSummaryInput {
-            since_day: iso_day(since_time_ms.div_euclid(DAY_MS)),
-            until_day: iso_day(until_time_ms.div_euclid(DAY_MS)),
+            since_day: local_day(since_time_ms),
+            until_day: local_day(until_time_ms),
             time_zone,
             resolution: resolution.to_owned(),
             since_time: Some(iso_instant(since_time_ms)),
@@ -765,6 +765,7 @@ mod tests {
             1,
             parse_instant_ms("2026-08-11T12:37:42.123Z").unwrap(),
             "hour",
+            "UTC",
         );
         assert_eq!(window.resolution, "hour");
         assert_eq!(
@@ -780,8 +781,16 @@ mod tests {
     #[test]
     fn degrades_unknown_resolved_zone_to_utc() {
         let now = parse_instant_ms("2026-08-11T12:37:42.123Z").unwrap();
-        assert_eq!(make_window(1, now, "hour").time_zone, "UTC");
-        assert_eq!(make_window(30, now, "day").time_zone, "UTC");
+        assert_eq!(make_window(1, now, "hour", "No/Zone").time_zone, "UTC");
+        assert_eq!(make_window(30, now, "day", "No/Zone").time_zone, "UTC");
+    }
+
+    #[test]
+    fn counts_days_in_the_local_zone() {
+        let now = parse_instant_ms("2026-08-11T23:30:00.000Z").unwrap();
+        let window = make_window(7, now, "day", "Asia/Ho_Chi_Minh");
+        assert_eq!(window.since_day, "2026-08-06");
+        assert_eq!(window.until_day, "2026-08-12");
     }
 
     #[test]

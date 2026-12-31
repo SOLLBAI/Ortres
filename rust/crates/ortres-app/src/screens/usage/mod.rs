@@ -21,6 +21,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use crate::theme::Theme;
+use crate::theme::usage as palette;
 use crate::ui::{ToastData, ToastType};
 
 pub use strings as copy;
@@ -107,18 +108,20 @@ impl UsageProvider {
         }
     }
 
+    /// `PROVIDER_PRESENTATION`
     pub fn color(self, theme: &Theme) -> Hsla {
+        let ink = theme.colors.foreground;
         match self {
-            Self::Codex => theme.colors.foreground,
-            Self::Claude => theme.colors.warning,
-            Self::Grok => theme.colors.accent,
-            Self::Cursor => theme.colors.muted_foreground,
-            Self::OpenCode => theme.colors.info,
-            Self::Antigravity => theme.colors.primary,
-            Self::Pi => theme.colors.success,
-            Self::Omp => theme.colors.success,
-            Self::Muse => theme.colors.info,
-            Self::Kilo => theme.colors.warning,
+            Self::Codex => ink,
+            Self::Claude => palette::claude(),
+            Self::Grok => ink.opacity(0.72),
+            Self::Cursor => palette::cursor(),
+            Self::OpenCode => palette::opencode(),
+            Self::Antigravity => palette::antigravity(),
+            Self::Pi => palette::pi(),
+            Self::Omp => palette::omp(),
+            Self::Muse => palette::muse(),
+            Self::Kilo => palette::kilo(),
         }
     }
 }
@@ -1688,14 +1691,10 @@ pub fn format_day_short(day: &str) -> String {
     format!("{name} {day_of_month}")
 }
 
-pub fn format_hour_short(hour_start: &str) -> String {
-    let hour = hour_start
-        .split('T')
-        .nth(1)
-        .and_then(|time| time.split(':').next())
-        .and_then(|hour| hour.parse::<u32>().ok())
-        .unwrap_or(0);
-    format!("{hour:02}:00")
+/// The hour that starts at `hour_start` as a clock in `time_zone` shows it.
+pub fn format_hour_short(hour_start: &str, time_zone: &str) -> String {
+    ortres_shared::usage_format::format_hour_short(hour_start, Some(time_zone), Some(false), None)
+        .unwrap_or_else(|_| hour_start.to_owned())
 }
 
 pub fn format_measured_seconds(ms: Option<f64>) -> String {
