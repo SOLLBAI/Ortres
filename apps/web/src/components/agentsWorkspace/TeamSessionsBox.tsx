@@ -126,7 +126,10 @@ function SessionRow({
             ? (session.taskTitle ?? gt("Working"))
             : session.threadId === null
               ? gt("No session yet")
-              : (renamedTitle ?? (modelLabel === "" ? gt("Idle") : null));
+              : (renamedTitle ?? (modelLabel === "" ? "" : null));
+  // A member at rest says so in words, before its thread's title or its model.
+  const resting =
+    activity === "idle" ? (session.status === "completed" ? gt("Done") : gt("Idle")) : null;
   // Only simulated work can be paused here; a real session is stopped from its thread.
   const pausable = session.threadId === null && (activity === "running" || activity === "paused");
   const hasSession = session.threadId !== null;
@@ -235,6 +238,11 @@ function SessionRow({
               {session.badge === null ? null : <MemberRoleBadge badge={session.badge} />}
             </span>
             <span className="mt-0.5 flex min-w-0 items-center gap-1 text-4xs">
+              {resting === null ? null : (
+                <span className="shrink-0 text-muted-foreground">
+                  {detail === "" ? resting : `${resting} ·`}
+                </span>
+              )}
               {detail === null ? (
                 <ProviderModelLabel
                   provider={session.provider}

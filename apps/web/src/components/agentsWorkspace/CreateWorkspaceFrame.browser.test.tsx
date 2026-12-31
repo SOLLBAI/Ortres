@@ -469,6 +469,11 @@ describe("CreateWorkspaceFrame close", () => {
     await userEvent.click(dialog.getByRole("button", { name: "Next" }));
     await expect.element(dialog.getByText("Step 2 of 5")).toBeVisible();
 
+    // The technical fields are folded until asked for.
+    await expect.element(dialog.getByText("Harness")).not.toBeVisible();
+    await userEvent.click(dialog.getByText("Advanced", { exact: true }));
+    await expect.element(dialog.getByText("Harness")).toBeVisible();
+
     // A provider without models cannot pass the model step.
     await userEvent.click(dialog.getByRole("combobox").first());
     await userEvent.click(page.getByRole("option", { name: "Provider Empty" }));

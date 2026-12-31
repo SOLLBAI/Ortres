@@ -112,15 +112,24 @@ impl AgentsPage {
             && self.read_at.get(&row.key).is_none_or(|seen| at > seen)
     }
 
-    /// Whether a question waits in one of the row's sessions, and whether it needs the user.
-    fn needs_you(workspace: &Workspace, row: &Row) -> (bool, bool) {
+    /// Whether a question or a plan of the row waits, and whether the row needs the user.
+    pub(super) fn needs_you(workspace: &Workspace, row: &Row) -> (bool, bool) {
         let asks = |thread: &Value| thread_activity(thread) == Activity::NeedsYou;
-        let waiting = row
+        let doc = match &row.project_id {
+            Some(project) => workspace.other(project),
+            None => Some(workspace.doc()),
+        };
+        let proposes = doc.is_some_and(|doc| {
+            let ids = row.sessions.iter().map(|session| session.agent_id.as_str());
+            document::waits_for_approval(doc, ids)
+        });
+        let asking = row
             .sessions
             .iter()
             .filter_map(|session| workspace.thread(session.thread_id.as_deref()?))
             .any(asks)
             || rows::agent_sessions(workspace, row).into_iter().any(asks);
+        let waiting = proposes || asking;
         let failed = row
             .sessions
             .iter()
@@ -1003,7 +1012,8 @@ fn model_line(
     theme: &Theme,
 ) -> Div {
     let detail = session.detail(state, team, thread);
-    let brand = (detail == session.short_model())
+    let brand = detail
+        .ends_with(&format!("· {}", session.short_model()))
         .then(|| BrandIcon::of(&session.driver))
         .flatten();
     let color = if state == SessionState::Failed {

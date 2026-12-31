@@ -100,11 +100,21 @@ impl Session {
             _ => {
                 let given = format!("{team} · {}", self.name);
                 let title = thread.map(|thread| text(thread, "title").trim());
-                match title.filter(|title| !title.is_empty() && *title != given) {
-                    Some(title) => title.to_owned(),
-                    None if !self.model.trim().is_empty() => self.short_model().to_owned(),
-                    None if !self.runtime.is_empty() => self.runtime.clone(),
-                    None => s::IDLE.to_owned(),
+                let about = match title.filter(|title| !title.is_empty() && *title != given) {
+                    Some(title) => title,
+                    None if !self.model.trim().is_empty() => self.short_model(),
+                    None => &self.runtime,
+                };
+                // The state in words comes before what the member is or runs on.
+                let word = if self.status == Status::Completed {
+                    s::STATUS_DONE
+                } else {
+                    s::IDLE
+                };
+                if about.is_empty() {
+                    word.to_owned()
+                } else {
+                    format!("{word} · {about}")
                 }
             }
         }
@@ -304,5 +314,35 @@ pub fn elapsed(started_at: &str, now: i64) -> String {
         (0..60, _) => format!("{seconds}s"),
         (_, 0..60) => format!("{minutes}m"),
         _ => format!("{}h {}m", minutes / 60, minutes % 60),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    #[test]
+    fn a_member_at_rest_says_so_before_its_model() {
+        let mut session = Session {
+            agent_id: "leo".into(),
+            thread_id: Some("thread-leo".into()),
+            name: "Leo".into(),
+            color: String::new(),
+            avatar: None,
+            role: "Backend developer".into(),
+            runtime: "Codex · gpt-5".into(),
+            model: "router/openai/gpt-5".into(),
+            driver: String::new(),
+            badge: None,
+            status: Status::Idle,
+            task: None,
+            started_at: None,
+        };
+        let line = |session: &Session| session.detail(SessionState::Idle, "Shop", None);
+        assert_eq!(line(&session), "Idle · gpt-5");
+        session.status = Status::Completed;
+        assert_eq!(line(&session), "Done · gpt-5");
     }
 }

@@ -114,7 +114,7 @@ describe("TeamSettingsFrame", () => {
 
       await userEvent.click(dialog.getByRole("button", { name: "Code" }));
       await expect
-        .element(dialog.getByText("Each member works in its own git worktree"))
+        .element(dialog.getByText("Each member works in its own copy of the project"))
         .toBeVisible();
       await expect.element(dialog.getByText("Ask me first")).not.toBeInTheDocument();
     });

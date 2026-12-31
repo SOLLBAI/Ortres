@@ -72,6 +72,16 @@ pub fn members<'a>(doc: &'a Value, group_id: &str) -> Vec<&'a Value> {
         .collect()
 }
 
+/// Whether a plan or workflow that one of these agents proposed waits for the user's answer.
+pub fn waits_for_approval<'a>(doc: &Value, mut agents: impl Iterator<Item = &'a str>) -> bool {
+    let proposals = list(doc, "proposals");
+    agents.any(|id| {
+        proposals
+            .iter()
+            .any(|proposal| text(proposal, "createdBy") == id)
+    })
+}
+
 pub fn messages<'a>(doc: &'a Value, conversation: &str) -> &'a [Value] {
     doc.get("messages")
         .map(|messages| list(messages, conversation))

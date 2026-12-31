@@ -137,6 +137,12 @@ impl AgentFields {
             .is_some_and(|line| line.state.focus_handle(cx).is_focused(window))
     }
 
+    /// Whether the field of `key` has been drawn.
+    #[cfg(test)]
+    pub fn drew(&self, key: &str) -> bool {
+        self.lines.contains_key(key)
+    }
+
     pub fn line(
         &mut self,
         key: &'static str,

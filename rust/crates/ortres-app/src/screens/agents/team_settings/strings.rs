@@ -52,14 +52,13 @@ pub const PACE: &str = "Pace";
 pub const PACE_HINT: &str = "How fast the team answers and how much it does per message.";
 pub const REPLY_AFTER: &str = "Reply after your last message";
 pub const REPLY_AFTER_HINT: &str = "Waiting lets you send several messages in a row; the team gets them together as one. Right away answers each message as it arrives.";
-pub const ROUNDS: &str = "Rounds";
-pub const ROUNDS_HINT: &str = "How many rounds of hand-offs one message may start. A hand-off to another member is one round; after this many, the team stops passing work on and reports back.";
+pub const ROUNDS: &str = "Times work is passed on";
+pub const ROUNDS_HINT: &str = "How many times members may pass work on to each other for one message of yours. After that the team stops and reports back.";
 pub const UP_TO: &str = "Up to {count}";
-pub const WAKE_REPLY: &str = "Wake the manager after a member replies";
-pub const WAKE_REPLY_HINT: &str = "While other members still work, replies that come in within this wait wake the manager once. Right away tells it about each reply as it comes in. The last reply always wakes it right away.";
-pub const WAKE_QUEUE: &str = "Wake the manager for queued tasks";
-pub const WAKE_QUEUE_HINT: &str =
-    "Waking it more often checks results sooner and costs more tokens.";
+pub const WAKE_REPLY: &str = "Tell the manager about replies";
+pub const WAKE_REPLY_HINT: &str = "While other members still work, replies that come in within this wait reach the manager together. Right away tells it about each reply as it comes in. The last reply always reaches it right away.";
+pub const WAKE_QUEUE: &str = "When the manager checks waiting tasks";
+pub const WAKE_QUEUE_HINT: &str = "Checking more often finds results sooner and costs more.";
 pub const INVOLVEMENT: [(&str, &str); 3] = [
     ("low", "Only for problems and the end"),
     ("balanced", "Also for reviews and a low queue"),
@@ -82,7 +81,7 @@ pub const TAKE_OVER_HINT: &str = "The manager finishes the work with someone els
 
 pub const CODE: &str = "Code";
 pub const CODE_HINT: &str = "How members share the project's files.";
-pub const OWN_WORKTREE: &str = "Each member works in its own git worktree";
-pub const OWN_WORKTREE_HINT: &str = "Off: the manager and deputy share the project folder; members still get a worktree unless the manager marks a task worktree: false for a review, question or research. Git projects only.";
+pub const OWN_WORKTREE: &str = "Each member works in its own copy of the project";
+pub const OWN_WORKTREE_HINT: &str = "Off: the members who lead the team work directly in the project folder; other members still get their own copy, unless the manager says a review, question or research needs none. Git projects only.";
 pub const NEW_SESSION: &str = "New session for each handed-out task";
 pub const NEW_SESSION_HINT: &str = "A member's context does not pile up across tasks.";
