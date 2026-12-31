@@ -58,6 +58,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::notifications,
     },
     ScreenShot {
+        id: "updates",
+        build: crate::screens::updates,
+    },
+    ScreenShot {
         id: "controls",
         build: crate::foundation::controls,
     },

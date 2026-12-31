@@ -134,6 +134,11 @@ pub fn notifications(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     part(theme, Some(416.), view.into(), cx)
 }
 
+pub fn updates(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    let view = cx.new(ortres_app::shell::updates::Updates::recorded);
+    on_background(theme, theme.colors.sidebar, Some(288.), view.into(), cx)
+}
+
 macro_rules! recorded {
     ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
         pub fn $name(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {

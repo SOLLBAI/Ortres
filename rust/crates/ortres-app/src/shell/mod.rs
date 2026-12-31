@@ -67,6 +67,8 @@ pub struct Shell {
     connection: Option<ConnectionStatus>,
     _live: Subscription,
     _notifications: Entity<notifications::Coordinator>,
+    /// Provider updates, at the foot of the sidebar.
+    updates: Entity<updates::Updates>,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -100,6 +102,7 @@ impl Shell {
             }
         });
         let notifications = notifications::start(window, cx);
+        let updates = cx.new(updates::Updates::new);
         Self {
             navigator: Navigator::new(Route::parse("/")),
             sidebar_open: true,
@@ -118,6 +121,7 @@ impl Shell {
             connection: Live::get(cx).and_then(Live::connection),
             _live: live,
             _notifications: notifications,
+            updates,
         }
     }
 
@@ -780,6 +784,7 @@ impl Shell {
                     .child(new_project),
             )
             .child(div().flex_1().min_h_0().w_full().child(threads))
+            .child(self.updates.clone())
             .into_any_element()
     }
 
