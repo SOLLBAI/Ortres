@@ -205,8 +205,7 @@ pub fn project_title(value: &str) -> String {
         Some((_, _, segments)) => segments.last().map(|it| (*it).to_owned()),
         None => normalized
             .split(['/', '\\'])
-            .filter(|part| !part.is_empty())
-            .next_back()
+            .rfind(|part| !part.is_empty())
             .map(str::to_owned),
     };
     last.unwrap_or(normalized)

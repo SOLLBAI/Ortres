@@ -54,8 +54,7 @@ pub fn name(clone: &Value) -> &str {
         let path = clone.get("destinationPath").and_then(Value::as_str);
         let path = path.unwrap_or_default();
         path.split(['/', '\\'])
-            .filter(|part| !part.is_empty())
-            .next_back()
+            .rfind(|part| !part.is_empty())
             .unwrap_or(path)
     })
 }

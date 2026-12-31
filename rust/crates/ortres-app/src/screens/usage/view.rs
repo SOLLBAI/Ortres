@@ -250,12 +250,12 @@ impl UsageScreen {
         }
     }
 
-    fn muted(&self) -> Hsla {
+    fn quiet(&self) -> Hsla {
         self.theme.colors.muted_foreground
     }
 
     fn small(&self, text: impl Into<SharedString>) -> Div {
-        div().text_xs().text_color(self.muted()).child(text.into())
+        div().text_xs().text_color(self.quiet()).child(text.into())
     }
 
     fn heading(&self, text: impl Into<SharedString>) -> Div {
@@ -270,7 +270,7 @@ impl UsageScreen {
             .py_12()
             .text_center()
             .text_sm()
-            .text_color(self.muted())
+            .text_color(self.quiet())
             .child(text.into())
     }
 
@@ -314,7 +314,7 @@ impl UsageScreen {
 
     fn header(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
         let limits = self.model.metric() == UsageMetric::Limits;
-        let slash = || div().text_color(self.muted().opacity(0.5)).child("/");
+        let slash = || div().text_color(self.quiet().opacity(0.5)).child("/");
         let view = cx.weak_entity();
         let periods = (!limits).then(|| {
             let view = view.clone();
@@ -367,7 +367,7 @@ impl UsageScreen {
                 h_flex()
                     .gap_2()
                     .child(slash())
-                    .child(div().truncate().text_color(self.muted()).child(label))
+                    .child(div().truncate().text_color(self.quiet()).child(label))
             }))
             .child(slash())
             .child(self.provider_filter(cx));
@@ -766,7 +766,7 @@ impl UsageScreen {
             )
             .py_2()
             .text_xs()
-            .text_color(self.muted());
+            .text_color(self.quiet());
         let range = self
             .model
             .visible_model_range(self.scroll_top, self.viewport_height);
@@ -802,7 +802,7 @@ impl UsageScreen {
                             .models
                             .iter()
                             .find(|it| it.key() == key)
-                            .map_or(self.muted(), |it| it.provider.color(&self.theme));
+                            .map_or(self.quiet(), |it| it.provider.color(&self.theme));
                         name.child(div().h_0p5().w(px(width.max(8.))).rounded_full().bg(color))
                     });
                 let hover = self.theme.colors.muted.opacity(0.5);
@@ -814,7 +814,7 @@ impl UsageScreen {
                         (
                             64.,
                             cell(share.map(|it| format_percent(it, 1)).unwrap_or_default())
-                                .text_color(self.muted()),
+                                .text_color(self.quiet()),
                         ),
                         (80., cell(format_tokens(model.total_tokens))),
                     ],
@@ -851,10 +851,10 @@ impl UsageScreen {
         let row = |first: String, costs: Vec<String>, total: String, tokens: String| {
             let mut cells: Vec<(f32, Div)> = costs
                 .into_iter()
-                .map(|cost| (80., div().text_color(self.muted()).child(cost)))
+                .map(|cost| (80., div().text_color(self.quiet()).child(cost)))
                 .collect();
             cells.push((90., div().child(total)));
-            cells.push((80., div().text_color(self.muted()).child(tokens)));
+            cells.push((80., div().text_color(self.quiet()).child(tokens)));
             self.line(div().child(first).into_any_element(), cells)
                 .py_2()
         };
@@ -868,7 +868,7 @@ impl UsageScreen {
             copy::TOKENS.to_owned(),
         )
         .text_xs()
-        .text_color(self.muted());
+        .text_color(self.quiet());
         let rows = periods.iter().rev().map(|period| {
             let costs = active.iter().map(|provider| {
                 let entry = period.by_provider.get(provider);
@@ -1027,7 +1027,7 @@ impl UsageScreen {
                 let messages = self.model.source_messages.iter().map(|message| {
                     div()
                         .text_sm()
-                        .text_color(self.muted())
+                        .text_color(self.quiet())
                         .child(message.clone())
                 });
                 let left = self
