@@ -66,6 +66,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_chat,
     },
     ScreenShot {
+        id: "settings-skills",
+        build: crate::screens::settings_skills,
+    },
+    ScreenShot {
         id: "settings-threads",
         build: crate::screens::settings_threads,
     },

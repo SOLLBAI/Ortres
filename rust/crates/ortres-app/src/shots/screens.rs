@@ -236,6 +236,11 @@ pub fn settings_archived(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
         .into()
 }
 
+pub fn settings_skills(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::skills::SkillsScreen::recorded)
+        .into()
+}
+
 pub fn settings_chat(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     use screens::settings::chat::{ChatScreen, Panel};
     cx.new(|cx| ChatScreen::recorded(Panel::Chat, window, cx))

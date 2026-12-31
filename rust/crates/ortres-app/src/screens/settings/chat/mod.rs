@@ -525,7 +525,7 @@ impl ChatScreen {
                 .disabled(stored.is_locked(Place::Server))
                 .aria_label(copy::AUTO_SETTLE_INACTIVE)
                 .on_change(move |checked, _, cx| {
-                    let value = if checked { json!(7) } else { Value::Null };
+                    let value = if *checked { json!(7) } else { Value::Null };
                     let _ = screen.update(cx, |this, cx| {
                         fields::save(this, Place::Server, DAYS, value, cx);
                     });

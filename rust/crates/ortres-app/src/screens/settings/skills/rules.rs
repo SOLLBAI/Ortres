@@ -1,0 +1,75 @@
+//! What the app library holds and which of it can change.
+
+use serde_json::Value;
+
+use super::super::connected::{flag, list, text};
+use super::strings as copy;
+
+/// `project` and `harness` assets belong to that folder or harness, everything else to the app.
+pub fn is_shared_skill(skill: &Value) -> bool {
+    !matches!(text(skill, "origin"), Some("project" | "harness"))
+}
+
+pub fn is_shared_server(server: &Value) -> bool {
+    text(server, "origin") != Some("project")
+}
+
+fn is_named(skill: &Value, other: &Value) -> bool {
+    let names = |it| {
+        [text(it, "slug"), text(it, "name")]
+            .into_iter()
+            .flatten()
+            .map(str::to_lowercase)
+    };
+    names(skill).any(|name| names(other).any(|other| other == name))
+}
+
+/// A skill of a project or harness that the library does not have yet; adding one it has would
+/// replace that one.
+pub fn can_add(result: &Value, skill: &Value) -> bool {
+    !is_shared_skill(skill)
+        && !list(result, "skills")
+            .iter()
+            .any(|it| is_shared_skill(it) && is_named(it, skill))
+}
+
+/// `marketplaceItemSlug`
+fn item_slug(id: &str) -> String {
+    let name = id.split_once(':').map_or(id, |(_, name)| name);
+    let is_kept = |it: char| it.is_ascii_alphanumeric() || matches!(it, '.' | '_' | '-');
+    let mut slug = String::new();
+    let mut was_kept = true;
+    for it in name.chars() {
+        if is_kept(it) {
+            slug.push(it);
+        } else if was_kept {
+            slug.push('-');
+        }
+        was_kept = is_kept(it);
+    }
+    slug.to_lowercase()
+}
+
+/// `skillUpdateItem`: the marketplace item that has a newer version of a skill.
+pub fn update_item<'a>(marketplace: &'a Value, skill: &Value) -> Option<&'a str> {
+    let slug = text(skill, "slug")?.to_lowercase();
+    list(marketplace, "items")
+        .iter()
+        .filter(|item| {
+            text(item, "category") == Some("skill")
+                && flag(&item["installation"], "updateAvailable") == Some(true)
+        })
+        .filter_map(|item| text(item, "id"))
+        .find(|id| item_slug(id) == slug)
+}
+
+/// What a failed call says. A server from before the app library does not know the request.
+pub fn failure(error: &str, otherwise: &'static str) -> String {
+    if error.contains("Unknown request tag") {
+        copy::RESTART_REQUIRED_MESSAGE.to_owned()
+    } else if error.is_empty() {
+        otherwise.to_owned()
+    } else {
+        error.to_owned()
+    }
+}
