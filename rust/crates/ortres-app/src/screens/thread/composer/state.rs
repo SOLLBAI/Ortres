@@ -28,6 +28,7 @@ use super::thread_info::ThreadInfo;
 use crate::data::{ORCHESTRATION_OPERATE, PermissionStatus};
 use crate::live::Live;
 use crate::screens::thread::banners::state::Banners;
+use crate::screens::thread::git::bar::BranchBar;
 use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
 use crate::screens::thread::queue::stash;
 use crate::screens::thread::queue::state::Queue;
@@ -130,6 +131,8 @@ pub struct Composer {
     pub next_attachment: u64,
     /// The id a new thread gets, kept when its message has to be sent again.
     pub new_thread_id: Option<String>,
+    /// Set for a send after which a new thread opens (`composer.sendAndNewThread`).
+    pub then_new: bool,
     /// The run that is being stopped.
     pub stopping: Option<String>,
     pub picks: Picks,
@@ -146,6 +149,8 @@ pub struct Composer {
     pub menu: Menu,
     pub requests: Requests,
     pub queue: Queue,
+    /// Where the thread works, drawn under the box.
+    pub strip: Option<Entity<BranchBar>>,
     pub banners: Banners,
     pub recalled: Option<Recalled>,
     _stash: Subscription,
@@ -171,6 +176,7 @@ impl Composer {
             drafts: HashMap::new(),
             next_attachment: 0,
             new_thread_id: None,
+            then_new: false,
             stopping: None,
             picks: Picks::default(),
             uncertain: HashSet::new(),
@@ -182,6 +188,7 @@ impl Composer {
             menu: Menu::default(),
             requests: Requests::default(),
             queue: Queue::default(),
+            strip: None,
             banners: Banners::default(),
             recalled: None,
             _stash: stash_changes(window, cx),
@@ -509,6 +516,11 @@ impl Composer {
                 self.close_popup(window, cx);
             }
             "modelPicker.toggle" => self.open_models(window, cx),
+            "composer.focus" => {
+                let id = self.active_box();
+                let input = self.draft(&id, window, cx).input.clone();
+                input.update(cx, |input, cx| input.focus(window, cx));
+            }
             _ => {}
         }
     }

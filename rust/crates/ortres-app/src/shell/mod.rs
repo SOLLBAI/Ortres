@@ -50,7 +50,7 @@ use crate::live::Live;
 use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
-use crate::screens::thread::page::{ThreadEvent, ThreadPage};
+use crate::screens::thread::page::{Layout, ThreadEvent, ThreadPage, thread_of};
 use crate::screens::usage::UsageScreen;
 use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
@@ -216,6 +216,8 @@ impl Shell {
             }
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
+        // The title bar's layout buttons show what is open.
+        cx.observe_global::<Layout>(|_, cx| cx.notify()).detach();
         let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
         let notifications = notifications::attach(window, cx);
         let updates = cx.new(updates::Updates::new);
@@ -572,6 +574,13 @@ impl Shell {
             "composer.increaseEffort",
             "composer.decreaseEffort",
             "modelPicker.toggle",
+            // The panel and the branch bar watch the keys themselves.
+            "threadPanel.toggle",
+            "workspace.focusNext",
+            "workspace.focusPrevious",
+            "composer.branch",
+            "composer.workspace",
+            "composer.previousWorktree",
         ];
         if let Some(command) = in_thread.into_iter().find(|held| *held == command) {
             if let Some(page) = main.and_then(|page| page.downcast::<ThreadPage>().ok()) {
@@ -598,6 +607,12 @@ impl Shell {
             CommandAction::OpenOverlay(screen_id) => {
                 if screen_id == "D8" {
                     self.toggle_search(SearchMode::Files, window, cx);
+                } else if screen_id == "C12" {
+                    Layout::toggle_details(cx);
+                } else if screen_id == "C5" && self.route().has_thread() {
+                    if let Some(thread) = thread_of(self.route()).1 {
+                        Layout::press_right_panel(&thread, cx);
+                    }
                 } else if screen_id == "U7" {
                     self.navigate_to_screen("U7", cx);
                 } else if screen_id == palette::SCREEN_ID {
@@ -801,14 +816,18 @@ impl Shell {
                 },
             ));
 
-        let bar = self.window_bar(theme).child(
-            h_flex()
-                .items_center()
-                .h_full()
-                .gap_2()
-                .child(wordmark::mark().size_7().flex_none())
-                .child(nav),
-        );
+        let buttons = self.layout_buttons(cx);
+        let bar = self
+            .window_bar(theme)
+            .child(
+                h_flex()
+                    .items_center()
+                    .h_full()
+                    .gap_2()
+                    .child(wordmark::mark().size_7().flex_none())
+                    .child(nav),
+            )
+            .children(buttons);
         div()
             .relative()
             .flex_shrink_0()
@@ -827,6 +846,71 @@ impl Shell {
                     .child(search),
             )
             .into_any_element()
+    }
+
+    /// `PanelLayoutControls`: the thread details, the terminal drawer and the right panel,
+    /// before the window's own buttons. Only a chat has them.
+    fn layout_buttons(&mut self, cx: &mut Context<Self>) -> Option<Div> {
+        let route = self.route();
+        if !route.has_thread() && !matches!(route.pathname(), "/" | "/new") {
+            return None;
+        }
+        let thread = thread_of(route).1;
+        let details_on = Layout::details_shown(cx);
+        let panel_on = thread
+            .as_deref()
+            .is_some_and(|thread| Layout::panel_open(thread, cx));
+        let button = |id: &'static str, icon: IconName, name: &'static str, on: bool| {
+            IconButton::new(id, icon)
+                .label(name)
+                .tooltip(name)
+                .size(ButtonSize::IconSm)
+                .variant(if on {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::GhostMuted
+                })
+        };
+        let details = button(
+            "titlebar-details",
+            IconName::SquareMenu,
+            "Toggle thread details panel",
+            details_on,
+        )
+        .on_click(cx.listener(|_, _, _, cx| {
+            Layout::toggle_details(cx);
+            cx.notify();
+        }));
+        // The terminal drawer is not built yet.
+        let terminal = button(
+            "titlebar-terminal",
+            IconName::PanelBottom,
+            "Toggle terminal drawer",
+            false,
+        )
+        .disabled(true);
+        let is_new = thread.is_none();
+        let panel = button(
+            "titlebar-panel",
+            IconName::PanelRight,
+            "Toggle right panel",
+            panel_on,
+        )
+        .disabled(is_new)
+        .on_click(cx.listener(move |_, _, _, cx| {
+            if let Some(thread) = &thread {
+                Layout::press_right_panel(thread, cx);
+                cx.notify();
+            }
+        }));
+        let cluster = div().ml_auto().flex().items_center().gap_1().mr_2();
+        Some(
+            cluster
+                .occlude()
+                .child(details)
+                .child(terminal)
+                .child(panel),
+        )
     }
 
     /// The window's own title bar: it moves the window, and on Windows and Linux holds its
@@ -1052,7 +1136,7 @@ impl Shell {
             });
             let config = self.config.clone();
             nav.update(cx, |nav, _| nav.show(theme, pathname, config));
-            let body = settings_nav::body(theme, nav, pathname, page, window);
+            let body = settings_nav::body(theme, nav, pathname, page, window, cx);
             (settings_nav::strings::SETTINGS, body)
         };
         modal::frame(theme, label, content, &self.sheet_focus, window)

@@ -4,16 +4,72 @@
 //! nothing to show there. Parts never reach into each other: they read the shared
 //! [`ThreadContext`] and tell the others through its [`ThreadEvent`]s.
 
+use std::collections::HashSet;
+
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::OpenThread;
 
 use super::find::{self, FindMatch};
+use super::panel::details::DetailsView;
 use super::{banners, composer, git, panel, queue, requests, timeline};
 use crate::live::Live;
 use crate::shell::Shell;
 use crate::shell::route::Route;
 use crate::theme::Theme;
+
+/// What the title bar's layout buttons and the panels of the page know of each other.
+pub struct Layout {
+    /// Whether the thread details float over the page.
+    pub details: bool,
+    /// The threads whose right panel is open.
+    pub open_panels: HashSet<String>,
+    /// How often the right panel button was pressed, and for which thread.
+    pub right_presses: u32,
+    pub right_for: String,
+}
+
+impl Default for Layout {
+    fn default() -> Self {
+        Self {
+            details: true,
+            open_panels: HashSet::new(),
+            right_presses: 0,
+            right_for: String::new(),
+        }
+    }
+}
+
+impl Global for Layout {}
+
+impl Layout {
+    pub fn details_shown(cx: &App) -> bool {
+        cx.try_global::<Self>().is_none_or(|layout| layout.details)
+    }
+
+    pub fn panel_open(thread: &str, cx: &App) -> bool {
+        let layout = cx.try_global::<Self>();
+        layout.is_some_and(|layout| layout.open_panels.contains(thread))
+    }
+
+    pub fn toggle_details(cx: &mut App) {
+        let layout = cx.default_global::<Self>();
+        layout.details = !layout.details;
+    }
+
+    pub fn press_right_panel(thread: &str, cx: &mut App) {
+        let layout = cx.default_global::<Self>();
+        layout.right_presses += 1;
+        thread.clone_into(&mut layout.right_for);
+    }
+}
+
+/// The card of the details, and the room it takes beside the message lane, as the web has them.
+const CARD_WIDTH: f32 = 278.;
+const CARD_END: f32 = 13.;
+const CARD_ROOM: f32 = CARD_END + CARD_WIDTH + 33.;
+/// A narrower chat has no room to show the card.
+const CARD_FROM: f32 = 900.;
 
 /// A tab of the right panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,7 +208,7 @@ fn open_timeline(thread_id: Option<&str>, cx: &App) -> Option<OpenThread> {
 }
 
 /// `/<environmentId>/<threadId>`; everything else is a new thread.
-fn thread_of(route: &Route) -> (Option<String>, Option<String>) {
+pub(crate) fn thread_of(route: &Route) -> (Option<String>, Option<String>) {
     let mut segments = route.pathname().split('/').skip(1);
     match (segments.next(), segments.next(), segments.next()) {
         (Some(environment), Some(thread), None)
@@ -178,6 +234,10 @@ pub struct ThreadPage {
     queue: Option<AnyView>,
     composer: Option<AnyView>,
     panel: Option<AnyView>,
+    card: Entity<DetailsView>,
+    /// The width of the chat column as last laid out.
+    chat_width: Pixels,
+    _layout: Subscription,
 }
 
 impl ThreadPage {
@@ -193,6 +253,9 @@ impl ThreadPage {
             queue: queue::part(&context, window, cx),
             composer: composer::part(&context, window, cx),
             panel: panel::part(&context, window, cx),
+            card: cx.new(|cx| DetailsView::new(context.clone(), window, cx).as_card()),
+            chat_width: px(0.),
+            _layout: cx.observe_global::<Layout>(|_, cx| cx.notify()),
             context,
         }
     }
@@ -204,14 +267,46 @@ impl ThreadPage {
 
 impl Render for ThreadPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let is_new = self.context.read(cx).thread_id().is_none();
-        let chat = div()
+        let theme = Theme::installed(cx);
+        let sizes = theme.sizes;
+        let context = self.context.read(cx);
+        let is_new = context.thread_id().is_none();
+        let thread = context.thread_id().unwrap_or_default().to_owned();
+        let width = f32::from(self.chat_width);
+        let card = width >= CARD_FROM
+            && Layout::details_shown(cx)
+            && !Layout::panel_open(&thread, cx)
+            && self.card.read(cx).has_project();
+        // The lane moves aside only as far as the card would cover it.
+        let lane = f32::from(sizes.chat_content_max_width);
+        let overlap = width / 2. + lane / 2. - (width - CARD_ROOM);
+        let aside = if card {
+            (2. * overlap).clamp(0., CARD_ROOM)
+        } else {
+            0.
+        };
+        let entity = cx.entity();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let width = bounds.size.width;
+                if entity.read(cx).chat_width != width {
+                    cx.defer(move |cx| {
+                        entity.update(cx, |this, cx| {
+                            this.chat_width = width;
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+            |_, (), _, _| {},
+        );
+        let lane = div()
             .flex()
             .flex_col()
             .flex_1()
-            .min_w_0()
-            .h_full()
-            .children(self.git.clone())
+            .min_h_0()
+            .w_full()
+            .pr(px(aside))
             .children(self.banners.clone())
             .when(!is_new, |chat| {
                 chat.child(
@@ -231,6 +326,34 @@ impl Render for ThreadPage {
             .children(self.composer.clone())
             .when(is_new, |chat| {
                 chat.child(div().flex_1().flex_basis(px(HERO_HEIGHT)).min_h_0())
+            });
+        let chat = div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(measure.absolute().inset_0())
+            .children(self.git.clone())
+            .child(lane)
+            .when(card, |chat| {
+                chat.child(
+                    div()
+                        .absolute()
+                        .top(sizes.workspace_topbar_height + px(13.))
+                        .right(px(CARD_END))
+                        .w(px(CARD_WIDTH))
+                        .max_h(relative(0.8))
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .rounded(sizes.radius_2xl)
+                        .border_1()
+                        .border_color(theme.colors.border)
+                        .bg(theme.colors.card)
+                        .child(self.card.clone()),
+                )
             });
         div()
             .flex()

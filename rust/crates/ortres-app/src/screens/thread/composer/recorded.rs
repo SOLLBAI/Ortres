@@ -324,6 +324,12 @@ pub fn asking_page() -> Value {
             "text": "I will look at what is outdated first, then update the lock file." })
         ),
         step(
+            "p",
+            "proposed_plan",
+            json!({
+            "markdown": "# Update the workspace\n\n1. List what is outdated\n2. Update the lock file\n3. Run the tests" })
+        ),
+        step(
             "c",
             "command_execution",
             json!({ "input": "cargo tree --depth 1" })
@@ -431,6 +437,11 @@ pub fn scene(scene: Scene, window: &mut Window, cx: &mut App) -> AnyView {
                 view
             })
         });
+    if matches!(scene, Scene::NewThread | Scene::Page) {
+        let new_thread = scene == Scene::NewThread;
+        let strip = crate::screens::thread::git::recorded_strip(new_thread, cx);
+        composer.update(cx, |composer, _| composer.strip = Some(strip));
+    }
     let mut draws: Vec<super::state::Draw> = vec![Composer::draw_banners];
     if scene == Scene::Banners {
         draws.push(draw_setup);

@@ -224,18 +224,22 @@ impl Composer {
             .role(Role::Group)
             .aria_label(title)
             .flex_none()
-            .py_1()
+            // The frame of a work row (`WorkLogRow`), so that the icons line up.
+            .px_0p5()
+            .py_0p5()
             .child(
                 div()
                     .flex()
                     .items_start()
-                    .gap(px(14.))
+                    .gap_1p5()
                     .child(
                         div()
                             .flex_none()
+                            .w_6()
                             .h(px(20.))
                             .flex()
                             .items_center()
+                            .justify_center()
                             .child(Icon::new(icon).size(px(16.)).text_color(colors.icon_muted)),
                     )
                     .child(

@@ -2,6 +2,7 @@
 //! close button (`SettingsSidebarNav.tsx` and the settings route layout).
 
 mod model;
+mod restore;
 pub mod strings;
 #[cfg(test)]
 mod tests;
@@ -436,6 +437,7 @@ pub fn body(
     pathname: &str,
     page: AnyElement,
     window: &Window,
+    cx: &App,
 ) -> AnyElement {
     let colors = &theme.colors;
     let narrow = window.viewport_size().width < px(NARROW);
@@ -464,6 +466,9 @@ pub fn body(
         .border_color(colors.border)
         .child(crumbs)
         .child(div().flex_1())
+        .when(pathname == "/settings/general", |header| {
+            header.child(restore::button(cx))
+        })
         .child(modal::close_button());
     h_flex()
         .relative()
