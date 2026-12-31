@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- plain file work for a command line tool.
+// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- plain file work for a command line tool.
 // The licence texts that the packages of the native app carry in `licenses`: Ortres's own,
 // the fonts', and those of every crate in its programs, the kit's icons among them.
 import * as NodeChildProcess from "node:child_process";
