@@ -383,6 +383,13 @@ impl Composer {
         cx.notify();
     }
 
+    pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        let input = self
+            .active_draft()
+            .map(|draft| draft.input.focus_handle(cx));
+        input.is_some_and(|focus| focus.is_focused(window))
+    }
+
     /// Writes over the selection of the box on screen.
     pub fn insert(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.active_box();

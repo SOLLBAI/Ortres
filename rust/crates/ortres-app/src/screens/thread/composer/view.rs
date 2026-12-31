@@ -306,6 +306,14 @@ impl Composer {
                     self.edit_queued(&run_id, window, cx);
                 }
             }
+            "v" if held.secondary(cx) && held.shift && !held.alt => {
+                let text = cx.read_from_clipboard().and_then(|item| item.text());
+                match text {
+                    // Pasted as text however large, instead of as a file.
+                    Some(text) if self.is_typing(window, cx) => self.insert(&text, window, cx),
+                    _ => return,
+                }
+            }
             _ => return,
         }
         cx.stop_propagation();
