@@ -3,13 +3,19 @@
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::*;
+use serde_json::json;
 
+use super::super::connected::Notice;
 use super::{
-    AccessState, AgentProfile, AgentProfileIssue, AgentProfilesModel, EnvironmentLoad,
-    EnvironmentProfiles, INTERACTION_MODE_OPTIONS, OnAction, RUNTIME_MODE_OPTIONS,
-    agent_profile_draft_problem, copy, interaction_mode_label, issue_reason_label,
-    runtime_mode_label, split_agent_profiles,
+    AGENT_PROFILE_DESCRIPTION_MAX_LENGTH, AGENT_PROFILE_ICON_MAX_LENGTH,
+    AGENT_PROFILE_NAME_MAX_LENGTH, AccessState, AgentProfile, AgentProfileAction,
+    AgentProfileIssue, AgentProfilesModel, EnvironmentLoad, EnvironmentProfiles,
+    INTERACTION_MODE_OPTIONS, OnAction, RUNTIME_MODE_OPTIONS, agent_profile_draft_problem, copy,
+    fits, interaction_mode_label, issue_reason_label, runtime_mode_label, server,
+    split_agent_profiles,
 };
+use crate::data::StreamWatch;
+use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
     ActionMenu, AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice,
@@ -33,6 +39,15 @@ pub struct AgentProfilesScreen {
     model: AgentProfilesModel,
     on_action: OnAction,
     editor: Option<Editor>,
+    alert: Option<Notice>,
+    live: Option<Following>,
+}
+
+/// The subscription of a connected screen.
+struct Following {
+    watch: Option<StreamWatch>,
+    asked: bool,
+    _changes: Subscription,
 }
 
 impl AgentProfilesScreen {
@@ -42,7 +57,149 @@ impl AgentProfilesScreen {
             model,
             on_action,
             editor: None,
+            alert: None,
+            live: None,
         }
+    }
+
+    /// The screen on the active server.
+    pub fn live(theme: Theme, cx: &mut Context<Self>) -> Self {
+        let (state, label, can_manage) = server(cx);
+        let model = AgentProfilesModel::from_server(&state, &label, can_manage, None, None);
+        let mut screen = Self::new(theme, model, std::sync::Arc::new(|_| {}));
+        screen.live = Some(Following {
+            watch: None,
+            asked: false,
+            _changes: cx.observe_global::<Live>(|this: &mut Self, cx| this.follow(cx)),
+        });
+        screen.follow(cx);
+        screen
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let (state, label, can_manage) = server(cx);
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        if state != super::ServerState::Ready {
+            live.watch = None;
+            live.asked = false;
+        } else if !live.asked {
+            live.asked = true;
+            live::run(
+                cx,
+                |data| async move { data.watch_agent_profiles(None).await },
+                |this: &mut Self, watch, cx| {
+                    if let Some(live) = &mut this.live {
+                        match watch {
+                            Ok(watch) => live.watch = Some(watch),
+                            Err(error) => {
+                                this.alert = Some(Notice::error(copy::COULD_NOT_LOAD, error));
+                            }
+                        }
+                    }
+                    cx.notify();
+                },
+            );
+        }
+        let watch = self.live.as_ref().and_then(|live| live.watch.as_ref());
+        let latest = watch.and_then(StreamWatch::latest);
+        let error = watch.and_then(StreamWatch::error);
+        let server =
+            AgentProfilesModel::from_server(&state, &label, can_manage, latest.as_ref(), error);
+        if self.model.follow(server) {
+            cx.notify();
+        }
+    }
+
+    /// Runs a change of the model and sends what it asked for.
+    fn act(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut AgentProfilesModel, &OnAction),
+    ) {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&asked);
+        let collect: OnAction = std::sync::Arc::new(move |action| {
+            if let Ok(mut held) = sink.lock() {
+                held.push(action);
+            }
+        });
+        change(&mut self.model, &collect);
+        let actions = asked
+            .lock()
+            .map(|mut held| std::mem::take(&mut *held))
+            .unwrap_or_default();
+        for action in actions {
+            (self.on_action)(action.clone());
+            if self.live.is_some() {
+                self.send(action, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    fn send(&mut self, action: AgentProfileAction, cx: &mut Context<Self>) {
+        let (method, input) = match action {
+            AgentProfileAction::Create { fields, .. } => {
+                ("agentProfiles.create", fields.to_input())
+            }
+            AgentProfileAction::Update {
+                id,
+                expected_revision,
+                fields,
+                ..
+            } => {
+                let mut input = fields.to_input();
+                input["id"] = json!(id);
+                input["expectedRevision"] = json!(expected_revision);
+                ("agentProfiles.update", input)
+            }
+            AgentProfileAction::SetArchived { id, archived, .. } => {
+                let title = if archived {
+                    copy::COULD_NOT_ARCHIVE
+                } else {
+                    copy::COULD_NOT_RESTORE
+                };
+                let input = json!({ "id": id, "archived": archived });
+                return self.change("agentProfiles.setArchived", input, id, title, cx);
+            }
+            AgentProfileAction::Delete { id, .. } => {
+                let input = json!({ "id": id });
+                return self.change(
+                    "agentProfiles.delete",
+                    input,
+                    id,
+                    copy::COULD_NOT_DELETE,
+                    cx,
+                );
+            }
+            _ => return,
+        };
+        live::call(cx, method, input, |this: &mut Self, answer, cx| {
+            this.model
+                .finish_save(answer.map(|_| ()).map_err(|error| error.to_string()));
+            cx.notify();
+        });
+    }
+
+    /// A change of one profile from its row.
+    fn change(
+        &mut self,
+        method: &'static str,
+        input: serde_json::Value,
+        id: String,
+        title: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.alert = None;
+        live::call(cx, method, input, move |this: &mut Self, answer, cx| {
+            this.model.clear_archive_result(&id);
+            if let Err(error) = answer {
+                this.alert = Some(Notice::error(title, error));
+            }
+            cx.notify();
+        });
     }
 
     pub fn model(&self) -> &AgentProfilesModel {
@@ -55,16 +212,30 @@ impl AgentProfilesScreen {
             return editor.clone();
         }
         let draft = self.model.draft.clone();
-        let mut line = |value: String, placeholder: &'static str, cx: &mut Context<Self>| {
+        let mut line = |value: String,
+                        placeholder: &'static str,
+                        max_length: usize,
+                        cx: &mut Context<Self>| {
             cx.new(|cx| {
                 InputState::new(window, cx)
                     .placeholder(placeholder)
                     .default_value(value)
+                    .validate(move |text, _| fits(text, max_length))
             })
         };
-        let icon = line(draft.icon, "🤖", cx);
-        let name = line(draft.name, copy::NAME_PLACEHOLDER, cx);
-        let description = line(draft.description, "", cx);
+        let icon = line(draft.icon, "🤖", AGENT_PROFILE_ICON_MAX_LENGTH, cx);
+        let name = line(
+            draft.name,
+            copy::NAME_PLACEHOLDER,
+            AGENT_PROFILE_NAME_MAX_LENGTH,
+            cx,
+        );
+        let description = line(
+            draft.description,
+            "",
+            AGENT_PROFILE_DESCRIPTION_MAX_LENGTH,
+            cx,
+        );
         let instructions = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .placeholder(copy::INSTRUCTIONS_PLACEHOLDER)
@@ -87,9 +258,9 @@ impl AgentProfilesScreen {
         cx: &mut Context<Self>,
     ) {
         self.editor = None;
-        self.model
-            .open_editor(environment_id, profile, &self.on_action);
-        cx.notify();
+        self.act(cx, |model, on_action| {
+            model.open_editor(environment_id, profile, on_action);
+        });
     }
 
     fn new_button(
@@ -161,7 +332,9 @@ impl AgentProfilesScreen {
         )
         .disabled(!can_manage || self.model.action_busy(&profile.id));
         let screen = cx.entity();
-        if profile.instructions_visible {
+        if !profile.instructions_visible {
+            menu = menu.disabled_item(copy::EDIT);
+        } else {
             let (screen, environment_id, profile) =
                 (screen.clone(), environment_id.to_owned(), profile.clone());
             menu = menu.item(copy::EDIT, move |_, cx| {
@@ -180,9 +353,9 @@ impl AgentProfilesScreen {
             };
             menu = menu.item(label, move |_, cx| {
                 screen.update(cx, |this, cx| {
-                    this.model
-                        .set_archived(&environment_id, &profile, !archived, &this.on_action);
-                    cx.notify();
+                    this.act(cx, |model, on_action| {
+                        model.set_archived(&environment_id, &profile, !archived, on_action);
+                    });
                 });
             });
         }
@@ -190,14 +363,15 @@ impl AgentProfilesScreen {
             let (environment_id, profile) = (environment_id.to_owned(), profile.clone());
             menu = menu.item(copy::DELETE, move |_, cx| {
                 screen.update(cx, |this, cx| {
-                    this.model.request_delete(
-                        &environment_id,
-                        &profile.id,
-                        &profile.name,
-                        false,
-                        &this.on_action,
-                    );
-                    cx.notify();
+                    this.act(cx, |model, on_action| {
+                        model.request_delete(
+                            &environment_id,
+                            &profile.id,
+                            &profile.name,
+                            false,
+                            on_action,
+                        );
+                    });
                 });
             });
         }
@@ -222,9 +396,9 @@ impl AgentProfilesScreen {
         .disabled(!can_manage || self.model.action_busy(&issue.id))
         .on_click(
             cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                this.model
-                    .request_delete(&environment, &id, &id, true, &this.on_action);
-                cx.notify();
+                this.act(cx, |model, on_action| {
+                    model.request_delete(&environment, &id, &id, true, on_action);
+                });
             }),
         );
         SettingsRow::new(
@@ -307,9 +481,9 @@ impl AgentProfilesScreen {
                 .size(ButtonSize::Xs)
                 .on_click(
                     cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                        this.model
-                            .toggle_archived(&environment_id, !open, &this.on_action);
-                        cx.notify();
+                        this.act(cx, |model, on_action| {
+                            model.toggle_archived(&environment_id, !open, on_action);
+                        });
                     }),
                 );
             section = section.child(div().flex().px_2().py_1().child(toggle));
@@ -350,12 +524,19 @@ impl AgentProfilesScreen {
         });
         let draft = self.model.draft.clone();
         let editing = draft.editing.is_some();
+        let can_manage = self
+            .model
+            .editor
+            .as_ref()
+            .is_some_and(|editor| self.model.can_manage(&editor.environment_id));
 
         let label = |text: &'static str| div().text_xs().child(text);
+        let saving = self.model.saving;
         let field = |id: &'static str, text: &'static str, input: Entity<InputState>| {
             div().flex().flex_col().gap_1p5().child(label(text)).child(
                 InputField::new(id, input)
                     .size(InputSize::Sm)
+                    .disabled(saving)
                     .aria_label(text),
             )
         };
@@ -467,6 +648,7 @@ impl AgentProfilesScreen {
                     .child(
                         TextareaField::new("agent-profile-instructions", fields.instructions)
                             .invalid(length > AGENT_PROFILE_INSTRUCTIONS_MAX_LENGTH)
+                            .disabled(saving)
                             .aria_label(copy::INSTRUCTIONS),
                     ),
             )
@@ -484,8 +666,7 @@ impl AgentProfilesScreen {
             .size(ButtonSize::Sm)
             .disabled(self.model.saving)
             .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
-                this.model.close_editor(&this.on_action);
-                cx.notify();
+                this.act(cx, AgentProfilesModel::close_editor);
             }));
         let save = Button::new("agent-profile-save")
             .label(if editing {
@@ -494,15 +675,15 @@ impl AgentProfilesScreen {
                 copy::CREATE_PROFILE
             })
             .size(ButtonSize::Sm)
-            .disabled(self.model.saving || agent_profile_draft_problem(&draft).is_some())
+            .disabled(
+                self.model.saving || !can_manage || agent_profile_draft_problem(&draft).is_some(),
+            )
             .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
-                this.model.submit(&this.on_action);
-                cx.notify();
+                this.act(cx, AgentProfilesModel::submit);
             }));
         let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
             if !*open {
-                this.model.close_editor(&this.on_action);
-                cx.notify();
+                this.act(cx, AgentProfilesModel::close_editor);
             }
         });
         Dialog::new("agent-profile-editor")
@@ -521,13 +702,11 @@ impl AgentProfilesScreen {
     fn delete_dialog(&self, name: &str, cx: &mut Context<Self>) -> AlertDialog {
         let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
             if !*open {
-                this.model.cancel_delete(&this.on_action);
-                cx.notify();
+                this.act(cx, AgentProfilesModel::cancel_delete);
             }
         });
         let confirm = cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
-            this.model.confirm_delete(&this.on_action);
-            cx.notify();
+            this.act(cx, AgentProfilesModel::confirm_delete);
         });
         AlertDialog::new("agent-profile-delete")
             .open(true)
@@ -546,7 +725,8 @@ pub(super) fn status_words(profile: &AgentProfile) -> String {
     let hidden = (!profile.instructions_visible).then_some(copy::INSTRUCTIONS_HIDDEN);
     profile
         .model_selection
-        .as_deref()
+        .as_ref()
+        .and_then(|selection| selection["model"].as_str())
         .into_iter()
         .chain(hidden)
         .collect::<Vec<_>>()
@@ -600,18 +780,22 @@ impl Render for AgentProfilesScreen {
                 }
             }
         }
-        if let Some(error) = &self.model.toast_error {
-            header = header.child(
-                div()
-                    .px_4()
-                    .text_xs()
-                    .text_color(self.theme.colors.error)
-                    .child(error.clone()),
-            );
+        let mut page = SettingsPageContainer::new("settings-agent-profiles-page");
+        if let Some(alert) = &self.alert {
+            page = page.child(alert.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.alert = None;
+                cx.notify();
+            })));
         }
-        let mut page = SettingsPageContainer::new("settings-agent-profiles-page").child(header);
-        for section in sections {
-            page = page.child(section);
+        let waiting = self.live.as_ref().and_then(|_| server(cx).0.notice());
+        match waiting {
+            Some(notice) => page = page.child(notice),
+            None => {
+                page = page.child(header);
+                for section in sections {
+                    page = page.child(section);
+                }
+            }
         }
         let mut root = div().relative().size_full().child(
             div()

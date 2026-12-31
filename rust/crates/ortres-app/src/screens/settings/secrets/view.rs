@@ -4,10 +4,13 @@ use gpui_kit::component::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 
+use super::super::connected::{Notice, ServerState, update_settings};
 use super::{
-    ClassifiedSecretProvider, OnAction, RemoveTarget, SecretDialog, SecretProviderEntry,
+    ClassifiedSecretProvider, OnAction, RemoveTarget, SECRET_PROVIDER_ACCOUNT_MAX_LENGTH,
+    SECRET_PROVIDER_NAME_MAX_LENGTH, SecretAction, SecretDialog, SecretProviderEntry,
     SecretProviderTarget, SecretsModel, SecretsScreenState, classify_secret_provider, copy,
 };
+use crate::live::Live;
 use crate::theme::Theme;
 use crate::ui::{
     AlertDialog, Button, ButtonSize, ButtonVariant, Dialog, InputField, InputSize,
@@ -20,6 +23,8 @@ pub struct SecretsScreen {
     on_action: OnAction,
     /// The name and account fields of the open provider dialog.
     fields: Option<(Entity<InputState>, Entity<InputState>)>,
+    alert: Option<Notice>,
+    live: Option<Subscription>,
 }
 
 impl SecretsScreen {
@@ -29,7 +34,57 @@ impl SecretsScreen {
             model,
             on_action,
             fields: None,
+            alert: None,
+            live: None,
         }
+    }
+
+    /// The screen on the active server.
+    pub fn live(theme: Theme, cx: &mut Context<Self>) -> Self {
+        let model = SecretsModel::read(cx);
+        let mut screen = Self::new(theme, model, std::sync::Arc::new(|_| {}));
+        screen.live = Some(cx.observe_global::<Live>(|this: &mut Self, cx| {
+            let environment = SecretsModel::read(cx).environment;
+            if this.model.environment != environment {
+                this.model.environment = environment;
+                cx.notify();
+            }
+        }));
+        screen
+    }
+
+    /// Runs a change of the model and sends what it asked for.
+    fn act(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut SecretsModel, &OnAction)) {
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = std::sync::Arc::clone(&asked);
+        let collect: OnAction = std::sync::Arc::new(move |action| {
+            if let Ok(mut held) = sink.lock() {
+                held.push(action);
+            }
+        });
+        change(&mut self.model, &collect);
+        let actions = asked
+            .lock()
+            .map(|mut held| std::mem::take(&mut *held))
+            .unwrap_or_default();
+        for action in actions {
+            (self.on_action)(action.clone());
+            let SecretAction::UpdateSettings { patch, .. } = action else {
+                continue;
+            };
+            if self.live.is_none() {
+                continue;
+            }
+            self.alert = None;
+            update_settings(cx, patch.to_json(), |this: &mut Self, result, cx| {
+                this.model.busy = None;
+                if let Err(error) = result {
+                    this.alert = Some(Notice::error(copy::NOT_SAVED, error));
+                }
+                cx.notify();
+            });
+        }
+        cx.notify();
     }
 
     pub fn model(&self) -> &SecretsModel {
@@ -191,17 +246,26 @@ impl SecretsScreen {
         let (name, account) = self
             .fields
             .get_or_insert_with(|| {
-                let mut field = |value: &str, placeholder: &'static str| {
+                let mut field = |value: &str, placeholder: &'static str, max_length: usize| {
                     let value = value.to_owned();
                     cx.new(|cx| {
                         InputState::new(window, cx)
                             .placeholder(placeholder)
                             .default_value(value)
+                            .validate(move |text, _| text.encode_utf16().count() <= max_length)
                     })
                 };
                 (
-                    field(&dialog.draft.name, copy::NAME_PLACEHOLDER),
-                    field(&dialog.draft.account, copy::ACCOUNT_PLACEHOLDER),
+                    field(
+                        &dialog.draft.name,
+                        copy::NAME_PLACEHOLDER,
+                        SECRET_PROVIDER_NAME_MAX_LENGTH,
+                    ),
+                    field(
+                        &dialog.draft.account,
+                        copy::ACCOUNT_PLACEHOLDER,
+                        SECRET_PROVIDER_ACCOUNT_MAX_LENGTH,
+                    ),
                 )
             })
             .clone();
@@ -214,6 +278,7 @@ impl SecretsScreen {
             draft.account = typed.1;
         });
         let issues = self.model.visible_dialog_issues();
+        let issues_block = issues.name.is_some() || issues.account.is_some();
         let field = |id: &'static str,
                      label: &'static str,
                      input: Entity<InputState>,
@@ -275,13 +340,15 @@ impl SecretsScreen {
             |this, _| this.model.close_dialog(),
             cx,
         );
-        let save = self.button(
-            "secret-dialog-save",
-            save_label,
-            ButtonVariant::Default,
-            |this, _| this.model.save_dialog(&this.on_action),
-            cx,
-        );
+        let save = self
+            .button(
+                "secret-dialog-save",
+                save_label,
+                ButtonVariant::Default,
+                |this, cx| this.act(cx, SecretsModel::save_dialog),
+                cx,
+            )
+            .disabled(issues_block);
         let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
             if !*open {
                 this.model.close_dialog();
@@ -307,8 +374,7 @@ impl SecretsScreen {
             }
         });
         let confirm = cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
-            this.model.confirm_remove(&this.on_action);
-            cx.notify();
+            this.act(cx, SecretsModel::confirm_remove);
         });
         AlertDialog::new("secret-remove-dialog")
             .open(true)
@@ -370,15 +436,21 @@ impl Render for SecretsScreen {
             }
             SecretsScreenState::Loaded { read_only, .. } => self.providers(*read_only, cx),
         };
-        let mut page = SettingsPageContainer::new("settings-secrets-page").child(section);
-        if let Some(error) = &self.model.toast_error {
-            page = page.child(
-                div()
-                    .text_xs()
-                    .text_color(self.theme.colors.destructive)
-                    .child(error.clone()),
-            );
+        let mut page = SettingsPageContainer::new("settings-secrets-page");
+        if let Some(alert) = &self.alert {
+            page = page.child(alert.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.alert = None;
+                cx.notify();
+            })));
         }
+        let waiting = self
+            .live
+            .as_ref()
+            .and_then(|_| ServerState::read(cx).notice());
+        page = match waiting {
+            Some(notice) => page.child(notice),
+            None => page.child(section),
+        };
         let mut root = div().relative().size_full().child(
             div()
                 .id("settings-secrets")
