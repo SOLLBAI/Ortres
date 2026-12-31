@@ -1,5 +1,6 @@
-use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
+
+use crate::theme::{Appearance, Theme};
 
 /// A badge tone from the web app's `Badge`.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -56,19 +57,30 @@ impl Badge {
     }
 
     fn colors(&self, cx: &App) -> (Hsla, Hsla, Hsla) {
-        let theme = cx.theme();
+        let theme = Theme::installed(cx);
+        let colors = &theme.colors;
+        let none = colors.transparent;
+        let tint = |tone: Hsla| {
+            tone.opacity(if theme.appearance == Appearance::Dark {
+                0.16
+            } else {
+                0.08
+            })
+        };
         match self.variant {
-            BadgeVariant::Default | BadgeVariant::Secondary => {
-                (theme.secondary, theme.secondary_foreground, theme.border)
-            }
-            BadgeVariant::Destructive | BadgeVariant::Error => {
-                (theme.danger, theme.danger_foreground, theme.danger)
-            }
-            BadgeVariant::Info => (theme.info, theme.info_foreground, theme.info),
-            BadgeVariant::Success => (theme.success, theme.success_foreground, theme.success),
-            BadgeVariant::Warning => (theme.warning, theme.warning_foreground, theme.warning),
+            BadgeVariant::Default => (colors.primary, colors.primary_foreground, none),
+            BadgeVariant::Secondary => (colors.secondary, colors.secondary_foreground, none),
+            BadgeVariant::Destructive => (colors.destructive, colors.primary_foreground, none),
+            BadgeVariant::Error => (
+                tint(colors.destructive),
+                colors.destructive_foreground,
+                none,
+            ),
+            BadgeVariant::Info => (tint(colors.info), colors.info_foreground, none),
+            BadgeVariant::Success => (tint(colors.success), colors.success_foreground, none),
+            BadgeVariant::Warning => (tint(colors.warning), colors.warning_foreground, none),
             BadgeVariant::Outline | BadgeVariant::Label => {
-                (theme.transparent, theme.foreground, theme.border)
+                (colors.background, colors.foreground, colors.input)
             }
         }
     }

@@ -29,11 +29,12 @@ pub mod sidebar;
 pub mod titlebar;
 pub mod updates;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::*;
 
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant, Empty};
+use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
 use navigator::Navigator;
 use rail::RailCapabilities;
@@ -103,6 +104,7 @@ impl Shell {
     }
 
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
+        crate::theme::apply_to_gpui_kit(&theme, cx);
         self.theme = theme;
         cx.notify();
     }
@@ -364,8 +366,8 @@ impl Shell {
         let is_mac = self.is_mac;
         let mut nav = h_flex().items_center().gap_1();
         nav = nav.child(
-            Button::new("toggle-sidebar")
-                .label("☰")
+            IconButton::new("toggle-sidebar", IconName::Menu)
+                .label("Toggle Sidebar")
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::IconSm)
                 .tooltip("Toggle Sidebar")
@@ -528,14 +530,15 @@ impl Shell {
             let active = rail::is_active(item.id, &route);
             let label = rail::label_for(item, capabilities);
             let screen = item.screen;
-            let button = Button::new(format!("rail-{}", item.id))
+            let button = IconButton::new(format!("rail-{}", item.id), item.icon)
                 .label(label)
+                .tooltip(label)
                 .variant(if active {
                     ButtonVariant::Secondary
                 } else {
                     ButtonVariant::Ghost
                 })
-                .size(ButtonSize::Xs)
+                .size(ButtonSize::Icon)
                 .on_click(cx.listener(
                     move |shell: &mut Shell,
                           _: &ClickEvent,
@@ -546,7 +549,13 @@ impl Shell {
                         }
                     },
                 ));
-            top.push(div().w_full().px_1().child(button).into_any_element());
+            top.push(
+                h_flex()
+                    .w_full()
+                    .justify_center()
+                    .child(button)
+                    .into_any_element(),
+            );
         }
 
         let mut bottom: Vec<AnyElement> = Vec::new();
@@ -554,14 +563,15 @@ impl Shell {
             let active = rail::is_active(item.id, &route);
             let label = rail::label_for(item, capabilities);
             let screen = item.screen;
-            let button = Button::new(format!("rail-{}", item.id))
+            let button = IconButton::new(format!("rail-{}", item.id), item.icon)
                 .label(label)
+                .tooltip(label)
                 .variant(if active {
                     ButtonVariant::Secondary
                 } else {
                     ButtonVariant::Ghost
                 })
-                .size(ButtonSize::Xs)
+                .size(ButtonSize::Icon)
                 .disabled(screen.is_none())
                 .on_click(cx.listener(
                     move |shell: &mut Shell,
@@ -573,7 +583,13 @@ impl Shell {
                         }
                     },
                 ));
-            bottom.push(div().w_full().px_1().child(button).into_any_element());
+            bottom.push(
+                h_flex()
+                    .w_full()
+                    .justify_center()
+                    .child(button)
+                    .into_any_element(),
+            );
         }
 
         v_flex()
@@ -620,8 +636,8 @@ impl Shell {
                     shell.navigate_to_screen("U7", cx)
                 },
             ));
-        let back = Button::new("sidebar-back")
-            .label("←")
+        let back = IconButton::new("sidebar-back", IconName::ArrowLeft)
+            .label("Back")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::IconXs)
             .tooltip("Back")
@@ -636,8 +652,8 @@ impl Shell {
                     }
                 },
             ));
-        let forward = Button::new("sidebar-forward")
-            .label("→")
+        let forward = IconButton::new("sidebar-forward", IconName::ArrowRight)
+            .label("Forward")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::IconXs)
             .tooltip("Forward")

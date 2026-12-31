@@ -9,12 +9,13 @@ pub mod links;
 
 use std::sync::Arc;
 
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::base::Theme;
 use gpui_kit::base::markdown_ast::Node as MdastNode;
 use gpui_kit::base::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView,
 };
-use gpui_kit::component::IconName;
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
 
 use ortres_shared::markdown_file_links::is_markdown_file_link_label;
@@ -151,27 +152,33 @@ impl LinkChipPlugin {
 }
 
 /// `GITHUB_ALERT_PRESENTATIONS` from `apps/web/src/components/ChatMarkdown.tsx`.
-const GITHUB_ALERTS: [(&str, &str); 5] = [
-    ("note", "Note"),
-    ("tip", "Tip"),
-    ("important", "Important"),
-    ("warning", "Warning"),
-    ("caution", "Caution"),
+const GITHUB_ALERTS: [(&str, &str, AssetIcon); 6] = [
+    ("insight", "Insight", AssetIcon::Star),
+    ("note", "Note", AssetIcon::Info),
+    ("tip", "Tip", AssetIcon::Lightbulb),
+    ("important", "Important", AssetIcon::MessageSquareWarning),
+    ("warning", "Warning", AssetIcon::TriangleAlert),
+    ("caution", "Caution", AssetIcon::OctagonAlert),
 ];
 
 /// Markdown extensions shared by chat messages: no raw HTML from the model, GitHub alert
 /// containers, and chips for file, thread and assistant citation links.
 pub fn markdown_extensions(options: MarkdownOptions) -> MarkdownExtensions {
     let mut extensions = MarkdownExtensions::default().raw_html(false);
-    for (name, title) in GITHUB_ALERTS {
+    for (name, title, icon) in GITHUB_ALERTS {
         extensions = extensions.block_surface(name, move |_window, cx| {
-            let colors = Theme::global(cx).tokens.colors;
-            div()
-                .border_l_2()
-                .border_color(colors.primary)
-                .pl_2()
-                .py_1()
-                .child(div().text_xs().text_color(colors.primary).child(title))
+            let (border, color) =
+                crate::theme::github_alert_colors(crate::theme::Theme::installed(cx), name);
+            div().border_l_2().border_color(border).pl_3().py_1().child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1p5()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(color)
+                    .child(Icon::new(icon).text_color(color))
+                    .child(title),
+            )
         });
     }
     extensions.plugin(LinkChipPlugin::with_options(options))

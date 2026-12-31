@@ -3,7 +3,7 @@ use std::rc::Rc;
 use gpui_kit::component::button::{
     Button as KitButton, ButtonVariant as KitButtonVariant, ButtonVariants as _,
 };
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, Size};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -87,7 +87,7 @@ type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 pub struct Button {
     id: SharedString,
     label: Option<SharedString>,
-    icon: Option<IconName>,
+    icon: Option<Icon>,
     variant: ButtonVariant,
     size: ButtonSize,
     disabled: bool,
@@ -118,8 +118,8 @@ impl Button {
         self
     }
 
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
 
@@ -197,7 +197,7 @@ impl RenderOnce for Button {
             button = button.label(label);
         }
         if let Some(icon) = self.icon {
-            button = button.icon(Icon::new(icon));
+            button = button.icon(icon);
         }
         if let Some(tooltip) = self.tooltip {
             button = button.tooltip(tooltip);
@@ -219,7 +219,7 @@ pub struct IconButton {
 }
 
 impl IconButton {
-    pub fn new(id: impl Into<SharedString>, icon: IconName) -> Self {
+    pub fn new(id: impl Into<SharedString>, icon: impl Into<Icon>) -> Self {
         Self {
             button: Button::new(id).icon(icon).size(ButtonSize::Icon),
         }
@@ -375,6 +375,7 @@ impl RenderOnce for InlineButton {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::component::IconName;
     // `gpui_kit::*` brings its own `test` macro.
     use core::prelude::v1::test;
 

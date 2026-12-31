@@ -1,7 +1,9 @@
 use std::rc::Rc;
 
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
+use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
+
+use crate::theme::Theme;
 
 use super::button::{Button, ButtonSize, ButtonVariant};
 
@@ -86,37 +88,68 @@ impl Alert {
 
     fn default_icon(&self) -> Option<IconName> {
         self.icon.clone().or(match self.variant {
-            AlertVariant::Error => Some(IconName::Close),
-            AlertVariant::Warning => Some(IconName::Info),
+            AlertVariant::Error => Some(IconName::CircleX),
+            AlertVariant::Warning => Some(IconName::TriangleAlert),
             AlertVariant::Success => Some(IconName::Check),
             AlertVariant::Info | AlertVariant::Default | AlertVariant::Sidebar => None,
         })
     }
 
-    fn colors(&self, cx: &App) -> (Hsla, Hsla, Hsla) {
-        let theme = cx.theme();
+    fn colors(&self, cx: &App) -> AlertColors {
+        let colors = &Theme::installed(cx).colors;
+        let toned = |tone: Hsla, background: Hsla, text: Option<Hsla>| AlertColors {
+            background,
+            border: tone.opacity(0.32),
+            icon: tone,
+            title: text.unwrap_or(colors.foreground),
+            description: text.map_or(colors.muted_foreground, |text| text.opacity(0.8)),
+        };
         match self.variant {
-            AlertVariant::Error => (theme.danger.opacity(0.12), theme.danger, theme.danger),
-            AlertVariant::Warning => (theme.warning.opacity(0.12), theme.warning, theme.warning),
-            AlertVariant::Success => (theme.success.opacity(0.12), theme.success, theme.success),
-            AlertVariant::Info => (theme.info.opacity(0.12), theme.info, theme.info),
-            AlertVariant::Default => (theme.background, theme.foreground, theme.border),
-            AlertVariant::Sidebar => (
-                theme.sidebar,
-                theme.sidebar_foreground,
-                theme.sidebar_border,
+            AlertVariant::Error => toned(
+                colors.error,
+                colors.error_surface,
+                Some(colors.error_foreground),
             ),
+            AlertVariant::Warning => toned(
+                colors.warning,
+                colors.warning_surface,
+                Some(colors.warning_foreground),
+            ),
+            AlertVariant::Success => toned(colors.success, colors.success.opacity(0.04), None),
+            AlertVariant::Info => toned(colors.info, colors.info.opacity(0.04), None),
+            AlertVariant::Default => AlertColors {
+                background: colors.transparent,
+                border: colors.border,
+                icon: colors.muted_foreground,
+                title: colors.foreground,
+                description: colors.muted_foreground,
+            },
+            AlertVariant::Sidebar => AlertColors {
+                background: colors.sidebar_control_surface,
+                border: colors.sidebar_border,
+                icon: colors.sidebar_foreground,
+                title: colors.sidebar_foreground,
+                description: colors.sidebar_muted_foreground,
+            },
         }
     }
 }
 
+struct AlertColors {
+    background: Hsla,
+    border: Hsla,
+    icon: Hsla,
+    title: Hsla,
+    description: Hsla,
+}
+
 impl RenderOnce for Alert {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let (background, foreground, border) = self.colors(cx);
+        let colors = self.colors(cx);
         let background = if self.surface == AlertSurface::Glass {
-            background.opacity(0.82)
+            colors.background.opacity(0.82)
         } else {
-            background
+            colors.background
         };
         let mut row = div()
             .id(ElementId::Name(self.id.clone()))
@@ -128,13 +161,13 @@ impl RenderOnce for Alert {
             .p_3()
             .rounded(px(8.))
             .border_1()
-            .border_color(border)
+            .border_color(colors.border)
             .bg(background)
-            .text_color(foreground);
+            .text_color(colors.title);
         if let Some(icon) = self.default_icon() {
-            row = row.child(Icon::new(icon).text_color(foreground));
+            row = row.child(Icon::new(icon).text_color(colors.icon));
         }
-        let mut content = div().flex().flex_col().gap_1().flex_1();
+        let mut content = div().flex().flex_col().gap_1().flex_1().min_w_0();
         if let Some(title) = self.title {
             content = content.child(
                 div()
@@ -147,7 +180,7 @@ impl RenderOnce for Alert {
             content = content.child(
                 div()
                     .text_sm()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(colors.description)
                     .child(description),
             );
         }

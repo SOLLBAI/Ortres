@@ -2,6 +2,8 @@
 //! (F5, #4147). The shell renders the rail; this module owns the labels, order,
 //! visibility and active rules so they can be tested without a window.
 
+use gpui_kit::assets::IconName;
+
 use super::route::Route;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -13,6 +15,7 @@ pub enum RailSlot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RailItem {
     pub id: &'static str,
+    pub icon: IconName,
     pub label: &'static str,
     pub label_without_issues: Option<&'static str>,
     pub screen: Option<&'static str>,
@@ -22,6 +25,7 @@ pub struct RailItem {
 pub const RAIL_ITEMS: &[RailItem] = &[
     RailItem {
         id: "threads",
+        icon: IconName::MessageSquare,
         label: "Threads",
         label_without_issues: None,
         screen: Some("C1"),
@@ -29,6 +33,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     },
     RailItem {
         id: "agents",
+        icon: IconName::Bot,
         label: "Agents",
         label_without_issues: None,
         screen: Some("A1"),
@@ -36,6 +41,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     },
     RailItem {
         id: "marketplace",
+        icon: IconName::Store,
         label: "Marketplace",
         label_without_issues: None,
         screen: Some("U3"),
@@ -43,6 +49,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     },
     RailItem {
         id: "pull-requests",
+        icon: IconName::GitPullRequestArrow,
         label: "Pull requests and issues",
         label_without_issues: Some("Pull requests"),
         screen: Some("P3"),
@@ -50,6 +57,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     },
     RailItem {
         id: "usage",
+        icon: IconName::ChartNoAxesColumn,
         label: "Usage",
         label_without_issues: None,
         screen: Some("U1"),
@@ -57,6 +65,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     },
     RailItem {
         id: "plugins",
+        icon: IconName::Puzzle,
         label: "Plugins",
         label_without_issues: None,
         screen: None,
@@ -64,6 +73,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     },
     RailItem {
         id: "account",
+        icon: IconName::UserRound,
         label: "Account",
         label_without_issues: None,
         screen: None,
@@ -71,6 +81,7 @@ pub const RAIL_ITEMS: &[RailItem] = &[
     },
     RailItem {
         id: "settings",
+        icon: IconName::Settings,
         label: "Settings",
         label_without_issues: None,
         screen: Some("F8"),

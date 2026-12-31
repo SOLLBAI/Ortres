@@ -533,7 +533,14 @@ pub struct Theme {
     pub components: ComponentTokens,
 }
 
+impl gpui_kit::Global for Theme {}
+
 impl Theme {
+    /// The theme that [`apply_to_gpui_kit`] last installed.
+    pub fn installed(cx: &gpui_kit::App) -> &Self {
+        cx.global::<Self>()
+    }
+
     pub fn resolve(
         appearance: Appearance,
         dark_style: DarkStyle,
@@ -1206,10 +1213,29 @@ fn diff_colors(appearance: Appearance, scheme: DiffColorScheme, colors: &Colors)
     }
 }
 
+/// The border and title colours of a GitHub alert, from `GITHUB_ALERT_PRESENTATIONS` in
+/// `apps/web/src/components/ChatMarkdown.tsx`.
+pub fn github_alert_colors(theme: &Theme, kind: &str) -> (Hsla, Hsla) {
+    let dark = theme.appearance == Appearance::Dark;
+    let pair = |border: u32, light_title: u32, dark_title: u32| {
+        let title = if dark { dark_title } else { light_title };
+        (alpha(c(border), 0.7), c(title))
+    };
+    match kind {
+        "note" => pair(0x2b7fff, 0x155dfc, 0x50a2ff),
+        "tip" => pair(0x00bc7d, 0x009966, 0x00d492),
+        "important" => pair(0xad46ff, 0x9810fa, 0xc27aff),
+        "warning" => pair(0xfe9a00, 0xe17100, 0xfe9a00),
+        "caution" => pair(0xfb2c36, 0xe7000b, 0xff6467),
+        _ => (theme.colors.info, theme.colors.info),
+    }
+}
+
 /// Projects this theme onto GPUI Kit's global `Theme`, which the kit's own controls read.
 pub fn apply_to_gpui_kit(theme: &Theme, cx: &mut gpui_kit::App) {
     use gpui_kit::component::{Theme as KitTheme, ThemeMode};
 
+    cx.set_global(theme.clone());
     let (mode, dark_style) = (theme.appearance, theme.dark_style);
     KitTheme::change(
         if mode == Appearance::Dark {
@@ -1220,6 +1246,13 @@ pub fn apply_to_gpui_kit(theme: &Theme, cx: &mut gpui_kit::App) {
         None,
         cx,
     );
+    // The kit already found an installed family for its own default, which stays when this is absent.
+    let code_font = &theme.typography.code_font_family;
+    let code_font_is_installed = cx
+        .text_system()
+        .all_font_names()
+        .iter()
+        .any(|name| name == code_font);
     KitTheme::update(cx, |kit| {
         let colors = &theme.colors;
         kit.background = colors.background;
@@ -1230,21 +1263,60 @@ pub fn apply_to_gpui_kit(theme: &Theme, cx: &mut gpui_kit::App) {
         kit.primary_hover = colors.primary_hover;
         kit.button_primary = colors.primary;
         kit.button_primary_hover = colors.primary_hover;
+        kit.primary_active = colors.primary_hover;
+        kit.primary_foreground = colors.primary_foreground;
+        kit.button_primary_active = colors.primary_hover;
+        kit.button_primary_foreground = colors.primary_foreground;
         kit.secondary = colors.secondary;
+        kit.secondary_hover = colors.accent;
+        kit.secondary_active = colors.accent;
+        kit.secondary_foreground = colors.secondary_foreground;
+        kit.button_secondary = colors.secondary;
+        kit.button_secondary_hover = colors.accent;
+        kit.button_secondary_active = colors.accent;
+        kit.button_secondary_foreground = colors.secondary_foreground;
+        // The kit writes its `*_foreground` colours on top of the solid tone, as the web's white.
+        let on_tone = white(1.0);
+        kit.danger = colors.destructive;
+        kit.danger_hover = alpha(colors.destructive, 0.9);
+        kit.danger_active = alpha(colors.destructive, 0.9);
+        kit.danger_foreground = on_tone;
+        kit.button_danger = colors.destructive;
+        kit.button_danger_hover = alpha(colors.destructive, 0.9);
+        kit.button_danger_active = alpha(colors.destructive, 0.9);
+        kit.button_danger_foreground = on_tone;
+        kit.info = colors.info;
+        kit.info_foreground = on_tone;
+        kit.success = colors.success;
+        kit.success_foreground = on_tone;
+        kit.warning = colors.warning;
+        kit.warning_foreground = on_tone;
+        kit.ring = colors.ring;
+        kit.link = colors.primary;
+        kit.switch = colors.input;
+        kit.switch_thumb = on_tone;
+        kit.table_head_foreground = colors.muted_foreground;
+        kit.scrollbar_thumb = colors.scrollbar_thumb;
+        kit.scrollbar_thumb_hover = colors.scrollbar_thumb_hover;
         kit.muted = colors.muted;
         kit.muted_foreground = colors.muted_foreground;
         kit.accent = colors.accent;
+        kit.accent_foreground = colors.accent_foreground;
         kit.border = colors.border;
         kit.input = colors.input;
         kit.sidebar = colors.sidebar;
         kit.sidebar_border = colors.sidebar_border;
+        kit.sidebar_foreground = colors.sidebar_foreground;
         kit.sidebar_accent = colors.sidebar_row_selected;
+        kit.sidebar_accent_foreground = colors.sidebar_foreground;
         kit.title_bar = colors.title_bar;
         kit.title_bar_border = colors.title_bar_border;
         kit.radius = theme.sizes.radius;
         kit.radius_lg = theme.sizes.radius_lg;
         kit.font_family = theme.typography.interface_font_family.clone().into();
-        kit.mono_font_family = theme.typography.code_font_family.clone().into();
+        if code_font_is_installed {
+            kit.mono_font_family = code_font.clone().into();
+        }
         kit.font_size = theme.typography.interface_size;
         kit.mono_font_size = theme.typography.code_size;
         kit.shadow = dark_style == DarkStyle::Oled || mode == Appearance::Light;
