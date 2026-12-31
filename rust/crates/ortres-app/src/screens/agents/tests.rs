@@ -37,6 +37,42 @@ fn a_team_opens_with_the_keyboard_and_closes_its_panel_with_escape(cx: &mut Test
     page.read_with(cx, |page, _| assert!(page.overview.is_none()));
 }
 
+/// Stands for the shell, which chooses what its route asks for while it draws.
+struct Routed {
+    page: Entity<AgentsPage>,
+    asked: Option<Conversation>,
+}
+
+impl Render for Routed {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let workspace = self.page.read(cx).workspace.clone();
+        let asked = self.asked.clone();
+        workspace.update(cx, |workspace, cx| workspace.select(asked, cx));
+        div().size_full().child(self.page.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn going_back_shows_the_team_that_was_open_before(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let (routed, cx) = cx.add_window_view(|window, cx| Routed {
+        page: cx.new(|cx| AgentsPage::recorded(team(), window, cx)),
+        asked: team(),
+    });
+    for asked in [None, team()] {
+        routed.update(cx, |routed, cx| {
+            routed.asked = asked.clone();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let shown = routed.read_with(cx, |routed, cx| routed.page.read(cx).selection.clone());
+        assert_eq!(shown, asked);
+    }
+}
+
 #[gpui_kit::test]
 fn deleting_a_team_asks_first_and_can_be_cancelled(cx: &mut TestAppContext) {
     let (page, cx) = open(cx, team());

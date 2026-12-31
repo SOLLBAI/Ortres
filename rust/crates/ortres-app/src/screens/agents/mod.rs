@@ -976,6 +976,8 @@ impl Kept for AgentsPage {
 
 impl Render for AgentsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The shell selects while it draws, and GPUI tells no observer of a change made then.
+        self.follow_selection(cx);
         let theme = Theme::installed(cx).clone();
         let page = div()
             .relative()
