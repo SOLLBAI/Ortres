@@ -20,7 +20,7 @@ use serde_json::json;
 
 use super::detail::PullRequestScreen;
 use super::detail::model::{Comment, Detail, author_profile_url, counted, login_of};
-use super::detail::parts::{avatar, hinted, icon, outcome_look};
+use super::detail::parts::{avatar, hinted, icon, outcome_look, text_link};
 use super::timeline::model::{Conversation, Outcome, ThreadPlace, review_outcome, visible_body};
 use crate::live;
 use crate::shell::Shell;
@@ -291,16 +291,26 @@ impl PullRequestScreen {
         let muted = self.theme.colors.muted_foreground;
         let author = comment.author.as_ref();
         let login = login_of(author).to_owned();
-        let name = div().font_weight(FontWeight::SEMIBOLD).child(login.clone());
-        let name = match author_profile_url(&detail.provider, &login, &detail.url) {
-            Some(url) if author.is_some() => Button::new(format!("author-{}", comment.id))
-                .label(login)
-                .size(ButtonSize::Xs)
-                .variant(ButtonVariant::Ghost)
-                .on_click(move |_, _, cx| cx.open_url(&url))
-                .into_any_element(),
-            _ => name.into_any_element(),
+        let weight = if card.framed {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::SEMIBOLD
         };
+        let name = match author_profile_url(&detail.provider, &login, &detail.url) {
+            Some(url) if author.is_some() => text_link(
+                format!("author-{}", comment.id),
+                login.clone(),
+                crate::screens::pull_requests::detail::strings::OPEN_PROFILE
+                    .replace("{login}", &login),
+                move |_, _, cx| cx.open_url(&url),
+            )
+            .into_any_element(),
+            _ => div().child(login).into_any_element(),
+        };
+        let name = div()
+            .font_weight(weight)
+            .text_color(self.theme.colors.foreground)
+            .child(name);
         let mut row = div()
             .flex()
             .flex_wrap()
@@ -398,9 +408,13 @@ impl PullRequestScreen {
             .flex_wrap()
             .items_center()
             .gap_2()
-            .px_3()
-            .py_2()
-            .when(card.framed, |head| head.bg(colors.muted.opacity(0.25)))
+            .map(|head| {
+                if card.framed {
+                    head.px_3().py(px(10.)).bg(colors.muted.opacity(0.25))
+                } else {
+                    head.px_2()
+                }
+            })
             .child(head)
             .child(tools)
             .into_any_element();
@@ -415,13 +429,14 @@ impl PullRequestScreen {
         };
         let body = match editing {
             Some(editor) => Some(div().p_3().child(editor).into_any_element()),
-            None => {
-                visible_body(&comment.body).map(|body| self.comment_body(comment, body, detail, cx))
-            }
+            None => visible_body(&comment.body)
+                .map(|body| self.comment_body(comment, body, detail, card.framed, cx)),
         };
         div()
+            .w_full()
             .flex()
             .flex_col()
+            .when(!card.framed, |shell| shell.py_2())
             .when(card.framed, |shell| {
                 shell
                     .rounded(self.theme.sizes.radius_lg)
@@ -458,14 +473,20 @@ impl PullRequestScreen {
         comment: &Arc<Comment>,
         body: &str,
         detail: &Detail,
+        framed: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let long = is_long(body);
         let key = format!("body:{}", comment.id);
         let unfolded = !long || self.is_unfolded(&key, false);
         div()
-            .px_3()
-            .py_2()
+            .map(|text| {
+                if framed {
+                    text.p_3()
+                } else {
+                    text.px_2().pt_3().pb_2()
+                }
+            })
             .text_sm()
             .child(
                 div()

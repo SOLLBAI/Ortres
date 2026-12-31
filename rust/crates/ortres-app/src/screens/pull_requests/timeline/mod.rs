@@ -13,7 +13,7 @@ use super::detail::model::{Commit, Detail, counted, login_of, short_sha};
 use super::detail::parts::{avatar, diff_stat, hinted, icon, outcome_look, state_look};
 use super::detail::{PullRequestScreen, Tab};
 use crate::shell::Shell;
-use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
+use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 use model::{Conversation, Row, latest_verdicts, timeline, visible_body};
 use strings as copy;
 
@@ -124,7 +124,7 @@ impl PullRequestScreen {
                 };
                 (
                     self.commit_marker(commit),
-                    self.commit_row(commit, detail, cx),
+                    self.commit_row(commit, &detail, cx),
                 )
             }
             Row::Comments(members) => {
@@ -132,7 +132,16 @@ impl PullRequestScreen {
                     .iter()
                     .filter_map(|index| conversations.get(*index))
                     .collect();
-                let marker = icon(AssetIcon::MessageSquare, 14., muted).into_any_element();
+                let actor = items.iter().find_map(|item| item.root.author.as_ref());
+                let open = items
+                    .first()
+                    .is_some_and(|first| self.is_unfolded(&group_key(first), false));
+                let marker = match actor {
+                    Some(actor) => avatar(&self.theme, Some(actor), 28.)
+                        .when(!open, |it| it.opacity(0.45))
+                        .into_any_element(),
+                    None => icon(AssetIcon::MessageSquare, 14., muted).into_any_element(),
+                };
                 (marker, self.comment_group(&items, &detail, cx))
             }
             Row::Conversation(index) => {
@@ -148,8 +157,10 @@ impl PullRequestScreen {
                                 && login_of(verdict.actor.as_ref())
                                     == login_of(item.root.author.as_ref())
                         });
-                let marker = avatar(&self.theme, item.root.author.as_ref(), 24.)
-                    .when(stale || item.finished(), |it| it.opacity(0.45))
+                let folded =
+                    item.thread.is_some() && !self.is_unfolded(&thread_key(item), !item.finished());
+                let marker = avatar(&self.theme, item.root.author.as_ref(), 28.)
+                    .when(folded, |it| it.opacity(0.45))
                     .into_any_element();
                 let body = if item.thread.is_some() {
                     self.thread_row(item, &detail, cx)
@@ -160,20 +171,22 @@ impl PullRequestScreen {
             }
         };
         let last = index + 1 == self.activities.list.rows.len();
-        div()
+        let top = if index == 0 { 20. } else { 0. };
+        let row = div()
             .relative()
             .flex()
-            .gap_3()
-            .px_4()
-            .pt(px(if index == 0 { 16. } else { 0. }))
+            .gap_4()
+            .w_full()
+            .max_w(px(768.))
+            .pt(px(top))
             .pb_5()
             .text_xs()
             .when(!last, |row| {
                 row.child(
                     div()
                         .absolute()
-                        .left(px(29.))
-                        .top(px(if index == 0 { 44. } else { 28. }))
+                        .left(px(15.))
+                        .top(px(top + 36.))
                         .bottom_0()
                         .w(px(1.))
                         .bg(self.theme.colors.border),
@@ -182,13 +195,29 @@ impl PullRequestScreen {
             .child(
                 div()
                     .flex_none()
-                    .size(px(28.))
+                    .size(px(32.))
+                    .mt(px(4.))
                     .flex()
                     .items_center()
                     .justify_center()
                     .child(marker),
             )
-            .child(div().flex_1().min_w_0().min_h(px(28.)).child(body))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .flex_1()
+                    .min_w_0()
+                    .min_h(px(40.))
+                    .child(body),
+            );
+        div()
+            .w_full()
+            .flex()
+            .justify_center()
+            .px_4()
+            .child(row)
             .into_any_element()
     }
 
@@ -200,34 +229,43 @@ impl PullRequestScreen {
         detail: &Detail,
     ) -> (AnyElement, AnyElement) {
         let look = state_look(&self.theme, state, false);
-        let body = self
-            .line()
+        let actor = match state {
+            "open" => detail.author.as_ref(),
+            _ => None,
+        };
+        let body = div()
+            .flex()
+            .flex_col()
             .child(
                 div()
-                    .font_weight(FontWeight::MEDIUM)
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .children(actor.map(|actor| actor.login.clone()))
                     .child(event.replace("{term}", detail.term().title())),
             )
             .child(self.time(at));
         (
-            icon(look.icon, 16., look.color).into_any_element(),
+            icon(look.icon, 14., self.theme.colors.muted_foreground).into_any_element(),
             body.into_any_element(),
         )
     }
 
-    fn line(&self) -> Div {
+    /// The small second line under a row's title.
+    fn meta(&self) -> Div {
         div()
             .flex()
             .flex_wrap()
             .items_center()
-            .min_h(px(28.))
             .gap_2()
+            .text_size(self.theme.typography.text_2xs)
+            .text_color(self.theme.colors.muted_foreground)
     }
 
     fn time(&self, at: &str) -> Div {
-        div()
-            .flex_none()
-            .text_color(self.theme.colors.muted_foreground)
-            .child(self.ago(at))
+        self.meta().child(self.ago(at))
     }
 
     fn commit_marker(&self, commit: &Commit) -> AnyElement {
@@ -235,7 +273,7 @@ impl PullRequestScreen {
             let muted = self.theme.colors.muted_foreground;
             return icon(AssetIcon::GitCommitHorizontal, 14., muted).into_any_element();
         }
-        avatar(&self.theme, commit.authors.first(), 24.).into_any_element()
+        avatar(&self.theme, commit.authors.first(), 28.).into_any_element()
     }
 
     fn commit_row(&self, commit: &Commit, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
@@ -245,55 +283,91 @@ impl PullRequestScreen {
             commit.message_headline.clone()
         };
         let oid = commit.oid.clone();
-        self.line()
+        let colors = &self.theme.colors;
+        div()
             .id(SharedString::from(format!("timeline-commit-{oid}")))
-            .flex_nowrap()
+            .flex()
+            .items_center()
+            .gap(px(10.))
             .when(detail.capabilities.diff, |row| {
                 row.role(Role::Button)
+                    .aria_label(copy::VIEW_COMMIT.replace("{sha}", &oid))
                     .tab_index(0)
                     .cursor_pointer()
-                    .hover(|row| row.text_color(self.theme.colors.foreground))
+                    .hover(|row| row.text_color(colors.primary))
+                    .focus_visible(|row| row.text_color(colors.primary))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.select_tab(Tab::Code, cx);
                         this.select_commit(Some(oid.clone()), cx);
                     }))
             })
-            .child(div().min_w_0().truncate().child(headline))
             .child(
                 div()
-                    .flex_none()
-                    .font_family(self.theme.typography.code_font_family.clone())
-                    .text_color(self.theme.colors.muted_foreground)
-                    .child(short_sha(&commit.oid).to_owned()),
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(headline),
+                    )
+                    .child(
+                        self.meta()
+                            .text_size(self.theme.typography.text_3xs)
+                            .child(
+                                div()
+                                    .font_family(self.theme.typography.code_font_family.clone())
+                                    .child(short_sha(&commit.oid).to_owned()),
+                            )
+                            .child(self.ago(&commit.committed_date)),
+                    ),
             )
-            .child(self.time(&commit.committed_date))
             .children(
                 commit
                     .additions
                     .zip(commit.deletions)
-                    .map(|(additions, deletions)| diff_stat(&self.theme, additions, deletions)),
+                    .map(|(additions, deletions)| {
+                        diff_stat(&self.theme, additions, deletions)
+                            .text_size(self.theme.typography.text_3xs)
+                    }),
             )
             .into_any_element()
     }
 
-    /// The row that opens and closes what is under `key`.
-    fn fold_button(
+    /// The line that opens and closes what is under `key`.
+    fn fold_row(
         &self,
         key: String,
-        label: String,
+        name: String,
         open: bool,
+        content: AnyElement,
         cx: &mut Context<Self>,
-    ) -> Button {
-        Button::new(key.clone())
-            .label(label)
-            .icon(if open {
-                AssetIcon::ChevronDown
-            } else {
-                AssetIcon::ChevronRight
-            })
-            .size(ButtonSize::Xs)
-            .variant(ButtonVariant::Ghost)
+    ) -> Stateful<Div> {
+        let colors = &self.theme.colors;
+        div()
+            .id(SharedString::from(key.clone()))
+            .role(Role::Button)
+            .aria_label(name)
+            .aria_expanded(open)
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .gap_2()
+            .py_2()
+            .cursor_pointer()
+            .hover(|row| row.text_color(colors.foreground).opacity(1.))
+            .focus_visible(|row| row.text_color(colors.foreground))
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(&key, cx)))
+            .child(content)
+            .child(icon(
+                if open {
+                    AssetIcon::ChevronUp
+                } else {
+                    AssetIcon::ChevronDown
+                },
+                14.,
+                colors.muted_foreground,
+            ))
     }
 
     fn comment_group(
@@ -311,28 +385,37 @@ impl PullRequestScreen {
             .collect();
         authors.sort_unstable();
         authors.dedup();
-        let key = format!("timeline-comments:{}", first.id);
+        let key = group_key(first);
         let open = self.is_unfolded(&key, false);
         let label = counted(items.len() as u64, "comment", "comments");
-        let shell = div().flex().flex_col().gap_3().child(
-            self.line()
-                .child(self.fold_button(key, label, open, cx))
-                .child(
-                    div()
-                        .text_color(self.theme.colors.muted_foreground)
-                        .child(format!(
-                            "{} · {}",
-                            counted(authors.len() as u64, "author", "authors"),
-                            self.ago(&first.root.created_at)
-                        )),
-                ),
-        );
+        let content = div()
+            .flex_1()
+            .min_w_0()
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(label.clone()))
+            .child(
+                div()
+                    .truncate()
+                    .text_size(self.theme.typography.text_3xs)
+                    .text_color(self.theme.colors.muted_foreground)
+                    .child(format!(
+                        "{} · {}",
+                        counted(authors.len() as u64, "author", "authors"),
+                        self.ago(&first.root.created_at)
+                    )),
+            );
+        let head = self
+            .fold_row(key, label, open, content.into_any_element(), cx)
+            .when(!open, |head| {
+                head.opacity(0.55)
+                    .text_color(self.theme.colors.muted_foreground)
+            });
+        let shell = div().flex().flex_col().child(head);
         if !open {
             return shell.into_any_element();
         }
         let cards: Vec<_> = items
             .iter()
-            .flat_map(|item| self.conversation_cards(item, detail, true, cx))
+            .flat_map(|item| self.conversation_cards(item, detail, false, cx))
             .collect();
         shell.children(cards).into_any_element()
     }
@@ -343,46 +426,82 @@ impl PullRequestScreen {
         detail: &Detail,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let muted = self.theme.colors.muted_foreground;
-        let key = format!("timeline-thread:{}", item.id);
+        let colors = &self.theme.colors;
+        let muted = colors.muted_foreground;
+        let key = thread_key(item);
         let open = self.is_unfolded(&key, !item.finished());
         let place = item.thread.as_ref();
-        let label = place
-            .and_then(model::ThreadPlace::location)
+        let location = place.and_then(model::ThreadPlace::location);
+        let label = location
+            .clone()
             .unwrap_or_else(|| copy::OVERVIEW.to_owned());
         let replies = item.replies.len() + place.map_or(0, |place| place.more_replies);
-        let note = |text: &'static str| div().flex_none().text_color(muted).child(text);
-        let shell = div().flex().flex_col().gap_2().child(
-            self.line()
-                .child(self.fold_button(key, label, open, cx))
-                .when(item.resolved(), |row| {
-                    row.child(note(comment_copy::RESOLVED))
-                })
-                .when(item.finished() && !item.resolved(), |row| {
-                    row.child(note(comment_copy::REVIEW_DISMISSED))
-                })
-                .when(place.is_some_and(|place| place.is_outdated), |row| {
-                    row.child(note(comment_copy::OUTDATED))
-                })
-                .when(!open, |row| {
-                    let login = login_of(item.root.author.as_ref());
-                    let text = if replies > 0 {
-                        format!(
-                            "· {login} · {}",
-                            counted(replies as u64, "reply", "replies")
-                        )
-                    } else {
-                        format!("· {login}")
-                    };
-                    row.child(div().text_color(muted).child(text))
-                })
-                .child(self.time(&item.root.created_at)),
-        );
+        let note = |text: &'static str| {
+            div()
+                .flex_none()
+                .font_weight(FontWeight::MEDIUM)
+                .child(text)
+        };
+        let content = div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap_2()
+            .when(location.is_some(), |row| {
+                row.child(icon(AssetIcon::FileCode, 12., muted))
+            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .when(location.is_some(), |name| {
+                        name.font_family(self.theme.typography.code_font_family.clone())
+                    })
+                    .child(label.clone()),
+            )
+            .when(item.resolved(), |row| {
+                row.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .gap_1()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(colors.success_foreground)
+                        .child(icon(AssetIcon::CircleCheck, 12., colors.success_foreground))
+                        .child(comment_copy::RESOLVED),
+                )
+            })
+            .when(item.finished() && !item.resolved(), |row| {
+                row.child(note(comment_copy::REVIEW_DISMISSED))
+            })
+            .when(place.is_some_and(|place| place.is_outdated), |row| {
+                row.child(note(comment_copy::OUTDATED))
+            })
+            .when(!open, |row| {
+                let login = login_of(item.root.author.as_ref());
+                let text = if replies > 0 {
+                    format!(
+                        "· {login} · {}",
+                        counted(replies as u64, "reply", "replies")
+                    )
+                } else {
+                    format!("· {login}")
+                };
+                row.child(div().flex_none().child(text))
+            });
+        let head = self
+            .fold_row(key, label, open, content.into_any_element(), cx)
+            .px_2()
+            .text_size(self.theme.typography.text_2xs)
+            .text_color(muted);
+        let shell = div().flex().flex_col().child(head);
         if !open {
             return shell.into_any_element();
         }
         shell
-            .children(self.conversation_cards(item, detail, true, cx))
+            .children(self.conversation_cards(item, detail, false, cx))
             .into_any_element()
     }
 
@@ -404,8 +523,11 @@ impl PullRequestScreen {
         } else {
             look.label.to_owned()
         };
-        let line = self
-            .line()
+        let name = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -415,14 +537,28 @@ impl PullRequestScreen {
                 format!("verdict-{}", item.id),
                 hint,
                 div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(color)
-                    .child(icon(look.icon, 12., color))
+                    .when(stale, |label| label.opacity(0.7))
                     .child(look.label.to_lowercase()),
+            ));
+        let line = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(name)
+                    .child(self.time(&item.root.created_at)),
+            )
+            .children(self.reaction_bar(
+                &item.root.id,
+                &item.root.reactions,
+                detail.can_react(&item.root),
+                cx,
             ))
-            .child(self.time(&item.root.created_at))
             .children(item.root.url.clone().map(|url| {
                 IconButton::new(
                     format!("verdict-{}-open", item.id),
@@ -434,17 +570,27 @@ impl PullRequestScreen {
                 .variant(ButtonVariant::GhostMuted)
                 .on_click(move |_, _, cx| cx.open_url(&url))
             }));
-        let has_text = visible_body(&item.root.body).is_some();
+        let text = visible_body(&item.root.body).map(|body| {
+            div()
+                .text_sm()
+                .child(self.markdown(format!("verdict-{}", item.root.id), body, detail))
+        });
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap_3()
             .child(line)
-            .when(has_text, |shell| {
-                shell.children(self.conversation_cards(item, detail, true, cx))
-            })
+            .children(text)
             .into_any_element()
     }
+}
+
+fn group_key(first: &Conversation) -> String {
+    format!("timeline-comments:{}", first.id)
+}
+
+fn thread_key(item: &Conversation) -> String {
+    format!("timeline-thread:{}", item.id)
 }
 
 #[cfg(test)]

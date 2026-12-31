@@ -169,9 +169,15 @@ impl PullRequestScreen {
             }
         };
         let last = index + 1 == self.summary_list.rows.len();
+        let gap = match self.summary_list.rows.get(index) {
+            Some(Row::People) => 10.,
+            Some(Row::Conversation(_)) if index > 0 => 12.,
+            _ => 0.,
+        };
         div()
+            .w_full()
             .px_4()
-            .pt_3()
+            .pt(px(gap))
             // The composer floats over the end of the list.
             .when(last, |row| row.pb(px(72.)))
             .child(content)
@@ -262,19 +268,38 @@ impl PullRequestScreen {
         title: String,
         starts_open: bool,
         cx: &mut Context<Self>,
-    ) -> (bool, Button) {
+    ) -> (bool, AnyElement) {
         let open = self.is_unfolded(key, starts_open);
-        let heading = Button::new(format!("pull-request-section-{key}"))
-            .label(title)
-            .icon(if open {
-                AssetIcon::ChevronDown
-            } else {
-                AssetIcon::ChevronRight
-            })
-            .size(ButtonSize::Sm)
-            .variant(ButtonVariant::Ghost)
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(key, cx)));
-        (open, heading)
+        let colors = &self.theme.colors;
+        let heading = div()
+            .id(SharedString::from(format!("pull-request-section-{key}")))
+            .role(Role::Button)
+            .aria_expanded(open)
+            .tab_index(0)
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .items_center()
+            .gap(px(6.))
+            .py_3()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(colors.muted_foreground)
+            .cursor_pointer()
+            .hover(|heading| heading.text_color(colors.foreground))
+            .focus_visible(|heading| heading.text_color(colors.foreground))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(key, cx)))
+            .child(title)
+            .child(super::parts::icon(
+                if open {
+                    AssetIcon::ChevronDown
+                } else {
+                    AssetIcon::ChevronRight
+                },
+                14.,
+                colors.muted_foreground.opacity(0.6),
+            ));
+        (open, heading.into_any_element())
     }
 
     /// What the reader just saved, until the host says it back.
@@ -305,7 +330,7 @@ impl PullRequestScreen {
                         })),
                 )
             });
-        let shell = div().flex().flex_col().gap_2().child(head);
+        let shell = div().flex().flex_col().child(head);
         if !open {
             return shell.into_any_element();
         }
@@ -321,14 +346,14 @@ impl PullRequestScreen {
             .map(|it| it.reactions.clone())
             .unwrap_or_default();
         shell
-            .child(div().px_3().text_sm().child(self.markdown(
+            .child(div().text_sm().child(self.markdown(
                 "pull-request-description".to_owned(),
                 body,
                 detail,
             )))
             .children(
                 self.reaction_bar("", &reactions, detail.capabilities.reactions, cx)
-                    .map(|bar| div().px_3().child(bar)),
+                    .map(|bar| div().pt_2().child(bar)),
             )
             .into_any_element()
     }
@@ -403,7 +428,6 @@ impl PullRequestScreen {
         shell
             .child(
                 div()
-                    .px_3()
                     .children(note.map(|note| div().py_1().text_xs().text_color(muted).child(note)))
                     .children(rows),
             )
@@ -467,9 +491,10 @@ impl PullRequestScreen {
             .justify_between()
             .child(
                 div()
-                    .px_3()
-                    .text_sm()
+                    .py_3()
+                    .text_xs()
                     .font_weight(FontWeight::MEDIUM)
+                    .text_color(self.theme.colors.muted_foreground)
                     .child(copy::COMMENTS.replace("{count}", &count.to_string())),
             )
             .when(total > 0, |head| {

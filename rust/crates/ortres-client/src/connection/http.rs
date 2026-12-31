@@ -107,9 +107,7 @@ impl HttpError {
             Self::Timeout { .. } => transient(Transient::Timeout, &own),
             Self::Fetch { .. } => transient(Transient::Network, &own),
             Self::ApprovalPending => transient(Transient::ApprovalPending, &own),
-            Self::PullRequest { .. }
-            | Self::InvalidJson { .. }
-            | Self::UndeclaredStatus { .. } => {
+            Self::PullRequest { .. } | Self::InvalidJson { .. } | Self::UndeclaredStatus { .. } => {
                 transient(Transient::RemoteUnavailable, &own)
             }
         }

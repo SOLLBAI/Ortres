@@ -987,7 +987,7 @@ impl PullRequestScreen {
                         .child(
                             IconButton::new(
                                 format!("pull-request-code-discard-{id}"),
-                                Icon::new(AssetIcon::Trash2),
+                                Icon::new(AssetIcon::Trash),
                             )
                             .label(copy::DISCARD)
                             .size(ButtonSize::IconXs)

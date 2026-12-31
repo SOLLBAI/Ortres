@@ -709,7 +709,6 @@ impl PullRequestScreen {
             .flex()
             .flex_col()
             .gap_5()
-            .max_w(px(960.))
             .child(
                 div()
                     .flex()
@@ -748,6 +747,7 @@ impl PullRequestScreen {
                     .flex()
                     .flex_col()
                     .gap_2()
+                    .max_w(px(960.))
                     .child(
                         div()
                             .text_lg()

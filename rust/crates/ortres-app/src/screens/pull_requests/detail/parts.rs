@@ -49,6 +49,24 @@ pub fn hinted(
         .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
 }
 
+/// Text that opens or copies something, underlined on hover like a link.
+pub fn text_link(
+    id: impl Into<SharedString>,
+    label: impl IntoElement,
+    hint: impl Into<SharedString>,
+    open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    hinted(id, hint, label)
+        .role(Role::Button)
+        .tab_index(0)
+        .min_w_0()
+        .truncate()
+        .cursor_pointer()
+        .hover(|link| link.underline())
+        .focus_visible(|link| link.underline())
+        .on_click(open)
+}
+
 pub struct StateLook {
     pub label: &'static str,
     pub icon: AssetIcon,
@@ -190,6 +208,6 @@ pub fn diff_stat(theme: &Theme, additions: u64, deletions: u64) -> Div {
         .child(
             div()
                 .text_color(theme.diff.deletion_foreground)
-                .child(format!("−{}", grouped(deletions))),
+                .child(format!("-{}", grouped(deletions))),
         )
 }

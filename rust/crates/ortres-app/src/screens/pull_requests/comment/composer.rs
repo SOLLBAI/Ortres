@@ -337,7 +337,7 @@ impl PullRequestScreen {
         Some(
             div()
                 .absolute()
-                .bottom_4()
+                .bottom_3()
                 .right_4()
                 .flex()
                 .flex_col()
@@ -352,7 +352,7 @@ impl PullRequestScreen {
                         )
                         .label(label.clone())
                         .tooltip(label)
-                        .variant(ButtonVariant::Outline)
+                        .variant(ButtonVariant::Glass)
                         .on_click(
                             cx.listener(|this, _, window, cx| this.open_composer(window, cx)),
                         ),

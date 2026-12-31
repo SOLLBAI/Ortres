@@ -13,14 +13,14 @@ use super::model::{
     Detail, Freshness, author_profile_url, counted, grouped, is_stacked_base, readable_failure,
     repository_url,
 };
-use super::parts::{avatar, diff_stat, hinted, icon, state_look};
+use super::parts::{avatar, diff_stat, hinted, icon, state_look, text_link};
 use super::strings as copy;
 use super::{PullRequestScreen, Tab};
 use crate::live;
 use crate::screens::pull_requests::timeline::model::{Outcome, latest_verdicts};
 use crate::ui::{
     Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, IconButton, InputField,
-    InputSize, ToastType,
+    InputSize, SegmentedTab, SegmentedTabs, ToastType,
 };
 
 impl PullRequestScreen {
@@ -63,41 +63,53 @@ impl PullRequestScreen {
 
     fn crumbs(&self, detail: &Detail) -> impl IntoElement + use<> {
         let look = state_look(&self.theme, &detail.state, detail.is_draft);
+        let muted = self.theme.colors.muted_foreground;
         let url = detail.url.clone();
-        let repository = repository_url(&detail.url);
-        let number = copy::OPEN_NUMBER_ON_HOST
-            .replace("{term}", detail.term().lower())
-            .replace("{number}", &detail.number.to_string());
+        let number = format!(
+            "{} ({})",
+            copy::OPEN_NUMBER_ON_HOST
+                .replace("{term}", detail.term().lower())
+                .replace("{number}", &detail.number.to_string()),
+            look.label
+        );
+        let repository = detail.repository.clone();
+        let repository = match repository_url(&detail.url) {
+            Some(url) => text_link(
+                "pull-request-repository",
+                repository.clone(),
+                copy::OPEN_REPOSITORY.replace("{repository}", &repository),
+                move |_, _, cx| cx.open_url(&url),
+            )
+            .into_any_element(),
+            None => div()
+                .min_w_0()
+                .truncate()
+                .child(repository)
+                .into_any_element(),
+        };
         div()
             .flex()
+            .min_w_0()
             .items_center()
-            .gap_1()
+            .gap_2()
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted)
+            .child(repository)
             .child(
-                Button::new("pull-request-repository")
-                    .label(detail.repository.clone())
-                    .variant(ButtonVariant::GhostMuted)
-                    .size(ButtonSize::Xs)
-                    .disabled(repository.is_none())
-                    .tooltip(copy::OPEN_REPOSITORY.replace("{repository}", &detail.repository))
-                    .on_click(move |_, _, cx| {
-                        if let Some(url) = &repository {
-                            cx.open_url(url);
-                        }
-                    }),
-            )
-            .child(hinted(
-                "pull-request-state",
-                look.label,
-                icon(look.icon, 14., look.color),
-            ))
-            .child(
-                Button::new("pull-request-number")
-                    .label(format!("#{}", detail.number))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Xs)
-                    .tooltip(number.clone())
-                    .aria_label(number)
-                    .on_click(move |_, _, cx| cx.open_url(&url)),
+                text_link(
+                    "pull-request-number",
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(2.))
+                        .child(format!("#{}", detail.number))
+                        .child(icon(AssetIcon::ExternalLink, 10., look.color)),
+                    number,
+                    move |_, _, cx| cx.open_url(&url),
+                )
+                .flex_none()
+                .text_color(look.color),
             )
     }
 
@@ -244,7 +256,7 @@ impl PullRequestScreen {
         );
     }
 
-    /// A button that copies `value`, and says so for a moment.
+    /// Text that copies itself, and says so for a moment.
     fn copyable(
         &self,
         id: &'static str,
@@ -252,20 +264,18 @@ impl PullRequestScreen {
         label: String,
         copied: &'static str,
         cx: &mut Context<Self>,
-    ) -> Button {
-        let is_copied = self.is_copied(&value);
-        let shown = if is_copied {
-            copy::COPIED.to_owned()
+    ) -> Stateful<Div> {
+        let (shown, hint) = if self.is_copied(&value) {
+            (copy::COPIED.to_owned(), copied.to_owned())
         } else {
-            value.clone()
+            (value.clone(), format!("{label}: {value}"))
         };
-        Button::new(id)
-            .label(shown)
-            .size(ButtonSize::Xs)
-            .variant(ButtonVariant::GhostMuted)
-            .tooltip(format!("{label}: {value}"))
-            .aria_label(if is_copied { copied.to_owned() } else { label })
-            .on_click(cx.listener(move |this, _, _, cx| this.copy(value.clone(), cx)))
+        text_link(
+            id,
+            shown,
+            hint,
+            cx.listener(move |this, _, _, cx| this.copy(value.clone(), cx)),
+        )
     }
 
     fn author_row(&self, detail: &Detail, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -280,13 +290,16 @@ impl PullRequestScreen {
             .text_color(self.theme.colors.muted_foreground)
             .child(avatar(&self.theme, detail.author.as_ref(), 18.))
             .child(match profile {
-                Some(url) => Button::new("pull-request-author")
-                    .label(login.clone())
-                    .size(ButtonSize::Xs)
-                    .variant(ButtonVariant::GhostMuted)
-                    .tooltip(copy::OPEN_PROFILE.replace("{login}", &login))
-                    .on_click(move |_, _, cx| cx.open_url(&url))
-                    .into_any_element(),
+                Some(url) => text_link(
+                    "pull-request-author",
+                    login.clone(),
+                    copy::OPEN_PROFILE.replace("{login}", &login),
+                    move |_, _, cx| cx.open_url(&url),
+                )
+                .flex_none()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(self.theme.colors.foreground)
+                .into_any_element(),
                 None => login.into_any_element(),
             })
             .child("·")
@@ -351,7 +364,7 @@ impl PullRequestScreen {
                     .flex_1()
                     .min_w_0()
                     .items_center()
-                    .gap_1()
+                    .gap(px(6.))
                     .font_family(self.theme.typography.code_font_family.clone())
                     .child(base)
                     .child(hinted(
@@ -462,29 +475,34 @@ impl PullRequestScreen {
         if detail.capabilities.diff {
             tabs.push((Tab::Code, copy::TAB_CODE));
         }
-        let tabs = tabs.into_iter().map(|(tab, label)| {
-            Button::new(format!("pull-request-tab-{label}"))
-                .label(label)
-                .size(ButtonSize::Xs)
-                .variant(if self.tab == tab {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.select_tab(tab, cx)))
-        });
-        div()
-            .id("pull-request-tabs")
+        let active = tabs
+            .iter()
+            .find(|(tab, _)| *tab == self.tab)
+            .map_or(copy::TAB_SUMMARY, |(_, label)| *label);
+        let segments = tabs
+            .iter()
+            .map(|(_, label)| SegmentedTab::new(*label, *label))
+            .collect();
+        let screen = cx.entity().downgrade();
+        let switcher = SegmentedTabs::new("pull-request-tab", segments, active)
+            .fit(true)
             .aria_label(copy::TABS)
+            .on_change(move |chosen, _, cx| {
+                let Some((tab, _)) = tabs.iter().find(|(_, label)| *label == chosen) else {
+                    return;
+                };
+                let _ = screen.update(cx, |this, cx| this.select_tab(*tab, cx));
+            });
+        div()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_1()
+            .gap_2()
             .px_4()
             .py_2()
             .border_t_1()
             .border_color(self.theme.colors.border)
-            .children(tabs)
+            .child(switcher)
             .child(div().flex_1())
             .children(match self.tab {
                 Tab::Summary => Some(self.checks_line(detail, cx)),
@@ -537,7 +555,7 @@ impl PullRequestScreen {
             .flex()
             .items_center()
             .gap_2()
-            .text_xs()
+            .text_size(self.theme.typography.text_2xs)
             .child(part(
                 "pull-request-comment-count",
                 label(comments, "comment", "comments", copy::COMMENTS_UNAVAILABLE),
