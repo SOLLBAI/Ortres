@@ -151,7 +151,7 @@ impl Composer {
         let bar = self.strip.clone()?;
         let is_new = self.thread_id().is_none();
         let mode = is_new.then(|| self.mode_button(true, cx)).flatten();
-        let row = div().w_full().flex().items_center().gap_1().pt_2().pr_2();
+        let row = div().w_full().flex().items_center().gap_1().min_h_8().pt_2().pr_2();
         let row = row
             .child(div().flex_1().min_w_0().child(bar))
             .children(mode);
