@@ -32,6 +32,11 @@ impl EnvironmentTransport for Recorded {
     fn status(&self) -> ortres_client::connection::ConnectionStatus {
         ortres_client::connection::ConnectionStatus::Connected
     }
+    fn server_config(&self) -> Option<Arc<Value>> {
+        Some(Arc::new(
+            json!({ "environment": { "environmentId": "env" } }),
+        ))
+    }
     fn shell(&self) -> Option<Arc<ShellState>> {
         let rows = |value: Value| Arc::new(vec![Row::from(value)]);
         Some(Arc::new(ShellState {
@@ -69,6 +74,15 @@ pub fn open_panel(
     answer: fn(&str, &Value) -> Result<Value, RpcError>,
     cx: &mut TestAppContext,
 ) -> Opened {
+    open_panel_at("/env/t", scopes, answer, cx)
+}
+
+fn open_panel_at(
+    route: &'static str,
+    scopes: Option<Vec<String>>,
+    answer: fn(&str, &Value) -> Result<Value, RpcError>,
+    cx: &mut TestAppContext,
+) -> Opened {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
@@ -84,7 +98,7 @@ pub fn open_panel(
         cx.set_global(Live::with_data(Arc::new(data)));
     });
     let window = cx.add_window(|window, cx| {
-        let context = cx.new(|cx| ThreadContext::new(&Route::parse("/env/t"), cx));
+        let context = cx.new(|cx| ThreadContext::new(&Route::parse(route), cx));
         PanelView::new(context, window, cx)
     });
     let panel = window.root(cx).unwrap();
@@ -154,6 +168,36 @@ fn tabs_open_from_other_parts_and_from_the_keyboard(cx: &mut TestAppContext) {
     opened.show(PanelTab::Files, cx);
     opened.press("ctrl-w", cx);
     assert!(opened.open_tabs(cx) == [PanelTab::Terminal] || cfg!(target_os = "macos"));
+}
+
+#[gpui_kit::test]
+fn what_a_new_thread_opened_stays_with_the_thread_made_of_it(cx: &mut TestAppContext) {
+    let draft = open_panel_at("/new?project=p", None, files, cx);
+    let id = draft.context.read_with(cx, |context, _| {
+        assert_eq!(context.thread_id(), None);
+        context.work_id().map(str::to_owned)
+    });
+    let id = id.unwrap();
+    draft.show(PanelTab::Terminal, cx);
+    draft.show(PanelTab::Changes, cx);
+    draft.show(PanelTab::Files, cx);
+    assert_eq!(
+        draft.server.asked("projects.listEntries"),
+        [json!({"cwd": "/work"})]
+    );
+    let opened = draft.open_tabs(cx);
+    assert_eq!(
+        opened,
+        [PanelTab::Terminal, PanelTab::Changes, PanelTab::Files]
+    );
+    // The page of the thread that the first message makes of the draft.
+    let sent = cx.add_window(|window, cx| {
+        let route = Route::parse(&format!("/env/{id}"));
+        let context = cx.new(|cx| ThreadContext::new(&route, cx));
+        PanelView::new(context, window, cx)
+    });
+    let sent = sent.root(cx).unwrap();
+    assert_eq!(sent.read_with(cx, |panel, _| panel.tabs().to_vec()), opened);
 }
 
 #[gpui_kit::test]

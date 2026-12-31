@@ -19,6 +19,7 @@ use ortres_client::connection::ConnectionStatus;
 use ortres_client::store::{Row, ShellState, ThreadState};
 use serde_json::Value;
 
+use super::super::draft_id;
 use super::draft::{Draft, DraftAttachment, Notice};
 use super::history::Recalled;
 use super::menu::Menu;
@@ -74,6 +75,10 @@ pub fn open_new_thread(handover: Handover, window: &mut Window, cx: &mut App) {
     let key = Key::default();
     let id = (window.window_handle().window_id(), key.clone());
     let thread_id = handover.checkout.as_ref().map(|it| it.thread_id.clone());
+    if let Some(id) = &thread_id {
+        // The setup of the checkout runs in terminals under this id.
+        draft_id::set(id.clone(), cx);
+    }
     let held = cx.default_global::<Composers>().0.get(&id).cloned();
     if let Some(composer) = held {
         composer.update(cx, |composer, cx| {

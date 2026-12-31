@@ -341,7 +341,7 @@ impl DetailsView {
         );
         Some(
             row::button("details-changes", name, content)
-                .disabled(self.context.read(cx).thread_id().is_none())
+                .disabled(self.context.read(cx).work_id().is_none())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.context.update(cx, |_, cx| {
                         cx.emit(ThreadEvent::OpenPanel(PanelTab::Changes));

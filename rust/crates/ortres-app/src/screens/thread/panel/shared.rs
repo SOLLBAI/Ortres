@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::data::{DataError, PermissionStatus};
 use crate::live::Live;
+use crate::screens::thread::git::place::Place;
 use crate::screens::thread::page::ThreadContext;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, SpinnerTone};
@@ -24,7 +25,15 @@ pub struct Folder {
 pub fn folder(context: &ThreadContext, cx: &App) -> Option<Folder> {
     let shell = Live::get(cx)?.shell()?;
     let snapshot = shell.snapshot.as_ref()?;
-    let thread_id = context.thread_id()?;
+    let Some(thread_id) = context.thread_id() else {
+        // A new thread works in the project and worktree that the branch bar holds.
+        let place = Place::read(context, cx);
+        let project = place.project.as_ref()?;
+        return Some(Folder {
+            cwd: place.cwd()?.to_owned(),
+            project: project.str("title").unwrap_or_default().to_owned(),
+        });
+    };
     let thread = snapshot.threads.iter().find(|row| row.id() == thread_id)?;
     let project_id = thread.str("projectId")?;
     let project = snapshot

@@ -19,6 +19,7 @@ use ortres_shared::composer_context_references::{
 use ortres_shared::js_text::{en_us_integer, js_trim};
 use serde_json::Value;
 
+use super::super::draft_id;
 use super::draft::{Notice, Outgoing, used_contexts};
 use super::send::{Launch, Message, SendError, deliver, launch, not_connected};
 use super::state::{BoxId, Composer};
@@ -273,8 +274,10 @@ impl Composer {
         let Some(project) = self.project.clone() else {
             return;
         };
-        let thread_id = match &self.new_thread_id {
-            Some(id) => Ok(id.clone()),
+        // The one that was sent before, so that a lost answer cannot make two; else the draft's,
+        // under which its terminals and panels were opened.
+        let thread_id = match self.new_thread_id.clone().or_else(|| draft_id::claim(cx)) {
+            Some(id) => Ok(id),
             None => uuid_v4(),
         };
         let runtime_mode = self.runtime_mode(cx);
@@ -311,6 +314,7 @@ impl Composer {
                 this.sent(result, window, cx);
                 if started && let Ok(thread_id) = opened {
                     this.new_thread_id = None;
+                    draft_id::spend(&thread_id, cx);
                     if !stay {
                         crate::shell::navigate(format!("/{environment_id}/{thread_id}"), cx);
                     }

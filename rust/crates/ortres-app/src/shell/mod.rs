@@ -54,6 +54,7 @@ use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::pull_requests::list::PullRequestList;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
+use crate::screens::thread::draft_id;
 use crate::screens::thread::page::{Layout, ThreadEvent, ThreadPage, thread_of};
 use crate::screens::usage::UsageScreen;
 use crate::theme::{Theme, wordmark};
@@ -637,8 +638,11 @@ impl Shell {
                     self.toggle_search(SearchMode::Files, window, cx);
                 } else if screen_id == "C12" {
                     Layout::toggle_details(cx);
-                } else if screen_id == "C5" && self.route().has_thread() {
-                    if let Some(thread) = thread_of(self.route()).1 {
+                } else if screen_id == "C5" {
+                    let route = self.route();
+                    let is_new = matches!(route.pathname(), "/" | "/new");
+                    let thread = thread_of(route).1;
+                    if let Some(thread) = thread.or_else(|| draft_id::peek(cx).filter(|_| is_new)) {
                         Layout::press_right_panel(&thread, cx);
                     }
                 } else if screen_id == "U7" {
@@ -885,7 +889,8 @@ impl Shell {
         if !route.has_thread() && !matches!(route.pathname(), "/" | "/new") {
             return None;
         }
-        let thread = thread_of(route).1;
+        // New thread has its id already, so its panels work before it is sent.
+        let thread = thread_of(route).1.or_else(|| draft_id::peek(cx));
         let details_on = Layout::details_shown(cx);
         let panel_on = thread
             .as_deref()

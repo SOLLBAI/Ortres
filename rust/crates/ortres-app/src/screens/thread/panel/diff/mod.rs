@@ -280,7 +280,7 @@ impl DiffPanel {
     fn load(&mut self, cx: &mut Context<Self>) {
         self.request += 1;
         cx.notify();
-        let thread_id = self.context.read(cx).thread_id().map(str::to_owned);
+        let thread_id = self.context.read(cx).work_id().map(str::to_owned);
         let (Some(target), Some(thread_id)) = (self.target.clone(), thread_id) else {
             self.state = State::Idle;
             self.show(Loaded::default(), cx);
@@ -751,7 +751,7 @@ impl DiffPanel {
     fn render_body(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let has_files = !self.diff.read(cx).document().files.is_empty();
         let missing = self.turn().is_some_and(|turn| turn.missing);
-        if self.context.read(cx).thread_id().is_none() {
+        if self.context.read(cx).work_id().is_none() {
             return message("diff-empty", strings::NO_THREAD, theme);
         }
         if !has_files && !matches!(self.state, State::Failed(_)) {

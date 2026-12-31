@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::OpenThread;
 
+use super::draft_id::{self, DraftIds};
 use super::find::{self, FindMatch};
 use super::panel::details::DetailsView;
 use super::{banners, composer, git, panel, queue, requests, terminal, timeline};
@@ -147,11 +148,14 @@ pub struct NewThread {
 pub struct ThreadContext {
     environment_id: Option<String>,
     thread_id: Option<String>,
+    /// The id a new thread already has; `None` for one that was sent.
+    draft_id: Option<String>,
     open: Option<OpenThread>,
     new_thread: NewThread,
     /// The last step diff asked for, and how many were: the diff tab may not exist yet.
     diff: Option<(u64, ToolDiff)>,
     _live: Subscription,
+    _drafts: Subscription,
 }
 
 impl EventEmitter<ThreadEvent> for ThreadContext {}
@@ -165,10 +169,21 @@ impl ThreadContext {
             if this.open.is_none() {
                 this.open = open_timeline(this.thread_id.as_deref(), cx);
             }
+            this.read_draft_id(cx);
             cx.notify();
         });
+        let drafts = cx.observe_global::<DraftIds>(|this, cx| {
+            this.read_draft_id(cx);
+            cx.notify();
+        });
+        let draft_id = match thread_id {
+            Some(_) => None,
+            None => draft_id::current(cx),
+        };
         Self {
             environment_id,
+            draft_id,
+            _drafts: drafts,
             thread_id,
             open,
             new_thread: NewThread {
@@ -194,6 +209,28 @@ impl ThreadContext {
     /// `None` for a new thread that was not sent yet.
     pub fn thread_id(&self) -> Option<&str> {
         self.thread_id.as_deref()
+    }
+
+    /// The id that terminals, files and diffs work under: the thread's, or the one a new thread
+    /// will be made with.
+    pub fn work_id(&self) -> Option<&str> {
+        self.thread_id.as_deref().or(self.draft_id.as_deref())
+    }
+
+    /// The server's own id of the environment, as a thread's address names it.
+    pub fn server_environment_id(&self, cx: &App) -> Option<String> {
+        if let Some(id) = &self.environment_id {
+            return Some(id.clone());
+        }
+        let config = Live::get(cx).and_then(Live::server_config)?;
+        let id = config.pointer("/environment/environmentId")?.as_str()?;
+        Some(id.to_owned())
+    }
+
+    fn read_draft_id(&mut self, cx: &mut Context<Self>) {
+        if self.thread_id.is_none() {
+            self.draft_id = draft_id::current(cx);
+        }
     }
 
     pub fn new_thread(&self) -> &NewThread {
@@ -292,7 +329,7 @@ impl Render for ThreadPage {
         let sizes = theme.sizes;
         let context = self.context.read(cx);
         let is_new = context.thread_id().is_none();
-        let thread = context.thread_id().unwrap_or_default().to_owned();
+        let thread = context.work_id().unwrap_or_default().to_owned();
         let width = f32::from(self.chat_width);
         let card = width >= CARD_FROM
             && Layout::details_shown(cx)

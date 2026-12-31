@@ -7,6 +7,7 @@ use super::recorded::{self, composer, config, connect, question, working, write}
 use super::state::{BoxId, Composer, Part};
 use super::submit::length_notice;
 use super::view::enter_sends;
+use crate::screens::thread::draft_id;
 use crate::theme::{Theme, apply_to_gpui_kit};
 
 /// Opens a window that draws `lists` with its message box.
@@ -110,6 +111,30 @@ fn a_new_thread_starts_with_the_first_message_and_empties_the_box(cx: &mut TestA
     assert!(launches[0].to_string().contains("build it"));
     assert!(launches[0].to_string().contains("\"opus\""));
     assert_eq!(text(&composer, cx), "");
+}
+
+#[gpui_kit::test]
+fn a_message_sent_again_makes_the_same_thread_and_the_next_one_another(cx: &mut TestAppContext) {
+    let server = cx.update(|cx| connect(config(), cx).unwrap());
+    let draft = cx.update(|cx| draft_id::current(cx)).unwrap();
+    server.refuse_once("orchestration.launchThread");
+    let (_composer, cx) = window(None, cx);
+    cx.simulate_input("build it");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_input("and another");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let launches = server.calls("orchestration.launchThread");
+    let ids: Vec<&str> = launches
+        .iter()
+        .filter_map(|launch| launch["threadId"].as_str())
+        .collect();
+    assert_eq!(ids.len(), 3, "{launches:?}");
+    assert_eq!(ids[..2], [draft.as_str(), draft.as_str()]);
+    assert_ne!(ids[2], draft);
 }
 
 #[gpui_kit::test]
