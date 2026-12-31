@@ -242,6 +242,27 @@ impl Composer {
         controls.find(|control| control.is_reasoning && !control.is_speed())
     }
 
+    /// One level of reasoning up or down, stopping at the ends.
+    pub(in crate::screens::thread::composer) fn step_effort(
+        &mut self,
+        is_up: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(effort) = self.effort(cx) else {
+            return;
+        };
+        let current = effort.current_level().unwrap_or_default();
+        let next = if is_up {
+            current + 1
+        } else {
+            current.saturating_sub(1)
+        };
+        if let Some(level) = effort.levels.get(next).filter(|_| next != current) {
+            self.pick_option_value(&effort.id, json!(level.id), window, cx);
+        }
+    }
+
     /// The place of the current mode in [`Self::offered_modes`].
     pub(super) fn mode_index(&self, cx: &App) -> usize {
         let mode = self.runtime_mode(cx);

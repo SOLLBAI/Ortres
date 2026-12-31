@@ -88,7 +88,11 @@ impl Live {
         let mut live = Self::offline();
         if let Some(path) = preferences::default_path(|name| std::env::var(name).ok()) {
             let (saved, saved_error) = SavedEnvironments::load(path.with_file_name(saved::FILE));
-            let (preferences, error) = Preferences::load(path);
+            let (mut preferences, error) = Preferences::load(path);
+            let user_home = ortres_shared::host_process::home_directory();
+            if let Some(values) = preferences::of_electron_app(user_home.as_ref()) {
+                preferences.begin_with(values);
+            }
             (live.saved, live.preferences) = (saved, preferences);
             live.error = error.or(saved_error).map(|error| error.to_string().into());
         }

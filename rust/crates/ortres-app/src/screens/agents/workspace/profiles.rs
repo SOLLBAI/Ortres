@@ -107,6 +107,8 @@ pub fn session_title(message: &str) -> String {
     }
 }
 
+const RETRY_AFTER: std::time::Duration = std::time::Duration::from_secs(5);
+
 impl Workspace {
     /// Starts to follow the profiles of the server, once.
     pub fn load_profiles(&mut self, cx: &mut Context<Self>) {
@@ -120,7 +122,17 @@ impl Workspace {
             |this: &mut Self, watch, cx| {
                 match watch {
                     Ok(watch) => this.profiles.watch = Some(watch),
-                    Err(_) => this.profiles.asked = false,
+                    // Asking again at once would draw and ask without end while there is no answer.
+                    Err(_) => cx
+                        .spawn(async move |this, cx| {
+                            cx.background_executor().timer(RETRY_AFTER).await;
+                            this.update(cx, |this, cx| {
+                                this.profiles.asked = false;
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                        .detach(),
                 }
                 cx.notify();
             },

@@ -15,6 +15,8 @@ use crate::data::StreamWatch;
 use crate::live;
 use crate::theme::Theme;
 
+const RETRY_AFTER: Duration = Duration::from_secs(5);
+
 #[derive(Default)]
 pub struct Profiles {
     asked: bool,
@@ -33,7 +35,17 @@ impl Composer {
             |this: &mut Self, watch, cx| {
                 match watch {
                     Ok(watch) => this.profiles.watch = Some(watch),
-                    Err(_) => this.profiles.asked = false,
+                    // Asking again at once would draw and ask without end while there is no answer.
+                    Err(_) => cx
+                        .spawn(async move |this, cx| {
+                            cx.background_executor().timer(RETRY_AFTER).await;
+                            this.update(cx, |this, cx| {
+                                this.profiles.asked = false;
+                                cx.notify();
+                            })
+                            .ok();
+                        })
+                        .detach(),
                 }
                 cx.notify();
                 // The stream does not tell when its first value came.
