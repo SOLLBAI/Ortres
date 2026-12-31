@@ -2,7 +2,6 @@
 //! box opens it for a thread that takes no messages.
 
 use gpui_kit::base::{h_flex, v_flex};
-use gpui_kit::component::WindowExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -11,6 +10,7 @@ use super::strings;
 use crate::live;
 use crate::live::commands::reason;
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::{Button, ButtonSize, ButtonVariant};
 
 pub struct ChildWork {
@@ -41,7 +41,7 @@ impl ChildWork {
             this.load(cx);
             this
         });
-        window.open_dialog(cx, move |dialog, _, _| {
+        open_with_content(window, cx, move |dialog, _, _| {
             dialog
                 .title(strings::SUBAGENT_WORK)
                 .w(px(672.))

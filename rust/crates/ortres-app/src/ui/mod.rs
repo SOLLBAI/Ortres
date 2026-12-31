@@ -26,6 +26,8 @@ pub mod settings;
 pub mod settings_target;
 pub mod switch;
 pub mod tabs;
+#[cfg(test)]
+pub mod test_server;
 pub mod toast;
 pub mod tooltip;
 

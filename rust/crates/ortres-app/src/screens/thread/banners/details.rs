@@ -11,6 +11,7 @@ use super::activity::kind_label;
 use super::strings as copy;
 use crate::screens::thread::composer::state::Composer;
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::{Button, ButtonSize, ButtonVariant};
 
 /// The turn item of a task: the one it names, or the one with its provider's id.
@@ -30,7 +31,7 @@ fn item_of<'a>(shown: Option<&'a ThreadState>, task: &Value) -> Option<&'a Row> 
 
 impl Composer {
     pub(super) fn open_work_details(window: &mut Window, composer: Entity<Self>, cx: &mut App) {
-        window.open_dialog(cx, move |dialog, _, cx| {
+        open_with_content(window, cx, move |dialog, _, cx| {
             let body = composer.read(cx).work_details(&composer, cx);
             dialog.title(copy::BACKGROUND_WORK).w(px(560.)).child(body)
         });

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use super::{reference, strings};
 use crate::live::commands::{dispatch, reason};
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::input::input_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, InputField};
 
@@ -49,7 +50,7 @@ pub fn open(thread_id: String, identity: Option<Value>, window: &mut Window, cx:
                 _typed: typed,
             }
         });
-    window.open_dialog(cx, move |dialog, _, _| {
+    open_with_content(window, cx, move |dialog, _, _| {
         dialog
             .title(strings::LINK_PULL_REQUEST)
             .w(px(576.))

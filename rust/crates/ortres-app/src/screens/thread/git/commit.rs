@@ -21,6 +21,7 @@ use crate::live;
 use crate::live::commands::{holds, notify_failure};
 use crate::screens::thread::panel::details::preferred_editor;
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::input::textarea_state;
 use crate::ui::{Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, TextareaField};
 
@@ -71,7 +72,7 @@ impl CommitDialog {
     ) {
         let actions = actions.downgrade();
         let body = cx.new(|cx| Self::new(actions, checkout, can_branch, window, cx));
-        window.open_dialog(cx, move |dialog, _, _| {
+        open_with_content(window, cx, move |dialog, _, _| {
             dialog
                 .title(strings::COMMIT_TITLE)
                 .w(px(560.))
