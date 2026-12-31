@@ -1,6 +1,8 @@
 //! Signing in to a provider: `ProviderAuthenticationSection.tsx`. The account on the server is
 //! what `provider.auth.subscribe` says; nothing typed here is kept after it was sent.
 
+use std::collections::VecDeque;
+
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -12,6 +14,7 @@ use super::{ProvidersScreen, Question};
 use crate::data::{DataError, StreamWatch};
 use crate::live;
 use crate::screens::settings::connected::{TextField, flag, list, row_input, text};
+use crate::screens::thread::terminal::{TerminalView, Typed};
 use crate::ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use crate::ui::select::{Select, SelectOption, SelectSize};
 use crate::ui::settings::SettingsRow;
@@ -25,9 +28,28 @@ pub struct AuthPanel {
     error: Option<SharedString>,
     pending: bool,
     method: String,
+    terminal: Option<SignInTerminal>,
+}
+
+/// The terminal of a sign-in that asks its questions there.
+struct SignInTerminal {
+    interaction: String,
+    view: Entity<TerminalView>,
+    _typed: Subscription,
+    /// Answers wait here, so that they arrive in the order typed.
+    queue: VecDeque<Value>,
+    sending: bool,
 }
 
 impl AuthPanel {
+    pub(super) fn state(&self) -> Option<&Value> {
+        self.state.as_ref()
+    }
+
+    pub(super) fn instance(&self) -> &str {
+        &self.instance
+    }
+
     /// Takes in what the stream sent last; whether that is new.
     pub fn changed(&mut self) -> bool {
         let Some(watch) = &self.watch else {
@@ -155,6 +177,7 @@ impl ProvidersScreen {
             error: None,
             pending: false,
             method: String::new(),
+            terminal: None,
         });
         let Some(id) = wanted else {
             return;
@@ -211,6 +234,92 @@ impl ProvidersScreen {
         cx.notify();
     }
 
+    /// The terminal of the open interaction, with all output so far.
+    fn sign_in_terminal(
+        &mut self,
+        interaction: &Value,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<TerminalView>> {
+        let id = text(interaction, "id")?.to_owned();
+        let output = text(interaction, "output").unwrap_or_default();
+        let offset = interaction
+            .get("outputOffset")
+            .and_then(Value::as_u64)
+            .unwrap_or_else(|| output.encode_utf16().count() as u64);
+        let auth = self.auth.as_mut()?;
+        if auth.terminal.as_ref().is_none_or(|it| it.interaction != id) {
+            let view = cx.new(TerminalView::relayed);
+            let typed = cx.subscribe(&view, |this, _, typed: &Typed, cx| {
+                let response = match typed {
+                    Typed::Data(data) => json!({ "type": "terminal", "data": data }),
+                    Typed::Size { rows, cols } => json!({
+                        "type": "terminal",
+                        "data": "",
+                        "size": { "cols": cols, "rows": rows },
+                    }),
+                };
+                this.answer_terminal(response, cx);
+            });
+            auth.terminal = Some(SignInTerminal {
+                interaction: id,
+                view,
+                _typed: typed,
+                queue: VecDeque::new(),
+                sending: false,
+            });
+        }
+        let view = auth.terminal.as_ref()?.view.clone();
+        view.update(cx, |view, cx| view.show_output(output, offset, cx));
+        Some(view)
+    }
+
+    fn answer_terminal(&mut self, response: Value, cx: &mut Context<Self>) {
+        if let Some(terminal) = self.auth.as_mut().and_then(|it| it.terminal.as_mut()) {
+            terminal.queue.push_back(response);
+        }
+        self.send_terminal(cx);
+    }
+
+    fn send_terminal(&mut self, cx: &mut Context<Self>) {
+        let flow = self.flow_input();
+        let Some(auth) = self.auth.as_mut() else {
+            return;
+        };
+        let instance = auth.instance.clone();
+        let Some(terminal) = auth.terminal.as_mut().filter(|it| !it.sending) else {
+            return;
+        };
+        let Some(response) = terminal.queue.pop_front() else {
+            return;
+        };
+        terminal.sending = true;
+        let mut input = flow;
+        input.insert("instanceId".to_owned(), json!(instance));
+        input.insert("interactionId".to_owned(), json!(terminal.interaction));
+        input.insert("response".to_owned(), response);
+        live::call(
+            cx,
+            "provider.auth.respond",
+            Value::Object(input),
+            move |this, result: Result<Value, DataError>, cx| {
+                let Some(auth) = this.auth.as_mut().filter(|it| it.instance == instance) else {
+                    return;
+                };
+                if let Some(terminal) = auth.terminal.as_mut() {
+                    terminal.sending = false;
+                    if result.is_err() {
+                        terminal.queue.clear();
+                    }
+                }
+                if let Err(error) = result {
+                    auth.error = Some(error.to_string().into());
+                    cx.notify();
+                }
+                this.send_terminal(cx);
+            },
+        );
+    }
+
     fn auth_state(&self, key: &str) -> Option<&Value> {
         self.auth.as_ref()?.state.as_ref()?.get(key)
     }
@@ -242,7 +351,7 @@ impl ProvidersScreen {
     }
 
     /// The server is told of the consent before the page may be used.
-    fn use_link(&mut self, url: String, copies: bool, cx: &mut Context<Self>) {
+    pub(super) fn use_link(&mut self, url: String, copies: bool, cx: &mut Context<Self>) {
         if !is_web_url(&url) {
             if let Some(auth) = &mut self.auth {
                 auth.error = Some(copy::NOT_A_WEB_ADDRESS.into());
@@ -293,7 +402,7 @@ impl ProvidersScreen {
         );
     }
 
-    fn send_callback(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn send_callback(&mut self, cx: &mut Context<Self>) {
         let url = self.form.value("auth-callback", cx).trim().to_owned();
         if url.is_empty() {
             return;
@@ -494,6 +603,22 @@ impl ProvidersScreen {
             && let Some(code) = text(&interaction, "userCode")
         {
             block = block.child(line().child(format!("Enter code {code} in your browser.")));
+        }
+        if kind == "terminal"
+            && view.active
+            && let Some(terminal) = self.sign_in_terminal(&interaction, cx)
+        {
+            block = block.child(
+                line().child(
+                    div()
+                        .h_64()
+                        .overflow_hidden()
+                        .rounded_md()
+                        .border_1()
+                        .border_color(self.theme.colors.border)
+                        .child(terminal),
+                ),
+            );
         }
         if kind == "credentials" {
             block = block.child(self.credential_fields(&interaction, blocked, window, cx));

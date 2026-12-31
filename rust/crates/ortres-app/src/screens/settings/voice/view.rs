@@ -11,9 +11,12 @@ use serde_json::{Value, json};
 use super::super::connected::{Form, Notice, ready_config};
 use super::super::fields::Page;
 use super::super::model_choice::{ModelChoice, offered};
+use super::catalog::{self, Catalog};
 use super::{
     DEFAULT_MICROPHONE, LoadState, OnMutation, SpeechModel, VoiceModel, Word, copy, language_label,
 };
+use crate::live::Live;
+use crate::screens::thread::voice::DESTINATION;
 use crate::theme::Theme;
 use crate::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, IconButton, InputField,
@@ -54,6 +57,7 @@ pub struct VoiceScreen {
     pub(super) alert: Option<Notice>,
     /// The cleanup model the server holds, so another device's pick is drawn.
     pub(super) cleanup_selection: Value,
+    pub(super) catalog: Catalog,
     form: Form,
     inputs: HashMap<&'static str, (Entity<InputState>, Subscription)>,
 }
@@ -68,6 +72,7 @@ impl VoiceScreen {
             server_ready: true,
             alert: None,
             cleanup_selection: Value::Null,
+            catalog: Catalog::default(),
             form: Form::default(),
             inputs: HashMap::new(),
         }
@@ -371,6 +376,32 @@ impl VoiceScreen {
             )
     }
 
+    /// Where speech goes: nowhere, or an environment that can transcribe it.
+    fn destination_choice(&self, cx: &mut Context<Self>) -> SettingsRow {
+        let chosen = Live::get(cx)
+            .and_then(|live| live.preferences().values().get(DESTINATION))
+            .and_then(Value::as_str)
+            .unwrap_or("off")
+            .to_owned();
+        let mut options = vec![("off".to_owned(), copy::OFF.to_owned())];
+        options.extend(catalog::environments(cx));
+        if !options.iter().any(|(id, _)| *id == chosen) {
+            options.push((chosen.clone(), copy::CHOSEN_UNAVAILABLE.to_owned()));
+        }
+        let choice = Choice::new("voice-destination", chosen)
+            .options(options)
+            .width(240.)
+            .aria_label(copy::TRANSCRIBE_WITH)
+            .on_pick(
+                cx.listener(|this, value: &SharedString, _: &mut Window, cx| {
+                    this.choose_destination(value, cx);
+                }),
+            );
+        SettingsRow::new("voice-destination-row", copy::TRANSCRIBE_WITH)
+            .description(copy::TRANSCRIBE_DESCRIPTION)
+            .control(choice)
+    }
+
     fn language_row(&self, cx: &mut Context<Self>) -> SettingsRow {
         let selected = self.model.selected_model();
         let description = match (self.model.destination.as_str(), selected) {
@@ -595,9 +626,11 @@ impl VoiceScreen {
         let openai = model.cloud_provider.as_deref() == Some("openai");
         let mut section = SettingsSection::new("voice-transcription", copy::TRANSCRIPTION);
         // Where speech is transcribed is a choice of the apps that can record.
-        if self.live.is_none() {
-            section = section.child(self.destination_row());
-        }
+        section = section.child(if self.live.is_none() {
+            self.destination_row()
+        } else {
+            self.destination_choice(cx)
+        });
         section = section.child(self.language_row(cx));
         if model
             .selected_model()

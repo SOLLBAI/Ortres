@@ -6,15 +6,17 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::limits::{self, LimitsScreen};
 use super::*;
-use crate::live::commands::{holds, now_ms};
+use crate::data::PermissionStatus;
+use crate::live::commands::now_ms;
 use crate::live::{self, Live};
 use crate::shell::Kept;
 use crate::ui::BrandIcon;
@@ -24,17 +26,47 @@ use crate::ui::{
     SkeletonShape, ToastPosition, ToastStack,
 };
 
-/// What the page reads from the server.
+/// What the page reads from the servers.
 #[derive(Default)]
 struct Server {
-    /// The period of the summary held or asked for.
+    /// The period of the summaries held or asked for.
     window_days: u32,
+    /// Every environment, the app's own first.
+    sources: Vec<Source>,
+    /// What the environments that are counted said, as one.
     summary: Option<Value>,
-    error: Option<String>,
-    loading: bool,
     /// Counts requests, so a late answer for another period is dropped.
     asked: u64,
-    environment: String,
+}
+
+#[derive(Default)]
+struct Source {
+    id: String,
+    config: Option<Arc<Value>>,
+    summary: Option<Value>,
+    error: Option<String>,
+    /// The request that is on its way.
+    asked: Option<u64>,
+}
+
+impl Source {
+    fn label(&self) -> &str {
+        let config = self.config.as_deref();
+        config
+            .and_then(|config| config["environment"]["label"].as_str())
+            .unwrap_or("Environment")
+    }
+}
+
+/// Whether the session with this environment may read what usage is made of.
+fn may_read(environment_id: &str, cx: &App) -> bool {
+    let data = Live::get(cx).and_then(Live::data);
+    let environment = data.and_then(|data| data.environment(Some(environment_id)).ok());
+    match environment.map(|environment| environment.permission_status()) {
+        Some(PermissionStatus::Granted(held)) => held.iter().any(|held| held == "diagnostics:read"),
+        Some(PermissionStatus::Unknown) => true,
+        None => false,
+    }
 }
 
 pub struct UsageScreen {
@@ -92,18 +124,12 @@ impl UsageScreen {
         self.scroll_top = (self.scroll_top + delta).max(0.0);
     }
 
-    /// Asks for the summary when the server or the period changed, and rebuilds the model.
+    /// Asks for the summaries that are not there for this period, and rebuilds the model.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let Some((server, _)) = &mut self.server else {
             return;
         };
         let live = Live::get(cx);
-        let config = live.and_then(Live::server_config);
-        let environment = config
-            .as_ref()
-            .and_then(|config| config["environment"]["environmentId"].as_str())
-            .unwrap_or_default()
-            .to_owned();
         let stored = live
             .map(|live| live.preferences().values()[server::PREFERENCES].clone())
             .unwrap_or_default();
@@ -112,26 +138,51 @@ impl UsageScreen {
             .and_then(|days| u32::try_from(days).ok())
             .filter(|days| WINDOW_OPTIONS.contains(days))
             .unwrap_or(30);
-        let changed = server.environment != environment || server.window_days != window_days;
-        if changed {
-            server.environment = environment;
-            server.window_days = window_days;
-            server.summary = None;
-        }
-        if changed && config.is_some() {
-            self.fetch(false, cx);
+        let other_period = server.window_days != window_days;
+        server.window_days = window_days;
+        let mut held = std::mem::take(&mut server.sources);
+        let environments = live.map(Live::environments).unwrap_or_default();
+        server.sources = environments
+            .into_iter()
+            .map(|environment| {
+                let place = held.iter().position(|source| source.id == environment.id);
+                let mut source = place
+                    .map(|place| held.swap_remove(place))
+                    .unwrap_or_default();
+                source.id = environment.id;
+                if environment.config.is_some() {
+                    source.config = environment.config;
+                }
+                if other_period {
+                    (source.summary, source.error, source.asked) = (None, None, None);
+                }
+                source
+            })
+            .collect();
+        let wanted: Vec<String> = server
+            .sources
+            .iter()
+            .filter(|source| source.config.is_some() && source.asked.is_none())
+            .filter(|source| source.summary.is_none() && source.error.is_none())
+            .map(|source| source.id.clone())
+            .collect();
+        for id in wanted {
+            self.fetch(id, false, cx);
         }
         self.rebuild(cx);
     }
 
-    fn fetch(&mut self, refresh: bool, cx: &mut Context<Self>) {
+    fn fetch(&mut self, id: String, refresh: bool, cx: &mut Context<Self>) {
         let Some((server, _)) = &mut self.server else {
             return;
         };
-        server.loading = true;
-        server.error = None;
         server.asked += 1;
         let asked = server.asked;
+        let Some(source) = server.sources.iter_mut().find(|source| source.id == id) else {
+            return;
+        };
+        source.asked = Some(asked);
+        source.error = None;
         let resolution = if server.window_days == 1 {
             "hour"
         } else {
@@ -156,34 +207,35 @@ impl UsageScreen {
         if refresh {
             payload["awaitRefresh"] = json!(true);
         }
-        live::call(
+        live::call_in(
             cx,
+            Some(id.clone()),
             "server.getUsageSummary",
             payload,
             move |this, result, cx| {
                 let Some((server, _)) = &mut this.server else {
                     return;
                 };
-                if server.asked != asked {
+                let source = server.sources.iter_mut().find(|source| source.id == id);
+                let Some(source) = source.filter(|source| source.asked == Some(asked)) else {
                     return;
-                }
-                server.loading = false;
+                };
+                source.asked = None;
                 match result {
-                    Ok(summary) => server.summary = Some(summary),
-                    Err(_) => server.error = Some(copy::COULD_NOT_REPORT_USAGE.to_owned()),
+                    Ok(summary) => source.summary = Some(summary),
+                    Err(_) => source.error = Some(copy::COULD_NOT_REPORT_USAGE.to_owned()),
                 }
                 this.rebuild(cx);
             },
         );
     }
 
-    /// The model of what the server last said, keeping what is open on the page.
+    /// The model of what the servers last said, keeping what is open on the page.
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         let Some((server, _)) = &self.server else {
             return;
         };
         let live = Live::get(cx);
-        let config = live.and_then(Live::server_config);
         let stored = live
             .map(|live| live.preferences().values()[server::PREFERENCES].clone())
             .unwrap_or_default();
@@ -193,30 +245,56 @@ impl UsageScreen {
             .flatten()
             .filter_map(|it| it.as_str().map(str::to_owned))
             .collect();
-        let summary = server.summary.as_ref();
-        let mut data = summary
-            .map(|summary| server::merged(summary, &hidden))
-            .unwrap_or_default();
-        if let Some(config) = &config {
-            let label = &config["environment"]["label"];
-            data.insert(
-                "environments".to_owned(),
-                json!([{
-                    "environmentId": server.environment,
-                    "label": label,
-                    "isPending": server.loading,
-                    "canReadDiagnostics": holds(cx, "diagnostics:read"),
-                    "error": server.error,
-                    "summary": summary.map(|summary| {
+        let chosen = self.model.selected_environment_ids.clone();
+        let selected: Vec<&Source> = server
+            .sources
+            .iter()
+            .filter(|source| chosen.as_ref().is_none_or(|ids| ids.contains(&source.id)))
+            .collect();
+        let reported: Vec<server::Reported> = selected
+            .iter()
+            .filter_map(|source| {
+                let summary = source.summary.as_ref()?;
+                let version = summary["contractVersion"].as_u64()?;
+                is_compatible_usage_contract_version(version, USAGE_CONTRACT_VERSION).then(|| {
+                    server::Reported {
+                        id: &source.id,
+                        label: source.label(),
+                        summary,
+                    }
+                })
+            })
+            .collect();
+        let answered = !reported.is_empty();
+        let (summary, duplicates) = server::combined(reported);
+        let mut data = if answered {
+            server::merged(&summary, &hidden)
+        } else {
+            Map::new()
+        };
+        let environments: Vec<Value> = server
+            .sources
+            .iter()
+            .map(|source| {
+                json!({
+                    "environmentId": source.id,
+                    "label": source.label(),
+                    "isPending": source.asked.is_some(),
+                    "isConnected": source.config.is_some(),
+                    "canReadDiagnostics": may_read(&source.id, cx),
+                    "error": source.error,
+                    "summary": source.summary.as_ref().map(|summary| {
                         json!({ "contractVersion": summary["contractVersion"] })
                     }),
-                }]),
-            );
-        }
-        if let Some(summary) = summary {
+                })
+            })
+            .collect();
+        data.insert("environments".to_owned(), Value::Array(environments));
+        if answered {
+            data.insert("duplicateSources".to_owned(), json!(duplicates));
             data.insert(
                 "sourceMessages".to_owned(),
-                json!(server::source_messages(summary, &hidden)),
+                json!(server::source_messages(&summary, &hidden)),
             );
             data.insert(
                 "window".to_owned(),
@@ -229,18 +307,35 @@ impl UsageScreen {
             );
         }
         data.insert("savedPreferences".to_owned(), stored);
-        let has_limits = config.as_ref().is_some_and(|config| {
-            let label = config["environment"]["label"].as_str().unwrap_or_default();
-            limits::has_limits(&server.environment, label, config)
+        let has_limits = selected.iter().any(|source| {
+            source
+                .config
+                .as_deref()
+                .is_some_and(|config| limits::has_limits(&source.id, source.label(), config))
         });
         data.insert("hasLimits".to_owned(), json!(has_limits));
+        let pending = selected.iter().any(|source| source.asked.is_some()) && answered;
         let mut model = UsageModel::from_fixture(&Value::Object(data));
+        model.selected_environment_ids = chosen;
         model.breakdown.clone_from(&self.model.breakdown);
         model
             .selected_model_key
             .clone_from(&self.model.selected_model_key);
-        model.refresh_pending = server.loading && server.summary.is_some();
+        model.refresh_pending = pending;
         self.model = model;
+        if let Some((server, _)) = &mut self.server {
+            server.summary = answered.then_some(summary);
+        }
+        cx.notify();
+    }
+
+    /// Counts the environments chosen in the menu.
+    fn select_environment(&mut self, id: Option<&str>, selected: bool, cx: &mut Context<Self>) {
+        match id {
+            Some(id) => self.model.select_environment(id, selected),
+            None => self.model.select_all_environments(selected),
+        }
+        self.rebuild(cx);
         cx.notify();
     }
 
@@ -279,7 +374,16 @@ impl UsageScreen {
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.server.is_some() {
-            self.fetch(true, cx);
+            let ids: Vec<String> = self
+                .model
+                .selected_environments()
+                .iter()
+                .filter(|environment| environment.can_read_diagnostics)
+                .map(|environment| environment.environment_id.clone())
+                .collect();
+            for id in ids {
+                self.fetch(id, true, cx);
+            }
             self.rebuild(cx);
         } else {
             let _ = self.model.refresh_usage(&self.on_command);
@@ -352,17 +456,15 @@ impl UsageScreen {
             })
     }
 
-    /// The web app's environment filter. There is one environment, so it holds what it says
-    /// about a failed request and the model prices.
-    fn environment_menu(&self, label: String, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The web app's environment filter: which environments are counted, what each one says,
+    /// and the model prices.
+    /// The environments to count. A popover, so that it stays open while they are picked.
+    fn environment_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
-        let failure = self
-            .model
-            .environment_statuses
-            .first()
-            .and_then(|environment| environment.error.clone())
-            .map(|error| format!("{label}: {error}"));
-        let warning = failure.is_some().then(|| {
+        let limits = self.model.metric() == UsageMetric::Limits;
+        let selected = self.model.selected_environments();
+        let failed = !limits && selected.iter().any(|it| it.error.is_some());
+        let warning = failed.then(|| {
             Icon::new(IconName::CircleAlert)
                 .size(px(14.))
                 .text_color(self.theme.colors.warning)
@@ -373,22 +475,133 @@ impl UsageScreen {
             .px_0()
             .font_weight(FontWeight::MEDIUM)
             .dropdown_caret(true)
-            .label(copy::ALL_ENVIRONMENTS)
-            .dropdown_menu(move |mut menu, _, _| {
-                // The one environment, or why it gave nothing.
-                let line = failure.clone().unwrap_or_else(|| label.clone());
-                menu = menu.label(line).separator();
-                let view = view.clone();
-                menu.item(
-                    PopupMenuItem::new(copy::MODEL_PRICES).on_click(move |_, _, cx| {
-                        let _ = view.update(cx, |this, cx| {
-                            let screen = this.limits_screen(cx);
-                            screen.update(cx, LimitsScreen::open_prices);
-                        });
-                    }),
+            .label(self.model.environment_filter_label());
+        let picker =
+            Popover::new("usage-environments")
+                .trigger(trigger)
+                .content(move |_, _, cx| {
+                    let popover = cx.entity().downgrade();
+                    view.update(cx, |this, cx| this.environment_list(popover, cx))
+                        .unwrap_or_else(|_| Empty.into_any_element())
+                });
+        h_flex().gap_1().child(picker).children(warning)
+    }
+
+    fn environment_list(
+        &self,
+        popover: WeakEntity<PopoverState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let limits = self.model.metric() == UsageMetric::Limits;
+        let chosen = self.model.selected_environment_ids.as_ref();
+        let everything = chosen.is_none();
+        let (quiet, red) = (self.quiet(), self.theme.colors.destructive);
+        let hover = self.theme.colors.accent;
+        let row = |id: SharedString, checked: bool| {
+            h_flex()
+                .id(id)
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .role(Role::MenuItemCheckBox)
+                .tab_index(0)
+                .hover(move |row| row.bg(hover))
+                .child(
+                    div()
+                        .w_4()
+                        .flex_none()
+                        .when(checked, |mark| mark.child(Icon::new(IconName::Check))),
                 )
-            });
-        h_flex().gap_1().child(trigger).children(warning)
+        };
+        let all = row("usage-environment-all".into(), everything)
+            .aria_label(copy::ALL_ENVIRONMENTS)
+            .child(copy::ALL_ENVIRONMENTS)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_environment(None, !everything, cx);
+            }));
+        let environments = self.model.environment_statuses.iter().map(|environment| {
+            let id = environment.environment_id.clone();
+            let checked = chosen.is_none_or(|ids| ids.contains(&id));
+            let status = self.model.provider_status(environment);
+            let color = if environment.error.is_some() {
+                red
+            } else {
+                quiet
+            };
+            row(format!("usage-environment-{id}").into(), checked)
+                .aria_label(environment.label.clone())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(environment.label.clone()),
+                )
+                .when(!limits, |row| {
+                    row.child(div().text_xs().text_color(color).child(status))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.select_environment(Some(&id), !checked, cx);
+                }))
+        });
+        let environments: Vec<_> = environments.collect();
+        let selected = self.model.selected_environments();
+        let mut notes = Vec::new();
+        if !limits {
+            let waiting = |it: &&EnvironmentUsageStatus| !it.has_summary && it.error.is_none();
+            if selected.iter().any(|it| it.has_summary) && selected.iter().any(waiting) {
+                notes.push(copy::TOTALS_PARTIAL.to_owned());
+            }
+            for environment in &selected {
+                if let Some(error) = &environment.error {
+                    notes.push(
+                        copy::ENVIRONMENT_ERROR
+                            .replace("{environment}", &environment.label)
+                            .replace("{error}", error),
+                    );
+                }
+            }
+            if !self.model.duplicate_sources.is_empty() {
+                notes.push(
+                    copy::COVERAGE_DUPLICATES
+                        .replace("{sources}", &self.model.duplicate_sources.join(", ")),
+                );
+            }
+        }
+        let prices = h_flex()
+            .id("usage-model-prices")
+            .px_2()
+            .py_1()
+            .pl_8()
+            .rounded_md()
+            .cursor_pointer()
+            .role(Role::MenuItem)
+            .tab_index(0)
+            .hover(move |row| row.bg(hover))
+            .child(copy::MODEL_PRICES)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let _ = popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                let screen = this.limits_screen(cx);
+                screen.update(cx, LimitsScreen::open_prices);
+            }));
+        let line = || div().h(px(1.)).my_1().bg(self.theme.colors.border);
+        v_flex()
+            .min_w(px(220.))
+            .max_w(px(320.))
+            .text_sm()
+            .child(all)
+            .child(line())
+            .children(environments)
+            .children(
+                notes
+                    .into_iter()
+                    .map(|note| div().px_2().py_1().child(self.small(note))),
+            )
+            .child(line())
+            .child(prices)
+            .into_any_element()
     }
 
     fn header(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
@@ -450,11 +663,7 @@ impl UsageScreen {
                     this.refresh(cx);
                 }
             }));
-        let environment = self
-            .model
-            .environment_statuses
-            .first()
-            .map(|environment| environment.label.clone());
+        let environments = !self.model.environment_statuses.is_empty();
         let breadcrumb = h_flex()
             .gap_3()
             .min_w_0()
@@ -465,12 +674,14 @@ impl UsageScreen {
                     .text_color(self.quiet())
                     .child(copy::USAGE),
             )
-            .children(environment.map(|label| {
-                h_flex()
-                    .gap_3()
-                    .child(slash())
-                    .child(self.environment_menu(label, cx))
-            }))
+            .when(environments, |crumbs| {
+                crumbs.child(
+                    h_flex()
+                        .gap_3()
+                        .child(slash())
+                        .child(self.environment_menu(cx)),
+                )
+            })
             .child(slash())
             .child(self.provider_filter(cx));
         h_flex()
@@ -1463,14 +1674,19 @@ impl UsageScreen {
 impl Kept for UsageScreen {
     fn revisit(&mut self, cx: &mut Context<Self>) {
         // The numbers held stay on screen until the new ones are there.
-        if self
-            .server
-            .as_ref()
-            .is_some_and(|(server, _)| server.summary.is_some())
-        {
-            self.fetch(false, cx);
-            self.rebuild(cx);
+        let Some((server, _)) = &self.server else {
+            return;
+        };
+        let held: Vec<String> = server
+            .sources
+            .iter()
+            .filter(|source| source.summary.is_some())
+            .map(|source| source.id.clone())
+            .collect();
+        for id in held {
+            self.fetch(id, false, cx);
         }
+        self.rebuild(cx);
     }
 }
 

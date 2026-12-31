@@ -1,8 +1,9 @@
-//! A server's usage summary in the shape the model reads: `mergeUsage` of
-//! `packages/shared/src/usageMerge.ts` for the one server the app shows.
+//! Usage summaries in the shape the model reads: `mergeUsage` of
+//! `packages/shared/src/usageMerge.ts`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
+use ortres_shared::date_parse::date_parse;
 use serde_json::{Map, Value, json};
 
 use super::UsagePreferences;
@@ -139,6 +140,194 @@ fn periods(periods: BTreeMap<String, Period>, name: &str) -> Vec<Value> {
             value
         })
         .collect()
+}
+
+fn text_of(value: &Value) -> &str {
+    value.as_str().unwrap_or_default()
+}
+
+/// What makes two sources one directory.
+fn legacy_key(print: &Value) -> String {
+    ["hostId", "provider", "resolvedHomePath", "volumeId"]
+        .map(|key| text_of(&print[key]))
+        .join(" ")
+}
+
+fn source_key(parents: &HashMap<String, String>, print: &Value) -> String {
+    root(parents, legacy_key(print))
+}
+
+fn root(parents: &HashMap<String, String>, mut key: String) -> String {
+    while let Some(next) = parents.get(&key).filter(|next| **next != key) {
+        key.clone_from(next);
+    }
+    key
+}
+
+/// Sources are one directory when their key or their `physicalSourceId` matches.
+fn joined_sources(summaries: &[Reported]) -> HashMap<String, String> {
+    let mut parents = HashMap::new();
+    for reported in summaries {
+        for source in list(&reported.summary["sources"]) {
+            let print = &source["fingerprint"];
+            let Some(physical) = print["physicalSourceId"].as_str() else {
+                continue;
+            };
+            let legacy = root(&parents, legacy_key(print));
+            let provider = text_of(&print["provider"]);
+            let physical = root(&parents, format!("\0{provider}\0{physical}"));
+            if legacy != physical {
+                parents.insert(legacy, physical);
+            }
+        }
+    }
+    parents
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+
+/// One environment's answer.
+pub struct Reported<'a> {
+    pub id: &'a str,
+    pub label: &'a str,
+    pub summary: &'a Value,
+}
+
+fn cell(bucket: &Value) -> String {
+    json!([
+        bucket["day"],
+        bucket["hourStart"],
+        bucket["provider"],
+        bucket["model"]
+    ])
+    .to_string()
+}
+
+fn buckets_of<'a>(summary: &'a Value, source: &Value) -> impl Iterator<Item = &'a Value> {
+    let print = &source["fingerprint"];
+    let (provider, path) = (print["provider"].clone(), print["resolvedHomePath"].clone());
+    let alone = list(&summary["sources"])
+        .iter()
+        .filter(|entry| entry["fingerprint"]["provider"] == provider)
+        .count()
+        == 1;
+    list(&summary["buckets"]).iter().filter(move |bucket| {
+        bucket["provider"] == provider
+            && (bucket["sourcePath"] == path || (bucket["sourcePath"].is_null() && alone))
+    })
+}
+
+/// The summaries of several environments as one, with a directory that more than one of them
+/// reads counted once (`claimSources` and `ownedContribution`). Also the copies left out, as
+/// `environment: path`.
+pub fn combined(mut reported: Vec<Reported>) -> (Value, Vec<String>) {
+    let parents = joined_sources(&reported);
+    let read_at = |summary: &Value| date_parse(text_of(&summary["readAt"])).unwrap_or_default();
+    reported.sort_by(|a, b| {
+        read_at(b.summary)
+            .cmp(&read_at(a.summary))
+            .then_with(|| a.id.cmp(b.id))
+    });
+    // The scan that counts for each directory: its environment and its place among the sources.
+    let mut owners: HashMap<String, (usize, usize)> = HashMap::new();
+    let mut sessions: HashMap<String, u64> = HashMap::new();
+    let mut duplicates = Vec::new();
+    for status in ["ok", "partial", "failed"] {
+        for (environment, held) in reported.iter().enumerate() {
+            for (place, source) in list(&held.summary["sources"]).iter().enumerate() {
+                if source["status"] != status {
+                    continue;
+                }
+                let key = source_key(&parents, &source["fingerprint"]);
+                if owners.contains_key(&key) {
+                    let path = text_of(&source["fingerprint"]["resolvedHomePath"]);
+                    duplicates.push(format!("{}: {path}", held.label));
+                    continue;
+                }
+                let distinct = source["distinctSessions"].as_u64().unwrap_or_default();
+                sessions.insert(key.clone(), distinct);
+                owners.insert(key, (environment, place));
+            }
+        }
+    }
+    // Cells only a newer partial scan has. A scan under another model filter counts other
+    // records, so its cells are not missing ones.
+    let mut seen: HashMap<String, HashSet<String>> = HashMap::new();
+    let mut extra: Vec<Vec<&Value>> = vec![Vec::new(); reported.len()];
+    for (environment, held) in reported.iter().enumerate() {
+        for source in list(&held.summary["sources"]) {
+            let key = source_key(&parents, &source["fingerprint"]);
+            let Some(&(owner, place)) = owners.get(&key).filter(|_| source["status"] == "partial")
+            else {
+                continue;
+            };
+            let owned = &reported[owner].summary;
+            let scan = &owned["sources"][place];
+            if scan["status"] != "ok"
+                || read_at(held.summary) <= read_at(owned)
+                || held.summary["modelFilter"] != owned["modelFilter"]
+            {
+                continue;
+            }
+            let cells = seen
+                .entry(key.clone())
+                .or_insert_with(|| buckets_of(owned, scan).map(cell).collect());
+            let added: Vec<&Value> = buckets_of(held.summary, source)
+                .filter(|bucket| cells.insert(cell(bucket)))
+                .collect();
+            if !added.is_empty() {
+                extra[environment].extend(added);
+                let distinct = source["distinctSessions"].as_u64().unwrap_or_default();
+                let count = sessions.entry(key).or_default();
+                *count = (*count).max(distinct);
+            }
+        }
+    }
+    let mut sources = Vec::new();
+    let mut buckets = Vec::new();
+    for (environment, held) in reported.iter().enumerate() {
+        let mut providers = HashSet::new();
+        let mut paths = HashSet::new();
+        for (place, source) in list(&held.summary["sources"]).iter().enumerate() {
+            let print = &source["fingerprint"];
+            let key = source_key(&parents, print);
+            if source["status"] == "missing" || owners.get(&key) != Some(&(environment, place)) {
+                continue;
+            }
+            let provider = text_of(&print["provider"]);
+            providers.insert(provider);
+            paths.insert((provider, text_of(&print["resolvedHomePath"])));
+            let mut source = source.clone();
+            if let Some(count) = sessions.get(&key) {
+                source["distinctSessions"] = json!(count);
+            }
+            sources.push(source);
+        }
+        for bucket in list(&held.summary["buckets"]) {
+            let provider = text_of(&bucket["provider"]);
+            let owned = match bucket["sourcePath"].as_str() {
+                Some(path) => paths.contains(&(provider, path)),
+                None => providers.contains(provider),
+            };
+            if owned
+                || extra[environment]
+                    .iter()
+                    .any(|it| std::ptr::eq(*it, bucket))
+            {
+                buckets.push(bucket.clone());
+            }
+        }
+    }
+    let mut summary = reported
+        .first()
+        .map_or(Value::Null, |held| held.summary.clone());
+    if !summary.is_null() {
+        summary["sources"] = Value::Array(sources);
+        summary["buckets"] = Value::Array(buckets);
+    }
+    (summary, duplicates)
 }
 
 /// The totals, rankings and periods of `summary`, under the model's keys. Hidden providers

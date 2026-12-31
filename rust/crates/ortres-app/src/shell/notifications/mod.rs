@@ -22,6 +22,7 @@ use crate::live::Live;
 use crate::live::commands::now_ms;
 use crate::screens::agents::workspace::Conversation;
 use crate::shell::Shell;
+use crate::shell::sidebar::merge::Sources;
 use crate::shell::sidebar::model::{Status, is_listed, subagent_requests};
 use crate::teams::{TeamEvent, Teams};
 use ortres_shared::team_runtime::runtime::Notice;
@@ -59,6 +60,7 @@ pub struct Coordinator {
     release: Option<Task<()>>,
     /// When each team's last alert was shown.
     team_told: HashMap<String, i64>,
+    sources: Sources,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -136,6 +138,7 @@ impl Coordinator {
             seen: HashMap::new(),
             rows: None,
             environment_id: String::new(),
+            sources: Sources::default(),
             mode: String::new(),
             in_app: false,
             toasts: Shown::default(),
@@ -148,6 +151,11 @@ impl Coordinator {
         this
     }
 
+    fn environment_of<'a>(&'a self, thread_id: &str) -> &'a str {
+        let owner = self.sources.environment_of(thread_id);
+        owner.unwrap_or(&self.environment_id)
+    }
+
     fn dismiss_posted(&mut self, cx: &mut Context<Self>) {
         for (tag, _) in self.posted.0.drain() {
             cx.dismiss_system_notification(&tag).detach();
@@ -155,7 +163,7 @@ impl Coordinator {
     }
 
     fn close_toast(&mut self, thread_id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let tag = rules::tag(&self.environment_id, thread_id);
+        let tag = rules::tag(self.environment_of(thread_id), thread_id);
         if self.toasts.0.remove(&tag).is_some() {
             window.remove_notification1::<ThreadToast>(SharedString::from(tag), cx);
         }
@@ -171,13 +179,20 @@ impl Coordinator {
             .unwrap_or("off")
             .to_owned();
         let in_app = text("inAppNotificationsEnabled") == Some(&Value::Bool(true));
-        let rows = live.and_then(Live::shell);
-        let environment_id = live
-            .and_then(Live::server_config)
-            .and_then(|config| {
-                let id = config.pointer("/environment/environmentId")?.as_str()?;
-                Some(id.to_owned())
-            })
+        // Every environment is watched; a thread's alert names its own.
+        let moved = self
+            .sources
+            .update(live.map(Live::environments).unwrap_or_default());
+        let rows = if moved {
+            self.sources.shell()
+        } else {
+            self.rows.clone()
+        };
+        let environment_id = self
+            .sources
+            .ids()
+            .into_iter()
+            .next()
             .unwrap_or_else(|| "local".to_owned());
 
         let settings_changed = mode != self.mode || in_app != self.in_app;
@@ -269,8 +284,8 @@ impl Coordinator {
             failed: seen.status == Status::Failed,
             title: rules::alert_title(kind, seen.status),
             body: seen.title.clone(),
-            tag: rules::tag(&self.environment_id, id),
-            path: format!("/{}/{id}", self.environment_id),
+            tag: rules::tag(self.environment_of(id), id),
+            path: format!("/{}/{id}", self.environment_of(id)),
             action: strings::OPEN_THREAD,
         };
         let here = self
