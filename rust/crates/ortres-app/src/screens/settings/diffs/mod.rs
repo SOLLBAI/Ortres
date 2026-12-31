@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::connected::{Form, Notice, ServerState, flag};
 use super::fields::{self, Page, Place, Setting, Stored};
+use super::storage::{StorageModel, StorageScreen};
 use crate::live::Live;
 use crate::theme::Theme;
 use crate::ui::{Choice, SettingsPageContainer, SettingsRow, SettingsSection};
@@ -32,6 +33,8 @@ pub struct DiffsScreen {
     form: Form,
     notice: Option<Notice>,
     is_advanced_open: bool,
+    /// The rules that delete worktrees, made when the Worktrees page first shows.
+    cleanup: Option<Entity<StorageScreen>>,
     _live: Subscription,
 }
 
@@ -68,6 +71,7 @@ impl DiffsScreen {
             form: Form::default(),
             notice: None,
             is_advanced_open: false,
+            cleanup: None,
             _live: cx.observe_global::<Live>(|_, cx| cx.notify()),
         }
     }
@@ -152,8 +156,23 @@ impl DiffsScreen {
             ("stacked", copy::STACKED.into()),
             ("split", copy::SPLIT.into()),
         ];
+        let colors = setting(
+            Place::Device,
+            "diffColorScheme",
+            (
+                copy::DIFF_COLORS,
+                copy::DIFF_COLORS_DESCRIPTION,
+                copy::RESET_DIFF_COLORS,
+            ),
+            json!("red-green"),
+        );
+        let schemes = [
+            ("red-green", copy::RED_GREEN.into()),
+            ("blue-orange", copy::BLUE_ORANGE.into()),
+        ];
         vec![
             SettingsSection::new("diffs", copy::DIFFS)
+                .child(fields::choice(&colors, &schemes, stored, cx))
                 .child(fields::choice(&layout, &layouts, stored, cx))
                 .child(fields::switch(&whitespace, stored, cx))
                 .child(fields::row(&files, stored, cx).control(file_state)),
@@ -226,6 +245,23 @@ impl DiffsScreen {
                 cx,
                 |this| this.is_advanced_open = !this.is_advanced_open,
             ))
+    }
+
+    fn cleanup(&mut self, cx: &mut Context<Self>) -> Entity<StorageScreen> {
+        let is_recorded = self.recorded.is_some();
+        self.cleanup
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    let screen = if is_recorded {
+                        let theme = Theme::installed(cx).clone();
+                        StorageScreen::new(theme, StorageModel::recorded(), Arc::new(|_| {}))
+                    } else {
+                        StorageScreen::connected(cx)
+                    };
+                    screen.rules_only()
+                })
+            })
+            .clone()
     }
 
     fn branches(
@@ -341,7 +377,8 @@ impl Render for DiffsScreen {
                 }
                 page = page
                     .child(self.creation(&stored, &config, window, cx))
-                    .child(self.branches(&stored, window, cx));
+                    .child(self.branches(&stored, window, cx))
+                    .child(self.cleanup(cx));
             }
             (Panel::Worktrees, None) => {
                 if let Some(notice) = ServerState::read(cx).notice() {

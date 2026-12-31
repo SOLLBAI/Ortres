@@ -1,9 +1,20 @@
 //! The About and open-source notices pages, built from the shared settings controls.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{Value, json};
+
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::data::{Data, DataError};
+use crate::live::commands::reason;
+use crate::live::{self, Live};
+use crate::screens::settings::connected::ready_config;
+use crate::screens::settings::outbox::Outbox;
 
 use super::{
     AboutAction, AboutModel, AccessState, LicenseEntry, LicensesState, OnAction, UNINSTALL_PHRASE,
@@ -24,6 +35,24 @@ pub struct AboutScreen {
     on_action: OnAction,
     search: Option<(Entity<InputState>, Subscription)>,
     confirmation: Option<(Entity<InputState>, Subscription)>,
+    /// Present in the running app; the pictures have none.
+    server: Option<Server>,
+}
+
+struct Server {
+    outbox: Outbox<AboutAction>,
+    _live: Subscription,
+}
+
+/// The licence notices the server serves beside its web app.
+async fn licenses(data: Arc<Data>) -> Result<Result<Value, String>, DataError> {
+    let session = data.environment(None)?.session();
+    let session = session.ok_or(DataError::NotConnected)?;
+    let answer = session
+        .http()
+        .get(&["third-party-licenses.json"], &[], Duration::from_secs(30))
+        .await;
+    Ok(answer.map_err(|error| error.to_string()))
 }
 
 impl AboutScreen {
@@ -34,6 +63,83 @@ impl AboutScreen {
             on_action,
             search: None,
             confirmation: None,
+            server: None,
+        }
+    }
+
+    /// The page of this app and of the server it is connected to.
+    pub fn connected(cx: &mut Context<Self>) -> Self {
+        let outbox: Outbox<AboutAction> = Outbox::default();
+        let sink = outbox.clone();
+        let mut screen = Self::new(
+            Theme::installed(cx).clone(),
+            // The app cannot update or remove itself yet.
+            AboutModel::from_fixture(&json!({
+                "version": env!("CARGO_PKG_VERSION"),
+                "welcomeAvailable": true,
+                "privacyUrl": copy::PRIVACY_POLICY_URL,
+                "update": { "status": "unavailable" },
+            })),
+            Arc::new(move |action| sink.push(action)),
+        );
+        screen.server = Some(Server {
+            outbox,
+            _live: cx.observe_global::<Live>(|this, cx| {
+                this.sync(cx);
+                cx.notify();
+            }),
+        });
+        screen.sync(cx);
+        screen
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let policy = ready_config(cx).map(|config| config["managedPolicy"].clone());
+        self.model.organization = policy.filter(Value::is_object).map(|policy| {
+            let text = |key: &str| policy[key].as_str().map(str::to_owned);
+            super::OrganizationPolicy {
+                organization: text("organization").unwrap_or_default(),
+                support_url: text("supportUrl"),
+            }
+        });
+    }
+
+    fn load_licenses(&mut self, cx: &mut Context<Self>) {
+        self.model.licenses = LicensesState::Loading;
+        live::run(cx, licenses, |this: &mut Self, answer, cx| {
+            let answer = answer.map_err(|error| reason(&error));
+            this.model.licenses = match answer
+                .and_then(|answer| answer)
+                .and_then(|manifest| super::decode_manifest(&manifest))
+            {
+                Ok(entries) => LicensesState::Loaded(entries),
+                Err(error) => LicensesState::Failed(error),
+            };
+            cx.notify();
+        });
+    }
+
+    /// Does what the model has asked for.
+    fn flush(&mut self, cx: &mut Context<Self>) {
+        let Some(actions) = self.server.as_ref().map(|server| server.outbox.take()) else {
+            return;
+        };
+        for action in actions {
+            match action {
+                AboutAction::CopyVersion(version) => {
+                    cx.write_to_clipboard(ClipboardItem::new_string(version));
+                }
+                AboutAction::OpenLink(url) if url == "ortres://welcome" => {
+                    crate::shell::navigate("/welcome", cx);
+                }
+                AboutAction::OpenLink(url) => cx.open_url(&url),
+                AboutAction::ShowLicenses | AboutAction::RetryLicenses
+                    if !matches!(self.model.licenses, LicensesState::Loaded(_)) =>
+                {
+                    self.load_licenses(cx);
+                }
+                _ => {}
+            }
         }
     }
 
@@ -60,6 +166,7 @@ impl AboutScreen {
             .on_click(
                 cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
                     on_click(this, cx);
+                    this.flush(cx);
                     cx.notify();
                 }),
             )
@@ -92,8 +199,9 @@ impl AboutScreen {
         let version = self.model.version.clone();
         let copy_version = InlineButton::new("about-version", version.clone())
             .tone(InlineButtonTone::Muted)
-            .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, _| {
+            .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
                 this.model.copy_version(&this.on_action);
+                this.flush(cx);
             }));
         let update = self
             .button(
@@ -119,18 +227,17 @@ impl AboutScreen {
                 PLAY_STORE_URL.to_owned(),
                 cx,
             ));
-        section = section
-            .child(
-                SettingsRow::new("about-version-row", copy::VERSION)
-                    .title_suffix(copy_version)
-                    .description(self.model.update_description())
-                    .control(update),
-            )
-            .child(
-                SettingsRow::new("about-mobile", copy::MOBILE_APP)
-                    .description(copy::MOBILE_APP_DESCRIPTION)
-                    .control(stores),
-            );
+        let mut version_row = SettingsRow::new("about-version-row", copy::VERSION)
+            .title_suffix(copy_version)
+            .description(self.model.update_description());
+        if self.model.update.status != "unavailable" {
+            version_row = version_row.control(update);
+        }
+        section = section.child(version_row).child(
+            SettingsRow::new("about-mobile", copy::MOBILE_APP)
+                .description(copy::MOBILE_APP_DESCRIPTION)
+                .control(stores),
+        );
         if self.model.welcome_available {
             let open = self.button("about-welcome", copy::OPEN, cx, |this, _| {
                 this.emit(AboutAction::OpenLink("ortres://welcome".to_owned()));
@@ -422,9 +529,12 @@ impl AboutScreen {
                     .tooltip(copy::PROJECT_SOURCE)
                     .variant(ButtonVariant::GhostMuted)
                     .size(ButtonSize::IconMicro)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _: &mut Window, _| {
-                        this.emit(AboutAction::OpenLink(url.clone()));
-                    })),
+                    .on_click(
+                        cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
+                            this.emit(AboutAction::OpenLink(url.clone()));
+                            this.flush(cx);
+                        }),
+                    ),
             )
         });
         div()
@@ -473,8 +583,9 @@ impl AboutScreen {
                 Failed::new("licenses-failed", copy::LICENSES_UNAVAILABLE)
                     .description(reason.clone())
                     .retry_label(copy::TRY_AGAIN)
-                    .on_retry(cx.listener(|this, _: &ClickEvent, _: &mut Window, _| {
+                    .on_retry(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
                         this.model.retry_licenses(&this.on_action);
+                        this.flush(cx);
                     })),
             );
         } else {
@@ -526,6 +637,9 @@ impl AboutScreen {
 
 impl Render for AboutScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.server.is_some() {
+            self.theme = Theme::installed(cx).clone();
+        }
         let page = self.page(window, cx);
         let dialog = self.uninstall_dialog(window, cx);
         div()

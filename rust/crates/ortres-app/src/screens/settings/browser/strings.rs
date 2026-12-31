@@ -1,5 +1,6 @@
 //! Settings → Browser copy, verbatim from the web Browser settings panel and import wizard.
 
+pub const NOT_SAVED: &str = "Could not save the setting";
 pub const AGENT_ACCESS: &str = "Agent access";
 pub const BROWSING: &str = "Browsing";
 pub const RECORDINGS: &str = "Recordings";

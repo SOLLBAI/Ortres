@@ -280,3 +280,17 @@ fn renders_devices_light_and_dark(cx: &mut TestAppContext) {
     }
     assert!(cx.update(|cx| cx.windows().is_empty()));
 }
+
+#[core::prelude::v1::test]
+fn removing_a_host_keeps_the_other_entries_as_sent() {
+    let settings = serde_json::json!({ "easDeviceHosts": [
+        { "id": "a", "accessToken": { "valueRedacted": true } },
+        { "id": "b" }
+    ] });
+    assert_eq!(
+        view::without_host(&settings, "easDeviceHosts", &serde_json::json!("b")),
+        serde_json::json!({ "easDeviceHosts": [
+            { "id": "a", "accessToken": { "valueRedacted": true } }
+        ] })
+    );
+}
