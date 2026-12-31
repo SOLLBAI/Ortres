@@ -1,0 +1,329 @@
+//! What the diff tab asks the server for (`useCheckpointDiff` in `apps/web/src/state/queries.ts`
+//! and `reviewEnvironment.diffPreview`), and how it reads the answer.
+
+use serde_json::{Value, json};
+
+use super::patch::{Document, Section};
+use super::turns::Turn;
+
+/// What the diff tab compares.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Selection {
+    /// The branch against its base.
+    #[default]
+    Branch,
+    Uncommitted,
+    /// A turn, by its run.
+    Turn(String),
+    Commit(String),
+}
+
+/// One diff the server can be asked for. The same target gives the same diff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Turn {
+        run: String,
+        from: u64,
+        to: u64,
+        ignore_whitespace: bool,
+        revision: String,
+    },
+    Git {
+        selection: Selection,
+        cwd: String,
+        base: Option<String>,
+        ignore_whitespace: bool,
+    },
+}
+
+/// A diff as the server sent it, read into files.
+#[derive(Clone, Debug, Default)]
+pub struct Loaded {
+    pub document: Document,
+    /// The branches or commits it compares.
+    pub base: Option<String>,
+    pub head: Option<String>,
+    pub commit_subject: Option<String>,
+}
+
+impl Target {
+    /// `None` when no turn has finished. A turn that is gone gives the latest one.
+    pub fn turn(run: &str, turns: &[Turn], ignore_whitespace: bool) -> Option<Self> {
+        let turn = turns
+            .iter()
+            .find(|turn| turn.run == run)
+            .or(turns.first())?;
+        Some(Self::Turn {
+            run: turn.run.clone(),
+            from: turn.count.saturating_sub(1),
+            to: turn.count,
+            ignore_whitespace,
+            revision: turn.revision.clone(),
+        })
+    }
+
+    /// The method and its payload. The web app asks for the first turn as the whole thread up
+    /// to it, which is the same.
+    pub fn request(&self, thread_id: &str) -> (&'static str, Value) {
+        match self {
+            Self::Turn {
+                from,
+                to,
+                ignore_whitespace,
+                ..
+            } => {
+                let mut payload = json!({
+                    "threadId": thread_id,
+                    "toTurnCount": to,
+                    "ignoreWhitespace": ignore_whitespace,
+                });
+                if *from == 0 {
+                    return ("orchestration.getFullThreadDiff", payload);
+                }
+                payload["fromTurnCount"] = (*from).into();
+                ("orchestration.getTurnDiff", payload)
+            }
+            Self::Git {
+                selection,
+                cwd,
+                base,
+                ignore_whitespace,
+            } => {
+                let mut payload = json!({ "cwd": cwd, "ignoreWhitespace": ignore_whitespace });
+                if let Some(base) = base {
+                    payload["baseRef"] = json!(base);
+                }
+                match selection {
+                    Selection::Commit(sha) => payload["commitSha"] = json!(sha),
+                    Selection::Uncommitted => payload["sourceKind"] = json!("working-tree"),
+                    _ => payload["sourceKind"] = json!("branch-range"),
+                }
+                ("review.getDiffPreview", payload)
+            }
+        }
+    }
+
+    /// Reads an answer. Slow for a large diff: never call it while drawing.
+    pub fn read(&self, reply: Value) -> Option<Loaded> {
+        let selection = match self {
+            Self::Turn { .. } => {
+                return Some(Loaded {
+                    document: Document::read(turn_sections(reply)?),
+                    ..Loaded::default()
+                });
+            }
+            Self::Git { selection, .. } => selection,
+        };
+        let kind = match selection {
+            Selection::Commit(_) => "commit",
+            Selection::Uncommitted => "working-tree",
+            _ => "branch-range",
+        };
+        let mut reply = reply;
+        let source = reply
+            .get_mut("sources")?
+            .as_array_mut()?
+            .iter_mut()
+            .find(|source| source["kind"] == kind);
+        // Without a source there is nothing to compare, which is no failure.
+        let Some(source) = source else {
+            return Some(Loaded::default());
+        };
+        let text = |key: &str| source.get(key).and_then(Value::as_str).map(str::to_owned);
+        let (base, head) = (text("baseRef"), text("headRef"));
+        let commit_subject = text("commitSubject");
+        let truncated = source["truncated"].as_bool().unwrap_or(false);
+        let mut document = Document::read(vec![Section {
+            folder: String::new(),
+            patch: take_text(source, "diff")?,
+        }]);
+        document.truncated |= truncated;
+        Some(Loaded {
+            document,
+            base,
+            head,
+            commit_subject,
+        })
+    }
+}
+
+fn take_text(value: &mut Value, key: &str) -> Option<String> {
+    match value.get_mut(key)?.take() {
+        Value::String(text) => Some(text),
+        _ => None,
+    }
+}
+
+/// `turnDiffSections`: the thread folder's patch, then each tracked repository's.
+fn turn_sections(mut reply: Value) -> Option<Vec<Section>> {
+    let mut sections = vec![Section {
+        folder: String::new(),
+        patch: take_text(&mut reply, "diff")?,
+    }];
+    if let Some(Value::Array(repositories)) = reply.get_mut("repositories") {
+        for repository in repositories {
+            sections.push(Section {
+                folder: take_text(repository, "relativePath")?,
+                patch: take_text(repository, "diff")?,
+            });
+        }
+    }
+    Some(sections)
+}
+
+/// A commit of the branch, from `review.getBranchCommits`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Commit {
+    pub sha: String,
+    pub subject: String,
+}
+
+/// The commits, and whether older ones were left out.
+pub fn read_commits(reply: &Value) -> (Vec<Commit>, bool) {
+    let commits = reply["commits"].as_array().into_iter().flatten();
+    let commits = commits
+        .filter_map(|commit| {
+            Some(Commit {
+                sha: commit["sha"].as_str()?.to_owned(),
+                subject: commit["subject"].as_str()?.to_owned(),
+            })
+        })
+        .collect();
+    (commits, reply["truncated"].as_bool().unwrap_or(false))
+}
+
+/// The names of `vcs.listRefs`, each once.
+pub fn read_refs(reply: &Value) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for name in reply["refs"].as_array().into_iter().flatten() {
+        if let Some(name) = name["name"].as_str()
+            && !names.iter().any(|held| held == name)
+        {
+            names.push(name.to_owned());
+        }
+    }
+    names
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::super::patch::tests::edit;
+    use super::super::turns::tests::{checkpoint, rows};
+    use super::super::turns::turns;
+    use super::*;
+
+    #[test]
+    fn asks_for_one_turn() {
+        let turns = turns(
+            &rows(vec![
+                checkpoint("a", 1),
+                checkpoint("b", 2),
+                checkpoint("c", 3),
+            ]),
+            &rows(Vec::new()),
+        );
+        let ask = |run: &str| Target::turn(run, &turns, true).unwrap().request("t");
+        assert_eq!(
+            ask("a"),
+            (
+                "orchestration.getFullThreadDiff",
+                json!({"threadId": "t", "toTurnCount": 1, "ignoreWhitespace": true})
+            )
+        );
+        let last = json!({"threadId": "t", "fromTurnCount": 2, "toTurnCount": 3,
+            "ignoreWhitespace": true});
+        assert_eq!(ask("c"), ("orchestration.getTurnDiff", last.clone()));
+        assert_eq!(ask("gone"), ("orchestration.getTurnDiff", last));
+        assert_eq!(Target::turn("a", &[], true), None);
+    }
+
+    #[test]
+    fn asks_git_for_the_chosen_changes() {
+        let ask = |selection: Selection, base: Option<&str>| {
+            let target = Target::Git {
+                selection,
+                cwd: "/work".into(),
+                base: base.map(str::to_owned),
+                ignore_whitespace: false,
+            };
+            target.request("t").1
+        };
+        assert_eq!(
+            ask(Selection::Branch, Some("main")),
+            json!({"cwd": "/work", "ignoreWhitespace": false, "baseRef": "main",
+                "sourceKind": "branch-range"})
+        );
+        assert_eq!(
+            ask(Selection::Uncommitted, None),
+            json!({"cwd": "/work", "ignoreWhitespace": false, "sourceKind": "working-tree"})
+        );
+        assert_eq!(
+            ask(Selection::Commit("abc".into()), None),
+            json!({"cwd": "/work", "ignoreWhitespace": false, "commitSha": "abc"})
+        );
+    }
+
+    #[test]
+    fn reads_the_patches_of_every_repository() {
+        let target = Target::Turn {
+            run: "a".into(),
+            from: 0,
+            to: 1,
+            ignore_whitespace: true,
+            revision: String::new(),
+        };
+        let reply = json!({"threadId": "t", "fromTurnCount": 0, "toTurnCount": 1,
+            "diff": edit("a.rs", "x"),
+            "repositories": [{"name": "Api", "repositoryPath": "/api", "relativePath": "../api",
+                "diff": edit("b.rs", "x")}]});
+        let loaded = target.read(reply).unwrap();
+        let mut paths: Vec<_> = loaded.document.files.iter().map(|it| &*it.path).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, ["../api/b.rs", "a.rs"]);
+        assert!(target.read(json!({"diff": 1})).is_none());
+    }
+
+    #[test]
+    fn reads_the_source_it_asked_for() {
+        let target = |selection: Selection| Target::Git {
+            selection,
+            cwd: "/work".into(),
+            base: None,
+            ignore_whitespace: true,
+        };
+        let reply = json!({"cwd": "/work", "sources": [
+            {"kind": "working-tree", "diff": edit("a.rs", "x"), "truncated": true,
+                "baseRef": null, "headRef": null},
+            {"kind": "branch-range", "diff": "", "truncated": false,
+                "baseRef": "main", "headRef": "topic"}]});
+        let changed = target(Selection::Uncommitted).read(reply.clone()).unwrap();
+        assert_eq!(changed.document.files.len(), 1);
+        assert!(changed.document.truncated);
+        let branch = target(Selection::Branch).read(reply.clone()).unwrap();
+        assert!(branch.document.files.is_empty());
+        assert_eq!(branch.base.as_deref(), Some("main"));
+        let commit = target(Selection::Commit("a".into())).read(reply).unwrap();
+        assert!(commit.document.files.is_empty());
+        assert!(target(Selection::Branch).read(json!({})).is_none());
+    }
+
+    #[test]
+    fn reads_commits_and_refs() {
+        let commits = json!({"commits": [{"sha": "abc", "subject": "fix: a", "committedAt": "x"},
+            {"sha": 1}], "truncated": true});
+        assert_eq!(
+            read_commits(&commits),
+            (
+                vec![Commit {
+                    sha: "abc".into(),
+                    subject: "fix: a".into()
+                }],
+                true
+            )
+        );
+        let refs = json!({"refs": [{"name": "main"}, {"name": "main"}, {"name": "origin/main"}]});
+        assert_eq!(read_refs(&refs), ["main", "origin/main"]);
+    }
+}

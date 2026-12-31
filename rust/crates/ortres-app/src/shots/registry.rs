@@ -22,6 +22,30 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::foundation::shell,
     },
     ScreenShot {
+        id: "sidebar",
+        build: crate::screens::sidebar,
+    },
+    ScreenShot {
+        id: "thread-git",
+        build: crate::screens::thread_git,
+    },
+    ScreenShot {
+        id: "thread-details",
+        build: crate::screens::thread_details,
+    },
+    ScreenShot {
+        id: "thread-related",
+        build: crate::screens::thread_related,
+    },
+    ScreenShot {
+        id: "worktrees",
+        build: crate::screens::worktrees,
+    },
+    ScreenShot {
+        id: "script-editor",
+        build: crate::screens::script_editor,
+    },
+    ScreenShot {
         id: "controls",
         build: crate::foundation::controls,
     },
@@ -186,6 +210,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::agents_team,
     },
     ScreenShot {
+        id: "agents-lone",
+        build: crate::screens::agents_lone,
+    },
+    ScreenShot {
         id: "agents-tasks",
         build: crate::screens::agents_tasks,
     },
@@ -280,6 +308,70 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
     ScreenShot {
         id: "agents-chat",
         build: crate::screens::agents_chat,
+    },
+    ScreenShot {
+        id: "pull-requests.list",
+        build: crate::screens::pull_requests_list,
+    },
+    ScreenShot {
+        id: "issues.list",
+        build: crate::screens::issues_list,
+    },
+    ScreenShot {
+        id: "issue.detail",
+        build: crate::screens::issue_detail,
+    },
+    ScreenShot {
+        id: "pull-request.summary",
+        build: crate::screens::pull_request_summary,
+    },
+    ScreenShot {
+        id: "pull-request.guide",
+        build: crate::screens::pull_request_guide,
+    },
+    ScreenShot {
+        id: "pull-request.code",
+        build: crate::screens::pull_request_code,
+    },
+    ScreenShot {
+        id: "pull-request.timeline",
+        build: crate::screens::pull_request_timeline,
+    },
+    ScreenShot {
+        id: "thread-panel-empty",
+        build: crate::screens::panel_empty,
+    },
+    ScreenShot {
+        id: "thread-panel-diff",
+        build: crate::screens::panel_diff,
+    },
+    ScreenShot {
+        id: "thread-panel-diff-split",
+        build: crate::screens::panel_diff_split,
+    },
+    ScreenShot {
+        id: "thread-panel-files",
+        build: crate::screens::panel_files,
+    },
+    ScreenShot {
+        id: "thread-panel-text",
+        build: crate::screens::panel_text,
+    },
+    ScreenShot {
+        id: "thread-panel-table",
+        build: crate::screens::panel_table,
+    },
+    ScreenShot {
+        id: "thread-panel-notebook",
+        build: crate::screens::panel_notebook,
+    },
+    ScreenShot {
+        id: "thread-panel-picture",
+        build: crate::screens::panel_picture,
+    },
+    ScreenShot {
+        id: "thread-panel-document",
+        build: crate::screens::panel_document,
     },
 ];
 

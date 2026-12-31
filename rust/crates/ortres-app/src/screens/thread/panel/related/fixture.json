@@ -1,0 +1,27 @@
+{
+  "threads": [
+    { "id": "thread-1", "title": "Show wind speed on the dashboard", "createdAt": "2026-05-04T09:00:00.000Z", "status": "idle", "lineage": { "parentThreadId": "thread-0", "relationshipToParent": "fork" } },
+    { "id": "thread-0", "title": "Plan the weather dashboard", "createdAt": "2026-05-03T09:00:00.000Z", "status": "completed", "lineage": { "parentThreadId": null, "relationshipToParent": null } },
+    { "id": "thread-2", "title": "Subagent: /root/ui/read_rain_gauge", "createdAt": "2026-05-04T10:00:00.000Z", "status": "completed", "latestRunId": "run-9", "lineage": { "parentThreadId": "thread-1", "relationshipToParent": "subagent" } },
+    { "id": "thread-3", "title": "Subagent: Check the wind sensor", "createdAt": "2026-05-04T10:05:00.000Z", "status": "running", "activityRunStatus": "running", "activityRunStartedAt": "2026-05-04T10:05:00.000Z", "lineage": { "parentThreadId": "thread-1", "relationshipToParent": "subagent" } },
+    { "id": "thread-4", "title": "Why knots?", "createdAt": "2026-05-04T10:10:00.000Z", "status": "completed", "lineage": { "parentThreadId": "thread-1", "relationshipToParent": "fork", "sideChat": true } },
+    { "id": "thread-5", "title": "Try a map instead", "createdAt": "2026-05-04T10:20:00.000Z", "status": "failed", "lineage": { "parentThreadId": "thread-1", "relationshipToParent": "fork" } },
+    { "id": "thread-6", "title": "Something else", "createdAt": "2026-05-04T10:20:00.000Z", "status": "idle", "lineage": { "parentThreadId": null, "relationshipToParent": null } }
+  ],
+  "projection": {
+    "thread": { "id": "thread-1", "title": "Show wind speed on the dashboard", "lineage": { "parentThreadId": "thread-0", "relationshipToParent": "fork" } },
+    "runs": [
+      { "id": "run-1", "ordinal": 1, "status": "completed" },
+      { "id": "run-2", "ordinal": 2, "status": "failed" }
+    ],
+    "subagents": [
+      { "id": "task-1", "threadId": "thread-1", "childThreadId": "thread-2", "runId": "run-1", "origin": "app_owned", "driver": "codex", "title": "Read rain gauge", "status": "completed", "startedAt": "2026-05-04T10:00:00.000Z", "completedAt": "2026-05-04T10:02:30.000Z", "updatedAt": "2026-05-04T10:02:30.000Z" },
+      { "id": "task-2", "threadId": "thread-1", "childThreadId": "thread-3", "runId": "run-1", "origin": "app_owned", "driver": "codex", "title": "Check the wind sensor", "status": "failed", "startedAt": "2026-05-04T10:03:00.000Z", "completedAt": "2026-05-04T10:04:00.000Z", "updatedAt": "2026-05-04T10:04:00.000Z" }
+    ],
+    "contextTransfers": []
+  },
+  "tasks": [
+    { "id": "task-a", "title": "Check the forecast", "threadId": "thread-1", "enabled": true, "schedule": { "type": "interval", "everyMs": 1800000 }, "nextRunAt": null, "lastRunStatus": "succeeded" },
+    { "id": "task-b", "title": "Weekly report", "threadId": "thread-1", "enabled": false, "schedule": { "type": "daily", "timeOfDay": "09:30", "weekdays": [1, 4] }, "nextRunAt": null, "lastRunStatus": "never" }
+  ]
+}

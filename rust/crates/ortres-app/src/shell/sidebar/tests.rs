@@ -1,0 +1,711 @@
+//! The cases of `Sidebar.logic.test.ts`, `Sidebar.teamSessions.test.ts`, `threadSettled.test.ts`
+//! and `threadActionMenu.logic.test.ts` for the rules used here, and the view on recorded rows.
+
+use std::collections::HashSet;
+use std::sync::Mutex;
+
+use core::prelude::v1::test;
+use ortres_client::connection::{RpcError, RpcStream};
+use ortres_client::store::{OlderSettled, Row, ShellSnapshot};
+use serde_json::{Value, json};
+
+use super::actions::{encode, has_local_changes, orphaned_worktree, worktree_name};
+use super::commands::{Op, top_of_pinned_order_key};
+use super::list::{Dot, Entry, Settings, View, build};
+use super::menu::{Pick, ThreadMenu, thread_entries};
+use super::model::Status;
+use super::*;
+use crate::data::{Data, EnvironmentTransport};
+use crate::live::commands::from_local;
+
+/// 2026-12-22T12:00:00Z
+const NOW: i64 = 1_797_940_800_000;
+
+fn merged(mut base: Value, changes: Value) -> Row {
+    if let (Some(base), Value::Object(changes)) = (base.as_object_mut(), changes) {
+        base.extend(changes);
+    }
+    Row::from(base)
+}
+
+fn project(id: &str, title: &str, changes: Value) -> Row {
+    let base = json!({
+        "id": id, "title": title, "workspaceRoot": format!("/work/{id}"),
+        "createdAt": "2026-12-01T00:00:00.000Z", "updatedAt": "2026-12-01T00:00:00.000Z",
+    });
+    merged(base, changes)
+}
+
+fn thread(id: &str, project: &str, changes: Value) -> Row {
+    let base = json!({
+        "id": id, "projectId": project, "title": format!("Thread {id}"), "branch": null,
+        "lineage": { "parentThreadId": null, "relationshipToParent": null },
+        "archivedAt": null, "latestRunId": null, "status": "idle",
+        "createdAt": "2026-12-20T00:00:00.000Z", "updatedAt": "2026-12-20T00:00:00.000Z",
+        "latestUserMessageAt": "2026-12-22T11:00:00.000Z", "pendingRuntimeRequest": null,
+        "pinnedAt": null, "pinOrderKey": null, "settledOverride": null, "settledAt": null,
+        "snoozedUntil": null, "snoozedAt": null,
+    });
+    merged(base, changes)
+}
+
+fn snapshot(projects: Vec<Row>, threads: Vec<Row>) -> ShellSnapshot {
+    ShellSnapshot {
+        sequence: 1,
+        projects: projects.into(),
+        threads: threads.into(),
+        ..ShellSnapshot::default()
+    }
+}
+
+fn loaded() -> Settings {
+    Settings {
+        loaded: true,
+        ..Settings::default()
+    }
+}
+
+/// The list as short text: `# project`, `z snoozed`, `- thread` (`  - thread` in a project).
+fn outline(snapshot: &ShellSnapshot, settings: &Settings, view: &View<'_>) -> Vec<String> {
+    build(snapshot, "env", settings, view, NOW, "No project")
+        .entries
+        .iter()
+        .map(|entry| match entry {
+            Entry::Project { title, .. } => format!("# {title}"),
+            Entry::Snoozed { count, .. } => format!("z {count}"),
+            Entry::Older { count, .. } => format!("+ {count}"),
+            Entry::Thread { row, nested } => {
+                format!("{}- {}", if *nested { "  " } else { "" }, row.id)
+            }
+        })
+        .collect()
+}
+
+fn status(changes: Value) -> Status {
+    model::row_status(&thread("t", "p", changes), None)
+}
+
+#[test]
+fn orders_pins_projects_and_the_snoozed_shelf() {
+    let snapshot = snapshot(
+        vec![
+            project("old", "Old", json!({})),
+            project("new", "New", json!({})),
+            project("empty", "Empty", json!({})),
+            project(
+                "kept",
+                "Kept",
+                json!({ "pinnedAt": "2026-12-02T00:00:00.000Z" }),
+            ),
+        ],
+        vec![
+            thread(
+                "a",
+                "old",
+                json!({ "latestUserMessageAt": "2026-12-21T00:00:00.000Z" }),
+            ),
+            thread(
+                "b",
+                "new",
+                json!({ "latestUserMessageAt": "2026-12-21T01:00:00.000Z" }),
+            ),
+            thread(
+                "c",
+                "new",
+                json!({ "latestUserMessageAt": "2026-12-22T01:00:00.000Z" }),
+            ),
+            thread(
+                "second",
+                "old",
+                json!({ "pinnedAt": "2026-12-21T00:00:00.000Z", "pinOrderKey": "n" }),
+            ),
+            thread(
+                "first",
+                "new",
+                json!({ "pinnedAt": "2026-12-20T00:00:00.000Z", "pinOrderKey": "g" }),
+            ),
+            thread(
+                "done",
+                "old",
+                json!({
+                    "settledOverride": "settled", "settledAt": "2026-12-22T02:00:00.000Z",
+                }),
+            ),
+            thread(
+                "asleep",
+                "old",
+                json!({
+                    "snoozedUntil": "2026-12-23T00:00:00.000Z", "snoozedAt": "2026-12-22T00:00:00.000Z",
+                }),
+            ),
+        ],
+    );
+    let view = View::default();
+    assert_eq!(
+        outline(&snapshot, &loaded(), &view),
+        [
+            "- first", "- second", "# Kept", "# New", "  - c", "  - b", "# Old", "  - done",
+            "  - a", "z 1",
+        ]
+    );
+    let expanded = View {
+        snoozed_expanded: true,
+        ..View::default()
+    };
+    assert_eq!(
+        outline(&snapshot, &loaded(), &expanded)
+            .last()
+            .map(String::as_str),
+        Some("- asleep")
+    );
+    // Before the server says what it supports, nothing is snoozed or settled.
+    let unloaded = outline(&snapshot, &Settings::default(), &view);
+    assert!(unloaded.contains(&"  - asleep".to_owned()));
+}
+
+#[test]
+fn leaves_out_the_threads_the_web_app_leaves_out() {
+    let lineage = |key: &str, value: Value| {
+        let mut lineage = json!({ "parentThreadId": "chat", "relationshipToParent": null });
+        lineage[key] = value;
+        json!({ "lineage": lineage })
+    };
+    let snapshot = snapshot(
+        vec![project("p", "P", json!({}))],
+        vec![
+            thread("chat", "p", json!({})),
+            thread("team", "p", json!({ "tags": ["agents-team-session"] })),
+            thread("other", "p", json!({ "tags": ["x"] })),
+            thread("private", "p", json!({ "tags": ["private"] })),
+            thread(
+                "sub",
+                "p",
+                lineage("relationshipToParent", json!("subagent")),
+            ),
+            thread("side", "p", lineage("sideChat", json!(true))),
+            thread("step", "p", lineage("workflowStep", json!(true))),
+            thread(
+                "gone",
+                "p",
+                json!({ "archivedAt": "2026-12-21T00:00:00.000Z" }),
+            ),
+            thread(
+                "task",
+                "p",
+                json!({
+                    "delegatedFrom": { "environmentId": "env", "threadId": "chat" },
+                }),
+            ),
+        ],
+    );
+    let config =
+        json!({ "settings": { "hideTaggedThreads": true, "hiddenThreadTags": [" private "] } });
+    let settings = Settings::read(Some(&config), &Value::Null);
+    assert_eq!(
+        outline(&snapshot, &settings, &View::default()),
+        ["# P", "  - chat", "  - other"]
+    );
+}
+
+#[test]
+fn a_closed_project_keeps_only_the_open_thread_and_shows_a_dot() {
+    let snapshot = snapshot(
+        vec![project("p", "P", json!({}))],
+        vec![
+            thread("open", "p", json!({})),
+            thread(
+                "asks",
+                "p",
+                json!({ "pendingRuntimeRequest": { "kind": "command" } }),
+            ),
+        ],
+    );
+    let collapsed = HashSet::from(["/work/p".to_owned()]);
+    let view = View {
+        collapsed: Some(&collapsed),
+        open_thread: Some("open"),
+        ..View::default()
+    };
+    let list = build(&snapshot, "env", &loaded(), &view, NOW, "No project");
+    assert!(matches!(
+        &list.entries[..],
+        [Entry::Project { collapsed: true, hidden: 1, dot: Some(Dot::Attention), .. }, Entry::Thread { row, .. }]
+            if row.id == "open"
+    ));
+}
+
+#[test]
+fn projects_of_one_repository_share_a_folder() {
+    let identity = json!({ "repositoryIdentity": {
+        "canonicalKey": "github.com/octo/app", "displayName": "octo/app", "name": "app",
+    }});
+    let snapshot = snapshot(
+        vec![
+            project("one", "app", identity.clone()),
+            project("two", "app copy", identity),
+            project("scratch", "scratch", json!({ "isScratch": true })),
+        ],
+        vec![
+            thread("a", "one", json!({})),
+            thread(
+                "b",
+                "two",
+                json!({ "latestUserMessageAt": "2026-12-22T11:30:00.000Z" }),
+            ),
+            thread(
+                "s",
+                "scratch",
+                json!({ "latestUserMessageAt": "2026-12-01T00:00:00.000Z" }),
+            ),
+        ],
+    );
+    assert_eq!(
+        outline(&snapshot, &loaded(), &View::default()),
+        ["# octo/app", "  - b", "  - a", "# No project", "  - s"]
+    );
+}
+
+#[test]
+fn search_lists_matching_threads_from_every_section() {
+    let snapshot = snapshot(
+        vec![project("p", "P", json!({}))],
+        vec![
+            thread("login", "p", json!({ "title": "Sửa lỗi đăng nhập" })),
+            thread(
+                "asleep",
+                "p",
+                json!({
+                    "title": "Lỗi cũ", "snoozedUntil": "2026-12-23T00:00:00.000Z",
+                }),
+            ),
+            thread("other", "p", json!({ "title": "Release" })),
+        ],
+    );
+    let view = View {
+        query: "loi",
+        ..View::default()
+    };
+    assert_eq!(
+        outline(&snapshot, &loaded(), &view),
+        // Equal matches keep the web app's order: active rows before snoozed ones.
+        ["- login", "- asleep"]
+    );
+}
+
+#[test]
+fn reads_statuses_like_the_web_row() {
+    let run = |status: &str| json!({ "latestRunId": "r", "status": status });
+    assert_eq!(status(json!({})), Status::Ready);
+    assert_eq!(status(run("running")), Status::Working);
+    assert_eq!(status(run("queued")), Status::Working);
+    assert_eq!(status(run("preparing")), Status::Preparing);
+    assert_eq!(
+        status(json!({ "latestRunId": "r", "status": "running", "blockedOnThreadWait": true })),
+        Status::Waiting
+    );
+    assert_eq!(
+        status(json!({ "latestRunId": "r", "status": "completed",
+            "pendingBackgroundTasks": [{ "kind": "subagent" }] })),
+        Status::Waiting
+    );
+    assert_eq!(
+        status(json!({ "pendingRuntimeRequest": { "kind": "command" } })),
+        Status::Approval
+    );
+    assert_eq!(
+        status(json!({ "pendingRuntimeRequest": { "kind": "user_input" } })),
+        Status::Input
+    );
+    assert_eq!(
+        status(json!({ "pendingRuntimeRequest": { "kind": "auth_refresh" } })),
+        Status::Ready
+    );
+    assert_eq!(
+        status(json!({ "pendingGuestMessageCount": 1 })),
+        Status::Request
+    );
+    // A failure reads as failed until the thread has been visited since.
+    let failed = |visited: Value| {
+        status(json!({ "latestRunId": "r", "status": "failed",
+            "latestRunCompletedAt": "2026-12-21T00:00:00.000Z", "lastVisitedAt": visited }))
+    };
+    assert_eq!(failed(Value::Null), Status::Failed);
+    assert_eq!(failed(json!("2026-12-22T00:00:00.000Z")), Status::Ready);
+    assert_eq!(
+        status(json!({ "latestRunId": "r", "status": "failed", "lastErrorClass": "usage_limit" })),
+        Status::Limited
+    );
+}
+
+#[test]
+fn a_subagent_approval_flags_its_parent() {
+    let rows = [
+        thread("parent", "p", json!({})),
+        thread(
+            "child",
+            "p",
+            json!({
+                "lineage": { "parentThreadId": "parent", "relationshipToParent": "subagent" },
+                "status": "running", "pendingRuntimeRequest": { "kind": "command" },
+            }),
+        ),
+    ];
+    let requests = model::subagent_requests(&rows);
+    assert_eq!(
+        requests.get("parent"),
+        Some(&model::SubagentRequest::Approval)
+    );
+}
+
+#[test]
+fn unread_needs_a_completion_after_the_last_visit() {
+    let done = |visited: Value| {
+        model::has_unseen_completion(&thread(
+            "t",
+            "p",
+            json!({
+                "latestRunId": "r", "status": "completed",
+                "latestRunCompletedAt": "2026-12-22T10:00:00.000Z", "lastVisitedAt": visited,
+            }),
+        ))
+    };
+    assert!(done(json!("2026-12-22T09:00:00.000Z")));
+    assert!(!done(json!("2026-12-22T11:00:00.000Z")));
+    assert!(!done(Value::Null));
+}
+
+#[test]
+fn a_raised_hand_wakes_a_snoozed_thread() {
+    let sleeping = |extra: Value| {
+        let mut changes = json!({
+            "snoozedUntil": "2026-12-23T00:00:00.000Z", "snoozedAt": "2026-12-22T00:00:00.000Z",
+        });
+        if let (Some(changes), Value::Object(extra)) = (changes.as_object_mut(), extra) {
+            changes.extend(extra);
+        }
+        model::snoozed_until(&thread("t", "p", changes), None, NOW).is_some()
+    };
+    assert!(sleeping(json!({})));
+    assert!(!sleeping(
+        json!({ "pendingRuntimeRequest": { "kind": "command" } })
+    ));
+    let question =
+        |at: &str| json!({ "pendingRuntimeRequest": { "kind": "user_input", "createdAt": at } });
+    assert!(sleeping(question("2026-12-21T00:00:00.000Z")));
+    assert!(!sleeping(question("2026-12-22T01:00:00.000Z")));
+}
+
+#[test]
+fn payloads_match_the_web_commands() {
+    let pin = Op::Pin {
+        order_key: top_of_pinned_order_key(&[thread(
+            "a",
+            "p",
+            json!({
+                "pinnedAt": "2026-12-20T00:00:00.000Z", "pinOrderKey": "n",
+            }),
+        )]),
+    };
+    let payload = pin.payload("t");
+    assert_eq!(payload["type"], "thread.pin");
+    assert!(payload["orderKey"].as_str().is_some_and(|key| key < "n"));
+    assert_eq!(
+        Op::Unpin.payload("t"),
+        json!({ "type": "thread.unpin", "threadId": "t" })
+    );
+    assert_eq!(Op::Archive.payload("t")["type"], "thread.archive");
+    let rename = Op::Rename {
+        title: "New".to_owned(),
+    };
+    assert_eq!(
+        rename.payload("t"),
+        json!({ "type": "thread.metadata.update", "threadId": "t", "title": "New" })
+    );
+}
+
+fn with_older(mut snapshot: ShellSnapshot, counts: &[(&str, u64)]) -> ShellSnapshot {
+    snapshot.older_settled = Some(Arc::new(OlderSettled {
+        before: "2026-12-10T00:00:00.000Z".to_owned(),
+        as_of_sequence: 1,
+        counts: counts
+            .iter()
+            .map(|&(project, count)| (project.to_owned(), count))
+            .collect(),
+        ..OlderSettled::default()
+    }));
+    snapshot
+}
+
+#[test]
+fn folders_count_and_ask_for_the_older_threads_the_shell_left_out() {
+    let settled = json!({ "settledOverride": "settled", "settledAt": "2026-12-01T00:00:00.000Z",
+        "createdAt": "2026-11-01T00:00:00.000Z" });
+    let snapshot = with_older(
+        snapshot(
+            vec![
+                project("p", "Project", json!({})),
+                project("q", "Only old", json!({})),
+            ],
+            vec![thread("a", "p", json!({})), thread("held", "p", settled)],
+        ),
+        &[("p", 3), ("q", 1)],
+    );
+    let count = |snapshot: &ShellSnapshot| -> Vec<u64> {
+        build(
+            snapshot,
+            "env",
+            &loaded(),
+            &View::default(),
+            NOW,
+            "No project",
+        )
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Older { count, .. } => Some(*count),
+            _ => None,
+        })
+        .collect()
+    };
+    // The held older row comes off the server's count; a folder of only older threads stays.
+    assert_eq!(count(&snapshot), [2, 1]);
+    let key = |snapshot: &ShellSnapshot| {
+        build(
+            snapshot,
+            "env",
+            &loaded(),
+            &View::default(),
+            NOW,
+            "No project",
+        )
+        .older_key
+    };
+    let mut removed = snapshot.clone();
+    removed.removals += 1;
+    assert_ne!(key(&snapshot), key(&removed));
+}
+
+#[test]
+fn an_older_page_starts_at_the_cut_and_then_follows_the_cursor() {
+    let older = with_older(snapshot(vec![], vec![]), &[])
+        .older_settled
+        .unwrap();
+    let ids = ["p".to_owned()];
+    assert_eq!(
+        older::page_request(&older, "p", &ids),
+        json!({ "before": { "settledAt": older.before }, "projectIds": ["p"], "limit": 25 })
+    );
+    let mut read = OlderSettled::clone(&older);
+    let cursor = json!({ "settledAt": "2026-12-01T00:00:00.000Z", "threadId": "t" });
+    read.cursors.insert("p".to_owned(), Some(cursor.clone()));
+    assert_eq!(older::page_request(&read, "p", &ids)["before"], cursor);
+}
+
+#[test]
+fn search_forgives_typos_and_joined_words() {
+    let snapshot = snapshot(
+        vec![project("p", "P", json!({}))],
+        vec![
+            thread("login", "p", json!({ "title": "Fix the login screen" })),
+            thread("other", "p", json!({ "title": "Release" })),
+        ],
+    );
+    for query in ["logni", "loginscreen"] {
+        let view = View {
+            query,
+            ..View::default()
+        };
+        assert_eq!(outline(&snapshot, &loaded(), &view), ["- login"], "{query}");
+    }
+}
+
+#[test]
+fn snooze_presets_follow_the_web_menu() {
+    let now = from_local("2026-12-22T12:00:00.000").unwrap();
+    let menu = |config: Option<&Value>| -> Vec<(String, String)> {
+        snooze::presets(config, now, false)
+            .into_iter()
+            .map(|preset| (preset.label, preset.when))
+            .collect()
+    };
+    let pair = |label: &str, when: &str| (label.to_owned(), when.to_owned());
+    // It is Tuesday 2026-12-22 12:00.
+    assert_eq!(
+        menu(None),
+        [
+            pair("In 1 hour", "13:00"),
+            pair("In 3 hours", "15:00"),
+            pair("This evening", "18:00"),
+            pair("Tomorrow", "09:00"),
+            pair("Next week", "Mon 09:00"),
+        ]
+    );
+    let saved = json!({ "settings": { "snoozePresets": [
+        { "kind": "after", "minutes": 90 },
+        { "kind": "at", "day": "today", "time": "09:00" },
+    ] } });
+    assert_eq!(menu(Some(&saved)), [pair("In 90 minutes", "13:30")]);
+}
+
+#[test]
+fn only_a_thread_nothing_would_wake_can_be_snoozed() {
+    let can = |changes: Value| model::can_snooze(&thread("t", "p", changes), None, NOW);
+    assert!(can(json!({})));
+    assert!(can(
+        json!({ "pendingRuntimeRequest": { "kind": "user_input" } })
+    ));
+    assert!(!can(
+        json!({ "pendingRuntimeRequest": { "kind": "command" } })
+    ));
+    assert!(!can(json!({ "pendingGuestMessageCount": 1 })));
+    assert!(!can(json!({ "latestRunId": "r", "status": "queued" })));
+    // Sent a moment ago and no run has taken it yet.
+    assert!(!can(
+        json!({ "latestUserMessageAt": "2026-12-22T11:59:00.000Z" })
+    ));
+}
+
+#[test]
+fn the_thread_menu_keeps_the_web_order() {
+    let state = ThreadMenu {
+        can_operate: true,
+        can_rename: true,
+        config_loaded: true,
+        can_snooze: true,
+        branch: Some("main".to_owned()),
+        project: Some(("App".to_owned(), false)),
+        auto_settle: Some(true),
+        has_completed_run: true,
+        ..ThreadMenu::default()
+    };
+    let labels: Vec<String> = thread_entries(&state)
+        .into_iter()
+        .map(|entry| entry.label)
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "New thread on main",
+            "Pin thread",
+            "Settle thread",
+            "Snooze",
+            "Rename thread",
+            "Regenerate title",
+            "Mark unread",
+            "Filter by App",
+            "Auto-settle behavior",
+            "Copy",
+            "Project settings",
+            "Archive thread",
+            "Delete",
+        ]
+    );
+    let denied = thread_entries(&ThreadMenu {
+        can_operate: false,
+        ..state
+    });
+    let allowed: Vec<Pick> = denied
+        .into_iter()
+        .filter(|entry| !entry.disabled)
+        .filter_map(|entry| entry.pick)
+        .collect();
+    assert_eq!(
+        allowed,
+        [
+            Pick::NewThreadOnBranch,
+            Pick::MarkUnread,
+            Pick::FilterByProject,
+            Pick::ProjectSettings,
+        ]
+    );
+}
+
+#[test]
+fn a_worktree_goes_only_with_its_last_thread() {
+    let on = |id: &str, path: &str| thread(id, "p", json!({ "worktreePath": path }));
+    let mut threads = vec![on("a", "/wt/one"), on("b", "/wt/one/"), on("c", "/wt/two")];
+    let none = HashSet::new();
+    assert_eq!(orphaned_worktree(&threads, "a", &none), None);
+    assert_eq!(orphaned_worktree(&threads, "c", &none), Some("/wt/two"));
+    let both = HashSet::from(["a".to_owned(), "b".to_owned()]);
+    assert_eq!(orphaned_worktree(&threads, "a", &both), Some("/wt/one"));
+    // Its side chat is deleted with it.
+    threads.push(thread(
+        "side",
+        "p",
+        json!({ "worktreePath": "/wt/two",
+            "lineage": { "parentThreadId": "c", "sideChat": true } }),
+    ));
+    assert_eq!(orphaned_worktree(&threads, "c", &none), Some("/wt/two"));
+    assert_eq!(worktree_name("C:\\wt\\feature\\"), "feature");
+    assert!(has_local_changes(
+        "fatal: '/wt/two' contains modified or untracked files, use --force to delete it"
+    ));
+    assert_eq!(encode("feat/a b"), "feat%2Fa%20b");
+}
+
+struct Recorded {
+    shell: Arc<ShellState>,
+    calls: Mutex<Vec<(String, Value)>>,
+}
+
+type Reply<T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, RpcError>> + Send>>;
+
+impl EnvironmentTransport for Recorded {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
+    }
+    fn shell(&self) -> Option<Arc<ShellState>> {
+        Some(Arc::clone(&self.shell))
+    }
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        self.calls.lock().unwrap().push((method, payload));
+        Box::pin(async { Ok(json!({ "sequence": 2 })) })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+#[gpui_kit::test]
+fn picking_from_the_menu_reaches_the_server_and_can_be_taken_back(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Recorded {
+        shell: Arc::new(ShellState {
+            snapshot: Some(snapshot(
+                vec![project("p", "P", json!({}))],
+                vec![thread("a", "p", json!({}))],
+            )),
+            status: ShellStatus::Live,
+            error: None,
+        }),
+        calls: Mutex::new(Vec::new()),
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+    cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
+    let (view, cx) = cx.add_window_view(|window, cx| SidebarView::live(Theme::light(), window, cx));
+    view.update_in(cx, |view, window, cx| {
+        assert_eq!(view.list.entries.len(), 2);
+        view.pick("a", Pick::Settle, window, cx);
+    });
+    cx.run_until_parked();
+    view.update_in(cx, |view, window, cx| {
+        assert_eq!(view.undo.as_ref().unwrap().word, "Settled");
+        view.take_back(window.window_handle(), cx);
+    });
+    cx.run_until_parked();
+    let calls = server.calls.lock().unwrap();
+    let types: Vec<&str> = calls
+        .iter()
+        .map(|(_, payload)| payload["type"].as_str().unwrap())
+        .collect();
+    assert_eq!(types, ["thread.settle", "thread.unsettle"]);
+    assert!(calls.iter().all(|(_, it)| it["commandId"].is_string()));
+}

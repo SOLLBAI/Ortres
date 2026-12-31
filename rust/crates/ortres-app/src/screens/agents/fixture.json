@@ -672,7 +672,7 @@
           "at": "2026-12-30T09:00:00.000Z",
           "role": "user",
           "text": "Please build the new checkout. Start with the order total.",
-          "agentId": null,
+          "senderId": null,
           "recipientId": "mia"
         },
         {
@@ -680,22 +680,47 @@
           "at": "2026-12-30T09:01:00.000Z",
           "role": "agent",
           "text": "I split the work into cards:\n\n- **Leo** adds the order total endpoint (card #1)\n- **Ada** draws the payment form (card #2)\n- **Kim** reviews both",
-          "agentId": "mia"
+          "senderId": "mia"
         },
         {
           "id": "m3",
           "at": "2026-12-30T09:20:00.000Z",
           "role": "agent",
           "text": "The errors now show under each field. I checked it with the keyboard too.",
-          "agentId": "ada",
+          "senderId": "ada",
           "recipientId": "mia"
+        },
+        {
+          "id": "m3b",
+          "at": "2026-12-30T09:20:30.000Z",
+          "role": "agent",
+          "kind": "task",
+          "text": "Check the payment form on a small screen",
+          "senderId": "mia",
+          "recipientId": "kim"
+        },
+        {
+          "id": "m3c",
+          "at": "2026-12-30T09:20:40.000Z",
+          "role": "agent",
+          "text": "@Kim please look at card #2 before we ship it.\n\n```mermaid\ngraph TD\n  Mia --> Kim\n```",
+          "senderId": "mia",
+          "recipientId": "kim",
+          "replyToId": "m2"
+        },
+        {
+          "id": "m3d",
+          "at": "2026-12-30T09:21:00.000Z",
+          "role": "system",
+          "text": "Mia added a rule: Ask before changing the database schema.",
+          "ruleId": "rule-2"
         },
         {
           "id": "m4",
           "at": "2026-12-30T09:22:00.000Z",
           "role": "system",
           "text": "Kim stopped before finishing card #4.",
-          "agentId": null
+          "senderId": null
         }
       ],
       "docs": [
@@ -704,14 +729,14 @@
           "at": "2026-12-29T15:00:00.000Z",
           "role": "user",
           "text": "Describe the checkout API.",
-          "agentId": null
+          "senderId": null
         },
         {
           "id": "d2",
           "at": "2026-12-29T15:04:00.000Z",
           "role": "agent",
           "text": "The page is written. It covers `GET /orders/:id/total` and its errors.",
-          "agentId": "docs"
+          "senderId": "docs"
         }
       ]
     },

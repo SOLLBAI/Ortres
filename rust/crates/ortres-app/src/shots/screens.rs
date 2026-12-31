@@ -2,9 +2,89 @@
 
 use std::sync::Arc;
 
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_app::screens;
 use ortres_app::theme::Theme;
+
+/// A part of a page at its own width, on the page's background.
+struct Part {
+    theme: Theme,
+    background: Hsla,
+    /// The page's own width when `None`.
+    width: Option<f32>,
+    view: AnyView,
+}
+
+impl Render for Part {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .bg(self.background)
+            .text_color(self.theme.colors.foreground)
+            .child(
+                div()
+                    .h_full()
+                    .map(|part| match self.width {
+                        Some(width) => part.w(px(width)),
+                        None => part.w_full(),
+                    })
+                    .child(self.view.clone()),
+            )
+    }
+}
+
+fn part(theme: &Theme, width: Option<f32>, view: AnyView, cx: &mut App) -> AnyView {
+    on_background(theme, theme.colors.background, width, view, cx)
+}
+
+fn on_background(
+    theme: &Theme,
+    background: Hsla,
+    width: Option<f32>,
+    view: AnyView,
+    cx: &mut App,
+) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|_| Part {
+        theme,
+        background,
+        width,
+        view,
+    })
+    .into()
+}
+
+pub fn sidebar(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let own = theme.clone();
+    let view = cx.new(|cx| ortres_app::shell::sidebar::SidebarView::recorded(own, window, cx));
+    on_background(theme, theme.colors.sidebar, Some(288.), view.into(), cx)
+}
+
+pub fn thread_git(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = cx.new(|cx| screens::thread::git::GitBar::recorded(window, cx));
+    part(theme, None, view.into(), cx)
+}
+
+pub fn thread_details(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = cx.new(|cx| screens::thread::panel::details::DetailsView::recorded(window, cx));
+    on_background(theme, theme.colors.card, Some(320.), view.into(), cx)
+}
+
+pub fn thread_related(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = screens::thread::panel::related::recorded(window, cx);
+    on_background(theme, theme.colors.card, Some(320.), view, cx)
+}
+
+pub fn worktrees(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = cx.new(|cx| screens::worktrees::Recorded::new(window, cx));
+    on_background(theme, theme.colors.popover, Some(576.), view.into(), cx)
+}
+
+pub fn script_editor(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = screens::thread::scripts::recorded_editor(window, cx);
+    on_background(theme, theme.colors.popover, Some(512.), view, cx)
+}
 
 macro_rules! recorded {
     ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
@@ -228,6 +308,73 @@ pub fn search(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     .into()
 }
 
+fn pull_request(theme: &Theme, cx: &mut App, tab: screens::pull_requests::detail::Tab) -> AnyView {
+    use screens::pull_requests::detail::PullRequestScreen;
+    let theme = theme.clone();
+    cx.new(|_| PullRequestScreen::recorded(theme, tab)).into()
+}
+
+pub fn pull_requests_list(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::pull_requests::list::PullRequestList;
+    let theme = theme.clone();
+    cx.new(|cx| PullRequestList::recorded(theme, window, cx))
+        .into()
+}
+
+pub fn issues_list(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|cx| screens::issues::list::IssueList::recorded(theme, window, cx))
+        .into()
+}
+
+pub fn issue_detail(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|cx| screens::issues::detail::IssueScreen::recorded(theme, window, cx))
+        .into()
+}
+
+pub fn pull_request_summary(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    pull_request(theme, cx, screens::pull_requests::detail::Tab::Summary)
+}
+
+pub fn pull_request_code(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use screens::pull_requests::detail::{PullRequestScreen, Tab};
+    let theme = theme.clone();
+    cx.new(|cx| {
+        let mut screen = PullRequestScreen::recorded(theme, Tab::Code);
+        screen.show_recorded_code(cx);
+        screen
+    })
+    .into()
+}
+
+pub fn pull_request_guide(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    pull_request(theme, cx, screens::pull_requests::detail::Tab::Guide)
+}
+
+pub fn pull_request_timeline(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    pull_request(theme, cx, screens::pull_requests::detail::Tab::Timeline)
+}
+
+macro_rules! panel {
+    ($name:ident, $shown:ident) => {
+        pub fn $name(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+            use screens::thread::panel::recorded::{Shown, panel};
+            panel(Shown::$shown, window, cx)
+        }
+    };
+}
+
+panel!(panel_empty, Empty);
+panel!(panel_diff, Diff);
+panel!(panel_diff_split, SplitDiff);
+panel!(panel_files, Files);
+panel!(panel_text, Text);
+panel!(panel_table, Table);
+panel!(panel_notebook, Notebook);
+panel!(panel_picture, Picture);
+panel!(panel_document, Document);
+
 pub fn thread_new(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     use screens::thread::composer::recorded::{Scene, scene};
     scene(Scene::NewThread, window, cx)
@@ -370,6 +517,10 @@ pub fn agents(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
 
 pub fn agents_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     agents_page(Some("team-shop"), "chat", false, window, cx)
+}
+
+pub fn agents_lone(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened("docs", |_, _, _| {}, window, cx)
 }
 
 pub fn agents_tasks(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {

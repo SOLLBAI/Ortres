@@ -82,6 +82,16 @@ impl Route {
         href
     }
 
+    /// The decoded value of `name` in the query.
+    pub fn query(&self, name: &str) -> Option<String> {
+        self.search
+            .split('&')
+            .filter_map(|pair| pair.split_once('='))
+            .find(|(key, _)| *key == name)
+            .map(|(_, value)| decode_query_component(value))
+            .filter(|value| !value.is_empty())
+    }
+
     pub fn with_pathname(&self, pathname: impl Into<String>) -> Self {
         Self {
             pathname: pathname.into(),

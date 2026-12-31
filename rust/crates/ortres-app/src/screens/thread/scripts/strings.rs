@@ -1,0 +1,52 @@
+//! The words of the project scripts, as the web app has them.
+
+pub const SCRIPTS: &str = "Project scripts";
+pub const ACTIONS: &str = "Actions";
+pub const PROJECT_ACTIONS: &str = "Project actions";
+pub const CHOOSE_ACTION: &str = "Choose project action";
+pub const SCRIPT_ACTIONS: &str = "Script actions";
+pub const ADD_SCRIPT: &str = "Add project script";
+pub const RUN: &str = "Run {name}";
+pub const EDIT: &str = "Edit {name}";
+pub const NEEDS_TERMINAL: &str = "Pair this client again with permission to run terminal commands.";
+pub const FROM_FILE: &str = "From t3.json";
+pub const SETUP_AND_SETTLE: &str = "{name} (setup, on settle)";
+pub const SETUP: &str = "{name} (setup)";
+pub const ON_SETTLE: &str = "{name} (on settle)";
+pub const RUN_FAILED: &str = "Failed to run script \"{name}\".";
+pub const PREVIEW_FAILED: &str = "Could not open preview";
+pub const IMPORT_FAILED: &str = "Failed to import {name}.";
+pub const DELETED: &str = "Deleted action \"{name}\"";
+pub const DELETE_FAILED: &str = "Could not delete action";
+
+pub const EDIT_TITLE: &str = "Edit Action";
+pub const ADD_TITLE: &str = "Add Action";
+pub const ABOUT: &str =
+    "Actions are project-scoped commands you can run from the top bar or keybindings.";
+pub const NAME: &str = "Name";
+pub const NAME_EXAMPLE: &str = "Test";
+pub const CHOOSE_ICON: &str = "Choose icon";
+pub const KEYBINDING: &str = "Keybinding";
+pub const PRESS_SHORTCUT: &str = "Press shortcut";
+pub const KEYBINDING_HELP: &str = "Press a shortcut. Use Backspace to clear. Shortcuts are environment-wide. Projects using the same action share its shortcut.";
+pub const COMMAND: &str = "Command";
+pub const COMMAND_EXAMPLE: &str = "bun test";
+pub const PREVIEW_URL: &str = "Preview URL (optional)";
+pub const PREVIEW_EXAMPLE: &str = "http://localhost:5173";
+pub const PREVIEW_HELP: &str = "Open this URL in the in-app preview when this action runs.";
+pub const ON_CREATE: &str = "Run automatically on worktree creation";
+pub const WAIT: &str = "Wait for it to finish before the agent starts";
+pub const WHEN_SETTLED: &str = "Run in the thread's worktree when the thread settles";
+pub const STOP_SETTLED: &str = "Stop this action when the thread settles";
+pub const AUTO_PREVIEW: &str = "Open preview automatically when this action runs";
+pub const NAME_REQUIRED: &str = "Name is required.";
+pub const COMMAND_REQUIRED: &str = "Command is required.";
+pub const NOT_ALLOWED: &str = "This connection cannot change project actions.";
+pub const DELETE: &str = "Delete";
+pub const DELETE_TITLE: &str = "Delete action \"{name}\"?";
+pub const DELETE_DETAIL: &str = "This action cannot be undone.";
+pub const DELETE_ACTION: &str = "Delete action";
+pub const CANCEL: &str = "Cancel";
+pub const SAVING: &str = "Saving…";
+pub const SAVE_CHANGES: &str = "Save changes";
+pub const SAVE_ACTION: &str = "Save action";
