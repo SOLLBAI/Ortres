@@ -1,6 +1,7 @@
 //! `EnvironmentRoutesList`: the addresses of one environment, the preferred one first.
 
 use gpui_kit::assets::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::connection::route_kind;
 use ortres_client::supervisor::reducer::ConnectionRouteKind;

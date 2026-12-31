@@ -413,7 +413,6 @@ pub const TURN_ON_NOTE: &str =
 pub const TURN_OFF: &str = "Restart and turn off";
 pub const TURN_ON: &str = "Restart and turn on";
 pub const LOCAL_FAILED: &str = "Couldn't change this setting.";
-pub const THIS_DEVICE: &str = "This device";
 pub const LAN: &str = "LAN";
 pub const TAILSCALE_HTTPS: &str = "Tailscale HTTPS";
 pub const TAILSCALE: &str = "Tailscale";
