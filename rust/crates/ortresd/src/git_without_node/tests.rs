@@ -46,12 +46,7 @@ fn golden() -> &'static Value {
     GOLDEN.get_or_init(|| {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/golden/git_without_node/node.json");
-        let mut recorded = std::fs::read_to_string(path).unwrap();
-        // The recording is from Linux; the plan has no fast checkout on macOS.
-        if cfg!(target_os = "macos") {
-            recorded = recorded.replace(r#""fastCheckout": true"#, r#""fastCheckout": false"#);
-        }
-        serde_json::from_str(&recorded).unwrap()
+        serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
     })
 }
 
