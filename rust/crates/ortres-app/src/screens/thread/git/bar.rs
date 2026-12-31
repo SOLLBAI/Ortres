@@ -123,7 +123,7 @@ impl BranchBar {
     pub fn new(context: Entity<ThreadContext>, shows: Shows, cx: &mut Context<Self>) -> Self {
         let changed = cx.observe(&context, |this, _, cx| this.follow(cx));
         let keys = cx.observe_keystrokes(|this, event, window, cx| {
-            if event.action.is_none() && this.shows == Shows::Bar {
+            if event.action.is_none() && this.shows == Shows::Strip {
                 this.shortcut(&event.keystroke, window, cx);
             }
         });
