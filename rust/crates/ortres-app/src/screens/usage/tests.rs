@@ -779,3 +779,40 @@ fn hours_are_named_by_the_clock_the_settings_pick(cx: &mut gpui_kit::TestAppCont
     });
     assert!(!twelve_hour(cx));
 }
+
+#[gpui_kit::test]
+fn a_wide_header_says_which_dates_are_counted(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    let mut model = UsageModel::recorded();
+    // Limits are always current, so that tab says no dates.
+    model.has_limits = false;
+    model.window.since_day = "2026-12-01".into();
+    model.window.until_day = "2026-12-30".into();
+    assert_eq!(model.window_text(true), "Dec 1 to Dec 30");
+    let mut day = model.clone();
+    day.window.resolution = "hour".into();
+    day.window.time_zone = "UTC".into();
+    day.window.since_time = Some("2026-12-29T14:00:00.000Z".into());
+    day.window.until_time = Some("2026-12-30T14:00:00.000Z".into());
+    assert_eq!(day.window_text(true), "Dec 29, 2 PM to Dec 30, 2 PM");
+    assert_eq!(day.window_text(false), "Dec 29, 14:00 to Dec 30, 14:00");
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Theme::light());
+    });
+    let (_, cx) = cx.add_window_view(|_, _| {
+        UsageScreen::new(Theme::light(), model, Arc::new(|_| ActionOutcome::Success))
+    });
+    for (width, shown) in [(1600., true), (1000., false)] {
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.)));
+        cx.run_until_parked();
+        let found = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find("usage-window-label").is_some()
+        });
+        assert_eq!(found, shown, "at {width}");
+    }
+}

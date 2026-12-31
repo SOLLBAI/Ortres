@@ -38,6 +38,8 @@ struct Server {
     summary: Option<Value>,
     /// Counts requests, so a late answer for another period is dropped.
     asked: u64,
+    /// The first and last instant of the past day that was asked for.
+    times: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -70,12 +72,16 @@ fn may_read(environment_id: &str, cx: &App) -> bool {
     }
 }
 
+/// The window width from which the header has room for the dates (the web's `@7xl`).
+const WIDE: f32 = 1336.;
+
 pub struct UsageScreen {
     theme: Theme,
     model: UsageModel,
     on_command: OnUsageCommand,
     pub(super) scroll_top: f32,
     viewport_height: f32,
+    viewport_width: f32,
     server: Option<(Server, Subscription)>,
     /// Made when the tab or the price dialog is first shown: it asks the providers for limits.
     limits: Option<(Entity<LimitsScreen>, Subscription)>,
@@ -93,6 +99,7 @@ impl UsageScreen {
             on_command,
             scroll_top: 0.0,
             viewport_height: 720.0,
+            viewport_width: 0.0,
             server: None,
             limits: None,
             hovered: None,
@@ -201,6 +208,7 @@ impl UsageScreen {
             "timeZone": window.time_zone,
             "resolution": window.resolution,
         });
+        server.times = window.since_time.clone().zip(window.until_time.clone());
         if let (Some(since), Some(until)) = (window.since_time, window.until_time) {
             payload["sinceTime"] = json!(since);
             payload["untilTime"] = json!(until);
@@ -306,6 +314,12 @@ impl UsageScreen {
                     "resolution": if server.window_days == 1 { "hour" } else { "day" },
                 }),
             );
+        }
+        if let Some((since, until)) = &server.times
+            && let Some(window) = data.get_mut("window")
+        {
+            window["sinceTime"] = json!(since);
+            window["untilTime"] = json!(until);
         }
         data.insert("savedPreferences".to_owned(), stored);
         let has_limits = selected.iter().any(|source| {
@@ -699,6 +713,16 @@ impl UsageScreen {
             .border_b_1()
             .border_color(self.theme.colors.border)
             .child(breadcrumb)
+            // As the web app, only where there is room for it beside the controls.
+            .when(!limits && self.viewport_width >= WIDE, |header| {
+                let text = self.model.window_text(self.model.twelve_hour);
+                header.child(
+                    div()
+                        .id("usage-window-label")
+                        .test_support()
+                        .child(self.small(text)),
+                )
+            })
             .child(
                 h_flex()
                     .flex_wrap()
@@ -1702,6 +1726,7 @@ impl Render for UsageScreen {
         }
         let size = window.viewport_size();
         self.viewport_height = f32::from(size.height);
+        self.viewport_width = f32::from(size.width);
         let narrow = size.width < px(900.);
         let limits = (self.model.metric() == UsageMetric::Limits).then(|| self.limits_screen(cx));
         let body = match limits {
