@@ -104,6 +104,8 @@ pub struct PanelView {
     /// The tabs that other folders fill. One without a view is not offered.
     others: Vec<(PanelTab, AnyView)>,
     changes: Option<AnyView>,
+    /// Whether the diff was the tab in front at the last change.
+    diff_in_front: bool,
     files: Option<AnyView>,
     open_files: Vec<(String, Entity<FileView>)>,
     side_chats: Vec<(String, Entity<SideChat>)>,
@@ -173,6 +175,7 @@ impl PanelView {
             tabs,
             others,
             changes: None,
+            diff_in_front: false,
             files: None,
             open_files: Vec::new(),
             side_chats: Vec::new(),
@@ -210,6 +213,14 @@ impl PanelView {
 
     /// Tells the tabs with a live picture whether they are looked at, so hidden ones stop it.
     fn sync_streams(&mut self, cx: &mut Context<Self>) {
+        let in_front = self.tabs.open && self.tabs.current() == Some(&PanelTab::Changes);
+        if in_front && !std::mem::replace(&mut self.diff_in_front, in_front) {
+            let diff = self.changes.clone();
+            if let Some(Ok(diff)) = diff.map(|view| view.downcast::<diff::DiffPanel>()) {
+                diff.update(cx, diff::DiffPanel::shown_again);
+            }
+        }
+        self.diff_in_front = in_front;
         for (tab, view) in &self.others {
             let present = self.tabs.tabs.iter().any(|held| same_tab(held, tab));
             let shown = self.tabs.open && self.tabs.current() == Some(tab);

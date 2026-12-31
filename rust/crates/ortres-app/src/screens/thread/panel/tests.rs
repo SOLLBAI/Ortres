@@ -333,3 +333,20 @@ fn a_long_diff_keeps_its_place_when_it_is_read_again(cx: &mut TestAppContext) {
     draw(cx);
     assert_eq!(view.read_with(cx, |view, _| view.top_row()), top);
 }
+
+#[gpui_kit::test]
+fn the_diff_is_read_again_when_its_tab_comes_back(cx: &mut TestAppContext) {
+    fn preview(method: &str, _: &Value) -> Result<Value, RpcError> {
+        match method {
+            "review.getDiffPreview" => Ok(json!({"sources": []})),
+            _ => Err(RpcError::Interrupted),
+        }
+    }
+    let opened = open_panel(None, preview, cx);
+    opened.show(PanelTab::Changes, cx);
+    let asked = opened.server.asked("review.getDiffPreview").len();
+    assert_eq!(asked, 1);
+    opened.show(PanelTab::Files, cx);
+    opened.show(PanelTab::Changes, cx);
+    assert_eq!(opened.server.asked("review.getDiffPreview").len(), 2);
+}
