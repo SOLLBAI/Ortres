@@ -45,12 +45,13 @@ use ortres_client::connection::{
     RpcStream, Session,
 };
 use ortres_client::store::{ClientStore, OpenThread, ShellState, ShellStatus};
+use ortres_client::thread_commands::ThreadCommands;
 use serde_json::{Value, json};
 
 /// The name of a server on this computer before it has told its own id.
 pub const LOCAL_ENVIRONMENT: &str = "local";
 
-type RpcFuture<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+pub(crate) type RpcFuture<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
 /// One environment's transport. [`Data::connect`] uses the direct HTTP/WebSocket transport;
 /// tests and a future relay transport implement this instead.
@@ -67,6 +68,10 @@ pub trait EnvironmentTransport: Send + Sync {
     }
     /// The session, for requests over HTTP such as attachments. `None` while not connected.
     fn session(&self) -> Option<Arc<Session>> {
+        None
+    }
+    /// Uploads files and sends a thread's commands again when the connection drops.
+    fn thread_commands(&self) -> Option<ThreadCommands> {
         None
     }
     fn call(&self, method: String, payload: Value) -> RpcFuture<Value>;
@@ -215,6 +220,10 @@ impl EnvironmentTransport for ConnectedEnvironment {
 
     fn session(&self) -> Option<Arc<Session>> {
         self.connection.session()
+    }
+
+    fn thread_commands(&self) -> Option<ThreadCommands> {
+        Some(ThreadCommands::new(&self.connection))
     }
 
     fn open_thread(&self, thread_id: &str) -> Option<OpenThread> {
@@ -388,6 +397,17 @@ impl Data {
             .call(method.to_owned(), payload)
             .await
             .map_err(|error| map_rpc_error(method, error))
+    }
+
+    /// The commands of the active environment's threads, after the same scope check as
+    /// [`Data::call`].
+    pub fn thread_commands(&self) -> Result<ThreadCommands, DataError> {
+        let environment = self.environment(None)?;
+        environment.check_permission("orchestration.dispatchCommand", &Value::Null)?;
+        environment
+            .transport
+            .thread_commands()
+            .ok_or(DataError::NotConnected)
     }
 
     /// Server configuration, currently held by the session's `subscribeServerConfig` stream.
