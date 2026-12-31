@@ -8,11 +8,13 @@
 pub mod commands;
 mod options;
 mod preferences;
+mod profiles;
 mod routing;
 mod saved;
 
 pub use options::{Options, ServerTarget, Usage};
 pub use preferences::{Preferences, PreferencesError};
+pub use profiles::report_profiles;
 pub use routing::set_routing_permission;
 pub use saved::SavedEnvironment;
 
