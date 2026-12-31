@@ -1,18 +1,54 @@
 //! Steps from an empty GPUI window to the app's shell, each a run of its own, so that the memory
 //! job can say what every step costs (#4240).
 //!
-//!     memory_stages <window|kit|fonts|icons|markdown|code|shell>
+//!     memory_stages <window|kit|fonts|icons|markdown|code|shell|set|rust|ts|dropped>
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_app::ui::markdown::{MarkdownOptions, install_defaults, markdown_view};
+use syntect::parsing::{ParseState, SyntaxSet};
+use syntect::util::LinesWithEndings;
 
 /// The stages in order; each one has all that stand before it.
 const STAGES: [&str; 7] = [
     "window", "kit", "fonts", "icons", "markdown", "code", "shell",
 ];
+
+/// An empty window with the app's syntax set held, then with code of a language parsed by it,
+/// then with the set dropped again after both.
+const PARSED: [&str; 4] = ["set", "rust", "ts", "dropped"];
+
+const RUST: &str = "fn main() {\n    println!(\"measured\");\n}\n";
+const TS: &str = "const measured: number = 1;\n";
+
+fn parse(syntaxes: &SyntaxSet, language: &str, code: &str) {
+    let Some(syntax) = syntaxes.find_syntax_by_token(language) else {
+        eprintln!("no syntax for {language}");
+        std::process::exit(2);
+    };
+    let mut state = ParseState::new(syntax);
+    for line in LinesWithEndings::from(code) {
+        if let Err(problem) = state.parse_line(line, syntaxes) {
+            eprintln!("{problem}");
+            std::process::exit(2);
+        }
+    }
+}
+
+fn hold_syntaxes(stage: &str) {
+    let syntaxes = two_face::syntax::extra_newlines();
+    if matches!(stage, "rust" | "dropped") {
+        parse(&syntaxes, "rust", RUST);
+    }
+    if matches!(stage, "ts" | "dropped") {
+        parse(&syntaxes, "ts", TS);
+    }
+    if stage != "dropped" {
+        Box::leak(Box::new(syntaxes));
+    }
+}
 
 const PROSE: &str = "## A report\n\nText with **bold**, `code` and a [link](https://example.com).\n\n\
     | Name | Value |\n| --- | --- |\n| one | 1 |\n";
@@ -67,8 +103,13 @@ fn options() -> WindowOptions {
 
 fn main() {
     let wanted = std::env::args().nth(1).unwrap_or_default();
-    let Some(stage) = STAGES.iter().position(|it| *it == wanted) else {
-        eprintln!("memory_stages <{}>", STAGES.join("|"));
+    let stage = if PARSED.contains(&wanted.as_str()) {
+        hold_syntaxes(&wanted);
+        0
+    } else if let Some(stage) = STAGES.iter().position(|it| *it == wanted) {
+        stage
+    } else {
+        eprintln!("memory_stages <{}|{}>", STAGES.join("|"), PARSED.join("|"));
         std::process::exit(2);
     };
     let application = gpui_kit::application();

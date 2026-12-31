@@ -3,7 +3,7 @@ param([string]$Program, [string]$Out)
 $ErrorActionPreference = "Stop"
 New-Item -ItemType Directory -Force -Path $Out | Out-Null
 $lines = @("| Step | Private MiB | Threads | Largest allocations, MiB |", "| --- | --- | --- | --- |")
-foreach ($stage in "window", "kit", "fonts", "icons", "markdown", "code", "shell") {
+foreach ($stage in "window", "kit", "fonts", "icons", "markdown", "code", "shell", "set", "rust", "ts", "dropped") {
   $app = Start-Process -FilePath $Program -ArgumentList $stage -PassThru
   Start-Sleep -Seconds 10
   if ($app.HasExited) { throw "The step $stage ended with code $($app.ExitCode)" }
