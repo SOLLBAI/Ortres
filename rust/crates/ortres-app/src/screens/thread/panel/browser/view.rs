@@ -144,7 +144,13 @@ pub struct BrowserView {
     address: Entity<InputState>,
     address_url: String,
     prompt: Entity<InputState>,
-    dialog_text: Option<String>,
+    /// The page's box that this viewer can answer: its words and the answer it starts with.
+    asked: Option<(String, String)>,
+    /// Holds the keyboard while the box is open: all of it, and its main button.
+    dialog_focus: FocusHandle,
+    accept_focus: FocusHandle,
+    /// The keys whose press went to the page, so that only their release follows.
+    pressed: Vec<String>,
     width: Entity<InputState>,
     height: Entity<InputState>,
     toolbar_size: Option<(u32, u32)>,
@@ -264,6 +270,11 @@ impl BrowserView {
                 },
             ),
         ];
+        subscriptions.push(cx.subscribe(&prompt, |this, _, event, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.answer_dialog(true, cx);
+            }
+        }));
         for input in [&width, &height] {
             subscriptions.push(cx.subscribe(input, |this, _, event, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -295,7 +306,10 @@ impl BrowserView {
             address,
             address_url: String::new(),
             prompt,
-            dialog_text: None,
+            asked: None,
+            dialog_focus: cx.focus_handle(),
+            accept_focus: cx.focus_handle(),
+            pressed: Vec::new(),
             width,
             height,
             toolbar_size: None,
@@ -494,6 +508,7 @@ impl BrowserView {
         self.page.pointer = None;
         self.page.stalled = false;
         self.pointer = Pointer::default();
+        self.pressed.clear();
         self.stall = None;
     }
 
@@ -986,6 +1001,16 @@ impl BrowserView {
             return;
         }
         let held = &keystroke.modifiers;
+        if action == "up" {
+            let Some(index) = self.pressed.iter().position(|key| *key == keystroke.key) else {
+                return;
+            };
+            self.pressed.remove(index);
+        }
+        // A key typed now would wait in the page and act once its box is answered.
+        if self.dialog_open() {
+            return;
+        }
         if keystroke.key == "escape" && held.shift {
             cx.stop_propagation();
             window.blur(cx);
@@ -1021,7 +1046,48 @@ impl BrowserView {
         if !shortcut {
             cx.stop_propagation();
         }
+        if action == "down" && !self.pressed.contains(&keystroke.key) {
+            self.pressed.push(keystroke.key.clone());
+        }
         self.send(input);
+    }
+
+    fn dialog_open(&self) -> bool {
+        let control = self.page.control.as_ref();
+        control.is_some_and(|control| control.dialog.is_some())
+    }
+
+    fn answer_dialog(&mut self, accept: bool, cx: &App) {
+        let control = self.page.control.as_ref();
+        let Some(dialog) = control.and_then(|control| control.dialog.as_ref()) else {
+            return;
+        };
+        let mut input = json!({ "type": "dialog", "accept": accept });
+        if accept && dialog.prompts {
+            input["promptText"] = self.prompt.read(cx).value().to_string().into();
+        }
+        self.send(input);
+    }
+
+    /// Enter accepts and Escape dismisses the page's box. Whether the key was one of them.
+    fn dialog_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.dialog_open() || !self.has_control() || keystroke.modifiers.modified() {
+            return false;
+        }
+        match keystroke.key.as_str() {
+            "escape" => self.answer_dialog(false, cx),
+            // The field tells of its own Enter, and a focused button is pressed by it.
+            "enter" if self.accept_focus.is_focused(window) || self.focus.is_focused(window) => {
+                self.answer_dialog(true, cx);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// The keys that are about the browser itself and so do not reach the page.
@@ -1169,17 +1235,32 @@ impl BrowserView {
             self.address
                 .update(cx, |input, cx| input.set_value(url, window, cx));
         }
-        let dialog = self
+        let asked = self
             .page
             .control
             .as_ref()
-            .and_then(|control| control.dialog.as_ref())
-            .map(|dialog| dialog.default_value.clone());
-        if dialog != self.dialog_text {
-            self.dialog_text.clone_from(&dialog);
-            let value = dialog.unwrap_or_default();
+            .filter(|_| self.has_control())
+            .and_then(|control| control.dialog.as_ref());
+        let prompts = asked.is_some_and(|dialog| dialog.prompts);
+        let asked = asked.map(|dialog| (dialog.message.clone(), dialog.default_value.clone()));
+        if asked != self.asked {
+            self.asked.clone_from(&asked);
+            let opened = asked.is_some();
+            let value = asked.map(|(_, value)| value).unwrap_or_default();
             self.prompt
                 .update(cx, |input, cx| input.set_value(value, window, cx));
+            // The box takes the keyboard from the page, and gives it back.
+            if opened {
+                cx.defer_in(window, move |this, window, cx| {
+                    if prompts {
+                        this.prompt.update(cx, |input, cx| input.focus(window, cx));
+                    } else {
+                        window.focus(&this.accept_focus, cx);
+                    }
+                });
+            } else if self.dialog_focus.contains_focused(window, cx) {
+                window.focus(&self.focus, cx);
+            }
         }
         let size = self.sessions.active().and_then(Session::fixed_size);
         if size != self.toolbar_size {
@@ -1526,6 +1607,10 @@ impl BrowserView {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll(cx.listener(Self::wheel))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.dialog_key(&event.keystroke, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 // A field of a box over the page has its keys to itself.
                 if !this.focus.is_focused(window) {
                     return;
@@ -1717,18 +1802,11 @@ impl BrowserView {
                             .into_any_element(),
                     );
                 }
-                let prompts = dialog.prompts;
-                let answer = move |accept: bool| {
+                let answer = |accept: bool| {
                     move |this: &mut Self,
                           _: &ClickEvent,
                           _: &mut Window,
-                          cx: &mut Context<Self>| {
-                        let mut input = json!({ "type": "dialog", "accept": accept });
-                        if accept && prompts {
-                            input["promptText"] = this.prompt.read(cx).value().to_string().into();
-                        }
-                        this.send(input);
-                    }
+                          cx: &mut Context<Self>| this.answer_dialog(accept, cx)
                 };
                 children.push(
                     div()
@@ -1739,8 +1817,20 @@ impl BrowserView {
                                 .on_click(cx.listener(answer(false))),
                         )
                         .child(
-                            button("browser-accept", strings::ACCEPT, ButtonVariant::Default)
-                                .on_click(cx.listener(answer(true))),
+                            div()
+                                .track_focus(&self.accept_focus)
+                                .rounded(theme.sizes.radius_md)
+                                .border_1()
+                                .border_color(transparent_black())
+                                .focus(|button| button.border_color(theme.colors.ring))
+                                .child(
+                                    button(
+                                        "browser-accept",
+                                        strings::ACCEPT,
+                                        ButtonVariant::Default,
+                                    )
+                                    .on_click(cx.listener(answer(true))),
+                                ),
                         )
                         .into_any_element(),
                 );
@@ -1752,6 +1842,7 @@ impl BrowserView {
                     .id("browser-dialog-box")
                     .role(Role::Dialog)
                     .aria_label(strings::DIALOG)
+                    .track_focus(&self.dialog_focus)
                     .absolute()
                     .inset_0()
                     .child(cover("browser-dialog", children))

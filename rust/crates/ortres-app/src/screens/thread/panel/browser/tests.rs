@@ -520,3 +520,99 @@ fn the_apps_shortcuts_work_while_the_page_has_the_keyboard(cx: &mut TestAppConte
     let downs = keys.iter().filter(|input| input["action"] == "down");
     assert_eq!(downs.filter(|input| input["type"] == "key").count(), 2);
 }
+
+/// A page with the keyboard, then a box of its own over it.
+fn asks(prompts: bool, cx: &mut TestAppContext) -> (Server, gpui_kit::AnyWindowHandle) {
+    let (server, _, window) = open(cx);
+    server.emit(PreviewEvent::Viewport {
+        width: 800.,
+        height: 600.,
+    });
+    server.emit(PreviewEvent::Frame(include_bytes!("fixture.jpg").to_vec()));
+    emit_box(&server, None);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("browser-page", cx);
+    })
+    .unwrap();
+    emit_box(
+        &server,
+        Some(PageDialog {
+            prompts,
+            message: "Your name?".to_owned(),
+            default_value: String::new(),
+        }),
+    );
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    cx.run_until_parked();
+    server.sent.borrow_mut().clear();
+    (server, window)
+}
+
+fn emit_box(server: &Server, dialog: Option<PageDialog>) {
+    server.emit(PreviewEvent::Control(PreviewControl {
+        can_operate: true,
+        controller: Controller::You,
+        dialog,
+    }));
+}
+
+fn keys(window: gpui_kit::AnyWindowHandle, typed: &str, press: &str, cx: &mut TestAppContext) {
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        if !typed.is_empty() {
+            window.input(typed, cx);
+            window.render_frame(cx);
+        }
+        window.press(press, cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_prompt_takes_the_keyboard_and_gives_it_back(cx: &mut TestAppContext) {
+    let (server, window) = asks(true, cx);
+    keys(window, "Ada", "enter", cx);
+    assert_eq!(
+        *server.sent.borrow(),
+        [json!({ "type": "dialog", "accept": true, "promptText": "Ada" })]
+    );
+    emit_box(&server, None);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| window.render_frame(cx))
+        .unwrap();
+    server.sent.borrow_mut().clear();
+    keys(window, "", "a", cx);
+    let sent = server.sent.borrow();
+    assert_eq!(sent[0]["type"], "key");
+    assert_eq!(sent[0]["key"], "a");
+}
+
+#[gpui_kit::test]
+fn enter_accepts_a_box_of_the_page_and_escape_dismisses_it(cx: &mut TestAppContext) {
+    let (server, window) = asks(false, cx);
+    keys(window, "", "x", cx);
+    keys(window, "", "enter", cx);
+    keys(window, "", "escape", cx);
+    assert_eq!(
+        *server.sent.borrow(),
+        [
+            json!({ "type": "dialog", "accept": true }),
+            json!({ "type": "dialog", "accept": false })
+        ]
+    );
+}
+
+#[gpui_kit::test]
+fn escape_in_the_field_of_a_prompt_dismisses_it(cx: &mut TestAppContext) {
+    let (server, window) = asks(true, cx);
+    keys(window, "Ada", "escape", cx);
+    assert_eq!(
+        *server.sent.borrow(),
+        [json!({ "type": "dialog", "accept": false })]
+    );
+}
