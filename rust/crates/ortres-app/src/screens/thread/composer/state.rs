@@ -178,7 +178,7 @@ impl Composer {
     }
 
     /// A new thread is about one project, which the branch bar and the header can change too.
-    fn follow_project(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow_project(&mut self, cx: &mut Context<Self>) {
         if self.thread_id().is_some() {
             return;
         }
