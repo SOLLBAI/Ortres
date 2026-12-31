@@ -50,6 +50,7 @@ use ortres_client::connection::ConnectionStatus;
 use serde_json::Value;
 
 use crate::app::own_server::{self, OwnServer, Waiting};
+use crate::app::quit_hold;
 use crate::live::Live;
 use crate::screens::plugins;
 use crate::screens::pull_requests::detail::PullRequestScreen;
@@ -1587,6 +1588,9 @@ impl Render for Shell {
             .id("shell-root")
             .relative()
             .track_focus(&self.focus_handle)
+            .capture_key_down(quit_hold::key_down)
+            .capture_key_up(quit_hold::key_up)
+            .on_modifiers_changed(quit_hold::modifiers_changed)
             .on_key_down(cx.listener(Self::on_key_down));
         if let Some(recovery) = crate::screens::welcome::recovery(&theme, cx) {
             return root.child(self.window_bar(&theme)).child(recovery);
@@ -1605,6 +1609,7 @@ impl Render for Shell {
                 .children(search)
         };
         root.children(themes::overlay(cx))
+            .children(quit_hold::overlay(&theme, cx))
     }
 }
 

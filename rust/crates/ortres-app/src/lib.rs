@@ -104,6 +104,7 @@ fn take(request: app::instance::Request, cx: &mut App) {
         Request::Open => app::window::open(cx),
         Request::Stay => {}
         Request::Quit => cx.quit(),
+        Request::Workspace(workspace) => app::activation::open(workspace, cx),
     }
 }
 

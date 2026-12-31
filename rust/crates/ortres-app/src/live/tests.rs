@@ -161,6 +161,11 @@ fn a_server_needs_an_address_and_a_token_file() {
     assert_eq!(parse(&["--server", "http://127.0.0.1:1"]), Err(Usage));
     assert_eq!(parse(&["--other", "x"]), Err(Usage));
     assert!(parse(&["--background"]).unwrap().background);
+    assert!(parse(&["--open", "shop"]).unwrap().open.is_some());
+    assert_eq!(parse(&["--open"]), Err(Usage));
+    assert_eq!(parse(&["--open", "shop", "--quit"]), Err(Usage));
+    let server = ["--server", "a", "--token-file", "t", "--open", "shop"];
+    assert_eq!(parse(&server), Err(Usage));
 }
 
 #[test]

@@ -6,6 +6,7 @@ use std::process::ExitCode;
 
 use tokio::sync::mpsc::unbounded_channel;
 
+use super::activation::Workspace;
 use super::instance::{self, Claim, HANDED_OVER, InstanceError, Request};
 use super::local_server::{Home, Plan, Programs};
 use super::update::{self, Root};
@@ -32,6 +33,20 @@ pub fn report(error: &dyn std::fmt::Display) {
     }
 }
 
+/// The arguments for a restart: the folder has been opened already.
+fn without_open(arguments: &[String]) -> Vec<String> {
+    let mut rest = arguments.iter();
+    let mut kept = Vec::new();
+    while let Some(argument) = rest.next() {
+        if argument == "--open" {
+            rest.next();
+        } else {
+            kept.push(argument.clone());
+        }
+    }
+    kept
+}
+
 /// Runs the app until the user quits it. `arguments` are what a restart is given again.
 pub fn start(options: Options, arguments: &[String]) -> Result<ExitCode, Box<dyn Error>> {
     if options.quit {
@@ -52,14 +67,18 @@ pub fn start(options: Options, arguments: &[String]) -> Result<ExitCode, Box<dyn
         }),
         None => None,
     };
-    let request = if options.background {
+    let folder = match &options.open {
+        Some(folder) => Some(Request::Workspace(Workspace::of(folder)?)),
+        None => None,
+    };
+    let request = folder.clone().unwrap_or(if options.background {
         Request::Stay
     } else {
         Request::Open
-    };
+    });
     // An app that starts no server uses no data folder either.
     let mut instance = match &plan {
-        Some(plan) => match instance::claim(plan.home.folder(), request) {
+        Some(plan) => match instance::claim(plan.home.folder(), &request) {
             Ok(Claim::First(instance)) => Some(instance),
             Ok(Claim::HandedOver) => return Ok(ExitCode::from(HANDED_OVER)),
             Err(error @ InstanceError::Silent) => {
@@ -71,6 +90,10 @@ pub fn start(options: Options, arguments: &[String]) -> Result<ExitCode, Box<dyn
         None => None,
     };
     let (sender, requests) = unbounded_channel();
+    // This start is the app itself, so it opens the folder it was given.
+    if let Some(folder) = folder {
+        let _ = sender.send(folder);
+    }
     if let Some(instance) = &mut instance
         && let Err(error) = instance.listen(move |request| sender.send(request).is_ok())
     {
@@ -84,10 +107,11 @@ pub fn start(options: Options, arguments: &[String]) -> Result<ExitCode, Box<dyn
     drop(instance);
     // Only now can the new version be the one copy that runs.
     if update_offer::restart_asked() {
+        let arguments = without_open(arguments);
         match updates {
-            Some(updates) => updates.restart(arguments)?,
+            Some(updates) => updates.restart(&arguments)?,
             None => {
-                super::quiet(program).args(arguments).spawn()?;
+                super::quiet(program).args(&arguments).spawn()?;
             }
         }
     }
