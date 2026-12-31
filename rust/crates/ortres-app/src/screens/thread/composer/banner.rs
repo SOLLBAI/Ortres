@@ -21,12 +21,14 @@ pub enum Tone {
     Error,
 }
 
-/// `--chat-composer-glass-surface`
+/// `composer-glass` as it looks on the page: opaque, since the cards reach under the box.
 pub fn fill(theme: &Theme) -> Hsla {
-    match theme.appearance {
+    let glass = match theme.appearance {
         Appearance::Light => theme.colors.card,
         Appearance::Dark => theme.colors.surface_raised,
-    }
+    };
+    let glass = glass.opacity(theme.sizes.glass_opacity);
+    theme.colors.background.blend(glass)
 }
 
 /// `--chat-composer-outline`
@@ -200,5 +202,29 @@ impl NoticeCard {
                     .children(self.actions),
             );
         Banner::new(self.id, self.tone, row)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{Contrast, DarkStyle, DiffColorScheme, FontPreferences};
+
+    #[test]
+    fn the_box_is_as_dark_as_the_web_draws_it() {
+        for (style, expected) in [(DarkStyle::Oled, 0x0e), (DarkStyle::Gray, 0x16)] {
+            let theme = Theme::resolve(
+                Appearance::Dark,
+                style,
+                Contrast::default(),
+                DiffColorScheme::Default,
+                &FontPreferences::default(),
+            );
+            let color = fill(&theme).to_rgb();
+            for part in [color.r, color.g, color.b] {
+                assert_eq!((part * 255.).round() as u32, expected);
+            }
+            assert_eq!(color.a, 1.);
+        }
     }
 }
