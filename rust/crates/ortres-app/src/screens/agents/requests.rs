@@ -24,7 +24,8 @@ use super::workspace::{PageEvent, Workspace};
 use crate::live;
 use crate::screens::thread::page::ThreadContext;
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant, InputField, InputSize, input_state};
+use crate::ui::input::input_state;
+use crate::ui::{Button, ButtonSize, ButtonVariant, InputField, InputSize};
 
 const DECISIONS: [(&str, &str, ButtonVariant); 3] = [
     ("decline", s::DENY, ButtonVariant::Outline),
