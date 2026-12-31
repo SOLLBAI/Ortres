@@ -6,6 +6,7 @@ use super::thread_history::{HistoryPage, Work, encode_cursor, merge_page};
 use super::thread_projection::ThreadProjection;
 use super::thread_window::{Window, trim};
 use serde_json::Value;
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ThreadStatus {
@@ -20,6 +21,15 @@ pub enum ThreadStatus {
     Deleted,
 }
 
+/// The rows a reader needs, so that they are not dropped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HistoryReach {
+    /// Every loaded row.
+    All,
+    /// The turn of this item and all after it.
+    From(Arc<str>),
+}
+
 /// `ThreadHistoryMeta`: what of the timeline is still on the server only.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HistoryMeta {
@@ -27,8 +37,8 @@ pub struct HistoryMeta {
     pub has_more: bool,
     pub loading: bool,
     pub error: Option<String>,
-    /// A reader needs the loaded rows, so none are dropped.
-    pub held: bool,
+    /// What the readers need, one for each; the widest counts.
+    pub held: Vec<HistoryReach>,
     /// The server pages history, so a dropped row can be loaded again.
     pub(super) paged: bool,
     pub(super) latest_local_turn_ordinal: Option<i64>,
@@ -91,7 +101,7 @@ impl ThreadState {
     pub(super) fn install(&mut self, mut snapshot: Value, waiting: bool) -> Option<i64> {
         let sequence = snapshot.get("snapshotSequence").map(number)?;
         self.projection = Some(ThreadProjection::from_snapshot(&mut snapshot)?);
-        let held = self.history.held;
+        let held = std::mem::take(&mut self.history.held);
         self.history = HistoryMeta::of(&snapshot);
         self.history.held = held;
         self.status = if self.error.is_some() {
@@ -147,14 +157,21 @@ impl ThreadState {
     /// not send them again. `sequence` is that of the last event the rows include. Returns
     /// whether rows were dropped.
     pub(super) fn trim_history(&mut self, sequence: i64) -> bool {
-        if !self.history.paged || self.history.held {
+        if !self.history.paged || self.history.held.contains(&HistoryReach::All) {
             return false;
         }
         let Some(projection) = self.projection.as_mut() else {
             return false;
         };
         let partial = self.history.has_more || self.history.cursor.is_some();
-        if !trim(projection, partial) {
+        let held = self.history.held.iter();
+        let from: Vec<&str> = held
+            .filter_map(|reach| match reach {
+                HistoryReach::From(item) => Some(&**item),
+                HistoryReach::All => None,
+            })
+            .collect();
+        if !trim(projection, partial, &from) {
             return false;
         }
         // The cursor moves to the new oldest row: paging back then fetches the dropped ones

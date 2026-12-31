@@ -6,7 +6,7 @@ use super::subscription::{
     Flow, Input, Phase, Retries, Retry, Subscription, Unreadable, follow, retry_delay,
 };
 use super::thread_history::HistoryPage;
-use super::thread_state::{EventResult, ThreadState, ThreadStatus};
+use super::thread_state::{EventResult, HistoryReach, ThreadState, ThreadStatus};
 use crate::connection::{
     AbortOnDrop, ChangeCallback, HttpError, Link, RpcError, Session, lock, now_ms,
 };
@@ -25,8 +25,9 @@ struct Core {
     state: Arc<ThreadState>,
     /// The sequence of the last event these rows include.
     sequence: i64,
-    /// The [`HistoryHold`]s that are alive.
-    holds: usize,
+    /// The [`HistoryHold`]s that are alive, by their number.
+    holds: Vec<(u64, HistoryReach)>,
+    held_before: u64,
     awaiting_completion: bool,
 }
 
@@ -46,7 +47,7 @@ impl ThreadCell {
         let result = {
             let mut core = lock(&self.core);
             let mut state = ThreadState::clone(&core.state);
-            state.history.held = core.holds > 0;
+            state.history.held = reaches(&core.holds);
             let result = edit(&mut state, core.awaiting_completion)?;
             core.state = Arc::new(state);
             result
@@ -55,27 +56,36 @@ impl ThreadCell {
         Some(result)
     }
 
-    /// Takes or gives back one hold. The last one given back drops the rows before the live
-    /// window at once, and reports that only when rows went.
-    fn hold(&self, take: bool) {
+    /// Changes who holds what, drops at once the rows that nobody needs any more, and
+    /// reports that only when rows went.
+    fn change_holds(&self, change: impl FnOnce(&mut Core)) {
         let dropped = {
             let mut core = lock(&self.core);
-            core.holds = if take {
-                core.holds + 1
-            } else {
-                core.holds.saturating_sub(1)
-            };
-            let held = core.holds > 0;
+            change(&mut core);
+            let held = reaches(&core.holds);
             if held == core.state.history.held {
                 return;
             }
             let sequence = core.sequence;
             let state = Arc::make_mut(&mut core.state);
             state.history.held = held;
-            !held && state.trim_history(sequence)
+            state.trim_history(sequence)
         };
         if dropped {
             (self.on_change)();
+        }
+    }
+
+    fn hold(self: &Arc<Self>, reach: HistoryReach) -> HistoryHold {
+        let mut number = 0;
+        self.change_holds(|core| {
+            core.held_before += 1;
+            number = core.held_before;
+            core.holds.push((number, reach));
+        });
+        HistoryHold {
+            cell: Arc::clone(self),
+            number,
         }
     }
 
@@ -101,13 +111,22 @@ pub(super) struct OpenThreadTask {
 #[derive(Clone)]
 pub struct OpenThread(Arc<OpenThreadTask>);
 
-/// Keeps every loaded row while it lives ([`OpenThread::hold_history`]). Every view of a
+fn reaches(holds: &[(u64, HistoryReach)]) -> Vec<HistoryReach> {
+    holds.iter().map(|(_, reach)| reach.clone()).collect()
+}
+
+/// Keeps the rows of its reach while it lives ([`OpenThread::hold_history`]). Every view of a
 /// thread shares it, so each reader has its own.
-pub struct HistoryHold(Arc<ThreadCell>);
+pub struct HistoryHold {
+    cell: Arc<ThreadCell>,
+    number: u64,
+}
 
 impl Drop for HistoryHold {
     fn drop(&mut self) {
-        self.0.hold(false);
+        let number = self.number;
+        self.cell
+            .change_holds(|core| core.holds.retain(|(held, _)| *held != number));
     }
 }
 
@@ -152,7 +171,8 @@ impl OpenThread {
             core: Mutex::new(Core {
                 state: Arc::default(),
                 sequence: 0,
-                holds: 0,
+                holds: Vec::new(),
+                held_before: 0,
                 awaiting_completion: false,
             }),
             on_change,
@@ -189,11 +209,10 @@ impl OpenThread {
         self.0.cell.get()
     }
 
-    /// Keeps the loaded rows until the answer is dropped, for a reader who is away from the
-    /// end. Without a hold, a long chat keeps its latest turns only.
-    pub fn hold_history(&self) -> HistoryHold {
-        self.0.cell.hold(true);
-        HistoryHold(Arc::clone(&self.0.cell))
+    /// Keeps the rows of `reach` until the answer is dropped. Without a hold, a long chat
+    /// keeps its latest turns only.
+    pub fn hold_history(&self, reach: HistoryReach) -> HistoryHold {
+        self.0.cell.hold(reach)
     }
 
     /// Fetches older rows into the timeline. Dropping the future cancels the load.
@@ -664,7 +683,8 @@ mod tests {
             core: Mutex::new(Core {
                 state: Arc::default(),
                 sequence: 0,
-                holds: 0,
+                holds: Vec::new(),
+                held_before: 0,
                 awaiting_completion: false,
             }),
             on_change: Arc::new(move || {
@@ -698,15 +718,12 @@ mod tests {
         ] {
             projection[key] = json!([]);
         }
-        let held = |cell: &Arc<ThreadCell>| {
-            cell.hold(true);
-            HistoryHold(Arc::clone(cell))
-        };
+        let held = |cell: &Arc<ThreadCell>| cell.hold(HistoryReach::All);
         let (one, two) = (held(&cell), held(&cell));
         let snapshot = json!({"snapshotSequence": 1, "hasMoreHistory": false,
             "projection": projection});
         cell.update(|state, waiting| state.install(snapshot, waiting));
-        assert!(cell.get().history.held);
+        assert_eq!(cell.get().history.held.len(), 2);
         let rows = |cell: &ThreadCell| {
             let state = cell.get();
             state.projection.as_ref().unwrap().visible_turn_items.len()

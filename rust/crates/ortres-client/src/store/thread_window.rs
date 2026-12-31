@@ -140,9 +140,9 @@ fn is_active(item: &Row) -> bool {
 }
 
 /// Where the live window starts: the later of the last [`LIVE_WINDOW_TURNS`] turns and the
-/// last [`LIVE_WINDOW_ROWS`] rows, but never after the start of work that is not done or of a
-/// request that waits.
-fn window_start(projection: &ThreadProjection) -> usize {
+/// last [`LIVE_WINDOW_ROWS`] rows, but never after the start of work that is not done, of a
+/// request that waits, or of the turn of an item of `from`.
+fn window_start(projection: &ThreadProjection, from: &[&str]) -> usize {
     let rows = &projection.visible_turn_items;
     let by_turns = rows
         .iter()
@@ -170,7 +170,14 @@ fn window_start(projection: &ThreadProjection) -> usize {
                     .str("requestId")
                     .is_some_and(|request| pending.contains(request)))
     });
-    needed.unwrap_or(start)
+    let start = needed.unwrap_or(start);
+    let asked = rows[..start]
+        .iter()
+        .position(|row| from.contains(&row.item.id()));
+    asked.map_or(start, |asked| {
+        let opens = rows[..=asked].iter().rposition(|row| opens_turn(&row.item));
+        opens.unwrap_or(0)
+    })
 }
 
 fn pending_requests(projection: &ThreadProjection) -> HashSet<&str> {
@@ -184,9 +191,9 @@ fn pending_requests(projection: &ThreadProjection) -> HashSet<&str> {
 
 /// `trimPartialTimeline`: drops the oldest rows and what only they used. Returns whether rows
 /// were dropped. A complete timeline (`partial` off) within the window is left alone, as
-/// nothing dropped from it could be paged back.
-pub(super) fn trim(projection: &mut ThreadProjection, partial: bool) -> bool {
-    let excess = window_start(projection);
+/// nothing dropped from it could be paged back. The turns from the items of `from` on stay.
+pub(super) fn trim(projection: &mut ThreadProjection, partial: bool, from: &[&str]) -> bool {
+    let excess = window_start(projection, from);
     if excess == 0 && !partial {
         return false;
     }

@@ -12,8 +12,8 @@ use ortres_client::delayed_status::{
     step_delayed_status,
 };
 use ortres_client::store::{
-    HistoryHold, HistoryRequest, HistoryResult, OpenThread, Row, Rows as Table, ShellSnapshot,
-    ThreadState,
+    HistoryHold, HistoryReach, HistoryRequest, HistoryResult, OpenThread, Row, Rows as Table,
+    ShellSnapshot, ThreadState,
 };
 use ortres_client::thread_commands::uuid_v4;
 use ortres_client::timeline::ToolCallVisibility;
@@ -99,7 +99,7 @@ pub struct TimelineView {
     /// Loads that were asked for and have not answered.
     pub(super) loads: usize,
     /// Keeps the rows while the reader needs them ([`Self::follow_hold`]).
-    pub(super) hold: Option<HistoryHold>,
+    pub(super) hold: Option<(HistoryReach, HistoryHold)>,
     pub(super) forking: Option<String>,
     pub(super) targets: Targets,
     pub(super) rewinding: Option<Rewinding>,

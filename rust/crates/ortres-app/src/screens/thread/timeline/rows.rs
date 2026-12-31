@@ -176,6 +176,17 @@ pub enum Edit {
     Change(usize),
 }
 
+/// What a click on `row` opens or closes.
+fn opens(row: &TimelineRow) -> Option<&str> {
+    match &row.kind {
+        RowKind::Fold { fold, .. } => Some(&fold.key),
+        RowKind::Group(group) => Some(&group.key),
+        RowKind::Agents(group) => Some(&group.key),
+        RowKind::Step(step) => Some(&step.key),
+        _ => None,
+    }
+}
+
 /// The edits that turn the rows named `old` into `new`, both from `start` on. A row of `new`
 /// also says whether it still looks as it did.
 fn edits(start: usize, old: &[RowKey], new: &[(&RowKey, bool)]) -> Vec<Edit> {
@@ -318,8 +329,9 @@ impl Rows {
         self.stale = true;
     }
 
-    pub fn has_opened(&self) -> bool {
-        !self.opened.is_empty()
+    /// Whether `row` is a fold, a group or a step that the reader opened.
+    pub fn is_opened(&self, row: &TimelineRow) -> bool {
+        opens(row).is_some_and(|key| self.opened.contains(key))
     }
 
     /// Forgets what was opened and no row shows any more.
@@ -327,17 +339,7 @@ impl Rows {
         if self.opened.is_empty() {
             return;
         }
-        let shown: HashSet<&str> = self
-            .items
-            .iter()
-            .filter_map(|row| match &row.kind {
-                RowKind::Fold { fold, .. } => Some(&*fold.key),
-                RowKind::Group(group) => Some(group.key.as_str()),
-                RowKind::Agents(group) => Some(group.key.as_str()),
-                RowKind::Step(step) => Some(step.key.as_str()),
-                _ => None,
-            })
-            .collect();
+        let shown: HashSet<&str> = self.items.iter().filter_map(opens).collect();
         self.opened.retain(|key| shown.contains(key.as_str()));
     }
 

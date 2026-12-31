@@ -4,7 +4,7 @@ use super::row::Row;
 use super::thread_events::{Applied, apply};
 use super::thread_history::{HistoryPage, Work, encode_cursor, merge_page};
 use super::thread_projection::{ThreadProjection, VisibleRow};
-use super::thread_state::{EventResult, ThreadState};
+use super::thread_state::{EventResult, HistoryReach, ThreadState};
 use super::thread_window::{LIVE_WINDOW_ROWS, Window, trim};
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -436,7 +436,7 @@ fn drops_what_falls_off_the_live_window() {
     let newest = command("newest", "", 1_001);
     for window in [partial(1_000), Window::default()] {
         let mut next = step_in(&held, item_event(newest.clone()), window);
-        assert!(trim(&mut next, window.partial));
+        assert!(trim(&mut next, window.partial, &[]));
         assert_eq!(next.visible_turn_items.len(), LIVE_WINDOW_ROWS);
         assert_eq!(shown(&next)[0], "live-1");
         assert_eq!(shown(&next).last(), Some(&"newest"));
@@ -571,13 +571,30 @@ fn a_server_without_paging_drops_nothing() {
 #[test]
 fn a_reader_holds_every_row() {
     let mut state = twelve_turns(None, Some(false));
-    state.history.held = true;
+    state.history.held = vec![HistoryReach::All];
     hear(&mut state, 8, said(13, "u", json!({})));
     assert_eq!(held_rows(&state).len(), 25);
-    state.history.held = false;
+    state.history.held.clear();
     assert!(state.trim_history(8));
     assert_eq!(held_rows(&state)[0], "u4");
     assert!(!state.trim_history(8), "nothing is left to drop");
+}
+
+#[test]
+fn a_reader_of_one_item_keeps_from_its_turn_on() {
+    let mut state = installed(snapshot(&turns(1..31), runs(1..31, None), Some(false)));
+    let from = |item: &str| HistoryReach::From(item.into());
+    state.history.held = vec![from("a25")];
+    assert!(state.trim_history(7));
+    assert_eq!(held_rows(&state)[0], "u21");
+
+    let mut state = installed(snapshot(&turns(1..31), runs(1..31, None), Some(false)));
+    state.history.held = vec![from("a25"), from("a12")];
+    assert!(state.trim_history(7));
+    assert_eq!(held_rows(&state)[0], "u12");
+    state.history.held = vec![from("a25")];
+    assert!(state.trim_history(7));
+    assert_eq!(held_rows(&state)[0], "u21");
 }
 
 #[test]
@@ -639,16 +656,16 @@ fn older_pages_come_back_after_the_reader_let_go() {
         HistoryPage::decode(json!({"items": items, "nextCursor": null, "hasMoreHistory": false}))
             .unwrap()
     };
-    state.history.held = true;
+    state.history.held = vec![HistoryReach::All];
     state.merge_page(&older(1, 3), None, true, false);
     let all: Vec<String> = held_rows(&state).into_iter().map(str::to_owned).collect();
     assert_eq!(all.len(), 24);
-    state.history.held = false;
+    state.history.held.clear();
     assert!(state.trim_history(7));
     assert_eq!(held_rows(&state)[0], "u3");
     assert!(state.history.has_more);
     // The server answers that cursor with the rows before the oldest one held.
-    state.history.held = true;
+    state.history.held = vec![HistoryReach::All];
     state.merge_page(&older(1, 3), None, true, false);
     assert_eq!(held_rows(&state), all);
     assert!(!state.history.has_more);

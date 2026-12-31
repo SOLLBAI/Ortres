@@ -1,6 +1,7 @@
 //! The parsed text of the rows on screen, kept between frames so that each is parsed once.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use gpui_kit::base::text::TextViewState;
 use gpui_kit::*;
@@ -34,12 +35,13 @@ impl Texts {
         }
     }
 
-    /// Whether text in a row is selected, or being selected.
-    pub fn has_selection(&self, cx: &App) -> bool {
-        self.held.values().any(|held| {
+    /// The items with text that is selected, or being selected.
+    pub fn selected(&self, cx: &App) -> HashSet<Arc<str>> {
+        let selected = self.held.iter().filter(|(_, held)| {
             let state = held.state.read(cx);
             state.is_selecting() || !state.selected_text().is_empty()
-        })
+        });
+        selected.map(|(key, _)| Arc::clone(&key.item)).collect()
     }
 
     /// Drops the texts of rows that are not of `items`.

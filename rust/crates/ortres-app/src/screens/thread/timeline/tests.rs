@@ -5,7 +5,7 @@ use std::sync::Arc;
 use core::prelude::v1::test;
 use gpui_kit::*;
 use ortres_client::connection::ConnectionStatus;
-use ortres_client::store::{ThreadState, ThreadStatus};
+use ortres_client::store::{HistoryReach, ThreadState, ThreadStatus};
 use ortres_client::timeline::ToolCallVisibility;
 use serde_json::{Value, json};
 
@@ -323,23 +323,30 @@ fn a_match_brings_its_message_into_view(cx: &mut TestAppContext) {
 }
 
 #[test]
-fn a_reader_at_the_end_needs_no_history_and_any_use_of_it_does() {
-    assert!(!Reader::default().needs_history());
-    let uses: [fn(&mut Reader); 9] = [
+fn a_reader_needs_all_rows_or_those_from_one_item_on() {
+    assert_eq!(Reader::default().reach(), None);
+    let open = Reader {
+        open_from: Some("i1".into()),
+        ..Reader::default()
+    };
+    assert_eq!(open.clone().reach(), Some(HistoryReach::From("i1".into())));
+    let uses: [fn(&mut Reader); 7] = [
         |reader| reader.away = true,
         |reader| reader.at_start = true,
         |reader| reader.loading = true,
         |reader| reader.revealing = true,
         |reader| reader.finding = true,
-        |reader| reader.selected = true,
-        |reader| reader.opened = true,
         |reader| reader.rewinding = true,
         |reader| reader.at_minimap = true,
     ];
     for used in uses {
-        let mut reader = Reader::default();
+        let mut reader = open.clone();
         used(&mut reader);
-        assert!(reader.needs_history(), "{reader:?}");
+        assert_eq!(
+            reader.clone().reach(),
+            Some(HistoryReach::All),
+            "{reader:?}"
+        );
     }
 }
 
@@ -366,9 +373,12 @@ fn the_view_sees_what_the_reader_does(cx: &mut TestAppContext) {
     });
     selected.update(cx, |state, cx| state.select_all(cx));
     cx.run_until_parked();
-    assert!(reader(&view, cx).selected);
+    let last = view.read_with(cx, |view, _| {
+        view.rows.items.last().unwrap().item.id().to_owned()
+    });
+    assert_eq!(reader(&view, cx).open_from.as_deref(), Some(last.as_str()));
     selected.update(cx, |state, cx| state.clear_selection(cx));
-    assert!(!reader(&view, cx).selected);
+    assert_eq!(reader(&view, cx).open_from, None);
 
     let found = crate::screens::thread::find::FindMatch {
         entry: "i299".into(),
@@ -392,13 +402,13 @@ fn a_fold_the_reader_opened_counts_until_it_is_closed_or_gone(cx: &mut TestAppCo
     });
     let fold = fold.expect("a fold");
     view.update(cx, |view, cx| view.toggle(&fold, cx));
-    assert!(reader(&view, cx).opened);
+    assert!(reader(&view, cx).open_from.is_some());
     view.update(cx, |view, cx| view.toggle(&fold, cx));
-    assert!(!reader(&view, cx).opened);
+    assert_eq!(reader(&view, cx).open_from, None);
 
     view.update(cx, |view, cx| view.toggle(&fold, cx));
     show(&view, messages(0..3), cx);
-    assert!(!reader(&view, cx).opened);
+    assert_eq!(reader(&view, cx).open_from, None);
 }
 
 #[gpui_kit::test]
