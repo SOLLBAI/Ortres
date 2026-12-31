@@ -103,3 +103,46 @@ fn the_unsent_text_is_there_when_the_chat_opens_again(cx: &mut TestAppContext) {
         "Half a thought"
     );
 }
+
+#[gpui_kit::test]
+fn a_team_can_move_once_the_added_folder_is_a_project(cx: &mut TestAppContext) {
+    let (opened, cx) = open(|_| {}, cx);
+    let known = opened.workspace.read_with(cx, |workspace, _| {
+        let project = workspace.projects().last().unwrap();
+        project.id.clone()
+    });
+    let add = |id: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            opened.chat.update(cx, |chat, cx| {
+                chat.added = Some(id.to_owned());
+                chat.follow(window, cx);
+                chat.confirm.is_some()
+            })
+        })
+    };
+    assert!(!add("not-there-yet", cx));
+    assert!(add(&known, cx));
+    opened
+        .chat
+        .read_with(cx, |chat, _| assert!(chat.added.is_none()));
+}
+
+#[gpui_kit::test]
+fn a_changed_model_counts_from_the_next_message(cx: &mut TestAppContext) {
+    let (opened, cx) = open(|_| {}, cx);
+    let workspace = opened.workspace.clone();
+    let chat = cx.update(|window, cx| {
+        cx.new(|cx| Chat::new(workspace, Conversation::Agent("docs".into()), window, cx))
+    });
+    let note = |cx: &mut VisualTestContext| {
+        chat.read_with(cx, |chat, cx| {
+            let doc = chat.workspace.read(cx).doc();
+            chat.model_note(document::agent(doc, "docs").unwrap(), cx)
+        })
+    };
+    assert_eq!(note(cx), None);
+    opened.workspace.update(cx, |workspace, cx| {
+        workspace.update_agent("docs", json!({ "model": "another" }), cx);
+    });
+    assert_eq!(note(cx), Some(s::APPLIES_NEXT));
+}

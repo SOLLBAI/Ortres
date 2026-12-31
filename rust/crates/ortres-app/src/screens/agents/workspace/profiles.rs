@@ -9,8 +9,10 @@ use serde_json::{Value, json};
 use super::access::{resolve_mode, runtime_mode};
 use super::document::{self as document, by_id, list, some_text, text};
 use super::{PageEvent, Workspace, command_id, new_id};
-use crate::data::StreamWatch;
+use crate::data::{PROVIDERS_MANAGE, StreamWatch};
 use crate::live;
+use crate::live::commands::holds;
+use crate::screens::agents::strings::with;
 
 const NAME_MAX: usize = 64;
 const DESCRIPTION_MAX: usize = 280;
@@ -32,6 +34,11 @@ const KEPT: [&str; 5] = [
     "runtimeMode",
     "interactionMode",
 ];
+
+const PROFILE_UPDATED: &str = "Agent profile updated";
+const PROFILE_SAVED: &str = "Saved as agent profile {name}";
+const USE_PROFILE: &str = "Start a thread with it from the composer's profile picker.";
+const PROFILE_NOT_SAVED: &str = "Could not save the agent profile";
 
 #[derive(Default)]
 pub struct Profiles {
@@ -159,6 +166,61 @@ impl Workspace {
         if FIELDS.iter().any(|field| patch.get(field).is_some()) {
             self.save_profile(agent_id, cx);
         }
+    }
+
+    /// Whether an agent can be saved as a profile now; `Some(true)` when it has one already.
+    pub fn has_profile(&self, agent: &Value, cx: &App) -> Option<bool> {
+        let profiles = self
+            .profile_list()
+            .filter(|_| holds(cx, PROVIDERS_MANAGE))?;
+        let linked = some_text(agent, "profileId").and_then(|id| by_id(&profiles, id));
+        Some(linked.is_some())
+    }
+
+    pub fn is_saving_profile(&self) -> bool {
+        self.profiles.saving
+    }
+
+    /// Saves an agent as a profile of the server, or into the one it has
+    /// (`WorkspaceAgentProfileButton.tsx`).
+    pub fn save_as_profile(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        let Some(agent) = document::agent(&self.doc, agent_id).filter(|_| !self.profiles.saving)
+        else {
+            return;
+        };
+        let linked = some_text(agent, "profileId").and_then(|id| self.profile(id));
+        let is_update = linked.is_some();
+        let (method, payload) = match &linked {
+            Some(linked) => ("agentProfiles.update", profile_update(agent, linked)),
+            None => ("agentProfiles.create", profile_fields(agent)),
+        };
+        self.profiles.saving = true;
+        cx.notify();
+        let agent_id = agent_id.to_owned();
+        live::call(cx, method, payload, move |this: &mut Self, answer, cx| {
+            this.profiles.saving = false;
+            match answer {
+                Ok(answer) => {
+                    let profile = &answer["profile"];
+                    this.keep_answer(profile);
+                    let title = if is_update {
+                        PROFILE_UPDATED.to_owned()
+                    } else {
+                        with(PROFILE_SAVED, "name", text(profile, "name"))
+                    };
+                    this.update_agent(&agent_id, json!({ "profileId": profile["id"] }), cx);
+                    cx.emit(PageEvent::Done(title, USE_PROFILE.to_owned()));
+                }
+                Err(error) => {
+                    let title = PROFILE_NOT_SAVED.to_owned();
+                    cx.emit(PageEvent::Failed(title, error.to_string()));
+                }
+            }
+            if let Some(again) = this.profiles.again.take() {
+                this.save_profile(&again, cx);
+            }
+            cx.notify();
+        });
     }
 
     fn save_profile(&mut self, agent_id: &str, cx: &mut Context<Self>) {

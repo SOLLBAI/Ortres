@@ -5,6 +5,7 @@ mod foot;
 mod log;
 mod strings;
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests;
 mod words;
 
@@ -22,13 +23,16 @@ use super::confirm::{Answer, Confirm};
 use super::kit;
 use super::menus::{Place, TeamAccess};
 use super::overview::session;
+use super::requests::MemberRequests;
 use super::strings::with;
 use super::workspace::cards::board_cards;
 use super::workspace::document::{self as document, some_text, text};
 use super::workspace::messages::deadline;
 use super::workspace::{Conversation, Moved, PageEvent, Workspace, runs};
+use crate::live;
+use crate::screens::add_project;
+use crate::screens::thread::composer::state::preference;
 use crate::screens::thread::page::ThreadContext;
-use crate::screens::thread::requests;
 use crate::screens::thread::timeline::clock::now_ms;
 use crate::theme::Theme;
 use strings as s;
@@ -133,8 +137,14 @@ struct Line {
 /// The session of a member, open while the chat shows its step or its question.
 struct Session {
     context: Entity<ThreadContext>,
-    requests: Option<AnyView>,
+    requests: Entity<MemberRequests>,
     _changes: Subscription,
+}
+
+/// The provider, model and effort of an agent, and its access.
+fn runs_with(agent: &Value) -> (Value, Value) {
+    let model = ["providerInstanceId", "model", "effort"].map(|key| agent[key].clone());
+    (json!(model), agent["executionMode"].clone())
 }
 
 /// What is typed at the caret.
@@ -155,6 +165,10 @@ pub struct Chat {
     /// Where each card stands, and its title.
     cards: BTreeMap<u64, (&'static str, String)>,
     sessions: BTreeMap<String, Session>,
+    /// A folder that was just added, until the workspace knows its project and the team can move.
+    added: Option<String>,
+    /// How a lone agent ran when its chat opened.
+    before: Option<(Value, Value)>,
     /// The member the picker chose, so two members with one name still route apart.
     picked: Option<String>,
     conflict: Option<String>,
@@ -200,6 +214,10 @@ impl Chat {
             }
             Conversation::Agent(_) => None,
         };
+        let before = match &conversation {
+            Conversation::Team(_) => None,
+            Conversation::Agent(id) => document::agent(workspace.read(cx).doc(), id).map(runs_with),
+        };
         let rows = kit::Rows::new(ListAlignment::Bottom);
         rows.state.set_follow_mode(FollowMode::Tail);
         let view = cx.weak_entity();
@@ -207,6 +225,9 @@ impl Chat {
             let _ = view.update(cx, |this, cx| {
                 if event.is_following_tail && this.unseen > 0 {
                     this.unseen = 0;
+                }
+                if event.visible_range.start == 0 && event.is_scrolled && !event.is_following_tail {
+                    this.load_older(cx);
                 }
                 cx.notify();
             });
@@ -221,6 +242,8 @@ impl Chat {
             unseen: 0,
             cards: BTreeMap::new(),
             sessions: BTreeMap::new(),
+            added: None,
+            before,
             picked: None,
             conflict: None,
             typed: None,
@@ -302,15 +325,21 @@ impl Chat {
                 .collect(),
             Conversation::Agent(_) => BTreeMap::new(),
         };
-        let mut threads: Vec<String> = Vec::new();
+        let mut threads: Vec<(String, String)> = Vec::new();
         if let Some(group) = self.group(doc) {
             let running = runs::working(doc, group);
-            threads.extend(running.iter().map(|run| run.thread.to_owned()));
+            threads.extend(
+                (running.iter())
+                    .map(|run| (run.thread.to_owned(), text(run.agent, "id").to_owned())),
+            );
             let waiting = self
                 .members(doc)
                 .into_iter()
                 .filter(|member| workspace.waits_for_you(member));
-            threads.extend(waiting.map(|member| text(member, "threadId").to_owned()));
+            threads.extend(waiting.map(|member| {
+                let id = |key| text(member, key).to_owned();
+                (id("threadId"), id("id"))
+            }));
         }
         let ends_at = self.group(doc).and_then(|group| deadline(doc, group));
         if has_older {
@@ -326,13 +355,15 @@ impl Chat {
         } else if added > 0 && !self.rows.state.is_following_tail() {
             self.unseen += added;
         }
-        self.sessions.retain(|thread, _| threads.contains(thread));
-        for thread in threads {
+        self.sessions
+            .retain(|thread, _| threads.iter().any(|(held, _)| held == thread));
+        for (thread, agent) in threads {
             if self.sessions.contains_key(&thread) {
                 continue;
             }
             let context = session::thread_context(&thread, cx);
-            let requests = requests::part(&context, window, cx);
+            let (workspace, watched) = (self.workspace.clone(), context.clone());
+            let requests = cx.new(|cx| MemberRequests::new(workspace, watched, agent, window, cx));
             let changes = cx.observe(&context, |_, _, cx| cx.notify());
             self.sessions.insert(
                 thread,
@@ -344,7 +375,46 @@ impl Chat {
             );
         }
         self.count_down(ends_at, cx);
+        if self.typed.is_some() {
+            self.suggest(cx);
+            self.highlight = self.highlight.min(self.suggestions.len().saturating_sub(1));
+        }
+        let projects = self.workspace.read(cx).projects();
+        let is_known = |id: &String| projects.iter().any(|project| project.id == *id);
+        if self.added.as_ref().is_some_and(is_known)
+            && let Some(project) = self.added.take()
+        {
+            self.ask_move(&project, window, cx);
+        }
         cx.notify();
+    }
+
+    fn load_older(&mut self, cx: &mut Context<Self>) {
+        let id = self.conversation.id().to_owned();
+        self.workspace
+            .update(cx, |workspace, cx| workspace.load_older(&id, cx));
+    }
+
+    /// Lets the user add a folder, then asks to take the team there.
+    fn add_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let handle = window.window_handle();
+        let added = move |project: &str, cx: &mut App| {
+            let (view, project) = (view.clone(), project.to_owned());
+            // The dialog is still being updated when it hands the project over.
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        let open = this.workspace.read(cx).project().map(|it| it.id.as_str());
+                        if open != Some(project.as_str()) {
+                            this.added = Some(project);
+                            this.follow(window, cx);
+                        }
+                    });
+                });
+            });
+        };
+        add_project::open_for(added, window, cx);
     }
 
     fn count_down(&mut self, ends_at: Option<i64>, cx: &mut Context<Self>) {
@@ -381,12 +451,35 @@ impl Chat {
         }
         self.conflict = None;
         self.highlight = 0;
+        let was_command = matches!(self.typed, Some(Typed::Command(_)));
         self.typed = words::typed_mention(&draft, caret)
             .filter(|_| can_mention)
             .map(Typed::Mention)
             .or_else(|| commands::typed(&draft, caret).map(Typed::Command));
+        if !was_command && matches!(self.typed, Some(Typed::Command(_))) {
+            self.scan_commands(cx);
+        }
         self.suggest(cx);
         cx.notify();
+    }
+
+    /// Has the server look for the agent's skills and commands again. What it finds arrives with
+    /// its config, and until then the list offers what is known.
+    fn scan_commands(&self, cx: &mut Context<Self>) {
+        let root = self.workspace.read(cx).project().map(|it| it.root.clone());
+        let provider = self
+            .target(cx)
+            .map(|agent| text(agent, "providerInstanceId").to_owned());
+        if let (Some(root), Some(provider)) = (root, provider) {
+            live::run(
+                cx,
+                |data| async move {
+                    let commands = data.thread_commands()?;
+                    Ok(commands.refresh_provider(&provider, &root).await)
+                },
+                |_, _, _| {},
+            );
+        }
     }
 
     /// What the open list offers for the text at the caret.
@@ -394,6 +487,7 @@ impl Chat {
         let draft = self.draft(cx);
         let workspace = self.workspace.read(cx);
         let doc = workspace.doc();
+        let shows_skills = preference(cx, "showSkillsInSlashMenu") != Some(&Value::Bool(false));
         self.suggestions = match &self.typed {
             None => Vec::new(),
             Some(Typed::Mention(range)) => {
@@ -406,7 +500,7 @@ impl Chat {
             Some(Typed::Command(range)) => {
                 let query = draft.get(range.start + 1..range.end).unwrap_or_default();
                 self.target(cx)
-                    .and_then(|agent| commands::of(workspace, agent, query))
+                    .and_then(|agent| commands::of(workspace, agent, query, shows_skills))
                     .unwrap_or_default()
             }
         };
@@ -616,10 +710,7 @@ impl Chat {
                             workspace.select_project(&goes, cx);
                             workspace.select(Some(Conversation::Team(moved)), cx);
                         }
-                        Moved::Running => cx.emit(PageEvent::Failed(
-                            s::STOP_BEFORE_MOVE.to_owned(),
-                            String::new(),
-                        )),
+                        Moved::Running => cx.emit(PageEvent::StopBeforeMove(moved)),
                         Moved::Failed => {
                             cx.emit(PageEvent::Failed(s::NOT_MOVED.to_owned(), String::new()))
                         }

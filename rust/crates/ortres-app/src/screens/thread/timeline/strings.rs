@@ -122,5 +122,15 @@ pub fn usage_limit(reset: Option<&str>) -> String {
         None => "Usage limit reached.".to_owned(),
     }
 }
+
+/// The card of a proposed plan.
+pub const PLAN_BADGE: &str = "Plan";
+pub const PROPOSED_PLAN: &str = "Proposed plan";
+pub const PLAN_ACTIONS: &str = "Plan actions";
+pub const COPY_PLAN: &str = "Copy to clipboard";
+pub const DOWNLOAD_PLAN: &str = "Download as markdown";
+pub const EXPAND_PLAN: &str = "Expand plan";
+pub const COLLAPSE_PLAN: &str = "Collapse plan";
+pub const PLAN_PREVIEW_UNAVAILABLE: &str = "Plan preview unavailable.";
 pub const REWIND_REPOSITORIES: &str = "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert repositories too” also undoes your own edits in this thread’s repository worktrees. Files in the project folder itself stay as they are.";
 pub const REVERT_REPOSITORIES: &str = "Revert repositories too";

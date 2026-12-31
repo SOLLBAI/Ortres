@@ -35,6 +35,8 @@ pub const CONTINUE_MEMBER: &str = "Continue {name}";
 pub const DISMISS_MEMBER: &str = "Dismiss {name}";
 pub const WORKING_NOW: &str = "Working now";
 pub const MEMBERS_WORKING: &str = "{count} members working";
+pub const MEMBER_WORKING: &str = "@{name} is working";
+pub const MEMBER_WORKING_ON: &str = "@{name} is working: {step}";
 pub const LATEST: &str = " · latest: @{name} · {step}";
 pub const STEP: &str = "Step {count}: {step}";
 pub const WATCH_SESSION: &str = "Watch {name}'s session";
@@ -81,11 +83,14 @@ pub const REPLY_AFTER: &str = "Reply after";
 pub const REPLY_AFTER_NOTE: &str =
     "Waits this long after your last message, then sends your messages together as one.";
 pub const CHANGE_PROJECT: &str = "Change project";
+pub const ADD_PROJECT: &str = "Add Project…";
+pub const MODEL_LOCKED: &str = "Provider and model are locked while this agent works.";
+pub const APPLIES_NEXT: &str = "Applies from the next message.";
+pub const FILE_NOT_OPENED: &str = "Unable to open file";
 pub const ROUTING_TO: &str = "Routing to @{name}";
 pub const PLAIN_MESSAGES: &str = "Plain messages go to {name}";
 pub const MOVE: &str = "Move \"{team}\" to {project}? It keeps its members, chats and tasks; members start new sessions in {path} on their next turn.";
 pub const CONFIRM: &str = "Confirm";
-pub const STOP_BEFORE_MOVE: &str = "Stop the team's running members before moving it.";
 pub const NOT_MOVED: &str = "The team could not be moved.";
 pub const NOT_STARTED: &str = "Could not start {name}'s session";
 

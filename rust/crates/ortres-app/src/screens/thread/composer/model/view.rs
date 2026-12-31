@@ -187,7 +187,12 @@ impl Composer {
             .gap(px(2.))
             .child(self.model_button(cx))
             .children(self.effort_button(cx))
-            .children(self.mode_button(cx))
+            .children(if self.strip.is_some() && self.thread_id().is_none() {
+                // The row under the box names them.
+                None
+            } else {
+                self.mode_button(false, cx)
+            })
             .children(self.profile_button(cx))
             .into_any_element()
     }
@@ -277,9 +282,13 @@ impl Composer {
     }
 
     /// The mode, while it is not the one new threads start with.
-    fn mode_button(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::screens::thread::composer) fn mode_button(
+        &mut self,
+        in_strip: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let mode = self.runtime_mode(cx);
-        if mode == self.default_runtime_mode(cx) {
+        if !in_strip && mode == self.default_runtime_mode(cx) {
             return None;
         }
         let (_, label, description, icon) = RUNTIME_MODES.iter().find(|(id, ..)| *id == mode)?;
@@ -321,6 +330,10 @@ impl Composer {
             cx,
         )
         .aria_label(format!("{}: {label}", copy::PERMISSIONS))
+        .when(in_strip, |button| {
+            let muted = Theme::installed(cx).colors.muted_foreground;
+            button.text_xs().text_color(muted)
+        })
         .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
         .when(!is_loading, |button| {
             button.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {

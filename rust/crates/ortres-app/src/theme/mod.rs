@@ -1,5 +1,6 @@
 //! Web-app theme tokens and the GPUI Kit adapter (#4144).
 
+pub mod terminal;
 mod tokens;
 pub mod wordmark;
 

@@ -13,7 +13,9 @@ use super::super::menus::{self, Entry, Pick, Place};
 use super::super::strings::with;
 use super::super::team_settings::panel::{REPLY_DELAYS, delay_label};
 use super::super::workspace::document::{self as document, flag, number, some_text, text};
+use super::super::workspace::form::provider_switch;
 use super::super::workspace::messages::deadline;
+use super::super::workspace::providers::{Provider, model_label};
 use super::super::workspace::{Conversation, PageEvent, cards, runs};
 use super::words::{self, Step};
 use super::{Chat, Typed, strings as s};
@@ -23,6 +25,8 @@ use crate::ui::{
     Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, SpinnerTone, stop_icon,
 };
 
+/// The entry of the project menu that is no project.
+const ADD_PROJECT: &str = "add-project";
 /// Faces on the folded line; the rest are a number.
 const SUMMARY_FACES: usize = 5;
 
@@ -51,6 +55,21 @@ fn working(runs: Vec<runs::Run<'_>>) -> Vec<Working<'_>> {
         }
     }
     rows
+}
+
+/// What a pick of a model changes. Another provider brings its own names along.
+fn model_patch(
+    agent: &Value,
+    provider: &str,
+    model: &str,
+    providers: &[Provider],
+) -> Option<Value> {
+    if provider == text(agent, "providerInstanceId") {
+        return Some(json!({ "model": model }));
+    }
+    let mut patch = provider_switch(agent, provider, providers)?;
+    patch["model"] = json!(model);
+    Some(patch)
 }
 
 /// `m:ss` until a time.
@@ -84,8 +103,7 @@ impl Chat {
         let requests = self
             .sessions
             .values()
-            .filter_map(|session| session.requests.clone())
-            .map(|requests| div().mb_2().child(requests));
+            .map(|session| session.requests.clone());
         let team = group.map(|group| text(group, "id"));
         let queued = team.map_or(0, |team| {
             cards::team_tasks(doc, team)
@@ -371,7 +389,32 @@ impl Chat {
             .take(SUMMARY_FACES)
             .enumerate()
             .map(|(index, row)| {
+                let name = text(row.agent, "name");
+                let step = self.step(row.thread, cx);
+                let (said, shown) = match &step {
+                    None => (with(s::MEMBER_WORKING, "name", name), format!("@{name}")),
+                    Some(step) => (
+                        with(
+                            &with(s::MEMBER_WORKING_ON, "name", name),
+                            "step",
+                            &step.label,
+                        ),
+                        format!("@{name} · {}", step.label),
+                    ),
+                };
+                let ring = theme.colors.ring;
                 div()
+                    .id(ElementId::Name(
+                        format!("chat-face-{}", text(row.agent, "id")).into(),
+                    ))
+                    .tab_index(0)
+                    .role(Role::Image)
+                    .aria_label(said)
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.colors.transparent)
+                    .focus_visible(move |style| style.border_color(ring))
+                    .tooltip(kit::hint(shown))
                     .when(index > 0, |this| this.ml(px(-6.)))
                     .child(kit::avatar(
                         text(row.agent, "name"),
@@ -689,15 +732,18 @@ impl Chat {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .children(menus::model(
-                        "chat-model",
-                        None,
-                        Place::Bar,
-                        &self.workspace,
-                        agent,
-                        cx,
-                    ))
+                    .child(self.any_model(agent, cx))
                     .children(menus::effort(&self.workspace, agent, cx))
+                    .children(self.model_note(agent, cx).map(|note| {
+                        div()
+                            .min_w_0()
+                            .max_w(px(192.))
+                            .truncate()
+                            .pl_1()
+                            .text_size(theme.typography.text_4xs)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(note)
+                    }))
             }),
             Conversation::Team(_) => None,
         };
@@ -750,6 +796,73 @@ impl Chat {
             .child(end)
     }
 
+    /// The models of every provider, for an agent that has no session yet.
+    fn any_model(&self, agent: &Value, cx: &Context<Self>) -> AnyElement {
+        let workspace = self.workspace.read(cx);
+        let providers = workspace.providers();
+        let (provider, slug) = (text(agent, "providerInstanceId"), text(agent, "model"));
+        let is_current = |id: &str, model: &str| id == provider && model == slug;
+        let models: Vec<(String, String)> = providers
+            .iter()
+            .flat_map(|it| {
+                it.models
+                    .iter()
+                    .map(move |model| (it.id.clone(), model.slug.clone()))
+            })
+            .collect();
+        let value = models.iter().position(|(id, model)| is_current(id, model));
+        let options = providers
+            .iter()
+            .flat_map(|it| {
+                it.models
+                    .iter()
+                    .map(move |model| (model.name.clone(), it.label.clone()))
+            })
+            .enumerate()
+            .map(|(at, (name, label))| Entry::new(at.to_string(), name).detail(label))
+            .collect();
+        let shown = model_label(providers, provider, slug);
+        let (held, id) = (self.workspace.clone(), text(agent, "id").to_owned());
+        Pick {
+            id: "chat-model".into(),
+            label: shown.into(),
+            name: super::super::fields::strings::MODEL.into(),
+            icon: None,
+            heading: None,
+            note: None,
+            options,
+            value: value.map(|at| at.to_string()).unwrap_or_default().into(),
+            place: Place::Bar,
+            disabled: !workspace.can_edit() || !document::can_change_model(workspace.doc(), agent),
+        }
+        .show(move |picked, _, cx| {
+            let picked = picked.parse().ok().and_then(|at: usize| models.get(at));
+            let Some((provider, model)) = picked else {
+                return;
+            };
+            held.update(cx, |workspace, cx| {
+                let doc = workspace.doc();
+                let agent = document::agent(doc, &id)
+                    .filter(|agent| document::can_change_model(doc, agent));
+                let patch = agent
+                    .and_then(|agent| model_patch(agent, provider, model, workspace.providers()));
+                if let Some(patch) = patch {
+                    workspace.update_agent(&id, patch.clone(), cx);
+                    workspace.sync_profile(&id, &patch, cx);
+                }
+            });
+        })
+    }
+
+    /// Why the model cannot change, or when a change counts.
+    pub(super) fn model_note(&self, agent: &Value, cx: &App) -> Option<&'static str> {
+        if !document::can_change_model(self.workspace.read(cx).doc(), agent) {
+            return Some(s::MODEL_LOCKED);
+        }
+        let (model, _) = self.before.as_ref()?;
+        (*model != super::runs_with(agent).0).then_some(s::APPLIES_NEXT)
+    }
+
     /// The names or commands that fit what is typed, over the box.
     fn offers(&self, theme: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
         let typed = self.typed.as_ref()?;
@@ -774,7 +887,7 @@ impl Chat {
             let words = match self.target(cx) {
                 _ if is_mention => return None,
                 None => s::PICK_FOR_COMMANDS,
-                Some(agent) => match super::commands::of(workspace, agent, "") {
+                Some(agent) => match super::commands::of(workspace, agent, "", true) {
                     None => s::NO_COMMANDS,
                     Some(_) => s::NO_MATCHING_COMMAND,
                 },
@@ -918,9 +1031,11 @@ impl Chat {
             Conversation::Agent(id) => document::agent(doc, id),
             Conversation::Team(_) => None,
         };
+        // A team can go to a folder that is not a project yet.
+        let can_add = can_edit && group.is_some();
         let project = workspace
             .project()
-            .filter(|_| workspace.projects().len() > 1)
+            .filter(|_| can_add || workspace.projects().len() > 1)
             .map(|project| {
                 let view = cx.weak_entity();
                 let open = project.id.clone();
@@ -938,6 +1053,7 @@ impl Chat {
                             Entry::new(project.id.clone(), project.title.clone())
                                 .detail(project.root.clone())
                         })
+                        .chain(can_add.then(|| Entry::new(ADD_PROJECT, s::ADD_PROJECT).apart()))
                         .collect(),
                     value: project.id.clone().into(),
                     place: Place::Bar,
@@ -945,7 +1061,9 @@ impl Chat {
                     disabled: !can_edit || agent.is_some(),
                 }
                 .show(move |picked, window, cx| {
-                    if picked != open {
+                    if picked == ADD_PROJECT {
+                        let _ = view.update(cx, |this, cx| this.add_project(window, cx));
+                    } else if picked != open {
                         let _ = view.update(cx, |this, cx| this.ask_move(picked, window, cx));
                     }
                 })
@@ -970,6 +1088,15 @@ impl Chat {
             .children(project)
             .children(self.access.clone().filter(|_| can_edit))
             .children(agent.map(|agent| menus::member_access(&self.workspace, agent, None, cx)))
+            .children(agent.zip(self.before.as_ref()).and_then(|(agent, before)| {
+                (before.1 != super::runs_with(agent).1).then(|| {
+                    div()
+                        .flex_none()
+                        .text_size(theme.typography.text_4xs)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(s::APPLIES_NEXT)
+                })
+            }))
             .child(
                 div()
                     .flex_1()
@@ -993,5 +1120,29 @@ mod tests {
     fn the_countdown_rounds_up_and_ends_at_zero() {
         assert_eq!(left_until(61_001, 0), "1:02");
         assert_eq!(left_until(5, 10), "0:00");
+    }
+
+    #[test]
+    fn a_model_of_another_provider_brings_its_provider_along() {
+        let provider = |id: &str, label: &str| Provider {
+            id: id.into(),
+            label: label.into(),
+            driver: id.into(),
+            models: Vec::new(),
+            skills: Vec::new(),
+        };
+        let providers = [provider("codex", "Codex"), provider("claude", "Claude")];
+        let agent = json!({ "providerInstanceId": "codex", "model": "gpt" });
+        assert_eq!(
+            model_patch(&agent, "codex", "gpt-mini", &providers),
+            Some(json!({ "model": "gpt-mini" }))
+        );
+        assert_eq!(
+            model_patch(&agent, "claude", "opus", &providers),
+            Some(json!({
+                "providerInstanceId": "claude", "providerLabel": "Claude",
+                "model": "opus", "harness": "Claude",
+            }))
+        );
     }
 }

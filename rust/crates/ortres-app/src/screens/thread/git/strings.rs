@@ -161,3 +161,7 @@ pub const PROJECT_SETTINGS: &str = "Project settings";
 pub const SEARCH_PROJECTS: &str = "Search projects...";
 pub const NO_MATCHING_PROJECTS: &str = "No matching projects.";
 pub const ADD_PROJECT: &str = "Add project";
+
+/// Under the message box.
+pub const DETACHED_LABEL: &str = "Detached HEAD";
+pub const NOT_A_REPOSITORY: &str = "Not a Git repository";

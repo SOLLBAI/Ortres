@@ -240,7 +240,10 @@ fn formatting_matches_the_rust_usage_format() {
     assert_eq!(format_percent(0.1234, 1), "12.3%");
     assert_eq!(format_percent(0.00001, 1), "<0.1%");
     assert_eq!(format_day_short("2026-12-30"), "Dec 30");
-    assert_eq!(format_hour_short("2026-12-30T10:00:00.000Z"), "10:00");
+    assert_eq!(
+        format_hour_short("2026-12-30T10:00:00.000Z", "UTC"),
+        "10:00"
+    );
     assert_eq!(format_measured_seconds(Some(320.0)), "0.3 s");
     assert_eq!(format_measured_seconds(Some(1_200.0)), "1.2 s");
     assert_eq!(format_measured_seconds(None), MISSING_MEASUREMENT);

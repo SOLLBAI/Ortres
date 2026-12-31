@@ -43,5 +43,10 @@ pub fn render(
 
 /// This part of the thread page (`thread/page.rs`). Any page with a [`ThreadContext`] can use it.
 pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
-    Some(Part::view(context, Composer::draw_composer, window, cx))
+    let composer = state::for_context(context, window, cx);
+    if composer.read(cx).strip.is_none() {
+        let strip = super::git::strip(context, cx);
+        composer.update(cx, |composer, _| composer.strip = Some(strip));
+    }
+    Some(Part::of(composer, Composer::draw_composer, cx))
 }

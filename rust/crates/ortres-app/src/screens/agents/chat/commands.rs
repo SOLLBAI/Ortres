@@ -52,7 +52,12 @@ pub fn typed(draft: &str, caret: usize) -> Option<Range<usize>> {
 }
 
 /// The commands and skills of an agent; `None` when its provider cannot run now.
-pub fn of(workspace: &Workspace, agent: &Value, query: &str) -> Option<Vec<Suggestion>> {
+pub fn of(
+    workspace: &Workspace,
+    agent: &Value,
+    query: &str,
+    shows_skills: bool,
+) -> Option<Vec<Suggestion>> {
     let provider = find_provider(workspace.config()?, text(agent, "providerInstanceId"))?;
     let is_ready = flag(provider, "enabled")
         && flag(provider, "installed")
@@ -91,6 +96,9 @@ pub fn of(workspace: &Workspace, agent: &Value, query: &str) -> Option<Vec<Sugge
         .filter(|command| command.label.to_lowercase().contains(&query))
         .collect();
     found.sort_by_key(|command| !command.label[1..].to_lowercase().starts_with(&query));
+    if !shows_skills {
+        return Some(found);
+    }
     let skills = search_provider_skills(skills, &query).into_iter();
     found.extend(skills.map(|skill| Suggestion {
         label: skill_label(skill),
