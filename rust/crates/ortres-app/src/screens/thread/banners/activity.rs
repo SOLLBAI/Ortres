@@ -197,7 +197,7 @@ impl Composer {
     }
 
     fn stop_background(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(thread_id) = self.thread_id() else {
+        let Some(thread_id) = self.thread_id().map(str::to_owned) else {
             return;
         };
         let config = self.config(cx);

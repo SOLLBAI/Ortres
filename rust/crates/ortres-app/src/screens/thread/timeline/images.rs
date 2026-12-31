@@ -38,7 +38,8 @@ pub(super) async fn attachment_bytes(
     let session = session.ok_or(DataError::NotConnected)?;
     let url = reply.get("relativeUrl").and_then(Value::as_str);
     let url = url.unwrap_or_default();
-    Ok(session.http().asset(url, most, FETCH_TIMEOUT).await?)
+    let file = session.http().asset(url, most, FETCH_TIMEOUT);
+    file.await.map_err(|_| DataError::NotConnected)
 }
 
 /// The format by the file's first bytes: the name and type sent with it can be wrong.
