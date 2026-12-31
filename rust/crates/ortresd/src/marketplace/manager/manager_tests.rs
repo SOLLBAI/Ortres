@@ -73,7 +73,7 @@ impl Setup {
         let marketplace = layer(MarketplaceServices {
             marketplace: Arc::new(Marketplace {
                 library_dir,
-                catalog: Some(catalog),
+                catalog: Some(catalog.into()),
             }),
             home_directory: base.to_string_lossy().into_owned(),
             secrets_directory: secrets_directory.clone(),

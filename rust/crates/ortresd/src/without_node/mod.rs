@@ -69,6 +69,7 @@ mod work_team;
 mod work_welcome;
 mod work_workflows;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -887,7 +888,7 @@ async fn prepare_home(
         managed_policy: false,
         marketplace: crate::marketplace::Marketplace {
             library_dir: text(&base_dir.join("library"))?.to_owned(),
-            catalog: Some(MARKETPLACE_CATALOG.to_vec()),
+            catalog: Some(Cow::Borrowed(&MARKETPLACE_CATALOG)),
         },
         cwd: Some(text(&options.cwd)?.to_owned()),
         no_self_update: !options.is_supervised,
