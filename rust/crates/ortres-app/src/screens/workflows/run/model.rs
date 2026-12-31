@@ -467,7 +467,7 @@ pub enum ListTab {
 }
 
 pub fn list_of(groups: &Groups, tab: ListTab) -> Vec<&Node> {
-    fn by_change<'a>(mut nodes: Vec<&'a Node>) -> Vec<&'a Node> {
+    fn by_change(mut nodes: Vec<&Node>) -> Vec<&Node> {
         nodes.sort_by(|left, right| right.run.updated_at.cmp(&left.run.updated_at));
         nodes
     }

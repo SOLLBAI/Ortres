@@ -193,7 +193,7 @@ impl RunFeed {
             "workflows.get",
             json!({ "runId": run }),
             |this: &mut Self, answer, cx| {
-                match answer.map(|value| serde_json::from_value::<Detail>(value)) {
+                match answer.map(serde_json::from_value::<Detail>) {
                     Ok(Ok(detail)) => {
                         this.detail = Some(Arc::new(detail));
                         this.detail_error = None;
@@ -1020,7 +1020,7 @@ impl RunFeed {
         let elsewhere = thread.and_then(|it| it.environment_id.as_deref());
         let shell = thread.and_then(|it| self.shells.get(&it.thread_id));
         let under = beat.is_running();
-        let live_word = under.then(|| match shell {
+        let live_word = under.then_some(match shell {
             Some(shell) if shell.asks => copy::ASKS_YOU,
             Some(shell) if shell.waits_approval => copy::WAITS_FOR_APPROVAL,
             Some(shell) if shell.starting => copy::STARTING,

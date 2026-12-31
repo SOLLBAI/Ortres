@@ -86,7 +86,7 @@ pub fn toggle_pane_tab(state: &PaneState, tab: PaneTab) -> PaneState {
 /// The chat of one thread, made of the thread page's own parts.
 struct Chat {
     thread: String,
-    context: Entity<ThreadContext>,
+    _context: Entity<ThreadContext>,
     timeline: Option<AnyView>,
     requests: Option<AnyView>,
     queue: Option<AnyView>,
@@ -186,7 +186,7 @@ impl RunPane {
                 requests: requests::part(&context, window, cx),
                 queue: queue::part(&context, window, cx),
                 composer: composer::part(&context, window, cx),
-                context,
+                _context: context,
                 _events: events,
             });
         }
