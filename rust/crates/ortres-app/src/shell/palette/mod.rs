@@ -701,7 +701,8 @@ impl Render for Palette {
                     .child(
                         list(self.list.clone(), cx.processor(Self::draw_line))
                             .w_full()
-                            .h(height),
+                            .h(height)
+                            .min_h(crate::ui::LEAST_LIST_HEIGHT),
                     )
                     .into_any_element()
             })
