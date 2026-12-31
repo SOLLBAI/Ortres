@@ -560,7 +560,7 @@ impl SearchScreen {
             .text_center()
             .text_sm()
             .text_color(self.theme.colors.muted_foreground)
-            .child(text.into());
+            .child(crate::ui::centered_words(text));
         if self.model.mode == SearchMode::Files {
             message.py_10().into_any_element()
         } else {

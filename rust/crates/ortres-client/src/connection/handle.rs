@@ -246,6 +246,11 @@ impl Connection {
         self.shared.endpoint().target() == ConnectionTargetKind::Primary
     }
 
+    /// The server's display name, as last heard.
+    pub fn label(&self) -> String {
+        lock(&self.shared.label).clone()
+    }
+
     /// The address in use, or being tried.
     pub fn address(&self) -> &str {
         &self.shared.route(self.shared.active_route()).address

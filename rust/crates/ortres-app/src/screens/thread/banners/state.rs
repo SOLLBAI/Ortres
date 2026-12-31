@@ -96,6 +96,7 @@ pub struct Banners {
     pub(super) stopping_background: Option<Task<()>>,
     /// Draws again every second while a duration on screen grows.
     tick: Option<Task<()>>,
+    pub(super) away: super::offline::Away,
 }
 
 fn time(row: &Row, key: &str) -> i64 {
@@ -571,6 +572,7 @@ impl Composer {
     /// Follows the setup of the thread's worktree, and the clock while something runs.
     pub fn follow_banners(&mut self, cx: &mut Context<Self>) {
         self.follow_checkout(cx);
+        self.follow_away(cx);
         if self.banners.follows_setup && !self.banners.asked_setup && self.is_connected(cx) {
             self.banners.asked_setup = true;
             let input = json!({ "threadId": self.thread_id() });

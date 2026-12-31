@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::actions::{encode, has_local_changes, orphaned_worktree, worktree_name};
 use super::commands::{Op, top_of_pinned_order_key};
-use super::list::{Dot, Entry, Settings, View, build};
+use super::list::{Dot, Entry, Settings, View, build, instance_name};
 use super::menu::{Pick, ThreadMenu, thread_entries};
 use super::model::Status;
 use super::*;
@@ -729,4 +729,27 @@ fn picking_from_the_menu_reaches_the_server_and_can_be_taken_back(cx: &mut TestA
         .collect();
     assert_eq!(types, ["thread.settle", "thread.unsettle"]);
     assert!(calls.iter().all(|(_, it)| it["commandId"].is_string()));
+}
+
+#[test]
+fn a_provider_without_a_name_of_its_own_is_named_as_the_web_names_it() {
+    let of = |id: &str, driver: &str, own: Option<&str>| {
+        instance_name(&json!({ "instanceId": id, "driver": driver, "displayName": own }))
+    };
+    assert_eq!(
+        of("claudeAgent", "claudeAgent", None).as_deref(),
+        Some("Claude")
+    );
+    assert_eq!(
+        of("codex_work", "codex", Some("Codex")).as_deref(),
+        Some("Codex Work")
+    );
+    assert_eq!(
+        of("kilo", "acpRegistry", Some("Kilo Code")).as_deref(),
+        Some("Kilo Code")
+    );
+    assert_eq!(
+        of("newHarness", "newHarness", None).as_deref(),
+        Some("New Harness")
+    );
 }
