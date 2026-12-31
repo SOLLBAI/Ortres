@@ -42,3 +42,8 @@ pub const ABOUT: &str = "About";
 pub const ARCHIVE: &str = "Archive";
 pub const DIAGNOSTICS: &str = "Diagnostics";
 pub const LICENSES: &str = "Open source licenses";
+
+pub const RESTORE: &str = "Restore device defaults";
+pub const RESTORE_TITLE: &str = "Restore default settings?";
+pub const RESTORE_DETAIL: &str = "This will reset: {settings}.";
+pub const RESTORE_CONFIRM: &str = "Restore";

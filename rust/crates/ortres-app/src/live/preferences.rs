@@ -99,6 +99,16 @@ impl Preferences {
         Some(self.path.as_ref()?.with_file_name(name))
     }
 
+    /// Forgets `keys`, so that their defaults apply.
+    pub(super) fn remove(&mut self, keys: &[&str]) -> Result<(), PreferencesError> {
+        if let Some(values) = self.values.as_object_mut() {
+            for key in keys {
+                values.remove(*key);
+            }
+        }
+        self.write()
+    }
+
     pub(super) fn set(&mut self, changes: &[(&str, Value)]) -> Result<(), PreferencesError> {
         if !self.values.is_object() {
             self.values = Value::Object(Map::new());
@@ -108,6 +118,10 @@ impl Preferences {
                 values.insert((*key).to_owned(), value.clone());
             }
         }
+        self.write()
+    }
+
+    fn write(&self) -> Result<(), PreferencesError> {
         let Some(path) = &self.path else {
             return Ok(());
         };

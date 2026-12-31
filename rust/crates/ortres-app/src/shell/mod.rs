@@ -574,6 +574,13 @@ impl Shell {
             "composer.increaseEffort",
             "composer.decreaseEffort",
             "modelPicker.toggle",
+            // The panel and the branch bar watch the keys themselves.
+            "threadPanel.toggle",
+            "workspace.focusNext",
+            "workspace.focusPrevious",
+            "composer.branch",
+            "composer.workspace",
+            "composer.previousWorktree",
         ];
         if let Some(command) = in_thread.into_iter().find(|held| *held == command) {
             if let Some(page) = main.and_then(|page| page.downcast::<ThreadPage>().ok()) {
@@ -1129,7 +1136,7 @@ impl Shell {
             });
             let config = self.config.clone();
             nav.update(cx, |nav, _| nav.show(theme, pathname, config));
-            let body = settings_nav::body(theme, nav, pathname, page, window);
+            let body = settings_nav::body(theme, nav, pathname, page, window, cx);
             (settings_nav::strings::SETTINGS, body)
         };
         modal::frame(theme, label, content, &self.sheet_focus, window)

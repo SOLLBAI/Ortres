@@ -393,6 +393,14 @@ pub fn save_preferences(cx: &mut App, changes: &[(&str, Value)]) -> Result<(), P
     cx.update_global::<Live, _>(|live, _| live.preferences.set(changes))
 }
 
+/// Puts preferences back to their defaults.
+pub fn reset_preferences(cx: &mut App, keys: &[&str]) -> Result<(), PreferencesError> {
+    if !cx.has_global::<Live>() {
+        return Ok(());
+    }
+    cx.update_global::<Live, _>(|live, _| live.preferences.remove(keys))
+}
+
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

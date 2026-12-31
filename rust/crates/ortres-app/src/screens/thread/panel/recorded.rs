@@ -24,6 +24,7 @@ pub enum Shown {
     Notebook,
     Picture,
     Document,
+    Terminal,
 }
 
 const PATCH: &str = include_str!("diff/fixture.patch");
@@ -51,6 +52,13 @@ pub fn panel(shown: Shown, window: &mut Window, cx: &mut App) -> AnyView {
         panel.tabs.maximized = shown == Shown::SplitDiff;
         let (path, bytes): (&str, &[u8]) = match shown {
             Shown::Empty => return,
+            Shown::Terminal => {
+                let view = crate::screens::thread::terminal::recorded(&context, cx);
+                panel.others.retain(|(tab, _)| *tab != PanelTab::Terminal);
+                panel.others.push((PanelTab::Terminal, view));
+                panel.tabs.show(PanelTab::Terminal);
+                return;
+            }
             Shown::Diff | Shown::SplitDiff => {
                 let options = DiffOptions {
                     split: shown == Shown::SplitDiff,
