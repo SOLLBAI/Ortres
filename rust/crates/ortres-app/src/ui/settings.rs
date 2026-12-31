@@ -35,6 +35,7 @@ impl InheritanceState {
 pub struct SettingsPageContainer {
     id: SharedString,
     children: Vec<AnyElement>,
+    measure: Option<ScrollHandle>,
 }
 
 impl SettingsPageContainer {
@@ -42,11 +43,26 @@ impl SettingsPageContainer {
         Self {
             id: id.into(),
             children: Vec::new(),
+            measure: None,
         }
     }
 
     pub fn child(mut self, child: impl IntoElement) -> Self {
         self.children.push(child.into_any_element());
+        self
+    }
+
+    pub fn len(&self) -> usize {
+        self.children.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.children.is_empty()
+    }
+
+    /// Lets `handle` tell where each child lies, to scroll to one.
+    pub fn measured(mut self, handle: &ScrollHandle) -> Self {
+        self.measure = Some(handle.clone());
         self
     }
 }
@@ -64,6 +80,9 @@ impl RenderOnce for SettingsPageContainer {
             .px_6()
             .pt_6()
             .pb_12()
+            .when_some(self.measure.as_ref(), |page, handle| {
+                page.track_scroll(handle)
+            })
             .children(self.children)
             .into_any_element()
     }

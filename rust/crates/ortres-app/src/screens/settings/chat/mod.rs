@@ -50,6 +50,11 @@ pub struct ChatScreen {
     is_advanced_open: bool,
     snooze: Editor,
     snooze_focus: FocusHandle,
+    /// The page's scroll, and where its parts lie.
+    scroll: ScrollHandle,
+    parts: ScrollHandle,
+    /// The address asks for the snooze options, which are not scrolled to yet.
+    reveal_snooze: bool,
     _events: Vec<Subscription>,
 }
 
@@ -116,6 +121,9 @@ impl ChatScreen {
             is_advanced_open: false,
             snooze: Editor::default(),
             snooze_focus,
+            scroll: ScrollHandle::new(),
+            parts: ScrollHandle::new(),
+            reveal_snooze: false,
             _events: vec![left, cx.observe_global::<Live>(|_, cx| cx.notify())],
         }
     }
@@ -962,14 +970,29 @@ impl Render for ChatScreen {
                 return root.children(ServerState::read(cx).notice());
             }
         };
+        if self.reveal_snooze && self.panel == Panel::Threads {
+            // The snooze options are the third section, after any notices.
+            let ix = page.len() + 2;
+            self.reveal_snooze = false;
+            cx.on_next_frame(window, move |this, _, cx| {
+                if let Some(part) = this.parts.bounds_for_item(ix) {
+                    let offset = this.scroll.offset();
+                    let by = part.top() - this.scroll.bounds().top();
+                    this.scroll.set_offset(point(offset.x, offset.y - by));
+                    cx.notify();
+                }
+            });
+        }
         let page = sections
             .into_iter()
-            .fold(page, SettingsPageContainer::child);
+            .fold(page, SettingsPageContainer::child)
+            .measured(&self.parts);
         root.child(
             div()
                 .id("settings-chat")
                 .size_full()
                 .overflow_y_scroll()
+                .track_scroll(&self.scroll)
                 .child(page),
         )
     }
@@ -988,7 +1011,11 @@ pub fn render(
     } else {
         (SCREEN_ID, Panel::Chat)
     };
+    let at_snooze = shell.route().hash() == "snooze-options";
+    let key = if at_snooze { "S10-snooze" } else { key };
     shell.view("main", key, window, cx, move |window, cx| {
-        ChatScreen::new(panel, window, cx)
+        let mut screen = ChatScreen::new(panel, window, cx);
+        screen.reveal_snooze = at_snooze;
+        screen
     })
 }
