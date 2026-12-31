@@ -149,6 +149,7 @@ pub fn replace(path: impl Into<String>, cx: &mut App) {
         if let Some(shell) = shell {
             let _ = shell.update(cx, |shell, cx| {
                 let route = shell.navigator.replace(Route::parse(&path));
+                settings_nav::lead_to(&route, cx);
                 shell.open_placeholder_if_needed(&route, cx);
                 cx.notify();
             });
@@ -558,6 +559,7 @@ impl Shell {
             _ => route,
         };
         let route = self.navigator.navigate(route);
+        settings_nav::lead_to(&route, cx);
         self.open_menu = None;
         self.open_placeholder_if_needed(&route, cx);
         cx.notify();

@@ -23,6 +23,7 @@ pub mod markdown;
 pub mod menu;
 pub mod select;
 pub mod settings;
+pub mod settings_target;
 pub mod switch;
 pub mod tabs;
 pub mod toast;

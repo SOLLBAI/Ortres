@@ -6,6 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::button::{Button, ButtonSize, ButtonVariant};
+use super::settings_target::mark;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -35,7 +36,6 @@ impl InheritanceState {
 pub struct SettingsPageContainer {
     id: SharedString,
     children: Vec<AnyElement>,
-    measure: Option<ScrollHandle>,
 }
 
 impl SettingsPageContainer {
@@ -43,7 +43,6 @@ impl SettingsPageContainer {
         Self {
             id: id.into(),
             children: Vec::new(),
-            measure: None,
         }
     }
 
@@ -58,12 +57,6 @@ impl SettingsPageContainer {
 
     pub fn is_empty(&self) -> bool {
         self.children.is_empty()
-    }
-
-    /// Lets `handle` tell where each child lies, to scroll to one.
-    pub fn measured(mut self, handle: &ScrollHandle) -> Self {
-        self.measure = Some(handle.clone());
-        self
     }
 }
 
@@ -80,9 +73,6 @@ impl RenderOnce for SettingsPageContainer {
             .px_6()
             .pt_6()
             .pb_12()
-            .when_some(self.measure.as_ref(), |page, handle| {
-                page.track_scroll(handle)
-            })
             .children(self.children)
             .into_any_element()
     }
@@ -193,6 +183,7 @@ impl SettingsSection {
 
 impl RenderOnce for SettingsSection {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (id, title, has_heading) = (self.id.clone(), self.title.clone(), !self.hide_title);
         let mut section = div()
             .id(ElementId::Name(self.id))
             .flex()
@@ -213,17 +204,16 @@ impl RenderOnce for SettingsSection {
                     .child(self.title),
             );
             heading = heading.children(self.title_action);
-            section = section.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(heading)
-                    .when_some(self.header_action, |this, action| {
-                        this.child(div().flex_none().pr_4().child(action))
-                    }),
-            );
+            let heading = div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
+                .child(heading)
+                .when_some(self.header_action, |this, action| {
+                    this.child(div().flex_none().pr_4().child(action))
+                });
+            section = section.child(mark(heading.into_any_element(), &id, &title, cx));
         }
         if !self.collapsible || self.open {
             let body = if self.variant == SettingsSectionVariant::Grouped {
@@ -238,7 +228,11 @@ impl RenderOnce for SettingsSection {
             };
             section = section.child(body);
         }
-        section.into_any_element()
+        if has_heading {
+            section.into_any_element()
+        } else {
+            mark(section.into_any_element(), &id, &title, cx)
+        }
     }
 }
 
@@ -479,7 +473,7 @@ impl RenderOnce for SettingsRow {
             .font_weight(FontWeight::MEDIUM)
             .text_color(cx.theme().foreground)
             .children(self.title_prefix)
-            .child(self.title)
+            .child(self.title.clone())
             .children(self.title_suffix);
         if shows_marker {
             title = title.child(
@@ -531,7 +525,8 @@ impl RenderOnce for SettingsRow {
             }
             right = right.child(lock);
         }
-        div()
+        let (id, name) = (self.id.clone(), self.title);
+        let row = div()
             .id(ElementId::Name(self.id))
             .flex()
             .flex_row()
@@ -558,7 +553,8 @@ impl RenderOnce for SettingsRow {
                         .children(self.nested),
                 )
             })
-            .into_any_element()
+            .into_any_element();
+        mark(row, &id, &name, cx)
     }
 }
 

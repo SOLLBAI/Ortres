@@ -27,6 +27,7 @@ use crate::screens::settings::appearance::AppearanceScreen;
 use crate::screens::settings::connected::Notice;
 use crate::shell::Shell;
 use crate::theme::{Appearance, DarkStyle, Theme};
+use crate::ui::settings_target::mark;
 use crate::ui::{
     AlertDialog, Button, ButtonSize, ButtonVariant, IconButton, SettingsPageContainer,
 };
@@ -990,7 +991,12 @@ impl Render for ThemesScreen {
                     .child(filler())
                     .child(filler()),
             );
-        let page = page.child(colors_and_themes);
+        let page = page.child(mark(
+            colors_and_themes.into_any_element(),
+            &"appearance".into(),
+            copy::APPEARANCE,
+            cx,
+        ));
         let page = match &self.rows {
             Some(rows) => page.child(rows.clone()),
             None => page,

@@ -16,6 +16,7 @@ use super::themes;
 use crate::live::Live;
 use crate::shell::Shell;
 use crate::theme::{MAX_CONTRAST, MIN_CONTRAST, Theme};
+use crate::ui::settings_target;
 use crate::ui::{Choice, SettingsRow, SettingsSection, Switch};
 
 use strings as copy;
@@ -355,7 +356,17 @@ impl AppearanceScreen {
 
 impl Render for AppearanceScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let stored = self.stored(cx);
+        let mut stored = self.stored(cx);
+        // These rows exist only with separate fonts on, so a search for one turns them on.
+        if settings_target::wants(&["prompt-font", "terminal-font"], cx)
+            && stored.device[themes::SEPARATE_FONTS] != true
+        {
+            match &mut self.recorded {
+                Some(recorded) => recorded.device[themes::SEPARATE_FONTS] = json!(true),
+                None => self.set_separate_fonts(true, cx),
+            }
+            stored = self.stored(cx);
+        }
         let theme = Theme::installed(cx).clone();
         let contrast = self.contrast_row(&stored, &theme, window, cx);
         let mut page = div().flex().flex_col().gap_8();

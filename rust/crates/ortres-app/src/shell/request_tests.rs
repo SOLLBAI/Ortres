@@ -268,3 +268,17 @@ async fn putting_the_open_thread_away_moves_on_to_the_next_one(cx: &mut TestAppC
     app.go("/e1/t2", cx);
     assert_eq!(put_away(&["t2", "t1", "t3"], snooze, cx), "/new");
 }
+
+#[gpui_kit::test]
+async fn going_to_a_search_result_leads_to_its_row(cx: &mut TestAppContext) {
+    use crate::ui::settings_target::wants;
+
+    let app = App::open(true, cx).await;
+    app.go("/settings/general#language", cx);
+    assert!(cx.update(|cx| wants(&["language"], cx)));
+    cx.update(|cx| crate::shell::replace("/settings/general#time-format", cx));
+    app.pass(5, cx);
+    assert!(cx.update(|cx| wants(&["time-format"], cx)));
+    app.go("/settings/general", cx);
+    assert!(!cx.update(|cx| wants(&["time-format"], cx)));
+}

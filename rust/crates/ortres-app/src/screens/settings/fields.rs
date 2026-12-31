@@ -15,6 +15,7 @@ use super::themes;
 use crate::data::SETTINGS_WRITE;
 use crate::live::{self, Live};
 use crate::theme::Theme;
+use crate::ui::settings_target;
 use crate::ui::{Choice, SettingsRow, Switch};
 
 const ADVANCED: &str = "Advanced";
@@ -265,6 +266,15 @@ pub fn advanced<P: Page>(
     cx: &mut Context<P>,
     toggle: fn(&mut P),
 ) -> Div {
+    if !is_open && settings_target::opens(id, cx) {
+        let page = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = page.update(cx, |page, cx| {
+                toggle(page);
+                cx.notify();
+            });
+        });
+    }
     let theme = Theme::installed(cx).clone();
     let line = theme.colors.border.opacity(0.5);
     let fold = div()
