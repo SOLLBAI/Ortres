@@ -346,8 +346,8 @@ mod tests {
             (
                 vec![Commit {
                     sha: "abc".into(),
-                    subject: "fix: a".into()
-                    committed_at: String::new(),
+                    subject: "fix: a".into(),
+                    committed_at: "x".into(),
                 }],
                 true
             )
