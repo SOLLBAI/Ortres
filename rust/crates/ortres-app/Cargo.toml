@@ -76,6 +76,8 @@ gpui-kit = { version = "=1.2.0", default-features = false, features = [
   "test-support",
 ] }
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
+# The version `ortres-client` has; the start test plays the server with it.
+tokio-tungstenite = "=0.27.0"
 
 [lints.rust]
 unsafe_code = "forbid"
