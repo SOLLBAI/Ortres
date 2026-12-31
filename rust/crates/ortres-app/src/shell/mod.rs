@@ -919,25 +919,26 @@ impl Shell {
             let active = rail::is_active(item.id, &route);
             let label = rail::label_for(item, capabilities);
             let screen = item.screen;
-            let button = IconButton::new(format!("rail-{}", item.id), item.icon)
-                .label(label)
-                .tooltip(label)
-                .variant(if active {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .size(ButtonSize::Icon)
-                .on_click(cx.listener(
-                    move |shell: &mut Shell,
-                          _: &ClickEvent,
-                          _: &mut Window,
-                          cx: &mut Context<Shell>| {
-                        if let Some(screen) = screen {
-                            shell.navigate_to_screen(screen, cx);
-                        }
-                    },
-                ));
+            let button =
+                IconButton::new(format!("rail-{}", item.id), rail_icon(theme, item, active))
+                    .label(label)
+                    .tooltip(label)
+                    .variant(if active {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ButtonSize::Icon)
+                    .on_click(cx.listener(
+                        move |shell: &mut Shell,
+                              _: &ClickEvent,
+                              _: &mut Window,
+                              cx: &mut Context<Shell>| {
+                            if let Some(screen) = screen {
+                                shell.navigate_to_screen(screen, cx);
+                            }
+                        },
+                    ));
             top.push(
                 h_flex()
                     .w_full()
@@ -952,26 +953,27 @@ impl Shell {
             let active = rail::is_active(item.id, &route);
             let label = rail::label_for(item, capabilities);
             let screen = item.screen;
-            let button = IconButton::new(format!("rail-{}", item.id), item.icon)
-                .label(label)
-                .tooltip(label)
-                .variant(if active {
-                    ButtonVariant::Secondary
-                } else {
-                    ButtonVariant::Ghost
-                })
-                .size(ButtonSize::Icon)
-                .disabled(screen.is_none())
-                .on_click(cx.listener(
-                    move |shell: &mut Shell,
-                          _: &ClickEvent,
-                          _: &mut Window,
-                          cx: &mut Context<Shell>| {
-                        if let Some(screen) = screen {
-                            shell.navigate_to_screen(screen, cx);
-                        }
-                    },
-                ));
+            let button =
+                IconButton::new(format!("rail-{}", item.id), rail_icon(theme, item, active))
+                    .label(label)
+                    .tooltip(label)
+                    .variant(if active {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .size(ButtonSize::Icon)
+                    .disabled(screen.is_none())
+                    .on_click(cx.listener(
+                        move |shell: &mut Shell,
+                              _: &ClickEvent,
+                              _: &mut Window,
+                              cx: &mut Context<Shell>| {
+                            if let Some(screen) = screen {
+                                shell.navigate_to_screen(screen, cx);
+                            }
+                        },
+                    ));
             bottom.push(
                 h_flex()
                     .w_full()
@@ -986,14 +988,14 @@ impl Shell {
             .h_full()
             .flex_shrink_0()
             .items_center()
-            .gap_1()
+            .gap_1p5()
             .py_2()
             .border_r_1()
             .border_color(theme.colors.sidebar_border)
             .bg(theme.colors.sidebar)
-            .child(v_flex().w_full().gap_1().children(top))
+            .child(v_flex().w_full().gap_1p5().children(top))
             .child(div().flex_1())
-            .child(v_flex().w_full().gap_1().children(bottom))
+            .child(v_flex().w_full().gap_1p5().children(bottom))
             .into_any_element()
     }
 
@@ -1120,6 +1122,17 @@ impl Shell {
                 },
             ));
 
+        let toggle = IconButton::new("sidebar-toggle", IconName::PanelLeftClose)
+            .label("Toggle main sidebar")
+            .tooltip("Toggle main sidebar")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconSm)
+            .on_click(
+                cx.listener(|shell: &mut Shell, _: &ClickEvent, window, cx| {
+                    shell.perform_action(CommandAction::ToggleSidebar, window, cx);
+                }),
+            );
+
         v_flex()
             .w(px(self.sidebar_width.get()))
             .h_full()
@@ -1137,12 +1150,14 @@ impl Shell {
                     .child(
                         h_flex()
                             .items_center()
-                            .gap_2()
+                            .pl(px(13.))
+                            .gap(px(11.))
                             .h(px(if cfg!(target_os = "macos") {
                                 52.
                             } else {
                                 layout::TITLEBAR_HEIGHT
                             }))
+                            .child(toggle)
                             .child(
                                 h_flex()
                                     .id("sidebar-brand")
@@ -1151,7 +1166,6 @@ impl Shell {
                                     .flex_1()
                                     .min_w_0()
                                     .overflow_hidden()
-                                    .pl_2()
                                     .child(
                                         h_flex()
                                             .id("sidebar-home")
@@ -1369,6 +1383,16 @@ impl Render for Shell {
         };
         root.children(themes::overlay(cx))
     }
+}
+
+/// A rail destination's icon: 20px, muted until it is the page shown.
+fn rail_icon(theme: &Theme, item: &rail::RailItem, active: bool) -> Icon {
+    let colors = &theme.colors;
+    Icon::new(item.icon).size_5().text_color(if active {
+        colors.sidebar_foreground
+    } else {
+        colors.sidebar_muted_foreground
+    })
 }
 
 /// Placeholder screen entry point: every unwritten screen folder calls this.
