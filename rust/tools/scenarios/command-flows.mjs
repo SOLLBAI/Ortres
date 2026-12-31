@@ -5,10 +5,11 @@ import * as NodePath from "node:path";
 
 import { authClient } from "./auth-requests.mjs";
 import { commandsOf } from "./commands.mjs";
-import { makeGitRepository, unwrapExit } from "./harness.mjs";
+import { makeGitRepository, sleep, unwrapExit } from "./harness.mjs";
 import { expect, expectEqual } from "./thread-flows.mjs";
 
 const REPLAY = ["--provider", "devReplay", "--model"];
+const ITEMS_OF_THREE_RUNS = 10;
 const NIGHTFALL =
   '{"name":"Nightfall","appearance":"dark","canvas":"#1a1b26","accent":"#7aa2f7"}\n';
 
@@ -27,7 +28,8 @@ async function projectOf(client, id) {
       "orchestration.subscribeShell",
       {},
       (item) => {
-        if (item.kind !== "snapshot") return;
+        // A second one, with these roots, holds only the projects whose repository is known now.
+        if (item.kind !== "snapshot" || item.resolvedRepositoryIdentityRoots) return;
         found = item.snapshot.projects.find((project) => project.id === id);
         subscription.interrupt();
         resolve();
@@ -63,6 +65,18 @@ const project = {
   },
 };
 
+/** The thread once each run has its checkpoint, which follows after `--wait` has returned. */
+async function shownWithCheckpoints(t3, threadId) {
+  const show = () => t3.json(["thread", "show", threadId, "--json"]);
+  let shown = await show();
+  const deadline = Date.now() + 20_000;
+  while (shown.thread.itemCount < ITEMS_OF_THREE_RUNS && Date.now() < deadline) {
+    await sleep(100);
+    shown = await show();
+  }
+  return shown;
+}
+
 const thread = {
   name: "command-thread",
   async run({ backend }, record) {
@@ -94,7 +108,7 @@ const thread = {
       );
       record("show", await t3.ok(["thread", "show", first.threadId]));
       record("showLast", await t3.ok(["thread", "show", first.threadId, "--messages", "1"]));
-      record("showJson", await t3.json(["thread", "show", first.threadId, "--json"]));
+      record("showJson", await shownWithCheckpoints(t3, first.threadId));
 
       const asking = [...start, "Ask me", ...REPLAY, "question", "--wait"];
       const waits = await t3.ended(2, [...asking, "--json"]);
