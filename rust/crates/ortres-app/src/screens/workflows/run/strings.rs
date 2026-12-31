@@ -1,0 +1,110 @@
+//! Copy of the workflow components of the web app, word for word.
+
+pub const NEEDS_YOU: &str = "Needs you";
+pub const WORKING_STATE: &str = "Working";
+pub const PAUSED: &str = "Paused";
+pub const SLEEPING: &str = "Sleeping";
+pub const WAITING_STATE: &str = "Waiting";
+pub const DONE: &str = "Done";
+pub const STOPPED: &str = "Stopped";
+pub const SKIPPED: &str = "Skipped";
+pub const CANCELLED: &str = "Cancelled";
+pub const FINISHED: &str = "Finished";
+pub const ENDED_EARLY: &str = "Ended early";
+pub const ASKS: &str = "Asks: {question}";
+pub const ASKS_MORE: &str = "Asks: {question} and {more} more";
+pub const STEP_FAILED: &str = "A step failed";
+pub const RUNNING_OWN_STEPS: &str = "Running its own steps";
+pub const STEP_IS_WORKING: &str = "{step} is working";
+pub const SLEEPING_AT: &str = "Sleeping at {step}";
+pub const RUNS_RUN: &str = "Runs {run}";
+pub const RUNS_UNDER_WAY: &str = "{count} runs under way";
+pub const WAITING_FOR: &str = "Waiting for {step}";
+pub const NOT_REGISTERED: &str = "No longer registered on this server";
+pub const PART_OF_OTHERS: &str = "Runs as part of other workflows";
+pub const STARTED_BY_HAND: &str = "Started by hand";
+pub const STARTS_ON: &str = "Starts on {triggers}";
+
+pub const JUST_NOW: &str = "just now";
+pub const MINUTES_AGO: &str = "{count}m ago";
+pub const HOURS_AGO: &str = "{count}h ago";
+pub const DAYS_AGO: &str = "{count}d ago";
+
+pub const NTH_TRY: [&str; 3] = ["1st try", "2nd try", "3rd try"];
+pub const COUNT_TRY: &str = "{count}th try";
+
+pub const STOP: &str = "Stop";
+pub const CANCEL_RUN: &str = "Cancel run";
+pub const CANCEL_CONFIRM: &str = "Cancel {title}? Its agents stop and the run cannot be resumed.";
+pub const CANCEL: &str = "Cancel";
+pub const CONFIRM: &str = "Confirm";
+pub const COULD_NOT_RESUME: &str = "Could not resume the run";
+pub const COULD_NOT_CANCEL: &str = "Could not cancel the run";
+pub const COULD_NOT_ANSWER: &str = "Could not answer the question";
+pub const RUNS: &str = "Runs";
+pub const BACK_TO_RUNS_LIST: &str = "Back to the list of runs";
+pub const PART_OF: &str = "Part of {title}";
+pub const STARTED: &str = "started {when}";
+pub const TOOK: &str = "took {duration}";
+pub const SO_FAR: &str = "{duration} so far";
+pub const VERSION_GONE: &str = "its version is no longer registered";
+pub const WHAT_IT_TOUCHED: &str = "What the run touched";
+pub const LOADING_STEPS: &str = "Loading steps…";
+pub const WHAT_HAPPENED: &str = "What happened";
+pub const NOTHING_YET: &str = "Nothing yet.";
+pub const STEPS_SO_FAR: &str = "Steps so far";
+
+pub const NAMES_AND_MORE: &str = "{names} and {count} more";
+pub const IN_PARALLEL: &str = "{count} in parallel";
+pub const COUNT_RUNNING: &str = "{count} running";
+pub const ASKS_YOU: &str = "Asks you";
+pub const WAITS_FOR_APPROVAL: &str = "waits for your approval";
+pub const STARTING: &str = "starting";
+pub const WORKING: &str = "working";
+pub const WAKES_IN: &str = "wakes in {duration}";
+pub const ABOUT_TO_WAKE: &str = "about to wake";
+pub const WAITING: &str = "waiting";
+pub const RUNNING: &str = "running";
+pub const FAILED: &str = "failed";
+pub const NOBODY_ANSWERED: &str = "nobody answered";
+pub const YOU_SAID: &str = "You said {choice}";
+pub const YOU_SAID_SENTENCE: &str = "You said {choice}.";
+pub const YOU_SAID_REASON: &str = "You said {choice}: {reason}";
+pub const SLEPT: &str = "slept";
+pub const WAITED: &str = "waited";
+pub const RUNNING_FOR: &str = "running for {duration}";
+pub const OPEN_RUN: &str = "Open run";
+pub const QUICK_STEPS: &str = "Quick steps";
+pub const ON_ENVIRONMENT: &str = "on {environment}";
+pub const THREAD_ON: &str = "Thread on {environment}";
+pub const WATCH_LIVE: &str = "Watch live";
+pub const TRANSCRIPT: &str = "Transcript";
+pub const SHOW_LESS: &str = "Show less";
+pub const SHOW_MORE: &str = "Show more";
+
+pub const WHY_IT_PAUSED: &str = "Why it paused";
+pub const PAUSED_AT: &str = "Paused at {step}";
+pub const CANNOT_GO_ON: &str = "cannot go on until its workflow version is registered again";
+pub const WAITS_FOR_RESUME: &str = "waits for you to resume it";
+pub const TRIES_AGAIN_IN: &str = "tries again by itself in {duration}";
+pub const ABOUT_TO_TRY: &str = "about to try again by itself";
+pub const RESUME: &str = "Resume";
+pub const ONLY_FAILED_AGAIN: &str =
+    "Only the failed step runs again; what finished before it is kept.";
+
+pub const ASKED_WAITS: &str = "asked {when} · the run waits for you";
+pub const ADD_A_REASON: &str = "Add a reason";
+pub const ASK_THE_AGENT: &str = "Ask the agent first";
+pub const REASON_PLACEHOLDER: &str = "Why, in a sentence. It goes with whichever answer you pick.";
+
+pub const OPEN_BESIDE_THE_RUN: &str = "Open beside the run";
+pub const CLOSE_TAB: &str = "Close tab";
+pub const CLOSE_THE_PANE: &str = "Close the pane";
+pub const OPEN_FULL_THREAD: &str = "Open as a full thread";
+pub const LOADING: &str = "Loading…";
+pub const NO_LONGER_LISTED: &str = "This run no longer lists it.";
+pub const AGENT: &str = "Agent";
+pub const STEP_TRANSCRIPT: &str = "{step} · transcript";
+pub const THREAD_GONE: &str = "This thread is no longer there.";
+pub const LOADING_THREAD: &str = "Loading the thread…";
+pub const OPEN: &str = "Open";

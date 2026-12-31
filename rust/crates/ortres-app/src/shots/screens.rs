@@ -7,6 +7,26 @@ use gpui_kit::*;
 use ortres_app::screens;
 use ortres_app::theme::Theme;
 
+/// The workflows page on a recorded run; `selected` picks what an address would.
+fn workflows_page(theme: &Theme, open: bool, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|cx| {
+        let recorded = screens::workflows::run::recorded();
+        let mut page = screens::workflows::list::WorkflowsPage::new(theme, cx);
+        let selected = open.then_some(recorded.selected.as_str());
+        page.record(
+            recorded.snapshot,
+            selected,
+            recorded.detail,
+            recorded.threads,
+            recorded.now,
+            cx,
+        );
+        page
+    })
+    .into()
+}
+
 /// A part of a page at its own width, on the page's background.
 struct Part {
     theme: Theme,
@@ -53,6 +73,20 @@ fn on_background(
         view,
     })
     .into()
+}
+
+pub fn workflows(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    workflows_page(theme, false, cx)
+}
+
+pub fn workflows_run(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    workflows_page(theme, true, cx)
+}
+
+pub fn workflows_definitions(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|_| screens::workflows::list::Definitions::recorded(theme))
+        .into()
 }
 
 pub fn sidebar(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
