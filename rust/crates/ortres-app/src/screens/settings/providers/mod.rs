@@ -8,6 +8,7 @@ mod drivers;
 mod editor;
 mod generators;
 mod models;
+mod project;
 mod rules;
 mod setup;
 pub mod strings;
@@ -64,6 +65,9 @@ pub struct ProvidersScreen {
     question: Option<Question>,
     can_write: bool,
     can_manage: bool,
+    /// The project whose provider switches show; `None` for all projects.
+    project: Option<String>,
+    projects: Vec<(String, String)>,
     refreshing: bool,
     updating: HashSet<String>,
     held: HashMap<String, bool>,
@@ -92,6 +96,8 @@ impl ProvidersScreen {
             question: None,
             can_write: true,
             can_manage: true,
+            project: None,
+            projects: Vec::new(),
             refreshing: false,
             updating: HashSet::new(),
             held: HashMap::new(),
@@ -119,6 +125,7 @@ impl ProvidersScreen {
     pub fn live(theme: Theme, cx: &mut Context<Self>) -> Self {
         let mut screen = Self::new(theme, ServerState::read(cx), ready_config(cx));
         screen.read_scopes(cx);
+        screen.projects = project::projects(cx);
         screen.follow_auth(cx);
         screen.follow_setup(cx);
         screen.live = Some(cx.observe_global::<Live>(|this, cx| {
