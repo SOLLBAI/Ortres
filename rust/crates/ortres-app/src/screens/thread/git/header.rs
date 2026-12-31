@@ -343,17 +343,20 @@ impl Header {
                 .child(title)
                 .into_any_element();
         }
-        KitButton::new("header-title")
+        let button = KitButton::new("header-title")
             .child(cut(title.clone()))
             .ghost()
             .xsmall()
-            .flex_shrink_1()
-            .min_w(px(40.))
-            .max_w(px(360.))
+            .w_full()
             .dropdown_caret(true)
             .accessibility_label(strings::THREAD_ACTIONS.replace("{title}", &title))
             .tooltip(title)
-            .dropdown_menu(self.menu(cx))
+            .dropdown_menu(self.menu(cx));
+        // The menu puts the button in a box that does not give way; this one does.
+        div()
+            .min_w(px(40.))
+            .max_w(px(360.))
+            .child(button)
             .into_any_element()
     }
 }
