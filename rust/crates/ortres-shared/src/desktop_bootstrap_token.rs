@@ -54,6 +54,12 @@ fn hex_encode(bytes: &[u8]) -> String {
     encoded
 }
 
+/// What a server that got `secret` answers to a readiness `challenge` of the app that started it.
+pub fn desktop_readiness_proof(secret: &str, challenge: &str) -> String {
+    let message = format!("t3-desktop-readiness:{challenge}");
+    hex_encode(&hmac_sha256(&utf8(secret), &utf8(&message)))
+}
+
 /// `deriveToken`: lowercase hex HMAC-SHA256 of `t3-desktop-bootstrap:{window}`.
 pub fn derive_token(secret: &str, window: i64) -> String {
     let message = format!("t3-desktop-bootstrap:{window}");

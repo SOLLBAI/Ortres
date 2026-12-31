@@ -7,16 +7,55 @@ use ortres_client::thread_commands::uuid_v4;
 use serde_json::{Value, json};
 
 use super::draft::{Notice, Outgoing};
-use super::send::{Launch, SendError, Workspace, launch, upload_all};
+use super::send::{Launch, SendError, Workspace, launch, strategy, upload_all};
 use super::state::Composer;
 use super::strings as copy;
+use crate::data::DataError;
 
+const MAY_HAVE_STARTED: &str =
+    "The previous request may have started. Open its thread to check before sending again.";
+
+#[derive(Default)]
 struct Outcome {
     started: usize,
     /// The models whose thread did not start.
     failed: Vec<Value>,
-    /// The first of them, and why.
-    error: Option<(String, SendError)>,
+    /// Their names, and why each did not.
+    errors: Vec<(String, String)>,
+    /// What the draft is put back with.
+    first: Option<SendError>,
+    uncertain: Vec<String>,
+}
+
+impl Outcome {
+    fn fail(&mut self, model: Value, error: SendError) {
+        let name = model["model"].as_str().unwrap_or_default().to_owned();
+        self.errors.push((name, error.to_string()));
+        self.first.get_or_insert(error);
+        self.failed.push(model);
+    }
+}
+
+/// Every model that failed by name, and each reason once, or per model where they differ.
+fn failures(errors: &[(String, String)]) -> (String, String) {
+    let names: Vec<&str> = errors.iter().map(|(name, _)| name.as_str()).collect();
+    let title = format!("Could not start {}", names.join(", "));
+    let same = errors.windows(2).all(|pair| pair[0].1 == pair[1].1);
+    let detail = match errors.first() {
+        Some((_, why)) if same => why.clone(),
+        _ => {
+            let lines = errors.iter().map(|(name, why)| format!("{name}: {why}"));
+            lines.collect::<Vec<_>>().join("\n")
+        }
+    };
+    (title, detail)
+}
+
+/// One message to one model of one project.
+fn submission(project: &str, model: &Value, text: &str) -> String {
+    let instance = model["instanceId"].as_str().unwrap_or_default();
+    let slug = model["model"].as_str().unwrap_or_default();
+    format!("{project}\n{instance}\n{slug}\n{text}")
 }
 
 /// Every thread gets a worktree, whatever the branch bar says for a single one.
@@ -59,6 +98,7 @@ impl Composer {
         let chosen = self.new_workspace(&project, cx);
         let workspace = own_worktree(chosen, &project, branch);
         let cwd = project.str("workspaceRoot").map(str::to_owned);
+        let uncertain = self.uncertain.clone();
         self.ask(
             cx,
             |data| async move {
@@ -71,6 +111,13 @@ impl Composer {
                 if refs.get("isRepo") == Some(&json!(false)) {
                     return Err(SendError::Refused(copy::SEVERAL_NEED_GIT));
                 }
+                // Settled once, so that a failure below is one of the launch itself.
+                let workspace = match workspace {
+                    Workspace::Worktree { .. } => {
+                        Workspace::Chosen(strategy(&data, workspace).await?)
+                    }
+                    workspace => workspace,
+                };
                 let mut attachments = outgoing.attachments;
                 if !attachments.is_empty() {
                     let commands = data.thread_commands()?;
@@ -79,12 +126,13 @@ impl Composer {
                         held.stored = Some(stored);
                     }
                 }
-                let mut outcome = Outcome {
-                    started: 0,
-                    failed: Vec::new(),
-                    error: None,
-                };
+                let mut outcome = Outcome::default();
                 for model in models {
+                    let key = submission(project.id(), &model, &text);
+                    if uncertain.contains(&key) {
+                        outcome.fail(model, SendError::Refused(MAY_HAVE_STARTED));
+                        continue;
+                    }
                     let message = Launch {
                         thread_id: uuid_v4()?,
                         project_id: project.id().to_owned(),
@@ -100,11 +148,11 @@ impl Composer {
                     match launch(data.clone(), message).await {
                         Ok(()) => outcome.started += 1,
                         Err(error) => {
-                            if outcome.error.is_none() {
-                                let name = model["model"].as_str().unwrap_or_default();
-                                outcome.error = Some((name.to_owned(), error));
+                            // The request left, and a lost answer looks like a refusal.
+                            if matches!(error, SendError::Data(DataError::Rpc { .. })) {
+                                outcome.uncertain.push(key);
                             }
-                            outcome.failed.push(model);
+                            outcome.fail(model, error);
                         }
                     }
                 }
@@ -120,12 +168,12 @@ impl Composer {
                     1 => Some("Started 1 thread in background".to_owned()),
                     count => Some(format!("Started {count} threads in background")),
                 };
-                match outcome.error {
-                    Some((model, error)) => {
+                this.uncertain.extend(outcome.uncertain);
+                match outcome.first {
+                    Some(error) => {
                         this.picks.fanout = Some(outcome.failed);
-                        let why = error.to_string();
                         this.sent(Err(error), window, cx);
-                        let title = format!("Could not start {model}");
+                        let (title, why) = failures(&outcome.errors);
                         this.report(Notice::error(title).detail(why), window, cx);
                     }
                     None => {

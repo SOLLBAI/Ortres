@@ -7,6 +7,8 @@
 pub mod alert;
 pub mod assets;
 pub mod badge;
+pub mod brand;
+mod brand_marks;
 pub mod button;
 pub mod choice;
 pub mod closing_positioner;
@@ -29,6 +31,7 @@ pub mod tooltip;
 pub use alert::{Alert, AlertSurface, AlertVariant, Failed};
 pub use assets::{Assets, stop_icon};
 pub use badge::{Badge, BadgeSize, BadgeVariant};
+pub use brand::BrandIcon;
 pub use button::{
     Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone,
     InlineTouchTarget,

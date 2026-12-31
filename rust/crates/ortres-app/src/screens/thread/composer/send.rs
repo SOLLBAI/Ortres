@@ -190,7 +190,7 @@ fn base_branch(refs: &Value) -> Option<&str> {
         .as_str()
 }
 
-async fn strategy(data: &Data, workspace: Workspace) -> Result<Value, SendError> {
+pub(super) async fn strategy(data: &Data, workspace: Workspace) -> Result<Value, SendError> {
     let (cwd, from_origin, repositories) = match workspace {
         Workspace::Local => return Ok(json!({ "type": "root" })),
         Workspace::Chosen(strategy) => return Ok(strategy),

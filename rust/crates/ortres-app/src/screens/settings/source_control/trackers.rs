@@ -186,7 +186,8 @@ impl SourceControlScreen {
         let is_usable = is_connected && text(tracker, "account").is_some();
         let is_open = self.open.contains(&id);
         let dot = if is_usable { Dot::Good } else { Dot::Muted };
-        let title = name_line(IconName::CircleDot, dot, name, theme)
+        let kind = id.split('/').next().unwrap_or_default();
+        let title = name_line(kind, IconName::CircleDot, dot, name, theme)
             .children(
                 text(tracker, "workspace")
                     .map(|workspace| small(theme).child(workspace.to_owned())),

@@ -20,7 +20,7 @@ use crate::live::commands::{holds, new_id, notify, notify_failure, now_ms, reaso
 use crate::live::{self, Live};
 use crate::shell::navigate;
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant};
+use crate::ui::{BrandIcon, Button, ButtonSize, ButtonVariant};
 
 /// What of the server the page draws.
 #[derive(Clone, Debug, Default)]
@@ -715,11 +715,14 @@ impl WelcomeView {
             .min_h(px(if compact { 36. } else { 40. }))
             .when(!compact, |row| row.py_1())
             .child(
-                row_icon(theme).child(Icon::new(IconName::Bot).size(px(if compact {
-                    16.
-                } else {
-                    18.
-                }))),
+                row_icon(theme).child(match BrandIcon::of(&provider.driver) {
+                    Some(mark) => mark
+                        .size(px(if compact { 16. } else { 18. }))
+                        .into_any_element(),
+                    None => Icon::new(IconName::Bot)
+                        .size(px(if compact { 16. } else { 18. }))
+                        .into_any_element(),
+                }),
             )
             .child(
                 v_flex()

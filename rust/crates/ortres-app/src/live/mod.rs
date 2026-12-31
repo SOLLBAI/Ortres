@@ -367,6 +367,19 @@ pub fn follow<V: 'static>(
     })
 }
 
+/// Connects to the server this app runs itself, or signs in to it again.
+pub fn use_session(cx: &mut App, address: &str, token: &str) -> Result<(), LiveError> {
+    if !cx.has_global::<Live>() {
+        cx.set_global(Live::offline());
+    }
+    cx.update_global::<Live, _>(|live, cx| {
+        live.data_for_connecting(cx)?
+            .connect(LOCAL_ENVIRONMENT, address, token)?;
+        live.web_base_url = Some(address.to_owned());
+        Ok(())
+    })
+}
+
 /// Applies and saves preferences under the web app's `ClientSettings` names. Every screen that
 /// follows [`Live`] sees them at once, also when the file could not be written.
 pub fn save_preferences(cx: &mut App, changes: &[(&str, Value)]) -> Result<(), PreferencesError> {

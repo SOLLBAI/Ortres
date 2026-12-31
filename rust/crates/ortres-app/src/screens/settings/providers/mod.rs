@@ -28,6 +28,7 @@ use super::connected::{
 use crate::data::DataError;
 use crate::live::{self, Live};
 use crate::theme::Theme;
+use crate::ui::BrandIcon;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::dialog::AlertDialog;
 use crate::ui::select::{Select, SelectOption, SelectSize};
@@ -398,26 +399,32 @@ impl ProvidersScreen {
         }
     }
 
-    /// The first letter in a box tinted by the instance's accent colour.
+    /// The brand's mark, else the first letter, framed in the instance's accent colour.
     fn mark(&self, row: &Row) -> Div {
         let accent = text(&row.instance, "accentColor")
             .and_then(rules::accent_color)
             .and_then(|color| Rgba::try_from(color).ok())
             .map(Hsla::from);
-        let letter = row.definition().map_or(row.driver.as_str(), |it| it.label);
-        div()
+        let brand = BrandIcon::of(&row.driver);
+        let face = div()
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
             .size_6()
             .rounded(self.theme.sizes.radius_md)
-            .bg(self.theme.colors.muted)
             .text_sm()
-            .when_some(accent, |mark, accent| {
-                mark.border_1().border_color(accent).text_color(accent)
-            })
-            .child(letter.chars().take(1).collect::<String>())
+            .when_some(accent, |face, accent| {
+                face.border_1().border_color(accent).text_color(accent)
+            });
+        match brand {
+            Some(brand) => face.child(brand.size(px(18.))),
+            None => {
+                let letter = row.definition().map_or(row.driver.as_str(), |it| it.label);
+                face.bg(self.theme.colors.muted)
+                    .child(letter.chars().take(1).collect::<String>())
+            }
+        }
     }
 
     fn list_row(&self, row: &Row, selected: bool, cx: &mut Context<Self>) -> AnyElement {

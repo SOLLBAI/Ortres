@@ -138,6 +138,8 @@ pub struct MonitorProcess {
     pub cpu_percent: f64,
     pub cpu_time_ms: f64,
     pub rss_bytes: u64,
+    pub child_pids: Vec<u64>,
+    pub io_semantics: String,
     pub io_read_bytes: u64,
     pub io_write_bytes: u64,
     pub io_read_bytes_per_second: f64,
@@ -225,6 +227,12 @@ pub struct BackgroundActivity {
     pub provider_health_seconds: u32,
     pub active_host_power_seconds: u32,
     pub idle_host_power_seconds: u32,
+    /// The values differ from the profile's own.
+    pub advanced: bool,
+    pub pause_when_host_locked: bool,
+    pub pause_when_host_low_power: bool,
+    pub pause_when_client_low_power: bool,
+    pub pause_when_on_battery: bool,
 }
 
 pub const DEFAULT_BACKGROUND_ACTIVITY: BackgroundActivity = BackgroundActivity {
@@ -234,6 +242,11 @@ pub const DEFAULT_BACKGROUND_ACTIVITY: BackgroundActivity = BackgroundActivity {
     provider_health_seconds: 60,
     active_host_power_seconds: 30,
     idle_host_power_seconds: 120,
+    advanced: false,
+    pause_when_host_locked: true,
+    pause_when_host_low_power: true,
+    pause_when_client_low_power: true,
+    pause_when_on_battery: false,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -441,7 +454,25 @@ impl DiagnosticsModel {
                     if let Some(profile) = value.as_str() {
                         self.background.profile = profile.to_owned();
                         self.background.mixed = false;
+                        self.background.advanced = false;
                     }
+                }
+                "sharedPolicy" => {
+                    if let Some(profile) = value.as_str() {
+                        self.background.profile = profile.to_owned();
+                    }
+                }
+                "pauseWhenHostLocked" => {
+                    self.background.pause_when_host_locked = value == &Value::Bool(true);
+                }
+                "pauseWhenHostLowPower" => {
+                    self.background.pause_when_host_low_power = value == &Value::Bool(true);
+                }
+                "pauseWhenClientLowPower" => {
+                    self.background.pause_when_client_low_power = value == &Value::Bool(true);
+                }
+                "pauseWhenOnBattery" => {
+                    self.background.pause_when_on_battery = value == &Value::Bool(true);
                 }
                 "gitFetchIntervalSeconds" => {
                     if let Some(seconds) = value.as_u64() {
@@ -598,7 +629,14 @@ fn parse_monitor_process(value: &Value) -> MonitorProcess {
         command: text(value, "command").unwrap_or_default(),
         cpu_percent: number(value, "cpuPercent"),
         cpu_time_ms: number(value, "cpuTimeMs"),
-        rss_bytes: unsigned(value, "rssBytes"),
+        rss_bytes: unsigned(value, "residentBytes").max(unsigned(value, "rssBytes")),
+        child_pids: value["childPids"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_u64)
+            .collect(),
+        io_semantics: text(value, "ioSemantics").unwrap_or_default(),
         io_read_bytes: unsigned(value, "ioReadBytes"),
         io_write_bytes: unsigned(value, "ioWriteBytes"),
         io_read_bytes_per_second: number(value, "ioReadBytesPerSecond"),
@@ -724,6 +762,11 @@ fn parse_background(value: &Value) -> BackgroundActivity {
         provider_health_seconds: unsigned(value, "providerHealthSeconds").max(1) as u32,
         active_host_power_seconds: unsigned(value, "activeHostPowerSeconds").max(1) as u32,
         idle_host_power_seconds: unsigned(value, "idleHostPowerSeconds").max(1) as u32,
+        advanced: value["advanced"] == true,
+        pause_when_host_locked: value["pauseWhenHostLocked"] != false,
+        pause_when_host_low_power: value["pauseWhenHostLowPower"] != false,
+        pause_when_client_low_power: value["pauseWhenClientLowPower"] != false,
+        pause_when_on_battery: value["pauseWhenOnBattery"] == true,
     }
 }
 

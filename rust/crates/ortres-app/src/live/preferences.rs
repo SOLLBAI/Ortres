@@ -70,6 +70,11 @@ impl Preferences {
     }
 
     /// Applies at once, even when saving fails.
+    /// Another file of this app, in the folder of the preferences.
+    pub fn beside(&self, name: &str) -> Option<PathBuf> {
+        Some(self.path.as_ref()?.with_file_name(name))
+    }
+
     pub(super) fn set(&mut self, changes: &[(&str, Value)]) -> Result<(), PreferencesError> {
         if !self.values.is_object() {
             self.values = Value::Object(Map::new());

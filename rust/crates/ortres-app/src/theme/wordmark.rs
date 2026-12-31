@@ -75,6 +75,33 @@ fn draw(tone: &Tone) -> Arc<Image> {
     Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()))
 }
 
+static DARK_FLAT: LazyLock<Arc<Image>> = LazyLock::new(|| draw(&Tone { glow: 0., ..CHROME }));
+static LIGHT_FLAT: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    draw(&Tone {
+        glow: 0.,
+        ..GRAPHITE
+    })
+});
+
+/// The mark of the sidebar's head, from `assets/brand/ortres-mark.svg`.
+static MARK: LazyLock<Arc<Image>> = LazyLock::new(|| {
+    let svg = include_bytes!("../../assets/ortres-mark.svg");
+    Arc::new(Image::from_bytes(ImageFormat::Svg, svg.to_vec()))
+});
+
+pub fn mark() -> Img {
+    img(Arc::clone(&MARK))
+}
+
+/// The wordmark without its glow, 20 px high, as beside the mark in the sidebar.
+pub fn small_wordmark(cx: &App) -> Img {
+    let image = match Theme::installed(cx).appearance {
+        Appearance::Light => &LIGHT_FLAT,
+        Appearance::Dark => &DARK_FLAT,
+    };
+    img(Arc::clone(image)).h_5().w(px(20. * SIZE.0 / SIZE.1))
+}
+
 pub fn wordmark(cx: &App) -> Img {
     let image = match Theme::installed(cx).appearance {
         Appearance::Light => &LIGHT,
