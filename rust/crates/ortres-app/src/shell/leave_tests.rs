@@ -254,3 +254,68 @@ fn a_draft_stays_when_the_theme_changes(cx: &mut TestAppContext) {
     });
     assert_ne!(settings(&app), before, "settings are built again");
 }
+
+fn quits(app: &mut Open<'_>) -> usize {
+    app.cx.update(|_, cx| {
+        cx.try_global::<crate::app::quit::tests::Quits>()
+            .map_or(0, |quits| quits.0)
+    })
+}
+
+#[gpui_kit::test]
+fn quitting_with_changed_settings_asks_once_and_waits_for_the_answer(cx: &mut TestAppContext) {
+    let mut app = open(cx);
+    app.change_a_setting();
+    let quit = |app: &mut Open<'_>| {
+        app.cx.update(|_, cx| crate::app::quit::request(cx));
+        app.draw();
+    };
+    quit(&mut app);
+    quit(&mut app);
+    assert!(app.asks());
+    assert_eq!(quits(&mut app), 0);
+    app.click("agents-confirm-cancel");
+    assert!(!app.asks(), "one question for two presses");
+    assert_eq!(quits(&mut app), 0);
+
+    quit(&mut app);
+    app.click("agents-confirm-action");
+    assert_eq!(quits(&mut app), 1);
+}
+
+#[gpui_kit::test]
+fn closing_the_window_on_a_draft_of_a_workflow_file_asks(cx: &mut TestAppContext) {
+    let mut app = open(cx);
+    let shell = app.shell.clone();
+    app.cx.update(|window, cx| {
+        shell.update(cx, |_, cx| super::window::watch(window, cx));
+    });
+    app.go("/workflows");
+    app.page::<WorkflowsPage>()
+        .update(app.cx, |page, cx| page.begin_draft(cx));
+    app.draw();
+
+    assert!(!app.cx.simulate_close(), "the close button");
+    app.draw();
+    app.click("workflow-leave-cancel");
+    app.run(CommandAction::CloseWindow);
+    assert_eq!(app.cx.update(|_, cx| cx.windows().len()), 1);
+    assert_eq!(quits(&mut app), 0);
+    // Without the tray icon closing the window is quitting.
+    app.click("workflow-leave-confirm");
+    assert_eq!(quits(&mut app), 1);
+}
+
+#[gpui_kit::test]
+fn a_clean_page_does_not_hold_up_a_quit_or_a_close(cx: &mut TestAppContext) {
+    let mut app = open(cx);
+    let shell = app.shell.clone();
+    app.cx.update(|window, cx| {
+        shell.update(cx, |_, cx| super::window::watch(window, cx));
+    });
+    app.go(TEAM);
+    app.cx.update(|_, cx| crate::app::quit::request(cx));
+    app.draw();
+    assert_eq!(quits(&mut app), 1);
+    assert!(app.cx.simulate_close());
+}

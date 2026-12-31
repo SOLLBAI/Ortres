@@ -165,7 +165,7 @@ pub fn watch<V: 'static>(window: &mut Window, cx: &mut Context<V>) {
     .detach();
     window.on_window_should_close(cx, |window, cx| {
         save(window.window_bounds(), cx);
-        true
+        crate::app::quit::should_close(window, cx)
     });
 }
 

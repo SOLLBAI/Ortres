@@ -59,7 +59,7 @@ pub fn start(cx: &mut App) {
             cx.update(|cx| match command {
                 TrayCommand::Open => super::window::open(cx),
                 TrayCommand::Update => super::update_offer::click(cx),
-                TrayCommand::Quit => cx.quit(),
+                TrayCommand::Quit => super::quit::request(cx),
             });
         }
     })

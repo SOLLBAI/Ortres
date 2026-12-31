@@ -216,6 +216,41 @@ pub fn at_home(cx: &App) -> bool {
     shell.is_some_and(|shell| shell.read(cx).route().pathname() == "/")
 }
 
+fn open_shell(cx: &App) -> Option<Entity<Shell>> {
+    cx.try_global::<OpenShell>().and_then(|it| it.0.upgrade())
+}
+
+/// Whether the window's page holds a draft that closing it would lose.
+pub fn has_draft(cx: &App) -> bool {
+    open_shell(cx).is_some_and(|shell| {
+        let guard = shell.read(cx).pages.guard("main");
+        guard.is_some_and(|guard| (guard.unsaved)(cx))
+    })
+}
+
+/// Has the page with a draft ask whether to drop it, and call `go` on a yes. `false` when
+/// there is no draft.
+pub fn ask_about_draft(go: Proceed, cx: &mut App) -> bool {
+    if !has_draft(cx) {
+        return false;
+    }
+    let Some(shell) = open_shell(cx) else {
+        return false;
+    };
+    shell.update(cx, |shell, cx| {
+        let Some(guard) = shell.pages.guard("main") else {
+            return false;
+        };
+        // The question is the page's, so a sheet over it goes first.
+        if lies_on_sheet(shell.navigator.route()) {
+            shell.navigator.close_modal();
+            cx.notify();
+        }
+        (guard.ask)(go, cx);
+        true
+    })
+}
+
 /// Closes the page that lies over another one and goes back to that one.
 pub fn close_modal(cx: &mut App) {
     cx.defer(|cx| {
@@ -912,7 +947,9 @@ impl Shell {
             CommandAction::ZoomOut => self.apply_zoom(-1.0, cx),
             CommandAction::ZoomReset => self.set_zoom(1.0, cx),
             CommandAction::Reload => window.refresh(),
-            CommandAction::CloseWindow => window.remove_window(),
+            CommandAction::CloseWindow => {
+                crate::app::quit::close_window(window.window_handle(), cx)
+            }
             CommandAction::Noop => {}
         }
     }
@@ -994,7 +1031,7 @@ impl Shell {
             MenuAction::ZoomIn => self.apply_zoom(1.0, cx),
             MenuAction::ZoomOut => self.apply_zoom(-1.0, cx),
             MenuAction::ActualSize => self.set_zoom(1.0, cx),
-            MenuAction::CloseWindow => window.remove_window(),
+            MenuAction::CloseWindow => crate::app::quit::close_window(window.window_handle(), cx),
         }
     }
 
