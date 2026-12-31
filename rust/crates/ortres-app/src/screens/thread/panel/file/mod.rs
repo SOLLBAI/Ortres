@@ -26,11 +26,12 @@ use serde_json::json;
 
 use self::document::DocumentView;
 use self::lines::{Lines, LinesView};
-use self::load::{Content, Kind, Place, read, show};
+use self::load::{Content, Kind, Place, attachment, read, show};
 use self::media::ImageView;
 use self::save::Saves;
 use self::table::TableView;
 use self::table::notebook::NotebookView;
+use super::shared::Folder;
 use super::shared::{
     READ_FILES, WRITE_FILES, failed, folder, is_absolute, is_connected, loading, may, message,
     notice, preference, tool_button, toolbar,
@@ -60,6 +61,8 @@ pub fn render(
 pub fn part(_: &Entity<ThreadContext>, _: &mut Window, _: &mut App) -> Option<AnyView> {
     None
 }
+
+pub use self::load::attachment_path;
 
 /// The view of the file at `path`, scrolled to `line`, which counts from 1.
 pub fn open(
@@ -173,7 +176,16 @@ impl FileView {
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let context = self.context.read(cx);
-        let place = folder(context, cx).and_then(|folder| {
+        let is_attachment = attachment(&self.path).is_some();
+        // An attachment is not in the thread's folder.
+        let folder = match is_attachment {
+            true => Some(Folder {
+                cwd: String::new(),
+                project: String::new(),
+            }),
+            false => folder(context, cx),
+        };
+        let place = folder.and_then(|folder| {
             self.project = folder.project;
             Some(Place {
                 thread_id: context.thread_id()?.to_owned(),
@@ -195,7 +207,12 @@ impl FileView {
             self.place = place;
             self.body = Body::Loading;
             self.load(cx);
-        } else if self.place.is_some() && can_read && turn_ended && !self.saves.is_dirty() {
+        } else if self.place.is_some()
+            && can_read
+            && turn_ended
+            && !is_attachment
+            && !self.saves.is_dirty()
+        {
             self.load(cx);
         }
         self.apply_access(window, cx);
@@ -224,7 +241,7 @@ impl FileView {
     }
 
     fn can_edit(&self, cx: &App) -> bool {
-        !is_absolute(&self.path) && may(WRITE_FILES, cx)
+        !is_absolute(&self.path) && attachment(&self.path).is_none() && may(WRITE_FILES, cx)
     }
 
     /// Follows the permission and the wrapping of lines.
@@ -602,7 +619,8 @@ impl FileView {
         let muted = theme.colors.muted_foreground;
         let project =
             (!is_absolute(&self.path) && !self.project.is_empty()).then_some(self.project.as_str());
-        let parts = self.path.split(['/', '\\']).filter(|part| !part.is_empty());
+        let path = attachment(&self.path).map_or(self.path.as_str(), |(_, name)| name);
+        let parts = path.split(['/', '\\']).filter(|part| !part.is_empty());
         let crumbs: Vec<&str> = project.into_iter().chain(parts).collect();
         let last = crumbs.len().saturating_sub(1);
         div()
@@ -667,7 +685,7 @@ impl FileView {
             Body::Loading => loading("file-loading", strings::LOADING),
             Body::Failed(error) => failed(
                 "file-failed",
-                format!("{error} {}", self.path),
+                format!("{error} {}", super::shared::file_name(&self.path)),
                 Theme::installed(cx),
                 cx.listener(|this, _, _, cx| {
                     this.body = Body::Loading;

@@ -300,7 +300,7 @@ async fn socket(
         .append_pair("hostId", &target.host_id)
         .append_pair("wsTicket", &ticket);
     // The URL holds the ticket, so no error that could name it is kept.
-    let (mut socket, _) = tokio_tungstenite::connect_async(url.as_str())
+    let mut socket = super::tls::open_socket(&url, None, false)
         .await
         .map_err(|_: SocketError| ())?;
     // Touches made for the last connection are not meant for this one.

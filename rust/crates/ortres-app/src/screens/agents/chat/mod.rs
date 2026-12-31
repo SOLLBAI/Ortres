@@ -683,6 +683,7 @@ impl Chat {
                 Textarea::new(&self.input)
                     .appearance(false)
                     .bordered(false)
+                    .text_xs()
                     .disabled(!self.workspace.read(cx).can_edit())
                     .aria_label(label),
             )

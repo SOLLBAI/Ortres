@@ -1,6 +1,7 @@
 //! The browser tab of the right panel.
 
 pub mod frame;
+mod history;
 pub mod keys;
 pub mod model;
 #[cfg(any(test, feature = "shots"))]

@@ -1,10 +1,13 @@
 //! The browser tab on a recorded frame, for pictures and tests. No server is asked.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use gpui_kit::*;
 use ortres_client::connection::{Controller, PreviewControl, PreviewEvent};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::history::Visit;
 use super::model;
 use super::view::{BrowserView, Connect, Wire};
 use crate::screens::thread::page::{PanelTab, ThreadContext};
@@ -84,6 +87,10 @@ impl BrowserView {
         self.size = Some((4096, 4096));
         let events = match scene {
             Scene::Connected => connected(),
+            Scene::Failed => connected()
+                .into_iter()
+                .filter(|event| !matches!(event, PreviewEvent::Frame(_)))
+                .collect(),
             _ => vec![PreviewEvent::Connecting],
         };
         self.set_connect(replay(events));
@@ -97,12 +104,30 @@ impl BrowserView {
                 "description": "ERR_CONNECTION_REFUSED",
             })),
             Scene::Empty => {
-                self.servers = model::local_servers(&json!({ "servers": [
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_or(0, |time| time.as_millis() as i64);
+                self.visits = vec![
+                    Visit {
+                        url: "http://localhost:5173/cart".to_owned(),
+                        title: Some("Cart".to_owned()),
+                        at: now - 5 * 60_000,
+                    },
+                    Visit {
+                        url: "https://example.com/docs".to_owned(),
+                        title: None,
+                        at: now - 3 * 3_600_000,
+                    },
+                ];
+                self.servers = model::local_servers(
+                    &json!({ "servers": [
                     { "host": "localhost", "port": 5173, "url": "http://localhost:5173",
                       "processName": "vite" },
                     { "host": "localhost", "port": 8080, "url": "http://localhost:8080",
                       "processName": null },
-                ] }));
+                ] }),
+                    &[],
+                );
                 return;
             }
         };

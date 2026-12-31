@@ -1,11 +1,9 @@
-#![allow(dead_code)]
-
 //! Settings → Agent profiles (S5, #4169), following
 //! `apps/web/src/components/settings/AgentProfilesSettings.tsx` and
 //! `agentProfilesSettings.logic.ts`.
 //!
-//! Data comes from `fixture.json` in this folder (no real names, paths or secrets).
-//! Every server mutation and navigation goes through one `AgentProfileAction` callback (F4).
+//! The list follows `agentProfiles.subscribe`; each change is one `AgentProfileAction`.
+//! `fixture.json` is for tests and pictures.
 
 pub mod strings;
 mod view;
@@ -18,6 +16,8 @@ use std::sync::Arc;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use super::connected::{ServerState, holds_scope, ready_config};
+use crate::data::{LOCAL_ENVIRONMENT, PROVIDERS_MANAGE};
 use crate::theme::Theme;
 
 pub use strings as copy;
@@ -86,7 +86,7 @@ pub struct AgentProfile {
     pub instructions_length: u64,
     pub runtime_mode: Option<String>,
     pub interaction_mode: Option<String>,
-    pub model_selection: Option<String>,
+    pub model_selection: Option<Value>,
     pub accent_color: Option<String>,
     pub archived_at: Option<String>,
     pub revision: String,
@@ -136,9 +136,37 @@ pub struct AgentProfileFields {
     pub accent_color: Option<String>,
     pub description: Option<String>,
     pub instructions: String,
-    pub model_selection: Option<String>,
+    pub model_selection: Option<Value>,
     pub runtime_mode: Option<String>,
     pub interaction_mode: Option<String>,
+}
+
+impl AgentProfileFields {
+    /// The input of `agentProfiles.create`; absent fields are left out.
+    pub fn to_input(&self) -> Value {
+        let mut input = json!({ "name": self.name, "instructions": self.instructions });
+        for (key, value) in [
+            ("icon", self.icon.clone().map(Value::from)),
+            ("accentColor", self.accent_color.clone().map(Value::from)),
+            ("description", self.description.clone().map(Value::from)),
+            ("modelSelection", self.model_selection.clone()),
+            ("runtimeMode", self.runtime_mode.clone().map(Value::from)),
+            (
+                "interactionMode",
+                self.interaction_mode.clone().map(Value::from),
+            ),
+        ] {
+            if let Some(value) = value {
+                input[key] = value;
+            }
+        }
+        input
+    }
+}
+
+/// Whether a field may still hold `text` (`maxLength` counts UTF-16 units).
+pub fn fits(text: &str, max_length: usize) -> bool {
+    text.encode_utf16().count() <= max_length
 }
 
 pub const EMPTY_AGENT_PROFILE_DRAFT: AgentProfileDraft = AgentProfileDraft {
@@ -305,7 +333,6 @@ pub struct AgentProfilesModel {
     pub archived_open: HashSet<String>,
     pub menus_open: Option<String>,
     pub confirm_delete: Option<DeleteTarget>,
-    pub toast_error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -358,7 +385,6 @@ impl AgentProfilesModel {
             archived_open: HashSet::new(),
             menus_open: None,
             confirm_delete: None,
-            toast_error: None,
         }
     }
 
@@ -382,6 +408,41 @@ impl AgentProfilesModel {
         let mut model = Self::recorded();
         model.environments.clear();
         model
+    }
+
+    /// The active server's profiles; `latest` is what the subscription sent last.
+    pub fn from_server(
+        state: &ServerState,
+        label: &str,
+        can_manage: bool,
+        latest: Option<&Value>,
+        error: Option<String>,
+    ) -> Self {
+        let connected = *state == ServerState::Ready;
+        let mut environment = latest.cloned().unwrap_or_else(|| json!({}));
+        environment["environmentId"] = json!(LOCAL_ENVIRONMENT);
+        environment["label"] = json!(label);
+        environment["connected"] = json!(connected);
+        environment["canManage"] = json!(can_manage);
+        match (latest, error) {
+            (Some(_), _) => environment["state"] = json!("loaded"),
+            (None, Some(error)) => {
+                environment["state"] = json!("failed");
+                environment["error"] = json!(error);
+            }
+            (None, None) => environment["state"] = json!("loading"),
+        }
+        Self::from_fixture(&json!({ "environments": [environment] }))
+    }
+
+    /// The list and the access as `server` has them; what is open here stays.
+    pub fn follow(&mut self, server: Self) -> bool {
+        if self.environments == server.environments && self.access == server.access {
+            return false;
+        }
+        self.environments = server.environments;
+        self.access = server.access;
+        true
     }
 
     pub fn can_create(&self) -> bool {
@@ -582,10 +643,6 @@ impl AgentProfilesModel {
         })
     }
 
-    pub fn set_error(&mut self, message: String) {
-        self.toast_error = Some(message);
-    }
-
     pub fn clear_archive_result(&mut self, id: &str) {
         self.busy.remove(id);
     }
@@ -708,9 +765,8 @@ fn parse_profile(profile: &Value) -> AgentProfile {
             .map(str::to_owned),
         model_selection: profile
             .get("modelSelection")
-            .and_then(|selection| selection.get("model"))
-            .and_then(Value::as_str)
-            .map(str::to_owned),
+            .filter(|selection| selection.is_object())
+            .cloned(),
         accent_color: profile
             .get("accentColor")
             .and_then(Value::as_str)
@@ -748,16 +804,30 @@ pub fn open_screen(
     })
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "S5";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    let theme = shell.theme().clone();
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        AgentProfilesScreen::live(theme, cx)
+    })
+}
+
+/// What the server says about itself for this page, without the profiles.
+fn server(cx: &App) -> (ServerState, String, bool) {
+    let label = ready_config(cx)
+        .and_then(|config| config["environment"]["label"].as_str().map(str::to_owned))
+        .unwrap_or_default();
+    (
+        ServerState::read(cx),
+        label,
+        holds_scope(PROVIDERS_MANAGE, cx),
+    )
 }
 
 #[cfg(test)]

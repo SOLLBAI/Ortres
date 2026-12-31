@@ -7,6 +7,7 @@ use ortres_client::connection::{Controller, PreviewControl, PreviewEvent};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::history;
 use super::keys::DomKey;
 use super::model::{self, Nav, Sessions};
 use super::recorded::{loaded, session};
@@ -191,10 +192,13 @@ fn maps_a_point_onto_the_page_drawn_whole_and_centred() {
 
 #[test]
 fn lists_local_servers_by_port() {
-    let servers = model::local_servers(&json!({ "servers": [
+    let servers = model::local_servers(
+        &json!({ "servers": [
         { "host": "localhost", "port": 8080, "url": "http://localhost:8080", "processName": null },
         { "host": "localhost", "port": 5173, "url": "http://localhost:5173", "processName": "vite" },
-    ] }));
+    ] }),
+        &[],
+    );
     let rows: Vec<_> = servers
         .iter()
         .map(|server| (server.title.as_str(), server.address.as_str()))
@@ -233,4 +237,54 @@ fn names_keys_as_the_dom_does() {
     assert_eq!(DomKey::read("enter", None).text(false), Some("\r"));
     assert_eq!(DomKey::read("space", None).text(false), Some(" "));
     assert_eq!(DomKey::read("c", None).text(true), None);
+}
+
+#[test]
+fn a_scripts_address_comes_first_and_is_opened_as_written() {
+    let configured = model::bounded_urls(
+        [
+            "http://localhost:8080/admin",
+            "https://example.com",
+            "ftp://localhost",
+        ]
+        .into_iter(),
+    );
+    assert_eq!(configured, ["http://localhost:8080/admin"]);
+    let list = json!({ "configuredUrlProbing": false, "servers": [
+        { "host": "localhost", "port": 5173, "url": "http://localhost:5173", "processName": "vite" },
+        { "host": "127.0.0.1", "port": 8080, "url": "http://127.0.0.1:8080", "processName": "api" },
+    ] });
+    let servers = model::local_servers(&list, &configured);
+    let urls: Vec<_> = servers.iter().map(|server| server.url.as_str()).collect();
+    assert_eq!(
+        urls,
+        ["http://localhost:8080/admin", "http://localhost:5173"]
+    );
+}
+
+#[test]
+fn keeps_one_visit_for_an_address_without_its_password() {
+    let mut visits = Vec::new();
+    history::record(&mut visits, "http://user:secret@localhost:5173/cart", 1);
+    history::record(&mut visits, "https://example.com/", 2);
+    assert!(history::name(
+        &mut visits,
+        "http://127.0.0.1:5173/cart",
+        " Cart "
+    ));
+    history::record(&mut visits, "http://127.0.0.1:5173/cart", 3);
+    let kept: Vec<_> = visits
+        .iter()
+        .map(|visit| (history::label(&visit.url), visit.title.as_deref(), visit.at))
+        .collect();
+    assert_eq!(
+        kept,
+        [
+            ("127.0.0.1:5173/cart".to_owned(), Some("Cart"), 3),
+            ("example.com".to_owned(), None, 2),
+        ]
+    );
+    assert!(!format!("{visits:?}").contains("secret"));
+    let stored = history::write(None, "project", &visits);
+    assert_eq!(history::read(Some(&stored), "project"), visits);
 }

@@ -34,6 +34,8 @@ pub struct Source<'a> {
     /// `config.scratchWorkspaceRoot`.
     pub scratch_root: Option<&'a str>,
     pub issues: bool,
+    /// Workflows are on in the server's Labs.
+    pub workflows: bool,
     /// The server organizes projects and this connection may change them.
     pub can_pin: bool,
     pub now_ms: i64,
@@ -181,6 +183,62 @@ impl<'a> Source<'a> {
             issues.shortcut = Some("issues.open");
             actions.push(issues);
         }
+        if self.workflows {
+            actions.push(item(
+                "action:workflows",
+                strings::OPEN_WORKFLOWS,
+                IconName::Workflow,
+                Run::Navigate("/workflows".to_owned()),
+                &[
+                    "workflows",
+                    "workflow",
+                    "runs",
+                    "automation",
+                    "definitions",
+                    "schedule",
+                ],
+            ));
+        }
+        let mut usage = item(
+            "action:usage",
+            strings::OPEN_USAGE,
+            IconName::ChartNoAxesColumn,
+            Run::Navigate("/usage".to_owned()),
+            &[
+                "usage",
+                "use",
+                "tokens",
+                "cost",
+                "spend",
+                "limits",
+                "stats",
+                "analytics",
+            ],
+        );
+        usage.shortcut = Some("usage.open");
+        actions.push(usage);
+        actions.push(item(
+            "action:agents",
+            strings::OPEN_AGENTS,
+            IconName::Bot,
+            Run::Navigate("/agents".to_owned()),
+            &["agents", "agent workspace", "team", "ai team"],
+        ));
+        actions.push(item(
+            "action:marketplace",
+            strings::OPEN_MARKETPLACE,
+            IconName::Store,
+            Run::Navigate("/marketplace".to_owned()),
+            &[
+                "marketplace",
+                "store",
+                "install",
+                "tools",
+                "skills",
+                "mcp",
+                "resources",
+            ],
+        ));
         actions.push(item(
             "action:settings",
             strings::OPEN_SETTINGS,
@@ -205,6 +263,32 @@ impl<'a> Source<'a> {
                 },
                 &["pin", "unpin", "project"],
             ));
+        }
+        if let Some(project) = self.current_project() {
+            let mut settings = item(
+                "action:project-settings",
+                strings::PROJECT_SETTINGS,
+                IconName::Folder,
+                Run::Navigate(format!(
+                    "/settings/projects?project={}",
+                    encode(project.id())
+                )),
+                &[
+                    "project",
+                    "settings",
+                    "name",
+                    "icon",
+                    "scripts",
+                    "model",
+                    "workspace",
+                    "grouping",
+                    "checkout",
+                    "remove",
+                    "t3.json",
+                ],
+            );
+            settings.description = project.str("title").map(str::to_owned);
+            actions.push(settings);
         }
         actions
     }

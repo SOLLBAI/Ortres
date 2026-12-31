@@ -27,8 +27,6 @@ pub enum Tone {
     Muted,
     Error,
     Markdown,
-    /// A patch: its lines are colored by what they do.
-    Patch,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,7 +47,7 @@ impl Block {
         let count = text.bytes().filter(|byte| *byte == b'\n').count();
         let is_long = text.len() > MAX_WHOLE_BYTES || count > MAX_WHOLE_LINES;
         let mut lines = Vec::new();
-        if is_long || tone == Tone::Patch {
+        if is_long {
             let mut start = 0;
             for line in text.split_inclusive('\n') {
                 let end = start + line.trim_end_matches(['\n', '\r']).len();
@@ -97,28 +95,31 @@ fn is_summarized(value: &Value) -> bool {
         && value.get("summary").is_some_and(Value::is_string)
 }
 
-/// `turnItemNeedsDetailFetch`, and the patch of a file change, which the web app opens in a panel
-/// this app does not have.
+/// `turnItemDetailRevision`
+pub fn revision(item: &Row) -> String {
+    let is_live = matches!(
+        item.str("status"),
+        Some("idle" | "pending" | "running" | "waiting")
+    );
+    if is_live {
+        "live".to_owned()
+    } else {
+        item.str("updatedAt").unwrap_or_default().to_owned()
+    }
+}
+
+/// `turnItemNeedsDetailFetch`
 pub fn fetch(thread: &Arc<str>, id: &Arc<str>, item: &Row) -> Option<Fetch> {
     let is_omitted = item.get("outputOmitted") == Some(&Value::Bool(true));
     let needs = match item.str("type") {
         Some("command_execution") => is_omitted,
         Some("dynamic_tool") => is_omitted || item.get("input").is_some_and(is_summarized),
-        Some("file_change") => item.str("status") != Some("failed"),
         _ => false,
     };
-    let is_live = matches!(
-        item.str("status"),
-        Some("idle" | "pending" | "running" | "waiting")
-    );
     needs.then(|| Fetch {
         thread: Arc::clone(thread),
         item: Arc::clone(id),
-        revision: if is_live {
-            "live".to_owned()
-        } else {
-            item.str("updatedAt").unwrap_or_default().to_owned()
-        },
+        revision: revision(item),
     })
 }
 
@@ -162,13 +163,6 @@ pub fn output(item: &Row, notes: &Notes) -> Vec<Block> {
         Some("dynamic_tool") => {
             let text = item.get("output").and_then(dynamic_output);
             blocks.extend(text.map(|text| Block::new(text, Tone::Muted)));
-        }
-        Some("file_change") => {
-            let patch = item
-                .str("diffStr")
-                .filter(|patch| !js_trim(patch).is_empty());
-            blocks.extend(patch.map(|patch| Block::new(patch, Tone::Patch)));
-            return blocks;
         }
         _ => {}
     }

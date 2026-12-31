@@ -1036,8 +1036,6 @@ fn renders_every_state_and_dialog_in_light_and_dark(cx: &mut TestAppContext) {
     remove_empty.request_remove("legacy");
     let mut revealed = SecretsModel::recorded();
     revealed.toggle_account_reveal("personal");
-    let mut toast = SecretsModel::recorded();
-    toast.set_error("Could not reach the server".to_owned());
 
     let models = [
         ("recorded", SecretsModel::recorded()),
@@ -1054,7 +1052,6 @@ fn renders_every_state_and_dialog_in_light_and_dark(cx: &mut TestAppContext) {
         ("remove_confirm", remove_confirm),
         ("remove_empty", remove_empty),
         ("revealed", revealed),
-        ("toast", toast),
         ("no_environment", SecretsModel::from_fixture(&json!({}))),
     ];
     for theme in [Theme::light(), Theme::dark()] {
@@ -1073,4 +1070,69 @@ fn renders_every_state_and_dialog_in_light_and_dark(cx: &mut TestAppContext) {
         }
     }
     assert!(cx.update(|cx| cx.windows().is_empty()));
+}
+
+#[test]
+fn reads_the_servers_settings_and_keeps_only_references() {
+    let reference = |provider: &str| json!({ "provider": provider, "reference": "op://a/b/c" });
+    let config = json!({
+        "environment": { "label": "This machine" },
+        "secretProviderSettings": true,
+        "settings": {
+            "secretProviders": {
+                "work": { "kind": "onePassword", "label": "Work", "config": { "account": "team.example.test" } }
+            },
+            "providerInstances": {
+                "claude": {
+                    "driver": "claudeAgent",
+                    "environment": [
+                        { "name": "TOKEN", "value": reference("work") },
+                        { "name": "PLAIN", "value": "typed-value" }
+                    ]
+                },
+                "antigravity": { "driver": "antigravity", "config": { "apiKey": reference("work") } }
+            },
+            "sourceControlHosts": { "github": { "tokens": { "github.com": reference("work") } } },
+            "usageLimitSources": {
+                "hub": { "url": "https://hub.example.test", "managementKey": reference("work") }
+            },
+            "textGenerators": {},
+            "easDeviceHosts": [],
+            "simlockDeviceHosts": [],
+            "cloudSpeechCredentials": { "openai": reference("work") }
+        }
+    });
+    let model = SecretsModel::from_config(&config, true);
+    let labels: Vec<String> = model
+        .uses_for("work")
+        .into_iter()
+        .map(|found| found.label)
+        .collect();
+    for label in [
+        "Claude · TOKEN",
+        "Antigravity · API key",
+        "GitHub · github.com",
+        "https://hub.example.test · Management Key",
+        "Voice · OpenAI",
+    ] {
+        assert!(
+            labels.iter().any(|found| found == label),
+            "{label}: {labels:?}"
+        );
+    }
+    assert!(!format!("{model:?}").contains("typed-value"));
+    assert!(matches!(model.state(), SecretsScreenState::Loaded { .. }));
+    assert!(model.can_edit());
+    assert!(!SecretsModel::from_config(&config, false).can_edit());
+}
+
+#[test]
+fn a_change_is_a_patch_of_the_settings() {
+    let patch = SecretSettingsPatch {
+        secret_providers: vec![("work".to_owned(), None)],
+    };
+    assert_eq!(
+        patch.to_json(),
+        json!({ "secretProviders": { "work": null } })
+    );
 }

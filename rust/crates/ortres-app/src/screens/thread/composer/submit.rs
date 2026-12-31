@@ -11,8 +11,10 @@ use ortres_client::provider_skills::find_provider;
 use ortres_client::store::ThreadStatus;
 use ortres_client::thread_commands::{StopTurn, uuid_v4};
 use ortres_client::thread_title::derive_thread_title_seed;
+use ortres_shared::composer_context_legacy::upgrade_legacy_context_message::format_composer_context_reference;
 use ortres_shared::composer_context_references::{
-    ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, composer_context_references_to_labels,
+    ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, collect_composer_context_references,
+    composer_context_references_to_labels,
 };
 use ortres_shared::js_text::{en_us_integer, js_trim};
 use serde_json::Value;
@@ -147,8 +149,12 @@ impl Composer {
         let can_start_fresh = self.can_start_fresh(cx);
         let draft = self.draft(&BoxId::Thread, window, cx);
         let outgoing = draft.start_sending(window, cx);
-        let context = used_contexts(&outgoing.contexts, &outgoing.text);
-        let prompt = js_trim(&outgoing.text).to_owned();
+        let mut context = used_contexts(&outgoing.contexts, &outgoing.text);
+        let mut prompt = js_trim(&outgoing.text).to_owned();
+        if let Some(record) = &outgoing.reply_to {
+            prompt = replying(record, &prompt);
+            context.push(record.clone());
+        }
         let names: Vec<(bool, &str)> = (outgoing.attachments.iter())
             .map(|held| (held.is_image, held.name.as_str()))
             .collect();
@@ -396,4 +402,15 @@ impl Composer {
         };
         self.ask(cx, |data| deliver(data, message), Self::sent);
     }
+}
+/// `withReplyReference`: the message starts with the chip of the response it answers.
+fn replying(record: &Value, prompt: &str) -> String {
+    let id = record["contextId"].as_str().unwrap_or_default();
+    let has_chip = collect_composer_context_references(prompt)
+        .iter()
+        .any(|reference| *reference.context_id == *id);
+    if has_chip {
+        return prompt.to_owned();
+    }
+    format!("{} {prompt}", format_composer_context_reference(record))
 }

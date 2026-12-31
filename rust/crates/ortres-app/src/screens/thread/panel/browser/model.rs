@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use ortres_shared::preview::is_loopback_host;
 use serde_json::Value;
 
 use super::strings;
@@ -79,6 +80,7 @@ fn text(value: &Value, key: &str) -> String {
 pub struct Session {
     pub tab_id: String,
     pub nav: Nav,
+    pub title: String,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     /// `PreviewViewportSetting`, as it goes back to the server.
@@ -98,6 +100,10 @@ impl Session {
         Some(Self {
             tab_id,
             nav: value.get("navStatus").map(Nav::read).unwrap_or_default(),
+            title: value
+                .get("navStatus")
+                .map(|nav| text(nav, "title"))
+                .unwrap_or_default(),
             can_go_back: flag("canGoBack"),
             can_go_forward: flag("canGoForward"),
             viewport: value
@@ -265,31 +271,74 @@ pub struct LocalServer {
     pub url: String,
 }
 
-/// The servers of a `DiscoveredLocalServerList`, by port.
-pub fn local_servers(list: &Value) -> Vec<LocalServer> {
-    let mut servers: Vec<(u64, LocalServer)> = list
+/// The host and port of an address on this computer; every name of it counts as one.
+fn local_port(url: &str) -> Option<u64> {
+    let (scheme, rest) = url.split_once("://")?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if !port.ends_with(']') => (host, port.parse().ok()?),
+        _ => (authority, if scheme == "http" { 80 } else { 443 }),
+    };
+    (matches!(scheme, "http" | "https") && is_loopback_host(host)).then_some(port)
+}
+
+/// `boundConfiguredLocalServerUrls`: the project's script addresses the server may be asked for.
+pub fn bounded_urls<'a>(urls: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut bounded = Vec::<String>::new();
+    for url in urls {
+        let fits = url.len() <= 2048 && url.trim() == url && local_port(url).is_some();
+        if fits && bounded.len() < 32 && !bounded.iter().any(|held| held == url) {
+            bounded.push(url.to_owned());
+        }
+    }
+    bounded
+}
+
+/// The servers of a `DiscoveredLocalServerList`: those of the project's scripts first, then by
+/// port.
+pub fn local_servers(list: &Value, configured: &[String]) -> Vec<LocalServer> {
+    // A server that does not ask configured addresses itself is opened at the written one.
+    let probes = list.get("configuredUrlProbing").and_then(Value::as_bool) != Some(false);
+    let mut servers: Vec<(bool, u64, LocalServer)> = list
         .get("servers")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|server| {
             let port = server.get("port")?.as_u64()?;
+            let host = server.get("host")?.as_str()?;
+            let written = configured
+                .iter()
+                .find(|url| is_loopback_host(host) && local_port(url) == Some(port));
+            let url = match written {
+                Some(url) if !probes => url.clone(),
+                _ => server.get("url")?.as_str()?.to_owned(),
+            };
             let title = server
                 .get("processName")
                 .and_then(Value::as_str)
                 .unwrap_or(strings::LISTENING);
-            Some((
-                port,
-                LocalServer {
-                    title: title.to_owned(),
-                    address: format!("{}:{port}", server.get("host")?.as_str()?),
-                    url: server.get("url")?.as_str()?.to_owned(),
-                },
-            ))
+            let server = LocalServer {
+                title: title.to_owned(),
+                address: format!("{host}:{port}"),
+                url,
+            };
+            Some((written.is_none(), port, server))
         })
         .collect();
-    servers.sort_by_key(|(port, _)| *port);
-    servers.into_iter().map(|(_, server)| server).collect()
+    servers.sort_by_key(|(scanned, port, _)| (*scanned, *port));
+    servers.into_iter().map(|(_, _, server)| server).collect()
+}
+
+/// `just now`, `5m ago`, `3h ago`, `2d ago`.
+pub fn ago(then_ms: i64, now_ms: i64) -> String {
+    let minutes = (now_ms - then_ms).max(0) / 60_000;
+    match minutes {
+        0 => strings::JUST_NOW.to_owned(),
+        1..60 => format!("{minutes}m ago"),
+        60..1440 => format!("{}h ago", minutes / 60),
+        _ => format!("{}d ago", minutes / 1440),
+    }
 }
 
 /// `friendlyUnreachableReason`

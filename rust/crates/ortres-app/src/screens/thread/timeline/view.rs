@@ -19,7 +19,9 @@ use ortres_client::timeline::ToolCallVisibility;
 use serde_json::{Value, json};
 
 use super::clock::{Clock, now_ms};
+use super::failure::Recoveries;
 use super::images::Images;
+use super::rewind::{Rewinding, Targets};
 use super::rows::{Edit, RowKind, Rows, TimelineRow};
 use super::texts::Texts;
 use super::tools::detail::{Fetch, Fetched};
@@ -27,10 +29,11 @@ use super::visits::Visits;
 use super::words::I18n;
 use super::{status, strings};
 use crate::live::{self, Live};
+use crate::screens::thread::composer::reply;
 use crate::screens::thread::composer::state::Composer;
 use crate::screens::thread::find::FindMatch;
 use crate::screens::thread::find::minimap::Minimap;
-use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent, ToolDiff};
 use crate::screens::thread::requests::ApprovalsShown;
 use crate::shell::navigate;
 use crate::theme::Theme;
@@ -47,7 +50,7 @@ const END_SLACK: Pixels = px(4.);
 
 /// `TEAM_SESSION_THREAD_TAG`
 const TEAM_SESSION_TAG: &str = "agents-team-session";
-const DISPATCH: &str = "orchestration.dispatchCommand";
+pub(super) const DISPATCH: &str = "orchestration.dispatchCommand";
 
 /// Work that the reader asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,6 +91,9 @@ pub struct TimelineView {
     /// The item to scroll to once it is loaded.
     revealing: Option<String>,
     pub(super) forking: Option<String>,
+    pub(super) targets: Targets,
+    pub(super) rewinding: Option<Rewinding>,
+    pub(super) recoveries: Recoveries,
     pub(super) problem: Option<String>,
     /// Answers the approval rows.
     pub(super) composer: Option<Entity<Composer>>,
@@ -185,6 +191,9 @@ impl TimelineView {
             revealing: None,
             forking: None,
             problem: None,
+            targets: Targets::default(),
+            rewinding: None,
+            recoveries: Recoveries::default(),
             composer: None,
             approvals: ApprovalsShown::default(),
             visits: Visits::default(),
@@ -284,6 +293,10 @@ impl TimelineView {
         }
         self.follow_sync(false, cx);
         self.sync(cx);
+        if self.targets.follow(&self.shown) {
+            cx.notify();
+        }
+        self.follow_rewind(cx);
         self.follow_timer(cx);
         if self.revealing.is_some() {
             self.try_reveal(cx);
@@ -586,6 +599,33 @@ impl TimelineView {
             format!("/settings/scheduled-tasks?environmentId={environment}&taskId={task}"),
             cx,
         );
+    }
+
+    /// Makes the next message a reply to the response of `row`.
+    pub(super) fn reply(&mut self, row: &TimelineRow, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((composer, context)) = self.composer.clone().zip(self.context.as_ref()) else {
+            return;
+        };
+        let context = context.read(cx);
+        let ids = context.environment_id().zip(context.thread_id());
+        let record = ids.and_then(|(environment_id, thread_id)| {
+            reply::record(&reply::Response {
+                environment_id,
+                thread_id,
+                message_id: row.item.str("messageId")?,
+                item_id: &row.key.item,
+                text: row.whole_text(),
+            })
+        });
+        if let Some(record) = record {
+            composer.update(cx, |composer, cx| composer.reply(record, window, cx));
+        }
+    }
+
+    pub(super) fn open_diff(&mut self, diff: ToolDiff, cx: &mut App) {
+        if let Some(context) = &self.context {
+            context.update(cx, |context, cx| context.show_diff(diff, cx));
+        }
     }
 
     pub(super) fn open_panel(&mut self, tab: PanelTab, cx: &mut App) {

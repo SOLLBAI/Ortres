@@ -16,7 +16,9 @@ futures = "0.3"
 getrandom = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["stream", "json", "http2", "rustls-tls-manual-roots"] }
 tokio = { version = "1", default-features = false, features = ["rt", "net", "macros", "sync", "time"] }
-tokio-tungstenite = "0.27"
+# `rustls` and the `__rustls` features trust nothing by themselves; see `connection/tls.rs`.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-tungstenite = { version = "0.27", features = ["__rustls-tls"] }
 
 [dev-dependencies]
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "test-util", "io-util"] }
