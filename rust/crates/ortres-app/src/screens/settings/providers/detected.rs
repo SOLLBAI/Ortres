@@ -2,7 +2,6 @@
 //! Follows `DetectedHarnessesSection.tsx` and `DetectedHarnessesSection.logic.ts`.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
@@ -211,7 +210,7 @@ impl ProvidersScreen {
         self.save_titled(&row, next, failure.into(), cx);
     }
 
-    fn set_hidden(&mut self, id: &str, hide: bool, cx: &mut Context<Self>) {
+    fn hide_harness(&mut self, id: &str, hide: bool, cx: &mut Context<Self>) {
         let mut ids = hidden(cx);
         ids.retain(|it| it != id);
         if hide {
@@ -467,7 +466,7 @@ impl ProvidersScreen {
                 .child(
                     button("hide", copy::HIDE, ButtonVariant::GhostMuted).on_click(cx.listener(
                         move |this, _: &ClickEvent, _, cx| {
-                            this.set_hidden(&toggled, !is_hidden, cx);
+                            this.hide_harness(&toggled, !is_hidden, cx);
                         },
                     )),
                 )
