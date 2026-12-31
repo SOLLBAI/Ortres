@@ -37,6 +37,7 @@ fn under(words: impl IntoElement, theme: &Theme) -> Div {
     div()
         .mt(px(2.))
         .text_size(theme.typography.text_4xs)
+        .line_height(px(8.))
         .text_color(theme.colors.muted_foreground)
         .child(words)
 }
@@ -582,6 +583,7 @@ impl Chat {
                             .flex()
                             .gap_1()
                             .text_size(small)
+                            .line_height(px(14.))
                             .child(
                                 div()
                                     .truncate()
@@ -607,7 +609,10 @@ impl Chat {
                             .bg(theme.colors.card)
                             .px_3()
                             .py_2()
-                            .text_xs()
+                            // The web's chat Markdown has its own size in the small bubble.
+                            .text_sm()
+                            .line_height(px(22.75))
+                            .text_color(theme.colors.foreground.opacity(0.9))
                             .child(markdown_view(
                                 SharedString::from(format!("chat-text-{id}")),
                                 source,

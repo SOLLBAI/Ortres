@@ -304,6 +304,7 @@ pub fn field(
 pub fn caption(label: impl Into<SharedString>) -> Div {
     div()
         .text_xs()
+        .line_height(px(16.))
         .font_weight(FontWeight::MEDIUM)
         .child(label.into())
 }
@@ -358,6 +359,7 @@ impl Group {
             .child(
                 div()
                     .text_sm()
+                    .line_height(px(20.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.title),
             )
@@ -365,6 +367,7 @@ impl Group {
                 this.child(
                     div()
                         .text_xs()
+                        .line_height(relative(1.625))
                         .text_color(theme.colors.muted_foreground)
                         .child(hint),
                 )
