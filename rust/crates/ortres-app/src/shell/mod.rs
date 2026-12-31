@@ -83,7 +83,7 @@ pub struct Shell {
     _live: Subscription,
     _appearance: Subscription,
     _own_server: Subscription,
-    _notifications: Entity<notifications::Coordinator>,
+    _notifications: [Subscription; 2],
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
 }
@@ -191,7 +191,7 @@ impl Shell {
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
         let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
-        let notifications = notifications::start(window, cx);
+        let notifications = notifications::attach(window, cx);
         let updates = cx.new(updates::Updates::new);
         Self {
             navigator: Navigator::new(Route::parse("/")),
