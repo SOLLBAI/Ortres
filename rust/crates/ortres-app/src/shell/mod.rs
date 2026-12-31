@@ -287,6 +287,11 @@ impl Shell {
         if crate::screens::welcome::held(cx) {
             return;
         }
+        // Only the hosted web app has this page; the others redirect.
+        let route = match route.pathname() {
+            "/approve-agent" => Route::parse("/"),
+            _ => route,
+        };
         let route = self.navigator.navigate(route);
         self.open_menu = None;
         self.open_placeholder_if_needed(&route, cx);
