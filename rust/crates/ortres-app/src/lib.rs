@@ -54,6 +54,8 @@ pub fn run(options: live::Options) {
         .with_assets(AllAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            // What the system files the app's notifications under.
+            cx.set_app_identity("com.sollbai.ortres", "Ortres");
             live::Live::start(&options, cx);
             cx.activate(true);
             open_app_window(cx).detach_and_log_err(cx);

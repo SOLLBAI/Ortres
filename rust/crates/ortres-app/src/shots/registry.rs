@@ -46,6 +46,30 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::script_editor,
     },
     ScreenShot {
+        id: "command-palette",
+        build: crate::screens::command_palette,
+    },
+    ScreenShot {
+        id: "command-palette-search",
+        build: crate::screens::command_palette_search,
+    },
+    ScreenShot {
+        id: "notifications",
+        build: crate::screens::notifications,
+    },
+    ScreenShot {
+        id: "updates",
+        build: crate::screens::updates,
+    },
+    ScreenShot {
+        id: "snooze-date",
+        build: crate::screens::snooze_date,
+    },
+    ScreenShot {
+        id: "snooze-duration",
+        build: crate::screens::snooze_duration,
+    },
+    ScreenShot {
         id: "controls",
         build: crate::foundation::controls,
     },

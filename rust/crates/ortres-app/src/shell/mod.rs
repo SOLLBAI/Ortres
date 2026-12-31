@@ -66,6 +66,9 @@ pub struct Shell {
     views: HashMap<&'static str, (String, AnyView)>,
     connection: Option<ConnectionStatus>,
     _live: Subscription,
+    _notifications: Entity<notifications::Coordinator>,
+    /// Provider updates, at the foot of the sidebar.
+    updates: Entity<updates::Updates>,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -108,6 +111,8 @@ impl Shell {
                 cx.notify();
             }
         });
+        let notifications = notifications::start(window, cx);
+        let updates = cx.new(updates::Updates::new);
         Self {
             navigator: Navigator::new(Route::parse("/")),
             sidebar_open: true,
@@ -125,6 +130,8 @@ impl Shell {
             views: HashMap::new(),
             connection: Live::get(cx).and_then(Live::connection),
             _live: live,
+            _notifications: notifications,
+            updates,
         }
     }
 
@@ -356,6 +363,11 @@ impl Shell {
             CommandAction::OpenOverlay(screen_id) => {
                 if screen_id == "U7" {
                     self.navigate_to_screen("U7", cx);
+                } else if screen_id == palette::SCREEN_ID {
+                    self.open_menu = None;
+                    let route = self.route().clone();
+                    palette::open(&self.theme, &route, window, cx);
+                    cx.notify();
                 } else {
                     // Panels and overlays share the page they belong to; the web
                     // app opens the same page until that screen is written.
@@ -782,6 +794,7 @@ impl Shell {
                     .child(new_project),
             )
             .child(div().flex_1().min_h_0().w_full().child(threads))
+            .child(self.updates.clone())
             .into_any_element()
     }
 

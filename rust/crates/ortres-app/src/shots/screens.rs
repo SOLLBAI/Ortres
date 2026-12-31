@@ -86,6 +86,77 @@ pub fn script_editor(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyVie
     on_background(theme, theme.colors.popover, Some(512.), view, cx)
 }
 
+fn palette(theme: &Theme, typed: &str, window: &mut Window, cx: &mut App) -> AnyView {
+    let own = theme.clone();
+    let view = cx.new(|cx| ortres_app::shell::palette::Palette::recorded(own, typed, window, cx));
+    on_background(theme, theme.colors.popover, Some(576.), view.into(), cx)
+}
+
+pub fn command_palette(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    palette(theme, "", window, cx)
+}
+
+pub fn command_palette_search(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    palette(theme, "re", window, cx)
+}
+
+struct Toasts(Vec<AnyView>);
+
+impl Render for Toasts {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_3()
+            .p_4()
+            .children(self.0.clone())
+    }
+}
+
+pub fn notifications(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use ortres_app::shell::notifications::{rules::Kind, strings, toast};
+
+    let shown = [
+        (Kind::Completion, false, strings::THREAD_COMPLETED),
+        (Kind::Input, false, strings::APPROVAL_NEEDED),
+        (Kind::Input, true, strings::THREAD_FAILED),
+    ];
+    let toasts = shown
+        .into_iter()
+        .map(|(kind, failed, title)| {
+            let (body, tag) = ("Draw the chat composer".to_owned(), title.to_owned());
+            cx.new(|_| toast(kind, failed, title, body, tag, "/".to_owned()))
+                .into()
+        })
+        .collect();
+    let view = cx.new(|_| Toasts(toasts));
+    part(theme, Some(416.), view.into(), cx)
+}
+
+pub fn updates(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    let view = cx.new(ortres_app::shell::updates::Updates::recorded);
+    on_background(theme, theme.colors.sidebar, Some(288.), view.into(), cx)
+}
+
+fn snooze_form(
+    theme: &Theme,
+    mode: screens::snooze::Mode,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let view = cx.new(|cx| screens::snooze::SnoozeForm::recorded(mode, window, cx));
+    on_background(theme, theme.colors.popover, Some(448.), view.into(), cx)
+}
+
+pub fn snooze_date(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    snooze_form(theme, screens::snooze::Mode::Date, window, cx)
+}
+
+pub fn snooze_duration(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    snooze_form(theme, screens::snooze::Mode::Duration, window, cx)
+}
+
 macro_rules! recorded {
     ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
         pub fn $name(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
