@@ -173,10 +173,10 @@ fn doc(state: &State) -> Value {
 }
 
 /// What this port answers and what the web answered.
-fn repeat(call: &Value) -> (Value, Value) {
+fn repeat(call: &Value, ids: &[String]) -> (Value, Value) {
     let (args, result) = (&call["args"], &call["result"]);
     let input = &args[1];
-    let mut ids: VecDeque<String> = texts(&call["ids"]).into();
+    let mut ids: VecDeque<String> = ids.to_vec().into();
     let mut extra = 0;
     let mut new_id = || {
         ids.pop_front().unwrap_or_else(|| {
@@ -220,6 +220,14 @@ fn repeat(call: &Value) -> (Value, Value) {
                 reports_task_ids: texts(&input["reportsTaskIds"]),
             };
             start_request(&mut state, start, &mut stamp);
+            if input["threadId"].is_null() {
+                // The runtime always names the session; some of the web's tests do not.
+                for request in &mut state.group_requests {
+                    if Some(request.id.as_str()) == input["requestId"].as_str() {
+                        request.thread_id = None;
+                    }
+                }
+            }
             (doc(&state), doc(&self::state(result)))
         }
         "settleGroupRequest" => {
@@ -418,6 +426,45 @@ fn repeat(call: &Value) -> (Value, Value) {
     }
 }
 
+/// Every order of the new ids a call drew.
+fn orders(ids: &[String]) -> Vec<Vec<String>> {
+    if ids.len() < 2 || ids.len() > 5 {
+        return vec![ids.to_vec()];
+    }
+    let mut all = Vec::new();
+    for at in 0..ids.len() {
+        let mut rest = ids.to_vec();
+        let first = rest.remove(at);
+        for mut order in orders(&rest) {
+            order.insert(0, first.clone());
+            all.push(order);
+        }
+    }
+    all
+}
+
+/// How this port's answer differs from the web's. It is free which new id is drawn first, so the
+/// order that comes closest counts.
+fn compared(call: &Value) -> Vec<String> {
+    let ids = texts(&call["ids"]);
+    let known: HashSet<String> = ids.iter().cloned().collect();
+    let mut closest: Option<Vec<String>> = None;
+    for order in orders(&ids) {
+        let (ours, theirs) = repeat(call, &order);
+        let ours = plain(&ours, &known, &mut HashMap::new());
+        let theirs = plain(&theirs, &known, &mut HashMap::new());
+        let mut found = Vec::new();
+        differences(&ours, &theirs, "", &mut found);
+        if found.is_empty() {
+            return found;
+        }
+        if closest.as_ref().is_none_or(|best| found.len() < best.len()) {
+            closest = Some(found);
+        }
+    }
+    closest.unwrap_or_default()
+}
+
 /// The first few places where two values differ.
 fn differences(ours: &Value, theirs: &Value, path: &str, out: &mut Vec<String>) {
     match (ours, theirs) {
@@ -435,6 +482,9 @@ fn differences(ours: &Value, theirs: &Value, path: &str, out: &mut Vec<String>) 
                 differences(a, b, &format!("{path}[{at}]"), out);
             }
         }
+        // The web's own clock, and `NaN` for the place of an agent that a test gave none.
+        _ if theirs == "now" => {}
+        _ if theirs.is_null() && (path.ends_with(".x") || path.ends_with(".y")) => {}
         _ if ours != theirs => out.push(format!("{path}\n    ours   {ours}\n    theirs {theirs}")),
         _ => {}
     }
@@ -447,12 +497,7 @@ fn the_rules_answer_as_the_web_app_does() {
     let mut wrong = Vec::new();
     for (at, call) in list(&recorded["calls"]).iter().enumerate() {
         let call = whole(call, values);
-        let (ours, theirs) = repeat(&call);
-        let ids = texts(&call["ids"]).into_iter().collect();
-        let ours = plain(&ours, &ids, &mut HashMap::new());
-        let theirs = plain(&theirs, &ids, &mut HashMap::new());
-        let mut found = Vec::new();
-        differences(&ours, &theirs, "", &mut found);
+        let mut found = compared(&call);
         if !found.is_empty() {
             found.truncate(6);
             wrong.push(format!(
