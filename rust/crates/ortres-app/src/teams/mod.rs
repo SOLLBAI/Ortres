@@ -5,6 +5,7 @@
 //! same work. This carries out what the rules ask for and tells them what the sessions say.
 
 mod calls;
+mod cleanup;
 mod session;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
@@ -17,6 +18,7 @@ use std::time::Duration;
 use gpui_kit::*;
 use ortres_client::connection::{ConnectionStatus, RpcError, Session};
 use ortres_client::store::{OpenThread, Row, ThreadState};
+use ortres_shared::team_runtime::deletion::PurgedMember;
 use ortres_shared::team_runtime::runtime::{CallError, Effect, Facts, Notice, Runtime};
 use ortres_shared::team_runtime::state::State;
 use ortres_shared::team_runtime::workflow::Harness;
@@ -45,6 +47,11 @@ pub enum TeamEvent {
         project_id: String,
         notice: Notice,
     },
+    /// The worktree of a member whose team is gone could not be removed.
+    WorktreeKept {
+        project_id: String,
+        agent_name: String,
+    },
     /// The document could not be read; without an error, this version does not understand it.
     Unread {
         project_id: String,
@@ -57,6 +64,7 @@ impl TeamEvent {
         match self {
             Self::Changed { project_id }
             | Self::Told { project_id, .. }
+            | Self::WorktreeKept { project_id, .. }
             | Self::Unread { project_id, .. } => project_id,
         }
     }
@@ -76,6 +84,10 @@ struct Project {
     read_at: i64,
     /// The conversations that have older messages on the server.
     older: Vec<String>,
+    /// Members of teams that are gone, until their worktree is looked for.
+    cleared: Vec<PurgedMember>,
+    /// Left sessions with a command under way, or with one that failed.
+    handled: HashSet<String>,
 }
 
 /// A command whose answer got lost with the connection.
@@ -155,6 +167,8 @@ impl Teams {
                 was_ready: false,
                 read_at: 0,
                 older: Vec::new(),
+                cleared: Vec::new(),
+                handled: HashSet::new(),
             };
             self.projects.insert(project_id.to_owned(), project);
             self.tell_facts(project_id, cx);
@@ -287,6 +301,7 @@ impl Teams {
         let Some(project) = self.projects.get_mut(project_id) else {
             return;
         };
+        let mut has_cleared = false;
         for effect in project.runtime.take_effects() {
             match effect {
                 Effect::Call(id, call) => {
@@ -308,6 +323,10 @@ impl Teams {
                         cx,
                     );
                 }
+                Effect::Tell(Notice::Cleared(members)) => {
+                    project.cleared.extend(members);
+                    has_cleared = true;
+                }
                 Effect::Tell(notice) => cx.emit(TeamEvent::Told {
                     project_id: project_id.to_owned(),
                     notice,
@@ -327,7 +346,8 @@ impl Teams {
             }
         }
         let (version, ready) = (project.runtime.version(), project.runtime.is_ready());
-        if (project.version, project.was_ready) != (version, ready) {
+        let changed = (project.version, project.was_ready) != (version, ready);
+        if changed {
             (project.version, project.was_ready) = (version, ready);
             cx.emit(TeamEvent::Changed {
                 project_id: project_id.to_owned(),
@@ -339,6 +359,12 @@ impl Teams {
             self.look_at_threads(project_id, cx);
         }
         self.set_clock(cx);
+        if has_cleared {
+            self.clear_worktrees(project_id, cx);
+        }
+        if changed {
+            self.sweep_sessions(project_id, cx);
+        }
     }
 
     fn set_clock(&mut self, cx: &mut Context<Self>) {
@@ -487,6 +513,10 @@ impl Teams {
             let ids: Vec<String> = self.projects.keys().cloned().collect();
             for id in ids {
                 self.tell_facts(&id, cx);
+                if !same_rows {
+                    self.clear_worktrees(&id, cx);
+                    self.sweep_sessions(&id, cx);
+                }
             }
         }
         let ids: Vec<String> = self.projects.keys().cloned().collect();

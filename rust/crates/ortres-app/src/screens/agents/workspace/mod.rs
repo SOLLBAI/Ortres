@@ -44,6 +44,8 @@ const PROJECT_KEY_PREFIX: &str = "local:";
 const OLDER_PAGE: u32 = 40;
 const REFRESH: Duration = Duration::from_secs(60);
 const THREAD_CHANGE_DELAY: Duration = Duration::from_secs(2);
+/// What the manager reads, as the web app words it.
+const DESIGN_REQUEST: &str = r#"@{deputy} Please design this team's workflow and write each member's system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; draw each link as an arrow with what it means on its label: -->|delegates|, -->|reports to|, -->|then| (waits for), <-->|talks|; add "on success", "on failure" or "on approval" for conditions and "max N" on any loop. For each member add lines like "%% prompt Node: what it owns, how it works, what it hands back". You may add members the work needs."#;
 const OPERATE: &str = "orchestration:operate";
 
 pub fn now_ms() -> i64 {
@@ -206,6 +208,8 @@ pub enum PageEvent {
     OpenSession(String),
     /// Go back from a session to the conversation.
     CloseSession,
+    /// Show the team chat, where the manager was asked to design the workflow.
+    OpenChat,
     /// Open the panel on the right, at the rule that has this id.
     EditRule(String),
     CloseOverview,
@@ -699,6 +703,7 @@ impl Workspace {
                     cx.notify();
                 }
             }
+            TeamEvent::WorktreeKept { .. } => {}
             _ if !is_shown => {}
             TeamEvent::Told { notice, .. } => {
                 match notice {
@@ -707,7 +712,7 @@ impl Workspace {
                         self.save_error = Some(reason.clone().into());
                         self.save_failed = true;
                     }
-                    Notice::Finished { .. } => return,
+                    Notice::Finished { .. } | Notice::Cleared(_) => return,
                 }
                 cx.notify();
             }
@@ -845,6 +850,30 @@ impl Workspace {
             move |doc| messages::post(doc, &team, to.as_deref(), &id, &at, &words),
             cx,
         );
+    }
+
+    /// Asks the manager in the team's chat to design the workflow. `false` while the team works.
+    pub fn ask_for_design(&mut self, team: &str, cx: &mut Context<Self>) -> bool {
+        let Some(group) = document::group(&self.doc, team) else {
+            return false;
+        };
+        let Some(manager) = document::manager_id(group)
+            .filter(|_| self.can_edit() && lock::lock_reason(&self.doc, team).is_none())
+        else {
+            return false;
+        };
+        let members = document::members(&self.doc, team);
+        let names: Vec<&str> = members.iter().map(|member| text(member, "name")).collect();
+        let name = members.iter().find(|member| text(member, "id") == manager);
+        let words = DESIGN_REQUEST
+            .replace(
+                "{deputy}",
+                name.map_or("Manager", |member| text(member, "name")),
+            )
+            .replace("{members}", &names.join(", "));
+        let manager = manager.to_owned();
+        self.post(team, Some(manager), words, cx);
+        true
     }
 
     /// Sends the messages that wait in a team's chat now.

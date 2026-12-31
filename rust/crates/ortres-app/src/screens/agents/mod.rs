@@ -417,6 +417,10 @@ impl AgentsPage {
                 self.agent_session = None;
                 self.tab = Tab::Chat;
             }
+            PageEvent::OpenChat => {
+                self.designer = None;
+                self.tab = Tab::Chat;
+            }
             PageEvent::EditRule(id) => {
                 self.show_panel(window, cx, |panel, window, cx| {
                     panel.edit_rule(id, window, cx)

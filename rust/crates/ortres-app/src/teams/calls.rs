@@ -9,7 +9,7 @@ use crate::screens::agents::workspace::profiles::profile_fields;
 
 const MESSAGE_PAGE: u32 = 60;
 const LAUNCH: &str = "orchestration.launchThread";
-const SESSION_TAG: &str = "agents-team-session";
+pub const SESSION_TAG: &str = "agents-team-session";
 
 /// Whose calls these are.
 pub struct Caller<'a> {

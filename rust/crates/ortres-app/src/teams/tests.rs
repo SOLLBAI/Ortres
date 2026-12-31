@@ -5,6 +5,8 @@ use core::prelude::v1::test;
 use ortres_client::connection::RpcStream;
 use ortres_client::store::{ShellSnapshot, ShellState, ShellStatus};
 
+use ortres_shared::team_runtime::state::iso;
+
 use super::*;
 use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
 use crate::live::commands::DISPATCH_COMMAND;
@@ -44,6 +46,8 @@ struct Held {
     commands: Vec<(String, Value)>,
     loses_answers: bool,
     has_shell: bool,
+    threads: Vec<Value>,
+    is_git: bool,
 }
 
 struct Server(Mutex<Held>);
@@ -58,6 +62,8 @@ impl Server {
             commands: Vec::new(),
             loses_answers: false,
             has_shell: false,
+            threads: Vec::new(),
+            is_git: false,
         })));
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
@@ -91,10 +97,13 @@ impl EnvironmentTransport for Server {
     }
     fn shell(&self) -> Option<Arc<ShellState>> {
         let project = json!({ "id": PROJECT, "title": "Shop", "workspaceRoot": "/shop" });
-        self.0.lock().unwrap().has_shell.then(|| {
+        let held = self.0.lock().unwrap();
+        let threads = held.threads.iter().cloned().map(Row::from).collect();
+        held.has_shell.then(|| {
             Arc::new(ShellState {
                 snapshot: Some(ShellSnapshot {
                     projects: Arc::new(vec![Row::from(project)]),
+                    threads: Arc::new(threads),
                     ..ShellSnapshot::default()
                 }),
                 status: ShellStatus::Live,
@@ -123,8 +132,8 @@ impl EnvironmentTransport for Server {
                 let holder = held.leases.entry(request).or_insert_with(|| client.clone());
                 Ok(json!({ "claimed": *holder == client }))
             }
-            "vcs.refreshStatus" => Ok(json!({ "isRepo": false })),
-            LAUNCH | DISPATCH_COMMAND => {
+            "vcs.refreshStatus" => Ok(json!({ "isRepo": held.is_git })),
+            LAUNCH | DISPATCH_COMMAND | "vcs.removeWorktree" => {
                 let lost = held.loses_answers;
                 held.commands.push((method, payload));
                 if lost {
@@ -268,4 +277,82 @@ fn an_edit_of_a_page_keeps_what_the_app_does_not_know(cx: &mut TestAppContext) {
     assert_eq!(held.doc["agents"][1]["role"], "Tester");
     assert_eq!(held.doc["future"]["kept"], true);
     assert!(!teams.read_with(cx, |teams, _| teams.has_unsaved(PROJECT)));
+}
+
+/// A session of this project that is `minutes` old.
+fn session(id: &str, minutes: i64) -> Value {
+    json!({
+        "id": id, "projectId": PROJECT, "title": id, "tags": [calls::SESSION_TAG],
+        "createdAt": iso(now_ms() - minutes * 60_000), "archivedAt": null,
+        "worktreePath": format!("/trees/{id}"),
+    })
+}
+
+#[gpui_kit::test]
+fn sessions_that_members_left_are_archived(cx: &mut TestAppContext) {
+    let mut doc = team();
+    doc["agents"][1]["threadId"] = json!("now");
+    doc["agents"][1]["sessionTagged"] = json!(true);
+    doc["agents"][1]["pastSessions"] =
+        json!([{ "threadId": "before", "task": "Draw", "endedAt": "2026-12-30T10:00:00.000Z" }]);
+    let server = Server::start(doc, cx);
+    {
+        let mut held = server.0.lock().unwrap();
+        held.has_shell = true;
+        held.threads = vec![
+            session("now", 90),
+            session("before", 90),
+            session("nobody", 90),
+            session("fresh", 1),
+        ];
+    }
+    let teams = open(cx);
+    let archived: HashSet<String> = {
+        let held = server.0.lock().unwrap();
+        let commands = held.commands.iter().map(|(_, command)| command);
+        commands
+            .inspect(|command| assert_eq!(text(command, "type"), "thread.archive"))
+            .map(|command| text(command, "threadId").to_owned())
+            .collect()
+    };
+    assert_eq!(archived, ["before", "nobody"].map(str::to_owned).into());
+    assert_eq!(server.0.lock().unwrap().commands.len(), 2);
+    teams.read_with(cx, |teams, _| {
+        let doc = teams.document(PROJECT).unwrap();
+        assert!(!text(&doc["agents"][1]["pastSessions"][0], "archivedAt").is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn the_worktrees_of_a_team_that_is_gone_are_removed(cx: &mut TestAppContext) {
+    let mut doc = team();
+    doc["groups"][0]["deletedAt"] = json!("2026-12-30T10:00:00.000Z");
+    doc["agents"][0]["threadId"] = json!("mia");
+    doc["agents"][1]["threadId"] = json!("leo");
+    let server = Server::start(doc, cx);
+    {
+        let mut held = server.0.lock().unwrap();
+        held.has_shell = true;
+        held.is_git = true;
+        held.threads = vec![session("mia", 1), session("leo", 1)];
+    }
+    let teams = open(cx);
+    teams.read_with(cx, |teams, _| {
+        assert!(list(&teams.document(PROJECT).unwrap(), "groups").is_empty());
+    });
+    let held = server.0.lock().unwrap();
+    let removed: Vec<&Value> = held
+        .commands
+        .iter()
+        .filter(|(method, _)| method == "vcs.removeWorktree")
+        .map(|(_, payload)| payload)
+        .collect();
+    // The manager's work belongs to the team's branch, so its folder stays.
+    assert_eq!(
+        removed,
+        [&json!({ "cwd": "/shop", "path": "/trees/leo", "force": false })]
+    );
+    assert!(held.commands.iter().any(|(_, command)| {
+        text(command, "type") == "thread.metadata.update" && text(command, "threadId") == "leo"
+    }));
 }
