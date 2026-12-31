@@ -460,7 +460,7 @@ pub fn complete_superseded(state: &mut State, at: &str) {
 }
 
 /// `failStrandedHandoffs`: hand-offs a closed client left queued with no request end as failed.
-pub fn fail_stranded_handoffs(state: &mut State, stamp: &mut Stamp) {
+pub fn fail_stranded_handoffs(state: &mut State, stamp: &mut Stamp) -> bool {
     let stranded: Vec<String> = state
         .tasks
         .iter()
@@ -478,9 +478,10 @@ pub fn fail_stranded_handoffs(state: &mut State, stamp: &mut Stamp) {
         })
         .map(|task| task.id.clone())
         .collect();
-    for id in stranded {
-        fail_unstarted_task(state, &id, stamp);
+    for id in &stranded {
+        fail_unstarted_task(state, id, stamp);
     }
+    !stranded.is_empty()
 }
 
 /// `failUnstartedTask`: a handed-out task whose session never started ends as failed with a note.

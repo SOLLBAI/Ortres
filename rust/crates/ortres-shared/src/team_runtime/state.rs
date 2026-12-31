@@ -24,6 +24,12 @@ pub fn millis(iso: &str) -> Option<i64> {
     date_parse(iso)
 }
 
+/// `Date.prototype.toISOString`
+pub fn iso(ms: i64) -> String {
+    let at = jiff::Timestamp::from_millisecond(ms).unwrap_or(jiff::Timestamp::UNIX_EPOCH);
+    at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
 pub fn number(value: &Option<Number>) -> Option<f64> {
     value.as_ref().and_then(Number::as_f64)
 }

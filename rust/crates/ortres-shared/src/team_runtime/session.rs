@@ -118,7 +118,7 @@ pub fn is_orphaned(view: &View, request: &Request, now_ms: i64) -> bool {
 }
 
 /// `sendHandsOutWork`: board cards, or `@name: what to do` lines.
-fn hands_out_work(message: Option<&str>, has_cards: bool) -> bool {
+pub fn hands_out_work(message: Option<&str>, has_cards: bool) -> bool {
     has_cards || message.is_some_and(|message| !team_send_tasks(message).is_empty())
 }
 

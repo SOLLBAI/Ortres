@@ -764,6 +764,7 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
             .as_ref()
             .is_some_and(|interrupted| interrupted.team_stop);
     told.manager = manager_id
+        .clone()
         .filter(|id| {
             stopped_by_user
                 && team_stopped
