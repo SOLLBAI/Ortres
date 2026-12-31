@@ -312,7 +312,7 @@ impl Palette {
         }
         self.search = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TYPING_REST).await;
-            let _ = this.update(cx, |_, cx| {
+            let _ = this.update(cx, |this, cx| {
                 let payload = json!({ "query": query, "limit": 50 });
                 // Every environment answers for itself; its matches join what is there.
                 let mut environments: Vec<Option<String>> =
