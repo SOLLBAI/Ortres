@@ -349,7 +349,7 @@ impl Render for RunPane {
             .flex_col()
             .child(
                 div()
-                    .h_12()
+                    .h(self.theme.sizes.workspace_topbar_height)
                     .flex_shrink_0()
                     .flex()
                     .items_center()

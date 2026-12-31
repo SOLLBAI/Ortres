@@ -4,8 +4,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use gpui_kit::component::input::{Enter, Escape, InputEvent, InputState, MoveDown, MoveUp};
-use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::component::input::{Enter, Escape, Input, InputEvent, InputState, MoveDown, MoveUp};
+use gpui_kit::component::scroll::{ScrollableElement as _, Scrollbar};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -19,7 +21,7 @@ use super::{
 use crate::live;
 use crate::screens::thread::panel::shared::failure;
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant, InputField, InputSize};
+use crate::ui::{Spinner, SpinnerSize, Tooltip};
 
 /// `PROJECT_PATH_SEARCH_DEBOUNCE_MS` and `PROJECT_CONTENT_SEARCH_DEBOUNCE_MS`.
 const SEARCH_AFTER: Duration = Duration::from_millis(120);
@@ -28,8 +30,12 @@ const SCAN_AGAIN_AFTER: Duration = Duration::from_secs(30);
 const SCAN_TIMED_OUT: &str = "search_index_scan_timed_out";
 const CONTENT_LIMIT: u64 = 500;
 const MOST_QUERY: usize = 256;
-const ROW: Pixels = px(36.);
-const MOST_ROWS_SHOWN: usize = 11;
+/// `h-105` and `max-w-xl` of the web's command dialog.
+const DIALOG_HEIGHT: Pixels = px(420.);
+const DIALOG_WIDTH: Pixels = px(576.);
+const FILE_ROW: Pixels = px(44.);
+/// The room a file list has in a dialog of its greatest height.
+const FILE_LIST_HEIGHT: Pixels = px(289.);
 
 /// What the shell does for a search that stands over a page.
 #[derive(Clone, Debug, PartialEq)]
@@ -41,6 +47,8 @@ pub enum SearchEvent {
 /// A row of the content results.
 enum ContentRow {
     File(String, usize),
+    /// The space under a file's lines.
+    Gap,
     Match(usize, ContentMatch),
 }
 
@@ -58,6 +66,9 @@ pub struct SearchScreen {
     rows: Vec<ContentRow>,
     files: Vec<ProjectFilePickerMatch>,
     scroll: UniformListScrollHandle,
+    list: ListState,
+    /// The question and the number of rows the list was last told of.
+    listed: (u64, usize),
 }
 
 impl EventEmitter<SearchEvent> for SearchScreen {}
@@ -76,6 +87,8 @@ impl SearchScreen {
             rows: Vec::new(),
             files: Vec::new(),
             scroll: UniformListScrollHandle::new(),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
+            listed: (0, 0),
         }
     }
 
@@ -315,21 +328,24 @@ impl SearchScreen {
 
     /// Brings the selected row into view.
     fn reveal(&mut self) {
-        let row = if self.model.mode == SearchMode::Files {
-            self.model.files_highlighted_index()
-        } else {
-            self.lay_out();
-            let selected = self.model.content.selected_index;
-            self.rows
-                .iter()
-                .position(|row| matches!(row, ContentRow::Match(at, _) if *at == selected))
-        };
+        if self.model.mode == SearchMode::Files {
+            if let Some(row) = self.model.files_highlighted_index() {
+                self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+            }
+            return;
+        }
+        self.lay_out();
+        let selected = self.model.content.selected_index;
+        let row = self
+            .rows
+            .iter()
+            .position(|row| matches!(row, ContentRow::Match(at, _) if *at == selected));
         if let Some(row) = row {
-            self.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+            self.list.scroll_to_reveal_item(row);
         }
     }
 
-    /// The rows the list draws from, once per change.
+    /// The rows the lists draw from, once per change.
     fn lay_out(&mut self) {
         self.rows.clear();
         self.files.clear();
@@ -346,9 +362,22 @@ impl SearchScreen {
                     .into_iter()
                     .map(|(at, matched)| ContentRow::Match(at, matched)),
             );
+            self.rows.push(ContentRow::Gap);
+        }
+        let now = (self.asked, self.rows.len());
+        if self.listed != now {
+            // Another question starts at the top; more of the same one stays where it is.
+            if self.listed.0 == now.0 && now.1 > self.listed.1 {
+                let old = self.listed.1;
+                self.list.splice(old..old, now.1 - old);
+            } else {
+                self.list.reset(now.1);
+            }
+            self.listed = now;
         }
     }
 
+    /// A toggle of the group beside the box (`SearchOptionButton`).
     fn option(
         &self,
         id: &'static str,
@@ -357,30 +386,50 @@ impl SearchScreen {
         active: bool,
         option: ContentOption,
         cx: &mut Context<Self>,
-    ) -> Button {
-        Button::new(id)
-            .label(glyph)
-            .variant(if active {
-                ButtonVariant::Secondary
-            } else {
-                ButtonVariant::GhostMuted
-            })
-            .size(ButtonSize::Xs)
-            .tooltip(label)
+    ) -> Stateful<Div> {
+        let theme = &self.theme;
+        let colors = theme.colors;
+        let disabled = !self.model.content.can_read_files;
+        div()
+            .id(id)
+            .role(Role::Button)
             .aria_label(label)
-            .disabled(!self.model.content.can_read_files)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                let on_action = Arc::clone(&this.on_action);
-                this.asked += 1;
-                if this.model.toggle_content_option(option, &on_action) {
-                    this.perform(cx);
-                    cx.notify();
-                }
-            }))
+            .aria_selected(active)
+            .h_6()
+            .px_2p5()
+            .flex()
+            .items_center()
+            .rounded(theme.sizes.radius_md)
+            .font_family(theme.typography.mono_stack.clone())
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .when(active, |it| {
+                it.bg(colors.background)
+                    .text_color(colors.foreground)
+                    .shadow_sm()
+            })
+            .when(!active, |it| it.text_color(colors.muted_foreground))
+            .when(disabled, |it| it.opacity(0.64))
+            .when(!disabled, |it| {
+                it.tab_index(0)
+                    .cursor_pointer()
+                    .focus_visible(move |style| style.bg(colors.accent))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let on_action = Arc::clone(&this.on_action);
+                        this.asked += 1;
+                        if this.model.toggle_content_option(option, &on_action) {
+                            this.perform(cx);
+                            cx.notify();
+                        }
+                    }))
+            })
+            .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+            .child(div().when(glyph == "ab", |it| it.underline()).child(glyph))
     }
 
     fn header(&self, cx: &mut Context<Self>) -> Div {
-        let colors = self.theme.colors;
+        let theme = &self.theme;
+        let colors = theme.colors;
         let files = self.model.mode == SearchMode::Files;
         let label = if files {
             self.model.files_aria_label().to_owned()
@@ -389,17 +438,29 @@ impl SearchScreen {
         };
         let disabled = !self.may_read();
         let field = self.input.as_ref().map(|(_, input, _)| {
-            InputField::new("search-query", input.clone())
-                .size(InputSize::Sm)
+            Input::new(input)
+                .appearance(false)
+                .bordered(false)
                 .disabled(disabled)
                 .aria_label(label)
+                .prefix(
+                    Icon::new(IconName::Search)
+                        .size_4()
+                        .text_color(colors.icon_muted),
+                )
         });
         let options = (!files && self.model.target.is_some()).then(|| {
             let content = &self.model.content;
             div()
                 .flex()
+                .flex_shrink_0()
                 .items_center()
-                .gap_1()
+                .gap_0p5()
+                .p_0p5()
+                .rounded(theme.sizes.radius_lg)
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.muted.opacity(0.3))
                 .child(self.option(
                     "content-option-case",
                     "Aa",
@@ -426,20 +487,30 @@ impl SearchScreen {
                 ))
         });
         div()
+            .flex_shrink_0()
             .flex()
             .items_center()
             .gap_2()
-            .px_3()
-            .py_2()
-            .border_b_1()
-            .border_color(colors.border)
-            .child(div().flex_1().min_w_0().children(field))
+            .px_2()
+            .py_1p5()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .h_9()
+                    .flex()
+                    .items_center()
+                    .children(field),
+            )
             .children(options)
     }
 
+    /// The line under the box that counts what was found.
     fn status(&self) -> Option<Div> {
         let colors = self.theme.colors;
-        let (text, destructive) = match self.model.content.status()? {
+        let status = self.model.content.status()?;
+        let searching = status == ContentStatus::Searching;
+        let (text, destructive) = match status {
             ContentStatus::Searching => (copy::SEARCHING.to_owned(), false),
             ContentStatus::Error(error) => (error, true),
             ContentStatus::InvalidRegex => (copy::INVALID_REGULAR_EXPRESSION.to_owned(), true),
@@ -458,69 +529,57 @@ impl SearchScreen {
         };
         Some(
             div()
+                .h_9()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .gap_2()
                 .px_3()
-                .py_1p5()
                 .border_b_1()
                 .border_color(colors.border)
-                .text_size(self.theme.typography.text_2xs)
+                .text_xs()
                 .text_color(if destructive {
                     colors.destructive
                 } else {
                     colors.muted_foreground
                 })
+                .when(searching, |line| {
+                    line.child(Spinner::new("search-pending").size(SpinnerSize::Sm))
+                })
                 .child(text),
         )
     }
 
+    /// Nothing to list: centred in the room left (content), or above the footer (files).
     fn message(&self, text: impl Into<SharedString>) -> AnyElement {
-        div()
-            .px_6()
-            .py_10()
+        let message = div()
             .flex()
             .justify_center()
+            .items_center()
+            .px_6()
+            .text_center()
+            .text_sm()
             .text_color(self.theme.colors.muted_foreground)
-            .child(text.into())
-            .into_any_element()
+            .child(text.into());
+        if self.model.mode == SearchMode::Files {
+            message.py_10().into_any_element()
+        } else {
+            message.flex_1().into_any_element()
+        }
     }
 
-    fn list(&self, count: usize, cx: &mut Context<Self>) -> AnyElement {
-        let rows = uniform_list(
-            "search-rows",
-            count,
-            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                // The end of what is laid out is in view: lay out more.
-                if range.end >= count {
-                    let more = if this.model.mode == SearchMode::Files {
-                        this.model.files_has_more()
-                    } else {
-                        this.model.content_has_more()
-                    };
-                    if more {
-                        let page = cx.weak_entity();
-                        cx.defer(move |cx| {
-                            let _ = page.update(cx, |this, cx| {
-                                if this.model.mode == SearchMode::Files {
-                                    this.model.files_load_more();
-                                } else {
-                                    this.model.content_load_more();
-                                }
-                                cx.notify();
-                            });
-                        });
-                    }
+    fn load_more(&self, cx: &mut Context<Self>) {
+        let page = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = page.update(cx, |this, cx| {
+                if this.model.mode == SearchMode::Files {
+                    this.model.files_load_more();
+                } else {
+                    this.model.content_load_more();
                 }
-                range.map(|at| this.row(at, cx)).collect::<Vec<_>>()
-            }),
-        )
-        .track_scroll(&self.scroll)
-        .size_full();
-        div()
-            .relative()
-            .h(ROW * count.min(MOST_ROWS_SHOWN) as f32)
-            .px_2()
-            .child(rows)
-            .vertical_scrollbar(&self.scroll)
-            .into_any_element()
+                cx.notify();
+            });
+        });
     }
 
     fn row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -534,19 +593,35 @@ impl SearchScreen {
     fn content_row(&self, at: usize, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let colors = theme.colors;
+        // The end of what is laid out is in view: lay out more.
+        if at + 1 >= self.rows.len() && self.model.content_has_more() {
+            self.load_more(cx);
+        }
         match self.rows.get(at) {
             None => div().into_any_element(),
+            Some(ContentRow::Gap) => div().h_2().into_any_element(),
             Some(ContentRow::File(path, count)) => {
                 let (name, directory) = split_content_path(path);
                 div()
-                    .h(ROW)
+                    .h_8()
+                    .w_full()
                     .flex()
-                    .items_end()
+                    .items_center()
                     .gap_2()
-                    .px_2()
-                    .pb_1()
-                    .text_size(theme.typography.text_2xs)
-                    .child(div().flex_shrink_0().child(name))
+                    .px_3()
+                    .text_xs()
+                    .child(
+                        Icon::new(IconName::File)
+                            .size_3p5()
+                            .text_color(colors.muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(colors.foreground)
+                            .child(name),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -557,9 +632,12 @@ impl SearchScreen {
                     )
                     .child(
                         div()
-                            .px_1()
-                            .rounded(theme.sizes.radius_sm)
+                            .flex_shrink_0()
+                            .px_1p5()
+                            .py_0p5()
+                            .rounded_full()
                             .bg(colors.muted)
+                            .text_size(theme.typography.text_3xs)
                             .text_color(colors.muted_foreground)
                             .child(count.to_string()),
                     )
@@ -568,30 +646,38 @@ impl SearchScreen {
             Some(ContentRow::Match(index, matched)) => {
                 let index = *index;
                 let selected = index == self.model.content.selected_index;
+                let openable = self.model.content.can_open_matches();
                 let segments =
                     highlighted_line_segments(&matched.line_content, &matched.match_ranges);
                 div()
                     .id(("content-row", index))
-                    .h(ROW)
+                    .h_7()
+                    .w_full()
                     .flex()
                     .items_center()
                     .gap_3()
-                    .px_2()
-                    .rounded(theme.sizes.radius_sm)
-                    .cursor_pointer()
+                    .px_3()
                     .font_family(theme.typography.mono_stack.clone())
-                    .text_size(theme.typography.code_size)
-                    .when(selected, |row| row.bg(colors.accent))
-                    .when(!self.model.content.can_open_matches(), |row| {
-                        row.text_color(colors.muted_foreground)
+                    .text_xs()
+                    .when(selected, |row| {
+                        row.bg(colors.accent).text_color(colors.accent_foreground)
+                    })
+                    .when(openable, |row| {
+                        row.cursor_pointer()
+                            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                if this.model.content.selected_index != index {
+                                    this.model.content_select(index);
+                                    cx.notify();
+                                }
+                            }))
                     })
                     .child(
                         div()
-                            .w(px(40.))
+                            .w_10()
                             .flex_shrink_0()
                             .flex()
                             .justify_end()
-                            .text_color(colors.muted_foreground)
+                            .text_color(colors.muted_foreground.opacity(0.7))
                             .child(matched.line_number.to_string()),
                     )
                     .child(
@@ -628,27 +714,34 @@ impl SearchScreen {
         };
         let active = self.model.files_highlighted_index() == Some(at);
         let marked = self.model.files.has_matched_query();
+        // What matched stands out from the rest once something was typed.
         let text = |value: &str, indices: &[usize], color: Hsla| {
             let parts = fuzzy_text_parts(value, indices, marked);
             div()
                 .flex()
+                .min_w_0()
                 .whitespace_nowrap()
                 .overflow_hidden()
-                .text_color(color)
+                .text_color(if marked {
+                    colors.muted_foreground
+                } else {
+                    color
+                })
                 .children(parts.into_iter().map(|(text, matched)| {
                     div()
                         .flex_shrink_0()
                         .when(matched, |it| {
                             it.text_color(colors.foreground)
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                         })
                         .child(text)
                 }))
         };
         let path = item.path.clone();
+        let hovered = item.path.clone();
         div()
             .id(("file-row", at))
-            .h(ROW)
+            .h(FILE_ROW)
             .flex()
             .items_center()
             .gap_2()
@@ -656,21 +749,34 @@ impl SearchScreen {
             .rounded(theme.sizes.radius_sm)
             .cursor_pointer()
             .when(active, |row| row.bg(colors.accent))
-            .child(text(
-                &item.name,
-                &item.name_match_indices,
-                colors.popover_foreground,
-            ))
             .child(
-                text(
-                    &item.path,
-                    &item.path_match_indices,
-                    colors.muted_foreground,
-                )
-                .flex_1()
-                .min_w_0()
-                .text_size(theme.typography.text_2xs),
+                Icon::new(IconName::File)
+                    .size_4()
+                    .flex_shrink_0()
+                    .text_color(colors.muted_foreground),
             )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(text(&item.name, &item.name_match_indices, colors.foreground).text_sm())
+                    .child(
+                        text(
+                            &item.path,
+                            &item.path_match_indices,
+                            colors.muted_foreground.opacity(0.7),
+                        )
+                        .text_xs(),
+                    ),
+            )
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.model.files_highlighted_index() != Some(at) {
+                    this.model.files_highlight(&hovered);
+                    cx.notify();
+                }
+            }))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let on_action = Arc::clone(&this.on_action);
                 this.model.files_execute_path(&path, &on_action);
@@ -688,60 +794,142 @@ impl SearchScreen {
             if self.files.is_empty() {
                 return self.message(self.model.files_empty_message());
             }
+            let count = self.files.len();
+            let rows = uniform_list(
+                "search-files",
+                count,
+                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                    if range.end >= count && this.model.files_has_more() {
+                        this.load_more(cx);
+                    }
+                    range.map(|at| this.row(at, cx)).collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.scroll)
+            .size_full();
             return div()
+                .p_2()
                 .child(
                     div()
-                        .px_4()
-                        .pt_2()
-                        .text_size(self.theme.typography.text_2xs)
+                        .px_2()
+                        .py_1p5()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(self.theme.colors.muted_foreground)
                         .child(target.project_name.clone()),
                 )
-                .child(self.list(self.files.len(), cx))
+                .child(
+                    div()
+                        .relative()
+                        .h((FILE_ROW * count as f32).min(FILE_LIST_HEIGHT))
+                        .child(rows)
+                        .vertical_scrollbar(&self.scroll),
+                )
                 .into_any_element();
         }
         if self.model.content.matches.is_empty() {
             return self.message(self.model.content_empty_message());
         }
-        self.list(self.rows.len(), cx)
+        let rows = list(
+            self.list.clone(),
+            cx.processor(|this, at: usize, _, cx| this.row(at, cx)),
+        )
+        .size_full();
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .py_2()
+            .child(rows)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(Scrollbar::vertical(&self.list).id("search-scrollbar")),
+            )
+            .into_any_element()
+    }
+
+    /// The keys, as `CommandPaletteContent` names them.
+    fn footer(&self) -> Div {
+        let theme = &self.theme;
+        let colors = theme.colors;
+        let radius = theme.sizes.radius_sm;
+        let kbd = move || {
+            div()
+                .h_5()
+                .min_w_5()
+                .px_1()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(radius)
+                .bg(colors.foreground.opacity(0.08))
+                .text_xs()
+                .text_color(colors.foreground)
+        };
+        let arrow = |icon: IconName| kbd().child(Icon::new(icon).size_3());
+        let group = || div().flex().items_center().gap_1();
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_x_3()
+            .px_4()
+            .py_2p5()
+            .border_t_1()
+            .border_color(colors.foreground.opacity(0.07))
+            .bg(colors.foreground.opacity(0.025))
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(colors.muted_foreground)
+            .child(
+                group()
+                    .child(arrow(IconName::ArrowUp))
+                    .child(arrow(IconName::ArrowDown))
+                    .child(copy::NAVIGATE),
+            )
+            .child(
+                group()
+                    .child(kbd().child(copy::ENTER))
+                    .child(copy::OPEN_FILE),
+            )
+            .child(group().child(kbd().child(copy::ESC)).child(copy::BACK))
     }
 
     fn dialog(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
         self.lay_out();
         let colors = self.theme.colors;
-        let status = (self.model.mode == SearchMode::Content)
-            .then(|| self.status())
-            .flatten();
-        let footer = div()
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_3()
-            .py_2()
-            .border_t_1()
-            .border_color(colors.border)
-            .text_size(self.theme.typography.text_2xs)
-            .text_color(colors.muted_foreground)
-            .child(format!("↑↓ {}", copy::NAVIGATE))
-            .child(format!("{} {}", copy::ENTER, copy::OPEN_FILE))
-            .child(format!("{} {}", copy::ESC, copy::BACK));
+        let content = self.model.mode == SearchMode::Content;
+        let status = content.then(|| self.status()).flatten();
         div()
             .id("search-dialog")
             .role(Role::Dialog)
             .w_full()
-            .max_w(px(680.))
+            .max_w(DIALOG_WIDTH)
+            // The content search keeps its height; the file picker grows up to it.
+            .map(|it| {
+                if content {
+                    it.h(DIALOG_HEIGHT)
+                } else {
+                    it.max_h(DIALOG_HEIGHT)
+                }
+            })
             .flex()
             .flex_col()
-            .rounded(self.theme.sizes.radius_xl)
+            .overflow_hidden()
+            .rounded(self.theme.sizes.radius_2xl)
             .border_1()
             .border_color(colors.border)
             .bg(colors.popover)
             .text_color(colors.popover_foreground)
+            .shadow_lg()
             .occlude()
             .child(self.header(cx))
             .children(status)
             .child(self.body(cx))
-            .child(footer)
+            .child(self.footer())
     }
 }
 
@@ -752,14 +940,16 @@ impl Render for SearchScreen {
             (self.model.open && self.model.mode != SearchMode::Command).then(|| self.dialog(cx));
         let colors = self.theme.colors;
         let live = self.queue.is_some();
+        // `pt-[10vh]` of the web's dialog viewport.
+        let top = window.viewport_size().height * 0.1;
         div()
             .id("search-screen")
             .size_full()
             .flex()
             .flex_col()
             .items_center()
-            .pt(px(72.))
-            .px_6()
+            .pt(top)
+            .px_4()
             // Over a page it dims the page; a press outside the dialog closes it.
             .map(|root| {
                 if live {

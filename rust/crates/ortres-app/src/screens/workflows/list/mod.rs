@@ -582,13 +582,13 @@ impl WorkflowsPage {
             .as_ref()
             .and_then(|(it, ..)| it.read(cx).file().map(str::to_owned));
         let editing = self.definitions.is_some();
-        let separator = || div().text_color(colors.muted_foreground).child("/");
+        let separator = || div().text_color(colors.icon_muted).child("/");
         let mut crumbs = div()
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
-            .gap_2()
+            .gap_3()
             .text_sm()
             .font_weight(FontWeight::MEDIUM);
         if editing {
@@ -620,12 +620,12 @@ impl WorkflowsPage {
         div()
             .id("workflows-header")
             .aria_label(strings::WORKFLOWS_BREADCRUMB)
-            .h_12()
+            .h(self.theme.sizes.workspace_topbar_height)
             .flex_shrink_0()
             .flex()
             .items_center()
-            .gap_2()
-            .px_4()
+            .gap_3()
+            .px(self.theme.sizes.workspace_gutter_sm)
             .border_b_1()
             .border_color(colors.border)
             .child(crumbs)
