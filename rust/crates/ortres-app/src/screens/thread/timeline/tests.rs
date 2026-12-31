@@ -1,0 +1,289 @@
+#![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+use std::sync::Arc;
+
+use core::prelude::v1::test;
+use gpui_kit::*;
+use ortres_client::connection::ConnectionStatus;
+use ortres_client::store::{ThreadState, ThreadStatus};
+use ortres_client::timeline::ToolCallVisibility;
+use serde_json::{Value, json};
+
+use super::recorded::{NOW, conversation, open_everything, thread};
+use super::rows::{Author, Edit, NotHeld, RowKind, Rows};
+use super::status::{Instead, instead, syncing, unreachable};
+use super::view::{LEAD, TimelineView};
+use super::words::I18n;
+use crate::theme::Theme;
+
+fn message(index: usize) -> Value {
+    let text = format!("m{index} {}", "Words that wrap. ".repeat(1 + index % 30));
+    let kind = if index % 5 == 0 {
+        "user_message"
+    } else {
+        "assistant_message"
+    };
+    json!({"id": format!("i{index}"), "type": kind, "status": "completed", "text": text,
+        "inputIntent": "steer"})
+}
+
+fn messages(range: std::ops::Range<usize>) -> ThreadState {
+    thread(range.map(message).collect())
+}
+
+fn sync(rows: &mut Rows, state: &ThreadState) -> Vec<Edit> {
+    let projection = state.projection.as_ref().unwrap();
+    rows.sync(projection, ToolCallVisibility::ShowAll, None, &I18n)
+        .unwrap_or_default()
+}
+
+/// Plays the edits on the names of the rows, as the list does on their heights.
+fn play(names: &mut Vec<String>, edits: &[Edit], rows: &Rows) {
+    for edit in edits {
+        if let Edit::Replace(range, count) = edit {
+            names.splice(range.clone(), vec!["new".to_owned(); *count]);
+        }
+    }
+    assert_eq!(names.len(), rows.items.len());
+    for (name, row) in names.iter_mut().zip(&rows.items) {
+        let now = format!("{:?}", row.key);
+        assert!(*name == "new" || *name == now, "{name} stands at {now}");
+        *name = now;
+    }
+}
+
+#[test]
+fn edits_keep_every_row_that_stays() {
+    let mut rows = Rows::default();
+    let mut names = Vec::new();
+    let all: Vec<Value> = (0..30).map(message).collect();
+    let pick = |wanted: &[usize]| thread(wanted.iter().map(|at| all[*at].clone()).collect());
+    let steps: [&[usize]; 6] = [
+        &[10, 11, 12],
+        &[7, 8, 10, 11, 12],
+        &[7, 10, 11, 12, 13, 14],
+        &[7, 10, 20, 12, 14],
+        &[14, 7],
+        &[],
+    ];
+    for wanted in steps {
+        let edits = sync(&mut rows, &pick(wanted));
+        play(&mut names, &edits, &rows);
+    }
+}
+
+#[test]
+fn a_growing_message_changes_only_its_own_row() {
+    let mut rows = Rows::default();
+    sync(&mut rows, &messages(1..4));
+    let mut items: Vec<Value> = (1..4).map(message).collect();
+    items[2]["text"] = "m3 and more".into();
+    assert_eq!(sync(&mut rows, &thread(items)), [Edit::Change(2)]);
+    // The same thread again.
+    let state = messages(1..4);
+    sync(&mut rows, &state);
+    let projection = state.projection.as_ref().unwrap();
+    let again = rows.sync(projection, ToolCallVisibility::ShowAll, None, &I18n);
+    assert_eq!(again, None);
+}
+
+#[test]
+fn a_hidden_step_opens_what_hides_it() {
+    let mut rows = Rows::default();
+    let state = conversation();
+    sync(&mut rows, &state);
+    let shown = |rows: &Rows| rows.items.iter().any(|row| *row.key.item == *"s2");
+    assert!(!shown(&rows));
+    let mut found = Ok(None);
+    for _ in 0..4 {
+        found = rows.open_to("s2");
+        if found != Ok(None) {
+            break;
+        }
+        sync(&mut rows, &state);
+    }
+    let at = found.unwrap().expect("the step shows");
+    assert_eq!(*rows.items[at].key.item, *"s2");
+    assert_eq!(rows.open_to("elsewhere"), Err(NotHeld));
+}
+
+#[test]
+fn says_who_wrote_a_message() {
+    let user = |more: Value| {
+        let mut item = json!({"id": "u", "type": "user_message", "text": "Hello"});
+        for (key, value) in more.as_object().unwrap() {
+            item[key] = value.clone();
+        }
+        let row = super::recorded::rows(vec![item]).remove(0);
+        let RowKind::User { author, .. } = &row.kind else {
+            panic!("{:?}", row.kind);
+        };
+        (author.clone(), row.text().to_owned())
+    };
+    let hello = "Hello".to_owned();
+    assert_eq!(user(json!({})), (Author::You, hello.clone()));
+    let server = json!({"createdBy": "agent", "creationSource": "server"});
+    assert_eq!(user(server), (Author::Ortres, hello.clone()));
+    let agent = json!({"createdBy": "agent", "senderThreadId": "t2"});
+    assert_eq!(
+        user(agent),
+        (Author::Agent(Some("t2".into())), hello.clone())
+    );
+    let task = json!({"createdBy": "agent", "scheduledTaskId": "s"});
+    assert_eq!(user(task), (Author::Automation, hello));
+    let guest = json!({"context": {"guest": {"name": "Ada", "text": "Hi"}}});
+    assert_eq!(user(guest), (Author::Guest("Ada".into()), "Hi".into()));
+}
+
+#[test]
+fn says_why_there_are_no_messages() {
+    let blank = ThreadState::default();
+    assert_eq!(instead(&blank, 0, None), Some(Instead::Loading));
+    let offline = unreachable(None);
+    assert_eq!(
+        instead(&blank, 0, offline.as_deref()),
+        Some(Instead::Failed("The environment is not connected.".into()))
+    );
+    assert_eq!(unreachable(Some(ConnectionStatus::Connected)), None);
+    let deleted = ThreadState {
+        status: ThreadStatus::Deleted,
+        ..ThreadState::default()
+    };
+    assert!(matches!(
+        instead(&deleted, 0, None),
+        Some(Instead::Failed(_))
+    ));
+    assert_eq!(instead(&messages(0..0), 0, None), Some(Instead::Empty));
+    // Messages from before the connection was lost stay.
+    let mut cached = messages(0..2);
+    cached.status = ThreadStatus::Cached;
+    assert_eq!(instead(&cached, 2, offline.as_deref()), None);
+    assert_eq!(syncing(&cached).as_deref(), Some("Syncing messages..."));
+    cached.error = Some("Timed out".into());
+    let failed = syncing(&cached);
+    assert_eq!(
+        failed.as_deref(),
+        Some("Could not sync messages: Timed out")
+    );
+}
+
+fn open(state: ThreadState, cx: &mut TestAppContext) -> (Entity<TimelineView>, AnyWindowHandle) {
+    let mut view = None;
+    let window = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::dark(), cx);
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(900.), px(700.)));
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..WindowOptions::default()
+        };
+        cx.open_window(options, |window, cx| {
+            let timeline = cx.new(|cx| TimelineView::recorded(state, NOW, cx));
+            view = Some(timeline.clone());
+            cx.new(|cx| component::Root::new(timeline, window, cx))
+        })
+        .expect("window opens")
+    });
+    cx.run_until_parked();
+    (view.expect("view"), window.into())
+}
+
+fn draw(window: AnyWindowHandle, cx: &mut TestAppContext) {
+    cx.update_window(window, |_, window, cx| {
+        window.refresh();
+        let _ = window.draw(cx);
+    })
+    .expect("window draws");
+    cx.run_until_parked();
+}
+
+fn show(view: &Entity<TimelineView>, state: ThreadState, cx: &mut TestAppContext) {
+    view.update(cx, |view, cx| view.show(Arc::new(state), None, cx));
+}
+
+#[gpui_kit::test]
+fn five_thousand_messages_open_at_the_end_and_draw_few(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..5_000), cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.list.is_following_tail());
+        let visible = view.visible_rows();
+        assert_eq!(visible.end, view.rows.items.len());
+        assert!(visible.len() < 60, "{visible:?}");
+        assert!(view.texts.len() < 200);
+    });
+    // The last message grows, and a new one follows.
+    show(&view, messages(0..5_001), cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.visible_rows().end, view.rows.items.len());
+    });
+}
+
+#[gpui_kit::test]
+fn older_turns_load_above_what_the_reader_sees(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(1_000..1_100), cx);
+    view.update(cx, |view, cx| view.scroll_to_row(10, cx));
+    draw(window, cx);
+    let first = |view: &TimelineView| {
+        let at = view.list.logical_scroll_top();
+        (
+            view.rows.items[at.item_ix - LEAD].key.clone(),
+            at.offset_in_item,
+        )
+    };
+    let before = view.read_with(cx, |view, _| first(view));
+    show(&view, messages(800..1_100), cx);
+    draw(window, cx);
+    assert_eq!(view.read_with(cx, |view, _| first(view)), before);
+    // What arrives at the end does not move the reader either.
+    show(&view, messages(800..1_150), cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(first(view), before);
+        assert!(view.is_away_from_end());
+    });
+    view.update(cx, |view, cx| view.scroll_to_end(cx));
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        assert_eq!(view.visible_rows().end, view.rows.items.len());
+        assert!(!view.is_away_from_end());
+    });
+}
+
+#[gpui_kit::test]
+fn everything_opens_in_light_and_dark(cx: &mut TestAppContext) {
+    let (view, window) = open(conversation(), cx);
+    let closed = view.read_with(cx, |view, _| view.rows.items.len());
+    view.update(cx, open_everything);
+    for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
+        view.update(cx, |view, cx| view.scroll_to_row(0, cx));
+        draw(window, cx);
+        view.update(cx, |view, cx| view.scroll_to_end(cx));
+        draw(window, cx);
+    }
+    let opened = view.read_with(cx, |view, _| view.rows.items.len());
+    assert!(opened > closed);
+}
+
+#[gpui_kit::test]
+fn a_match_brings_its_message_into_view(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..300), cx);
+    draw(window, cx);
+    let found = crate::screens::thread::find::FindMatch {
+        entry: "i12".into(),
+        query: "WRAP".into(),
+        occurrence: 1,
+    };
+    view.update(cx, |view, cx| view.show_match(Some(found), cx));
+    for _ in 0..3 {
+        draw(window, cx);
+    }
+    view.read_with(cx, |view, _| {
+        let at = view.rows.items.iter().position(|row| row.is_entry("i12"));
+        let at = at.expect("the message");
+        assert!(view.visible_rows().contains(&at));
+        assert_eq!(view.texts.marked(&view.rows.items[at].key), view.mark);
+    });
+}

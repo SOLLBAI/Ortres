@@ -1,24 +1,45 @@
-//! Placeholder for screen C1 (Chat: the timeline).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+//! Screen C1 (Chat: the timeline). The rows and what they say come from `rows.rs`, which knows
+//! nothing of the window; `view.rs` keeps the list in step with them and `draw.rs` draws them.
+
+mod clock;
+mod draw;
+mod images;
+mod lines;
+mod marks;
+pub mod recorded;
+pub mod rows;
+mod split;
+mod status;
+mod strings;
+mod texts;
+pub mod tools;
+mod turn_changes;
+mod turns;
+pub mod view;
+mod words;
+
+use gpui_kit::*;
+
+use super::page::ThreadContext;
+use view::TimelineView;
 
 pub const SCREEN_ID: &str = "C1";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
     super::page::render(shell, window, cx)
 }
 
-pub mod tools;
-
-/// This part of the thread page (`thread/page.rs`); `None` while it has nothing to show.
-pub fn part(
-    _: &gpui_kit::Entity<crate::screens::thread::page::ThreadContext>,
-    _: &mut gpui_kit::Window,
-    _: &mut gpui_kit::App,
-) -> Option<gpui_kit::AnyView> {
-    None
+/// The messages of the thread. It follows any [`ThreadContext`], so a page other than the
+/// thread's own can hold it too.
+pub fn part(context: &Entity<ThreadContext>, _: &mut Window, cx: &mut App) -> Option<AnyView> {
+    let view = cx.new(|cx| TimelineView::for_thread(context, cx));
+    Some(view.into())
 }
+
+#[cfg(test)]
+mod tests;
