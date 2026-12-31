@@ -15,6 +15,7 @@ use super::limits::{self, LimitsScreen};
 use super::*;
 use crate::live::commands::{holds, now_ms, reason};
 use crate::live::{self, Live};
+use crate::shell::Kept;
 use crate::ui::{
     ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs, Skeleton, SkeletonShape,
     ToastPosition, ToastStack,
@@ -1089,6 +1090,20 @@ impl UsageScreen {
                     })
                     .child(self.breakdown(cx))
             }
+        }
+    }
+}
+
+impl Kept for UsageScreen {
+    fn revisit(&mut self, cx: &mut Context<Self>) {
+        // The numbers held stay on screen until the new ones are there.
+        if self
+            .server
+            .as_ref()
+            .is_some_and(|(server, _)| server.summary.is_some())
+        {
+            self.fetch(false, cx);
+            self.rebuild(cx);
         }
     }
 }

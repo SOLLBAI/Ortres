@@ -44,7 +44,7 @@ use self::toast::PageToast;
 use self::workspace::document::{self as document, Status, flag, list as items, some_text, text};
 use self::workspace::{Conversation, PageEvent, Workspace, cards, edits};
 use crate::live::Live;
-use crate::shell::Shell;
+use crate::shell::{Kept, Shell};
 use crate::theme::Theme;
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs, input,
@@ -64,7 +64,7 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
         .or_else(|| route.query_value("agent").map(Conversation::Agent));
     let workspace = Workspace::shared(cx);
     workspace.update(cx, |workspace, cx| workspace.select(asked, cx));
-    shell.view("main", SCREEN_ID, window, cx, |window, cx| {
+    shell.kept_view(SCREEN_ID, window, cx, |window, cx| {
         AgentsPage::new(workspace, window, cx)
     })
 }
@@ -920,6 +920,12 @@ fn agent_menu(
                 page.ask_delete(false, id, window, cx);
             }))
         })
+}
+
+impl Kept for AgentsPage {
+    fn revisit(&mut self, cx: &mut Context<Self>) {
+        self.workspace.update(cx, Workspace::refresh);
+    }
 }
 
 impl Render for AgentsPage {

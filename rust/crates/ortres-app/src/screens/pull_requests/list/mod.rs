@@ -23,7 +23,7 @@ use super::detail::{Loaded, allowed, decode, now_ms};
 use super::timeline::TabList;
 use super::timeline::model::Outcome;
 use crate::live::{self, Live};
-use crate::shell::Shell;
+use crate::shell::{Kept, Shell};
 use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{
@@ -48,7 +48,7 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
     let theme = shell.theme().clone();
     let search = Search::from_route(shell.route());
     let key = format!("{SCREEN_ID}:{}", shell.route().search());
-    shell.view("main", key, window, cx, |window, cx| {
+    shell.kept_view(key, window, cx, |window, cx| {
         PullRequestList::live(theme, search, window, cx)
     })
 }
@@ -84,6 +84,8 @@ pub struct PullRequestList {
     rows: TabList<Row>,
     debounce: Option<Task<()>>,
     poll: Option<Task<()>>,
+    /// The page was left and is only kept, so it does not ask on a timer.
+    away: bool,
     fixed_now: Option<i64>,
     live: Option<Subscription>,
 }
@@ -125,6 +127,7 @@ impl PullRequestList {
             rows: TabList::default(),
             debounce: None,
             poll: None,
+            away: false,
             fixed_now: None,
             live: None,
         }
@@ -335,12 +338,14 @@ impl PullRequestList {
             .as_ref()
             .and_then(|answer| answer.poll.as_ref()?.interval_ms)
             .unwrap_or(POLL_MS);
-        self.poll = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(wait))
-                .await;
-            let _ = this.update(cx, |this, cx| this.load(cx));
-        }));
+        self.poll = (!self.away).then(|| {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(wait))
+                    .await;
+                let _ = this.update(cx, |this, cx| this.load(cx));
+            })
+        });
         self.rebuild();
         cx.notify();
     }
@@ -1015,6 +1020,18 @@ impl PullRequestList {
             lines,
             move |_, _, cx| crate::shell::navigate(route.clone(), cx),
         )
+    }
+}
+
+impl Kept for PullRequestList {
+    fn leave(&mut self, _: &mut Context<Self>) {
+        self.away = true;
+        self.poll = None;
+    }
+
+    fn revisit(&mut self, cx: &mut Context<Self>) {
+        self.away = false;
+        self.load(cx);
     }
 }
 

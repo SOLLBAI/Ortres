@@ -1802,9 +1802,7 @@ pub fn render(
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    shell.view("main", "usage", window, cx, |_, cx| {
-        UsageScreen::connected(cx)
-    })
+    shell.kept_view("usage", window, cx, |_, cx| UsageScreen::connected(cx))
 }
 
 #[cfg(test)]

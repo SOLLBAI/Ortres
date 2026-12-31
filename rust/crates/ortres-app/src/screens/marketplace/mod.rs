@@ -2288,8 +2288,7 @@ pub fn render(
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    let view = shell.view("main", "marketplace", window, cx, MarketplaceView::new);
-    gpui_kit::IntoElement::into_any_element(view)
+    shell.kept_view("marketplace", window, cx, MarketplaceView::new)
 }
 
 /// A recorded page, for pictures.
