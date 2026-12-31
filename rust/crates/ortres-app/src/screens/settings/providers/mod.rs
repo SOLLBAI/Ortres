@@ -3,10 +3,13 @@
 
 mod add;
 mod auth;
+mod detected;
 mod drivers;
 mod editor;
+mod generators;
 mod models;
 mod rules;
+mod setup;
 pub mod strings;
 
 use std::collections::{HashMap, HashSet};
@@ -22,14 +25,16 @@ use self::auth::AuthPanel;
 use self::rules::{Row, StatusKey, UpdateState};
 use self::strings as copy;
 use super::connected::{
-    Form, Notice, ServerState, TextField, holds_scope, ready_config, reset_button, row_input, text,
-    update_settings,
+    Form, Notice, ServerState, TextField, holds_scope, list, ready_config, reset_button, row_input,
+    text, update_settings,
 };
 use crate::data::DataError;
+use crate::live::commands::now_ms;
 use crate::live::{self, Live};
+use crate::screens::pull_requests::detail::model::relative_time;
 use crate::theme::Theme;
 use crate::ui::BrandIcon;
-use crate::ui::button::{Button, ButtonSize, ButtonVariant};
+use crate::ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use crate::ui::dialog::AlertDialog;
 use crate::ui::select::{Select, SelectOption, SelectSize};
 use crate::ui::settings::{SettingsRow, SettingsSection};
@@ -45,6 +50,8 @@ enum Question {
     Reset(String),
     RemoveSource(rules::UsageSource),
     SignOut(String),
+    RemoveGenerator(String),
+    RemoveRuntime,
 }
 
 pub struct ProvidersScreen {
@@ -65,8 +72,11 @@ pub struct ProvidersScreen {
     adding_variable: bool,
     variable_is_plain: bool,
     auth: Option<AuthPanel>,
+    setup: Option<setup::SetupPanel>,
     add: Option<AddProvider>,
     add_source: Option<AddSource>,
+    detected: detected::Detected,
+    generators: generators::Generators,
     live: Option<Subscription>,
 }
 
@@ -90,8 +100,11 @@ impl ProvidersScreen {
             adding_variable: false,
             variable_is_plain: false,
             auth: None,
+            setup: None,
             add: None,
             add_source: None,
+            detected: detected::Detected::default(),
+            generators: generators::Generators::default(),
             live: None,
         }
     }
@@ -107,6 +120,7 @@ impl ProvidersScreen {
         let mut screen = Self::new(theme, ServerState::read(cx), ready_config(cx));
         screen.read_scopes(cx);
         screen.follow_auth(cx);
+        screen.follow_setup(cx);
         screen.live = Some(cx.observe_global::<Live>(|this, cx| {
             let state = ServerState::read(cx);
             let config = ready_config(cx);
@@ -115,8 +129,23 @@ impl ProvidersScreen {
                 (old, new) => old.is_none() && new.is_none(),
             };
             let auth_changed = this.auth.as_mut().is_some_and(AuthPanel::changed);
-            if state == this.state && same && !auth_changed {
+            let setup_changed = this.setup.as_mut().is_some_and(setup::SetupPanel::changed);
+            if auth_changed || setup_changed {
+                this.advance_setup(cx);
+            }
+            if state == this.state && same && !auth_changed && !setup_changed {
                 return;
+            }
+            // A scan belongs to the machine it ran on.
+            let machine = |it: &Option<Arc<Value>>| {
+                let id = it
+                    .as_deref()
+                    .map(|it| it["environment"]["environmentId"].clone());
+                id.unwrap_or(Value::Null)
+            };
+            if machine(&this.config) != machine(&config) {
+                this.detected = detected::Detected::default();
+                this.generators = generators::Generators::default();
             }
             this.state = state;
             if !same {
@@ -124,6 +153,7 @@ impl ProvidersScreen {
             }
             this.read_scopes(cx);
             this.follow_auth(cx);
+            this.follow_setup(cx);
             cx.notify();
         }));
         screen
@@ -176,6 +206,7 @@ impl ProvidersScreen {
             self.form.forget("variable-new-");
             self.form.forget("auth-");
             self.follow_auth(cx);
+            self.follow_setup(cx);
         }
         cx.notify();
     }
@@ -190,6 +221,16 @@ impl ProvidersScreen {
     /// Stores `next` and shows it at once, so that a second change before the server has answered
     /// builds on the first one.
     fn save_instance(&mut self, row: &Row, next: Value, cx: &mut Context<Self>) {
+        self.save_titled(row, next, copy::UPDATE_FAILED.into(), cx);
+    }
+
+    fn save_titled(
+        &mut self,
+        row: &Row,
+        next: Value,
+        failure: SharedString,
+        cx: &mut Context<Self>,
+    ) {
         if !self.can_manage || next == row.instance {
             return;
         }
@@ -215,7 +256,8 @@ impl ProvidersScreen {
                 if let Err(error) = result {
                     this.config = ready_config(cx);
                     this.form.forget(&format!("instance-{id}-"));
-                    this.report(copy::UPDATE_FAILED, Some(error), cx);
+                    this.notice = Some(Notice::error(failure, error));
+                    cx.notify();
                 }
             },
         );
@@ -323,6 +365,8 @@ impl ProvidersScreen {
                 self.patch(json!({ "usageLimitSources": { source.id: null } }), cx);
             }
             Some(Question::SignOut(id)) => self.sign_out(id, cx),
+            Some(Question::RemoveGenerator(id)) => self.save_generator(&id, Value::Null, cx),
+            Some(Question::RemoveRuntime) => self.remove_runtime(cx),
             None => {}
         }
         cx.notify();
@@ -359,6 +403,15 @@ impl ProvidersScreen {
                     .to_owned(),
                 copy::SIGN_OUT,
             ),
+            Question::RemoveRuntime => self.runtime_removal(),
+            Question::RemoveGenerator(id) => (
+                format!("Remove {}?", self.generator_name(id)),
+                format!(
+                    "This deletes the API key stored on {}. Anything set to use this generator falls back to the text generation model.",
+                    self.environment_label()
+                ),
+                copy::REMOVE,
+            ),
         };
         let close = cx.listener(|this, _: &bool, _, cx| {
             this.question = None;
@@ -381,6 +434,8 @@ impl ProvidersScreen {
         self.question = None;
         self.close_add(cx);
         self.close_source(cx);
+        self.close_generator_dialogs(cx);
+        self.close_picker(cx);
     }
 
     /// Whether an update runs, was asked for here, or is queued on the server.
@@ -566,27 +621,54 @@ impl ProvidersScreen {
                 .any(|driver| rules::driver_allowed(self.config(), driver.kind))
     }
 
+    /// `Checked 2m ago`, from the newest answer of any provider.
+    fn last_checked(&self) -> String {
+        let newest = list(self.config(), "providers")
+            .iter()
+            .filter_map(|provider| text(provider, "checkedAt"))
+            .max();
+        match newest {
+            Some(at) => format!("Checked {}", relative_time(at, now_ms())),
+            None => copy::REFRESH.to_owned(),
+        }
+    }
+
     fn heading(&self, cx: &mut Context<Self>) -> Div {
+        let add = self.can_add_provider().then(|| {
+            IconButton::new("providers-add-heading", IconName::Plus)
+                .label(copy::ADD_PROVIDER)
+                .tooltip(copy::ADD_PROVIDER)
+                .variant(ButtonVariant::GhostMuted)
+                .size(ButtonSize::IconXs)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_add(cx)))
+        });
+        let checked = if self.refreshing {
+            copy::REFRESHING.to_owned()
+        } else {
+            self.last_checked()
+        };
         div()
             .flex()
             .items_center()
-            .gap_2()
+            .min_h_7()
+            .gap_1()
+            .px_4()
             .child(
                 div()
-                    .flex_1()
-                    .text_sm()
+                    .text_base()
+                    .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(copy::PROVIDERS),
             )
+            .children(add)
+            .child(div().flex_1())
             .child(
                 Button::new("providers-refresh")
                     .icon(IconName::RefreshCw)
-                    .label(if self.refreshing {
-                        copy::REFRESHING
-                    } else {
-                        copy::REFRESH
-                    })
-                    .variant(ButtonVariant::Ghost)
+                    .label(checked)
+                    .aria_label(copy::REFRESH)
+                    .tooltip(copy::REFRESH)
+                    .variant(ButtonVariant::GhostMuted)
                     .size(ButtonSize::Xs)
                     .disabled(self.refreshing)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
@@ -771,20 +853,31 @@ impl ProvidersScreen {
                 cx.notify();
             }))
         });
+        // A scan asks the server, so it waits until the page is looked at.
+        if self.live.is_some() && self.can_manage && self.detected.scan.is_none() {
+            self.scan(false, cx);
+        }
+        let restricted =
+            self.config()["managedPolicy"]["limits"]["providers"]["allowedDrivers"].is_array();
+        let generators = (!restricted).then(|| self.generators_section(cx));
+        let detected = self.can_manage.then(|| self.detected_section(window, cx));
         div()
             .flex()
             .flex_col()
-            .gap_6()
+            .gap_8()
             .w_full()
-            .max_w(px(1000.))
+            .max_w(px(896.))
             .mx_auto()
-            .p_6()
+            .px_6()
+            .pt_6()
+            .pb_12()
             .children(notice)
+            .children(detected)
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap(px(10.))
                     .child(self.heading(cx))
                     .children(limited)
                     .child(
@@ -793,8 +886,8 @@ impl ProvidersScreen {
                             .when(!wide, |card| card.flex_col())
                             .rounded(self.theme.sizes.radius_xl)
                             .border_1()
-                            .border_color(border)
-                            .bg(self.theme.colors.card)
+                            .border_color(border.opacity(0.6))
+                            .bg(self.theme.colors.card.opacity(0.4))
                             .child(if wide {
                                 list.flex_none()
                                     .w(px(272.))
@@ -807,6 +900,7 @@ impl ProvidersScreen {
                     ),
             )
             .child(self.usage_section(cx))
+            .children(generators)
             .child(self.advanced_section(window, cx))
     }
 }
@@ -821,7 +915,9 @@ impl Render for ProvidersScreen {
             .question_dialog(cx)
             .map(IntoElement::into_any_element)
             .or_else(|| self.add_dialog(window, cx))
-            .or_else(|| self.source_dialog(window, cx));
+            .or_else(|| self.source_dialog(window, cx))
+            .or_else(|| self.generator_dialog(window, cx))
+            .or_else(|| self.picker_dialog(cx));
         div()
             .relative()
             .size_full()

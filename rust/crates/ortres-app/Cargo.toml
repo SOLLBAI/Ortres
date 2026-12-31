@@ -33,6 +33,11 @@ two-face = { version = "0.4.5", default-features = false, features = ["syntect-f
 rustls-native-certs = "0.8"
 # The screen of a terminal: what the shell wrote, as cells with colours.
 vt100 = "0.18.1"
+# The microphone of voice input. On Linux it needs ALSA.
+cpal = "0.18"
+# Looks for updates of an installed copy, and checks what it downloaded.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
+sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }

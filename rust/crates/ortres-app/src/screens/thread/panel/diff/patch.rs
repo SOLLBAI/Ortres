@@ -2,6 +2,7 @@
 //! (`apps/web/src/lib/diffRendering.ts`). Lines stay in the patch's own text: a diff can be
 //! 10 MB, and only what is on screen is ever copied.
 
+use super::expand::STEP;
 use std::collections::HashMap;
 use std::ops::Range;
 
@@ -59,6 +60,8 @@ pub struct File {
     pub removed: u64,
     /// The width of its longest line in characters.
     pub columns: u32,
+    /// The lines after the last hunk that are not shown, once the contents have told.
+    pub rest: Option<u32>,
     section: usize,
 }
 
@@ -135,6 +138,100 @@ impl Document {
             }
         }
         document
+    }
+
+    /// Shows lines that differ only in whitespace as unchanged (`hideWhitespaceChanges`). A
+    /// file's counts stay those of the patch.
+    pub fn hide_whitespace(&mut self) {
+        for index in 0..self.files.len() {
+            let lines = without_whitespace_changes(self, &self.files[index]);
+            self.files[index].lines = lines;
+        }
+    }
+
+    /// Shows up to [`STEP`] of the lines left out before the hunk at `hunk`, the ones next to
+    /// it, or without one the lines after the last hunk. `contents` is the file after the change.
+    pub fn expand(&mut self, file: usize, hunk: Option<usize>, contents: &str) {
+        let Some(held) = self.files.get_mut(file) else {
+            return;
+        };
+        let Some(section) = self.sections.get_mut(held.section) else {
+            return;
+        };
+        let numbers = |line: &Line| (line.old, line.new);
+        let count = u32::try_from(contents.lines().count()).unwrap_or(u32::MAX);
+        // The numbers of the first line to show, how many, and where they go.
+        let (old, new, shown, at) = match hunk {
+            Some(hunk) => {
+                let left = Self::left_out(held, hunk);
+                let after = held.lines.get(hunk + 1..).unwrap_or_default();
+                // The nearest line below that stands on both sides tells how the two count.
+                let Some((old, new)) = after
+                    .iter()
+                    .find(|line| line.kind == LineKind::Context)
+                    .map(numbers)
+                    .or_else(|| {
+                        let old = after.iter().map(|line| line.old).find(|old| *old > 0);
+                        let new = after.iter().map(|line| line.new).find(|new| *new > 0);
+                        old.zip(new)
+                    })
+                else {
+                    return;
+                };
+                let first_new = after.iter().map(|line| line.new).find(|number| *number > 0);
+                let end = first_new.unwrap_or(new);
+                let shown = left.min(STEP).min(end.saturating_sub(1));
+                let start = end - shown;
+                let Some(old) = (start + old).checked_sub(new) else {
+                    return;
+                };
+                (old, start, shown, hunk + 1)
+            }
+            None => {
+                let last_old = held
+                    .lines
+                    .iter()
+                    .rev()
+                    .map(|line| line.old)
+                    .find(|n| *n > 0);
+                let last_new = held
+                    .lines
+                    .iter()
+                    .rev()
+                    .map(|line| line.new)
+                    .find(|n| *n > 0);
+                let (Some(old), Some(new)) = (last_old, last_new) else {
+                    return;
+                };
+                let left = count.saturating_sub(new);
+                let shown = left.min(STEP);
+                held.rest = Some(left - shown);
+                (old + 1, new + 1, shown, held.lines.len())
+            }
+        };
+        let texts = contents.lines().skip(new.saturating_sub(1) as usize);
+        let mut added = Vec::new();
+        for (index, text) in (0..shown).zip(texts) {
+            // The text goes behind the patch, so that the lines already held keep their places.
+            let start = section.patch.len();
+            section.patch.push_str(text);
+            let (Ok(from), Ok(to)) = (u32::try_from(start), u32::try_from(section.patch.len()))
+            else {
+                break;
+            };
+            held.columns = held.columns.max(columns(text));
+            added.push(Line {
+                start: from,
+                end: to,
+                old: old + index,
+                new: new + index,
+                kind: LineKind::Context,
+            });
+        }
+        held.lines.splice(at..at, added);
+        for line in &held.lines {
+            self.last_line_number = self.last_line_number.max(line.old).max(line.new);
+        }
     }
 
     fn into_raw(mut self) -> Self {
@@ -261,6 +358,66 @@ fn may_import(line: &str) -> bool {
 }
 
 /// The lines of `text` and where they are, without their ends.
+/// A block this large is left as it is rather than compared line by line.
+const LARGEST_BLOCK: usize = 4_000_000;
+
+fn without_whitespace_changes(document: &Document, file: &File) -> Vec<Line> {
+    let bare = |line: &Line| -> String {
+        let text = document.text(file, line);
+        text.chars().filter(|ch| !ch.is_whitespace()).collect()
+    };
+    let changed = |line: &Line| matches!(line.kind, LineKind::Added | LineKind::Removed);
+    let mut lines = Vec::with_capacity(file.lines.len());
+    for block in file.lines.chunk_by(|a, b| changed(a) == changed(b)) {
+        let side = |kind: LineKind| -> Vec<(Line, String)> {
+            let held = block.iter().filter(|line| line.kind == kind);
+            held.map(|line| (*line, bare(line))).collect()
+        };
+        let (old, new) = (side(LineKind::Removed), side(LineKind::Added));
+        if old.is_empty() || new.is_empty() || old.len().saturating_mul(new.len()) > LARGEST_BLOCK {
+            lines.extend_from_slice(block);
+            continue;
+        }
+        // The longest run of lines both sides have, from each pair of places to the end.
+        let width = new.len() + 1;
+        let mut common = vec![0_u32; (old.len() + 1) * width];
+        for i in (0..old.len()).rev() {
+            for j in (0..new.len()).rev() {
+                common[i * width + j] = if old[i].1 == new[j].1 {
+                    common[(i + 1) * width + j + 1] + 1
+                } else {
+                    common[(i + 1) * width + j].max(common[i * width + j + 1])
+                };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        let (mut removed, mut added) = (Vec::new(), Vec::new());
+        while i < old.len() || j < new.len() {
+            if i < old.len() && j < new.len() && old[i].1 == new[j].1 {
+                lines.append(&mut removed);
+                lines.append(&mut added);
+                lines.push(Line {
+                    old: old[i].0.old,
+                    kind: LineKind::Context,
+                    ..new[j].0
+                });
+                (i, j) = (i + 1, j + 1);
+            } else if j >= new.len()
+                || (i < old.len() && common[(i + 1) * width + j] >= common[i * width + j + 1])
+            {
+                removed.push(old[i].0);
+                i += 1;
+            } else {
+                added.push(new[j].0);
+                j += 1;
+            }
+        }
+        lines.append(&mut removed);
+        lines.append(&mut added);
+    }
+    lines
+}
+
 fn lines_of(text: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
     let mut start = 0;
     text.split_inclusive('\n').map(move |line| {
@@ -521,6 +678,24 @@ pub(in crate::screens::thread::panel) mod tests {
         let lines = &document.files[0].lines;
         assert_eq!((lines[2].number(true), lines[2].number(false)), (1, 2));
         assert_eq!((lines[1].number(true), lines[1].number(false)), (1, 1));
+    }
+
+    #[test]
+    fn a_change_of_whitespace_reads_as_unchanged() {
+        let mut document = read(
+            "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n-one\n-two\n-three\n+  one\n+2\n+three \n",
+        );
+        document.hide_whitespace();
+        assert_eq!(
+            shown(&document, 0)[1..],
+            [
+                (LineKind::Context, 1, 1, "  one"),
+                (LineKind::Removed, 2, 0, "two"),
+                (LineKind::Added, 0, 2, "2"),
+                (LineKind::Context, 3, 3, "three "),
+            ]
+        );
+        assert_eq!((document.files[0].added, document.files[0].removed), (3, 3));
     }
 
     #[test]

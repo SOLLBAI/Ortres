@@ -94,12 +94,20 @@ pub enum PanelTab {
     Details,
     Changes,
     Files,
-    File { path: String, line: Option<u32> },
+    File {
+        path: String,
+        line: Option<u32>,
+    },
     Terminal,
     Browser,
     Device,
     Servers,
     Related,
+    /// A pull request beside the thread: the query of its page's address, and its `#12`.
+    PullRequest {
+        query: String,
+        label: String,
+    },
 }
 
 /// A file change of a step, whose diff the right panel shows.
@@ -116,6 +124,11 @@ pub struct ToolDiff {
 pub enum ThreadEvent {
     /// For the message box: put this text at the cursor and focus it.
     InsertText(String),
+    /// For the message box: add this question and these context records to what it holds.
+    Hand {
+        prompt: String,
+        contexts: Vec<serde_json::Value>,
+    },
     /// For the message box: a shortcut's command.
     Command(&'static str),
     /// For the right panel: open this tab, or bring it to the front.
@@ -175,6 +188,11 @@ impl ThreadContext {
                 project_id: route.query("project"),
                 branch: route.query("branch"),
                 worktree_path: route.query("worktreePath"),
+                // A prepared checkout says that no new worktree is wanted.
+                new_worktree: route
+                    .query("envMode")
+                    .filter(|mode| mode == "local")
+                    .map(|_| false),
                 ..NewThread::default()
             },
             diff: None,

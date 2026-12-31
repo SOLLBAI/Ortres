@@ -31,6 +31,8 @@ pub enum Target {
         to: u64,
         ignore_whitespace: bool,
         revision: String,
+        /// The one repository to show, by its path; `""` is the thread's own folder.
+        repository: Option<String>,
     },
     Tool {
         diff: ToolDiff,
@@ -57,6 +59,17 @@ pub struct Loaded {
     pub content: Vec<(&'static str, String)>,
     /// The files the step changed; more than the diff has when the record left some out.
     pub recorded_files: usize,
+    /// The folders a turn changed, when one of them is a tracked repository.
+    pub repositories: Vec<Part>,
+}
+
+/// The patch of one folder in a turn.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Part {
+    /// The repository's path; `""` is the thread's own folder.
+    pub key: String,
+    pub name: String,
+    pub folder: String,
 }
 
 impl Target {
@@ -72,6 +85,7 @@ impl Target {
             to: turn.count,
             ignore_whitespace,
             revision: turn.revision.clone(),
+            repository: None,
         })
     }
 
@@ -127,9 +141,11 @@ impl Target {
     /// Reads an answer. Slow for a large diff: never call it while drawing.
     pub fn read(&self, reply: Value) -> Option<Loaded> {
         let selection = match self {
-            Self::Turn { .. } => {
+            Self::Turn { repository, .. } => {
+                let (sections, repositories) = turn_sections(reply, repository.as_deref())?;
                 return Some(Loaded {
-                    document: Document::read(turn_sections(reply)?),
+                    document: Document::read(sections),
+                    repositories,
                     ..Loaded::default()
                 });
             }
@@ -177,21 +193,40 @@ fn take_text(value: &mut Value, key: &str) -> Option<String> {
     }
 }
 
-/// `turnDiffSections`: the thread folder's patch, then each tracked repository's.
-fn turn_sections(mut reply: Value) -> Option<Vec<Section>> {
-    let mut sections = vec![Section {
-        folder: String::new(),
-        patch: take_text(&mut reply, "diff")?,
-    }];
+/// `turnDiffSections`: the thread folder's patch, then each tracked repository's, and what can
+/// be chosen of them. A choice that changed nothing shows all.
+fn turn_sections(mut reply: Value, chosen: Option<&str>) -> Option<(Vec<Section>, Vec<Part>)> {
+    let root = take_text(&mut reply, "diff")?;
+    let mut sections = vec![(String::new(), String::new(), String::new(), root)];
     if let Some(Value::Array(repositories)) = reply.get_mut("repositories") {
         for repository in repositories {
-            sections.push(Section {
-                folder: take_text(repository, "relativePath")?,
-                patch: take_text(repository, "diff")?,
-            });
+            let folder = take_text(repository, "relativePath")?;
+            let key = take_text(repository, "repositoryPath").unwrap_or_default();
+            let name = take_text(repository, "name").unwrap_or_else(|| folder.clone());
+            sections.push((key, name, folder, take_text(repository, "diff")?));
         }
     }
-    Some(sections)
+    let changed = |patch: &str| !patch.trim().is_empty();
+    let mut parts: Vec<Part> = sections
+        .iter()
+        .filter(|(_, _, _, patch)| changed(patch))
+        .map(|(key, name, folder, _)| Part {
+            key: key.clone(),
+            name: name.clone(),
+            folder: folder.clone(),
+        })
+        .collect();
+    // Without a repository there is the one patch and nothing to choose.
+    if parts.iter().all(|part| part.key.is_empty()) {
+        parts.clear();
+    }
+    let chosen = chosen.filter(|chosen| parts.iter().any(|part| part.key == *chosen));
+    let sections = sections
+        .into_iter()
+        .filter(|(key, ..)| chosen.is_none_or(|chosen| key == chosen))
+        .map(|(_, _, folder, patch)| Section { folder, patch })
+        .collect();
+    Some((sections, parts))
 }
 
 /// A commit of the branch, from `review.getBranchCommits`.
@@ -199,6 +234,7 @@ fn turn_sections(mut reply: Value) -> Option<Vec<Section>> {
 pub struct Commit {
     pub sha: String,
     pub subject: String,
+    pub committed_at: String,
 }
 
 /// The commits, and whether older ones were left out.
@@ -209,6 +245,10 @@ pub fn read_commits(reply: &Value) -> (Vec<Commit>, bool) {
             Some(Commit {
                 sha: commit["sha"].as_str()?.to_owned(),
                 subject: commit["subject"].as_str()?.to_owned(),
+                committed_at: commit["committedAt"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
             })
         })
         .collect();
@@ -296,6 +336,7 @@ mod tests {
             to: 1,
             ignore_whitespace: true,
             revision: String::new(),
+            repository: None,
         };
         let reply = json!({"threadId": "t", "fromTurnCount": 0, "toTurnCount": 1,
             "diff": edit("a.rs", "x"),
@@ -305,6 +346,8 @@ mod tests {
         let mut paths: Vec<_> = loaded.document.files.iter().map(|it| &*it.path).collect();
         paths.sort_unstable();
         assert_eq!(paths, ["../api/b.rs", "a.rs"]);
+        let parts: Vec<_> = loaded.repositories.iter().map(|it| &*it.key).collect();
+        assert_eq!(parts, ["", "/api"]);
         assert!(target.read(json!({"diff": 1})).is_none());
     }
 
@@ -341,7 +384,8 @@ mod tests {
             (
                 vec![Commit {
                     sha: "abc".into(),
-                    subject: "fix: a".into()
+                    subject: "fix: a".into(),
+                    committed_at: "x".into(),
                 }],
                 true
             )

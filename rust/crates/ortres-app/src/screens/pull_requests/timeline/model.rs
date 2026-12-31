@@ -43,6 +43,8 @@ pub fn visible_body(body: &str) -> Option<&str> {
 pub struct ThreadPlace {
     pub path: Option<String>,
     pub line: Option<u64>,
+    /// The line counts the file before the change.
+    pub left: bool,
     pub is_resolved: bool,
     pub is_outdated: bool,
     pub can_resolve: Option<bool>,
@@ -152,6 +154,7 @@ pub fn conversations(activity: &Activity) -> Vec<Conversation> {
         let place = ThreadPlace {
             path: thread.path.clone(),
             line: thread.line,
+            left: thread.side.as_deref() == Some("left"),
             is_resolved: thread.is_resolved,
             is_outdated: thread.is_outdated,
             can_resolve: thread.can_resolve,

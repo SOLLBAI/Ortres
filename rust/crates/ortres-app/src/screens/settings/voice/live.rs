@@ -1,6 +1,5 @@
-//! The page in the running app: this device's preferences, and the server's settings for the
-//! shared dictionary and the cleanup model. Nothing here records sound, so there are no
-//! microphone, speech model or destination lists.
+//! The page in the running app: this device's preferences, the server's settings for the
+//! shared dictionary and the cleanup model, and the speech models of the chosen environment.
 
 use std::sync::{Arc, Mutex};
 
@@ -68,7 +67,7 @@ impl VoiceScreen {
         screen
     }
 
-    fn follow(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn follow(&mut self, cx: &mut Context<Self>) {
         let ready = ServerState::read(cx) == ServerState::Ready;
         let config = ready_config(cx).filter(|_| ready);
         self.server_ready = config.is_some() && holds_scope(SETTINGS_WRITE, cx);
@@ -82,6 +81,7 @@ impl VoiceScreen {
                 .map_or(&Value::Null, |config| &config["settings"]),
         );
         model.advanced_open = self.model.advanced_open;
+        self.with_catalog(&mut model, cx);
         let selection = config.as_ref().map_or(Value::Null, |config| {
             config["settings"]["speechPostProcessingModelSelection"].clone()
         });
@@ -112,6 +112,24 @@ impl VoiceScreen {
             .unwrap_or_default();
         for mutation in mutations {
             (self.on_mutation)(&mutation);
+            if self.live.is_some() {
+                let body = json!({ "modelId": mutation["id"] });
+                match mutation["type"].as_str() {
+                    Some("speechModelDownload") => {
+                        let title = copy::DOWNLOAD_MODEL_FAILED;
+                        self.change_environment(&["models", "download"], body, title, cx);
+                    }
+                    Some("speechModelCancelDownload") => {
+                        let title = copy::CANCEL_FAILED;
+                        self.change_environment(&["models", "cancel"], body, title, cx);
+                    }
+                    Some("speechModelDelete") => {
+                        let title = copy::DELETE_FAILED;
+                        self.change_environment(&["models", "remove"], body, title, cx);
+                    }
+                    _ => {}
+                }
+            }
             if self.live.is_some() && mutation["type"] == "updateSettings" {
                 self.save(&mutation["patch"], cx);
             }
@@ -127,6 +145,22 @@ impl VoiceScreen {
 
     pub(super) fn save(&mut self, patch: &Value, cx: &mut Context<Self>) {
         self.alert = None;
+        // These belong to the environment that transcribes.
+        if let Some(id) = patch.get("speechModelId") {
+            let body = json!({ "modelId": id });
+            let title = copy::SELECT_MODEL_FAILED;
+            return self.change_environment(&["models", "select"], body, title, cx);
+        }
+        if let Some(value) = patch.get("speechAcceleration") {
+            let body = json!({ "acceleration": value });
+            let title = copy::HARDWARE_FAILED;
+            return self.change_environment(&["acceleration"], body, title, cx);
+        }
+        if let Some(value) = patch.get("speechModelUnloadTimeout") {
+            let body = json!({ "timeout": value });
+            let title = copy::UNLOAD_FAILED;
+            return self.change_environment(&["model-unload-timeout"], body, title, cx);
+        }
         let (device, server) = split_patch(patch);
         if !device.is_empty()
             && let Err(error) = live::save_preferences(cx, &device)

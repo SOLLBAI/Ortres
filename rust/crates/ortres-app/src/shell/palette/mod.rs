@@ -27,6 +27,7 @@ use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::screens::worktrees::parallel::ParallelWorktrees;
 use crate::shell::route::Route;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
+use crate::shell::sidebar::merge::Sources;
 use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{IconButton, InputField, Spinner};
@@ -85,6 +86,7 @@ enum Line {
 /// What the items are made from, held so a redraw does not read it again.
 #[derive(Default)]
 struct Data {
+    sources: Sources,
     shell: Option<Arc<ShellState>>,
     config: Option<Arc<Value>>,
     can_operate: bool,
@@ -186,6 +188,7 @@ impl Palette {
         let text = |name: &str| recorded.get(name).and_then(Value::as_str);
         let mut this = Self::empty(theme, Route::parse("/"), window, cx);
         this.data = Data {
+            sources: Sources::default(),
             shell: Some(Arc::new(ShellState {
                 snapshot: Some(ortres_client::store::ShellSnapshot {
                     projects: rows("projects"),
@@ -219,8 +222,17 @@ impl Palette {
     /// Takes what the server says now. `false` when nothing shown here changed.
     fn read_live(&mut self, cx: &App) -> bool {
         let live = Live::get(cx);
+        // The rows of every environment; the settings are those of the page's own.
+        let mut sources = std::mem::take(&mut self.data.sources);
+        let moved = sources.update(live.map(Live::environments).unwrap_or_default());
+        let shell = if moved {
+            sources.shell()
+        } else {
+            self.data.shell.clone()
+        };
         let data = Data {
-            shell: live.and_then(Live::shell),
+            sources,
+            shell,
             config: live.and_then(Live::server_config),
             can_operate: holds(cx, ORCHESTRATION_OPERATE),
             connected: matches!(
@@ -275,6 +287,7 @@ impl Palette {
             thread_find: held("/threadFind") == Some(&Value::Bool(true)),
             can_pin: capable("projectOrganization") && self.data.can_operate,
             now_ms,
+            sources: self.fixed.is_none().then_some(&self.data.sources),
         };
         let mut groups = items::groups(source, self.page, typed, self.expanded);
         if let Some((query, matches)) = &self.messages
@@ -299,16 +312,38 @@ impl Palette {
         }
         self.search = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TYPING_REST).await;
-            let _ = this.update(cx, |_, cx| {
+            let _ = this.update(cx, |this, cx| {
                 let payload = json!({ "query": query, "limit": 50 });
-                live::call(cx, SEARCH_THREADS, payload, move |this, reply, cx| {
-                    let matches = reply.ok().and_then(|mut reply| {
-                        let matches = reply.get_mut("matches")?.take();
-                        serde_json::from_value::<Vec<Value>>(matches).ok()
+                // Every environment answers for itself; its matches join what is there.
+                let mut environments: Vec<Option<String>> =
+                    this.data.sources.ids().into_iter().map(Some).collect();
+                if environments.is_empty() {
+                    environments.push(None);
+                }
+                this.messages = None;
+                for environment in environments {
+                    let (query, payload) = (query.clone(), payload.clone());
+                    live::call_in(cx, environment, SEARCH_THREADS, payload, {
+                        move |this: &mut Self, reply, cx| {
+                            let matches = reply.ok().and_then(|mut reply| {
+                                let matches = reply.get_mut("matches")?.take();
+                                serde_json::from_value::<Vec<Value>>(matches).ok()
+                            });
+                            // An answer to a query typed over is dropped.
+                            if message_query(&this.input.read(cx).value()) != query {
+                                return;
+                            }
+                            let Some(matches) = matches else {
+                                return;
+                            };
+                            match &mut this.messages {
+                                Some((asked, held)) if *asked == query => held.extend(matches),
+                                _ => this.messages = Some((query, matches)),
+                            }
+                            this.rebuild(cx);
+                        }
                     });
-                    this.messages = matches.map(|matches| (query, matches));
-                    this.rebuild(cx);
-                });
+                }
             });
         }));
     }
@@ -445,6 +480,10 @@ impl Palette {
                 window.close_dialog(cx);
                 crate::shell::open_search(mode, window, cx);
             }
+            Run::Plugins => {
+                window.close_dialog(cx);
+                window.defer(cx, crate::screens::plugins::open);
+            }
             Run::NewProject => {
                 window.close_dialog(cx);
                 window.defer(cx, |window, cx| {
@@ -463,22 +502,31 @@ impl Palette {
         let command = json!({
             "type": "project.update",
             "commandId": new_id(),
-            "projectId": project_id,
+            "projectId": project_id.clone(),
             "pinned": pinned,
         });
         // The palette closes at once; holding it keeps the answer from being dropped.
         let palette = cx.entity();
-        crate::live::call(cx, "projects.mutate", command, move |_, answer, cx| {
-            drop(palette);
-            if let Err(error) = answer {
-                let title = if pinned {
-                    strings::FAILED_PIN_PROJECT
-                } else {
-                    strings::FAILED_UNPIN_PROJECT
-                };
-                notify_failure(handle, title, &error, cx);
-            }
-        });
+        let environment = self.data.sources.environment_of(&project_id);
+        let environment = environment.map(str::to_owned);
+        let method = "projects.mutate";
+        crate::live::call_in(
+            cx,
+            environment,
+            method,
+            command,
+            move |_: &mut Self, answer, cx| {
+                drop(palette);
+                if let Err(error) = answer {
+                    let title = if pinned {
+                        strings::FAILED_PIN_PROJECT
+                    } else {
+                        strings::FAILED_UNPIN_PROJECT
+                    };
+                    notify_failure(handle, title, &error, cx);
+                }
+            },
+        );
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {

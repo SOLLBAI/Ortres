@@ -48,3 +48,6 @@ pub const FAILED: &str =
 pub const TRY_AGAIN: &str = "Try again";
 pub const OPEN_ON: &str = "Open on {host}";
 pub const TECHNICAL_DETAILS: &str = "Technical details";
+pub const HIDE_WHITESPACE: &str = "Hide whitespace changes";
+pub const SHOW_WHITESPACE: &str = "Show whitespace changes";
+pub const COMMENT_NOT_KEPT: &str = "Could not keep the pending comments for the next start";

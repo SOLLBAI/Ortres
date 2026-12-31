@@ -1,5 +1,6 @@
 //! The rows of a diff as they stand under each other on screen.
 
+use super::expand::may_have_rest;
 use super::patch::{Document, File, LineKind};
 
 /// Rows hold places in the document, so a diff of 50,000 lines is cheap to lay out again.
@@ -15,8 +16,12 @@ pub enum Row {
         old: Option<usize>,
         new: Option<usize>,
     },
+    /// The lines after a file's last hunk, not shown.
+    Rest(usize),
     /// Says why a file has no lines.
     NoLines(usize),
+    /// What another page put under a line, by its place in the list of them.
+    Note(usize),
     /// The box to write a comment in.
     Draft,
 }
@@ -36,17 +41,21 @@ impl Row {
             Self::File(file)
             | Self::Line { file, .. }
             | Self::Pair { file, .. }
+            | Self::Rest(file)
             | Self::NoLines(file) => Some(file),
-            Self::Draft => None,
+            Self::Note(_) | Self::Draft => None,
         }
     }
 }
 
-/// `draft` is the file and line that a comment is being written under.
+/// `draft` is the file and line that a comment is being written under, and `notes` the file and
+/// line of each note. `expands` says whether the lines a patch left out can be asked for.
 pub fn rows(
     document: &Document,
     split: bool,
+    expands: bool,
     draft: Option<(usize, usize)>,
+    notes: &[Option<(usize, usize)>],
     hidden: impl Fn(&File) -> bool,
     collapsed: impl Fn(&File) -> bool,
 ) -> Vec<Row> {
@@ -71,6 +80,20 @@ pub fn rows(
         } else {
             let lines = (0..shown.lines.len()).filter(|line| !is_at_start(shown, *line));
             rows.extend(lines.map(|line| Row::Line { file, line }));
+        }
+        if expands && !document.raw && may_have_rest(shown) {
+            rows.push(Row::Rest(file));
+        }
+        // Backwards, so that notes on one line stand in their order.
+        for (note, place) in notes.iter().enumerate().rev() {
+            if let Some((noted, line)) = *place
+                && noted == file
+                && let Some(at) = rows[start..]
+                    .iter()
+                    .position(|row| row.lines().any(|held| held == line))
+            {
+                rows.insert(start + at + 1, Row::Note(note));
+            }
         }
         if let Some((drafted, line)) = draft
             && drafted == file
@@ -145,7 +168,7 @@ mod tests {
     }
 
     fn all(document: &Document, split: bool) -> Vec<Row> {
-        rows(document, split, None, |_| false, |_| false)
+        rows(document, split, false, None, &[], |_| false, |_| false)
     }
 
     #[test]
@@ -172,7 +195,9 @@ mod tests {
         let shown = rows(
             &document,
             false,
+            false,
             None,
+            &[],
             |file| file.path == "a.rs",
             |file| file.path == "b.rs",
         );
@@ -184,8 +209,21 @@ mod tests {
     fn a_comment_is_written_under_its_line() {
         let document = read(&edit("a.rs", "x"));
         for split in [false, true] {
-            let rows = rows(&document, split, Some((0, 3)), |_| false, |_| false);
-            assert_eq!(rows.last(), Some(&Row::Draft), "{split}");
+            let noted = [Some((0, 3))];
+            let rows = rows(
+                &document,
+                split,
+                false,
+                Some((0, 3)),
+                &noted,
+                |_| false,
+                |_| false,
+            );
+            assert_eq!(
+                rows[rows.len() - 2..],
+                [Row::Draft, Row::Note(0)],
+                "{split}"
+            );
         }
     }
 

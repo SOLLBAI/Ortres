@@ -4,7 +4,10 @@
 //! thread, and every part of the page, or of several pages, gets the same [`Composer`] from
 //! [`for_context`].
 
+use ortres_shared::composer_context_legacy::upgrade_legacy_context_message::format_composer_context_reference;
+use ortres_shared::composer_context_references::collect_composer_context_references;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -27,12 +30,14 @@ use super::suggestion::Suggestion;
 use super::thread_info::ThreadInfo;
 use crate::data::{ORCHESTRATION_OPERATE, PermissionStatus};
 use crate::live::Live;
+use crate::screens::pull_requests::list::parts::with_query;
 use crate::screens::thread::banners::state::Banners;
 use crate::screens::thread::git::bar::BranchBar;
 use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
 use crate::screens::thread::queue::stash;
 use crate::screens::thread::queue::state::Queue;
 use crate::screens::thread::requests::state::Requests;
+use crate::screens::thread::voice::Voice;
 
 /// `(environment id, thread id)`; both are empty for the new thread.
 type Key = (String, String);
@@ -47,9 +52,124 @@ impl Global for Composers {}
 #[derive(Default)]
 struct Closed(HashMap<(Key, BoxId), Typed>);
 
+/// What another page puts into the box of New thread.
+pub struct Handover {
+    pub project: String,
+    pub prompt: String,
+    /// `ComposerContextRecord`s; one replaces a held record with the same id.
+    pub contexts: Vec<Value>,
+    /// The checkout the thread works in, when one was prepared for it.
+    pub checkout: Option<Checkout>,
+}
+
+pub struct Checkout {
+    /// The id the server prepared the checkout for.
+    pub thread_id: String,
+    pub branch: String,
+    pub worktree_path: Option<String>,
+    /// The address of the pull request that was checked out.
+    pub pull_request: String,
+}
+
+/// The pull request a new thread was opened on (`checkoutPullRequest`). The thread is linked to
+/// it when its first message is sent from that branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CheckedOut {
+    pub project: String,
+    pub branch: String,
+    pub url: String,
+}
+
+/// Opens New thread for a project with `handover` added to what its box holds, as the web's
+/// `writeHandoffToComposer` does.
+pub fn open_new_thread(handover: Handover, window: &mut Window, cx: &mut App) {
+    let key = Key::default();
+    let id = (window.window_handle().window_id(), key.clone());
+    let thread_id = handover.checkout.as_ref().map(|it| it.thread_id.clone());
+    let checked_out = handover.checkout.as_ref().map(|it| CheckedOut {
+        project: handover.project.clone(),
+        branch: it.branch.clone(),
+        url: it.pull_request.clone(),
+    });
+    let held = cx.default_global::<Composers>().0.get(&id).cloned();
+    if let Some(composer) = held {
+        composer.update(cx, |composer, cx| {
+            composer.new_thread_id = thread_id;
+            if checked_out.is_some() {
+                composer.checked_out = checked_out;
+            }
+            composer.hand(&handover.prompt, &handover.contexts, window, cx);
+        });
+    } else {
+        let closed = cx.default_global::<Closed>();
+        let typed = closed.0.entry((key, BoxId::Thread)).or_default();
+        typed.new_thread_id = thread_id;
+        if checked_out.is_some() {
+            typed.checked_out = checked_out;
+        }
+        replace_records(&mut typed.contexts, &handover.contexts);
+        typed.text = handed_text(&typed.text, &handover.prompt, &handover.contexts).into();
+    }
+    let mut query = vec![("project", handover.project.as_str())];
+    if let Some(checkout) = &handover.checkout {
+        query.push(("branch", &checkout.branch));
+        query.push(("envMode", "local"));
+        if let Some(path) = &checkout.worktree_path {
+            query.push(("worktreePath", path));
+        }
+    }
+    crate::shell::navigate(with_query("/new", &query), cx);
+}
+
+fn replace_records(held: &mut Vec<Value>, added: &[Value]) {
+    held.retain(|record| {
+        added
+            .iter()
+            .all(|new| new["contextId"] != record["contextId"])
+    });
+    held.extend_from_slice(added);
+}
+
+/// `appendHandoff` and `ensureInlineContextReferences`: the prompt as a paragraph of its own,
+/// unless it is already there, then a reference for each record the text does not have.
+pub(super) fn handed_text(existing: &str, prompt: &str, records: &[Value]) -> String {
+    let mut words = existing.to_owned();
+    for reference in collect_composer_context_references(existing).iter().rev() {
+        words.replace_range(reference.range.clone(), "");
+    }
+    let added = prompt.trim();
+    let repeat = words.split("\n\n").any(|part| part.trim() == added);
+    let mut text = existing.to_owned();
+    if !added.is_empty() && !repeat {
+        let kept = existing.trim_end();
+        text = if kept.is_empty() {
+            added.to_owned()
+        } else {
+            format!("{kept}\n\n{added}")
+        };
+    }
+    for record in records {
+        let referenced = collect_composer_context_references(&text)
+            .iter()
+            .any(|reference| record["contextId"] == *reference.context_id);
+        if referenced {
+            continue;
+        }
+        if !text.is_empty() && !text.ends_with(char::is_whitespace) {
+            text.push(' ');
+        }
+        text.push_str(&format_composer_context_reference(record));
+        text.push(' ');
+    }
+    text
+}
+
 impl Global for Closed {}
 
+#[derive(Default)]
 struct Typed {
+    new_thread_id: Option<String>,
+    checked_out: Option<CheckedOut>,
     text: SharedString,
     attachments: Vec<DraftAttachment>,
     next_attachment: u64,
@@ -70,6 +190,8 @@ pub fn release(cx: &mut App) {
                 continue;
             }
             let typed = Typed {
+                new_thread_id: composer.new_thread_id.clone(),
+                checked_out: composer.checked_out.clone(),
                 text,
                 attachments: draft.attachments.clone(),
                 next_attachment: composer.next_attachment,
@@ -96,6 +218,79 @@ pub enum BoxId {
     },
 }
 
+/// A new thread's message while it is not sent.
+pub struct NewDraft {
+    /// The environment its address names; empty for the app's own.
+    pub environment: String,
+    /// The id and name of its project.
+    pub project: Option<(String, String)>,
+    /// The first line of the text.
+    pub preview: String,
+    pub attachments: usize,
+}
+
+/// The threads of this window with something written and not sent, and the new threads' messages.
+pub fn unsent(window: &Window, cx: &App) -> (HashSet<String>, Vec<NewDraft>) {
+    let window = window.window_handle().window_id();
+    let (mut threads, mut new) = (HashSet::new(), Vec::new());
+    let held = cx.try_global::<Composers>().into_iter();
+    for ((owner, key), composer) in held.flat_map(|held| &held.0) {
+        let composer = composer.read(cx);
+        let Some(draft) = composer.drafts.get(&BoxId::Thread) else {
+            continue;
+        };
+        let text = draft.text(cx);
+        if *owner != window || (text.trim().is_empty() && draft.attachments.is_empty()) {
+            continue;
+        }
+        if !key.1.is_empty() {
+            threads.insert(key.1.clone());
+            continue;
+        }
+        let project = composer.project.as_ref().and_then(|project| {
+            let title = project.str("title").unwrap_or_default();
+            Some((project.str("id")?.to_owned(), title.to_owned()))
+        });
+        new.push(NewDraft {
+            environment: key.0.clone(),
+            project,
+            preview: text.trim().lines().next().unwrap_or_default().to_owned(),
+            attachments: draft.attachments.len(),
+        });
+    }
+    new.sort_by(|a, b| a.environment.cmp(&b.environment));
+    (threads, new)
+}
+
+/// Empties the new thread's message of one environment.
+pub fn discard_new(environment: &str, window: &mut Window, cx: &mut App) {
+    let key = (environment.to_owned(), String::new());
+    let id = (window.window_handle().window_id(), key);
+    let held = cx.try_global::<Composers>();
+    let Some(composer) = held.and_then(|held| held.0.get(&id).cloned()) else {
+        return;
+    };
+    composer.update(cx, |composer, cx| {
+        if let Some(draft) = composer.drafts.get_mut(&BoxId::Thread) {
+            draft.attachments.clear();
+            draft.contexts.clear();
+            let input = draft.input.clone();
+            input.update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        cx.notify();
+    });
+}
+
+/// Files dropped on a thread's row, until the composer of that thread takes them.
+#[derive(Default)]
+struct Dropped(Option<(String, Vec<PathBuf>)>);
+
+impl Global for Dropped {}
+
+pub fn drop_on_thread(thread: &str, paths: Vec<PathBuf>, cx: &mut App) {
+    cx.set_global(Dropped(Some((thread.to_owned(), paths))));
+}
+
 /// The composer of the thread that `context` shows, made when there is none yet.
 pub fn for_context(
     context: &Entity<ThreadContext>,
@@ -113,7 +308,10 @@ pub fn for_context(
         .unwrap_or_else(|| cx.new(|cx| Composer::new(key, window, cx)));
     held.insert(id, composer.clone());
     cx.set_global(Composers(held));
-    composer.update(cx, |composer, cx| composer.attach(context, window, cx));
+    composer.update(cx, |composer, cx| {
+        composer.attach(context, window, cx);
+        composer.take_dropped(window, cx);
+    });
     composer
 }
 
@@ -131,6 +329,7 @@ pub struct Composer {
     pub next_attachment: u64,
     /// The id a new thread gets, kept when its message has to be sent again.
     pub new_thread_id: Option<String>,
+    pub(super) checked_out: Option<CheckedOut>,
     /// Set for a send after which a new thread opens (`composer.sendAndNewThread`).
     pub then_new: bool,
     /// The run that is being stopped.
@@ -156,6 +355,8 @@ pub struct Composer {
     pub banners: Banners,
     pub recalled: Option<Recalled>,
     _stash: Subscription,
+    _dropped: Subscription,
+    pub voice: Voice,
 }
 
 /// The stash is one list for every thread.
@@ -178,6 +379,7 @@ impl Composer {
             drafts: HashMap::new(),
             next_attachment: 0,
             new_thread_id: None,
+            checked_out: None,
             then_new: false,
             stopping: None,
             picks: Picks::default(),
@@ -195,9 +397,22 @@ impl Composer {
             banners: Banners::default(),
             recalled: None,
             _stash: stash_changes(window, cx),
+            _dropped: cx.observe_global_in::<Dropped>(window, Self::take_dropped),
+            voice: Voice::default(),
         };
         this.draft(&BoxId::Thread, window, cx);
         this
+    }
+
+    fn take_dropped(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let dropped = cx.try_global::<Dropped>().and_then(|held| held.0.as_ref());
+        let own = dropped.is_some_and(|(thread, _)| Some(thread.as_str()) == self.thread_id());
+        if !own || self.context.upgrade().is_none() {
+            return;
+        }
+        if let Some((_, paths)) = cx.default_global::<Dropped>().0.take() {
+            self.drop_files(&paths, window, cx);
+        }
     }
 
     /// A composer without a page, for the tests and the pictures.
@@ -224,6 +439,10 @@ impl Composer {
             cx.subscribe_in(context, window, |this, _, event, window, cx| match event {
                 ThreadEvent::InsertText(text) => {
                     this.insert(text, window, cx);
+                    this.focus(window, cx);
+                }
+                ThreadEvent::Hand { prompt, contexts } => {
+                    this.hand(prompt, contexts, window, cx);
                     this.focus(window, cx);
                 }
                 ThreadEvent::Command(command) => this.run_command(command, window, cx),
@@ -257,6 +476,7 @@ impl Composer {
             self.picks = Picks::default();
             self.profiles = Profiles::default();
             self.new_thread_id = None;
+            self.checked_out = None;
             self.project = None;
         }
         self.machine = active;
@@ -483,6 +703,12 @@ impl Composer {
                 draft.contexts = before.contexts;
                 draft.fresh_session = before.fresh_session;
                 draft.reply_to = before.reply_to;
+                if before.checked_out.is_some() {
+                    self.checked_out = before.checked_out;
+                }
+                if before.new_thread_id.is_some() {
+                    self.new_thread_id = before.new_thread_id;
+                }
                 self.next_attachment = self.next_attachment.max(before.next_attachment);
             }
             draft
@@ -536,6 +762,7 @@ impl Composer {
                 self.close_popup(window, cx);
             }
             "modelPicker.toggle" => self.open_models(window, cx),
+            "composer.dictation" => self.toggle_voice(cx),
             "composer.focus" => {
                 let id = self.active_box();
                 let input = self.draft(&id, window, cx).input.clone();
@@ -550,6 +777,21 @@ impl Composer {
             .active_draft()
             .map(|draft| draft.input.focus_handle(cx));
         input.is_some_and(|focus| focus.is_focused(window))
+    }
+
+    /// Adds a question and its records to the thread's box, as `writeHandoffToComposer` does.
+    fn hand(
+        &mut self,
+        prompt: &str,
+        contexts: &[Value],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = self.draft(&BoxId::Thread, window, cx);
+        let before = draft.text(cx);
+        replace_records(&mut draft.contexts, contexts);
+        let text = handed_text(&before, prompt, contexts);
+        draft.set_text(text, window, cx);
     }
 
     /// Writes over the selection of the box on screen.

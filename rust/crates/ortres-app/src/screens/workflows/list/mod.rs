@@ -811,7 +811,6 @@ impl WorkflowsPage {
             .pb_0p5()
             .child(
                 run::pressable(("workflow-run", index), node.run.title.clone(), theme)
-                    .aria_selected(current)
                     .w_full()
                     .flex()
                     .flex_col()
@@ -830,6 +829,7 @@ impl WorkflowsPage {
                             .items_center()
                             .gap_1p5()
                             .text_xs()
+                            .line_height(px(16.))
                             .text_color(colors.muted_foreground)
                             .child(chip(&node.run.workflow, theme))
                             .child(line(node.run.workflow.clone()))
@@ -840,6 +840,7 @@ impl WorkflowsPage {
                             .flex()
                             .min_w_0()
                             .text_sm()
+                            .line_height(px(20.))
                             .text_color(colors.foreground)
                             .child(line(node.run.title.clone())),
                     )
@@ -849,6 +850,7 @@ impl WorkflowsPage {
                             .min_w_0()
                             .gap_1p5()
                             .text_xs()
+                            .line_height(px(16.))
                             .text_color(colors.muted_foreground)
                             .child(line(model::run_now(node)))
                             .child(div().flex_shrink_0().child(when)),

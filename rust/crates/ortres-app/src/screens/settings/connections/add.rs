@@ -50,6 +50,13 @@ impl PairingForm {
         }
     }
 
+    pub fn with_host(self, host: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let host = host.to_owned();
+        self.host
+            .update(cx, |state, cx| state.set_value(host, window, cx));
+        self
+    }
+
     pub fn is_adding(&self) -> bool {
         self.is_adding
     }

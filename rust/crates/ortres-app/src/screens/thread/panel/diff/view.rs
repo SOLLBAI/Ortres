@@ -4,6 +4,7 @@
 //! Keys: the arrows, Page Up/Down, Home and End move through the rows, with Shift they mark
 //! lines; Enter folds a file or comments on the marked lines.
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -19,6 +20,7 @@ use ortres_client::pull_request_diff_fold::{
 use ortres_shared::changed_file_kind::is_test_changed_file;
 
 use super::comment::{Comment, on_diff};
+use super::expand::{Wanted, reproduces};
 use super::patch::{Change, Document, File, Line, LineKind};
 use super::rows::{Row, rows};
 use super::strings;
@@ -44,6 +46,33 @@ pub type OnComment = Rc<dyn Fn(Comment, &mut Window, &mut App)>;
 /// What a page adds at the end of the row that names a file.
 pub type FileExtra = Rc<dyn Fn(&File, &mut App) -> AnyElement>;
 pub type OnOpenFile = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+/// Asks for the contents of a file; the answer goes to [`DiffView::give_contents`].
+pub type OnExpand = Rc<dyn Fn(Wanted, &mut Window, &mut App)>;
+/// Draws the note with this key.
+pub type NoteView = Rc<dyn Fn(&str, &mut App) -> AnyElement>;
+
+/// Something that stands under one line of the diff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub path: String,
+    /// Whether `number` counts the old file.
+    pub before: bool,
+    pub number: u32,
+    pub key: String,
+}
+
+/// The file and line that `note` stands under, when the diff has them.
+pub fn note_place(document: &Document, note: &Note) -> Option<(usize, usize)> {
+    let file = document.files.iter().position(|it| it.path == note.path)?;
+    let line = document.files[file].lines.iter().position(|line| {
+        if note.before {
+            line.old == note.number && line.kind != LineKind::Added
+        } else {
+            line.new == note.number && line.kind != LineKind::Removed
+        }
+    })?;
+    Some((file, line))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiffOptions {
@@ -78,6 +107,13 @@ pub struct DiffView {
     draft: Option<Draft>,
     on_comment: Option<OnComment>,
     on_open_file: Option<OnOpenFile>,
+    on_expand: Option<OnExpand>,
+    /// The files before and after their change, by [`File::key`], as far as they were asked for.
+    contents: HashMap<String, (String, String)>,
+    /// What waits for contents: the file, and the hunk to show the lines before.
+    waiting: Option<(String, Option<usize>)>,
+    notes: Vec<Note>,
+    note_view: Option<NoteView>,
     file_extra: Option<FileExtra>,
     /// What the button that sends a comment says.
     comment_label: &'static str,
@@ -104,6 +140,11 @@ impl DiffView {
             draft: None,
             on_comment: None,
             on_open_file: None,
+            on_expand: None,
+            contents: HashMap::new(),
+            waiting: None,
+            notes: Vec::new(),
+            note_view: None,
             file_extra: None,
             comment_label: strings::COMMENT,
         }
@@ -131,6 +172,105 @@ impl DiffView {
         self
     }
 
+    pub fn on_expand(mut self, handler: OnExpand) -> Self {
+        self.on_expand = Some(handler);
+        self
+    }
+
+    /// Takes the contents asked for and shows what waited for them. `false` when they are not
+    /// the ones the diff was made from.
+    pub fn give_contents(
+        &mut self,
+        key: &str,
+        old: String,
+        new: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((wanted, hunk)) = self.waiting.take_if(|(wanted, _)| wanted == key) else {
+            return true;
+        };
+        let file = self.document.files.iter().find(|file| file.key == wanted);
+        let Some(file) = file else {
+            return true;
+        };
+        if !reproduces(&self.document, file, &old, &new) {
+            return false;
+        }
+        self.contents.insert(wanted.clone(), (old, new));
+        self.show_lines(&wanted, hunk, cx);
+        true
+    }
+
+    /// The contents did not come.
+    pub fn contents_failed(&mut self, key: &str) {
+        self.waiting.take_if(|(wanted, _)| wanted == key);
+    }
+
+    fn can_expand(&self) -> bool {
+        self.on_expand.is_some() && !self.document.raw
+    }
+
+    /// Shows the lines left out before the hunk at `hunk`, or after the last one, asking for
+    /// the file first where it is not held.
+    fn expand(
+        &mut self,
+        file: usize,
+        hunk: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(handler), Some(held)) = (self.on_expand.clone(), self.document.files.get(file))
+        else {
+            return;
+        };
+        let wanted = Wanted::of(held);
+        if self.contents.contains_key(&wanted.key) {
+            self.show_lines(&wanted.key, hunk, cx);
+            return;
+        }
+        if self.waiting.is_some() {
+            return;
+        }
+        self.waiting = Some((wanted.key.clone(), hunk));
+        // The page answers into this view, which is busy until the click is over.
+        window.defer(cx, move |window, cx| handler(wanted, window, cx));
+    }
+
+    fn show_lines(&mut self, key: &str, hunk: Option<usize>, cx: &mut Context<Self>) {
+        let files = &self.document.files;
+        let file = files.iter().position(|file| file.key == key);
+        let (Some(file), Some((_, contents))) = (file, self.contents.get(key)) else {
+            return;
+        };
+        let before = files[file].lines.len();
+        let document = Arc::make_mut(&mut self.document);
+        document.expand(file, hunk, contents);
+        let added = document.files[file].lines.len() - before;
+        // A comment being written stays on its lines.
+        if let (Some(draft), Some(hunk)) = (&mut self.draft, hunk)
+            && draft.file == file
+            && draft.first > hunk
+        {
+            draft.first += added;
+            draft.last += added;
+        }
+        self.at = None;
+        self.mark = None;
+        self.lay_out(cx);
+    }
+
+    pub fn note_view(mut self, view: NoteView) -> Self {
+        self.note_view = Some(view);
+        self
+    }
+
+    pub fn set_notes(&mut self, notes: Vec<Note>, cx: &mut Context<Self>) {
+        if notes != self.notes {
+            self.notes = notes;
+            self.lay_out(cx);
+        }
+    }
+
     /// Whether the reader is close enough to the end to need the next part of the diff.
     pub fn is_near_end(&self) -> bool {
         const AHEAD: usize = 200;
@@ -152,6 +292,8 @@ impl DiffView {
     /// Shows another diff. Files folded by hand stay so while they are in it.
     pub fn set_document(&mut self, document: Arc<Document>, cx: &mut Context<Self>) {
         self.document = document;
+        self.contents.clear();
+        self.waiting = None;
         self.draft = None;
         self.at = None;
         self.mark = None;
@@ -252,10 +394,18 @@ impl DiffView {
         let at = self.at.and_then(|at| self.rows.get(at).copied());
         let draft = self.draft.as_ref().map(|draft| (draft.file, draft.last));
         let hide_tests = self.options.hide_tests;
+        let notes: Vec<_> = self
+            .notes
+            .iter()
+            .map(|note| note_place(&self.document, note))
+            .collect();
+        let expands = self.can_expand();
         self.rows = rows(
             &self.document,
             self.options.split,
+            expands,
             draft,
+            &notes,
             |file| hide_tests && is_test_changed_file(&file.path),
             |file| self.is_collapsed(file),
         );
@@ -412,6 +562,10 @@ impl DiffView {
         match keystroke.key.as_str() {
             "enter" | "space" => match self.at.and_then(|at| self.rows.get(at).copied()) {
                 Some(Row::File(file)) => self.toggle_file(file, cx),
+                Some(Row::Rest(file)) => self.expand(file, None, window, cx),
+                Some(Row::Line { file, line }) if self.opens_lines(file, line) => {
+                    self.expand(file, Some(line), window, cx);
+                }
                 Some(_) => self.write_comment(window, cx),
                 None => return,
             },
@@ -446,6 +600,18 @@ impl DiffView {
         }
     }
 
+    /// Whether the row at `line` stands for lines that can be shown.
+    fn opens_lines(&self, file: usize, line: usize) -> bool {
+        let held = self.document.files.get(file);
+        self.can_expand()
+            && held.is_some_and(|held| {
+                held.lines
+                    .get(line)
+                    .is_some_and(|it| it.kind == LineKind::Hunk)
+                    && Document::left_out(held, line) > 0
+            })
+    }
+
     fn row(&self, index: usize, look: &Look, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.rows.get(index).copied() else {
             return div().into_any_element();
@@ -453,6 +619,26 @@ impl DiffView {
         let marked = self.is_marked(index);
         match row {
             Row::File(file) => self.file_row(("diff-file", file).into(), file, look, cx),
+            Row::Rest(file) => div()
+                .id(("diff-rest", file))
+                .flex()
+                .items_center()
+                .justify_center()
+                .w_full()
+                .h(px(SEPARATOR_HEIGHT))
+                .bg(look.theme.colors.foreground.opacity(0.03))
+                .cursor_pointer()
+                .role(Role::Button)
+                .aria_label(strings::SHOW_REST)
+                .child(
+                    Icon::new(IconName::ChevronDown)
+                        .size(px(14.))
+                        .text_color(look.theme.colors.muted_foreground),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.expand(file, None, window, cx);
+                }))
+                .into_any_element(),
             Row::NoLines(file) => {
                 let binary = self.document.files.get(file).is_some_and(|it| it.binary);
                 div()
@@ -467,13 +653,32 @@ impl DiffView {
                     })
                     .into_any_element()
             }
+            Row::Note(note) => match (self.notes.get(note), self.note_view.clone()) {
+                (Some(note), Some(view)) => div()
+                    .font_family(look.theme.typography.interface_font_family.clone())
+                    .px_3()
+                    .py_2()
+                    .child(view(&note.key, cx))
+                    .into_any_element(),
+                _ => div().into_any_element(),
+            },
             Row::Draft => self.draft_row(look, cx),
             Row::Line { file, line } => {
                 let Some((held, shown)) = self.line(file, line) else {
                     return div().into_any_element();
                 };
                 if matches!(shown.kind, LineKind::Hunk | LineKind::Note) {
-                    return self.hunk_row(index, held, line, marked, look);
+                    let row = self.hunk_row(index, held, line, marked, look);
+                    if !self.opens_lines(file, line) {
+                        return row.into_any_element();
+                    }
+                    return row
+                        .cursor_pointer()
+                        .role(Role::Button)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.expand(file, Some(line), window, cx);
+                        }))
+                        .into_any_element();
                 }
                 self.code_row(index, marked, look)
                     .child(self.gutter(index, line, shown, false, look, cx))
@@ -538,9 +743,9 @@ impl DiffView {
         line: usize,
         marked: bool,
         look: &Look,
-    ) -> AnyElement {
+    ) -> Stateful<Div> {
         let Some(held) = file.lines.get(line) else {
-            return div().into_any_element();
+            return div().id(("diff-row", index));
         };
         let text = if held.kind == LineKind::Hunk {
             match Document::left_out(file, line) {
@@ -567,7 +772,6 @@ impl DiffView {
             .text_size(theme.typography.text_2xs)
             .text_color(theme.colors.foreground.opacity(0.5))
             .child(div().min_w_0().truncate().child(text))
-            .into_any_element()
     }
 
     /// The bar and the line number. A click comments on the line, with Shift on all from the
