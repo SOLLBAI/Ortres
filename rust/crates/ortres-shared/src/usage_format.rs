@@ -493,12 +493,7 @@ pub fn local_time_zone() -> String {
 }
 
 /// `makeWindow`: the last `days` calendar days of `time_zone`, or the last 24 hours.
-pub fn make_window(
-    days: i64,
-    now_ms: i64,
-    resolution: &str,
-    time_zone: &str,
-) -> UsageSummaryInput {
+pub fn make_window(days: i64, now_ms: i64, resolution: &str, time_zone: &str) -> UsageSummaryInput {
     let time_zone = if zone_offset_minutes(Some(time_zone), now_ms).is_ok() {
         time_zone.to_owned()
     } else {
