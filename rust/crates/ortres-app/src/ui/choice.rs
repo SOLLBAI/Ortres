@@ -1,0 +1,125 @@
+use std::rc::Rc;
+
+use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::{Disableable as _, Sizable as _};
+use gpui_kit::*;
+
+type PickHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+
+/// A select for a value the screen already holds, so it needs no state entity of its own.
+#[derive(IntoElement)]
+pub struct Choice {
+    id: SharedString,
+    value: SharedString,
+    options: Vec<(SharedString, SharedString)>,
+    disabled: bool,
+    aria_label: Option<SharedString>,
+    on_pick: Option<PickHandler>,
+}
+
+impl Choice {
+    pub fn new(id: impl Into<SharedString>, value: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            value: value.into(),
+            options: Vec::new(),
+            disabled: false,
+            aria_label: None,
+            on_pick: None,
+        }
+    }
+
+    pub fn option(
+        mut self,
+        value: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+    ) -> Self {
+        self.options.push((value.into(), label.into()));
+        self
+    }
+
+    pub fn options<V: Into<SharedString>, L: Into<SharedString>>(
+        mut self,
+        options: impl IntoIterator<Item = (V, L)>,
+    ) -> Self {
+        self.options.extend(
+            options
+                .into_iter()
+                .map(|(value, label)| (value.into(), label.into())),
+        );
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+
+    pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.aria_label = Some(label.into());
+        self
+    }
+
+    pub fn on_pick(
+        mut self,
+        handler: impl Fn(&SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_pick = Some(Rc::new(handler));
+        self
+    }
+
+    /// The label of the current value, or the value itself when no option has it.
+    pub fn selected_label(&self) -> SharedString {
+        self.options
+            .iter()
+            .find(|(value, _)| *value == self.value)
+            .map_or_else(|| self.value.clone(), |(_, label)| label.clone())
+    }
+}
+
+impl RenderOnce for Choice {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let label = self.selected_label();
+        let mut trigger = KitButton::new(ElementId::Name(self.id))
+            .secondary()
+            .outline()
+            .small()
+            .label(label)
+            .dropdown_caret(true)
+            .disabled(self.disabled)
+            .min_w(px(160.));
+        if let Some(label) = self.aria_label {
+            trigger = trigger.accessibility_label(label);
+        }
+        let (value, options, on_pick) = (self.value, self.options, self.on_pick);
+        trigger.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+            options
+                .iter()
+                .fold(menu.min_w(px(160.)), |menu, (option, label)| {
+                    let mut item = PopupMenuItem::new(label.clone()).checked(*option == value);
+                    if let Some(on_pick) = on_pick.clone() {
+                        let option = option.clone();
+                        item = item.on_click(move |_, window, cx| on_pick(&option, window, cx));
+                    }
+                    menu.item(item)
+                })
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
+
+    #[test]
+    fn shows_the_label_of_the_value_and_keeps_an_unknown_value() {
+        let options = [("hold", "Hold"), ("direct", "Direct")];
+        let known = Choice::new("quit", "direct").options(options);
+        assert_eq!(known.selected_label(), "Direct");
+        let unknown = Choice::new("quit", "later").options(options);
+        assert_eq!(unknown.selected_label(), "later");
+    }
+}
