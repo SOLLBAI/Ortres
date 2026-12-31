@@ -264,6 +264,20 @@ impl When {
         }
     }
 
+    /// `evaluateWhenNode`: `value` answers for a variable of the app.
+    pub fn holds(&self, value: &dyn Fn(&str) -> bool) -> bool {
+        match self {
+            Self::Identifier(name) => match name.as_str() {
+                "true" => true,
+                "false" => false,
+                name => value(name),
+            },
+            Self::Not(node) => !node.holds(value),
+            Self::And(left, right) => left.holds(value) && right.holds(value),
+            Self::Or(left, right) => left.holds(value) || right.holds(value),
+        }
+    }
+
     fn identifiers<'a>(&'a self, into: &mut BTreeSet<&'a str>) {
         match self {
             Self::Identifier(name) => {
@@ -550,7 +564,7 @@ fn spelled(key: &str) -> String {
     Shortcut::parse(key).to_input()
 }
 
-fn default_bindings() -> Vec<Binding> {
+pub fn default_bindings() -> Vec<Binding> {
     defaults::DEFAULTS
         .iter()
         .map(|(key, command, when)| Binding {

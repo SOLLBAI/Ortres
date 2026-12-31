@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use super::page::{ThreadContext, ThreadEvent};
 use crate::live::{self, Live};
+use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::{Appearance, Theme};
 use crate::ui::input::input_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize};
@@ -169,10 +170,18 @@ impl FindBar {
             }),
             cx.observe_keystrokes(|this, event, window, cx| {
                 let keys = &event.keystroke;
-                let is_find = keys.key == "f"
-                    && keys.modifiers.secondary(cx)
-                    && keys.modifiers.number_of_modifiers() == 1;
-                if is_find {
+                let held = keys.modifiers;
+                let modifiers = ModifierState {
+                    control: held.control,
+                    alt: held.alt,
+                    shift: held.shift,
+                    platform: held.platform,
+                };
+                let keymap = shortcuts::keymap(cx);
+                let context = ShortcutContext::default();
+                let is_mac = cfg!(target_os = "macos");
+                let command = keymap.command_for(&keys.key, modifiers, context, is_mac);
+                if command == Some("chat.find") {
                     this.open(window, cx);
                 } else if keys.key == "escape" && this.is_open && this.has_focus(window, cx) {
                     this.close(cx);

@@ -1,10 +1,17 @@
 //! Shell keyboard shortcuts (F5, #4147).
 //!
-//! The default chords are copied from `packages/shared/src/keybindings.ts`; the
-//! command names and `when` expressions are the web app's. Screens list the
-//! command names they own in `registry.rs` and the title bar shows the label
-//! from the same table, so one place defines what a shortcut does and what it
-//! looks like.
+//! What a key does and the chips that name it both come from [`Keymap`]: the server's
+//! resolved keybindings, or the defaults without a server.
+
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use gpui_kit::{App, Global};
+use serde_json::Value;
+
+use crate::live::Live;
+use crate::screens::settings::keybindings::{Binding, When, bindings_from_json, default_bindings};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ModifierState {
@@ -15,8 +22,7 @@ pub struct ModifierState {
     pub platform: bool,
 }
 
-/// Context flags used by the web `when` expressions. F5 has no terminal or
-/// composer yet, so the shell passes defaults (desktop, nothing focused).
+/// The variables of the web app's `when` expressions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShortcutContext {
     pub terminal_focus: bool,
@@ -27,6 +33,7 @@ pub struct ShortcutContext {
     pub draft_thread_route: bool,
     pub usage_page_open: bool,
     pub editable_focus: bool,
+    pub turn_running: bool,
     pub is_desktop: bool,
 }
 
@@ -41,7 +48,27 @@ impl Default for ShortcutContext {
             draft_thread_route: false,
             usage_page_open: false,
             editable_focus: false,
+            turn_running: false,
             is_desktop: true,
+        }
+    }
+}
+
+impl ShortcutContext {
+    fn value(self, name: &str) -> bool {
+        match name {
+            "terminalFocus" => self.terminal_focus,
+            "previewFocus" => self.preview_focus,
+            "rightPanelOpen" => self.right_panel_open,
+            "modelPickerOpen" => self.model_picker_open,
+            "composerFocus" => self.composer_focus,
+            "draftThreadRoute" => self.draft_thread_route,
+            "usagePageOpen" => self.usage_page_open,
+            "editableFocus" => self.editable_focus,
+            "turnRunning" => self.turn_running,
+            "isDesktop" => self.is_desktop,
+            "isWeb" => !self.is_desktop,
+            _ => false,
         }
     }
 }
@@ -102,6 +129,13 @@ impl KeyChord {
         &self.key
     }
 
+    /// What has to be held and pressed: Ctrl, Cmd or Super, Alt, Shift and the key.
+    fn pressed(&self, is_mac: bool) -> (bool, bool, bool, bool, String) {
+        let control = self.control || (self.mod_key && !is_mac);
+        let platform = self.platform || (self.mod_key && is_mac);
+        (control, platform, self.alt, self.shift, self.key.clone())
+    }
+
     pub fn matches(&self, key: &str, state: ModifierState, is_mac: bool) -> bool {
         if normalize_key(key) != self.key {
             return false;
@@ -140,7 +174,7 @@ impl KeyChord {
                 parts.push("Shift".to_string());
             }
             if self.platform {
-                parts.push("Win".to_string());
+                parts.push("Meta".to_string());
             }
         }
         parts.push(display_key(&self.key));
@@ -158,6 +192,10 @@ pub fn normalize_key(key: &str) -> String {
         "esc" => "escape".to_string(),
         "space" => " ".to_string(),
         "return" => "enter".to_string(),
+        "up" => "arrowup".to_string(),
+        "down" => "arrowdown".to_string(),
+        "left" => "arrowleft".to_string(),
+        "right" => "arrowright".to_string(),
         _ => lower,
     }
 }
@@ -171,10 +209,12 @@ fn display_key(key: &str) -> String {
         "escape" => "Esc".to_string(),
         "tab" => "Tab".to_string(),
         "space" | " " => "Space".to_string(),
-        "arrowup" => "↑".to_string(),
-        "arrowdown" => "↓".to_string(),
-        "arrowleft" => "←".to_string(),
-        "arrowright" => "→".to_string(),
+        "pageup" => "PageUp".to_string(),
+        "pagedown" => "PageDown".to_string(),
+        "arrowup" => "Up".to_string(),
+        "arrowdown" => "Down".to_string(),
+        "arrowleft" => "Left".to_string(),
+        "arrowright" => "Right".to_string(),
         other => {
             let mut chars = other.chars();
             match chars.next() {
@@ -189,180 +229,112 @@ fn display_key(key: &str) -> String {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ShortcutBinding {
-    pub command: &'static str,
-    pub chord: &'static str,
-    pub when: Option<&'static str>,
+struct Rule {
+    command: String,
+    chord: KeyChord,
+    when: Option<When>,
 }
 
-const fn binding(
-    command: &'static str,
-    chord: &'static str,
-    when: Option<&'static str>,
-) -> ShortcutBinding {
-    ShortcutBinding {
-        command,
-        chord,
-        when,
+impl Rule {
+    fn holds(&self, context: ShortcutContext) -> bool {
+        let value = |name: &str| context.value(name);
+        self.when.as_ref().is_none_or(|when| when.holds(&value))
     }
 }
 
-/// Default bindings from `packages/shared/src/keybindings.ts`.
-pub const DEFAULT_SHORTCUTS: &[ShortcutBinding] = &[
-    binding("sidebar.toggle", "mod+b", None),
-    binding("workspace.focusNext", "f6", None),
-    binding("workspace.focusNext", "mod+f6", None),
-    binding("workspace.focusPrevious", "shift+f6", None),
-    binding("workspace.focusPrevious", "mod+shift+f6", None),
-    binding("navigation.back", "mod+[", Some("!terminalFocus")),
-    binding("navigation.forward", "mod+]", Some("!terminalFocus")),
-    binding("terminal.toggle", "mod+j", None),
-    binding("rightPanel.toggle", "mod+alt+b", None),
-    binding("threadPanel.toggle", "mod+shift+b", Some("!terminalFocus")),
-    binding(
-        "rightPanel.new",
-        "mod+t",
-        Some("rightPanelOpen && !terminalFocus"),
-    ),
-    binding("rightPanel.close", "mod+w", Some("!terminalFocus")),
-    binding("terminal.new", "mod+n", Some("terminalFocus")),
-    binding("terminal.close", "mod+w", Some("terminalFocus")),
-    binding("terminal.split", "mod+d", Some("terminalFocus")),
-    binding(
-        "terminal.splitVertical",
-        "mod+shift+d",
-        Some("terminalFocus"),
-    ),
-    binding("view.reopenClosed", "mod+shift+t", None),
-    binding("diff.toggle", "mod+d", Some("!terminalFocus")),
-    binding("issues.open", "mod+shift+i", Some("!terminalFocus")),
-    binding("preview.toggle", "mod+shift+j", None),
-    binding("preview.refresh", "mod+r", Some("previewFocus")),
-    binding("preview.focusUrl", "mod+l", Some("previewFocus")),
-    binding("preview.zoomIn", "mod+=", Some("previewFocus")),
-    binding("preview.zoomOut", "mod+-", Some("previewFocus")),
-    binding("preview.resetZoom", "mod+0", Some("previewFocus")),
-    binding("preview.find", "mod+f", Some("previewFocus")),
-    binding("commandPalette.toggle", "mod+k", Some("!terminalFocus")),
-    binding("filePicker.toggle", "mod+p", Some("!terminalFocus")),
-    binding(
-        "projectSearch.toggle",
-        "mod+shift+f",
-        Some("!terminalFocus"),
-    ),
-    binding("usage.open", "mod+u", Some("!terminalFocus")),
-    binding("chat.new", "mod+n", Some("!terminalFocus")),
-    binding("chat.new", "mod+shift+o", Some("!terminalFocus")),
-    binding("chat.newLocal", "mod+shift+n", Some("!terminalFocus")),
-    binding(
-        "chat.newWithoutProject",
-        "mod+alt+n",
-        Some("!terminalFocus"),
-    ),
-    binding(
-        "chat.find",
-        "mod+f",
-        Some("!terminalFocus && !previewFocus"),
-    ),
-    binding("modelPicker.toggle", "mod+shift+m", Some("!terminalFocus")),
-    binding("theme.select", "mod+alt+a", Some("!terminalFocus")),
-    binding(
-        "appearance.cycle",
-        "mod+alt+shift+a",
-        Some("!terminalFocus"),
-    ),
-    binding("themeEditor.toggle", "mod+alt+shift+t", None),
-    binding("composer.stash", "mod+s", Some("!terminalFocus")),
-    binding("composer.dictation", "mod+shift+d", Some("!terminalFocus")),
-    binding("composer.host", "mod+shift+h", Some("!terminalFocus")),
-    binding("composer.effort", "mod+shift+e", Some("!terminalFocus")),
-    binding("composer.mode", "mod+shift+a", Some("!terminalFocus")),
-    binding("composer.workspace", "mod+shift+x", Some("!terminalFocus")),
-    binding("composer.branch", "mod+shift+g", Some("!terminalFocus")),
-    binding(
-        "composer.previousWorktree",
-        "mod+shift+l",
-        Some("!terminalFocus"),
-    ),
-    binding(
-        "pullRequest.copyNumber",
-        "mod+shift+k",
-        Some("!terminalFocus"),
-    ),
-    binding("editor.openFavorite", "mod+o", None),
-];
-
-pub fn chords_for_command(command: &str) -> Vec<&'static ShortcutBinding> {
-    DEFAULT_SHORTCUTS
-        .iter()
-        .filter(|binding| binding.command == command)
-        .collect()
+/// The bindings in force, a later one before an earlier one as in `keybindings.ts`.
+pub struct Keymap {
+    rules: Vec<Rule>,
 }
 
-pub fn binding_for_command(command: &str) -> Option<&'static ShortcutBinding> {
-    DEFAULT_SHORTCUTS
-        .iter()
-        .find(|binding| binding.command == command)
-}
-
-/// Format a command's default chord for the menu label; unknown commands fall
-/// back to the supplied chord (menu specs hold the web hard-coded chords too).
-pub fn label_for_command(command: &str, fallback_chord: &str, is_mac: bool) -> String {
-    let chord = binding_for_command(command)
-        .map(|binding| binding.chord)
-        .unwrap_or(fallback_chord);
-    KeyChord::parse(chord)
-        .map(|parsed| parsed.display(is_mac))
-        .unwrap_or_else(|| chord.to_string())
-}
-
-/// Find the command triggered by a key event in the given context.
-pub fn command_for(
-    key: &str,
-    modifiers: ModifierState,
-    context: ShortcutContext,
-    is_mac: bool,
-) -> Option<&'static str> {
-    for binding in DEFAULT_SHORTCUTS {
-        if !when_matches(binding.when, context) {
-            continue;
-        }
-        let Some(chord) = KeyChord::parse(binding.chord) else {
-            continue;
-        };
-        if chord.matches(key, modifiers, is_mac) {
-            return Some(binding.command);
+impl Keymap {
+    fn new(bindings: Vec<Binding>) -> Self {
+        let rules = bindings.into_iter().filter_map(|binding| {
+            Some(Rule {
+                chord: KeyChord::parse(&binding.key)?,
+                when: When::parse(&binding.when),
+                command: binding.command,
+            })
+        });
+        Self {
+            rules: rules.collect(),
         }
     }
-    None
+
+    pub fn defaults() -> Self {
+        Self::new(default_bindings())
+    }
+
+    /// The server's resolved bindings, which hold the defaults it has not replaced.
+    pub fn from_config(config: &Value) -> Self {
+        let rules = &config["keybindings"];
+        if rules.is_array() {
+            Self::new(bindings_from_json(rules))
+        } else {
+            Self::defaults()
+        }
+    }
+
+    /// The command a key event triggers in the given context.
+    pub fn command_for(
+        &self,
+        key: &str,
+        modifiers: ModifierState,
+        context: ShortcutContext,
+        is_mac: bool,
+    ) -> Option<&str> {
+        self.rules
+            .iter()
+            .rev()
+            .find(|rule| rule.holds(context) && rule.chord.matches(key, modifiers, is_mac))
+            .map(|rule| rule.command.as_str())
+    }
+
+    /// `shortcutLabelForCommand`: the latest chord of the command no later rule has taken.
+    pub fn label(&self, command: &str, context: ShortcutContext, is_mac: bool) -> Option<String> {
+        let mut claimed = HashSet::new();
+        self.rules
+            .iter()
+            .rev()
+            .filter(|rule| rule.holds(context))
+            .filter(|rule| claimed.insert(rule.chord.pressed(is_mac)))
+            .find(|rule| rule.command == command)
+            .map(|rule| rule.chord.display(is_mac))
+    }
 }
 
-pub fn when_matches(when: Option<&str>, context: ShortcutContext) -> bool {
-    let Some(when) = when else {
-        return true;
+#[derive(Default)]
+struct Held(Option<(Arc<Value>, Rc<Keymap>)>);
+
+impl Global for Held {}
+
+/// The keybindings of the connected server, or the defaults without one.
+pub fn keymap(cx: &mut App) -> Rc<Keymap> {
+    let Some(config) = Live::get(cx).and_then(Live::server_config) else {
+        return Rc::new(Keymap::defaults());
     };
-    when.split("&&").all(|term| {
-        let term = term.trim();
-        let (negated, name) = match term.strip_prefix('!') {
-            Some(name) => (true, name.trim()),
-            None => (false, term),
-        };
-        let value = match name {
-            "terminalFocus" => context.terminal_focus,
-            "previewFocus" => context.preview_focus,
-            "rightPanelOpen" => context.right_panel_open,
-            "modelPickerOpen" => context.model_picker_open,
-            "composerFocus" => context.composer_focus,
-            "draftThreadRoute" => context.draft_thread_route,
-            "usagePageOpen" => context.usage_page_open,
-            "editableFocus" => context.editable_focus,
-            "isDesktop" => context.is_desktop,
-            "isWeb" => !context.is_desktop,
-            _ => false,
-        };
-        if negated { !value } else { value }
-    })
+    if let Some(Held(Some((seen, keymap)))) = cx.try_global::<Held>()
+        && Arc::ptr_eq(seen, &config)
+    {
+        return keymap.clone();
+    }
+    let keymap = Rc::new(Keymap::from_config(&config));
+    cx.set_global(Held(Some((config, keymap.clone()))));
+    keymap
+}
+
+/// The chip of a command for menus and tooltips, with nothing focused.
+pub fn label(command: &str, cx: &mut App) -> Option<String> {
+    let context = ShortcutContext::default();
+    keymap(cx).label(command, context, cfg!(target_os = "macos"))
+}
+
+/// `words` with the command's chip behind it, as the web's tooltips put it.
+pub fn hint(words: &str, command: &str, cx: &mut App) -> String {
+    match label(command, cx) {
+        Some(label) => format!("{words} ({label})"),
+        None => words.to_owned(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -426,6 +398,10 @@ pub fn command_action(command: &str) -> CommandAction {
 
 #[cfg(test)]
 mod tests {
+    use core::prelude::v1::test;
+
+    use serde_json::json;
+
     use super::*;
 
     fn state(control: bool, alt: bool, shift: bool, platform: bool) -> ModifierState {
@@ -465,42 +441,86 @@ mod tests {
         assert_eq!(KeyChord::parse("mod+,").unwrap().display(false), "Ctrl+,");
     }
 
+    fn config(rules: &[(&str, &str, Value)]) -> Value {
+        let rules: Vec<Value> = rules
+            .iter()
+            .map(|(command, key, when)| {
+                let shortcut = json!({"key": key, "modKey": true});
+                json!({"command": command, "shortcut": shortcut, "whenAst": when})
+            })
+            .collect();
+        json!({"keybindings": rules})
+    }
+
+    const CTRL: ModifierState = ModifierState {
+        control: true,
+        alt: false,
+        shift: false,
+        platform: false,
+    };
+
     #[test]
     fn context_decides_conflicting_chords() {
+        let keymap = Keymap::defaults();
         let normal = ShortcutContext::default();
-        assert_eq!(
-            command_for("d", state(true, false, false, false), normal, false),
-            Some("diff.toggle")
-        );
         let terminal = ShortcutContext {
             terminal_focus: true,
             ..normal
         };
         assert_eq!(
-            command_for("d", state(true, false, false, false), terminal, false),
+            keymap.command_for("d", CTRL, normal, false),
+            Some("diff.toggle")
+        );
+        assert_eq!(
+            keymap.command_for("d", CTRL, terminal, false),
             Some("terminal.split")
         );
         assert_eq!(
-            command_for("b", state(true, false, false, false), normal, false),
-            Some("sidebar.toggle")
-        );
-        assert_eq!(
-            command_for("k", state(true, false, false, false), normal, false),
+            keymap.command_for("k", CTRL, normal, false),
             Some("commandPalette.toggle")
         );
     }
 
     #[test]
+    fn the_server_s_bindings_replace_the_defaults() {
+        let terminal = json!({"type": "identifier", "name": "terminalFocus"});
+        let not_terminal = json!({"type": "not", "node": terminal});
+        let keymap = Keymap::from_config(&config(&[
+            ("sidebar.toggle", "b", Value::Null),
+            ("usage.open", "y", not_terminal),
+            ("diff.toggle", "b", terminal.clone()),
+        ]));
+        let normal = ShortcutContext::default();
+        let in_terminal = ShortcutContext {
+            terminal_focus: true,
+            ..normal
+        };
+        assert_eq!(keymap.command_for("u", CTRL, normal, false), None);
+        assert_eq!(
+            keymap.command_for("y", CTRL, normal, false),
+            Some("usage.open")
+        );
+        assert_eq!(keymap.command_for("y", CTRL, in_terminal, false), None);
+        assert_eq!(
+            keymap.command_for("b", CTRL, in_terminal, false),
+            Some("diff.toggle")
+        );
+        // The later rule takes the chord, so the sidebar has none left there.
+        assert_eq!(keymap.label("sidebar.toggle", in_terminal, false), None);
+        assert_eq!(
+            keymap.label("sidebar.toggle", normal, false).as_deref(),
+            Some("Ctrl+B")
+        );
+        assert_eq!(
+            keymap.label("usage.open", normal, true).as_deref(),
+            Some("⌘Y")
+        );
+    }
+
+    #[test]
     fn default_bindings_parse_and_have_targets() {
-        for binding in DEFAULT_SHORTCUTS {
-            assert!(
-                KeyChord::parse(binding.chord).is_some(),
-                "binding chord {} should parse",
-                binding.chord
-            );
-        }
-        assert!(binding_for_command("usage.open").is_some());
-        assert!(chords_for_command("chat.new").len() >= 2);
+        let defaults = default_bindings();
+        assert_eq!(Keymap::defaults().rules.len(), defaults.len());
         assert_eq!(
             command_action("usage.open"),
             CommandAction::OpenScreen("U1")
@@ -510,6 +530,12 @@ mod tests {
             CommandAction::ToggleSidebar
         );
         assert_eq!(command_action("unknown.command"), CommandAction::Noop);
-        assert_eq!(label_for_command("sidebar.toggle", "", false), "Ctrl+B");
+    }
+
+    #[test]
+    fn arrow_keys_of_the_window_match_their_bindings() {
+        let chord = KeyChord::parse("alt+arrowup").unwrap();
+        assert!(chord.matches("up", state(false, true, false, false), false));
+        assert_eq!(chord.display(false), "Alt+Up");
     }
 }

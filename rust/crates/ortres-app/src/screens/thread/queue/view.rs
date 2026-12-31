@@ -14,6 +14,7 @@ use crate::screens::settings::archived::ago;
 use crate::screens::thread::composer::banner::{drawer, icon};
 use crate::screens::thread::composer::popup::{PopupKind, step};
 use crate::screens::thread::composer::state::{Composer, now_ms};
+use crate::shell::shortcuts;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone};
 
@@ -327,11 +328,7 @@ impl Composer {
         });
         let rows: Vec<_> = rows.collect();
         let is_empty = rows.is_empty();
-        let modifier = if cfg!(target_os = "macos") {
-            "⌘S"
-        } else {
-            "Ctrl+S"
-        };
+        let modifier = shortcuts::label("composer.stash", cx);
         let header = row()
             .id("stash-close")
             .role(Role::Button)
@@ -377,10 +374,11 @@ impl Composer {
                     .flex_col()
                     .when(is_empty, |list| {
                         let words = div().flex_1().min_w_0().text_color(colors.muted_foreground);
-                        list.child(row().child(icon(None, cx)).child(words.child(format!(
-                            "{} Press {modifier} with a prompt in the composer to stash it.",
-                            copy::STASH_EMPTY
-                        ))))
+                        let hint = modifier.map_or_else(String::new, |keys| {
+                            format!(" Press {keys} with a prompt in the composer to stash it.")
+                        });
+                        let said = format!("{}{hint}", copy::STASH_EMPTY);
+                        list.child(row().child(icon(None, cx)).child(words.child(said)))
                     })
                     .children(rows),
             );
