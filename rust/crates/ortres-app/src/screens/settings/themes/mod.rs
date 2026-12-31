@@ -676,7 +676,7 @@ impl ThemesScreen {
         let removed = themes.clone();
         let of = card.label.clone();
         buttons.push(
-            button("remove", IconName::Trash2, name, tooltip)
+            button("remove", IconName::Trash, name, tooltip)
                 .variant(ButtonVariant::GhostDestructive)
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     cx.stop_propagation();
