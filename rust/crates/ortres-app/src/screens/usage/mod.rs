@@ -1688,14 +1688,10 @@ pub fn format_day_short(day: &str) -> String {
     format!("{name} {day_of_month}")
 }
 
-pub fn format_hour_short(hour_start: &str) -> String {
-    let hour = hour_start
-        .split('T')
-        .nth(1)
-        .and_then(|time| time.split(':').next())
-        .and_then(|hour| hour.parse::<u32>().ok())
-        .unwrap_or(0);
-    format!("{hour:02}:00")
+/// The hour that starts at `hour_start` as a clock in `time_zone` shows it.
+pub fn format_hour_short(hour_start: &str, time_zone: &str) -> String {
+    ortres_shared::usage_format::format_hour_short(hour_start, Some(time_zone), Some(false), None)
+        .unwrap_or_else(|_| hour_start.to_owned())
 }
 
 pub fn format_measured_seconds(ms: Option<f64>) -> String {

@@ -13,14 +13,14 @@ use serde_json::{Value, json};
 
 use super::limits::{self, LimitsScreen};
 use super::*;
-use crate::live::commands::{holds, now_ms, reason};
+use crate::live::commands::{holds, now_ms};
 use crate::live::{self, Live};
 use crate::shell::Kept;
 use crate::ui::BrandIcon;
 use crate::ui::Control as _;
 use crate::ui::{
-    ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs, Skeleton, SkeletonShape,
-    ToastPosition, ToastStack,
+    Button, ButtonSize, ButtonVariant, Dialog, IconButton, SegmentedTab, SegmentedTabs, Skeleton,
+    SkeletonShape, ToastPosition, ToastStack,
 };
 
 /// What the page reads from the server.
@@ -45,6 +45,8 @@ pub struct UsageScreen {
     server: Option<(Server, Subscription)>,
     /// Made when the tab or the price dialog is first shown: it asks the providers for limits.
     limits: Option<(Entity<LimitsScreen>, Subscription)>,
+    /// The chart under the pointer and the period of it.
+    hovered: Option<(&'static str, usize)>,
 }
 
 impl UsageScreen {
@@ -57,6 +59,7 @@ impl UsageScreen {
             viewport_height: 720.0,
             server: None,
             limits: None,
+            hovered: None,
         }
     }
 
@@ -134,6 +137,7 @@ impl UsageScreen {
             i64::from(server.window_days),
             now_ms(),
             resolution,
+            &ortres_shared::usage_format::local_time_zone(),
         );
         let mut payload = json!({
             "sinceDay": window.since_day,
@@ -162,7 +166,7 @@ impl UsageScreen {
                 server.loading = false;
                 match result {
                     Ok(summary) => server.summary = Some(summary),
-                    Err(error) => server.error = Some(reason(&error)),
+                    Err(_) => server.error = Some(copy::COULD_NOT_REPORT_USAGE.to_owned()),
                 }
                 this.rebuild(cx);
             },
@@ -323,14 +327,29 @@ impl UsageScreen {
             })
     }
 
-    /// The web app's environment filter, of which the model prices are one entry here.
+    /// The web app's environment filter. There is one environment, so it holds what it says
+    /// about a failed request and the model prices.
     fn environment_menu(&self, label: String, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
-        KitButton::new("usage-environment")
+        let failure = self
+            .model
+            .environment_statuses
+            .first()
+            .and_then(|environment| environment.error.clone())
+            .map(|error| format!("{label}: {error}"));
+        let warning = failure.is_some().then(|| {
+            Icon::new(IconName::CircleAlert)
+                .size(px(14.))
+                .text_color(self.theme.colors.warning)
+        });
+        let trigger = KitButton::new("usage-environment")
             .ghost()
             .small()
             .label(label)
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu(move |mut menu, _, _| {
+                if let Some(failure) = &failure {
+                    menu = menu.label(failure.clone()).separator();
+                }
                 let view = view.clone();
                 menu.item(
                     PopupMenuItem::new(copy::MODEL_PRICES).on_click(move |_, _, cx| {
@@ -340,7 +359,8 @@ impl UsageScreen {
                         });
                     }),
                 )
-            })
+            });
+        h_flex().gap_1().child(trigger).children(warning)
     }
 
     fn header(&self, narrow: bool, cx: &mut Context<Self>) -> Div {
@@ -560,13 +580,12 @@ impl UsageScreen {
     }
 
     /// One filled line per provider, over the days or hours of the period.
-    fn chart(&self) -> Div {
-        let tokens = self.model.metric() == UsageMetric::Tokens;
-        let columns = self.model.chart_columns();
+    fn chart(&self, id: &'static str, model: &UsageModel, cx: &mut Context<Self>) -> Div {
+        let tokens = model.metric() == UsageMetric::Tokens;
+        let columns = model.chart_columns();
         let peak = chart_peak(&columns);
         let peak = if peak > 0.0 { peak } else { 1.0 };
-        let series: Vec<(Hsla, Vec<f32>)> = self
-            .model
+        let series: Vec<(Hsla, Vec<f32>)> = model
             .active_providers()
             .into_iter()
             .map(|provider| {
@@ -621,8 +640,7 @@ impl UsageScreen {
                 }
             },
         )
-        .h_full()
-        .flex_1();
+        .size_full();
         let ticks = (0..=4u8).rev().map(|tick| {
             let value = peak * f64::from(tick) / 4.0;
             let text = if tokens {
@@ -632,22 +650,113 @@ impl UsageScreen {
             };
             self.small(text).text_right()
         });
-        let periods = self.model.chart_periods();
-        let hourly = self.model.window.hourly();
-        let label = |period: Option<&String>| {
-            let text = period.map(|period| {
-                if hourly {
-                    format_hour_short(period)
-                } else {
-                    format_day_short(period)
-                }
-            });
-            self.small(text.unwrap_or_default())
+        let periods = model.chart_periods();
+        let hourly = model.window.hourly();
+        let named = |period: &String| {
+            if hourly {
+                format_hour_short(period, &model.window.time_zone)
+            } else {
+                format_day_short(period)
+            }
         };
+        let label = |period: Option<&String>| self.small(period.map(named).unwrap_or_default());
+        let hovered = self
+            .hovered
+            .filter(|(chart, at)| *chart == id && *at < periods.len())
+            .map(|(_, at)| at);
+        let last = periods.len().saturating_sub(1);
+        // One strip for each period, centred on its point; the first and last are half as wide.
+        let strips = (0..periods.len()).map(|at| {
+            let mut strip = div().h_full();
+            strip.style().flex_grow = Some(if at == 0 || at == last { 0.5 } else { 1.0 });
+            strip.style().flex_basis = Some(relative(0.).into());
+            strip
+                .id((id, at))
+                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                    if *over {
+                        this.hovered = Some((id, at));
+                    } else if this.hovered == Some((id, at)) {
+                        this.hovered = None;
+                    }
+                    cx.notify();
+                }))
+        });
+        let tip = hovered.map(|at| {
+            let share = at as f32 / last.max(1) as f32;
+            let format = |value: f64| {
+                if tokens {
+                    format_tokens(value)
+                } else {
+                    format_usd(value)
+                }
+            };
+            let column = columns.get(at);
+            let line = |label: &'static str, value: String| {
+                h_flex()
+                    .justify_between()
+                    .gap_4()
+                    .child(self.small(label))
+                    .child(div().text_xs().child(value))
+            };
+            let providers = model.active_providers();
+            let total = (providers.len() > 1)
+                .then(|| line(copy::TOTAL, format(column.map_or(0.0, |it| it.total))));
+            let rows = providers.into_iter().map(|provider| {
+                let band = column
+                    .and_then(|column| column.bands.iter().find(|band| band.provider == provider));
+                line(
+                    provider.label(),
+                    format(band.map_or(0.0, |band| band.value)),
+                )
+                .justify_start()
+                .items_center()
+                .gap_2()
+            });
+            let card = v_flex()
+                .absolute()
+                .top_2()
+                .min_w(px(144.))
+                .gap_1()
+                .px_2()
+                .py_1p5()
+                .rounded(self.theme.sizes.radius_md)
+                .border_1()
+                .border_color(self.theme.colors.border)
+                .bg(self.theme.colors.card)
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(periods.get(at).map(named).unwrap_or_default()),
+                )
+                .children(rows)
+                .children(total);
+            // The card stays inside the plot: left of the line in its right half.
+            let card = if share > 0.5 {
+                card.right(relative(1.0 - share)).mr_2()
+            } else {
+                card.left(relative(share)).ml_2()
+            };
+            let rule = div()
+                .absolute()
+                .top_2()
+                .bottom_0()
+                .left(relative(share))
+                .w(px(1.))
+                .bg(self.quiet().opacity(0.5));
+            [rule, card]
+        });
+        let plot = div()
+            .relative()
+            .h_full()
+            .flex_1()
+            .child(plot)
+            .child(h_flex().absolute().inset_0().children(strips))
+            .children(tip.into_iter().flatten());
         v_flex()
             .gap_3()
             .min_w_0()
-            .child(self.heading(self.model.chart_title()))
+            .child(self.heading(model.chart_title()))
             .child(
                 h_flex()
                     .h(px(224.))
@@ -873,8 +982,7 @@ impl UsageScreen {
                 .control(Role::Button, model.model.clone(), cx)
                 .hover(move |row| row.bg(hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let open = this.model.selected_model_key.as_ref() == Some(&chosen);
-                    this.model.select_model((!open).then(|| chosen.clone()));
+                    this.model.select_model(Some(chosen.clone()));
                     cx.notify();
                 }))
                 .into_any_element()
@@ -886,7 +994,6 @@ impl UsageScreen {
                 table.child(self.message(copy::NO_ACTIVITY).py_6())
             })
             .children(rows)
-            .children(self.model_details())
     }
 
     fn period_table(&self) -> Div {
@@ -927,7 +1034,7 @@ impl UsageScreen {
                 )
             });
             let name = match &period.hour_start {
-                Some(hour) => format_hour_short(hour),
+                Some(hour) => format_hour_short(hour, &self.model.window.time_zone),
                 None => format_day_short(period.day.as_deref().unwrap_or_default()),
             };
             row(
@@ -945,51 +1052,178 @@ impl UsageScreen {
             .children(rows)
     }
 
-    /// The figures of the chosen model, as the web's model dialog gives them.
-    fn model_details(&self) -> Option<Div> {
+    /// The page's model narrowed to one model of one provider, for its dialog.
+    fn narrowed(&self, chosen: &ModelTotals) -> UsageModel {
+        let Some(summary) = self
+            .server
+            .as_ref()
+            .and_then(|(server, _)| server.summary.as_ref())
+        else {
+            return self.model.clone();
+        };
+        let of_chosen =
+            |name: &Value| name.as_str().and_then(UsageProvider::parse) == Some(chosen.provider);
+        let mut narrowed = summary.clone();
+        if let Some(buckets) = narrowed["buckets"].as_array_mut() {
+            buckets.retain(|bucket| {
+                of_chosen(&bucket["provider"]) && bucket["model"] == chosen.model.as_str()
+            });
+        }
+        if let Some(sources) = narrowed["sources"].as_array_mut() {
+            sources.retain(|source| of_chosen(&source["fingerprint"]["provider"]));
+        }
+        let metric = if chosen.is_cost_unknown {
+            UsageMetric::Tokens
+        } else {
+            self.model.metric()
+        };
+        let mut data = server::merged(&narrowed, &[]);
+        data.insert(
+            "window".to_owned(),
+            json!({
+                "sinceDay": self.model.window.since_day,
+                "untilDay": self.model.window.until_day,
+                "timeZone": self.model.window.time_zone,
+                "resolution": self.model.window.resolution,
+            }),
+        );
+        data.insert(
+            "savedPreferences".to_owned(),
+            json!({ "metric": metric.as_str(), "windowDays": self.model.window_days() }),
+        );
+        UsageModel::from_fixture(&Value::Object(data))
+    }
+
+    /// `UsageModelDialog`
+    fn model_dialog(&self, cx: &mut Context<Self>) -> Option<Dialog> {
         let model = self.model.selected_model()?;
+        let narrowed = self.narrowed(model);
+        let unknown = model.is_cost_unknown;
         let figure = |label: &'static str, value: String| {
             v_flex()
+                .flex_1()
+                .min_w(px(128.))
                 .gap_0p5()
                 .child(self.small(label))
-                .child(div().text_sm().child(value))
-        };
-        Some(
-            v_flex()
-                .mt_3()
-                .p_4()
-                .gap_3()
-                .rounded(self.theme.sizes.radius_md)
-                .border_1()
-                .border_color(self.theme.colors.border)
-                .child(self.heading(model.model.clone()))
-                .child(self.small(model.provider.label()))
                 .child(
-                    h_flex()
-                        .flex_wrap()
-                        .items_start()
-                        .gap_6()
-                        .child(figure(copy::COST, format_usd(model.cost_usd)))
-                        .child(figure(copy::TOKENS, format_tokens(model.total_tokens)))
-                        .child(figure(
-                            copy::CACHE_HIT,
-                            format_cached_share(cache_hit_rate(model)),
-                        ))
-                        .child(figure(
-                            copy::PER_MILLION_TOKENS,
-                            cost_per_million_tokens(model)
-                                .map(format_usd)
-                                .unwrap_or_else(|| MISSING_MEASUREMENT.into()),
-                        )),
+                    div()
+                        .text_size(px(24.))
+                        .line_height(px(32.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(value),
                 )
-                .when(model.unpriced_tokens > 0.0, |card| {
-                    let tokens = format_tokens(model.unpriced_tokens);
-                    card.child(
-                        self.small(copy::TOKENS_UNPRICED.replace("{tokens}", &tokens))
-                            .text_color(self.theme.colors.warning),
-                    )
-                }),
-        )
+        };
+        let cost = if unknown {
+            copy::UNPRICED.to_owned()
+        } else {
+            format_usd(model.cost_usd)
+        };
+        let figures = h_flex()
+            .flex_wrap()
+            .items_start()
+            .gap_x_6()
+            .gap_y_4()
+            .child(figure(copy::COST, cost))
+            .child(figure(copy::TOKENS, format_tokens(model.total_tokens)))
+            .children(
+                cost_per_million_tokens(model)
+                    .map(|rate| figure(copy::PER_MILLION_TOKENS, format_usd(rate))),
+            )
+            .children(
+                cache_hit_rate(model).map(|rate| figure(copy::CACHE_HIT, format_percent(rate, 1))),
+            );
+        let by_cost = (!unknown).then(|| {
+            let segments = cost_type_segments(narrowed.category_cost);
+            self.share_bar(copy::COST_BY_TYPE, &segments, false)
+        });
+        let by_tokens = [
+            ShareSegment {
+                label: copy::INPUT,
+                value: model.uncached_input_tokens,
+            },
+            ShareSegment {
+                label: copy::CACHE_READ,
+                value: model.cached_input_tokens,
+            },
+            ShareSegment {
+                label: copy::OUTPUT,
+                value: model.output_tokens,
+            },
+        ];
+        let speed = narrowed.speed_cost;
+        let by_speed = (speed.fast + speed.ultrafast > 0.0).then(|| {
+            let segments = speed_cost_segments(speed);
+            let premium = copy::PREMIUM.replace("{amount}", &format_usd(speed.premium));
+            self.share_bar(copy::COST_BY_SPEED, &segments, false)
+                .child(self.small(premium))
+        });
+        let body = v_flex()
+            .gap_8()
+            .px_6()
+            .pb_6()
+            .child(figures)
+            .child(self.chart("usage-model-chart", &narrowed, cx))
+            .child(
+                h_flex()
+                    .items_start()
+                    .flex_wrap()
+                    .gap_x_10()
+                    .gap_y_8()
+                    .children(by_cost)
+                    .child(self.share_bar(copy::TOKENS_BY_TYPE, &by_tokens, true))
+                    .children(by_speed),
+            );
+        let share = if unknown {
+            String::new()
+        } else {
+            let share = format_percent(model.cost_share, 1);
+            format!(
+                " · {}",
+                copy::SHARE_OF_COST_DIALOG.replace("{share}", &share)
+            )
+        };
+        let view = cx.weak_entity();
+        let mut dialog = Dialog::new("usage-model-dialog")
+            .open(true)
+            .max_width(px(768.))
+            .title(model.model.clone())
+            .description(format!("{}{share}", model.provider.label()))
+            .child(
+                div()
+                    .id("usage-model-body")
+                    .max_h(px((self.viewport_height - 240.).max(200.)))
+                    .overflow_y_scroll()
+                    .child(body),
+            )
+            .on_open_change(move |open, _, cx| {
+                if !open {
+                    let _ = view.update(cx, |this, cx| {
+                        this.model.select_model(None);
+                        cx.notify();
+                    });
+                }
+            });
+        if model.unpriced_tokens > 0.0 {
+            let tokens = format_tokens(model.unpriced_tokens);
+            dialog = dialog.footer(
+                h_flex()
+                    .flex_1()
+                    .justify_between()
+                    .gap_4()
+                    .child(self.small(copy::TOKENS_UNPRICED.replace("{tokens}", &tokens)))
+                    .child(
+                        Button::new("usage-set-price")
+                            .label(copy::SET_PRICE)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.model.select_model(None);
+                                let screen = this.limits_screen(cx);
+                                screen.update(cx, LimitsScreen::open_prices);
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        Some(dialog)
     }
 
     fn breakdown(&self, cx: &mut Context<Self>) -> Div {
@@ -1053,7 +1287,10 @@ impl UsageScreen {
             UsageViewState::NoEnvironments => page.child(self.message(copy::CONNECT_ENV_USAGE)),
             UsageViewState::NothingSelected => page.child(self.message(copy::SELECT_ENV_USAGE)),
             UsageViewState::Loading => page.child(self.skeleton()),
-            UsageViewState::NoPermission | UsageViewState::Failed => {
+            // A request that failed leaves the page empty; the environment menu says why.
+            state @ (UsageViewState::NoPermission | UsageViewState::Failed)
+                if state == UsageViewState::NoPermission || !self.model.can_read_diagnostics() =>
+            {
                 let errors = self
                     .model
                     .selected_environments()
@@ -1067,7 +1304,7 @@ impl UsageScreen {
                     .collect::<BTreeSet<_>>();
                 page.children(errors.into_iter().map(|error| self.message(error)))
             }
-            UsageViewState::Ready => {
+            UsageViewState::Ready | UsageViewState::Failed | UsageViewState::NoPermission => {
                 let messages = self.model.source_messages.iter().map(|message| {
                     div()
                         .text_sm()
@@ -1083,7 +1320,10 @@ impl UsageScreen {
                     .gap_6()
                     .when(narrow, |row| row.flex_col())
                     .child(left)
-                    .child(self.chart().when(!narrow, |chart| chart.flex_1()));
+                    .child(
+                        self.chart("usage-chart", &self.model, cx)
+                            .when(!narrow, |chart| chart.flex_1()),
+                    );
                 page.children(messages)
                     .child(top)
                     .child(self.totals())
@@ -1134,6 +1374,7 @@ impl Render for UsageScreen {
                 )
                 .into_any_element(),
         };
+        let dialog = self.model_dialog(cx);
         let prices = self
             .limits
             .as_ref()
@@ -1147,6 +1388,7 @@ impl Render for UsageScreen {
             .text_size(self.theme.typography.interface_size)
             .child(self.header(narrow, cx))
             .child(body)
+            .children(dialog)
             .children(prices);
         if !self.model.toasts.is_empty() {
             let mut stack = ToastStack::new("usage-toasts", ToastPosition::BottomRight);

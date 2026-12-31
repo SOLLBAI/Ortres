@@ -21,7 +21,6 @@ use super::{
 use crate::live;
 use crate::screens::thread::panel::shared::failure;
 use crate::theme::Theme;
-use crate::ui::Control as _;
 use crate::ui::{Spinner, SpinnerSize, Tooltip};
 
 /// `PROJECT_PATH_SEARCH_DEBOUNCE_MS` and `PROJECT_CONTENT_SEARCH_DEBOUNCE_MS`.
