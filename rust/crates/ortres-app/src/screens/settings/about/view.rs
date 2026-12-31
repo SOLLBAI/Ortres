@@ -133,10 +133,10 @@ impl AboutScreen {
                     crate::shell::navigate("/welcome", cx);
                 }
                 AboutAction::OpenLink(url) => cx.open_url(&url),
-                AboutAction::ShowLicenses | AboutAction::RetryLicenses => {
-                    if !matches!(self.model.licenses, LicensesState::Loaded(_)) {
-                        self.load_licenses(cx);
-                    }
+                AboutAction::ShowLicenses | AboutAction::RetryLicenses
+                    if !matches!(self.model.licenses, LicensesState::Loaded(_)) =>
+                {
+                    self.load_licenses(cx);
                 }
                 _ => {}
             }
