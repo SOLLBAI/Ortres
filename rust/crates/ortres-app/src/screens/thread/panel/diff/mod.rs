@@ -932,7 +932,8 @@ impl DiffPanel {
                 .child(self.base_menu(cx))
             });
         toolbar(theme, window)
-            .px_4()
+            .px_2()
+            .gap_2()
             .child(refs)
             .when(!document.files.is_empty(), |bar| {
                 bar.child(stat(document.added, document.removed, code_font(cx), theme))
