@@ -103,7 +103,7 @@ impl Composer {
                 div()
                     .px(px(6.))
                     .pt_2()
-                    .min_h(px(66.))
+                    .min_h(px(71.))
                     .children(attachments.map(|strip| div().px(px(10.)).pt_2().child(strip)))
                     .child(input),
             )
@@ -151,7 +151,7 @@ impl Composer {
         let bar = self.strip.clone()?;
         let is_new = self.thread_id().is_none();
         let mode = is_new.then(|| self.mode_button(true, cx)).flatten();
-        let row = div().w_full().flex().items_center().gap_1().pt_1p5();
+        let row = div().w_full().flex().items_center().gap_1().pt_2().pr_2();
         let row = row
             .child(div().flex_1().min_w_0().child(bar))
             .children(mode);
@@ -432,7 +432,7 @@ impl Composer {
             .justify_end()
             .gap_2()
             .px_2()
-            .pb_2()
+            .pb(px(11.))
             .when(is_answering, |footer| footer.pt_2())
             .child(attach)
             .child(div().flex_1())

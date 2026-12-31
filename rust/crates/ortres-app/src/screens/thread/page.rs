@@ -64,10 +64,10 @@ impl Layout {
     }
 }
 
-/// The card of the details, and the room between it and the message lane (`18 + 275 + 32`).
-const CARD_WIDTH: f32 = 275.;
-const CARD_END: f32 = 18.;
-const CARD_ROOM: f32 = CARD_END + CARD_WIDTH + 32.;
+/// The card of the details, and the room it takes beside the message lane, as the web has them.
+const CARD_WIDTH: f32 = 278.;
+const CARD_END: f32 = 13.;
+const CARD_ROOM: f32 = CARD_END + CARD_WIDTH + 33.;
 /// A narrower chat has no room to show the card.
 const CARD_FROM: f32 = 900.;
 
@@ -339,7 +339,7 @@ impl Render for ThreadPage {
                 chat.child(
                     div()
                         .absolute()
-                        .top(sizes.workspace_topbar_height)
+                        .top(sizes.workspace_topbar_height + px(13.))
                         .right(px(CARD_END))
                         .w(px(CARD_WIDTH))
                         .max_h(relative(0.8))

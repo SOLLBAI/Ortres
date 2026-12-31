@@ -316,6 +316,8 @@ impl Header {
             )
             .ghost()
             .xsmall()
+            .px_0()
+            .gap_1()
             .max_w(px(200.))
             .accessibility_label(strings::CHANGE_PROJECT)
             .tooltip(strings::CHANGE_PROJECT);
@@ -359,6 +361,7 @@ impl Header {
             .child(cut(title.clone()))
             .ghost()
             .xsmall()
+            .px_0()
             .w_full()
             .dropdown_caret(true)
             .accessibility_label(strings::THREAD_ACTIONS.replace("{title}", &title))
@@ -389,7 +392,8 @@ impl Render for Header {
             .aria_label("Thread breadcrumb")
             .flex_1()
             .min_w_0()
-            .gap_1()
+            .gap_3()
+            .font_weight(FontWeight::MEDIUM)
             .overflow_hidden();
         if let Some(name) = self.project_name() {
             row = row.child(self.render_project(name, cx)).child(slash());
