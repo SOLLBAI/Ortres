@@ -1018,6 +1018,14 @@ impl Render for ThemesScreen {
     }
 }
 
+/// Lets the page and the editor of a closed window go.
+pub fn release(cx: &mut App) {
+    editor::release(cx);
+    if cx.has_global::<Page>() {
+        cx.remove_global::<Page>();
+    }
+}
+
 pub const SCREEN_ID: &str = "S7";
 pub const IMPLEMENTED: bool = true;
 
