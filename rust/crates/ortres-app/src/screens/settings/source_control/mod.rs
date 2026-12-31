@@ -24,7 +24,7 @@ use crate::data::LOCAL_ENVIRONMENT;
 use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
-    Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Empty,
+    Badge, BadgeSize, BadgeVariant, BrandIcon, Button, ButtonSize, ButtonVariant, Choice, Empty,
     EmptyMediaVariant, IconButton, SettingsPageContainer, SettingsSection, Skeleton, SkeletonShape,
     Switch,
 };
@@ -366,6 +366,7 @@ impl SourceControlScreen {
             .gap_1()
             .child(
                 name_line(
+                    &kind,
                     icon,
                     rules::dot(item),
                     text(item, "label").unwrap_or_default(),
@@ -538,7 +539,7 @@ fn code(text: &str, theme: &Theme) -> Div {
 }
 
 /// The icon of a tool, a host or a tracker with its state, and the name after it.
-fn name_line(icon: IconName, dot: Dot, name: &str, theme: &Theme) -> Div {
+fn name_line(kind: &str, icon: IconName, dot: Dot, name: &str, theme: &Theme) -> Div {
     let color = match dot {
         Dot::Good => theme.colors.success,
         Dot::Missing => theme.colors.warning,
@@ -552,7 +553,10 @@ fn name_line(icon: IconName, dot: Dot, name: &str, theme: &Theme) -> Div {
         .items_center()
         .justify_center()
         .text_color(theme.colors.foreground.opacity(0.8))
-        .child(Icon::new(icon).size(px(18.)))
+        .child(match BrandIcon::of(kind) {
+            Some(brand) => brand.size(px(18.)).into_any_element(),
+            None => Icon::new(icon).size(px(18.)).into_any_element(),
+        })
         .child(
             div()
                 .absolute()
