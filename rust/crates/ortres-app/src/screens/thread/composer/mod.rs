@@ -19,7 +19,6 @@ pub mod submit;
 mod tests;
 pub mod thread_info;
 mod view;
-mod wordmark;
 
 use gpui_kit::{AnyElement, AnyView, App, Context, Entity, Window};
 

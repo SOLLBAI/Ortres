@@ -6,8 +6,9 @@ use gpui_kit::*;
 use super::popup::{Choice, Edge, PopupKind, anchored};
 use super::state::Composer;
 use super::strings as copy;
-use super::wordmark::wordmark;
+
 use crate::theme::Theme;
+use crate::theme::wordmark::wordmark;
 use crate::ui::{Button, ButtonSize, InlineButton, InlineButtonTone};
 
 impl Composer {
