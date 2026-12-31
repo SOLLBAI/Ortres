@@ -21,6 +21,7 @@ use crate::vcs_write::{
     CHECKOUT_IDLE, CREATE_WORKTREE_PLAN, NotGiven, WorktreePlan, WriteLease, WriteLock,
     refresh_status_after,
 };
+use crate::worktree_checkout_cache::WorktreeCheckoutCache;
 
 /// The operation of the orchestration bridge that runs a thread's setup script.
 const SETUP_SCRIPT: &str = "projectSetupScript";
@@ -179,6 +180,10 @@ impl PreparePullRequestInputs for NodePullRequestInputs {
                 let _ = node.call(INVALIDATE_STATUS, payload, ASK_TIMEOUT).await;
             });
         }
+    }
+
+    fn checkout_cache(&self) -> Option<Arc<WorktreeCheckoutCache>> {
+        self.vcs.checkout_cache().cloned()
     }
 
     fn refresh_git_status<'a>(&'a self, cwd: &'a str) -> BoxFuture<'a, ()> {

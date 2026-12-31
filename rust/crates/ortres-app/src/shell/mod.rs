@@ -172,6 +172,26 @@ pub fn tell_thread(event: ThreadEvent, window: &mut Window, cx: &mut App) {
     });
 }
 
+/// The window of the app, also while another app is in front.
+pub fn window(cx: &App) -> Option<AnyWindowHandle> {
+    cx.active_window()
+        .or_else(|| cx.windows().into_iter().next())
+}
+
+/// Does what an entry of the title bar's menus does, after the current update.
+pub fn perform(action: MenuAction, cx: &mut App) {
+    cx.defer(move |cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let (Some(shell), Some(window)) = (shell, window(cx)) {
+            let _ = window.update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.perform_menu_action(action, window, cx);
+                })
+            });
+        }
+    });
+}
+
 /// Whether the window's shell shows the home page.
 pub fn at_home(cx: &App) -> bool {
     let shell = cx.try_global::<OpenShell>().and_then(|it| it.0.upgrade());
@@ -315,6 +335,7 @@ impl Shell {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         sidebar::set_theme(&theme, cx);
         self.theme = theme;
+        self.size_text(cx);
         self.pages.clear();
         cx.notify();
     }
@@ -607,6 +628,10 @@ impl Shell {
                 None if self.run_page_command(command, window, cx) => {}
                 None => self.perform_action(shortcuts::command_action(command), window, cx),
             }
+        } else if let Some(action) =
+            shortcuts::app_action(&event.keystroke.key, modifiers, self.is_mac)
+        {
+            self.perform_action(action, window, cx);
         }
     }
 
@@ -730,9 +755,9 @@ impl Shell {
                     cx.notify();
                 }
             }
-            CommandAction::ZoomIn => self.apply_zoom(1.0, window, cx),
-            CommandAction::ZoomOut => self.apply_zoom(-1.0, window, cx),
-            CommandAction::ZoomReset => self.set_zoom(1.0, window, cx),
+            CommandAction::ZoomIn => self.apply_zoom(1.0, cx),
+            CommandAction::ZoomOut => self.apply_zoom(-1.0, cx),
+            CommandAction::ZoomReset => self.set_zoom(1.0, cx),
             CommandAction::Reload => window.refresh(),
             CommandAction::CloseWindow => window.remove_window(),
             CommandAction::Noop => {}
@@ -776,16 +801,21 @@ impl Shell {
         cx.notify();
     }
 
-    fn apply_zoom(&mut self, direction: f32, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_zoom(&mut self, direction: f32, cx: &mut Context<Self>) {
         let next = titlebar::apply_zoom(self.zoom, direction * titlebar::ZOOM_STEP);
-        self.set_zoom(next, window, cx);
+        self.set_zoom(next, cx);
     }
 
-    fn set_zoom(&mut self, zoom: f32, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom = zoom;
-        let base = self.theme.typography.interface_size;
-        window.set_rem_size(base * zoom);
-        cx.notify();
+        self.size_text(cx);
+        cx.refresh_windows();
+    }
+
+    /// The window takes the size of a `rem` from the kit's theme at each frame.
+    fn size_text(&self, cx: &mut App) {
+        let size = self.theme.typography.interface_size * self.zoom;
+        gpui_kit::component::Theme::global_mut(cx).font_size = size;
     }
 
     fn perform_menu_action(
@@ -806,22 +836,23 @@ impl Shell {
                     self.perform_action(action, window, cx)
                 }
             }
-            MenuAction::Edit(_edit) => {
-                // Text controls (F3/chat issues) own their edit actions; the
-                // menu entries and chords are registered here for the title bar.
-            }
+            MenuAction::Edit(edit) => window.dispatch_action(edit.action(), cx),
             MenuAction::Reload => window.refresh(),
-            MenuAction::ZoomIn => self.apply_zoom(1.0, window, cx),
-            MenuAction::ZoomOut => self.apply_zoom(-1.0, window, cx),
-            MenuAction::ActualSize => self.set_zoom(1.0, window, cx),
+            MenuAction::ZoomIn => self.apply_zoom(1.0, cx),
+            MenuAction::ZoomOut => self.apply_zoom(-1.0, cx),
+            MenuAction::ActualSize => self.set_zoom(1.0, cx),
             MenuAction::CloseWindow => window.remove_window(),
         }
     }
 
     fn render_titlebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let is_mac = self.is_mac;
-        // Keeps the presses on the menus from moving the window.
-        let mut nav = h_flex().items_center().gap_0p5().occlude();
+        // Keeps the presses on the menus from moving the window, and the focus where Edit needs it.
+        let mut nav = h_flex()
+            .items_center()
+            .gap_0p5()
+            .occlude()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default());
 
         for menu in titlebar::MENUS {
             let active = self.open_menu == Some(menu.id);
@@ -918,16 +949,15 @@ impl Shell {
             .relative()
             .flex_shrink_0()
             .w_full()
-            .text_size(theme.typography.interface_size)
+            .text_size(rems(1.))
             .child(bar)
             // Over the bar, so that it stands in the middle of the window.
             .child(
                 div()
                     .absolute()
-                    .top(px((layout::TITLEBAR_HEIGHT - 28.) / 2.))
-                    .left_0()
-                    .right_0()
+                    .inset_0()
                     .flex()
+                    .items_center()
                     .justify_center()
                     .child(search),
             )
@@ -1082,11 +1112,11 @@ impl Shell {
                 }
             }
         }
-        v_flex()
+        let popup = v_flex()
             .absolute()
             .top(px(layout::TITLEBAR_CONTROL_SIZE + 2.0))
             .left(px(0.))
-            .w(px(224.))
+            .w(rems(14.))
             .p_1()
             .gap_1()
             .rounded(theme.sizes.radius_lg)
@@ -1094,8 +1124,18 @@ impl Shell {
             .border_color(theme.colors.border)
             .bg(theme.colors.popover)
             .text_color(theme.colors.popover_foreground)
-            .children(rows)
-            .into_any_element()
+            .occlude()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, _, cx| {
+                // The menus' own buttons close and switch.
+                if event.position.y > px(layout::TITLEBAR_HEIGHT) {
+                    shell.open_menu = None;
+                    cx.notify();
+                }
+            }))
+            .children(rows);
+        // The page is drawn after the title bar and would cover it.
+        deferred(popup).with_priority(1).into_any_element()
     }
 
     /// Opens the plugin manager; its badge counts the plugins that run.
@@ -1612,7 +1652,7 @@ impl Render for Shell {
             .size_full()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
-            .text_size(theme.typography.interface_size)
+            .text_size(rems(1.))
             .id("shell-root")
             .relative()
             .track_focus(&self.focus_handle)

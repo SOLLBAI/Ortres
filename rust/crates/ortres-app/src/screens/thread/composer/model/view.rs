@@ -860,10 +860,10 @@ impl Composer {
         let theme = Theme::installed(cx);
         let (colors, sizes) = (theme.colors, theme.sizes);
         let shown = self.picks.tab.as_deref();
-        let tab = |index: usize, id: Option<String>, name: String, face: AnyElement, is_ready| {
+        let tab = |at: usize, id: Option<String>, name: String, face: AnyElement, ready: bool| {
             let is_shown = shown == id.as_deref();
             div()
-                .id(("model-tab", index))
+                .id(("model-tab", at))
                 .role(Role::Tab)
                 .aria_label(name.clone())
                 .aria_selected(is_shown)
@@ -883,7 +883,7 @@ impl Composer {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.open_tab(id.clone(), cx);
                 }))
-                .child(div().when(!is_ready, |face| face.opacity(0.5)).child(face))
+                .child(div().when(!ready, |face| face.opacity(0.5)).child(face))
                 .when(is_shown, |tab| {
                     tab.child(
                         div()

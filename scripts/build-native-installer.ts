@@ -3,7 +3,7 @@
 // already. Run it on Windows:
 //
 //   node scripts/build-native-installer.ts --build-version 0.3.0 --arch x64 \
-//     --desktop-dir rust/target/release --ortresd rust/target/release/ortresd.exe \
+//     --desktop-dir rust/crates/ortres-app/target/release --ortresd rust/target/release/ortresd.exe \
 //     --web-app-dir apps/web/dist --helpers-dir <folder of the native helpers>
 //
 // The output folder gets the installer, its package/ folder for verify-native-installer.ts and,
@@ -20,6 +20,7 @@ import {
   parseCargoPackageVersion,
   resolveDesktopBuildIconAssets,
 } from "./build-desktop-artifact.ts";
+import { writeNativeLicenses } from "./lib/native-licenses.ts";
 import {
   checkPackage,
   NATIVE_APP,
@@ -59,7 +60,7 @@ const { values } = NodeUtil.parseArgs({
   options: {
     "build-version": { type: "string" },
     arch: { type: "string", default: "x64" },
-    "desktop-dir": { type: "string", default: "rust/target/release" },
+    "desktop-dir": { type: "string", default: "rust/crates/ortres-app/target/release" },
     ortresd: { type: "string", default: "rust/target/release/ortresd.exe" },
     "web-app-dir": { type: "string", default: "apps/web/dist" },
     "helpers-dir": { type: "string" },
@@ -98,6 +99,13 @@ if (crateVersion === undefined) throw new Error("ortresd's Cargo.toml names no v
 
 const outputDir = NodePath.resolve(values["output-dir"]);
 const packageDir = NodePath.join(outputDir, "package");
+const licensesDir = NodePath.join(outputDir, "licenses");
+writeNativeLicenses({
+  repoRoot: REPO_ROOT,
+  folder: licensesDir,
+  platform: "pc-windows-msvc",
+  arch,
+});
 stagePackage({
   folder: packageDir,
   inputs: {
@@ -105,6 +113,7 @@ stagePackage({
     ortresd: NodePath.resolve(values.ortresd),
     webAppDir: NodePath.resolve(webAppDir),
     helpersDir: NodePath.resolve(helpersDir),
+    licensesDir,
   },
   package: { version, arch, updates },
   ortresdVersion: ortresdAttachVersion(crateVersion, process.env.ORTRESD_GIT_SHA),

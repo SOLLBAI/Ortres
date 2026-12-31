@@ -42,7 +42,7 @@ pub fn avatar(
         AvatarSize::Xs => (16., theme.typography.text_4xs, px(10.)),
         AvatarSize::Sm => (28., theme.typography.text_3xs, px(14.)),
         AvatarSize::Md => (36., theme.typography.text_2xs, px(16.)),
-        AvatarSize::Lg => (44., px(12.), px(20.)),
+        AvatarSize::Lg => (44., rems(0.75), px(20.)),
     };
     let circle = div()
         .flex_none()

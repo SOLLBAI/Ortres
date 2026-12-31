@@ -209,7 +209,8 @@ impl SignIn {
         let key = (self.request.thread.clone(), self.request.server.clone());
         let at = at.unwrap_or(self.request.noticed);
         cx.default_global::<SignedIn>().0.insert(key, at);
-        let window = cx.active_window();
+        // The browser of the sign-in is in front now.
+        let window = crate::shell::window(cx);
         cx.defer(move |cx| {
             if let Some(window) = window {
                 // The window can be closed by now, and then there is no dialog left.

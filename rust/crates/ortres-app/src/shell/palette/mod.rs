@@ -484,11 +484,9 @@ impl Palette {
                 window.close_dialog(cx);
                 window.defer(cx, crate::screens::plugins::open);
             }
-            Run::NewProject => {
+            Run::AddProject(start) => {
                 window.close_dialog(cx);
-                window.defer(cx, |window, cx| {
-                    add_project::open(add_project::Start::Folder, window, cx);
-                });
+                window.defer(cx, move |window, cx| add_project::open(start, window, cx));
             }
             Run::Pin { project_id, pinned } => {
                 self.pin(project_id, pinned, window, cx);

@@ -61,10 +61,10 @@ fn lists_the_first_actions_and_the_recent_threads() {
                 vec![
                     "action:new-thread",
                     "action:new-thread-in",
+                    "action:new-project",
+                    "action:add-project",
+                    "action:clone-project",
                     "action:parallel-worktrees",
-                    "action:copy-thread-reference",
-                    "action:open-changes",
-                    "action:open-file-picker",
                     "action:more-actions",
                 ]
             ),
@@ -90,10 +90,10 @@ fn offers_only_what_the_page_and_the_server_allow() {
         [
             "action:new-thread",
             "action:new-thread-in",
-            "action:open-file-picker",
-            "action:search-project-contents",
             "action:new-project",
-            "action:pull-requests",
+            "action:add-project",
+            "action:clone-project",
+            "action:open-file-picker",
             "action:more-actions",
         ]
     );

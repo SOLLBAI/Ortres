@@ -69,6 +69,7 @@ mod work_team;
 mod work_welcome;
 mod work_workflows;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -145,6 +146,7 @@ use crate::subscribe_server_config::{KEYBINDINGS_CHANGES, SETTINGS_CHANGES};
 use crate::terminal_without_node::{self, Devices};
 use crate::texts_without_node::{self, GetWriter, Writer};
 use crate::watch_directory_replacements::AbortOnDrop;
+use crate::worktree_checkout_cache::WorktreeCheckoutCache;
 use crate::{
     forge_without_node, git_without_node, process_runner, provider_sign_in, proxy, shutdown,
 };
@@ -741,6 +743,12 @@ async fn own_settings(
         devices: Arc::clone(&devices),
         state_dir,
     });
+    let cache_dir = options.base_dir.join("caches/worktree-checkouts");
+    let home = host_process::home_directory();
+    if let Some(cache) = WorktreeCheckoutCache::new(cache_dir, home) {
+        prepared.vcs.set_checkout_cache(Arc::clone(&cache));
+        tokio::spawn(follow_checkout_setting(settings.clone(), cache));
+    }
     let about_git = git_without_node::answer_here(git_without_node::Inputs {
         vcs: Arc::clone(&prepared.vcs),
         tables: Arc::clone(&prepared.tables),
@@ -773,6 +781,21 @@ async fn own_settings(
                 .or_else(|| about_updates(tag, payload))
         }));
     Ok((settings, credentials, devices, (desktop, shell, watches)))
+}
+
+/// Turning fast checkout off deletes its cache right away, not at the next worktree.
+async fn follow_checkout_setting(settings: SettingsService, cache: Arc<WorktreeCheckoutCache>) {
+    let mut changes = settings.changes();
+    let mut last = None;
+    while changes.changed().await.is_ok() {
+        let Ok(current) = settings.get().await else {
+            continue;
+        };
+        let enabled = current["fastWorktreeCheckout"] == true;
+        if last.replace(enabled) != Some(enabled) && !enabled {
+            cache.clear();
+        }
+    }
 }
 
 /// Opens the public listener, with the web app behind the other routes. Returns its address.
@@ -887,7 +910,7 @@ async fn prepare_home(
         managed_policy: false,
         marketplace: crate::marketplace::Marketplace {
             library_dir: text(&base_dir.join("library"))?.to_owned(),
-            catalog: Some(MARKETPLACE_CATALOG.to_vec()),
+            catalog: Some(Cow::Borrowed(&MARKETPLACE_CATALOG)),
         },
         cwd: Some(text(&options.cwd)?.to_owned()),
         no_self_update: !options.is_supervised,

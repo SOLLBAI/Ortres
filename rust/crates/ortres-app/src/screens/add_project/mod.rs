@@ -40,6 +40,8 @@ pub enum Start {
     Folder,
     /// The list of sources, as "Add project" in the scope picker.
     Sources,
+    /// The name of a new repository, as the palette's "New project".
+    New,
 }
 
 type Added = Box<dyn Fn(&str, &mut App)>;
@@ -62,6 +64,7 @@ fn show(start: Start, added: Option<Added>, window: &mut Window, cx: &mut App) {
         match start {
             Start::Folder => dialog.show(Step::Folder, window, cx),
             Start::Sources => dialog.show(Step::Sources, window, cx),
+            Start::New => dialog.show(Step::New, window, cx),
         }
         dialog
     });
@@ -82,7 +85,7 @@ fn show(start: Start, added: Option<Added>, window: &mut Window, cx: &mut App) {
 /// [`open`] for a caller without the window at hand.
 pub fn request(start: Start, cx: &mut App) {
     cx.defer(move |cx| {
-        if let Some(window) = cx.active_window() {
+        if let Some(window) = crate::shell::window(cx) {
             let _ = window.update(cx, |_, window, cx| open(start, window, cx));
         }
     });

@@ -131,7 +131,8 @@ struct TrackedSetup {
 #[derive(Debug, Clone)]
 struct WorktreeSetupChange {
     thread_id: String,
-    snapshot: Option<WorktreeSetupSnapshot>,
+    /// Boxed: the channel holds room for all of its items from the start.
+    snapshot: Option<Box<WorktreeSetupSnapshot>>,
 }
 
 struct TrackerState {
@@ -223,7 +224,7 @@ impl WorktreeSetupTracker {
     fn publish(&self, thread_id: &str, snapshot: Option<WorktreeSetupSnapshot>) {
         let _ = self.inner.changes.send(WorktreeSetupChange {
             thread_id: thread_id.to_string(),
-            snapshot,
+            snapshot: snapshot.map(Box::new),
         });
     }
 
@@ -577,7 +578,7 @@ impl WorktreeSetupTracker {
                         } else {
                             state.last_sequence = -1;
                         }
-                        return Some((change.snapshot, state));
+                        return Some((change.snapshot.map(|snapshot| *snapshot), state));
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => return None,

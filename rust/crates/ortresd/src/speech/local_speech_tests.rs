@@ -1,6 +1,7 @@
 //! `SpeechService.test.ts`, with scripted processes in place of the engine.
 
 use std::collections::VecDeque;
+use std::sync::LazyLock;
 
 use futures::FutureExt as _;
 use pretty_assertions::assert_eq;
@@ -26,6 +27,11 @@ pub(crate) struct Fixture {
 }
 
 fn models() -> &'static [SpeechModel] {
+    static MODELS: LazyLock<&'static [SpeechModel]> = LazyLock::new(made_models);
+    &MODELS
+}
+
+fn made_models() -> &'static [SpeechModel] {
     let model = |name: &str| SpeechModel {
         file: file_of(name, &sound_of_a_model()),
         name: name.to_owned(),
@@ -54,7 +60,7 @@ fn fixture_with(
     let (start, processes) = scripted(script);
     let unsupported = unsupported.map(str::to_owned);
     let speech = LocalSpeech::new(Inputs {
-        models: models(),
+        models,
         store: Arc::new(ModelStore::with_host(folder.path(), home, url.to_owned())),
         settings,
         update_settings,

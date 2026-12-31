@@ -554,7 +554,7 @@ struct BeforeCloseHandlers {
 struct Inner {
     server_epoch: String,
     state: Mutex<ManagerState>,
-    events_pub_sub: broadcast::Sender<PreviewEvent>,
+    events_pub_sub: broadcast::Sender<Arc<PreviewEvent>>,
     event_queues: Mutex<Vec<mpsc::UnboundedSender<PreviewEvent>>>,
     before_close: Mutex<BeforeCloseHandlers>,
 }
@@ -611,7 +611,7 @@ impl PreviewManager {
     /// Called with the state locked, so that events keep the order of their revisions.
     fn publish(&self, event: PreviewEvent) {
         lock(&self.inner.event_queues).retain(|queue| queue.send(event.clone()).is_ok());
-        let _ = self.inner.events_pub_sub.send(event);
+        let _ = self.inner.events_pub_sub.send(Arc::new(event));
     }
 
     /// `registerBeforeClose`: the handler runs until the returned guard is dropped.
@@ -1078,7 +1078,7 @@ impl PreviewManager {
         futures::stream::unfold(receiver, |mut receiver| async move {
             loop {
                 match receiver.recv().await {
-                    Ok(event) => return Some((event, receiver)),
+                    Ok(event) => return Some((Arc::unwrap_or_clone(event), receiver)),
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => return None,
                 }
@@ -1095,8 +1095,28 @@ impl PreviewManager {
     }
 
     /// `subscribeEvents`: each receiver is one subscription; dropping it unsubscribes.
-    pub fn subscribe_events(&self) -> broadcast::Receiver<PreviewEvent> {
-        self.inner.events_pub_sub.subscribe()
+    pub fn subscribe_events(&self) -> PreviewEvents {
+        PreviewEvents(self.inner.events_pub_sub.subscribe())
+    }
+}
+
+/// A subscription of `subscribeEvents`. The channel holds its events behind an `Arc`, since it
+/// has room for all of them from the start.
+pub struct PreviewEvents(broadcast::Receiver<Arc<PreviewEvent>>);
+
+impl PreviewEvents {
+    pub async fn recv(&mut self) -> Result<PreviewEvent, broadcast::error::RecvError> {
+        self.0.recv().await.map(Arc::unwrap_or_clone)
+    }
+
+    #[cfg(test)]
+    pub fn try_recv(&mut self) -> Result<PreviewEvent, broadcast::error::TryRecvError> {
+        self.0.try_recv().map(Arc::unwrap_or_clone)
+    }
+
+    /// The receiver itself, for who forwards the events without looking at them.
+    pub fn into_receiver(self) -> broadcast::Receiver<Arc<PreviewEvent>> {
+        self.0
     }
 }
 
@@ -1116,7 +1136,7 @@ mod tests {
         format!("thread-{next}")
     }
 
-    fn drain(receiver: &mut broadcast::Receiver<PreviewEvent>) -> Vec<PreviewEvent> {
+    fn drain(receiver: &mut PreviewEvents) -> Vec<PreviewEvent> {
         let mut events = Vec::new();
         while let Ok(event) = receiver.try_recv() {
             events.push(event);

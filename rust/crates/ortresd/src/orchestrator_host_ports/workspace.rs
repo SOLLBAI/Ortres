@@ -383,6 +383,13 @@ pub fn workspace_ports(inputs: WorkspaceInputs) -> WorkspacePorts {
         rollback_git: Arc::new(RollbackGitWorkflow {
             registry: Arc::clone(&source_control.vcs),
             git,
+            checkout_cache: {
+                let server_git = Arc::clone(&server_git);
+                Arc::new(move |cwd| {
+                    let server_git = Arc::clone(&server_git);
+                    Box::pin(async move { server_git.checkout_cache(&cwd).await })
+                })
+            },
             project_submodules: Arc::new(move |cwd| {
                 let server_git = Arc::clone(&server_git);
                 Box::pin(async move { server_git.project_submodules(&cwd).await })

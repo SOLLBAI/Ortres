@@ -54,7 +54,8 @@ fn failed(operation: &'static str) -> impl Fn(String) -> SpeechError {
 pub type WhyUnsupported = Arc<dyn Fn() -> BoxFuture<'static, Option<String>> + Send + Sync>;
 
 pub struct Inputs {
-    pub models: &'static [SpeechModel],
+    /// Asked for when a method needs the list, so that an idle server does not hold it.
+    pub models: fn() -> &'static [SpeechModel],
     pub store: Arc<ModelStore>,
     pub settings: ReadSettings,
     pub update_settings: UpdateSettings,
@@ -342,11 +343,11 @@ impl LocalSpeech {
 
     fn selected(&self, settings: &Value) -> Result<&'static SpeechModel, SpeechError> {
         let id = text_setting(settings, "speechModelId", "");
-        selected(self.0.inputs.models, id).ok_or(SpeechError::ModelNotFound)
+        selected((self.0.inputs.models)(), id).ok_or(SpeechError::ModelNotFound)
     }
 
     fn model(&self, id: &str) -> Result<&'static SpeechModel, SpeechError> {
-        let mut models = self.0.inputs.models.iter();
+        let mut models = (self.0.inputs.models)().iter();
         let model = models.find(|model| model.file.id == id);
         model.ok_or(SpeechError::ModelNotFound)
     }
@@ -507,7 +508,7 @@ impl LocalSpeech {
                 (download.model_id.clone(), downloaded, is_verifying)
             })
         };
-        let models = self.0.inputs.models.iter().map(|model| {
+        let models = (self.0.inputs.models)().iter().map(|model| {
             let file = &model.file;
             let is_ready = store.is_ready(file);
             let download = download.as_ref().filter(|(id, ..)| *id == file.id);
@@ -651,7 +652,7 @@ impl LocalSpeech {
         let removed = store.remove(&model.file);
         removed.map_err(|error| failed(REMOVAL)(error.to_string()))?;
         if self.selected(&settings)?.file.id == model_id {
-            let mut others = self.0.inputs.models.iter();
+            let mut others = (self.0.inputs.models)().iter();
             let other =
                 others.find(|other| other.file.id != model_id && store.is_ready(&other.file));
             if let Some(other) = other {
@@ -671,7 +672,7 @@ impl LocalSpeech {
         let store = &self.0.inputs.store;
         let linked = {
             let _occupied = self.occupy()?;
-            let models = self.0.inputs.models.iter();
+            let models = (self.0.inputs.models)().iter();
             let models = models.map(|model| model.file.clone()).collect();
             let linked = store.link(models, source.to_owned()).await;
             linked.map_err(failed(LINKING))?

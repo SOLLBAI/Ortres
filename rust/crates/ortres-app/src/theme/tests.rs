@@ -19,7 +19,7 @@ fn light_and_dark_snapshot() {
     assert_eq!(light.colors.input, c(0xd4d4d8));
     assert_eq!(light.sizes.radius, gpui_kit::px(8.0));
     assert_eq!(light.typography.interface_size, gpui_kit::px(16.0));
-    assert_eq!(light.typography.prompt_size, gpui_kit::px(14.0));
+    assert_eq!(light.typography.prompt_size, gpui_kit::rems(14.0 / 16.0));
     assert_eq!(light.typography.code_size, gpui_kit::px(13.0));
     assert_eq!(light.typography.terminal_size, gpui_kit::px(12.0));
     assert_eq!(light.diff.added_icon, light.colors.success_foreground);
@@ -109,13 +109,13 @@ fn typography_and_sizes_follow_web_defaults() {
         code_font_family: Some("My Mono".into()),
     });
     assert_eq!(typography.interface_size, gpui_kit::px(20.0));
-    assert_eq!(typography.prompt_size, gpui_kit::px(12.0));
+    assert_eq!(typography.prompt_size, gpui_kit::rems(12.0 / 20.0));
     assert_eq!(typography.code_size, gpui_kit::px(18.0));
     assert_eq!(typography.terminal_size, gpui_kit::px(8.0));
     assert_eq!(typography.interface_font_family, "My Sans");
     assert_eq!(typography.code_font_family, "My Mono");
-    assert_eq!(typography.text_2xs, gpui_kit::px(11.0));
-    assert_eq!(typography.text_5xs, gpui_kit::px(7.0));
+    assert_eq!(typography.text_2xs, gpui_kit::rems(0.6875));
+    assert_eq!(typography.text_5xs, gpui_kit::rems(0.4375));
 
     let sizes = Sizes::resolve(Appearance::Dark);
     assert_eq!(sizes.workspace_topbar_height, gpui_kit::px(40.0));
@@ -589,7 +589,7 @@ fn typography_runtime_preferences_clamp_trim_and_fall_back() {
         prompt_font_size: 1.0,
         ..FontPreferences::default()
     });
-    assert_eq!(small.prompt_size, gpui_kit::px(12.0));
+    assert_eq!(small.prompt_size, gpui_kit::rems(12.0 / 16.0));
     assert_eq!(
         small.prompt_touch_size,
         gpui_kit::px(16.0),
@@ -597,8 +597,14 @@ fn typography_runtime_preferences_clamp_trim_and_fall_back() {
     );
     assert_eq!(default.line_height_2xs, 16.0);
     assert_eq!(default.line_height_3xs, 14.0);
-    assert_eq!(gpui_kit::px(default.line_height_4xs), default.text_4xs);
-    assert_eq!(gpui_kit::px(default.line_height_5xs), default.text_5xs);
+    assert_eq!(
+        gpui_kit::rems(default.line_height_4xs / 16.0),
+        default.text_4xs
+    );
+    assert_eq!(
+        gpui_kit::rems(default.line_height_5xs / 16.0),
+        default.text_5xs
+    );
     assert_eq!(default.line_height_prompt, 20.0);
     assert_eq!(default.mono_stack, DEFAULT_CODE_FONT_STACK);
     assert!(default.mono_stack.starts_with("ui-monospace"));

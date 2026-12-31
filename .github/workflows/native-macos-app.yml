@@ -1,0 +1,111 @@
+# Builds `Ortres Native.app` (ortresd and the Rust app; no Electron) and its .dmg on a Mac runner.
+# Started by hand:
+#   gh workflow run native-macos-app.yml --ref <branch> -f version=0.0.1-test.1
+# The result is an artifact of the run. The signature is ad hoc; nothing is notarised, tagged,
+# released or published.
+name: Native macOS app
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version in the app, for example 0.0.1-test.1
+        type: string
+        default: 0.0.1-test.1
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-macos-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App and .dmg (arm64)
+    runs-on: macos-latest
+    timeout-minutes: 150
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install
+        run: vp install
+
+      - name: Test the layout of the app
+        run: vp test run scripts/native-mac-app.test.ts
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+
+      - name: Test the app's server
+        working-directory: rust/crates/ortres-app
+        run: |
+          cargo test --locked -p ortres-app --features shots --lib -- local_server::
+          cargo test --locked -p ortres-app --test local_server
+
+      # ortresd compiles in the version of apps/server/package.json.
+      - name: Align package versions to the app's version
+        run: node .github/scripts/set-release-version.cjs "$VERSION"
+
+      # A test version builds faster, and somewhat larger, than a release. The app is a workspace of
+      # its own.
+      - name: Build the Rust programs
+        env:
+          CARGO_PROFILE_RELEASE_LTO: ${{ contains(inputs.version, '-test.') && 'off' || 'fat' }}
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ contains(inputs.version, '-test.') && '16' || '1' }}
+          CARGO_PROFILE_RELEASE_STRIP: "true"
+        run: |
+          (cd rust && cargo build --locked --release -p ortresd)
+          (cd rust/crates/ortres-app && cargo build --locked --release -p ortres-app --bin ortres-app)
+
+      - name: Build the web app
+        run: vp run --filter @ortres/web build
+
+      - name: Build the native helpers
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path native/agent-host/Cargo.toml
+          cargo build --locked --release --manifest-path native/acp-mcp-bridge/Cargo.toml
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml
+          mkdir -p "$RUNNER_TEMP/helpers"
+          cp native/agent-host/target/release/m3-agent-host \
+            native/acp-mcp-bridge/target/release/t3-acp-mcp-bridge \
+            native/resource-monitor/target/release/t3-resource-monitor "$RUNNER_TEMP/helpers/"
+
+      - name: Build the JavaScript helper of ortresd
+        run: node apps/server/scripts/build-js-helper.ts --out "$RUNNER_TEMP/helpers/js-helper" --sdk-platform darwin-arm64 --speech-platform darwin-arm64
+
+      - name: Build the app and the .dmg
+        run: >-
+          node scripts/build-native-mac-app.ts --build-version "$VERSION" --arch arm64
+          --helpers-dir "$RUNNER_TEMP/helpers"
+
+      - name: Verify them
+        run: node scripts/verify-native-mac-app.ts
+
+      - name: Upload the .dmg
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-macos-app-${{ inputs.version }}
+          path: release/native/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
