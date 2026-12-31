@@ -21,6 +21,9 @@ impl AssetSource for Assets {
         if path == SQUARE_FILLED {
             return Ok(Some(Cow::Borrowed(SQUARE_FILLED_SVG)));
         }
+        if let Some(mark) = super::brand::asset(path) {
+            return Ok(Some(mark));
+        }
         AllAssets.load(path)
     }
 

@@ -26,7 +26,8 @@ use crate::screens::settings::connected::Notice;
 use crate::screens::settings::providers::driver_label;
 use crate::theme::{Theme, account_colors, usage_color};
 use crate::ui::{
-    Alert, AlertDialog, AlertVariant, Button, ButtonSize, ButtonVariant, IconButton, InlineButton,
+    Alert, AlertDialog, AlertVariant, BrandIcon, Button, ButtonSize, ButtonVariant, IconButton,
+    InlineButton,
 };
 
 use dialog::PriceDialog;
@@ -349,7 +350,7 @@ impl LimitsScreen {
                     .gap_2()
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
-                    .child(mark(label, None, &look.theme))
+                    .child(mark(&pool.driver, label, None, &look.theme))
                     .child(label.to_owned()),
             )
             .children(
@@ -781,21 +782,25 @@ fn accent_color(value: &str) -> Option<Hsla> {
         .map(Hsla::from)
 }
 
-/// The first letter of a harness; the app has no pictures of them yet.
-fn mark(label: &str, accent: Option<Hsla>, theme: &Theme) -> Div {
-    div()
+/// The harness's mark, else its first letter.
+fn mark(driver: &str, label: &str, accent: Option<Hsla>, theme: &Theme) -> Div {
+    let face = div()
         .flex()
         .flex_none()
         .items_center()
         .justify_center()
         .size_5()
         .rounded(theme.sizes.radius_sm)
-        .bg(theme.colors.muted)
         .text_xs()
         .when_some(accent, |it, accent| {
             it.border_1().border_color(accent).text_color(accent)
-        })
-        .child(label.chars().take(1).collect::<String>())
+        });
+    match BrandIcon::of(driver) {
+        Some(brand) => face.child(brand.size(px(16.))),
+        None => face
+            .bg(theme.colors.muted)
+            .child(label.chars().take(1).collect::<String>()),
+    }
 }
 
 fn pace_icon(driver: &str, window: &str, pace: Pace, color: Hsla) -> Stateful<Div> {
@@ -1108,6 +1113,7 @@ impl Segment {
         let harness = driver_label(&account.driver);
         let face = match (&account.redeem, &account.email) {
             (Some(_), _) | (None, None) => mark(
+                &account.driver,
                 harness,
                 account.accent_color.as_deref().and_then(accent_color),
                 theme,
