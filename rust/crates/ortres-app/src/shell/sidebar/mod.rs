@@ -90,6 +90,8 @@ pub fn set_theme(theme: &Theme, cx: &mut App) {
         let theme = theme.clone();
         sidebar.clone().update(cx, |sidebar, cx| {
             sidebar.theme = theme;
+            // Other text sizes make other row heights.
+            sidebar.scroll.remeasure();
             cx.notify();
         });
     }
@@ -864,6 +866,7 @@ impl Render for SidebarView {
                 });
                 list(self.scroll.clone(), row)
                     .size_full()
+                    .min_h(crate::ui::LEAST_LIST_HEIGHT)
                     .into_any_element()
             }
         };

@@ -101,7 +101,7 @@ mod tests {
     impl Render for Narrow {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let error = "Failed to fetch remote environment endpoint ".repeat(8);
-            let words = centered_words(error).id("words");
+            let words = centered_words(error).id("words").test_support();
             div().w(px(200.)).flex().justify_center().child(words)
         }
     }
