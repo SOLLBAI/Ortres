@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Sizable as _, WindowExt as _};
 use gpui_kit::*;
@@ -177,6 +177,7 @@ impl Watcher {
                 let target = project.clone();
                 Notification::info(progress(clone))
                     .title(strings::CLONING_NAME.replace("{name}", name))
+                    .content(|_, _, cx| tools(None, cx))
                     .action(move |_, _, _| {
                         let target = target.clone();
                         Button::new("clone-cancel")
@@ -222,31 +223,23 @@ impl Watcher {
                         .title(strings::FAILED_NAME.replace("{name}", name))
                 };
                 let gone = project.clone();
-                note.content(move |_, _, _| {
-                    let gone = gone.clone();
-                    let remove = Button::new("clone-remove")
-                        .label(strings::REMOVE_PROJECT)
-                        .outline()
-                        .xsmall()
-                        .on_click(move |_, window, cx| remove_project(&gone, window, cx));
-                    div().flex().pt_2().child(remove).into_any_element()
-                })
-                .action(move |_, _, _| {
-                    let target = target.clone();
-                    Button::new("clone-retry")
-                        .label(strings::RETRY)
-                        .outline()
-                        .xsmall()
-                        .on_click(move |_, window, cx| {
-                            act(
-                                "projectClone.retry",
-                                strings::FAILED_RETRY,
-                                &target,
-                                window,
-                                cx,
-                            );
-                        })
-                })
+                note.content(move |_, _, cx| tools(Some(gone.clone()), cx))
+                    .action(move |_, _, _| {
+                        let target = target.clone();
+                        Button::new("clone-retry")
+                            .label(strings::RETRY)
+                            .outline()
+                            .xsmall()
+                            .on_click(move |_, window, cx| {
+                                act(
+                                    "projectClone.retry",
+                                    strings::FAILED_RETRY,
+                                    &target,
+                                    window,
+                                    cx,
+                                );
+                            })
+                    })
             }
         };
         let note = note.id1::<Clones>(id).on_close(move |_, cx| {
@@ -259,6 +252,30 @@ impl Watcher {
             note.autohide(false)
         }
     }
+}
+
+/// The row under a notice that stays. It has its own close button, as the one in the corner
+/// shows only under the pointer.
+fn tools(gone: Option<String>, cx: &mut Context<Notification>) -> AnyElement {
+    let remove = gone.map(|gone| {
+        Button::new("clone-remove")
+            .label(strings::REMOVE_PROJECT)
+            .outline()
+            .xsmall()
+            .on_click(move |_, window, cx| remove_project(&gone, window, cx))
+    });
+    let dismiss = Button::new("clone-dismiss")
+        .label(strings::DISMISS)
+        .ghost()
+        .xsmall()
+        .on_click(cx.listener(|note, _, window, cx| note.dismiss(window, cx)));
+    div()
+        .flex()
+        .gap_2()
+        .pt_2()
+        .children(remove)
+        .child(dismiss)
+        .into_any_element()
 }
 
 fn act(

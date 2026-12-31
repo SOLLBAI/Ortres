@@ -78,6 +78,7 @@ pub const CLONE_FAILED_PLAIN: &str = "The clone failed.";
 pub const RETRY: &str = "Retry";
 pub const REMOVE_PROJECT: &str = "Remove project";
 pub const FAILED_REMOVE: &str = "Failed to remove project";
+pub const DISMISS: &str = "Dismiss";
 pub const FAILED_CANCEL: &str = "Failed to cancel clone";
 pub const FAILED_RETRY: &str = "Failed to retry clone";
 pub const STAGE_CONNECTING: &str = "Connecting";

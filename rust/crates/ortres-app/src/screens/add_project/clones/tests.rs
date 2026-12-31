@@ -72,3 +72,15 @@ fn a_failed_clone_loses_its_notice_with_its_project(cx: &mut TestAppContext) {
     notices.hear(json!([failed("p2")]), cx);
     assert_eq!(notices.count(cx), 1);
 }
+
+#[gpui_kit::test]
+fn a_notice_that_stays_has_a_close_button_in_sight(cx: &mut TestAppContext) {
+    let notices = Notices::open(cx);
+    notices.hear(json!([failed("p1")]), cx);
+    cx.update_window(notices.window, |_, window, cx| {
+        window.click("clone-dismiss", cx);
+    })
+    .expect("the window is open");
+    notices.pass(cx);
+    assert_eq!(notices.count(cx), 0);
+}
