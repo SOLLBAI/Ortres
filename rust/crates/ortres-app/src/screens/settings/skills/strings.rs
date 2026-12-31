@@ -1,5 +1,4 @@
-//! Verbatim copy from `apps/web/src/components/settings/AgentAssetsSettings.tsx`.
-//! Tests below the screen compare every string with that file, so edit both together.
+//! The words of `AgentAssetsSettings.tsx`.
 
 pub const RESTART_REQUIRED_MESSAGE: &str =
     "Restart this environment to load Skills & MCP from its disk.";
@@ -14,7 +13,6 @@ pub const SKILLS_EMPTY_HINT: &str =
     "Skills you import live in the app library and are linked into Claude Code.";
 pub const NO_MCP_SERVERS_INSTALLED: &str = "No MCP servers installed";
 pub const MCP_EMPTY_HINT: &str = "Install MCP servers from the Marketplace or add them to mcp.json in the app library; they reach Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agents.";
-pub const CHOOSE_ENVIRONMENT: &str = "Choose an environment to load its app library.";
 pub const ADD_TO_LIBRARY: &str = "Add to library";
 pub const COULD_NOT_IMPORT_SKILL: &str = "Could not import skill";
 pub const THE_IMPORT_FAILED: &str = "The import failed.";

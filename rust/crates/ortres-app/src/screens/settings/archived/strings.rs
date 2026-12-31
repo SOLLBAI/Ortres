@@ -1,29 +1,31 @@
-//! Copy for Settings → Archived, copied verbatim from the web app. The source files are
-//! `ArchivedThreadsPanel.tsx`, `settingsSearch.ts`, `settingsScopeAxis.ts` and
-//! `timestampFormat.ts`.
+//! Copy of `ArchivedThreadsPanel.tsx` and of the question in `useThreadActions.ts`.
 
-pub const ARCHIVE: &str = "Archive";
 pub const ARCHIVED_THREADS: &str = "Archived threads";
 pub const UNARCHIVE: &str = "Unarchive";
-pub const UNARCHIVE_THREAD: &str = "Unarchive {title}";
-pub const FAILED_TO_UNARCHIVE: &str = "Failed to unarchive thread";
 pub const DELETE: &str = "Delete";
-pub const DELETE_THREAD: &str = "Delete {title}";
-pub const FAILED_TO_DELETE: &str = "Failed to delete thread";
-pub const AN_ERROR_OCCURRED: &str = "An error occurred.";
-pub const ARCHIVED_THREAD_ACTION_FAILED: &str = "Archived thread action failed";
-pub const ARCHIVED: &str = "Archived";
-pub const CREATED: &str = "Created";
-pub const LOADING_ARCHIVED_THREADS: &str = "Loading archived threads";
-pub const COULD_NOT_LOAD_ARCHIVED_THREADS: &str = "Could not load archived threads";
-pub const NO_ARCHIVED_THREADS: &str = "No archived threads";
-pub const CHECKING_CONNECTED_ENVIRONMENTS: &str = "Checking connected environments.";
-pub const ARCHIVED_THREADS_APPEAR_HERE: &str = "Archived threads will appear here.";
-pub const JUST_NOW: &str = "just now";
-pub const MINUTES_AGO: &str = "{count}m ago";
-pub const HOURS_AGO: &str = "{count}h ago";
-pub const DAYS_AGO: &str = "{count}d ago";
-pub const AGO: &str = "ago";
+pub const UNARCHIVE_FAILED: &str = "Failed to unarchive thread";
+pub const DELETE_FAILED: &str = "Failed to delete thread";
+pub const LOADING: &str = "Loading archived threads";
+pub const LOADING_NOTE: &str = "Checking connected environments.";
+pub const FAILED: &str = "Could not load archived threads";
+pub const FAILED_NOTE: &str = "Failed to load archived threads.";
+pub const EMPTY: &str = "No archived threads";
+pub const EMPTY_NOTE: &str = "Archived threads will appear here.";
+pub const DELETE_NOTE: &str = "This permanently clears conversation history, removes its harness session state, and deletes its worktree when worktree cleanup allows.";
+pub const CONFIRM: &str = "Confirm";
+pub const CANCEL: &str = "Cancel";
 
-/// The settings search target id shared by the archive section.
-pub const ARCHIVE_SEARCH_TARGET: &str = "archive";
+pub fn delete_question(title: &str) -> String {
+    format!("Delete thread \"{title}\"?")
+}
+
+/// `relativeElapsedLabel`
+pub fn ago(elapsed_ms: i64) -> String {
+    let minutes = elapsed_ms / 60_000;
+    match minutes {
+        ..=0 => "just now".to_owned(),
+        1..=59 => format!("{minutes}m ago"),
+        60..=1439 => format!("{}h ago", minutes / 60),
+        _ => format!("{}d ago", minutes / 1440),
+    }
+}
