@@ -264,7 +264,7 @@ impl Render for SignIn {
                 .gap_1p5()
                 .child(strings::ADDRESS)
                 .child(
-                    InputField::new("mcp-callback", &self.callback)
+                    InputField::new("mcp-callback", self.callback.clone())
                         .disabled(is_finishing)
                         .aria_label(strings::ADDRESS),
                 )
