@@ -46,6 +46,31 @@ fn format(bytes: &[u8]) -> Option<ImageFormat> {
 }
 
 impl TimelineView {
+    /// Shows the pictures of one message large, over the window, starting at `id`.
+    pub(super) fn view_picture(
+        &mut self,
+        files: &[(String, String)],
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut ready = Vec::new();
+        let mut at = 0;
+        for (file, name) in files {
+            if let Picture::Ready(image) = self.picture(file, cx) {
+                if file == id {
+                    at = ready.len();
+                }
+                ready.push((name.clone(), image));
+            }
+        }
+        if let Some(composer) = &self.composer {
+            composer.update(cx, |composer, cx| {
+                composer.view_pictures(ready, at, window, cx);
+            });
+        }
+    }
+
     /// The picture of an attachment, which is asked for the first time it shows.
     pub(super) fn picture(&mut self, id: &str, cx: &mut Context<Self>) -> Picture {
         let held = &mut self.images.0;

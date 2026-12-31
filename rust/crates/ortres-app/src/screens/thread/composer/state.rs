@@ -16,7 +16,7 @@ use ortres_client::connection::ConnectionStatus;
 use ortres_client::store::{Row, ShellState, ThreadState};
 use serde_json::Value;
 
-use super::draft::{Draft, Notice};
+use super::draft::{Draft, DraftAttachment, Notice};
 use super::history::Recalled;
 use super::menu::Menu;
 use super::model::Picks;
@@ -91,6 +91,8 @@ pub struct Composer {
     pub stopping: Option<String>,
     pub picks: Picks,
     pub popup: Option<Popup>,
+    /// The pictures of a sent message while the large view shows them.
+    pub viewed: Vec<DraftAttachment>,
     /// The list that a click outside it closed, and when.
     pub closed_popup: Option<(PopupKind, Instant)>,
     pub menu: Menu,
@@ -117,6 +119,7 @@ impl Composer {
             stopping: None,
             picks: Picks::default(),
             popup: None,
+            viewed: Vec::new(),
             closed_popup: None,
             menu: Menu::default(),
             requests: Requests::default(),

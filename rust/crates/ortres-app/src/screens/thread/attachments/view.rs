@@ -1,5 +1,7 @@
 //! The attachments above the text, and the large view of one image.
 
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -98,6 +100,7 @@ impl Composer {
                     .focus_visible(|tile| tile.border_color(colors.ring))
                     .tooltip(move |window, cx| Tooltip::new(name.clone()).build(window, cx))
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.viewed.clear();
                         this.toggle_popup(PopupKind::Image(id), None, window, cx);
                     }))
                     .children(held.preview.clone().map(|preview| {
@@ -170,11 +173,39 @@ impl Composer {
         }
     }
 
+    /// What the large view turns through: a sent message's pictures, else the box's.
     fn images(&self) -> impl Iterator<Item = &DraftAttachment> {
-        let draft = self.active_draft().into_iter();
+        let draft = self.active_draft().filter(|_| self.viewed.is_empty());
         draft
+            .into_iter()
             .flat_map(|draft| &draft.attachments)
+            .chain(&self.viewed)
             .filter(|held| held.preview.is_some())
+    }
+
+    /// Opens the large view on the picture at `at` of a sent message.
+    pub fn view_pictures(
+        &mut self,
+        pictures: Vec<(String, Arc<Image>)>,
+        at: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewed = pictures.into_iter().zip(0..);
+        self.viewed = viewed
+            .map(|((name, image), id)| DraftAttachment {
+                id,
+                is_image: true,
+                name,
+                mime_type: String::new(),
+                bytes: Arc::default(),
+                pasted_text: false,
+                preview: Some(image),
+                stored: None,
+            })
+            .collect();
+        self.popup = None;
+        self.toggle_popup(PopupKind::Image(at as u64), None, window, cx);
     }
 
     /// `ExpandedImageDialog`: one image over the whole window. A click on it shows it at its own

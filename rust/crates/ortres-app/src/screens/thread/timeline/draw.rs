@@ -930,13 +930,14 @@ impl TimelineView {
         let frame = div().rounded(radius).overflow_hidden();
         if let [(file, name)] = pictures[..] {
             return Some(match self.picture(file, cx) {
-                Picture::Ready(image) => frame.child(
-                    img(image)
+                Picture::Ready(image) => {
+                    let picture = img(image)
                         .h(PICTURE_HEIGHT)
                         .min_w(px(96.))
                         .max_w_full()
-                        .object_fit(ObjectFit::Contain),
-                ),
+                        .object_fit(ObjectFit::Contain);
+                    frame.child(enlarging(file, name, &files_of(&pictures), picture, cx))
+                }
                 other => frame.child(self.no_picture(&other, name).h(PICTURE_HEIGHT).w(px(256.))),
             });
         }
@@ -950,6 +951,7 @@ impl TimelineView {
         };
         let half = (PICTURES_WIDTH - px(1.)) / 2.;
         let mut cells = Vec::new();
+        let files = files_of(&pictures);
         for (at, (file, name)) in pictures.into_iter().enumerate() {
             let is_wide = count % 2 == 1 && at + 1 == count;
             let cell = div()
@@ -959,7 +961,8 @@ impl TimelineView {
                 .bg(colors.background);
             cells.push(match self.picture(file, cx) {
                 Picture::Ready(image) => {
-                    cell.child(img(image).size_full().object_fit(ObjectFit::Cover))
+                    let picture = img(image).size_full().object_fit(ObjectFit::Cover);
+                    cell.child(enlarging(file, name, &files, picture, cx).size_full())
                 }
                 other => cell.child(self.no_picture(&other, name).size_full()),
             });
@@ -1125,6 +1128,33 @@ fn file_size(bytes: u64) -> String {
         unit = next;
     }
     format!("{} {unit}", scaled(value))
+}
+
+fn files_of(pictures: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = pictures
+        .iter()
+        .map(|(file, name)| ((*file).to_owned(), (*name).to_owned()));
+    owned.collect()
+}
+
+/// `picture`, which a click shows large.
+fn enlarging(
+    file: &str,
+    name: &str,
+    files: &[(String, String)],
+    picture: Img,
+    cx: &mut Context<TimelineView>,
+) -> Stateful<Div> {
+    let (id, files) = (file.to_owned(), files.to_vec());
+    div()
+        .id(SharedString::from(format!("picture-{file}")))
+        .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(format!("Preview {name}"))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.view_picture(&files, &id, window, cx);
+        }))
+        .child(picture)
 }
 
 #[cfg(test)]

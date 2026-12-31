@@ -202,6 +202,7 @@ impl Composer {
     }
 
     pub fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.viewed.clear();
         if self.popup.take().is_some() {
             self.focus(window, cx);
         }
