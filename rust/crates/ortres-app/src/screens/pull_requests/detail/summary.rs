@@ -22,6 +22,7 @@ use crate::screens::pull_requests::pickers::PickerKind;
 use crate::screens::pull_requests::timeline::model::{
     CommentFilter, Conversation, Outcome, latest_verdicts, visible_body,
 };
+use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Failed, Skeleton, ToastType};
 
 const PAGE: usize = 10;
@@ -99,6 +100,69 @@ pub(super) fn reviewers(
             .map(|verdict| (verdict.actor, Some((verdict.outcome, verdict.stale)))),
     );
     people
+}
+
+pub(in crate::screens) fn label_chip(theme: &Theme, id: &str, label: &Label) -> AnyElement {
+    let colors = &theme.colors;
+    let dot = label_color(label.color.as_deref()).unwrap_or(colors.muted_foreground);
+    let chip = div()
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_2()
+        .rounded_full()
+        .border_1()
+        .border_color(colors.border)
+        .child(div().size(px(8.)).rounded_full().bg(dot))
+        .child(label.name.clone());
+    let hint = label
+        .description
+        .clone()
+        .filter(|it| !it.is_empty())
+        .unwrap_or_else(|| label.name.clone());
+    super::parts::hinted(format!("{id}-{}", label.name), hint, chip).into_any_element()
+}
+
+/// The heading that opens and closes a section.
+pub(in crate::screens) fn section_heading(
+    theme: &Theme,
+    id: String,
+    title: String,
+    open: bool,
+    toggle: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    let colors = &theme.colors;
+    let foreground = colors.foreground;
+    let chevron = if open {
+        AssetIcon::ChevronDown
+    } else {
+        AssetIcon::ChevronRight
+    };
+    div()
+        .id(SharedString::from(id))
+        .role(Role::Button)
+        .aria_expanded(open)
+        .tab_index(0)
+        .flex()
+        .flex_1()
+        .min_w_0()
+        .items_center()
+        .gap(px(6.))
+        .py_3()
+        .text_xs()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(colors.muted_foreground)
+        .cursor_pointer()
+        .hover(move |heading| heading.text_color(foreground))
+        .focus_visible(move |heading| heading.text_color(foreground))
+        .on_click(toggle)
+        .child(title)
+        .child(super::parts::icon(
+            chevron,
+            14.,
+            colors.muted_foreground.opacity(0.6),
+        ))
+        .into_any_element()
 }
 
 /// Hosts send six hex digits; anything else has no colour.
@@ -240,25 +304,7 @@ impl PullRequestScreen {
     }
 
     fn label_chip(&self, label: &Label) -> AnyElement {
-        let colors = &self.theme.colors;
-        let dot = label_color(label.color.as_deref()).unwrap_or(colors.muted_foreground);
-        let chip = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .rounded_full()
-            .border_1()
-            .border_color(colors.border)
-            .child(div().size(px(8.)).rounded_full().bg(dot))
-            .child(label.name.clone());
-        let hint = label
-            .description
-            .clone()
-            .filter(|it| !it.is_empty())
-            .unwrap_or_else(|| label.name.clone());
-        super::parts::hinted(format!("pull-request-label-{}", label.name), hint, chip)
-            .into_any_element()
+        label_chip(&self.theme, "pull-request-label", label)
     }
 
     /// The heading that opens and closes a section.
@@ -270,36 +316,10 @@ impl PullRequestScreen {
         cx: &mut Context<Self>,
     ) -> (bool, AnyElement) {
         let open = self.is_unfolded(key, starts_open);
-        let colors = &self.theme.colors;
-        let heading = div()
-            .id(SharedString::from(format!("pull-request-section-{key}")))
-            .role(Role::Button)
-            .aria_expanded(open)
-            .tab_index(0)
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .items_center()
-            .gap(px(6.))
-            .py_3()
-            .text_xs()
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(colors.muted_foreground)
-            .cursor_pointer()
-            .hover(|heading| heading.text_color(colors.foreground))
-            .focus_visible(|heading| heading.text_color(colors.foreground))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_fold(key, cx)))
-            .child(title)
-            .child(super::parts::icon(
-                if open {
-                    AssetIcon::ChevronDown
-                } else {
-                    AssetIcon::ChevronRight
-                },
-                14.,
-                colors.muted_foreground.opacity(0.6),
-            ));
-        (open, heading.into_any_element())
+        let toggle = cx.listener(move |this, _, _, cx| this.toggle_fold(key, cx));
+        let id = format!("pull-request-section-{key}");
+        let heading = section_heading(&self.theme, id, title, open, toggle);
+        (open, heading)
     }
 
     /// What the reader just saved, until the host says it back.

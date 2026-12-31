@@ -39,7 +39,7 @@ use crate::ui::{
 };
 use model::{Activity, ChecksState, Detail, Reference, Target, Term, checks_state, parse_check};
 use strings as copy;
-pub(in crate::screens) use summary::label_color;
+pub(in crate::screens) use summary::{label_chip, label_color, section_heading};
 
 pub const SCREEN_ID: &str = "P1";
 pub const IMPLEMENTED: bool = true;

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants};
-use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
+use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -46,25 +46,30 @@ impl Choice {
 
 pub type Pick = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
-fn radio_items(mut menu: PopupMenu, choices: &[Choice], value: &str, pick: &Pick) -> PopupMenu {
+fn choice_items(
+    mut menu: PopupMenu,
+    choices: &[Choice],
+    values: &[String],
+    pick: &Pick,
+) -> PopupMenu {
     for choice in choices {
         let (pick, chosen) = (pick.clone(), choice.value.clone());
         menu = menu.item(
             PopupMenuItem::new(choice.label.clone())
                 .icon(choice.icon)
-                .checked(choice.value == value)
+                .checked(values.contains(&choice.value))
                 .on_click(move |_, window, cx| pick(&chosen, window, cx)),
         );
     }
     menu
 }
 
-/// One filter: a line of the menu that opens its choices.
+/// One filter: a line of the menu that opens its choices, with the ones in force ticked.
 #[derive(Clone)]
 pub struct Filter {
     pub label: &'static str,
     pub choices: Vec<Choice>,
-    pub value: String,
+    pub values: Vec<String>,
     pub pick: Pick,
 }
 
@@ -78,10 +83,11 @@ pub fn choice_button(
     value: String,
     pick: Pick,
 ) -> AnyElement {
+    let values = [value];
     menu_button(id, glyph, label, name)
         .dropdown_menu(move |menu, _, _| {
             let menu = menu.scrollable(true).max_h(px(MENU_HEIGHT));
-            radio_items(menu, &choices, &value, &pick)
+            choice_items(menu, &choices, &values, &pick)
         })
         .into_any_element()
 }
@@ -98,13 +104,13 @@ pub fn filter_button(name: impl Into<SharedString>, filters: Vec<Option<Filter>>
                 let current = filter
                     .choices
                     .iter()
-                    .find(|choice| choice.value == filter.value)
+                    .find(|choice| filter.values.contains(&choice.value))
                     .or(filter.choices.first())
                     .map(|choice| Icon::new(choice.icon));
                 menu =
                     menu.submenu_with_icon(current, filter.label, window, cx, move |menu, _, _| {
                         let menu = menu.scrollable(true).max_h(px(MENU_HEIGHT));
-                        radio_items(menu, &filter.choices, &filter.value, &filter.pick)
+                        choice_items(menu, &filter.choices, &filter.values, &filter.pick)
                     });
             }
             menu
@@ -595,4 +601,33 @@ pub fn page(theme: &Theme) -> Div {
         .flex_col()
         .bg(theme.colors.background)
         .text_color(theme.colors.foreground)
+}
+
+/// The first choice of a filter, then the names; one in force that no row shows is kept.
+pub fn named_choices(
+    all: &'static str,
+    names: Vec<String>,
+    values: &[String],
+    glyph: AssetIcon,
+) -> Vec<Choice> {
+    let missing: Vec<_> = values
+        .iter()
+        .filter(|it| !names.contains(it))
+        .cloned()
+        .collect();
+    let named = missing.into_iter().chain(names);
+    std::iter::once(Choice::new("", all, AssetIcon::Layers))
+        .chain(named.map(|name| Choice::new(name.clone(), name, glyph)))
+        .collect()
+}
+
+/// Turns `value` on or off; the empty choice turns every one off.
+pub fn toggle(values: &mut Vec<String>, value: &str) {
+    if value.is_empty() {
+        values.clear();
+    } else if let Some(index) = values.iter().position(|it| it == value) {
+        values.remove(index);
+    } else {
+        values.push(value.to_owned());
+    }
 }

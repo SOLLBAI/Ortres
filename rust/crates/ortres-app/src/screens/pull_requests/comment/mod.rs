@@ -4,7 +4,7 @@
 mod completion;
 mod composer;
 pub mod editor;
-mod reactions;
+pub(in crate::screens) mod reactions;
 pub mod strings;
 pub mod textarea;
 

@@ -1,6 +1,8 @@
 //! Reactions, shown as the reader left them while the host takes them
 //! (`packages/client-runtime/src/state/pullRequestReactions.ts`).
 
+use std::rc::Rc;
+
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants};
 use gpui_kit::component::popover::Popover;
@@ -36,7 +38,7 @@ pub struct PendingReaction {
 }
 
 /// The host's reactions with the reader's own pending changes over them.
-pub(super) fn overlay(
+pub fn overlay(
     reactions: &[Reaction],
     subject: &str,
     pending: &[PendingReaction],
@@ -100,6 +102,88 @@ pub(super) fn tooltip(reaction: &Reaction, name: &str) -> String {
     format!("{list} reacted with {name} emoji")
 }
 
+/// Takes the content and whether it is on from now on.
+pub type React = Rc<dyn Fn(&'static str, bool, &mut App)>;
+
+/// The reactions under `subject`, and the button that adds one.
+pub fn reaction_bar(
+    subject: &str,
+    shown: &[Reaction],
+    can_react: bool,
+    react: &React,
+) -> Option<AnyElement> {
+    if shown.is_empty() && !can_react {
+        return None;
+    }
+    let mut bar = div().flex().flex_wrap().items_center().gap_1();
+    for reaction in shown {
+        let Some((content, emoji, name)) = REACTIONS
+            .iter()
+            .find(|(content, _, _)| *content == reaction.content)
+        else {
+            continue;
+        };
+        let reacted = reaction.viewer_has_reacted;
+        let react = react.clone();
+        bar = bar.child(
+            Button::new(format!("reaction-{subject}-{content}"))
+                .label(format!("{emoji} {}", reaction.count))
+                .size(ButtonSize::Xs)
+                .variant(if reacted {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Outline
+                })
+                .disabled(!can_react)
+                .tooltip(tooltip(reaction, name))
+                .aria_label(format!("{name}, {}", reaction.count))
+                .on_click(move |_, _, cx| react(content, !reacted, cx)),
+        );
+    }
+    if can_react {
+        bar = bar.child(reaction_picker(subject, shown, react));
+    }
+    Some(bar.into_any_element())
+}
+
+fn reaction_picker(subject: &str, shown: &[Reaction], react: &React) -> impl IntoElement + use<> {
+    let mine: Vec<String> = shown
+        .iter()
+        .filter(|reaction| reaction.viewer_has_reacted)
+        .map(|reaction| reaction.content.clone())
+        .collect();
+    let (react, subject) = (react.clone(), subject.to_owned());
+    let trigger = KitButton::new(SharedString::from(format!("add-reaction-{subject}")))
+        .ghost()
+        .xsmall()
+        // The app's icon set has no smile.
+        .label("🙂")
+        .accessibility_label(copy::ADD_REACTION);
+    Popover::new(SharedString::from(format!("reaction-picker-{subject}")))
+        .trigger(trigger)
+        .content(move |_, _, cx| {
+            let popover = cx.entity().downgrade();
+            let buttons = REACTIONS.iter().map(|(content, emoji, name)| {
+                let reacted = mine.iter().any(|it| it == content);
+                let (react, popover) = (react.clone(), popover.clone());
+                Button::new(format!("pick-{subject}-{content}"))
+                    .label(*emoji)
+                    .size(ButtonSize::Xs)
+                    .variant(if reacted {
+                        ButtonVariant::Secondary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .aria_label(*name)
+                    .on_click(move |_, window, cx| {
+                        let _ = popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                        react(content, !reacted, cx);
+                    })
+            });
+            div().flex().gap_1().children(buttons)
+        })
+}
+
 impl PullRequestScreen {
     pub(in crate::screens::pull_requests) fn reaction_bar(
         &self,
@@ -109,86 +193,13 @@ impl PullRequestScreen {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let shown = overlay(reactions, subject, &self.comments.reactions);
-        if shown.is_empty() && !can_react {
-            return None;
-        }
-        let mut bar = div().flex().flex_wrap().items_center().gap_1();
-        for reaction in &shown {
-            let Some((content, emoji, name)) = REACTIONS
-                .iter()
-                .find(|(content, _, _)| *content == reaction.content)
-            else {
-                continue;
-            };
-            let subject = subject.to_owned();
-            let reacted = reaction.viewer_has_reacted;
-            bar = bar.child(
-                Button::new(format!("reaction-{subject}-{content}"))
-                    .label(format!("{emoji} {}", reaction.count))
-                    .size(ButtonSize::Xs)
-                    .variant(if reacted {
-                        ButtonVariant::Secondary
-                    } else {
-                        ButtonVariant::Outline
-                    })
-                    .disabled(!can_react)
-                    .tooltip(tooltip(reaction, name))
-                    .aria_label(format!("{name}, {}", reaction.count))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.react(subject.clone(), content, !reacted, cx);
-                    })),
-            );
-        }
-        if can_react {
-            bar = bar.child(self.reaction_picker(subject, &shown, cx));
-        }
-        Some(bar.into_any_element())
-    }
-
-    fn reaction_picker(
-        &self,
-        subject: &str,
-        shown: &[Reaction],
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let mine: Vec<String> = shown
-            .iter()
-            .filter(|reaction| reaction.viewer_has_reacted)
-            .map(|reaction| reaction.content.clone())
-            .collect();
-        let (screen, subject) = (cx.entity().downgrade(), subject.to_owned());
-        let trigger = KitButton::new(SharedString::from(format!("add-reaction-{subject}")))
-            .ghost()
-            .xsmall()
-            // The app's icon set has no smile.
-            .label("🙂")
-            .accessibility_label(copy::ADD_REACTION);
-        Popover::new(SharedString::from(format!("reaction-picker-{subject}")))
-            .trigger(trigger)
-            .content(move |_, _, cx| {
-                let popover = cx.entity().downgrade();
-                let buttons = REACTIONS.iter().map(|(content, emoji, name)| {
-                    let reacted = mine.iter().any(|it| it == content);
-                    let (screen, popover, subject) =
-                        (screen.clone(), popover.clone(), subject.clone());
-                    Button::new(format!("pick-{subject}-{content}"))
-                        .label(*emoji)
-                        .size(ButtonSize::Xs)
-                        .variant(if reacted {
-                            ButtonVariant::Secondary
-                        } else {
-                            ButtonVariant::Ghost
-                        })
-                        .aria_label(*name)
-                        .on_click(move |_, window, cx| {
-                            let _ = popover.update(cx, |popover, cx| popover.dismiss(window, cx));
-                            let _ = screen.update(cx, |this, cx| {
-                                this.react(subject.clone(), content, !reacted, cx);
-                            });
-                        })
-                });
-                div().flex().gap_1().children(buttons)
-            })
+        let (screen, target) = (cx.entity().downgrade(), subject.to_owned());
+        let react: React = Rc::new(move |content, reacted, cx| {
+            let _ = screen.update(cx, |this, cx| {
+                this.react(target.clone(), content, reacted, cx);
+            });
+        });
+        reaction_bar(subject, &shown, can_react, &react)
     }
 
     fn react(

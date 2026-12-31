@@ -241,6 +241,18 @@ pub fn pull_requests_list(theme: &Theme, window: &mut Window, cx: &mut App) -> A
         .into()
 }
 
+pub fn issues_list(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|cx| screens::issues::list::IssueList::recorded(theme, window, cx))
+        .into()
+}
+
+pub fn issue_detail(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|cx| screens::issues::detail::IssueScreen::recorded(theme, window, cx))
+        .into()
+}
+
 pub fn pull_request_summary(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     pull_request(theme, cx, screens::pull_requests::detail::Tab::Summary)
 }

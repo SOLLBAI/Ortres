@@ -444,25 +444,12 @@ impl PullRequestList {
 
     fn filters(&self, cx: &Context<Self>) -> Vec<Option<Filter>> {
         let search = &self.search;
-        let optional = |value: &Option<String>| value.clone().unwrap_or_default();
         let entries = self
             .list
             .value
             .as_ref()
             .map_or(&[][..], |answer| &answer.entries);
-        let any = |label| Choice::new("", label, AssetIcon::Users);
-        // A value from the address or typed before may be in none of the rows.
-        let named = |label, names: Vec<String>, chosen: Option<&String>, glyph| {
-            let missing = chosen.filter(|it| !names.contains(it)).cloned();
-            std::iter::once(any(label))
-                .chain(
-                    missing
-                        .into_iter()
-                        .chain(names)
-                        .map(|name| Choice::new(name.clone(), name, glyph)),
-                )
-                .collect::<Vec<_>>()
-        };
+        let one = |value: &Option<String>| vec![value.clone().unwrap_or_default()];
         let mut filters = vec![
             Some(Filter {
                 label: copy::STATE,
@@ -472,7 +459,7 @@ impl PullRequestList {
                     Choice::new("closed", copy::CLOSED, AssetIcon::GitPullRequestClosed),
                     Choice::new("merged", copy::MERGED, AssetIcon::GitMerge),
                 ],
-                value: search.state.clone(),
+                values: vec![search.state.clone()],
                 pick: Self::pick(cx, |search, value| search.state = value.to_owned()),
             }),
             Some(Filter {
@@ -482,44 +469,46 @@ impl PullRequestList {
                     Choice::new("authored", copy::MINE, AssetIcon::PenLine),
                     Choice::new("all", copy::ALL, AssetIcon::Layers),
                 ],
-                value: search.involvement.clone(),
+                values: vec![search.involvement.clone()],
                 pick: Self::pick(cx, |search, value| search.involvement = value.to_owned()),
             }),
             None,
             Some(Filter {
                 label: copy::ASSIGNED_TO_FILTER,
-                choices: named(
+                choices: parts::named_choices(
                     copy::ANYONE,
                     model::assignees(entries),
-                    search.assigned_to.as_ref(),
+                    search.assigned_to.as_slice(),
                     AssetIcon::UserRound,
                 ),
-                value: optional(&search.assigned_to),
+                values: one(&search.assigned_to),
                 pick: Self::pick(cx, |search, value| search.assigned_to = chosen(value)),
             }),
             Some(Filter {
                 label: copy::AUTHOR,
-                choices: named(
+                choices: parts::named_choices(
                     copy::ANYONE,
                     model::authors(entries),
-                    search.author.as_ref(),
+                    search.author.as_slice(),
                     AssetIcon::UserRound,
                 ),
-                value: optional(&search.author),
+                values: one(&search.author),
                 pick: Self::pick(cx, |search, value| search.author = chosen(value)),
             }),
             Some(Filter {
                 label: copy::LABELS,
-                choices: named(
+                choices: parts::named_choices(
                     copy::ALL,
                     model::labels(entries),
-                    search.labels.first(),
+                    &search.labels,
                     AssetIcon::Tag,
                 ),
-                value: search.labels.first().cloned().unwrap_or_default(),
-                pick: Self::pick(cx, |search, value| {
-                    search.labels = chosen(value).into_iter().collect();
-                }),
+                values: if search.labels.is_empty() {
+                    vec![String::new()]
+                } else {
+                    search.labels.clone()
+                },
+                pick: Self::pick(cx, |search, value| parts::toggle(&mut search.labels, value)),
             }),
             Some(Filter {
                 label: copy::DRAFT,
@@ -528,7 +517,7 @@ impl PullRequestList {
                     Choice::new("only", copy::DRAFTS_ONLY, AssetIcon::GitPullRequestDraft),
                     Choice::new("hide", copy::HIDE_DRAFTS, AssetIcon::EyeOff),
                 ],
-                value: optional(&search.draft),
+                values: one(&search.draft),
                 pick: Self::pick(cx, |search, value| search.draft = chosen(value)),
             }),
             Some(Filter {
@@ -544,7 +533,7 @@ impl PullRequestList {
                     Choice::new("review-required", copy::REVIEW_REQUIRED, AssetIcon::Eye),
                     Choice::new("none", copy::NO_REVIEWS, AssetIcon::CircleDashed),
                 ],
-                value: optional(&search.review),
+                values: one(&search.review),
                 pick: Self::pick(cx, |search, value| search.review = chosen(value)),
             }),
             Some(Filter {
@@ -554,7 +543,7 @@ impl PullRequestList {
                     Choice::new("passing", copy::PASSING, AssetIcon::CircleCheck),
                     Choice::new("failing", copy::FAILING, AssetIcon::CircleX),
                 ],
-                value: optional(&search.checks),
+                values: one(&search.checks),
                 pick: Self::pick(cx, |search, value| search.checks = chosen(value)),
             }),
         ];
@@ -573,7 +562,7 @@ impl PullRequestList {
             filters.push(Some(Filter {
                 label: copy::HOST,
                 choices,
-                value: optional(&search.host),
+                values: one(&search.host),
                 pick: Self::pick(cx, |search, value| search.host = chosen(value)),
             }));
         }
@@ -583,7 +572,7 @@ impl PullRequestList {
     fn chips(&self, cx: &Context<Self>) -> Vec<Chip> {
         let search = &self.search;
         let mut chips = Vec::new();
-        let mut add = |key: &str, label: String, off: fn(&mut Search)| {
+        let mut add = |key: &str, label: String, off: Box<dyn Fn(&mut Search)>| {
             let remove = Self::pick(cx, move |search, _| off(search));
             chips.push(Chip {
                 key: key.to_owned(),
@@ -599,9 +588,11 @@ impl PullRequestList {
                     "merged" => copy::MERGED,
                     _ => copy::OPEN_CLOSED_MERGED,
                 };
-                add("state", label.to_owned(), |it| {
-                    it.state = Search::default().state;
-                });
+                add(
+                    "state",
+                    label.to_owned(),
+                    Box::new(|it| it.state = Search::default().state),
+                );
             }
         }
         if search.involvement != "all" {
@@ -609,32 +600,40 @@ impl PullRequestList {
                 "authored" => copy::MINE,
                 _ => copy::REVIEW_REQUESTED,
             };
-            add("involvement", label.to_owned(), |it| {
-                it.involvement = Search::default().involvement;
-            });
+            add(
+                "involvement",
+                label.to_owned(),
+                Box::new(|it| it.involvement = Search::default().involvement),
+            );
         }
         if let Some(who) = &search.assigned_to {
-            add("assigned", copy::ASSIGNED_TO.replace("{who}", who), |it| {
-                it.assigned_to = None;
-            });
+            add(
+                "assigned",
+                copy::ASSIGNED_TO.replace("{who}", who),
+                Box::new(|it| it.assigned_to = None),
+            );
         }
         if let Some(author) = &search.author {
             add(
                 "author",
                 copy::AUTHOR_FILTER.replace("{author}", author),
-                |it| it.author = None,
+                Box::new(|it| it.author = None),
             );
         }
-        if !search.labels.is_empty() {
-            let label = copy::LABEL_FILTER.replace("{label}", &search.labels.join(", "));
-            add("labels", label, |it| it.labels.clear());
+        for label in &search.labels {
+            let off = label.clone();
+            add(
+                &format!("label-{label}"),
+                copy::LABEL_FILTER.replace("{label}", label),
+                Box::new(move |it| it.labels.retain(|label| *label != off)),
+            );
         }
         if let Some(draft) = &search.draft {
             let label = match draft.as_str() {
                 "only" => copy::DRAFTS_ONLY,
                 _ => copy::HIDE_DRAFTS,
             };
-            add("draft", label.to_owned(), |it| it.draft = None);
+            add("draft", label.to_owned(), Box::new(|it| it.draft = None));
         }
         if let Some(review) = &search.review {
             let label = match review.as_str() {
@@ -643,7 +642,7 @@ impl PullRequestList {
                 "review-required" => copy::REVIEW_REQUIRED,
                 _ => copy::NO_REVIEWS,
             };
-            add("review", label.to_owned(), |it| it.review = None);
+            add("review", label.to_owned(), Box::new(|it| it.review = None));
         }
         if let Some(checks) = &search.checks {
             let result = match checks.as_str() {
@@ -653,11 +652,11 @@ impl PullRequestList {
             add(
                 "checks",
                 copy::CHECKS_FILTER.replace("{result}", result),
-                |it| it.checks = None,
+                Box::new(|it| it.checks = None),
             );
         }
         if let Some(host) = &search.host {
-            add("host", host.clone(), |it| it.host = None);
+            add("host", host.clone(), Box::new(|it| it.host = None));
         }
         chips
     }

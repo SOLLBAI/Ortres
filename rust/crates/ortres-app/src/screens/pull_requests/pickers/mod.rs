@@ -4,6 +4,7 @@
 mod strings;
 
 use std::collections::VecDeque;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as AssetIcon;
@@ -28,6 +29,7 @@ use super::detail::parts::{avatar, hinted, icon};
 use super::detail::{Loaded, PullRequestScreen, label_color};
 use crate::live;
 use crate::shell::Shell;
+use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, InputField, InputSize, Spinner, ToastType};
 use strings as copy;
@@ -66,7 +68,7 @@ impl PickerKind {
 
 /// A person, a team or a label, as a row of the list.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Candidate {
+pub(in crate::screens) struct Candidate {
     pub key: String,
     pub name: String,
     pub hint: Option<String>,
@@ -176,6 +178,81 @@ fn person_row(person: &PullRequestReviewerCandidate) -> Candidate {
         selected: person.is_requested,
         payload: json!({ "id": person.id, "kind": kind }),
     }
+}
+
+/// The people or labels to pick from; only the ones on screen are drawn.
+pub(in crate::screens) fn candidate_rows(
+    theme: &Theme,
+    rows: Vec<Candidate>,
+    draft: &SelectionDraft<Candidate>,
+    people: bool,
+    mark: &'static str,
+    toggle: impl Fn(&Candidate, &mut App) + 'static,
+) -> AnyElement {
+    let (theme, draft) = (theme.clone(), draft.clone());
+    let toggle = Rc::new(toggle);
+    let muted = theme.colors.muted_foreground;
+    let height = px(28. * rows.len().min(9) as f32);
+    uniform_list(
+        "pull-request-candidates",
+        rows.len(),
+        move |range: std::ops::Range<usize>, _: &mut Window, _: &mut App| {
+            range
+                .filter_map(|index| rows.get(index))
+                .map(|row| {
+                    let selected = is_selected(&draft, &row.key, row.selected);
+                    let lead = if people {
+                        let actor = super::detail::model::Actor {
+                            login: row.name.clone(),
+                            ..Default::default()
+                        };
+                        avatar(&theme, Some(&actor), 18.)
+                    } else {
+                        div()
+                            .size(px(8.))
+                            .rounded_full()
+                            .bg(label_color(row.color.as_deref()).unwrap_or(muted))
+                    };
+                    let (toggle, item) = (toggle.clone(), row.clone());
+                    let label = if selected {
+                        format!("{}, {mark}", row.name)
+                    } else {
+                        row.name.clone()
+                    };
+                    div()
+                        .h(px(28.))
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .text_xs()
+                        .child(lead)
+                        .child(
+                            Button::new(format!("candidate-{}", row.key))
+                                .label(row.name.clone())
+                                .aria_label(label)
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(move |_, _, cx| toggle(&item, cx)),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(muted)
+                                .children(row.hint.clone()),
+                        )
+                        .when(selected, |line| {
+                            line.child(icon(AssetIcon::Check, 14., theme.colors.foreground))
+                        })
+                })
+                .collect::<Vec<_>>()
+        },
+    )
+    .h(height)
+    .into_any_element()
 }
 
 /// The writes that carry out what was picked, at most 25 to a write.
@@ -475,87 +552,20 @@ impl PullRequestScreen {
             };
             quiet(text.to_owned())
         } else {
-            let draft = state.draft.clone();
-            let theme = self.theme.clone();
-            let mark = match kind {
-                PickerKind::Reviewers => copy::ALREADY_ASKED,
-                PickerKind::Labels => copy::APPLIED,
-            };
             let screen = cx.entity().downgrade();
-            let height = px(28. * rows.len().min(9) as f32);
-            uniform_list(
-                "pull-request-candidates",
-                rows.len(),
-                move |range: std::ops::Range<usize>, _: &mut Window, _: &mut App| {
-                    range
-                        .filter_map(|index| rows.get(index))
-                        .map(|row| {
-                            let selected = is_selected(&draft, &row.key, row.selected);
-                            let lead = match kind {
-                                PickerKind::Labels => div()
-                                    .size(px(8.))
-                                    .rounded_full()
-                                    .bg(label_color(row.color.as_deref()).unwrap_or(muted)),
-                                PickerKind::Reviewers => {
-                                    let actor = super::detail::model::Actor {
-                                        login: row.name.clone(),
-                                        ..Default::default()
-                                    };
-                                    avatar(&theme, Some(&actor), 18.)
-                                }
-                            };
-                            let (screen, item) = (screen.clone(), row.clone());
-                            let label = if selected {
-                                format!("{}, {mark}", row.name)
-                            } else {
-                                row.name.clone()
-                            };
-                            div()
-                                .h(px(28.))
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .px_2()
-                                .text_xs()
-                                .child(lead)
-                                .child(
-                                    Button::new(format!("candidate-{}", row.key))
-                                        .label(row.name.clone())
-                                        .aria_label(label)
-                                        .size(ButtonSize::Xs)
-                                        .variant(ButtonVariant::Ghost)
-                                        .on_click(move |_, _, cx| {
-                                            let _ = screen.update(cx, |this, cx| {
-                                                let state = this.picker_state(kind);
-                                                state.draft = toggle_selection(
-                                                    &state.draft,
-                                                    &item.key,
-                                                    item.clone(),
-                                                    item.selected,
-                                                );
-                                                cx.notify();
-                                            });
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_color(muted)
-                                        .children(row.hint.clone()),
-                                )
-                                .when(selected, |line| {
-                                    let color = theme.colors.foreground;
-                                    line.child(icon(AssetIcon::Check, 14., color))
-                                })
-                        })
-                        .collect::<Vec<_>>()
-                },
-            )
-            .h(height)
-            .into_any_element()
+            let (people, mark) = match kind {
+                PickerKind::Reviewers => (true, copy::ALREADY_ASKED),
+                PickerKind::Labels => (false, copy::APPLIED),
+            };
+            let toggle = move |item: &Candidate, cx: &mut App| {
+                let _ = screen.update(cx, |this, cx| {
+                    let state = this.picker_state(kind);
+                    state.draft =
+                        toggle_selection(&state.draft, &item.key, item.clone(), item.selected);
+                    cx.notify();
+                });
+            };
+            candidate_rows(&self.theme, rows, &state.draft, people, mark, toggle)
         };
         div()
             .w(px(300.))

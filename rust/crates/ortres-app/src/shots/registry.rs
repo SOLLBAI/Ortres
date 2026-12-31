@@ -134,6 +134,14 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::pull_requests_list,
     },
     ScreenShot {
+        id: "issues.list",
+        build: crate::screens::issues_list,
+    },
+    ScreenShot {
+        id: "issue.detail",
+        build: crate::screens::issue_detail,
+    },
+    ScreenShot {
         id: "pull-request.summary",
         build: crate::screens::pull_request_summary,
     },
