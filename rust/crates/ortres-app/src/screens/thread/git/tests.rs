@@ -269,23 +269,25 @@ mod new_thread {
     use std::sync::{Arc, Mutex};
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, TestAppContext, px, size};
+    use gpui_kit::{AppContext as _, BorrowAppContext as _, TestAppContext, px, size};
     use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
     use ortres_client::store::{Row, ShellSnapshot, ShellState};
     use serde_json::{Value, json};
 
     use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
     use crate::live::Live;
+    use crate::screens::thread::git::bar::{BranchBar, Shows};
     use crate::screens::thread::git::checkout::Checkout;
     use crate::screens::thread::git::commit::CommitDialog;
-    use crate::screens::thread::page::ThreadPage;
+    use crate::screens::thread::page::{ThreadContext, ThreadPage};
     use crate::shell::route::Route;
     use crate::theme::{Theme, apply_to_gpui_kit};
 
     type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
+    /// What it was asked, and a project that was added to its list since.
     #[derive(Default)]
-    struct Server(Mutex<Vec<(String, Value)>>);
+    struct Server(Mutex<Vec<(String, Value)>>, Mutex<Option<&'static str>>);
 
     impl EnvironmentTransport for Server {
         fn status(&self) -> ConnectionStatus {
@@ -299,11 +301,13 @@ mod new_thread {
             })))
         }
         fn shell(&self) -> Option<Arc<ShellState>> {
-            let project = json!({"id": "p", "title": "Shop", "workspaceRoot": "/work"});
+            let project =
+                |id: &str| Row::from(json!({"id": id, "title": "Shop", "workspaceRoot": "/work"}));
+            let added = *self.1.lock().unwrap();
             Some(Arc::new(ShellState {
                 snapshot: Some(ShellSnapshot {
                     sequence: 1,
-                    projects: Arc::new(vec![Row::from(project)]),
+                    projects: Arc::new(["p"].into_iter().chain(added).map(project).collect()),
                     threads: Arc::new(Vec::new()),
                     older_settled: None,
                     removals: 0,
@@ -317,6 +321,30 @@ mod new_thread {
         }
         fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
             Box::pin(std::future::pending())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_new_thread_waits_for_a_project_that_was_just_added(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let server = Arc::new(Server::default());
+        let data = Data::new(runtime.handle(), || {});
+        data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+        let context = cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(Live::with_data(Arc::new(data)));
+            cx.new(|cx| ThreadContext::new(&Route::parse("/new?project=added"), cx))
+        });
+        let _bar = cx.update(|cx| cx.new(|cx| BranchBar::new(context.clone(), Shows::Strip, cx)));
+        // The list gets the project after the page is there, and loses it again later.
+        for (added, shown) in [(None, "added"), (Some("added"), "added"), (None, "p")] {
+            *server.1.lock().unwrap() = added;
+            cx.update(|cx| cx.update_global::<Live, _>(|_, _| {}));
+            cx.run_until_parked();
+            let asked = context.read_with(cx, |it, _| it.new_thread().project_id.clone());
+            assert_eq!(asked.as_deref(), Some(shown), "{added:?}");
         }
     }
 

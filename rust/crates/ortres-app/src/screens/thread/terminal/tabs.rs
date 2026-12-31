@@ -6,6 +6,7 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ortres_client::connection::ConnectionStatus;
 use ortres_shared::project_scripts::project_script_runtime_env;
 use serde_json::{Map, Value, json};
 
@@ -42,11 +43,16 @@ pub struct TerminalTabs {
     /// The server has listed its terminals.
     listed: bool,
     error: Option<String>,
+    connected: bool,
     /// A terminal whose shortcut asked to close it, until there is a window to ask in.
     closing: Option<String>,
     /// Whoever shows the terminals gets one if there is none, once per showing.
     wants_first: bool,
     _subscriptions: [Subscription; 3],
+}
+
+fn is_connected(cx: &App) -> bool {
+    Live::get(cx).and_then(Live::connection) == Some(ConnectionStatus::Connected)
 }
 
 impl TerminalTabs {
@@ -62,7 +68,12 @@ impl TerminalTabs {
             .as_deref()
             .is_some_and(|thread| Layout::drawer_open(thread, cx));
         let live = cx.observe_global::<Live>(|this, cx| {
-            this.error = None;
+            // What the server refused is asked again on a new connection, not on each change.
+            let connected = is_connected(cx);
+            if connected && !this.connected {
+                this.error = None;
+            }
+            this.connected = connected;
             this.follow(cx);
             cx.notify();
         });
@@ -103,6 +114,7 @@ impl TerminalTabs {
             following: None,
             listed: false,
             error: None,
+            connected: is_connected(cx),
             closing: None,
             wants_first: true,
             _subscriptions: [changed, live, events],
