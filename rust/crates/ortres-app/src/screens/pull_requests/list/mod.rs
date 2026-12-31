@@ -1,866 +1,1070 @@
-//! Pull requests list and filters. Model and rules ported from the web list logic.
-//! Copy is verbatim from PullRequestsPage/PullRequestListFilters/PullRequestListEmptyState.
-//! Rendering will use crate::theme and crate::ui once the base native app lands.
+//! The pull requests of every project (`apps/web/src/components/pullRequest/PullRequestsPage.tsx`).
 
+pub mod model;
+pub(in crate::screens) mod parts;
 pub mod strings;
-
-use serde::{Deserialize, Serialize};
-
-const HOSTED_CHOICE_ROOM: usize = 15;
-const FIRST_PAGE: usize = 50;
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Actor {
-    pub login: String,
-    #[serde(default)]
-    pub name: Option<String>,
-    #[serde(default)]
-    pub avatar_url: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-pub struct Label {
-    pub name: String,
-    #[serde(default)]
-    pub color: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Entry {
-    pub id: String,
-    pub environment_id: String,
-    pub host: String,
-    pub repository: String,
-    pub number: u64,
-    pub title: String,
-    pub state: String,
-    #[serde(default)]
-    pub is_draft: bool,
-    #[serde(default)]
-    pub author: Option<Actor>,
-    #[serde(default)]
-    pub assignees: Vec<String>,
-    #[serde(default)]
-    pub labels: Vec<Label>,
-    #[serde(default)]
-    pub checks: Option<String>,
-    #[serde(default)]
-    pub review_decision: Option<String>,
-    #[serde(default)]
-    pub involvement: String,
-    #[serde(default)]
-    pub updated_at: String,
-    #[serde(default)]
-    pub additions: Option<u64>,
-    #[serde(default)]
-    pub deletions: Option<u64>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Viewers {
-    #[serde(default)]
-    pub logins: Vec<String>,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Host {
-    pub host: String,
-    pub environment_id: String,
-    #[serde(default)]
-    pub label: String,
-    #[serde(default)]
-    pub unavailable: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ProjectError {
-    pub environment_id: String,
-    #[serde(default)]
-    pub project_id: String,
-    #[serde(default)]
-    pub project_title: String,
-    #[serde(default)]
-    pub repository: Option<String>,
-    pub reason: String,
-    #[serde(default)]
-    pub message: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Cursors {
-    #[serde(default)]
-    pub next: Option<String>,
-    #[serde(default)]
-    pub loaded: usize,
-    #[serde(default)]
-    pub total: usize,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-pub struct Filters {
-    #[serde(default)]
-    pub state: String,
-    #[serde(default)]
-    pub draft: String,
-    #[serde(default)]
-    pub review: String,
-    #[serde(default)]
-    pub checks: String,
-    #[serde(default)]
-    pub involvement: String,
-    #[serde(default)]
-    pub host: String,
-    #[serde(default)]
-    pub server: String,
-    #[serde(default)]
-    pub project: String,
-    #[serde(default)]
-    pub author: Option<String>,
-    #[serde(default)]
-    pub labels: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-pub struct SavedView {
-    pub id: String,
-    pub label: String,
-    #[serde(default)]
-    pub filters: Filters,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
-pub struct Fixture {
-    pub connection: String,
-    #[serde(default)]
-    pub can_read: bool,
-    #[serde(default)]
-    pub has_projects: bool,
-    #[serde(default)]
-    pub project_title: String,
-    #[serde(default)]
-    pub viewers: Viewers,
-    #[serde(default)]
-    pub hosts: Vec<Host>,
-    #[serde(default)]
-    pub saved_views: Vec<SavedView>,
-    #[serde(default)]
-    pub entries: Vec<Entry>,
-    #[serde(default)]
-    pub errors: Vec<ProjectError>,
-    #[serde(default)]
-    pub cursors: Cursors,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ListState {
-    Loading,
-    Ready,
-    Failed(String),
-    Disconnected,
-    NoPermission,
-    NoProjects,
-    RepositoryAccessRequired { repository: String },
-    ScopedError(String),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Availability {
-    Loading,
-    Ready,
-    Failed(String),
-    Disconnected,
-    NoPermission,
-    Empty,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Row {
-    pub key: String,
-    pub title: String,
-    pub repository: String,
-    pub number: u64,
-    pub state: String,
-    pub is_draft: bool,
-    pub labels: Vec<Label>,
-    pub checks: Option<String>,
-    pub review_decision: Option<String>,
-    pub assigned_to: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Group {
-    pub key: &'static str,
-    pub label: &'static str,
-    pub rows: Vec<Row>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AuthorFacet {
-    pub actor: Actor,
-    pub count: usize,
-    pub merged_count: usize,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LabelFacet {
-    pub label: Label,
-    pub count: usize,
-}
-
-/// User intent from the screen; all server calls and navigation go through the caller.
-pub trait Callbacks {
-    fn refresh(&mut self);
-    fn load_more(&mut self, cursor: String);
-    fn retry(&mut self);
-    fn open(&mut self, key: String);
-    fn add_project(&mut self);
-    fn check_access(&mut self);
-    fn search_authors(&mut self, query: String);
-    fn search_labels(&mut self, query: String);
-    fn save_view(&mut self, label: String, filters: Filters);
-    fn delete_view(&mut self, id: String);
-}
-
-#[derive(Clone, Debug)]
-pub struct Screen {
-    pub fixture: Fixture,
-    pub query: String,
-    pub filters: Filters,
-    pub active_view: Option<String>,
-    pub held: Vec<Entry>,
-    pub held_error: Option<String>,
-    pub loading_more: bool,
-    pub updating: bool,
-    pub selected: Option<String>,
-    pub hosted_authors: Vec<Actor>,
-    pub hosted_labels: Vec<Label>,
-    pub visible_limit: usize,
-}
-
-impl Screen {
-    pub fn new(fixture: Fixture) -> Self {
-        Self {
-            fixture,
-            query: String::new(),
-            filters: Filters::default(),
-            active_view: None,
-            held: Vec::new(),
-            held_error: None,
-            loading_more: false,
-            updating: false,
-            selected: None,
-            hosted_authors: Vec::new(),
-            hosted_labels: Vec::new(),
-            visible_limit: FIRST_PAGE,
-        }
-    }
-
-    pub fn set_query(&mut self, query: impl Into<String>) {
-        self.query = query.into();
-        self.visible_limit = FIRST_PAGE;
-    }
-
-    pub fn set_filters(&mut self, filters: Filters) {
-        self.filters = filters;
-        self.active_view = None;
-        self.visible_limit = FIRST_PAGE;
-    }
-
-    pub fn clear_filters(&mut self) {
-        self.filters = Filters::default();
-        self.visible_limit = FIRST_PAGE;
-    }
-
-    pub fn clear_search(&mut self) {
-        self.set_query("");
-    }
-
-    pub fn apply_view(&mut self, id: &str) {
-        if let Some(view) = self.fixture.saved_views.iter().find(|v| v.id == id) {
-            self.filters = view.filters.clone();
-            self.active_view = Some(id.to_owned());
-            self.visible_limit = FIRST_PAGE;
-        }
-    }
-
-    pub fn select(&mut self, key: Option<String>) {
-        self.selected = key;
-    }
-
-    pub fn apply_page(&mut self, mut page: Vec<Entry>, next: Option<String>) {
-        let mut known: Vec<Entry> = std::mem::take(&mut self.fixture.entries);
-        for entry in page.drain(..) {
-            let key = entry_key(&entry);
-            if let Some(pos) = known.iter().position(|e| entry_key(e) == key) {
-                known[pos] = entry;
-            } else {
-                known.push(entry);
-            }
-        }
-        self.fixture.entries = known;
-        self.fixture.cursors.next = next;
-        self.loading_more = false;
-        self.updating = false;
-    }
-
-    pub fn merge_delta(&mut self, delta: Vec<Entry>) {
-        for entry in delta {
-            let key = entry_key(&entry);
-            match self
-                .fixture
-                .entries
-                .iter_mut()
-                .find(|e| entry_key(e) == key)
-            {
-                Some(existing) => *existing = entry,
-                None => self.fixture.entries.push(entry),
-            }
-        }
-        self.updating = false;
-    }
-
-    /// Keep the last good rows when a refresh fails.
-    pub fn fail_refresh(&mut self, error: impl Into<String>) {
-        self.updating = false;
-        if self.fixture.entries.is_empty() {
-            self.fixture.connection = "failed".into();
-        } else {
-            self.held = self.fixture.entries.clone();
-            self.held_error = Some(error.into());
-        }
-    }
-
-    pub fn availability(&self) -> Availability {
-        if self.fixture.connection == "disconnected" {
-            return Availability::Disconnected;
-        }
-        if !self.fixture.can_read {
-            return Availability::NoPermission;
-        }
-        if !self.fixture.has_projects {
-            return Availability::Empty;
-        }
-        if self.fixture.connection == "loading" {
-            return Availability::Loading;
-        }
-        if self.fixture.connection == "failed" {
-            return Availability::Failed(
-                self.held_error
-                    .clone()
-                    .unwrap_or_else(|| strings::PULL_REQUESTS_UNAVAILABLE.to_owned()),
-            );
-        }
-        Availability::Ready
-    }
-
-    pub fn list_state(&self) -> ListState {
-        if self.fixture.connection == "disconnected" {
-            return ListState::Disconnected;
-        }
-        if !self.fixture.can_read {
-            return ListState::NoPermission;
-        }
-        if !self.fixture.has_projects {
-            return ListState::NoProjects;
-        }
-        if self.fixture.connection == "loading" {
-            return ListState::Loading;
-        }
-        if self.fixture.connection == "failed" {
-            return ListState::Failed(
-                self.held_error
-                    .clone()
-                    .unwrap_or_else(|| strings::PULL_REQUESTS_UNAVAILABLE.to_owned()),
-            );
-        }
-        if let Some(access) = repository_access_required(&self.fixture.errors, &self.filters) {
-            return ListState::RepositoryAccessRequired { repository: access };
-        }
-        if let Some(error) = scoped_error(&self.fixture.errors, &self.filters) {
-            return ListState::ScopedError(error.message.clone());
-        }
-        ListState::Ready
-    }
-
-    pub fn author_facets(&self) -> Vec<AuthorFacet> {
-        collect_author_facets(&self.fixture.entries, &self.filters.state)
-    }
-
-    pub fn label_facets(&self) -> Vec<LabelFacet> {
-        collect_label_facets(&self.fixture.entries, &self.filters.state)
-    }
-
-    pub fn author_choices(&self) -> Vec<AuthorFacet> {
-        author_choices(&self.author_facets(), &self.hosted_authors, &self.query)
-    }
-
-    pub fn label_choices(&self) -> Vec<LabelFacet> {
-        let needle = self.query.trim().to_lowercase();
-        self.label_facets()
-            .into_iter()
-            .filter(|f| needle.is_empty() || f.label.name.to_lowercase().contains(&needle))
-            .chain(
-                self.hosted_labels
-                    .iter()
-                    .filter(|l| {
-                        needle.is_empty()
-                            || (l.name.to_lowercase().contains(&needle)
-                                && !self
-                                    .fixture
-                                    .entries
-                                    .iter()
-                                    .flat_map(|e| e.labels.iter())
-                                    .any(|x| x.name.eq_ignore_ascii_case(&l.name)))
-                    })
-                    .map(|label| LabelFacet {
-                        label: label.clone(),
-                        count: 0,
-                    }),
-            )
-            .collect()
-    }
-
-    pub fn visible_rows(&self) -> Vec<Row> {
-        if matches!(self.list_state(), ListState::Loading) {
-            return Vec::new();
-        }
-        self.groups()
-            .into_iter()
-            .flat_map(|group| group.rows)
-            .take(self.visible_limit)
-            .collect()
-    }
-
-    pub fn groups(&self) -> Vec<Group> {
-        let viewers = &self.viewers_scope(&self.fixture.viewers);
-        let narrowed: Vec<&Entry> = self
-            .fixture
-            .entries
-            .iter()
-            .filter(|e| {
-                matches_involvement(e, viewers, &self.filters.involvement)
-                    && matches_filters(e, &self.filters)
-                    && matches_query(e, &self.query)
-            })
-            .collect();
-        if !self.filters.involvement.is_empty() && self.filters.involvement != "all" {
-            return vec![Group {
-                key: "others",
-                label: "",
-                rows: narrowed.into_iter().map(row).collect(),
-            }];
-        }
-        let mut groups = vec![
-            Group {
-                key: "reviewRequested",
-                label: strings::REVIEW_REQUESTED,
-                rows: Vec::new(),
-            },
-            Group {
-                key: "authored",
-                label: strings::AUTHORED,
-                rows: Vec::new(),
-            },
-            Group {
-                key: "others",
-                label: strings::OTHERS,
-                rows: Vec::new(),
-            },
-        ];
-        for entry in narrowed {
-            let index = if entry.involvement == "review-requested" {
-                0
-            } else if entry.involvement == "authored" {
-                1
-            } else {
-                2
-            };
-            groups[index].rows.push(row(entry));
-        }
-        groups.retain(|group| !group.rows.is_empty());
-        groups
-    }
-
-    pub fn empty_copy(&self) -> Option<(&'static str, &'static str, bool)> {
-        if matches!(self.list_state(), ListState::Ready)
-            && self.groups().iter().all(|g| g.rows.is_empty())
-        {
-            let filtered = !self.query.trim().is_empty() || has_local_filters(&self.filters);
-            if filtered {
-                return Some((
-                    strings::NO_PULL_REQUESTS_MATCH,
-                    strings::NO_MATCH_DESCRIPTION,
-                    true,
-                ));
-            }
-            return Some((
-                strings::NO_OPEN_PULL_REQUESTS,
-                strings::NO_OPEN_DESCRIPTION,
-                false,
-            ));
-        }
-        None
-    }
-
-    pub fn footer(&self) -> Option<&'static str> {
-        if matches!(self.list_state(), ListState::Loading)
-            || matches!(
-                self.list_state(),
-                ListState::Failed(_) | ListState::Disconnected | ListState::NoPermission
-            )
-            || self.groups().iter().all(|g| g.rows.is_empty())
-        {
-            return None;
-        }
-        if self.updating {
-            return Some(strings::UPDATING_PULL_REQUESTS);
-        }
-        if self.loading_more {
-            return Some(strings::LOADING_MORE);
-        }
-        if self.fixture.cursors.next.is_some() {
-            if self.fixture.cursors.loaded < self.visible_limit {
-                return Some(strings::NARROW_SEARCH);
-            }
-            return Some(strings::LOAD_MORE);
-        }
-        Some(strings::ALL_LOADED)
-    }
-
-    pub fn load_more(&mut self, callbacks: &mut dyn Callbacks) {
-        if self.loading_more {
-            return;
-        }
-        if self.visible_limit < self.fixture.cursors.loaded {
-            self.visible_limit += FIRST_PAGE;
-            return;
-        }
-        if let Some(cursor) = self.fixture.cursors.next.clone() {
-            self.loading_more = true;
-            callbacks.load_more(cursor);
-        }
-    }
-
-    pub fn refresh(&mut self, callbacks: &mut dyn Callbacks) {
-        if !self.updating {
-            self.updating = true;
-            callbacks.refresh();
-        }
-    }
-
-    fn viewers_scope(&self, viewers: &Viewers) -> String {
-        if viewers.logins.is_empty() {
-            return String::new();
-        }
-        viewers.logins.join(",")
-    }
-}
-
-pub fn entry_key(entry: &Entry) -> String {
-    format!(
-        "{} {} {}",
-        entry.environment_id,
-        entry.host,
-        entry.repository.to_lowercase()
-    ) + &format!("#{}", entry.number)
-}
-
-pub fn pull_request_label_color(color: Option<&str>) -> Option<String> {
-    let hex = color?.trim().trim_start_matches('#');
-    if hex.len() == 6 && hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        Some(format!("#{}", hex.to_lowercase()))
-    } else {
-        None
-    }
-}
-
-pub fn has_local_filters(filters: &Filters) -> bool {
-    !filters.state.trim().is_empty()
-        || !filters.draft.trim().is_empty()
-        || !filters.review.trim().is_empty()
-        || !filters.checks.trim().is_empty()
-        || !filters.host.trim().is_empty()
-        || !filters.server.trim().is_empty()
-        || !filters.project.trim().is_empty()
-        || filters.author.is_some()
-        || !filters.labels.is_empty()
-}
-
-pub fn matches_query(entry: &Entry, query: &str) -> bool {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return true;
-    }
-    let bare = query.strip_prefix('#').unwrap_or(&query);
-    if let Ok(number) = bare.parse::<u64>()
-        && entry.number == number
-    {
-        return true;
-    }
-    if let Some(label) = query.strip_prefix("label:") {
-        return entry
-            .labels
-            .iter()
-            .any(|l| l.name.to_lowercase().contains(label.trim()));
-    }
-    entry.title.to_lowercase().contains(&query)
-        || entry.repository.to_lowercase().contains(&query)
-        || entry.number.to_string() == bare
-        || entry
-            .author
-            .as_ref()
-            .is_some_and(|a| a.login.to_lowercase().contains(&query))
-}
-
-pub fn matches_filters(entry: &Entry, filters: &Filters) -> bool {
-    let state = filters.state.trim();
-    if !state.is_empty() && state != "all" && entry.state != state {
-        return false;
-    }
-    if filters.draft == "only" && !entry.is_draft {
-        return false;
-    }
-    if filters.draft == "hide" && entry.is_draft {
-        return false;
-    }
-    let review = filters.review.trim();
-    if !review.is_empty()
-        && review != "all"
-        && entry.review_decision.as_deref().unwrap_or("none") != review
-    {
-        return false;
-    }
-    let checks = filters.checks.trim();
-    if !checks.is_empty() && checks != "all" && entry.checks.as_deref().unwrap_or("none") != checks
-    {
-        return false;
-    }
-    if !filters.host.is_empty() && entry.host != filters.host {
-        return false;
-    }
-    if !filters.server.is_empty() && entry.environment_id != filters.server {
-        return false;
-    }
-    if !filters.project.is_empty() && entry.repository != filters.project {
-        return false;
-    }
-    if let Some(author) = &filters.author
-        && !entry
-            .author
-            .as_ref()
-            .is_some_and(|a| a.login.eq_ignore_ascii_case(author))
-    {
-        return false;
-    }
-    filters.labels.iter().all(|label| {
-        entry
-            .labels
-            .iter()
-            .any(|l| l.name.eq_ignore_ascii_case(label))
-    })
-}
-
-pub fn matches_involvement(entry: &Entry, viewer: &str, involvement: &str) -> bool {
-    match involvement {
-        "" | "all" => true,
-        "authored" => entry.author.as_ref().is_some_and(|a| {
-            viewer
-                .split(',')
-                .any(|v| a.login.eq_ignore_ascii_case(v.trim()))
-        }),
-        "review-requested" => entry.involvement == "review-requested",
-        "others" => entry.involvement != "review-requested" && entry.involvement != "authored",
-        _ => true,
-    }
-}
-
-pub fn collect_author_facets(entries: &[Entry], state: &str) -> Vec<AuthorFacet> {
-    let mut facets: Vec<AuthorFacet> = Vec::new();
-    for entry in entries {
-        let Some(author) = &entry.author else {
-            continue;
-        };
-        let in_state = state.is_empty() || state == "all" || entry.state == state;
-        let key = author.login.trim().to_lowercase();
-        if key.is_empty() {
-            continue;
-        }
-        let index = facets
-            .iter()
-            .position(|facet| facet.actor.login.to_lowercase() == key)
-            .unwrap_or_else(|| {
-                facets.push(AuthorFacet {
-                    actor: author.clone(),
-                    count: 0,
-                    merged_count: 0,
-                });
-                facets.len() - 1
-            });
-        let facet = &mut facets[index];
-        if in_state {
-            facet.count += 1;
-        }
-        if entry.state == "merged" {
-            facet.merged_count += 1;
-        }
-    }
-    facets.retain(|f| f.count > 0);
-    facets.sort_by(|a, b| {
-        b.merged_count
-            .cmp(&a.merged_count)
-            .then_with(|| b.count.cmp(&a.count))
-            .then_with(|| {
-                a.actor
-                    .login
-                    .to_lowercase()
-                    .cmp(&b.actor.login.to_lowercase())
-            })
-    });
-    facets
-}
-
-pub fn collect_label_facets(entries: &[Entry], state: &str) -> Vec<LabelFacet> {
-    let mut facets: Vec<LabelFacet> = Vec::new();
-    for entry in entries {
-        if !(state.is_empty() || state == "all" || entry.state == state) {
-            continue;
-        }
-        for label in &entry.labels {
-            let key = label.name.trim().to_lowercase();
-            if key.is_empty() {
-                continue;
-            }
-            match facets
-                .iter_mut()
-                .find(|f| f.label.name.to_lowercase() == key)
-            {
-                Some(facet) => facet.count += 1,
-                None => facets.push(LabelFacet {
-                    label: label.clone(),
-                    count: 1,
-                }),
-            }
-        }
-    }
-    facets.sort_by(|a, b| {
-        b.count.cmp(&a.count).then_with(|| {
-            a.label
-                .name
-                .to_lowercase()
-                .cmp(&b.label.name.to_lowercase())
-        })
-    });
-    facets
-}
-
-pub fn author_choices(facets: &[AuthorFacet], hosted: &[Actor], query: &str) -> Vec<AuthorFacet> {
-    let needle = query.trim().to_lowercase();
-    let loaded: Vec<AuthorFacet> = facets
-        .iter()
-        .filter(|f| {
-            needle.is_empty()
-                || f.actor.login.to_lowercase().contains(&needle)
-                || f.actor
-                    .name
-                    .as_ref()
-                    .is_some_and(|n| n.to_lowercase().contains(&needle))
-        })
-        .cloned()
-        .collect();
-    let seen: Vec<String> = loaded
-        .iter()
-        .map(|f| f.actor.login.to_lowercase())
-        .collect();
-    let added: Vec<AuthorFacet> = hosted
-        .iter()
-        .filter(|a| !seen.contains(&a.login.to_lowercase()))
-        .map(|actor| AuthorFacet {
-            actor: actor.clone(),
-            count: 0,
-            merged_count: 0,
-        })
-        .collect();
-    let room = HOSTED_CHOICE_ROOM.min(loaded.len());
-    [loaded[..room].to_vec(), added, loaded[room..].to_vec()].concat()
-}
-
-pub fn repository_access_required(errors: &[ProjectError], filters: &Filters) -> Option<String> {
-    if filters.project.is_empty() {
-        return None;
-    }
-    errors
-        .iter()
-        .find(|e| {
-            e.project_id == filters.project
-                && e.reason == "repository-not-authorized"
-                && (filters.server.is_empty() || e.environment_id == filters.server)
-        })
-        .map(|e| {
-            e.repository
-                .clone()
-                .unwrap_or_else(|| e.project_title.clone())
-        })
-}
-
-pub fn scoped_error<'a>(errors: &'a [ProjectError], filters: &Filters) -> Option<&'a ProjectError> {
-    if filters.project.is_empty() {
-        return None;
-    }
-    errors.iter().find(|e| {
-        e.project_id == filters.project
-            && e.reason != "repository-not-authorized"
-            && (filters.server.is_empty() || e.environment_id == filters.server)
-    })
-}
-
-pub fn row(entry: &Entry) -> Row {
-    Row {
-        key: entry_key(entry),
-        title: entry.title.clone(),
-        repository: entry.repository.clone(),
-        number: entry.number,
-        state: entry.state.clone(),
-        is_draft: entry.is_draft,
-        labels: entry
-            .labels
-            .iter()
-            .map(|l| Label {
-                name: l.name.clone(),
-                color: pull_request_label_color(l.color.as_deref()),
-            })
-            .collect(),
-        checks: entry.checks.clone(),
-        review_decision: entry.review_decision.clone(),
-        assigned_to: entry.assignees.clone(),
-    }
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "the recorded file is part of the program"
-)]
-pub fn load_fixture() -> Fixture {
-    serde_json::from_str(include_str!("fixture.json")).expect("valid pull request list fixture")
-}
-
-/// The screen is written against recorded data. It opens the web app until it reads the server.
-pub const SCREEN_ID: &str = "P3";
-pub const IMPLEMENTED: bool = false;
-
-pub fn render(
-    shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
-}
-
 #[cfg(test)]
 mod tests;
+
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::Icon;
+use gpui_kit::component::input::{Escape, InputEvent, InputState};
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use super::detail::model::{ChecksState, Reference, host_label, readable_failure, relative_time};
+use super::detail::parts::{checks_look, diff_stat, hinted, icon, outcome_look, state_look};
+use super::detail::{Loaded, allowed, decode, now_ms};
+use super::timeline::TabList;
+use super::timeline::model::Outcome;
+use crate::live::{self, Live};
+use crate::shell::Shell;
+use crate::theme::Theme;
+use crate::ui::input::input_state;
+use crate::ui::{
+    Alert, AlertVariant, Button, ButtonSize, ButtonVariant, Empty, EmptyMediaVariant, Failed,
+    IconButton, InputField, InputSize,
+};
+use model::{Answer, Entry, MAX_PAGE, PAGE, Role as GroupRole, Search, Sort};
+use parts::{Chip, Choice, Filter, Pick, Project, RowLines};
+use strings as copy;
+
+pub const SCREEN_ID: &str = "P3";
+pub const IMPLEMENTED: bool = true;
+
+const LIST: &str = "pullRequests.list";
+const STATS: &str = "pullRequests.listStats";
+/// The most pull requests one `listStats` takes.
+const STATS_LIMIT: usize = 500;
+const SEARCH_WAIT: Duration = Duration::from_millis(300);
+const POLL_MS: u64 = 45_000;
+
+pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
+    let theme = shell.theme().clone();
+    let search = Search::from_route(shell.route());
+    let key = format!("{SCREEN_ID}:{}", shell.route().search());
+    shell.view("main", key, window, cx, |window, cx| {
+        PullRequestList::live(theme, search, window, cx)
+    })
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum Row {
+    Heading(GroupRole, usize),
+    Entry(Arc<Entry>),
+    LoadMore,
+    Note(bool, &'static str),
+}
+
+pub struct PullRequestList {
+    theme: Theme,
+    search: Search,
+    input: Entity<InputState>,
+    _typing: Subscription,
+    connected: bool,
+    can_read: bool,
+    projects: Option<Vec<Project>>,
+    list: Loaded<Answer>,
+    /// How many rows a refresh asks for: the ones already shown.
+    limit: usize,
+    /// Answers to an older question are dropped.
+    epoch: u64,
+    authored: Vec<Entry>,
+    reviewing: Vec<Entry>,
+    /// Pull requests whose line counts were asked for.
+    measured: HashSet<String>,
+    /// What the footer says while more rows are on their way.
+    loading_more: Option<&'static str>,
+    refreshing: bool,
+    rows: TabList<Row>,
+    debounce: Option<Task<()>>,
+    poll: Option<Task<()>>,
+    fixed_now: Option<i64>,
+    live: Option<Subscription>,
+}
+
+impl PullRequestList {
+    fn empty(theme: Theme, search: Search, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = input_state(window, cx, copy::SEARCH_PLACEHOLDER);
+        if !search.query.is_empty() {
+            input.update(cx, |input, cx| {
+                input.set_value(search.query.clone(), window, cx);
+            });
+        }
+        let typing = cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                this.debounce = Some(cx.spawn(async move |this, cx| {
+                    cx.background_executor().timer(SEARCH_WAIT).await;
+                    let _ = this.update(cx, |this, cx| this.submit_query(cx));
+                }));
+            }
+            InputEvent::PressEnter { .. } => this.submit_query(cx),
+            _ => {}
+        });
+        Self {
+            theme,
+            search,
+            input,
+            _typing: typing,
+            connected: false,
+            can_read: true,
+            projects: None,
+            list: Loaded::default(),
+            limit: PAGE,
+            epoch: 0,
+            authored: Vec::new(),
+            reviewing: Vec::new(),
+            measured: HashSet::new(),
+            loading_more: None,
+            refreshing: false,
+            rows: TabList::default(),
+            debounce: None,
+            poll: None,
+            fixed_now: None,
+            live: None,
+        }
+    }
+
+    /// The list on the server, which it follows.
+    pub fn live(theme: Theme, search: Search, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut screen = Self::empty(theme, search, window, cx);
+        screen.follow(cx);
+        screen.live = Some(cx.observe_global::<Live>(|this, cx| this.follow(cx)));
+        screen
+    }
+
+    /// The list `fixture.json` recorded, at the time it was recorded.
+    pub fn recorded(theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut screen = Self::empty(theme, Search::default(), window, cx);
+        let recorded = recorded_fixture();
+        screen.connected = true;
+        screen.projects = Some(vec![Project {
+            id: "project-garden".to_owned(),
+            title: "garden".to_owned(),
+        }]);
+        screen.fixed_now = ortres_shared::date_parse::date_parse("2026-03-04T12:00:00Z");
+        if let Ok(answer) = decode::<Answer>(LIST, recorded) {
+            screen.list = Loaded::known(answer);
+        }
+        screen.rebuild();
+        screen
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = Live::get(cx) else {
+            return;
+        };
+        let connected = live
+            .connection()
+            .is_some_and(|status| status == ortres_client::connection::ConnectionStatus::Connected);
+        let can_read = !connected || allowed(LIST, cx);
+        let projects = parts::projects(cx).or_else(|| self.projects.clone());
+        let changed =
+            connected != self.connected || can_read != self.can_read || projects != self.projects;
+        let reconnected = connected && !self.connected;
+        self.connected = connected;
+        self.can_read = can_read;
+        self.projects = projects;
+        if reconnected {
+            self.load(cx);
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    fn submit_query(&mut self, cx: &mut Context<Self>) {
+        self.debounce = None;
+        let query = self.input.read(cx).value().trim().to_owned();
+        if query != self.search.query {
+            self.change(cx, |search| search.query = query);
+        }
+    }
+
+    fn clear_query(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.submit_query(cx);
+    }
+
+    /// Asks another question; the rows of the last one do not answer it.
+    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Search)) {
+        let before = self.search.clone();
+        change(&mut self.search);
+        if self.search == before {
+            return;
+        }
+        let sort_only = Search {
+            sort: before.sort,
+            ..self.search.clone()
+        } == before;
+        if !sort_only {
+            self.list.value = None;
+            self.list.error = None;
+            self.limit = PAGE;
+            self.authored.clear();
+            self.reviewing.clear();
+            self.load(cx);
+        }
+        self.rebuild();
+        self.rows.state.scroll_to(ListOffset::default());
+        cx.notify();
+    }
+
+    fn load(&mut self, cx: &mut Context<Self>) {
+        self.poll = None;
+        if !self.connected || !self.can_read {
+            return;
+        }
+        self.epoch += 1;
+        self.loading_more = None;
+        let turn = self.list.start();
+        let payload = self
+            .search
+            .payload(&self.search.involvement, self.limit, None);
+        live::call(cx, LIST, payload, move |this, result, cx| {
+            let result = result.and_then(|value| decode::<Answer>(LIST, value));
+            let answered = result.is_ok();
+            if this.list.finish(turn, result) {
+                this.refreshing = false;
+                this.loading_more = None;
+                if answered {
+                    this.load_partitions(cx);
+                }
+                this.arrived(cx);
+            }
+        });
+        cx.notify();
+    }
+
+    /// The viewer's own and requested pull requests, which the first page may not hold.
+    fn load_partitions(&mut self, cx: &mut Context<Self>) {
+        let holds_rows = self
+            .list
+            .value
+            .as_ref()
+            .is_some_and(|answer| !answer.entries.is_empty());
+        if !holds_rows || !self.search.wants_partitions() {
+            self.authored.clear();
+            self.reviewing.clear();
+            return;
+        }
+        let epoch = self.epoch;
+        for involvement in ["authored", "reviewing"] {
+            let payload = self.search.payload(involvement, PAGE, None);
+            live::call(cx, LIST, payload, move |this, result, cx| {
+                let Ok(answer) = result.and_then(|value| decode::<Answer>(LIST, value)) else {
+                    return;
+                };
+                if epoch != this.epoch {
+                    return;
+                }
+                match involvement {
+                    "authored" => this.authored = answer.entries,
+                    _ => this.reviewing = answer.entries,
+                }
+                this.arrived(cx);
+            });
+        }
+    }
+
+    fn load_more(&mut self, cx: &mut Context<Self>) {
+        let Some(answer) = &self.list.value else {
+            return;
+        };
+        if self.loading_more.is_some() || self.list.pending {
+            return;
+        }
+        if answer.next_cursors.is_empty() {
+            self.limit = (self.limit + PAGE).min(MAX_PAGE);
+            self.load(cx);
+            self.loading_more = Some(copy::UPDATING_PULL_REQUESTS);
+            self.rebuild();
+            cx.notify();
+            return;
+        }
+        self.loading_more = Some(copy::LOADING_MORE);
+        let epoch = self.epoch;
+        let payload =
+            self.search
+                .payload(&self.search.involvement, PAGE, Some(&answer.next_cursors));
+        live::call(cx, LIST, payload, move |this, result, cx| {
+            if epoch != this.epoch {
+                return;
+            }
+            this.loading_more = None;
+            match result.and_then(|value| decode::<Answer>(LIST, value)) {
+                Ok(page) => {
+                    if let Some(held) = &mut this.list.value {
+                        let held = Arc::make_mut(held);
+                        held.append(page);
+                        this.limit = this.limit.max(held.entries.len()).min(MAX_PAGE);
+                    }
+                    this.list.error = None;
+                }
+                Err(error) => this.list.error = Some(error),
+            }
+            this.arrived(cx);
+        });
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// Has the server ask the hosts again, not its own memory of them.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        if self.refreshing || !self.connected {
+            return;
+        }
+        self.refreshing = true;
+        live::call(cx, "pullRequests.invalidate", json!({}), |this, _, cx| {
+            this.load(cx)
+        });
+        cx.notify();
+    }
+
+    fn arrived(&mut self, cx: &mut Context<Self>) {
+        self.load_stats(cx);
+        let wait = self
+            .list
+            .value
+            .as_ref()
+            .and_then(|answer| answer.poll.as_ref()?.interval_ms)
+            .unwrap_or(POLL_MS);
+        self.poll = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(wait))
+                .await;
+            let _ = this.update(cx, |this, cx| this.load(cx));
+        }));
+        self.rebuild();
+        cx.notify();
+    }
+
+    /// Lists come without line counts from hosts that count them one pull request at a time.
+    fn load_stats(&mut self, cx: &mut Context<Self>) {
+        let held = self.list.value.iter().flat_map(|answer| &answer.entries);
+        let refs: Vec<_> = held
+            .chain(&self.authored)
+            .chain(&self.reviewing)
+            .filter(|entry| entry.additions + entry.deletions == 0)
+            .filter(|entry| self.measured.insert(entry.url.clone()))
+            .take(STATS_LIMIT)
+            .map(|entry| reference(entry).payload())
+            .collect();
+        if refs.is_empty() {
+            return;
+        }
+        live::call(cx, STATS, json!({ "refs": refs }), |this, result, cx| {
+            let Ok(answer) = result else {
+                return;
+            };
+            this.measure(&answer);
+            this.rebuild();
+            cx.notify();
+        });
+    }
+
+    fn measure(&mut self, answer: &Value) {
+        let Some(stats) = answer["stats"].as_array() else {
+            return;
+        };
+        let measure = |entry: &mut Entry| {
+            let stat = stats.iter().find(|stat| {
+                stat["number"] == entry.number
+                    && stat["projectId"] == entry.project_id.as_str()
+                    && stat["repository"] == entry.repository.as_str()
+            });
+            if let Some(stat) = stat {
+                entry.additions = stat["additions"].as_u64().unwrap_or(0);
+                entry.deletions = stat["deletions"].as_u64().unwrap_or(0);
+            }
+        };
+        if let Some(held) = &mut self.list.value {
+            Arc::make_mut(held).entries.iter_mut().for_each(measure);
+        }
+        self.authored.iter_mut().for_each(measure);
+        self.reviewing.iter_mut().for_each(measure);
+    }
+
+    fn rebuild(&mut self) {
+        let Some(answer) = &self.list.value else {
+            self.rows.sync(Vec::new());
+            return;
+        };
+        let text = self.search.text();
+        let mut groups = if self.search.involvement == "all" {
+            model::group(answer, &self.authored, &self.reviewing)
+        } else {
+            vec![model::Group {
+                role: GroupRole::Others,
+                entries: answer.entries.clone(),
+            }]
+        };
+        for group in &mut groups {
+            model::rank(&mut group.entries, &text);
+        }
+        model::sort_groups(&mut groups, &self.search);
+        let mut rows = Vec::new();
+        for group in groups {
+            if self.search.involvement == "all" {
+                rows.push(Row::Heading(group.role, group.entries.len()));
+            }
+            rows.extend(group.entries.into_iter().map(|it| Row::Entry(Arc::new(it))));
+        }
+        if !rows.is_empty() {
+            rows.extend(self.footer(answer));
+        }
+        self.rows.sync(rows);
+    }
+
+    fn footer(&self, answer: &Answer) -> Option<Row> {
+        let more = answer.truncated || !answer.next_cursors.is_empty();
+        if let Some(text) = self.loading_more {
+            Some(Row::Note(true, text))
+        } else if more && answer.next_cursors.is_empty() && self.limit >= MAX_PAGE {
+            Some(Row::Note(false, copy::NARROW_SEARCH))
+        } else if more {
+            Some(Row::LoadMore)
+        } else {
+            (answer.entries.len() >= PAGE).then_some(Row::Note(false, copy::ALL_LOADED))
+        }
+    }
+
+    fn pick(cx: &Context<Self>, set: impl Fn(&mut Search, &str) + 'static) -> Pick {
+        let screen = cx.entity().downgrade();
+        Rc::new(move |value, _, cx| {
+            let _ = screen.update(cx, |this, cx| this.change(cx, |search| set(search, value)));
+        })
+    }
+
+    fn filters(&self, cx: &Context<Self>) -> Vec<Option<Filter>> {
+        let search = &self.search;
+        let entries = self
+            .list
+            .value
+            .as_ref()
+            .map_or(&[][..], |answer| &answer.entries);
+        let one = |value: &Option<String>| vec![value.clone().unwrap_or_default()];
+        let mut filters = vec![
+            Some(Filter {
+                label: copy::STATE,
+                choices: vec![
+                    Choice::new("all", copy::ALL, AssetIcon::Layers),
+                    Choice::new("open", copy::OPEN, AssetIcon::GitPullRequestArrow),
+                    Choice::new("closed", copy::CLOSED, AssetIcon::GitPullRequestClosed),
+                    Choice::new("merged", copy::MERGED, AssetIcon::GitMerge),
+                ],
+                values: vec![search.state.clone()],
+                pick: Self::pick(cx, |search, value| search.state = value.to_owned()),
+            }),
+            Some(Filter {
+                label: copy::INVOLVEMENT,
+                choices: vec![
+                    Choice::new("reviewing", copy::REVIEW_REQUESTED, AssetIcon::Eye),
+                    Choice::new("authored", copy::MINE, AssetIcon::PenLine),
+                    Choice::new("all", copy::ALL, AssetIcon::Layers),
+                ],
+                values: vec![search.involvement.clone()],
+                pick: Self::pick(cx, |search, value| search.involvement = value.to_owned()),
+            }),
+            None,
+            Some(Filter {
+                label: copy::ASSIGNED_TO_FILTER,
+                choices: parts::named_choices(
+                    copy::ANYONE,
+                    model::assignees(entries),
+                    search.assigned_to.as_slice(),
+                    AssetIcon::UserRound,
+                ),
+                values: one(&search.assigned_to),
+                pick: Self::pick(cx, |search, value| search.assigned_to = chosen(value)),
+            }),
+            Some(Filter {
+                label: copy::AUTHOR,
+                choices: parts::named_choices(
+                    copy::ANYONE,
+                    model::authors(entries),
+                    search.author.as_slice(),
+                    AssetIcon::UserRound,
+                ),
+                values: one(&search.author),
+                pick: Self::pick(cx, |search, value| search.author = chosen(value)),
+            }),
+            Some(Filter {
+                label: copy::LABELS,
+                choices: parts::named_choices(
+                    copy::ALL,
+                    model::labels(entries),
+                    &search.labels,
+                    AssetIcon::Tag,
+                ),
+                values: if search.labels.is_empty() {
+                    vec![String::new()]
+                } else {
+                    search.labels.clone()
+                },
+                pick: Self::pick(cx, |search, value| parts::toggle(&mut search.labels, value)),
+            }),
+            Some(Filter {
+                label: copy::DRAFT,
+                choices: vec![
+                    Choice::new("", copy::ALL, AssetIcon::Layers),
+                    Choice::new("only", copy::DRAFTS_ONLY, AssetIcon::GitPullRequestDraft),
+                    Choice::new("hide", copy::HIDE_DRAFTS, AssetIcon::EyeOff),
+                ],
+                values: one(&search.draft),
+                pick: Self::pick(cx, |search, value| search.draft = chosen(value)),
+            }),
+            Some(Filter {
+                label: copy::REVIEW,
+                choices: vec![
+                    Choice::new("", copy::ALL, AssetIcon::Layers),
+                    Choice::new("approved", copy::APPROVED, AssetIcon::CircleCheck),
+                    Choice::new(
+                        "changes-requested",
+                        copy::CHANGES_REQUESTED,
+                        AssetIcon::CircleX,
+                    ),
+                    Choice::new("review-required", copy::REVIEW_REQUIRED, AssetIcon::Eye),
+                    Choice::new("none", copy::NO_REVIEWS, AssetIcon::CircleDashed),
+                ],
+                values: one(&search.review),
+                pick: Self::pick(cx, |search, value| search.review = chosen(value)),
+            }),
+            Some(Filter {
+                label: copy::CHECKS,
+                choices: vec![
+                    Choice::new("", copy::ALL, AssetIcon::Layers),
+                    Choice::new("passing", copy::PASSING, AssetIcon::CircleCheck),
+                    Choice::new("failing", copy::FAILING, AssetIcon::CircleX),
+                ],
+                values: one(&search.checks),
+                pick: Self::pick(cx, |search, value| search.checks = chosen(value)),
+            }),
+        ];
+        let hosts = self
+            .list
+            .value
+            .as_ref()
+            .map_or(&[][..], |answer| &answer.providers);
+        if hosts.len() > 1 || search.host.is_some() {
+            let mut choices = vec![Choice::new("", copy::ALL_HOSTS, AssetIcon::Plug)];
+            choices.extend(
+                hosts
+                    .iter()
+                    .map(|it| Choice::new(&it.host, &it.host, AssetIcon::Server)),
+            );
+            filters.push(Some(Filter {
+                label: copy::HOST,
+                choices,
+                values: one(&search.host),
+                pick: Self::pick(cx, |search, value| search.host = chosen(value)),
+            }));
+        }
+        filters
+    }
+
+    fn chips(&self, cx: &Context<Self>) -> Vec<Chip> {
+        let search = &self.search;
+        let mut chips = Vec::new();
+        let mut add = |key: &str, label: String, off: Box<dyn Fn(&mut Search)>| {
+            let remove = Self::pick(cx, move |search, _| off(search));
+            chips.push(Chip {
+                key: key.to_owned(),
+                label,
+                remove: Rc::new(move |window, cx| remove("", window, cx)),
+            });
+        };
+        match search.state.as_str() {
+            "open" => {}
+            state => {
+                let label = match state {
+                    "closed" => copy::CLOSED,
+                    "merged" => copy::MERGED,
+                    _ => copy::OPEN_CLOSED_MERGED,
+                };
+                add(
+                    "state",
+                    label.to_owned(),
+                    Box::new(|it| it.state = Search::default().state),
+                );
+            }
+        }
+        if search.involvement != "all" {
+            let label = match search.involvement.as_str() {
+                "authored" => copy::MINE,
+                _ => copy::REVIEW_REQUESTED,
+            };
+            add(
+                "involvement",
+                label.to_owned(),
+                Box::new(|it| it.involvement = Search::default().involvement),
+            );
+        }
+        if let Some(who) = &search.assigned_to {
+            add(
+                "assigned",
+                copy::ASSIGNED_TO.replace("{who}", who),
+                Box::new(|it| it.assigned_to = None),
+            );
+        }
+        if let Some(author) = &search.author {
+            add(
+                "author",
+                copy::AUTHOR_FILTER.replace("{author}", author),
+                Box::new(|it| it.author = None),
+            );
+        }
+        for label in &search.labels {
+            let off = label.clone();
+            add(
+                &format!("label-{label}"),
+                copy::LABEL_FILTER.replace("{label}", label),
+                Box::new(move |it| it.labels.retain(|label| *label != off)),
+            );
+        }
+        if let Some(draft) = &search.draft {
+            let label = match draft.as_str() {
+                "only" => copy::DRAFTS_ONLY,
+                _ => copy::HIDE_DRAFTS,
+            };
+            add("draft", label.to_owned(), Box::new(|it| it.draft = None));
+        }
+        if let Some(review) = &search.review {
+            let label = match review.as_str() {
+                "approved" => copy::APPROVED,
+                "changes-requested" => copy::CHANGES_REQUESTED,
+                "review-required" => copy::REVIEW_REQUIRED,
+                _ => copy::NO_REVIEWS,
+            };
+            add("review", label.to_owned(), Box::new(|it| it.review = None));
+        }
+        if let Some(checks) = &search.checks {
+            let result = match checks.as_str() {
+                "passing" => copy::PASSING,
+                _ => copy::FAILING,
+            };
+            add(
+                "checks",
+                copy::CHECKS_FILTER.replace("{result}", result),
+                Box::new(|it| it.checks = None),
+            );
+        }
+        if let Some(host) = &search.host {
+            add("host", host.clone(), Box::new(|it| it.host = None));
+        }
+        chips
+    }
+
+    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let sorts = [
+            (Sort::Ready, copy::MERGE_READINESS, AssetIcon::GitMerge),
+            (Sort::Blocked, copy::BLOCKED_ON_ME, AssetIcon::UserLock),
+            (Sort::Updated, copy::RECENTLY_UPDATED, AssetIcon::Clock),
+            (
+                Sort::Newest,
+                copy::NEWEST_SHOWN,
+                AssetIcon::CalendarArrowDown,
+            ),
+            (Sort::Oldest, copy::OLDEST_SHOWN, AssetIcon::CalendarArrowUp),
+            (Sort::Largest, copy::LARGEST_SHOWN, AssetIcon::Maximize2),
+            (Sort::Smallest, copy::SMALLEST_SHOWN, AssetIcon::Minimize2),
+        ];
+        let sorts = sorts
+            .into_iter()
+            .map(|(sort, label, glyph)| Choice::new(sort.name(), label, glyph))
+            .collect();
+        let mut buttons = Vec::new();
+        if let Some(projects) = self.projects.as_ref().filter(|it| !it.is_empty()) {
+            buttons.push(parts::project_button(
+                projects,
+                self.search.project.as_deref(),
+                Self::pick(cx, |search, value| search.project = chosen(value)),
+            ));
+        }
+        buttons.push(parts::choice_button(
+            "list-sort",
+            AssetIcon::ArrowDownUp,
+            copy::SORT,
+            copy::SORT_PULL_REQUESTS,
+            sorts,
+            self.search.sort.name().to_owned(),
+            Self::pick(cx, |search, value| search.sort = Sort::parse(value)),
+        ));
+        buttons.push(parts::filter_button(copy::FILTER, self.filters(cx)));
+        buttons.push(
+            IconButton::new("list-refresh", Icon::new(AssetIcon::RefreshCw))
+                .label(copy::REFRESH)
+                .variant(ButtonVariant::Outline)
+                .loading(self.refreshing)
+                .disabled(!self.connected)
+                .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                .into_any_element(),
+        );
+        let field = div()
+            .on_action(cx.listener(|this, _: &Escape, window, cx| this.clear_query(window, cx)))
+            .child(
+                InputField::new("list-search", self.input.clone())
+                    .size(InputSize::Compact)
+                    .aria_label(copy::SEARCH_LABEL),
+            );
+        parts::toolbar(field, buttons)
+    }
+
+    fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        if !self.rows.rows.is_empty() {
+            return list(
+                self.rows.state.clone(),
+                cx.processor(|this: &mut Self, index: usize, _, cx| this.row(index, cx)),
+            )
+            .size_full()
+            .into_any_element();
+        }
+        parts::column(self.empty_body(cx)).into_any_element()
+    }
+
+    fn empty_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let empty = |id: &'static str, title: String| {
+            Empty::new(id)
+                .icon(AssetIcon::GitPullRequestArrow, EmptyMediaVariant::Icon)
+                .title(title)
+        };
+        if !self.connected {
+            return empty("list-offline", copy::NOT_CONNECTED.to_owned()).into_any_element();
+        }
+        if !self.can_read {
+            return empty("list-refused", copy::NO_PERMISSION.to_owned()).into_any_element();
+        }
+        if self.projects.as_ref().is_some_and(Vec::is_empty) {
+            return empty("list-no-projects", copy::NO_PROJECTS.to_owned())
+                .description(copy::NO_PROJECTS_DESCRIPTION)
+                .action(
+                    Button::new("list-add-project")
+                        .label(copy::ADD_PROJECT)
+                        .icon(Icon::new(AssetIcon::Plus))
+                        .size(ButtonSize::Sm)
+                        .on_click(|_, _, cx| crate::shell::navigate("/settings/projects", cx)),
+                )
+                .into_any_element();
+        }
+        let query = shortened(self.search.query.trim());
+        let Some(answer) = &self.list.value else {
+            if let Some(error) = &self.list.error
+                && !self.list.pending
+            {
+                return Failed::new("list-failed", copy::COULD_NOT_LOAD)
+                    .description(readable_failure(error, copy::ERROR))
+                    .retry_label(copy::RETRY)
+                    .on_retry(cx.listener(|this, _, _, cx| this.load(cx)))
+                    .into_any_element();
+            }
+            return if query.is_empty() {
+                parts::ghost(&self.theme, 7, Some(copy::LOADING_PULL_REQUESTS.to_owned()))
+            } else {
+                let caption = copy::SEARCHING_HOSTS.replace("{query}", &query);
+                parts::ghost(&self.theme, 5, Some(caption))
+            };
+        };
+        let again = Button::new("list-check-again")
+            .label(if self.refreshing {
+                copy::CHECKING
+            } else {
+                copy::CHECK_AGAIN
+            })
+            .icon(Icon::new(AssetIcon::RefreshCw))
+            .size(ButtonSize::Sm)
+            .variant(ButtonVariant::Outline)
+            .disabled(self.refreshing)
+            .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)));
+        let actions = div().flex().flex_wrap().justify_center().gap_2();
+        let refused = answer.errors.iter().find_map(|error| {
+            (error.reason.as_deref() == Some("repository-not-authorized"))
+                .then(|| Some((error.repository.as_ref()?, &error.project_title)))
+                .flatten()
+        });
+        if let Some((repository, project)) = refused {
+            let description = copy::REPOSITORY_ACCESS_DESCRIPTION
+                .replace("{repository}", repository)
+                .replace("{project}", project);
+            return empty(
+                "list-no-access",
+                copy::REPOSITORY_ACCESS_REQUIRED.to_owned(),
+            )
+            .description(description)
+            .action(actions.child(again))
+            .into_any_element();
+        }
+        if !query.is_empty() {
+            let clear = Button::new("list-clear-search")
+                .label(copy::CLEAR_SEARCH)
+                .icon(Icon::new(AssetIcon::Search))
+                .size(ButtonSize::Sm)
+                .variant(ButtonVariant::Outline)
+                .on_click(cx.listener(|this, _, window, cx| this.clear_query(window, cx)));
+            return empty(
+                "list-no-match",
+                copy::NOTHING_MATCHES.replace("{query}", &query),
+            )
+            .description(copy::NOTHING_MATCHES_DESCRIPTION)
+            .action(actions.child(clear).child(again))
+            .into_any_element();
+        }
+        let filtered = self.search.cleared() != self.search;
+        let project = self.project_title();
+        let description = match (filtered, project) {
+            (true, _) => copy::NO_MATCH_DESCRIPTION.to_owned(),
+            (false, Some(project)) => copy::NEW_IN_PROJECT.replace("{project}", project),
+            (false, None) => copy::NO_OPEN_DESCRIPTION.to_owned(),
+        };
+        let title = if filtered {
+            copy::NO_PULL_REQUESTS_MATCH
+        } else {
+            copy::NO_OPEN_PULL_REQUESTS
+        };
+        let clear = filtered.then(|| {
+            Button::new("list-clear-filters")
+                .label(copy::CLEAR_ALL_FILTERS)
+                .size(ButtonSize::Sm)
+                .on_click(cx.listener(|this, _, _, cx| this.clear_filters(cx)))
+        });
+        empty("list-empty", title.to_owned())
+            .description(description)
+            .action(actions.children(clear).child(again))
+            .into_any_element()
+    }
+
+    fn clear_filters(&mut self, cx: &mut Context<Self>) {
+        self.change(cx, |search| *search = search.cleared());
+    }
+
+    fn project_title(&self) -> Option<&str> {
+        let id = self.search.project.as_deref()?;
+        let project = self.projects.as_ref()?.iter().find(|it| it.id == id)?;
+        Some(&project.title)
+    }
+
+    /// What went wrong while older rows are still on screen, or in one project only.
+    fn alert(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let answer = self.list.value.as_ref()?;
+        let text = match &self.list.error {
+            Some(error) => {
+                copy::SHOWING_LAST.replace("{error}", &readable_failure(error, copy::ERROR))
+            }
+            None => {
+                let error = answer.errors.first()?;
+                if self.rows.rows.is_empty() && error.reason.is_some() {
+                    return None;
+                }
+                format!("{}: {}", error.project_title, error.message)
+            }
+        };
+        Some(
+            Alert::new("list-error")
+                .variant(AlertVariant::Warning)
+                .description(text)
+                .action(
+                    Button::new("list-retry")
+                        .label(copy::RETRY)
+                        .size(ButtonSize::Xs)
+                        .variant(ButtonVariant::Outline)
+                        .loading(self.list.pending)
+                        .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+                )
+                .into_any_element(),
+        )
+    }
+
+    fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
+        let Some(row) = self.rows.rows.get(index) else {
+            return gpui_kit::Empty.into_any_element();
+        };
+        let content = match row {
+            Row::Heading(role, count) => {
+                let (label, glyph) = match role {
+                    GroupRole::Authored => (copy::AUTHORED, AssetIcon::PenLine),
+                    GroupRole::ReviewRequested => (copy::REVIEW_REQUESTED, AssetIcon::Eye),
+                    GroupRole::Others => (copy::OTHERS, AssetIcon::Users),
+                };
+                let heading =
+                    parts::group_heading(&self.theme, glyph, label.to_owned(), Some(*count));
+                div()
+                    .pt(px(if index == 0 { 0. } else { 12. }))
+                    .child(heading)
+                    .into_any_element()
+            }
+            Row::Entry(entry) => self.entry(entry),
+            Row::LoadMore => div()
+                .flex()
+                .justify_center()
+                .py_3()
+                .child(
+                    Button::new("list-more")
+                        .label(copy::LOAD_MORE)
+                        .size(ButtonSize::Sm)
+                        .variant(ButtonVariant::Outline)
+                        .on_click(cx.listener(|this, _, _, cx| this.load_more(cx))),
+                )
+                .into_any_element(),
+            Row::Note(busy, text) => parts::note(&self.theme, *busy, text),
+        };
+        parts::column(div().pb(px(2.)).child(content)).into_any_element()
+    }
+
+    fn entry(&self, entry: &Entry) -> AnyElement {
+        let theme = &self.theme;
+        let quiet = theme.colors.muted_foreground;
+        let id = format!("{}-{}-{}", entry.host, entry.repository, entry.number);
+        let mut look = state_look(theme, &entry.state, entry.is_draft);
+        if entry.state == "open" && entry.mergeability.as_deref() == Some("conflicting") {
+            look.label = copy::CONFLICTS;
+            look.icon = AssetIcon::TriangleAlert;
+            look.color = theme.colors.warning_foreground;
+        }
+        let glyph = hinted(
+            format!("row-state-{id}"),
+            look.label,
+            icon(look.icon, 16., look.color),
+        );
+
+        let mut signals = Vec::new();
+        if entry.visibility.as_deref() == Some("private") {
+            let lock = icon(AssetIcon::Lock, 12., quiet);
+            signals.push(hinted(format!("row-private-{id}"), copy::PRIVATE, lock));
+        }
+        let checks = match entry.checks_state.as_deref() {
+            Some("passing") => Some(ChecksState::Passing),
+            Some("failing") => Some(ChecksState::Failing),
+            Some("pending") => Some(ChecksState::Pending),
+            _ => None,
+        };
+        let review = match entry.review_decision.as_deref() {
+            Some("approved") => Some(Outcome::Approved),
+            Some("changes-requested") => Some(Outcome::ChangesRequested),
+            _ => None,
+        };
+        let looks = checks
+            .map(|state| ("checks", checks_look(theme, state)))
+            .into_iter()
+            .chain(review.map(|outcome| ("review", outcome_look(theme, outcome))));
+        for (kind, look) in looks {
+            let mark = icon(look.icon, 14., look.color);
+            signals.push(hinted(format!("row-{kind}-{id}"), look.label, mark));
+        }
+
+        let mut meta = Vec::new();
+        if model::matched_elsewhere(entry, &self.search.text()) {
+            meta.push(
+                div()
+                    .flex_none()
+                    .px_1()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.colors.border.opacity(0.6))
+                    .text_size(theme.typography.text_3xs)
+                    .child(copy::MATCHED_IN_DESCRIPTION)
+                    .into_any_element(),
+            );
+        }
+        let several_hosts = self
+            .list
+            .value
+            .as_ref()
+            .is_some_and(|answer| answer.providers.len() > 1);
+        if several_hosts {
+            let name = host_label(&entry.provider)
+                .unwrap_or(&entry.host)
+                .to_owned();
+            meta.push(div().flex_none().child(name).into_any_element());
+        }
+        meta.push(parts::row_author(theme, &id, entry.author.as_ref()));
+        meta.extend(parts::row_assignees(theme, &id, &entry.assignees));
+        meta.push(
+            div()
+                .min_w_0()
+                .truncate()
+                .child(entry.repository.clone())
+                .into_any_element(),
+        );
+        meta.extend(parts::row_labels(theme, &entry.labels, 3));
+
+        let changed = entry.additions + entry.deletions > 0;
+        let lines = RowLines {
+            number: format!("#{}", entry.number),
+            title: entry.title.clone(),
+            signals: signals
+                .into_iter()
+                .map(IntoElement::into_any_element)
+                .collect(),
+            status: changed
+                .then(|| diff_stat(theme, entry.additions, entry.deletions).into_any_element()),
+            meta,
+            age: relative_time(&entry.updated_at, self.fixed_now.unwrap_or_else(now_ms)),
+        };
+        let route = reference(entry).route();
+        let name = format!("#{} {}", entry.number, entry.title);
+        parts::list_row(
+            theme,
+            format!("row-{id}"),
+            name,
+            glyph.into_any_element(),
+            lines,
+            move |_, _, cx| crate::shell::navigate(route.clone(), cx),
+        )
+    }
+}
+
+impl Render for PullRequestList {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let chips = self.chips(cx);
+        let screen = cx.entity().downgrade();
+        let chips = parts::filter_chips(chips, move |_, _, cx| {
+            let _ = screen.update(cx, |this, cx| this.clear_filters(cx));
+        });
+        let head = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .pt_6()
+            .pb_4()
+            .child(self.toolbar(cx))
+            .children(chips)
+            .children(self.alert(cx));
+        parts::page(&self.theme)
+            .child(parts::header(
+                &self.theme,
+                parts::PULL_REQUESTS,
+                self.search.project.as_deref(),
+            ))
+            .child(parts::column(head))
+            .child(div().flex_1().min_h_0().child(self.body(cx)))
+    }
+}
+
+fn chosen(value: &str) -> Option<String> {
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+fn shortened(query: &str) -> String {
+    match query.char_indices().nth(48) {
+        Some((end, _)) => format!("{}…", &query[..end]),
+        None => query.to_owned(),
+    }
+}
+
+fn reference(entry: &Entry) -> Reference {
+    Reference {
+        project_id: entry.project_id.clone(),
+        host: Some(entry.host.clone()),
+        repository: entry.repository.clone(),
+        number: entry.number,
+    }
+}
+
+fn recorded_fixture() -> Value {
+    serde_json::from_str(include_str!("fixture.json")).unwrap_or(Value::Null)
+}

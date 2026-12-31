@@ -4,9 +4,10 @@
 
 use std::sync::{Arc, Mutex};
 
+use ortres_client::connection::RpcStream;
 use serde_json::Value;
 
-use super::{Data, DataError, lock};
+use super::{Data, DataError, lock, map_rpc_error};
 
 /// The cached state of one streaming subscription.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -71,7 +72,7 @@ pub(super) async fn watch(
         .transport
         .subscribe(method.to_owned(), payload)
         .await
-        .map_err(|error| super::map_rpc_error(method, error))?;
+        .map_err(|error| map_rpc_error(method, error))?;
     let on_change = Arc::clone(&data.on_change);
     let task_cache = Arc::clone(&cache);
     let task = data.runtime.spawn(async move {
@@ -99,5 +100,37 @@ pub(super) async fn watch(
     Ok(StreamWatch {
         cache,
         task: Mutex::new(Some(task)),
+    })
+}
+
+/// The values of one streaming method in their order. Dropping it interrupts the request.
+pub struct DataStream {
+    method: String,
+    stream: RpcStream,
+}
+
+impl DataStream {
+    pub async fn next(&mut self) -> Option<Result<Vec<Value>, DataError>> {
+        let chunk = self.stream.next().await?;
+        Some(chunk.map_err(|error| map_rpc_error(&self.method, error)))
+    }
+}
+
+pub(super) async fn subscribe(
+    data: &Data,
+    environment_id: Option<&str>,
+    method: &str,
+    payload: Value,
+) -> Result<DataStream, DataError> {
+    let environment = data.environment(environment_id)?;
+    environment.check_permission(method, &payload)?;
+    let stream = environment
+        .transport
+        .subscribe(method.to_owned(), payload)
+        .await
+        .map_err(|error| map_rpc_error(method, error))?;
+    Ok(DataStream {
+        method: method.to_owned(),
+        stream,
     })
 }

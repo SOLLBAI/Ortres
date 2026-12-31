@@ -1,66 +1,157 @@
 {
-  "connection": "ready",
-  "canRead": true,
-  "canOperate": true,
-  "canComment": true,
-  "canEdit": true,
-  "provider": "GitHub",
-  "environmentId": "env-1",
-  "issue": {
-    "key": "example/project#12",
-    "displayKey": "#12",
-    "url": "https://github.example/example/project/issues/12",
-    "projectId": "project-1",
-    "title": "Add saved views to the issue list",
-    "body": "The list should remember the filters people use most.\n\n- Keep the default view\n- Allow clearing a view",
-    "state": "open",
-    "stateReason": null,
-    "author": { "login": "bob", "name": "Bob" },
-    "labels": [
-      { "name": "feature", "color": "#0e8a16" },
-      { "name": "needs triage", "color": null }
-    ],
-    "assignees": [
-      { "login": "alice", "name": "Alice" },
-      { "login": "bob", "name": "Bob" }
-    ],
-    "commentCount": 3,
-    "updatedAt": "2026-01-01T12:00:00Z",
-    "linkedPullRequests": [
-      { "number": 15, "title": "Saved views backend", "state": "open", "url": "https://github.example/example/project/pull/15" }
-    ]
+  "tracker": "github",
+  "host": "github.com",
+  "scope": "example/garden",
+  "key": "97",
+  "displayKey": "#97",
+  "title": "The greenhouse vents close too early on warm evenings",
+  "url": "https://github.com/example/garden/issues/97",
+  "author": {
+    "login": "willow"
   },
-  "trackerLabels": [
-    { "name": "feature", "color": "#0e8a16" },
-    { "name": "bug", "color": "#d73a4a" },
-    { "name": "needs triage", "color": null }
+  "state": {
+    "category": "open",
+    "name": "Open"
+  },
+  "createdAt": "2026-02-20T08:00:00Z",
+  "updatedAt": "2026-03-04T11:00:00Z",
+  "closedAt": null,
+  "assignees": [
+    {
+      "login": "maple"
+    }
   ],
-  "trackerPeople": [
-    { "login": "alice", "name": "Alice" },
-    { "login": "bob", "name": "Bob" },
-    { "login": "carol", "name": null }
+  "labels": [
+    {
+      "name": "bug",
+      "color": "d73a4a"
+    },
+    {
+      "name": "greenhouse",
+      "color": "0e8a16"
+    }
+  ],
+  "commentCount": 4,
+  "projectId": "project-garden",
+  "projectTitle": "garden",
+  "writable": true,
+  "capabilities": {
+    "create": true,
+    "edit": true,
+    "comment": true,
+    "labels": true,
+    "assignees": true,
+    "reactions": true,
+    "templates": true,
+    "linkedPullRequests": true,
+    "events": true,
+    "search": true
+  },
+  "viewerPermissions": {
+    "setState": true,
+    "comment": true,
+    "edit": true,
+    "labels": true,
+    "assignees": true
+  },
+  "states": [
+    {
+      "category": "open",
+      "name": "Open"
+    },
+    {
+      "category": "closed",
+      "name": "Closed",
+      "closeReason": "completed"
+    },
+    {
+      "category": "closed",
+      "name": "Not planned",
+      "closeReason": "not-planned"
+    }
+  ],
+  "viewer": {
+    "login": "fern"
+  },
+  "body": "On warm evenings the vents close at `18:00`, while it is still **28 °C** inside.\n\n- They should wait until it is below 22 °C\n- The timer stays as a limit",
+  "reactions": [
+    {
+      "content": "thumbs-up",
+      "count": 2,
+      "actors": [
+        "fern",
+        "maple"
+      ],
+      "viewerHasReacted": true
+    }
   ],
   "comments": [
-    { "id": "c3", "author": { "login": "alice", "name": "Alice" }, "body": "Looks good to me.", "createdAt": "2026-01-01T12:00:00Z", "editedAt": null },
-    { "id": "c2", "author": { "login": "bob", "name": "Bob" }, "body": "I added the filter chips.", "createdAt": "2026-01-01T11:00:00Z", "editedAt": "2026-01-01T11:30:00Z" },
-    { "id": "c1", "author": { "login": "carol", "name": null }, "body": "Can we keep the current default?", "createdAt": "2026-01-01T10:00:00Z", "editedAt": null }
+    {
+      "id": "c1",
+      "author": {
+        "login": "maple"
+      },
+      "body": "The limit is read once, when the timer starts. I can read it again every minute.",
+      "createdAt": "2026-03-01T09:00:00Z",
+      "url": "https://github.com/example/garden/issues/97#issuecomment-1",
+      "reactions": []
+    },
+    {
+      "id": "c2",
+      "author": {
+        "login": "willow"
+      },
+      "body": "Every minute is fine.",
+      "createdAt": "2026-03-04T11:00:00Z",
+      "url": "https://github.com/example/garden/issues/97#issuecomment-2",
+      "reactions": []
+    }
   ],
-  "commentsNextCursor": "older-1",
-  "linkedThreads": [
-    { "id": "thread-1", "title": "Fix login timeout", "archived": false, "hidden": false }
+  "commentsCursor": "older-1",
+  "events": [
+    {
+      "id": "e1",
+      "kind": "labeled",
+      "actor": {
+        "login": "willow"
+      },
+      "createdAt": "2026-02-20T08:01:00Z",
+      "detail": "bug"
+    },
+    {
+      "id": "e2",
+      "kind": "assigned",
+      "actor": {
+        "login": "fern"
+      },
+      "createdAt": "2026-02-21T10:00:00Z",
+      "detail": "maple"
+    },
+    {
+      "id": "e3",
+      "kind": "referenced",
+      "actor": {
+        "login": "maple"
+      },
+      "createdAt": "2026-03-02T12:00:00Z",
+      "detail": "example/garden#101",
+      "reference": {
+        "repository": "example/garden",
+        "number": 101,
+        "kind": "pull-request",
+        "url": "https://github.com/example/garden/pull/101"
+      }
+    }
   ],
-  "currentThread": {
-    "id": "thread-2",
-    "title": "Triage issues",
-    "linkedHere": false
-  },
-  "permissions": {
-    "labelsBlocked": null,
-    "assigneesBlocked": null,
-    "commentBlocked": null,
-    "readOnlyReason": null
-  },
-  "error": null,
-  "failed": false,
-  "loading": false
+  "linkedPullRequests": [
+    {
+      "repository": "example/garden",
+      "number": 101,
+      "title": "Read the temperature again while the vents are open",
+      "url": "https://github.com/example/garden/pull/101",
+      "state": "open",
+      "isDraft": false,
+      "closesIssue": true
+    }
+  ]
 }

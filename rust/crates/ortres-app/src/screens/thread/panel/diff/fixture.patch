@@ -1,0 +1,58 @@
+diff --git a/src/cart/total.rs b/src/cart/total.rs
+index 1a2b3c4..5d6e7f8 100644
+--- a/src/cart/total.rs
++++ b/src/cart/total.rs
+@@ -1,10 +1,12 @@ impl Cart
+ /// What the customer pays.
+ pub fn total(items: &[Item]) -> u64 {
+-    let mut sum = 0;
+-    for item in items {
+-        sum += item.price;
+-    }
+-    sum
++    items
++        .iter()
++        .map(|item| item.price * u64::from(item.count))
++        .sum()
+ }
+ 
+ /// Whether anything was chosen.
++pub fn is_empty(items: &[Item]) -> bool {
++    items.iter().all(|item| item.count == 0)
++}
+@@ -48,4 +51,4 @@ mod view
+ fn label(total: u64) -> String {
+-    format!("{total}")
++    format!("{total} ₫ including the tax and the delivery to the address that the customer gave")
+ }
+ 
+diff --git a/src/cart/coupon.rs b/src/cart/coupon.rs
+new file mode 100644
+index 0000000..9f8e7d6
+--- /dev/null
++++ b/src/cart/coupon.rs
+@@ -0,0 +1,5 @@
++/// A code that lowers the price.
++pub struct Coupon {
++    pub code: String,
++    pub percent: u8,
++}
+diff --git a/tests/cart.rs b/tests/cart.rs
+index 2b3c4d5..6e7f8a9 100644
+--- a/tests/cart.rs
++++ b/tests/cart.rs
+@@ -3,5 +3,5 @@
+ #[test]
+ fn adds_up() {
+-    assert_eq!(total(&[item(3)]), 3);
++    assert_eq!(total(&[item(3), item(4)]), 7);
+ }
+ 
+diff --git a/assets/old.png b/assets/old.png
+deleted file mode 100644
+index 3c4d5e6..0000000
+Binary files a/assets/old.png and /dev/null differ
+diff --git a/README.md b/docs/README.md
+similarity index 100%
+rename from README.md
+rename to docs/README.md

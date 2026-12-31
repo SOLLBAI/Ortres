@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
+use gpui_kit::component::{ActiveTheme as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -33,7 +33,7 @@ pub struct Tabs {
 pub struct TabItem {
     pub id: SharedString,
     pub label: SharedString,
-    pub icon: Option<IconName>,
+    pub icon: Option<Icon>,
 }
 
 impl TabItem {
@@ -45,8 +45,8 @@ impl TabItem {
         }
     }
 
-    pub fn icon(mut self, icon: IconName) -> Self {
-        self.icon = Some(icon);
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
 }
@@ -114,7 +114,6 @@ impl RenderOnce for Tabs {
                 .items_center()
                 .gap_2()
                 .px_1()
-                .pb_1()
                 .border_b_2()
                 .cursor_pointer()
                 .text_sm()
@@ -137,7 +136,7 @@ impl RenderOnce for Tabs {
                     tab_click(&handler, &click_id, event, window, cx);
                 });
             if let Some(icon) = tab.icon {
-                button = button.child(Icon::new(icon).size_4());
+                button = button.child(icon.size_4());
             }
             button = button.child(tab.label);
             row = row.child(button);
@@ -290,6 +289,8 @@ impl RenderOnce for SegmentedTabs {
 
 #[cfg(test)]
 mod tests {
+    use gpui_kit::component::IconName;
+
     use super::*;
     // `gpui_kit::*` brings its own `test` macro.
     use core::prelude::v1::test;
@@ -309,7 +310,7 @@ mod tests {
         assert_eq!(tabs.active(), "issues");
         assert_eq!(tabs.tabs().len(), 2);
         assert_eq!(tabs.tabs()[0].label, "Pull requests");
-        assert!(matches!(tabs.tabs()[0].icon, Some(IconName::Search)));
+        assert!(tabs.tabs()[0].icon.is_some());
         assert_eq!(
             tabs.aria_label_text().map(|s| s.as_ref()),
             Some("Pull requests and issues")

@@ -1,0 +1,264 @@
+use core::prelude::v1::test;
+
+use serde_json::json;
+
+use super::bar::{Ref, RefPage, badge, local_name, new_ref_name, read_page};
+use super::checkout::{Progress, step};
+use super::header::{Renamed, parent_id, renamed};
+use super::place::{previous_worktree, target};
+use super::publish::{Ready, is_repository, offered, readiness};
+use super::rules::{Action, Quick, Status, default_branch_copy, elapsed, menu_items};
+use super::rules::{no_feature_branch, quick_action};
+use super::*;
+
+fn status(change: impl FnOnce(&mut Status)) -> Status {
+    let mut status: Status = serde_json::from_value(recorded()["status"].clone()).unwrap();
+    change(&mut status);
+    status
+}
+
+fn quick(change: impl FnOnce(&mut Status)) -> (String, Quick) {
+    let quick = quick_action(Some(&status(change)), false);
+    (quick.label, quick.quick)
+}
+
+#[test]
+fn the_quick_action_is_the_next_step_of_the_checkout() {
+    let clean = |status: &mut Status| status.local.has_working_tree_changes = false;
+    assert_eq!(
+        quick(|_| {}),
+        (
+            "Commit, push & PR".into(),
+            Quick::Run(Action::CommitPushRequest)
+        )
+    );
+    assert_eq!(
+        quick(|status| status.local.is_default_ref = true),
+        ("Commit & push".into(), Quick::Run(Action::CommitPush))
+    );
+    assert_eq!(
+        quick(|status| status.remote.behind_count = 1),
+        ("Commit".into(), Quick::Run(Action::Commit))
+    );
+    assert_eq!(
+        quick(clean),
+        ("Create PR".into(), Quick::Run(Action::CreateRequest))
+    );
+    assert_eq!(
+        quick(|status| {
+            clean(status);
+            status.remote.behind_count = 2;
+        }),
+        ("Pull".into(), Quick::Pull)
+    );
+    assert_eq!(
+        quick(|status| {
+            clean(status);
+            status.remote.has_upstream = false;
+            status.local.has_primary_remote = false;
+        }),
+        ("Publish repository".into(), Quick::Publish)
+    );
+    assert!(matches!(
+        quick(|status| {
+            clean(status);
+            status.remote.ahead_count = 1;
+            status.remote.behind_count = 1;
+        }),
+        (label, Quick::Hint(_)) if label == "Sync ref"
+    ));
+    assert!(matches!(
+        quick(|status| status.local.ref_name = None).1,
+        Quick::Hint(_)
+    ));
+    assert!(matches!(quick_action(None, false).quick, Quick::Hint(_)));
+}
+
+#[test]
+fn the_menu_says_why_an_action_cannot_run() {
+    let items = menu_items(Some(&status(|_| {})), false);
+    let reasons: Vec<_> = items
+        .iter()
+        .map(|item| (item.label.as_str(), item.disabled.as_deref()))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            ("Commit", None),
+            ("Push", Some("No local commits to push.")),
+            ("Create PR", None),
+        ]
+    );
+    let gitlab = status(|status| {
+        status.local.source_control_provider = Some(rules::Provider {
+            kind: "gitlab".into(),
+        });
+    });
+    assert_eq!(menu_items(Some(&gitlab), false)[2].label, "Create MR");
+    let busy = menu_items(Some(&gitlab), true);
+    assert!(busy.iter().all(|item| item.disabled.is_some()));
+    let local = status(|status| status.local.has_primary_remote = false);
+    assert_eq!(menu_items(Some(&local), false).len(), 1);
+}
+
+#[test]
+fn the_default_branch_question_names_the_branch_and_the_action() {
+    let copy = default_branch_copy(Action::Push, "main", false, status(|_| {}).term());
+    assert_eq!(copy.title, "Push to default ref?");
+    assert_eq!(copy.go_on, "Push to main");
+    assert!(copy.description.contains("\"main\""));
+    assert!(no_feature_branch(Action::CommitPush, "main", true).is_none());
+    assert!(no_feature_branch(Action::Push, "main", true).is_some());
+    assert!(no_feature_branch(Action::CommitPush, "main", false).is_some());
+}
+
+#[test]
+fn status_events_keep_the_part_they_do_not_carry() {
+    let mut checkout = Checkout::recorded("/work/weather", Status::default());
+    let recorded = recorded();
+    let snapshot = json!({
+        "_tag": "snapshot",
+        "local": recorded["status"]["local"],
+        "remote": recorded["status"]["remote"],
+    });
+    assert!(checkout.take_in(snapshot.clone()));
+    assert!(!checkout.take_in(snapshot), "the same status is no change");
+    let mut remote = recorded["status"]["remote"].clone();
+    remote["aheadCount"] = json!(3);
+    assert!(checkout.take_in(json!({ "_tag": "remoteUpdated", "remote": remote })));
+    let status = checkout.status().unwrap();
+    assert_eq!(status.remote.ahead_count, 3);
+    assert_eq!(status.local.ref_name.as_deref(), Some("feature/wind-speed"));
+}
+
+#[test]
+fn progress_shows_the_step_and_its_last_line() {
+    let mut progress = Progress {
+        label: "Starting".into(),
+        output: None,
+        since_ms: 0,
+    };
+    let event = json!({ "kind": "phase_started", "label": "Committing..." });
+    step(&mut progress, &event, 1000);
+    let event = json!({ "kind": "hook_output", "text": "one\ntwo\n\n" });
+    step(&mut progress, &event, 2000);
+    assert_eq!(progress.label, "Committing...");
+    assert_eq!(progress.output.as_deref(), Some("two"));
+    assert_eq!(progress.since_ms, 1000);
+    assert_eq!(elapsed(1000, 66_000), "1m 5s");
+}
+
+#[test]
+fn a_ref_in_a_worktree_takes_the_thread_there() {
+    let there = target("/p", None, None, Some("/trees/a"), false);
+    assert_eq!(there.worktree_path.as_deref(), Some("/trees/a"));
+    assert!(there.reuses);
+    let project = target("/p", None, Some("/trees/a"), Some("/p"), false);
+    assert_eq!(project.worktree_path, None);
+    let default = target("/p", None, Some("/trees/a"), None, true);
+    assert_eq!((default.checkout.as_str(), default.reuses), ("/p", false));
+    let stays = target("/p", None, Some("/trees/a"), None, false);
+    assert_eq!(stays.checkout, "/trees/a");
+}
+
+#[test]
+fn the_previous_worktree_is_the_latest_other_one_of_the_project() {
+    let threads: Vec<Row> = recorded()["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned()
+        .map(Row::from)
+        .collect();
+    let latest = previous_worktree(&threads, "project-1", None).unwrap();
+    assert_eq!(latest.0, "/work/trees/wind-speed");
+    let other = previous_worktree(&threads, "project-1", Some("/work/trees/wind-speed"));
+    assert_eq!(
+        other,
+        Some(("/work/trees/rain".into(), Some("feature/rain".into())))
+    );
+    assert_eq!(previous_worktree(&threads, "project-2", None), None);
+    assert_eq!(parent_id(&threads[0]), None);
+    assert_eq!(parent_id(&threads[1]), Some("thread-1"));
+    assert_eq!(parent_id(&threads[2]), None, "a fork stands on its own");
+}
+
+#[test]
+fn a_thread_works_in_its_worktree_and_a_new_one_in_its_project() {
+    let place = recorded_place(&recorded());
+    assert_eq!(place.cwd(), Some("/work/trees/wind-speed"));
+    assert_eq!(place.project_root(), Some("/work/weather"));
+    assert!(!place.is_running() && !place.is_scratch());
+}
+
+#[test]
+fn refs_are_named_and_marked() {
+    let page: RefPage = read_page(json!({
+        "refs": [
+            { "name": "main", "current": true, "isDefault": true, "worktreePath": "/p" },
+            { "name": "origin/fix", "isRemote": true, "remoteName": "origin", "current": false,
+              "isDefault": false, "worktreePath": null },
+            { "name": "wip", "current": false, "isDefault": false, "worktreePath": "/trees/wip" },
+        ],
+        "isRepo": true,
+        "hasPrimaryRemote": true,
+        "nextCursor": 3,
+        "totalCount": 9,
+    }))
+    .unwrap();
+    let badges: Vec<_> = page.refs.iter().map(|it| badge(it, Some("/p"))).collect();
+    assert_eq!(badges, [Some("current"), Some("remote"), Some("worktree")]);
+    assert_eq!(local_name(&page.refs[1]), "fix");
+    assert_eq!(
+        local_name(&Ref {
+            name: "a/b".into(),
+            ..Ref::default()
+        }),
+        "a/b"
+    );
+    assert_eq!(new_ref_name("  my new branch "), "my-new-branch");
+}
+
+#[test]
+fn only_a_host_that_is_signed_in_can_be_published_to() {
+    let provider = |kind: &str, label: &str, auth: &str| {
+        json!({
+            "kind": kind, "label": label, "status": "available", "installHint": "Install it.",
+            "auth": { "status": auth, "account": { "_tag": "None" }, "detail": { "_tag": "None" } },
+        })
+    };
+    let found = json!({ "sourceControlProviders": [
+        provider("github", "GitHub", "unauthenticated"),
+        provider("gitlab", "GitLab", "authenticated"),
+    ]});
+    assert_eq!(readiness(&found, "gitlab"), Ready::Yes);
+    let Ready::No(why) = readiness(&found, "github") else {
+        panic!("a signed-out host is not ready");
+    };
+    assert!(why.starts_with("GitHub is not authenticated."));
+    let kinds = |settings: Value| -> Vec<&str> {
+        let hosts = offered(Some(&settings), &found);
+        hosts.iter().map(|host| host.kind).collect()
+    };
+    assert_eq!(kinds(json!({})), ["github"]);
+    let both = json!({ "offeredSourceControlProviders": { "gitlab": true } });
+    assert_eq!(kinds(both), ["gitlab", "github"]);
+    assert!(is_repository("owner/name") && !is_repository("owner/"));
+}
+
+#[test]
+fn a_title_is_renamed_only_to_another_text() {
+    assert_eq!(renamed("  ", "Old"), Renamed::Empty);
+    assert_eq!(renamed(" Old ", "Old"), Renamed::Same);
+    assert_eq!(renamed("New", "Old"), Renamed::To("New".into()));
+}
+
+#[gpui_kit::test]
+fn the_recorded_bar_draws(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::dark(), cx);
+    });
+    let (_, cx) = cx.add_window_view(GitBar::recorded);
+    cx.run_until_parked();
+}

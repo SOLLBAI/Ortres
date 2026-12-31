@@ -1,0 +1,54 @@
+{
+  "projects": [
+    { "id": "project-1", "title": "Weather station", "workspaceRoot": "/work/weather" },
+    { "id": "project-2", "title": "Recipes", "workspaceRoot": "/work/recipes" }
+  ],
+  "threads": [
+    {
+      "id": "thread-1",
+      "projectId": "project-1",
+      "title": "Show wind speed on the dashboard",
+      "branch": "feature/wind-speed",
+      "worktreePath": "/work/trees/wind-speed",
+      "updatedAt": "2026-05-04T10:00:00.000Z",
+      "lineage": { "parentThreadId": null, "relationshipToParent": null },
+      "runtime": { "status": "idle" }
+    },
+    {
+      "id": "thread-2",
+      "projectId": "project-1",
+      "title": "Read the rain gauge",
+      "branch": "feature/rain",
+      "worktreePath": "/work/trees/rain",
+      "updatedAt": "2026-05-04T09:00:00.000Z",
+      "lineage": { "parentThreadId": "thread-1", "relationshipToParent": "subagent" }
+    },
+    {
+      "id": "thread-3",
+      "projectId": "project-2",
+      "title": "Sort by season",
+      "updatedAt": "2026-05-03T09:00:00.000Z",
+      "lineage": { "parentThreadId": "thread-1", "relationshipToParent": "fork" }
+    }
+  ],
+  "status": {
+    "local": {
+      "isRepo": true,
+      "sourceControlProvider": { "kind": "github" },
+      "hasPrimaryRemote": true,
+      "isDefaultRef": false,
+      "refName": "feature/wind-speed",
+      "hasWorkingTreeChanges": true,
+      "workingTree": {
+        "rootPath": "/work/trees/wind-speed",
+        "files": [
+          { "path": "src/dashboard/wind.ts", "insertions": 48, "deletions": 3 },
+          { "path": "src/dashboard/index.ts", "insertions": 2, "deletions": 1 }
+        ],
+        "insertions": 50,
+        "deletions": 4
+      }
+    },
+    "remote": { "hasUpstream": true, "aheadCount": 0, "behindCount": 0, "aheadOfDefaultCount": 2, "pr": null }
+  }
+}

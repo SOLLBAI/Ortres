@@ -1,16 +1,5 @@
-//! Placeholder for screen C5 (Chat: the right panel and its tabs).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
-
-pub const SCREEN_ID: &str = "C5";
-pub const IMPLEMENTED: bool = false;
-
-pub fn render(
-    shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
-}
+//! The right panel of a thread: its tabs, its width and what each tab shows
+//! (`apps/web/src/components/RightPanelTabs.tsx`).
 
 pub mod browser;
 pub mod details;
@@ -18,14 +7,755 @@ pub mod device;
 pub mod diff;
 pub mod file;
 pub mod files;
+pub mod recorded;
 pub mod related;
 pub mod servers;
+pub mod shared;
+mod strings;
+mod tabs;
+mod tree;
 
-/// This part of the thread page (`thread/page.rs`); `None` while it has nothing to show.
-pub fn part(
-    _: &gpui_kit::Entity<crate::screens::thread::page::ThreadContext>,
-    _: &mut gpui_kit::Window,
-    _: &mut gpui_kit::App,
-) -> Option<gpui_kit::AnyView> {
-    None
+#[cfg(test)]
+mod tests;
+
+use std::time::Duration;
+
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::kbd::Kbd;
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use self::file::FileView;
+use self::shared::{is_sheet, menu_button, tool_button};
+use self::tabs::{PREFERENCE, Tabs, same_tab, title};
+use super::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::live::{self, Live};
+use crate::shell::shortcuts::{ModifierState, ShortcutContext, command_for};
+use crate::theme::Theme;
+use crate::ui::{ButtonSize, ButtonVariant, IconButton};
+
+pub const SCREEN_ID: &str = "C5";
+pub const IMPLEMENTED: bool = true;
+
+const SAVE_AFTER: Duration = Duration::from_millis(400);
+const RESIZE_STEP: f32 = 24.;
+
+/// The panel is a part of the thread page, so its address shows that page.
+pub fn render(
+    shell: &mut crate::shell::Shell,
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    super::page::render(shell, window, cx)
+}
+
+/// This part of the thread page (`thread/page.rs`). A new thread has no panel yet.
+pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
+    context.read(cx).thread_id()?;
+    let context = context.clone();
+    Some(cx.new(|cx| PanelView::new(context, window, cx)).into())
+}
+
+/// The dragged edge of the panel. Nothing is drawn under the pointer.
+struct Edge;
+
+impl Render for Edge {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+/// A dragged tab, by its place.
+struct DraggedTab {
+    index: usize,
+    title: SharedString,
+}
+
+impl Render for DraggedTab {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx);
+        div()
+            .px_2()
+            .py_1()
+            .rounded(theme.sizes.radius_md)
+            .bg(theme.colors.popover)
+            .text_color(theme.colors.popover_foreground)
+            .text_xs()
+            .child(self.title.clone())
+    }
+}
+
+pub struct PanelView {
+    context: Entity<ThreadContext>,
+    /// Names the thread in the preferences.
+    thread: String,
+    tabs: Tabs,
+    /// The tabs that other folders fill. One without a view is not offered.
+    others: Vec<(PanelTab, AnyView)>,
+    changes: Option<AnyView>,
+    files: Option<AnyView>,
+    open_files: Vec<(String, Entity<FileView>)>,
+    focus: FocusHandle,
+    /// The row the arrow keys are on while no tab is open.
+    chosen: usize,
+    save: Option<Task<()>>,
+    _events: Subscription,
+    _keys: Subscription,
+}
+
+impl PanelView {
+    fn new(context: Entity<ThreadContext>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        type Part = fn(&Entity<ThreadContext>, &mut Window, &mut App) -> Option<AnyView>;
+        let parts: [(PanelTab, Part); 6] = [
+            (PanelTab::Browser, browser::part),
+            (PanelTab::Terminal, super::terminal::part),
+            (PanelTab::Device, device::part),
+            (PanelTab::Servers, servers::part),
+            (PanelTab::Related, related::part),
+            (PanelTab::Details, details::part),
+        ];
+        let others: Vec<(PanelTab, AnyView)> = parts
+            .into_iter()
+            .filter_map(|(tab, part)| Some((tab, part(&context, window, cx)?)))
+            .collect();
+        let thread = {
+            let context = context.read(cx);
+            format!(
+                "{}/{}",
+                context.environment_id().unwrap_or_default(),
+                context.thread_id().unwrap_or_default()
+            )
+        };
+        let tabs = Tabs::read(stored(cx).as_ref(), &thread, |tab| is_known(tab, &others));
+        let events = cx.subscribe_in(&context, window, |this, _, event, window, cx| {
+            if let ThreadEvent::OpenPanel(tab) = event {
+                this.show(tab.clone(), window, cx);
+            }
+        });
+        let keys = cx.observe_keystrokes(|this, event, window, cx| {
+            if event.action.is_none() {
+                this.shortcut(&event.keystroke, window, cx);
+            }
+        });
+        Self {
+            context,
+            thread,
+            tabs,
+            others,
+            changes: None,
+            files: None,
+            open_files: Vec::new(),
+            focus: cx.focus_handle(),
+            chosen: 0,
+            save: None,
+            _events: events,
+            _keys: keys,
+        }
+    }
+
+    pub fn tabs(&self) -> &[PanelTab] {
+        &self.tabs.tabs
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.tabs.open
+    }
+
+    pub fn show(&mut self, tab: PanelTab, window: &mut Window, cx: &mut Context<Self>) {
+        if !is_known(&tab, &self.others) {
+            return;
+        }
+        if let PanelTab::File {
+            path,
+            line: Some(line),
+        } = &tab
+            && let Some((_, view)) = self.open_files.iter().find(|(held, _)| held == path)
+        {
+            let line = *line;
+            view.update(cx, |view, cx| view.reveal(line, window, cx));
+        }
+        self.tabs.show(tab);
+        self.changed(cx);
+    }
+
+    /// Redraws, and saves the layout once nothing changed for a moment.
+    fn changed(&mut self, cx: &mut Context<Self>) {
+        self.open_files.retain(|(path, _)| {
+            self.tabs
+                .tabs
+                .iter()
+                .any(|tab| matches!(tab, PanelTab::File { path: open, .. } if open == path))
+        });
+        cx.notify();
+        self.save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SAVE_AFTER).await;
+            let _ = this.update(cx, |this, cx| {
+                let value = this.tabs.write(stored(cx).as_ref(), &this.thread);
+                // The layout still applies now; only the next start would miss it.
+                let _ = live::save_preferences(cx, &[(PREFERENCE, value)]);
+            });
+        }));
+    }
+
+    fn edit(&mut self, change: impl FnOnce(&mut Tabs), cx: &mut Context<Self>) {
+        change(&mut self.tabs);
+        self.changed(cx);
+    }
+
+    fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.edit(|tabs| tabs.open = !tabs.open, cx);
+        if self.tabs.open {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    fn shortcut(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = ModifierState {
+            control: keystroke.modifiers.control,
+            alt: keystroke.modifiers.alt,
+            shift: keystroke.modifiers.shift,
+            platform: keystroke.modifiers.platform,
+        };
+        let context = ShortcutContext {
+            right_panel_open: self.tabs.open,
+            ..ShortcutContext::default()
+        };
+        let command = command_for(
+            &keystroke.key,
+            modifiers,
+            context,
+            cfg!(target_os = "macos"),
+        );
+        match command {
+            Some("rightPanel.toggle") => self.toggle(window, cx),
+            Some("rightPanel.new") => {
+                // Without a tab in front the panel lists what it can open.
+                self.edit(|tabs| tabs.active = tabs.tabs.len(), cx);
+                window.focus(&self.focus, cx);
+            }
+            Some("rightPanel.close") if self.tabs.open => {
+                self.edit(
+                    |tabs| match tabs.current() {
+                        Some(_) => tabs.close(tabs.active),
+                        None => tabs.open = false,
+                    },
+                    cx,
+                );
+            }
+            Some("diff.toggle") => {
+                if self.tabs.open && self.tabs.current() == Some(&PanelTab::Changes) {
+                    self.edit(|tabs| tabs.open = false, cx);
+                } else {
+                    self.show(PanelTab::Changes, window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// What can be opened, with the key that opens it, in the web app's order.
+    fn surfaces(&self) -> Vec<Surface> {
+        let all = [
+            Surface::new(PanelTab::Browser, "B"),
+            Surface::new(PanelTab::Terminal, "T"),
+            Surface::new(PanelTab::Files, "F"),
+            Surface::new(PanelTab::Changes, "D"),
+            Surface::new(PanelTab::Related, "L"),
+            Surface::new(PanelTab::Device, "M"),
+            Surface::new(PanelTab::Servers, ""),
+            Surface::new(PanelTab::Details, ""),
+        ];
+        all.into_iter()
+            .filter(|surface| is_known(&surface.tab, &self.others))
+            .collect()
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() {
+            return;
+        }
+        let surfaces = self.surfaces();
+        let key = event.keystroke.key.as_str();
+        if self.tabs.current().is_some() || surfaces.is_empty() {
+            return;
+        }
+        match key {
+            "down" => self.chosen = (self.chosen + 1) % surfaces.len(),
+            "up" => self.chosen = (self.chosen + surfaces.len() - 1) % surfaces.len(),
+            "enter" => {
+                if let Some(surface) = surfaces.into_iter().nth(self.chosen) {
+                    self.show(surface.tab, window, cx);
+                }
+            }
+            _ => {
+                let Some(surface) = surfaces
+                    .into_iter()
+                    .find(|surface| surface.key.eq_ignore_ascii_case(key))
+                else {
+                    return;
+                };
+                self.show(surface.tab, window, cx);
+            }
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// The view of the tab in front. It is made when the tab is first looked at.
+    fn content(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyView> {
+        let tab = self.tabs.current()?.clone();
+        match &tab {
+            PanelTab::Changes => {
+                if self.changes.is_none() {
+                    self.changes = diff::part(&self.context, window, cx);
+                }
+                self.changes.clone()
+            }
+            PanelTab::Files => {
+                if self.files.is_none() {
+                    self.files = files::part(&self.context, window, cx);
+                }
+                self.files.clone()
+            }
+            PanelTab::File { path, line } => {
+                if let Some((_, view)) = self.open_files.iter().find(|(held, _)| held == path) {
+                    return Some(view.clone().into());
+                }
+                let view = file::open(&self.context, path, *line, window, cx);
+                self.open_files.push((path.clone(), view.clone()));
+                Some(view.into())
+            }
+            other => self
+                .others
+                .iter()
+                .find(|(held, _)| held == other)
+                .map(|(_, view)| view.clone()),
+        }
+    }
+
+    fn render_tab(&self, index: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let tab = &self.tabs.tabs[index];
+        let active = index == self.tabs.active;
+        let label = SharedString::from(title(tab).to_owned());
+        let path = match tab {
+            PanelTab::File { path, .. } => Some(path.clone()),
+            _ => None,
+        };
+        let panel = cx.entity();
+        // The icon of a tab becomes its close button under the pointer.
+        let group = SharedString::from(format!("panel-tab-{index}"));
+        let last = index + 1 == self.tabs.tabs.len();
+        let alone = self.tabs.tabs.len() == 1;
+        div()
+            .id(("panel-tab", index))
+            .role(Role::Tab)
+            .aria_label(label.clone())
+            .aria_selected(active)
+            .tab_index(0)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_0p5()
+            .h(px(24.))
+            .max_w(px(144.))
+            .pl_1p5()
+            .pr_2()
+            .rounded(theme.sizes.radius_md)
+            .text_xs()
+            .cursor_pointer()
+            .text_color(if active {
+                theme.colors.foreground
+            } else {
+                theme.colors.muted_foreground
+            })
+            .when(active, |tab| tab.bg(theme.colors.accent))
+            .when(!active, |tab| {
+                tab.hover(|tab| {
+                    tab.bg(theme.colors.accent.opacity(0.6))
+                        .text_color(theme.colors.foreground)
+                })
+            })
+            .group(group.clone())
+            .focus_visible(|tab| tab.border_1().border_color(theme.colors.ring))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.edit(|tabs| tabs.active = index, cx);
+            }))
+            .on_aux_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
+                if event.is_middle_click() {
+                    this.edit(|tabs| tabs.close(index), cx);
+                }
+            }))
+            .on_drag(
+                DraggedTab {
+                    index,
+                    title: label.clone(),
+                },
+                |dragged, _, _, cx| {
+                    let (index, title) = (dragged.index, dragged.title.clone());
+                    cx.new(|_| DraggedTab { index, title })
+                },
+            )
+            .on_drop(cx.listener(move |this, dragged: &DraggedTab, _, cx| {
+                let from = dragged.index;
+                this.edit(|tabs| tabs.move_tab(from, index), cx);
+            }))
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(16.))
+                    .child(
+                        div()
+                            .group_hover(group.clone(), |icon| icon.opacity(0.))
+                            .child(tab_icon(tab).size(px(12.))),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .opacity(0.)
+                            .group_hover(group, |close| close.opacity(1.))
+                            .child(
+                                IconButton::new(format!("close-tab-{index}"), IconName::Close)
+                                    .label(strings::CLOSE_TAB.replace("{title}", &label))
+                                    .size(ButtonSize::IconMicro)
+                                    .variant(ButtonVariant::GhostMuted)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.edit(|tabs| tabs.close(index), cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .child(div().min_w_0().truncate().child(label))
+            .context_menu(move |menu, _, _| {
+                let item = |label: &'static str, change: fn(&mut Tabs, usize)| {
+                    let panel = panel.clone();
+                    PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                        panel.update(cx, |this, cx| this.edit(|tabs| change(tabs, index), cx));
+                    })
+                };
+                let menu = match path.clone() {
+                    Some(path) => menu
+                        .item(
+                            PopupMenuItem::new(strings::COPY_PATH).on_click(move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
+                            }),
+                        )
+                        .separator(),
+                    None => menu,
+                };
+                menu.item(item(strings::CLOSE, Tabs::close))
+                    .item(item(strings::CLOSE_OTHERS, Tabs::close_others).disabled(alone))
+                    .item(item(strings::CLOSE_RIGHT, Tabs::close_right).disabled(last))
+                    .item(item(strings::CLOSE_ALL, |tabs, _| tabs.close_all()))
+            })
+            .into_any_element()
+    }
+
+    fn render_header(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let surfaces = self.surfaces();
+        let panel = cx.entity();
+        let maximized = self.tabs.maximized;
+        let tabs = (0..self.tabs.tabs.len())
+            .map(|index| self.render_tab(index, theme, cx))
+            .collect::<Vec<_>>();
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .h(theme.sizes.workspace_topbar_height)
+            .pl_2()
+            .pr_3()
+            .child(
+                div()
+                    .id("panel-tabs")
+                    .role(Role::TabList)
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .children(tabs),
+            )
+            .child(
+                menu_button("panel-add")
+                    .icon(Icon::new(IconName::Plus))
+                    .accessibility_label(strings::ADD)
+                    .tooltip(strings::ADD)
+                    .dropdown_menu(move |menu, _, _| add_menu(menu, &surfaces, &panel)),
+            )
+            .child(div().flex_1())
+            .child(
+                tool_button(
+                    "panel-maximize",
+                    if maximized {
+                        IconName::Minimize
+                    } else {
+                        IconName::Maximize
+                    },
+                    if maximized {
+                        strings::RESTORE
+                    } else {
+                        strings::MAXIMIZE
+                    },
+                    false,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.edit(|tabs| tabs.maximized = !tabs.maximized, cx);
+                })),
+            )
+            .child(
+                tool_button(
+                    "panel-toggle",
+                    Icon::new(AssetIcon::PanelRight),
+                    strings::TOGGLE,
+                    true,
+                )
+                .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_empty(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let rows = self
+            .surfaces()
+            .into_iter()
+            .enumerate()
+            .map(|(index, surface)| {
+                let chosen = index == self.chosen;
+                let tab = surface.tab.clone();
+                div()
+                    .id(("panel-surface", index))
+                    .role(Role::Button)
+                    .aria_label(title(&surface.tab).to_owned())
+                    .flex()
+                    .items_center()
+                    .gap_2p5()
+                    .h(px(32.))
+                    .px_2p5()
+                    .rounded(theme.sizes.control_radius)
+                    .cursor_pointer()
+                    .when(chosen, |row| row.bg(theme.colors.accent.opacity(0.6)))
+                    .hover(|row| row.bg(theme.colors.accent.opacity(0.6)))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.show(tab.clone(), window, cx);
+                    }))
+                    .child(
+                        tab_icon(&surface.tab)
+                            .size(px(16.))
+                            .text_color(theme.colors.muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(title(&surface.tab).to_owned()),
+                    )
+                    .when(!surface.key.is_empty(), |row| {
+                        row.child(Kbd::label(surface.key))
+                    })
+            })
+            .collect::<Vec<_>>();
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .px_6()
+            .pb(theme.sizes.workspace_topbar_height)
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(320.))
+                    .py_6()
+                    .flex()
+                    .flex_col()
+                    .gap_0p5()
+                    .text_sm()
+                    .child(
+                        div()
+                            .mb(px(10.))
+                            .text_center()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(strings::OPEN_A_SURFACE),
+                    )
+                    .children(rows),
+            )
+            .into_any_element()
+    }
+
+    fn render_edge(&self, width: f32, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("panel-edge")
+            .role(Role::Splitter)
+            .aria_label(strings::RESIZE)
+            .tab_index(0)
+            .absolute()
+            .left_0()
+            .top_0()
+            .bottom_0()
+            .w(px(4.))
+            .cursor_col_resize()
+            .border_l_1()
+            .border_color(theme.colors.transparent)
+            .hover(|edge| edge.border_color(theme.colors.border))
+            .focus_visible(|edge| edge.border_color(theme.colors.primary.opacity(0.6)))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
+                let step = match event.keystroke.key.as_str() {
+                    "left" => RESIZE_STEP,
+                    "right" => -RESIZE_STEP,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                this.edit(|tabs| tabs.width = width + step, cx);
+            }))
+            .on_drag(Edge, |_, _, _, cx| cx.new(|_| Edge))
+            .into_any_element()
+    }
+}
+
+struct Surface {
+    tab: PanelTab,
+    key: &'static str,
+}
+
+impl Surface {
+    fn new(tab: PanelTab, key: &'static str) -> Self {
+        Self { tab, key }
+    }
+}
+
+fn add_menu(menu: PopupMenu, surfaces: &[Surface], panel: &Entity<PanelView>) -> PopupMenu {
+    surfaces.iter().fold(menu, |menu, surface| {
+        let (panel, tab) = (panel.clone(), surface.tab.clone());
+        menu.item(
+            PopupMenuItem::new(title(&surface.tab).to_owned())
+                .icon(tab_icon(&surface.tab))
+                .on_click(move |_, window, cx| {
+                    panel.update(cx, |this, cx| this.show(tab.clone(), window, cx));
+                }),
+        )
+    })
+}
+
+fn stored(cx: &App) -> Option<serde_json::Value> {
+    Live::get(cx)?
+        .preferences()
+        .values()
+        .get(PREFERENCE)
+        .cloned()
+}
+
+fn is_known(tab: &PanelTab, others: &[(PanelTab, AnyView)]) -> bool {
+    matches!(
+        tab,
+        PanelTab::Changes | PanelTab::Files | PanelTab::File { .. }
+    ) || others.iter().any(|(held, _)| same_tab(held, tab))
+}
+
+fn tab_icon(tab: &PanelTab) -> Icon {
+    Icon::new(match tab {
+        PanelTab::Details => AssetIcon::Info,
+        PanelTab::Changes => AssetIcon::FileDiff,
+        PanelTab::Files => AssetIcon::Files,
+        PanelTab::File { .. } => AssetIcon::FileText,
+        PanelTab::Terminal => AssetIcon::SquareTerminal,
+        PanelTab::Browser => AssetIcon::Globe,
+        PanelTab::Device => AssetIcon::Smartphone,
+        PanelTab::Servers => AssetIcon::Server,
+        PanelTab::Related => AssetIcon::Link,
+    })
+}
+
+impl Render for PanelView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        if !self.tabs.open {
+            return div()
+                .flex_none()
+                .h_full()
+                .p_2()
+                .border_l_1()
+                .border_color(theme.colors.border)
+                .child(
+                    tool_button(
+                        "panel-toggle",
+                        Icon::new(AssetIcon::PanelRight),
+                        strings::TOGGLE,
+                        false,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle(window, cx))),
+                )
+                .into_any_element();
+        }
+        let window_width = f32::from(window.viewport_size().width);
+        let sheet = is_sheet(window);
+        let width = if sheet {
+            tabs::sheet_width(window_width)
+        } else {
+            self.tabs.width_in(window_width)
+        };
+        let maximized = self.tabs.maximized;
+        let content = match self.content(window, cx) {
+            Some(view) => view.into_any_element(),
+            None => self.render_empty(&theme, cx),
+        };
+        div()
+            .id("right-panel")
+            .role(Role::Complementary)
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::on_key))
+            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<Edge>, _, cx| {
+                let width = f32::from(event.bounds.right() - event.event.position.x);
+                this.edit(|tabs| tabs.width = width.max(tabs::MIN_WIDTH), cx);
+            }))
+            .occlude()
+            .flex()
+            .flex_col()
+            .h_full()
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
+            .map(|panel| {
+                if maximized {
+                    panel.absolute().inset_0()
+                } else if sheet {
+                    panel
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .right_0()
+                        .w(px(width))
+                        .max_w_full()
+                        .border_l_1()
+                        .border_color(theme.colors.border)
+                } else {
+                    panel
+                        .relative()
+                        .flex_none()
+                        .w(px(width))
+                        // Leaves the chat its own smallest width on a window this wide.
+                        .max_w(relative(0.64))
+                        .border_l_1()
+                        .border_color(theme.colors.border)
+                }
+            })
+            .child(self.render_header(&theme, cx))
+            .child(div().flex_1().min_h_0().w_full().child(content))
+            .when(!maximized && !sheet, |panel| {
+                panel.child(self.render_edge(width, &theme, cx))
+            })
+            .into_any_element()
+    }
 }
