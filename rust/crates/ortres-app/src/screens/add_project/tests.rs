@@ -89,6 +89,48 @@ fn a_short_name_is_read_as_a_repository_of_the_first_host() {
 }
 
 #[test]
+fn a_web_page_is_read_as_its_repository() {
+    for (page, repository) in [
+        (
+            "https://github.com/octo/website/blob/main/README.md?plain=1",
+            "https://github.com/octo/website",
+        ),
+        (
+            "https://gitlab.example.test/group/sub/project/-/tree/main",
+            "https://gitlab.example.test/group/sub/project",
+        ),
+        (
+            "https://codeberg.org/octo/website/src/branch/main",
+            "https://codeberg.org/octo/website",
+        ),
+    ] {
+        assert_eq!(pasted_clone_url(page), repository);
+    }
+    for kept in [
+        "https://github.com/octo/website.git",
+        "https://github.com/octo/website",
+        "https://git.example.test/octo/website/src/branch/main",
+    ] {
+        assert_eq!(pasted_clone_url(kept), kept);
+    }
+}
+
+#[test]
+fn tab_completes_as_far_as_the_folders_agree() {
+    let names = ["ortres", "ortres-web", "other"];
+    assert_eq!(
+        tab_completion(&names, "or"),
+        Some(("ortres".to_owned(), false))
+    );
+    assert_eq!(
+        tab_completion(&names, "oth"),
+        Some(("other".to_owned(), true))
+    );
+    assert_eq!(tab_completion(&names, "o"), None);
+    assert_eq!(tab_completion(&names, "x"), None);
+}
+
+#[test]
 fn hosts_follow_the_settings_and_the_server() {
     let data = recorded();
     let settings = data.pointer("/config/settings");

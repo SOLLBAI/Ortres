@@ -81,6 +81,14 @@ pub fn has_local_changes(message: &str) -> bool {
         .contains("contains modified or untracked files")
 }
 
+/// Opens the settings of `project`, or of the first project without one.
+pub(crate) fn project_settings(project: Option<&str>, cx: &mut App) {
+    match project {
+        Some(id) => navigate(format!("/settings/projects?project={}", encode(id)), cx),
+        None => navigate("/settings/projects", cx),
+    }
+}
+
 /// `encodeURIComponent`, for the query of an address.
 pub fn encode(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -347,7 +355,7 @@ impl SidebarView {
                     self.set_scope(if only_this { Vec::new() } else { vec![key] }, cx);
                 }
             }
-            Pick::ProjectSettings => navigate("/settings/projects", cx),
+            Pick::ProjectSettings => project_settings(thread.str("projectId"), cx),
             Pick::TurnIntoProject => {
                 let payload = json!({ "threadId": id });
                 call(
@@ -422,7 +430,9 @@ impl SidebarView {
                 None => navigate("/new", cx),
             },
             Pick::CopyPath => cx.write_to_clipboard(ClipboardItem::new_string(root.to_owned())),
-            Pick::ProjectSettings => navigate("/settings/projects", cx),
+            Pick::ProjectSettings => {
+                project_settings(project_ids.first().map(String::as_str), cx);
+            }
             Pick::PinProject(pinned) => {
                 let (pinned, handle) = (*pinned, window.window_handle());
                 for id in project_ids {

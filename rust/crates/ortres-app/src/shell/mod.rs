@@ -96,6 +96,12 @@ pub fn navigate(path: impl Into<String>, cx: &mut App) {
     });
 }
 
+/// Whether the window's shell shows the home page.
+pub fn at_home(cx: &App) -> bool {
+    let shell = cx.try_global::<OpenShell>().and_then(|it| it.0.upgrade());
+    shell.is_some_and(|shell| shell.read(cx).route().pathname() == "/")
+}
+
 /// Closes the page that lies over another one and goes back to that one.
 pub fn close_modal(cx: &mut App) {
     cx.defer(|cx| {
@@ -123,9 +129,18 @@ impl Shell {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         crate::screens::welcome::watch(cx);
-        let live = cx.observe_global::<Live>(|shell, cx| {
+        let handle = window.window_handle();
+        let live = cx.observe_global::<Live>(move |shell, cx| {
             let connection = Live::get(cx).and_then(Live::connection);
             if shell.connection != connection {
+                // Clones outlive the client that started them, so their notices start here.
+                if matches!(connection, Some(ConnectionStatus::Connected)) {
+                    cx.defer(move |cx| {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            crate::screens::add_project::clones::watch(window, cx);
+                        });
+                    });
+                }
                 shell.connection = connection;
                 cx.notify();
             }
@@ -269,6 +284,9 @@ impl Shell {
     }
 
     pub fn navigate_to(&mut self, route: Route, cx: &mut Context<Self>) {
+        if crate::screens::welcome::held(cx) {
+            return;
+        }
         let route = self.navigator.navigate(route);
         self.open_menu = None;
         self.open_placeholder_if_needed(&route, cx);
@@ -343,6 +361,9 @@ impl Shell {
     }
 
     fn open_placeholder_if_needed(&mut self, route: &Route, cx: &mut App) {
+        if route.pathname() == "/" {
+            crate::screens::welcome::arrived(cx);
+        }
         let Some(screen) = registry::screen_for_route(route) else {
             return;
         };
@@ -428,6 +449,7 @@ impl Shell {
                 cx.notify();
             }
             CommandAction::NewThread => self.navigate_to_path("/new", cx),
+            CommandAction::Back | CommandAction::Forward if crate::screens::welcome::held(cx) => {}
             CommandAction::Back => {
                 if let Some(route) = self.navigator.back() {
                     self.open_menu = None;
@@ -1024,6 +1046,9 @@ impl Render for Shell {
             .relative()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down));
+        if let Some(recovery) = crate::screens::welcome::recovery(&theme, cx) {
+            return root.child(recovery);
+        }
         let search = self
             .search
             .as_ref()

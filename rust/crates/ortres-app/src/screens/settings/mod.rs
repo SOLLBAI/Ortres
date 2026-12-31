@@ -17,6 +17,7 @@ pub mod integrations;
 pub mod keybindings;
 pub mod labs;
 pub mod model_choice;
+pub mod outbox;
 pub mod projects;
 pub mod providers;
 pub mod scheduled_tasks;

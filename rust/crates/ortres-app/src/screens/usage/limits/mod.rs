@@ -104,6 +104,8 @@ enum Redemption {
 }
 
 pub struct LimitsScreen {
+    /// Drawn as a tab of the usage page, which has the header and places the price dialog.
+    embedded: bool,
     recorded: Option<Vec<Place>>,
     /// The page counts from the last refresh, so it does not draw again with every second.
     now: i64,
@@ -120,6 +122,7 @@ pub struct LimitsScreen {
 impl LimitsScreen {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut this = Self {
+            embedded: false,
             recorded: None,
             now: now(),
             waiting: 0,
@@ -144,6 +147,31 @@ impl LimitsScreen {
             now,
             ..Self::new(cx)
         }
+    }
+
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
+    }
+
+    pub fn is_refreshing(&self) -> bool {
+        self.waiting > 0
+    }
+
+    /// The header's refresh button.
+    pub fn refresh_now(&mut self, cx: &mut Context<Self>) {
+        self.refresh(false, cx);
+    }
+
+    pub fn open_prices(&mut self, cx: &mut Context<Self>) {
+        let dialog = cx.new(PriceDialog::new);
+        self.show_prices(dialog, cx);
+    }
+
+    pub fn prices_overlay(&self) -> Option<Div> {
+        self.prices
+            .as_ref()
+            .map(|(dialog, _)| div().absolute().inset_0().occlude().child(dialog.clone()))
     }
 
     pub fn with_prices(mut self, cx: &mut Context<Self>) -> Self {
@@ -285,10 +313,7 @@ impl LimitsScreen {
                     .label(copy::MODEL_PRICES)
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Sm)
-                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                        let dialog = cx.new(PriceDialog::new);
-                        this.show_prices(dialog, cx);
-                    })),
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_prices(cx))),
             )
             .child(
                 IconButton::new("usage-refresh", IconName::RefreshCw)
@@ -704,7 +729,9 @@ impl Render for LimitsScreen {
             .size_full()
             .bg(look.theme.colors.background)
             .text_color(look.theme.colors.foreground)
-            .child(self.header(&look.theme, cx))
+            .when(!self.embedded, |page| {
+                page.child(self.header(&look.theme, cx))
+            })
             .child(
                 div()
                     .id("usage-limits")
@@ -726,11 +753,7 @@ impl Render for LimitsScreen {
                             .child(self.body(&look, cx)),
                     ),
             )
-            .children(
-                self.prices
-                    .as_ref()
-                    .map(|(dialog, _)| div().absolute().inset_0().occlude().child(dialog.clone())),
-            )
+            .children(self.prices_overlay().filter(|_| !self.embedded))
             .children(self.question(cx))
     }
 }
@@ -1259,6 +1282,14 @@ fn recorded_places() -> (Vec<Place>, i64) {
         .collect();
     let now = ortres_shared::date_parse::date_parse("2026-09-03T12:00:00.000Z").unwrap_or(0);
     (places, now)
+}
+
+/// Whether a server's settings hold any limit worth a tab (`hasUsageLimitsToShow`).
+pub fn has_limits(id: &str, label: &str, config: &Value) -> bool {
+    let places = [Place::read(id, label, config)];
+    !pools::pools(pools::accounts(&places), now()).is_empty()
+        || !pools::quota_sources(&places).is_empty()
+        || !pools::links(&places).is_empty()
 }
 
 pub const SCREEN_ID: &str = "U2";

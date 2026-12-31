@@ -25,7 +25,7 @@ use crate::shell::navigate;
 use crate::shell::sidebar::commands::Op;
 use crate::shell::sidebar::menu::{OnPick, Pick, fill};
 use crate::shell::sidebar::picker::{Item, Picker, PickerEvent};
-use crate::shell::sidebar::{self, SidebarView, encode};
+use crate::shell::sidebar::{self, SidebarView, encode, project_settings};
 use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{Badge, BadgeSize, BadgeVariant, InputField, InputSize, Tooltip};
@@ -224,11 +224,17 @@ impl Header {
             });
             match entries {
                 Ok(Some(entries)) => fill(menu, &entries, &on_pick, window, cx),
-                Ok(None) => menu.item(
-                    PopupMenuItem::new(strings::PROJECT_SETTINGS)
-                        .icon(IconName::Settings)
-                        .on_click(|_, _, cx| navigate("/settings/projects", cx)),
-                ),
+                Ok(None) => {
+                    let project = view.read_with(cx, |this, _| {
+                        this.place.project.as_ref().map(|row| row.id().to_owned())
+                    });
+                    let project = project.ok().flatten();
+                    menu.item(
+                        PopupMenuItem::new(strings::PROJECT_SETTINGS)
+                            .icon(IconName::Settings)
+                            .on_click(move |_, _, cx| project_settings(project.as_deref(), cx)),
+                    )
+                }
                 Err(_) => menu,
             }
         }

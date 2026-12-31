@@ -41,7 +41,7 @@ use crate::shell::navigate;
 use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, Spinner};
-pub(crate) use actions::{encode, worktree_name};
+pub(crate) use actions::{encode, project_settings, worktree_name};
 use list::{Entry, List, Settings, View};
 use picker::{Item, Picker, PickerEvent};
 

@@ -1,6 +1,6 @@
 //! Settings → Storage / Maintenance (S18, #4182), following `MaintenanceSettingsPanel` with
-//! `StorageSettings.tsx` and `DatabaseStorageNotice.tsx`. The worktree location and the rules that
-//! delete worktrees are on the web's Worktrees page, which this app has no page for.
+//! `StorageSettings.tsx` and `DatabaseStorageNotice.tsx`. The rules that delete worktrees are drawn
+//! here too, for the Worktrees page to show.
 //! The running app reads the server; recorded data is for tests and pictures.
 
 mod model;

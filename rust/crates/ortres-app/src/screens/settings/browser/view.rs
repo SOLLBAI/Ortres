@@ -2,11 +2,21 @@
 
 use std::collections::HashMap;
 
+use std::sync::Arc;
+
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
+
+use crate::data::SETTINGS_WRITE;
+use crate::live::Live;
+use crate::live::commands::reason;
+use crate::screens::settings::connected::{
+    Notice, ServerState, holds_scope, ready_config, update_settings,
+};
+use crate::screens::settings::outbox::Outbox;
 
 use super::{
     BrowserModel, LoadState, OnMutation, VIEWPORT_PRESETS, Viewport, copy, is_search_url_template,
@@ -27,6 +37,14 @@ pub struct BrowserScreen {
     model: BrowserModel,
     on_mutation: OnMutation,
     inputs: HashMap<&'static str, (Entity<InputState>, Subscription)>,
+    /// Present in the running app, which reads the server; the pictures have none.
+    server: Option<Server>,
+    notice: Option<Notice>,
+}
+
+struct Server {
+    outbox: Outbox<(String, Value)>,
+    _live: Subscription,
 }
 
 impl BrowserScreen {
@@ -36,6 +54,61 @@ impl BrowserScreen {
             model,
             on_mutation,
             inputs: HashMap::new(),
+            server: None,
+            notice: None,
+        }
+    }
+
+    /// The page of the server this app is connected to. The app has no browser of its own, so
+    /// only the server's setting can be changed here.
+    pub fn connected(cx: &mut Context<Self>) -> Self {
+        let outbox: Outbox<(String, Value)> = Outbox::default();
+        let sink = outbox.clone();
+        let mut screen = Self::new(
+            Theme::installed(cx).clone(),
+            BrowserModel::default(),
+            Arc::new(move |changes| {
+                for (key, value) in changes {
+                    sink.push(((*key).to_owned(), value.clone()));
+                }
+            }),
+        );
+        screen.server = Some(Server {
+            outbox,
+            _live: cx.observe_global::<Live>(|this, cx| {
+                this.sync(cx);
+                cx.notify();
+            }),
+        });
+        screen.sync(cx);
+        screen
+    }
+
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let Some(config) = ready_config(cx) else {
+            return;
+        };
+        let advanced_open = self.model.advanced_open;
+        self.model = BrowserModel::from_fixture(&json!({
+            "settings": config["settings"],
+            "desktop": false,
+            "canWrite": holds_scope(SETTINGS_WRITE, cx),
+        }));
+        self.model.advanced_open = advanced_open;
+    }
+
+    fn flush(&mut self, cx: &mut Context<Self>) {
+        let Some(server) = &self.server else {
+            return;
+        };
+        for (key, value) in server.outbox.take() {
+            update_settings(cx, json!({ key: value }), |this: &mut Self, answer, cx| {
+                if let Err(error) = answer {
+                    this.notice = Some(Notice::error(copy::NOT_SAVED, reason(&error)));
+                    this.sync(cx);
+                    cx.notify();
+                }
+            });
         }
     }
 
@@ -45,6 +118,7 @@ impl BrowserScreen {
 
     fn patch(&mut self, changes: &[(&str, Value)], cx: &mut Context<Self>) {
         self.model.mutate(changes, &self.on_mutation);
+        self.flush(cx);
         cx.notify();
     }
 
@@ -571,8 +645,11 @@ impl BrowserScreen {
             "browser-browsing-desktop",
             rows,
         );
-        for row in self.search_rows(window, cx) {
-            section = section.child(row);
+        // The running app has no address bar that would use them.
+        if self.server.is_none() {
+            for row in self.search_rows(window, cx) {
+                section = section.child(row);
+            }
         }
         let open = self.model.advanced_open;
         let toggle = Button::new("browser-advanced")
@@ -610,6 +687,12 @@ fn options(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
 
 impl Render for BrowserScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.server.is_some() {
+            self.theme = Theme::installed(cx).clone();
+        }
+        let blocked = ServerState::read(cx)
+            .notice()
+            .filter(|_| self.server.is_some());
         let notice = match self.model.state {
             LoadState::Loading => Some(copy::LOADING),
             LoadState::Failed => Some(copy::ERROR),
@@ -618,7 +701,11 @@ impl Render for BrowserScreen {
             LoadState::Ready => None,
         };
         let page = SettingsPageContainer::new("settings-browser-page");
-        let page = match notice {
+        let mut page = match notice {
+            _ if blocked.is_some() => match blocked {
+                Some(blocked) => page.child(blocked),
+                None => page,
+            },
             Some(notice) => page.child(
                 div()
                     .text_sm()
@@ -657,6 +744,12 @@ impl Render for BrowserScreen {
                 .child(recordings)
             }
         };
+        if let Some(notice) = &self.notice {
+            page = page.child(notice.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.notice = None;
+                cx.notify();
+            })));
+        }
         div()
             .id("settings-browser")
             .size_full()
