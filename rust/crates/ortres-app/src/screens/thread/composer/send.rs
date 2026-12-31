@@ -119,6 +119,7 @@ pub async fn deliver(data: Arc<Data>, message: Message) -> Result<(), SendError>
 }
 
 /// Where a new thread works.
+#[derive(Clone)]
 pub enum Workspace {
     /// The project's own folder.
     Local,
@@ -175,6 +176,8 @@ pub struct Launch {
     pub runtime_mode: String,
     pub context: Vec<Value>,
     pub workspace: Workspace,
+    /// The agent profile the thread starts as; fixed once the thread exists.
+    pub profile: Option<Value>,
 }
 
 /// `resolveDefaultWorktreeBaseBranch`
@@ -229,7 +232,7 @@ pub async fn launch(data: Arc<Data>, launch: Launch) -> Result<(), SendError> {
         let context = json!({ "version": 1, "records": launch.context });
         message.insert("context".into(), context);
     }
-    let payload = json!({
+    let mut payload = json!({
         "commandId": uuid_v4()?,
         "creationSource": "web",
         "threadId": launch.thread_id,
@@ -242,6 +245,12 @@ pub async fn launch(data: Arc<Data>, launch: Launch) -> Result<(), SendError> {
         "workspaceStrategy": workspace,
         "initialMessage": message,
     });
+    if let Some(profile) = launch.profile {
+        payload["agentProfileId"] = profile["id"].clone();
+        if let Some(mode) = profile["interactionMode"].as_str() {
+            payload["interactionMode"] = json!(mode);
+        }
+    }
     data.call(None, LAUNCH, payload).await?;
     Ok(())
 }

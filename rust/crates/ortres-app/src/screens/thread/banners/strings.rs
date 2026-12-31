@@ -63,3 +63,5 @@ pub fn branch_changed(branch: &str) -> String {
 pub fn branch_detail(branch: &str, current: &str) -> String {
     format!("This thread last ran on {branch}. Sending will continue on {current}.")
 }
+pub const OPEN_APPROVAL: &str = "Open approval";
+pub const OPEN_QUESTION: &str = "Open question";

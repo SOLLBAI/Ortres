@@ -23,6 +23,7 @@ pub enum PopupKind {
     ModelOption(String),
     Permissions,
     Projects,
+    Profiles,
     Stash,
     /// The picture of the attachment with this id, large.
     Image(u64),

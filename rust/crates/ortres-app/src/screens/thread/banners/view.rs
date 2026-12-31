@@ -260,6 +260,7 @@ impl Composer {
             });
         }
         rows.extend(self.goal_row(cx));
+        rows.extend(self.child_row(cx));
         rows.extend(self.background_row(cx));
         rows.extend(self.stop_row(cx));
         rows.extend(self.branch_row(cx));
