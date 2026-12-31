@@ -302,7 +302,6 @@ pub fn drop_on_thread(thread: &str, paths: Vec<PathBuf>, cx: &mut App) {
     cx.set_global(Dropped(Some((thread.to_owned(), paths))));
 }
 
-/// The composer of the thread that `context` shows, made when there is none yet.
 /// Whether the message box of the context's thread still holds `text`.
 pub fn box_holds(context: &ThreadContext, text: &str, cx: &App) -> bool {
     let id = |id: Option<&str>| id.unwrap_or_default().to_owned();
@@ -317,6 +316,7 @@ pub fn box_holds(context: &ThreadContext, text: &str, cx: &App) -> bool {
     })
 }
 
+/// The composer of the thread that `context` shows, made when there is none yet.
 pub fn for_context(
     context: &Entity<ThreadContext>,
     window: &mut Window,
