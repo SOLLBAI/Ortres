@@ -482,7 +482,6 @@ pub fn thread_find(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView 
     .into()
 }
 
-<<<<<<< HEAD
 pub fn settings_projects(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     cx.new(screens::settings::projects::ProjectsScreen::recorded)
         .into()
@@ -496,7 +495,8 @@ pub fn settings_scheduled_tasks(_: &Theme, _: &mut Window, cx: &mut App) -> AnyV
 pub fn settings_access(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     cx.new(screens::settings::access::AccessScreen::recorded)
         .into()
-=======
+}
+
 fn agents_page(
     team: Option<&str>,
     tab: &'static str,
@@ -778,5 +778,4 @@ pub fn agents_chat(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
         window,
         cx,
     )
->>>>>>> origin/main
 }
