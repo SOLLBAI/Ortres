@@ -17,6 +17,7 @@ pub use self::folds::{Fold, FoldLabel};
 use crate::composer_dispatch::is_compact_command;
 use crate::store::{Row, ThreadProjection};
 use crate::thread_workflows::{active_run, activity_run, is_active_run, run_status};
+use ortres_shared::date_parse::date_parse;
 
 /// `ToolCallVisibility`
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -392,6 +393,27 @@ pub fn live_row(
         0 => LiveRow::Thinking,
         waiting => LiveRow::WaitingOnSubagents(waiting),
     })
+}
+
+/// Where the row that says how long the agent works stands, as the number of entries before it,
+/// and since when it works (the `working` row of `deriveMessagesTimelineRows`).
+pub fn working_row(
+    entries: &[Entry],
+    projection: &ThreadProjection,
+) -> Option<(usize, Option<i64>)> {
+    if !Activity::read(projection).working {
+        return None;
+    }
+    let unsettled = unsettled_run(projection);
+    let of_run = |entry: &&Entry| entry.run.as_deref() == unsettled;
+    if unsettled.is_some() && compacts(entries.iter().filter(of_run), projection, unsettled) {
+        return None;
+    }
+    let boundary = entries.iter().rposition(Entry::starts_response);
+    let started = activity_run(projection)
+        .and_then(|run| run.str("startedAt").or_else(|| run.str("requestedAt")))
+        .and_then(date_parse);
+    Some((boundary.map_or(0, |boundary| boundary + 1), started))
 }
 
 fn is_pending_approval(request: &Row) -> bool {
