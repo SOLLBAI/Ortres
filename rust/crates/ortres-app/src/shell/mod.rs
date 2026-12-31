@@ -895,10 +895,9 @@ impl Shell {
             .child(
                 div()
                     .absolute()
-                    .top(px((layout::TITLEBAR_HEIGHT - 28.) / 2.))
-                    .left_0()
-                    .right_0()
+                    .inset_0()
                     .flex()
+                    .items_center()
                     .justify_center()
                     .child(search),
             )
@@ -1056,7 +1055,7 @@ impl Shell {
             .absolute()
             .top(px(layout::TITLEBAR_CONTROL_SIZE + 2.0))
             .left(px(0.))
-            .w(px(224.))
+            .w(rems(14.))
             .p_1()
             .gap_1()
             .rounded(theme.sizes.radius_lg)
