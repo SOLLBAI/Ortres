@@ -719,3 +719,33 @@ fn the_panels_list_opens_a_new_page_each_time(cx: &mut TestAppContext) {
         assert_eq!(panel.tabs.current(), Some(&page_tab("c")));
     });
 }
+
+#[gpui_kit::test]
+fn a_download_can_be_saved_until_it_was(cx: &mut TestAppContext) {
+    let (server, view, _) = open(cx);
+    server.emit(PreviewEvent::Download {
+        id: "d".to_owned(),
+        file_name: "report.csv".to_owned(),
+    });
+    cx.run_until_parked();
+    // It stays when another page is looked at, and is still asked of its own.
+    view.update(cx, |view, cx| view.select("other", cx));
+    let download = view.read_with(cx, |view, _| view.downloads[0].clone());
+    assert_eq!(download.tab_id, loaded()["tabId"].as_str().unwrap());
+    view.update(cx, |view, cx| {
+        view.keep_download(download.clone(), b"a,b".to_vec(), cx);
+    });
+    cx.simulate_new_path_selection(|_| None);
+    cx.run_until_parked();
+    assert_eq!(view.read_with(cx, |view, _| view.downloads.len()), 1);
+    let path = std::env::temp_dir().join(format!("ortres-download-{}", std::process::id()));
+    let chosen = path.clone();
+    view.update(cx, |view, cx| {
+        view.keep_download(download, b"a,b".to_vec(), cx);
+    });
+    cx.simulate_new_path_selection(move |_| Some(chosen));
+    cx.run_until_parked();
+    assert_eq!(std::fs::read(&path).unwrap(), b"a,b");
+    std::fs::remove_file(path).unwrap();
+    assert_eq!(view.read_with(cx, |view, _| view.downloads.len()), 0);
+}

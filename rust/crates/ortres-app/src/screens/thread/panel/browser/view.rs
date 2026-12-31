@@ -19,7 +19,6 @@ use ortres_shared::preview_viewport::PREVIEW_VIEWPORT_PRESET_DEFINITIONS;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::super::file::document::save_as;
 use super::super::shared::{
     failure, is_connected, may, menu_button, message, notice, tool_button, toolbar,
 };
@@ -96,7 +95,6 @@ struct Page {
     control: Option<PreviewControl>,
     pointer: Option<(f64, f64)>,
     chooser: Option<(String, bool)>,
-    download: Option<(String, String)>,
     stalled: bool,
     ended: Option<Ended>,
 }
@@ -119,6 +117,14 @@ pub struct PagesChanged;
 
 impl EventEmitter<PagesChanged> for BrowserView {}
 
+/// A file a page gave, until it is saved or dismissed.
+#[derive(Clone)]
+pub(super) struct Download {
+    pub tab_id: String,
+    pub id: String,
+    pub file_name: String,
+}
+
 impl Global for KeysBound {}
 
 pub struct BrowserView {
@@ -130,6 +136,8 @@ pub struct BrowserView {
     wanted: Option<String>,
     /// The closed pages, as `preview.open` takes them.
     closed: Vec<(String, Value)>,
+    /// They outlive the page's tab, as the web's notices do.
+    pub(super) downloads: Vec<Download>,
     /// Shows a recorded state and asks no server.
     pub(super) recorded: bool,
     pub(in crate::screens::thread::panel) sessions: Sessions,
@@ -302,6 +310,7 @@ impl BrowserView {
             front: None,
             wanted: None,
             closed: Vec::new(),
+            downloads: Vec::new(),
             recorded: false,
             sessions: Sessions::default(),
             servers: Vec::new(),
@@ -716,7 +725,14 @@ impl BrowserView {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
             PreviewEvent::Download { id, file_name } => {
-                self.page.download = Some((id, file_name));
+                if let Some(tab_id) = self.tab_id() {
+                    self.downloads.retain(|held| held.id != id);
+                    self.downloads.push(Download {
+                        tab_id,
+                        id,
+                        file_name,
+                    });
+                }
             }
             PreviewEvent::FileChooser { id, multiple } => {
                 self.page.chooser = Some((id, multiple));
@@ -1318,13 +1334,10 @@ impl BrowserView {
         );
     }
 
-    fn save_download(&mut self, id: String, file_name: String, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.tab_id() else {
-            return;
-        };
-        self.page.download = None;
-        cx.notify();
+    /// Fetches the file and asks where to keep it. The notice stays until that worked.
+    fn save_download(&mut self, download: Download, cx: &mut Context<Self>) {
         let thread_id = self.thread_id.clone();
+        let Download { tab_id, id, .. } = download.clone();
         wire::request(
             cx,
             move |session| async move {
@@ -1335,13 +1348,42 @@ impl BrowserView {
                     .map_err(|error| error.to_string())
             },
             move |this, result: Result<Vec<u8>, String>, cx| match result {
-                Ok(bytes) => save_as(&file_name, Arc::new(bytes), cx),
+                Ok(bytes) => this.keep_download(download, bytes, cx),
                 Err(error) => {
                     this.error = Some((strings::DOWNLOAD_FAILED, error));
                     cx.notify();
                 }
             },
         );
+    }
+
+    pub(super) fn keep_download(
+        &mut self,
+        download: Download,
+        bytes: Vec<u8>,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = std::env::home_dir().unwrap_or_default();
+        let chosen = cx.prompt_for_new_path(&folder, Some(&download.file_name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            let written = cx
+                .background_executor()
+                .spawn(async move { std::fs::write(path, bytes) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match written {
+                    Ok(()) => this.downloads.retain(|held| held.id != download.id),
+                    Err(error) => {
+                        this.error = Some((strings::DOWNLOAD_FAILED, error.to_string()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Writes into the fields what the server said last.
@@ -2171,7 +2213,14 @@ impl BrowserView {
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    this.save_download(id.clone(), file_name.clone(), cx);
+                                    if let Some(tab_id) = this.tab_id() {
+                                        let download = Download {
+                                            tab_id,
+                                            id: id.clone(),
+                                            file_name: file_name.clone(),
+                                        };
+                                        this.save_download(download, cx);
+                                    }
                                 },
                             )),
                         ),
@@ -2273,22 +2322,36 @@ impl BrowserView {
                     .into_any_element(),
             );
         }
-        if let Some((id, file_name)) = self.page.download.clone() {
-            let words = strings::DOWNLOADED.replace("{fileName}", &file_name);
+        for (index, download) in self.downloads.iter().enumerate() {
+            let words = strings::DOWNLOADED.replace("{fileName}", &download.file_name);
+            let (save, dismissed) = (download.clone(), download.id.clone());
             notices.push(
                 notice(words, theme)
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_2()
+                    .child(div().flex_1())
                     .child(
-                        Button::new("browser-save")
+                        Button::new(format!("browser-save-{index}"))
                             .label(strings::SAVE)
                             .size(ButtonSize::Xs)
                             .variant(ButtonVariant::Outline)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.save_download(id.clone(), file_name.clone(), cx);
+                                this.save_download(save.clone(), cx);
                             })),
+                    )
+                    .child(
+                        tool_button(
+                            format!("browser-download-dismiss-{index}"),
+                            AssetIcon::X,
+                            strings::DISMISS,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.downloads.retain(|held| held.id != dismissed);
+                            cx.notify();
+                        })),
                     )
                     .into_any_element(),
             );
