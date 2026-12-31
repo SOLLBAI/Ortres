@@ -90,6 +90,8 @@ pub struct Session {
     pub profile_id: String,
     /// The server draws it, so this app can show it.
     pub on_server: bool,
+    /// The last request to show the tab.
+    reveal_request: Option<String>,
     updated_at: String,
 }
 
@@ -125,6 +127,10 @@ impl Session {
                 .unwrap_or("default")
                 .to_owned(),
             on_server: value.get("runtime").and_then(Value::as_str) == Some("server"),
+            reveal_request: value
+                .get("revealRequest")
+                .and_then(|request| request.get("id")?.as_str())
+                .map(str::to_owned),
             updated_at: text(value, "updatedAt"),
         })
     }
@@ -201,6 +207,29 @@ impl Sessions {
         }
         self.active = Some(session.tab_id.clone());
         self.sessions.insert(session.tab_id.clone(), session);
+    }
+
+    /// Whether this event of the thread asks to show a page that was not shown for it yet
+    /// (`freshlyRevealedServerTabs`). Ask before [`Self::apply`].
+    pub fn reveals(&self, event: &Value, thread_id: &str) -> bool {
+        let ours = event.get("threadId").and_then(Value::as_str) == Some(thread_id);
+        let Some(snapshot) = event.get("snapshot").filter(|_| ours) else {
+            return false;
+        };
+        let Some(session) = Session::read(snapshot) else {
+            return false;
+        };
+        if !session.on_server || snapshot.get("reveal").and_then(Value::as_bool) != Some(true) {
+            return false;
+        }
+        let opened = event.get("type").and_then(Value::as_str) == Some("opened");
+        match self.sessions.get(&session.tab_id) {
+            Some(held) if session.reveal_request.is_some() => {
+                held.reveal_request != session.reveal_request
+            }
+            Some(_) => false,
+            None => opened,
+        }
     }
 
     /// The answer of `preview.list`.

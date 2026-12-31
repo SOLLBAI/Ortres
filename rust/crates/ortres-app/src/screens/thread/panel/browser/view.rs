@@ -27,6 +27,7 @@ use super::model::{self, LocalServer, Nav, Session, Sessions};
 use super::{strings, wire};
 use crate::data::{DataError, PREVIEW_OPERATE};
 use crate::live::{self, Live};
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{
@@ -123,6 +124,10 @@ pub struct BrowserView {
     /// The project's visits, the newest first.
     pub(super) visits: Vec<Visit>,
     events: Option<Task<()>>,
+    /// Whether the sessions were asked for since the tab was last looked at.
+    listed: bool,
+    /// Where the panel is asked to show this tab.
+    pub(super) context: Option<WeakEntity<ThreadContext>>,
     server_events: Option<Task<()>>,
     connect: Connect,
     running: Option<Running>,
@@ -212,7 +217,7 @@ impl BrowserView {
         }
         cx.on_release(|this, cx| this.page.picture.clear(cx))
             .detach();
-        Self {
+        let mut view = Self {
             thread_id,
             present: false,
             shown: false,
@@ -222,6 +227,8 @@ impl BrowserView {
             server_urls: Vec::new(),
             visits: Vec::new(),
             events: None,
+            listed: false,
+            context: None,
             server_events: None,
             connect: Box::new(connect_live),
             running: None,
@@ -243,7 +250,9 @@ impl BrowserView {
             grow: None,
             resize: None,
             _subscriptions: subscriptions,
-        }
+        };
+        view.sync(cx);
+        view
     }
 
     #[cfg(any(test, feature = "shots"))]
@@ -302,31 +311,36 @@ impl BrowserView {
 
     /// Starts and ends the streams so that they match what is looked at.
     pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
+        let connected = self.recorded || is_connected(cx);
+        if !self.recorded {
+            if !connected {
+                self.events = None;
+            } else if self.events.is_none() && self.has_server_browser(cx) && self.is_allowed(cx) {
+                // Followed also while hidden: a page that an agent opens brings the panel up.
+                self.events = wire::follow(
+                    "subscribePreviewEvents",
+                    json!({}),
+                    |this: &mut Self, event, cx| this.take_event(&event, cx),
+                    cx,
+                );
+                self.listed = false;
+            }
+        }
         if !self.shown {
-            self.events = None;
+            self.listed = false;
             self.server_events = None;
             self.stop(cx);
             self.page.picture.clear(cx);
             return;
         }
         if !self.recorded {
-            if !is_connected(cx) {
-                self.events = None;
+            if !connected {
                 self.server_events = None;
                 cx.notify();
                 return;
             }
-            if self.events.is_none() && self.has_server_browser(cx) && self.is_allowed(cx) {
-                self.events = wire::follow(
-                    "subscribePreviewEvents",
-                    json!({}),
-                    |this: &mut Self, event, cx| {
-                        this.sessions.apply(&event, &this.thread_id);
-                        this.name_visit(cx);
-                        this.sync(cx);
-                    },
-                    cx,
-                );
+            if !self.listed && self.events.is_some() {
+                self.listed = true;
                 self.list(cx);
             }
             let empty = self
@@ -359,6 +373,19 @@ impl BrowserView {
         }
         self.sync_stream(cx);
         cx.notify();
+    }
+
+    pub(super) fn take_event(&mut self, event: &Value, cx: &mut Context<Self>) {
+        let revealed = self.sessions.reveals(event, &self.thread_id);
+        self.sessions.apply(event, &self.thread_id);
+        if self.shown {
+            self.name_visit(cx);
+        } else if revealed && let Some(context) = &self.context {
+            let _ = context.update(cx, |_, cx| {
+                cx.emit(ThreadEvent::OpenPanel(PanelTab::Browser));
+            });
+        }
+        self.sync(cx);
     }
 
     fn list(&mut self, cx: &mut Context<Self>) {

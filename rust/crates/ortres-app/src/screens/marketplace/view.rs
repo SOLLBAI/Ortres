@@ -25,6 +25,7 @@ use super::{
 use crate::data::ORCHESTRATION_OPERATE;
 use crate::live::commands::{Question, ask, holds, notify, notify_failure, reason};
 use crate::live::{self, Live};
+use crate::shell::Kept;
 use crate::theme::Theme;
 use crate::ui::{
     Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Empty,
@@ -684,6 +685,21 @@ impl MarketplaceView {
 }
 
 mod draw;
+
+impl Kept for MarketplaceView {
+    fn revisit(&mut self, cx: &mut Context<Self>) {
+        if self.recorded || self._follow.is_none() {
+            return;
+        }
+        // Behind the list held: it says neither that it loads nor that it failed to.
+        live::call(cx, "marketplace.list", json!({}), |this, result, cx| {
+            if let Ok(snapshot) = result {
+                this.show(snapshot);
+                cx.notify();
+            }
+        });
+    }
+}
 
 impl Render for MarketplaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {

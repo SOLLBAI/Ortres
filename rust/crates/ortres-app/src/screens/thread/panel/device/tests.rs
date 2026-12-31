@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use core::prelude::v1::test;
-use gpui_kit::TestAppContext;
+use gpui_kit::{AppContext as _, TestAppContext};
 use ortres_client::connection::{DeviceEvent, Orientation};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
@@ -169,4 +169,28 @@ fn names_keys_by_their_usb_usage() {
     assert_eq!(model::hid_usage("F1"), Some(0x3a));
     assert_eq!(model::hid_usage("ArrowUp"), Some(0x52));
     assert_eq!(model::hid_usage(""), None);
+}
+
+#[gpui_kit::test]
+fn the_picture_stays_inside_the_window(cx: &mut TestAppContext) {
+    let (server, view) = open(cx);
+    // Twice as high as it is wide: fitted to the width alone it would be far too high.
+    server.held.borrow()[0]
+        .0
+        .send_replace(Arc::new(include_bytes!("fixture.jpg").to_vec()));
+    cx.run_until_parked();
+    let window = cx.windows()[0];
+    let (stage, height) = cx
+        .update_window(window, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            (
+                view.read(cx).stage.size.height,
+                window.viewport_size().height,
+            )
+        })
+        .unwrap();
+    assert!(
+        stage > gpui_kit::px(0.) && stage < height,
+        "{stage} in {height}"
+    );
 }

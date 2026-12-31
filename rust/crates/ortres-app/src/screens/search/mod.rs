@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-pub use overlay::{mode_of, open_file, overlay};
+pub use overlay::{mode_of, open_file, overlay, tell_thread};
 pub use screen::{SearchEvent, SearchScreen, open_screen};
 pub use strings as copy;
 

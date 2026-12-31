@@ -7,7 +7,7 @@ use ortres_client::connection::{DeviceEvent, Orientation, ScreenConfig};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
-use super::view::{Connect, DeviceView, Wire};
+use super::view::{Connect, DeviceView, Settings, Wire};
 use crate::screens::thread::page::{PanelTab, ThreadContext};
 use crate::screens::thread::panel::PanelView;
 use crate::shell::route::Route;
@@ -85,6 +85,11 @@ fn replay(frame: &'static [u8], events: Vec<DeviceEvent>) -> Connect {
 impl DeviceView {
     fn show_recorded(&mut self, scene: Scene, cx: &mut Context<Self>) {
         self.recorded = true;
+        self.settings = Settings {
+            of: ("local".to_owned(), "phone".to_owned()),
+            appearance: Some("light".to_owned()),
+            text_size: Some("default".to_owned()),
+        };
         let connected = vec![
             DeviceEvent::Screen(ScreenConfig {
                 width: 390.,
