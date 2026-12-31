@@ -20,6 +20,7 @@ use ortres_shared::palette_search::{
 use serde_json::Value;
 
 use super::groups::{SCRATCH, group_order, groups};
+use super::icon::ProjectIcon;
 use super::model::{self, Section, Status, field};
 use super::search::{opens, pull_requests};
 
@@ -34,6 +35,8 @@ pub struct Settings {
     pub providers: HashMap<String, String>,
     /// The driver of each provider instance, which picks its mark.
     pub drivers: HashMap<String, String>,
+    /// The shown name of each model, by provider instance and slug.
+    pub models: HashMap<(String, String), String>,
     /// `sidebarProjectGroupingMode` is "separate".
     pub separate_projects: bool,
 }
@@ -75,6 +78,21 @@ impl Settings {
                     Some((id.to_owned(), field(provider, "driver")?.to_owned()))
                 })
                 .collect(),
+            models: config
+                .and_then(|config| config.get("providers")?.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|provider| {
+                    let id = field(provider, "instanceId")?;
+                    Some((id, provider.get("models")?.as_array()?))
+                })
+                .flat_map(|(id, models)| {
+                    models.iter().filter_map(move |model| {
+                        let key = (id.to_owned(), field(model, "slug")?.to_owned());
+                        Some((key, field(model, "name")?.to_owned()))
+                    })
+                })
+                .collect(),
             separate_projects: preferences
                 .get("sidebarProjectGroupingMode")
                 .and_then(Value::as_str)
@@ -102,6 +120,18 @@ pub struct ThreadRow {
     pub pinned: bool,
     pub activity_ms: Option<i64>,
     pub wake_ms: Option<i64>,
+    pub card: Card,
+}
+
+/// The lines of the hover card.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Card {
+    pub project: Option<String>,
+    pub branch: Option<String>,
+    pub worktree: Option<String>,
+    pub model: Option<String>,
+    /// The last run failed; `true` for a usage limit.
+    pub error: Option<bool>,
 }
 
 /// The dot on a closed project.
@@ -124,6 +154,7 @@ pub enum Entry {
         can_pin: bool,
         project_ids: Vec<String>,
         root: String,
+        icon: ProjectIcon,
         /// Threads a closed project does not show.
         hidden: usize,
         dot: Option<Dot>,
@@ -295,6 +326,8 @@ fn visible_threads<'a>(
 struct Builder<'a> {
     providers: &'a HashMap<String, String>,
     drivers: &'a HashMap<String, String>,
+    models: &'a HashMap<(String, String), String>,
+    projects: &'a [Row],
     requests: HashMap<&'a str, model::SubagentRequest>,
     now_ms: i64,
 }
@@ -306,7 +339,34 @@ impl Builder<'_> {
             .get("runtime")
             .and_then(|runtime| field(runtime, "providerInstanceId"))
             .or_else(|| field(thread.get("modelSelection")?, "instanceId"));
+        let project = thread.str("projectId").and_then(|id| {
+            self.projects
+                .iter()
+                .find(|project| project.id() == id)
+                .and_then(|project| project.str("title"))
+        });
+        let model = thread
+            .get("modelSelection")
+            .and_then(|selection| field(selection, "model"))
+            .map(|slug| {
+                let key = (instance.unwrap_or_default().to_owned(), slug.to_owned());
+                self.models
+                    .get(&key)
+                    .map_or(slug, String::as_str)
+                    .to_owned()
+            });
+        let error = thread.get("runtime").and_then(|runtime| {
+            field(runtime, "lastError")?;
+            Some(field(runtime, "lastErrorClass") == Some("usage_limit"))
+        });
         ThreadRow {
+            card: Card {
+                project: project.map(str::to_owned),
+                branch: thread.str("branch").map(str::to_owned),
+                worktree: thread.str("worktreePath").map(str::to_owned),
+                model,
+                error,
+            },
             id: thread.id().to_owned(),
             title: thread
                 .str("title")
@@ -366,6 +426,8 @@ pub fn build(
     let builder = Builder {
         providers: &settings.providers,
         drivers: &settings.drivers,
+        models: &settings.models,
+        projects: &snapshot.projects,
         requests: model::subagent_requests(&snapshot.threads),
         now_ms,
     };
@@ -502,7 +564,13 @@ pub fn build(
             hidden = rest.len();
             rows = open;
         }
+        let icon = project_ids
+            .first()
+            .and_then(|id| snapshot.projects.iter().find(|project| project.id() == id))
+            .map(ProjectIcon::of)
+            .unwrap_or_default();
         entries.push(Entry::Project {
+            icon,
             can_pin: group.key != SCRATCH,
             key: group.key,
             title: group.title,
