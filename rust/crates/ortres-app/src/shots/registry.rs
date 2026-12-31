@@ -166,6 +166,14 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_connections,
     },
     ScreenShot {
+        id: "settings-connections-list",
+        build: crate::screens::settings_connections_list,
+    },
+    ScreenShot {
+        id: "settings-connections-several",
+        build: crate::screens::settings_connections_several,
+    },
+    ScreenShot {
         id: "settings-connections-add",
         build: crate::screens::settings_connections_add,
     },

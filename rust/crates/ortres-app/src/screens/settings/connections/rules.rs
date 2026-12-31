@@ -161,9 +161,21 @@ pub struct Link {
     pub label: String,
     pub urls: Vec<String>,
     pub access: String,
-    expires_at: String,
+    pub expires_at: String,
+    pub linked_at: Option<String>,
+    pub last_reached_at: Option<String>,
     last_error: Option<String>,
     status: String,
+}
+
+/// `PeerLinkHealth`
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkState {
+    /// With the days left once they are few.
+    Reachable(Option<i64>),
+    Unreachable,
+    Failing,
+    Expired,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,27 +187,34 @@ pub enum Health {
 }
 
 impl Link {
-    /// `peerLinkHealth` and `peerLinkStatusText`
-    pub fn health(&self, now: i64) -> (Health, String) {
+    /// `peerLinkHealth`
+    pub fn state(&self, now: i64) -> LinkState {
         let left = date_parse(&self.expires_at).map_or(0, |at| at - now);
         if self.status == "expired" || left <= 0 {
-            return (Health::Bad, copy::EXPIRED.to_owned());
+            return LinkState::Expired;
         }
         if self.status == "unreachable" {
-            let error = self.last_error.clone();
-            return (
-                Health::Silent,
-                error.unwrap_or_else(|| copy::NOT_ANSWERING.to_owned()),
-            );
+            return LinkState::Unreachable;
         }
-        if let Some(error) = &self.last_error {
-            return (Health::Bad, error.clone());
+        if self.last_error.is_some() {
+            return LinkState::Failing;
         }
         let days = (left + DAY_MS - 1) / DAY_MS;
-        if days <= EXPIRY_WARNING_DAYS {
-            (Health::Expiring, copy::expires_in(days))
-        } else {
-            (Health::Good, copy::REACHABLE.to_owned())
+        LinkState::Reachable((days <= EXPIRY_WARNING_DAYS).then_some(days))
+    }
+
+    /// `peerLinkStatusText`
+    pub fn health(&self, now: i64) -> (Health, String) {
+        let error = || self.last_error.clone();
+        match self.state(now) {
+            LinkState::Expired => (Health::Bad, copy::EXPIRED.to_owned()),
+            LinkState::Unreachable => (
+                Health::Silent,
+                error().unwrap_or_else(|| copy::NOT_ANSWERING.to_owned()),
+            ),
+            LinkState::Failing => (Health::Bad, error().unwrap_or_default()),
+            LinkState::Reachable(Some(days)) => (Health::Expiring, copy::expires_in(days)),
+            LinkState::Reachable(None) => (Health::Good, copy::REACHABLE.to_owned()),
         }
     }
 
