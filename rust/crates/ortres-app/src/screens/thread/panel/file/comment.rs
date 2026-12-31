@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::ops::Range;
 use std::rc::Rc;
 
-use gpui_kit::assets::{IconName, IconNamed as _};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::{
     InputEvent, LineDecoration, LineDecorationProvider, TextareaState,
