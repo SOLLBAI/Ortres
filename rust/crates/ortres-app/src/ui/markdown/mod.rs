@@ -190,9 +190,18 @@ pub fn markdown_view(
     source: impl Into<SharedString>,
     options: MarkdownOptions,
 ) -> TextView {
-    let link_options = options.clone();
-    TextView::markdown(id, source)
-        .markdown_extensions(markdown_extensions(options))
+    let extensions = markdown_extensions(options.clone());
+    chat_markdown(TextView::markdown(id, source), extensions, options)
+}
+
+/// Gives a view that holds its own text state the look and links of [`markdown_view`]. The text
+/// is parsed again for each new value of `markdown_extensions`, so share a clone between frames.
+pub fn chat_markdown(
+    view: TextView,
+    extensions: MarkdownExtensions,
+    link_options: MarkdownOptions,
+) -> TextView {
+    view.markdown_extensions(extensions)
         .code_block_actions(|block, _window, cx| {
             let colors = Theme::global(cx).tokens.colors;
             let language = block.lang();
