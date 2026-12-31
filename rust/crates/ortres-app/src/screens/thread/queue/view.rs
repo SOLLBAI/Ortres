@@ -1,25 +1,29 @@
 //! What the queue and the stash look like.
 
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
-
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::Row;
 use ortres_client::thread_commands::QueuedAction;
-use ortres_client::thread_workflows::QueuedRun;
+use ortres_client::thread_workflows::{QueuedRun, ThreadQueue};
 use ortres_shared::composer_trigger::is_slash_command;
 use ortres_shared::date_parse::date_parse;
+use ortres_shared::js_text::js_trim;
+use serde_json::Value;
 
 use super::stash::{Stash, snippet};
 use super::state::plain_words;
 use super::strings as copy;
-use crate::live::Live;
+use crate::live::{self, Live};
 use crate::screens::settings::archived::ago;
 use crate::screens::thread::composer::banner::{drawer, icon};
 use crate::screens::thread::composer::popup::{PopupKind, step};
-use crate::screens::thread::composer::state::{Composer, now_ms};
+use crate::screens::thread::composer::state::{BoxId, Composer, now_ms};
 use crate::screens::thread::timeline::clock::Clock;
+use crate::screens::thread::timeline::images::{Picture, attachment_bytes, format};
 use crate::screens::thread::timeline::rows::{Author, author};
 use crate::screens::thread::timeline::strings as timeline;
 use crate::shell::shortcuts::{self, ShortcutContext};
@@ -52,6 +56,26 @@ impl Render for DraggedMessage {
     }
 }
 
+/// The id and name of an attachment that is a picture.
+fn picture_of(held: &Value) -> Option<(String, String)> {
+    let text = |key: &str| held.get(key).and_then(Value::as_str).unwrap_or_default();
+    let is_picture = text("type") == "image" || text("mimeType").starts_with("image/");
+    is_picture.then(|| (text("id").to_owned(), text("name").to_owned()))
+}
+
+/// The frame of a picture on a queued message.
+fn thumbnail(cx: &App) -> Div {
+    let colors = Theme::installed(cx).colors;
+    div()
+        .flex_none()
+        .size(px(32.))
+        .rounded(Theme::installed(cx).sizes.radius_md)
+        .overflow_hidden()
+        .border_1()
+        .border_color(colors.border.opacity(0.7))
+        .bg(colors.background)
+}
+
 fn group_of(run_id: &str) -> SharedString {
     format!("queued-{run_id}").into()
 }
@@ -65,6 +89,9 @@ fn shortcut(command: &str, in_composer: bool, cx: &mut App) -> Option<String> {
     shortcuts::keymap(cx).label(command, context, cfg!(target_os = "macos"))
 }
 
+/// Larger pictures show no thumbnail.
+const MOST_BYTES: usize = 32 * 1024 * 1024;
+
 /// `QUEUE_VISIBLE_ROWS`; the last of them says how many more there are.
 const VISIBLE: usize = 3;
 
@@ -72,28 +99,34 @@ impl Composer {
     pub fn draw_queue(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let info = self.info.clone();
         let runs = &info.queue.runs;
-        if runs.is_empty() {
+        let saving = self.saving(&info.queue, cx);
+        let count = runs.len() + usize::from(saving.is_some());
+        if count == 0 {
             return Empty.into_any_element();
         }
         let theme = Theme::installed(cx).clone();
         let sizes = theme.sizes;
-        let has_more = runs.len() > VISIBLE;
+        let has_more = count > VISIBLE;
         let shown = if has_more && !self.queue.show_all {
             VISIBLE - 1
         } else {
-            runs.len()
+            count
         };
-        let rows: Vec<AnyElement> = runs[..shown]
+        let mut rows: Vec<AnyElement> = runs
             .iter()
+            .take(shown)
             .enumerate()
-            .map(|(index, run)| self.queued(index, runs.len(), run, cx))
+            .map(|(index, run)| self.queued(index, count, run, cx))
             .collect();
+        if let Some(saving) = saving.filter(|_| shown > runs.len()) {
+            rows.push(saving);
+        }
         let more = has_more.then(|| {
             let is_open = self.queue.show_all;
             let label = if is_open {
                 copy::SHOW_LESS.to_owned()
             } else {
-                format!("Show all {} queued", runs.len())
+                format!("Show all {count} queued")
             };
             let button = InlineButton::new("queue-show-all", label)
                 .tone(InlineButtonTone::Muted)
@@ -115,7 +148,7 @@ impl Composer {
                         .when(is_open, |icon| icon.rotate(radians(std::f32::consts::PI))),
                 )
         });
-        let label = match runs.len() {
+        let label = match count {
             1 => "1 queued message".to_owned(),
             count => format!("{count} queued messages"),
         };
@@ -153,7 +186,7 @@ impl Composer {
     }
 
     fn queued(
-        &self,
+        &mut self,
         index: usize,
         total: usize,
         run: &QueuedRun,
@@ -161,17 +194,16 @@ impl Composer {
     ) -> AnyElement {
         let theme = Theme::installed(cx);
         let (colors, sizes, small) = (theme.colors, theme.sizes, theme.typography.text_2xs);
-        let queue = &self.info.queue;
+        let info = self.info.clone();
+        let queue = &info.queue;
         let run_id = &run.run_id;
         let editing = self.queue.editing.as_ref();
         let is_editing = editing.is_some_and(|editing| editing.run_id == *run_id);
         let is_busy = self.queue.busy.is_some() || !self.can_operate(cx);
         let words = plain_words(run.text().unwrap_or_default());
-        let names = run.attachments().iter().filter_map(|held| {
-            let name = held.get("name")?.as_str()?;
-            Some(name.to_owned())
-        });
-        let names: Vec<String> = names.collect();
+        let pictures: Vec<(String, String)> =
+            run.attachments().iter().filter_map(picture_of).collect();
+        let thumbnails = self.thumbnails(&pictures, cx);
         let message = run.message.as_ref();
         let by = message.map(author);
         let fold = match &by {
@@ -398,17 +430,8 @@ impl Composer {
                         .when(is_folded, |body| {
                             body.max_h(px(384.)).overflow_y_scroll().px_3().pb_2()
                         })
+                        .children(thumbnails)
                         .when(!words.is_empty(), |body| body.child(words.clone()))
-                        .children(names.into_iter().map(|name| {
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_1()
-                                .text_size(small)
-                                .text_color(colors.secondary_label)
-                                .child(Icon::new(IconName::Paperclip).size(px(12.)))
-                                .child(div().min_w_0().truncate().child(name))
-                        }))
                 });
                 div()
                     .min_w_0()
@@ -494,6 +517,163 @@ impl Composer {
             .children(open)
             .children(automation)
             .children(time)
+    }
+
+    /// The 32px pictures over a queued message's words; a click shows them large.
+    fn thumbnails(&mut self, files: &[(String, String)], cx: &mut Context<Self>) -> Option<Div> {
+        if files.is_empty() {
+            return None;
+        }
+        let mut shown = Vec::new();
+        for (id, name) in files {
+            let picture = self.queued_picture(id, cx);
+            let (all, id) = (files.to_vec(), id.clone());
+            let frame = thumbnail(cx).id(SharedString::from(format!("queued-picture-{id}")));
+            shown.push(match picture {
+                Picture::Ready(image) => frame
+                    .role(Role::Button)
+                    .aria_label(format!("Preview {name}"))
+                    .cursor_pointer()
+                    .child(img(image).size_full().object_fit(ObjectFit::Cover))
+                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                        this.view_queued_picture(&all, &id, window, cx);
+                    })),
+                _ => frame.aria_label(name.clone()),
+            });
+        }
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_1()
+                .children(shown),
+        )
+    }
+
+    fn view_queued_picture(
+        &mut self,
+        files: &[(String, String)],
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut ready = Vec::new();
+        let mut at = 0;
+        for (file, name) in files {
+            if let Some(Picture::Ready(image)) = self.queue.pictures.get(file) {
+                if file == id {
+                    at = ready.len();
+                }
+                ready.push((name.clone(), image.clone()));
+            }
+        }
+        self.view_pictures(ready, at, window, cx);
+    }
+
+    /// The picture of an attachment, which is asked for the first time it shows.
+    fn queued_picture(&mut self, id: &str, cx: &mut Context<Self>) -> Picture {
+        if let Some(picture) = self.queue.pictures.get(id) {
+            return picture.clone();
+        }
+        self.queue.pictures.insert(id.to_owned(), Picture::Loading);
+        let (id, asked) = (id.to_owned(), id.to_owned());
+        live::run(
+            cx,
+            move |data| async move { Ok(attachment_bytes(&data, &asked, MOST_BYTES).await.ok()) },
+            move |this: &mut Self, file, cx| {
+                let image = file.ok().flatten().and_then(|bytes| {
+                    let format = format(&bytes)?;
+                    Some(Arc::new(Image::from_bytes(format, bytes)))
+                });
+                let picture = image.map_or(Picture::Failed, Picture::Ready);
+                this.queue.pictures.insert(id, picture);
+                cx.notify();
+            },
+        );
+        Picture::Loading
+    }
+
+    /// The message that was sent behind the running turn, until the server's queue has it.
+    fn saving(&self, queue: &ThreadQueue, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let draft = self.drafts.get(&BoxId::Thread)?;
+        let sending = draft.sending.as_ref().filter(|sending| sending.queued)?;
+        let sent = js_trim(&sending.text);
+        let is_listed = |run: &QueuedRun| js_trim(run.text().unwrap_or_default()) == sent;
+        if queue.runs.iter().any(is_listed) {
+            return None;
+        }
+        let theme = Theme::installed(cx);
+        let (colors, sizes) = (theme.colors, theme.sizes);
+        let words = plain_words(sent);
+        let pictures: Vec<Div> = sending
+            .attachments
+            .iter()
+            .filter(|held| held.is_image)
+            .map(|held| {
+                let picture = held.preview.clone();
+                let picture = picture.map(|image| img(image).size_full());
+                thumbnail(cx).children(picture.map(|image| image.object_fit(ObjectFit::Cover)))
+            })
+            .collect();
+        let disabled = |id: &'static str, icon: IconName, label: &'static str| {
+            IconButton::new(id, icon)
+                .label(label)
+                .size(ButtonSize::IconXs)
+                .variant(ButtonVariant::GhostMuted)
+                .disabled(true)
+        };
+        let row = div()
+            .id("queued-saving")
+            .role(Role::ListItem)
+            .aria_label(copy::SAVING)
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_1()
+            .child(
+                div()
+                    .min_w_0()
+                    .max_w(relative(0.8))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .rounded(sizes.radius_2xl)
+                    .border_1()
+                    .border_dashed()
+                    .border_color(colors.muted_foreground.opacity(0.4))
+                    .text_color(colors.muted_foreground)
+                    .text_sm()
+                    .when(!pictures.is_empty(), |bubble| {
+                        bubble.child(div().flex().flex_wrap().gap_1().children(pictures))
+                    })
+                    .when(!words.is_empty(), |bubble| bubble.child(words)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2.))
+                    .pr_1()
+                    .text_xs()
+                    .text_color(colors.muted_foreground)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1()
+                            .px_1()
+                            .child(Icon::new(IconName::Clock3).size(px(12.)))
+                            .child(copy::SAVING),
+                    )
+                    .child(disabled("queue-saving-edit", IconName::Pencil, copy::EDIT))
+                    .child(disabled("queue-saving-remove", IconName::X, copy::REMOVE)),
+            );
+        Some(row.into_any_element())
     }
 
     /// `ComposerStashBadge`: how many prompts are set aside, at the right above the box.

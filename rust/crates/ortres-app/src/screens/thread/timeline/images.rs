@@ -27,7 +27,7 @@ pub enum Picture {
 pub struct Images(Vec<(String, Picture)>);
 
 /// The bytes of an attachment, through the signed address the server gives for it.
-pub(super) async fn attachment_bytes(
+pub(crate) async fn attachment_bytes(
     data: &Data,
     id: &str,
     most: usize,
@@ -43,7 +43,7 @@ pub(super) async fn attachment_bytes(
 }
 
 /// The format by the file's first bytes: the name and type sent with it can be wrong.
-fn format(bytes: &[u8]) -> Option<ImageFormat> {
+pub(crate) fn format(bytes: &[u8]) -> Option<ImageFormat> {
     let starts = |magic: &[u8]| bytes.starts_with(magic);
     if starts(b"\x89PNG") {
         Some(ImageFormat::Png)

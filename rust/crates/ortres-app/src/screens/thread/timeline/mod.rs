@@ -5,7 +5,7 @@ pub mod clock;
 mod draw;
 mod failure;
 mod files;
-mod images;
+pub(super) mod images;
 mod lines;
 mod marks;
 mod plan;
