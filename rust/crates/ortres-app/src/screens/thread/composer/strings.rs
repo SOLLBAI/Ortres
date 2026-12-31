@@ -35,6 +35,7 @@ pub const SIDE_FROM_SIDE: &str = "Side chats cannot start side chats.";
 pub const SIDE_FROM_SUBAGENT: &str = "Subagent threads cannot start side chats.";
 pub const SIDE_NOT_READY: &str = "Side chats are not ready yet. Try again in a moment.";
 pub const SIDE_UNSUPPORTED: &str = "Update this environment's Ortres server to use side chats.";
+pub const SIDE_WORKTREE_PENDING: &str = "Available once the thread's worktree is set up.";
 pub const SIDE_BEFORE_FIRST: &str = "Side chats start after the first message.";
 pub const UNAVAILABLE: &str = "This action is currently unavailable.";
 pub const NO_PROJECT: &str = "Choose a project first";

@@ -300,6 +300,16 @@ impl PanelView {
         self.changed(cx);
     }
 
+    /// Moves a side chat to the main screen. Its tab goes; the chat is not thrown away.
+    fn open_in_main(&mut self, index: usize, thread: &str, cx: &mut Context<Self>) {
+        self.tabs.close(index);
+        self.changed(cx);
+        let environment = self.context.read(cx).environment_id().map(str::to_owned);
+        if let Some(environment) = environment {
+            crate::shell::navigate(format!("/{environment}/{thread}"), cx);
+        }
+    }
+
     /// Tells the title bar and the page whether the panel is open.
     fn publish(&self, cx: &mut Context<Self>) {
         let id = self
@@ -427,13 +437,13 @@ impl PanelView {
     }
 
     fn side_gate(&self, cx: &App) -> Gate {
-        let thread = self.context.read(cx).thread_id();
-        gate(thread, may(ORCHESTRATION_OPERATE, cx), cx)
+        gate(self.context.read(cx), may(ORCHESTRATION_OPERATE, cx), cx)
     }
 
     /// What can be opened, with the key that opens it, in the web app's order.
     fn surfaces(&self, cx: &App) -> Vec<Surface> {
         let side = self.side_gate(cx);
+        let started = self.context.read(cx).thread_id().is_some();
         let all = [
             Surface::new(PanelTab::Browser, "B"),
             Surface::new(PanelTab::Terminal, "T"),
@@ -455,7 +465,11 @@ impl PanelView {
             .filter(|surface| !matches!(surface.tab, PanelTab::SideChat { .. }) || side.offered)
             .map(|mut surface| {
                 if matches!(surface.tab, PanelTab::SideChat { .. }) && side.reason.is_some() {
-                    surface.off = Some(strings::SIDE_AFTER_FIRST);
+                    surface.off = if started {
+                        side.reason
+                    } else {
+                        Some(strings::SIDE_AFTER_FIRST)
+                    };
                 }
                 surface
             })
@@ -557,6 +571,10 @@ impl PanelView {
             PanelTab::File { path, .. } => Some(path.clone()),
             _ => None,
         };
+        let side = match tab {
+            PanelTab::SideChat { thread } => Some(thread.clone()),
+            _ => None,
+        };
         let panel = cx.entity();
         // The icon of a tab becomes its close button under the pointer.
         let group = SharedString::from(format!("panel-tab-{index}"));
@@ -651,6 +669,17 @@ impl PanelView {
             )
             .child(div().min_w_0().truncate().child(label))
             .context_menu(move |menu, _, _| {
+                let menu = match side.clone() {
+                    Some(thread) => {
+                        let panel = panel.clone();
+                        menu.item(PopupMenuItem::new(strings::OPEN_IN_MAIN).on_click(
+                            move |_, _, cx| {
+                                panel.update(cx, |this, cx| this.open_in_main(index, &thread, cx));
+                            },
+                        ))
+                    }
+                    None => menu,
+                };
                 let item = |label: &'static str, change: fn(&mut Tabs, usize)| {
                     let panel = panel.clone();
                     PopupMenuItem::new(label).on_click(move |_, _, cx| {

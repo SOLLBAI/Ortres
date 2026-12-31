@@ -128,6 +128,8 @@ pub struct ToolDiff {
 pub enum ThreadEvent {
     /// For the message box: put this text at the cursor and focus it.
     InsertText(String),
+    /// For the message box: take this text out again, when it still holds it.
+    RemoveText(String),
     /// For the message box: add this question and these context records to what it holds.
     Hand {
         prompt: String,

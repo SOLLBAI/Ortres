@@ -15,6 +15,7 @@ mod tool_call;
 mod turns;
 pub mod view;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -75,6 +76,12 @@ enum State {
     Ready,
     Failed(String),
 }
+
+/// The repository each thread's diff tab was last set to, for as long as the app runs.
+#[derive(Default)]
+struct Chosen(HashMap<String, String>);
+
+impl Global for Chosen {}
 
 pub struct DiffPanel {
     context: Entity<ThreadContext>,
@@ -219,6 +226,10 @@ impl DiffPanel {
             )
         });
         let follow = cx.observe(&context, |this: &mut Self, _, cx| this.follow(cx));
+        let repository = context.read(cx).thread_id().and_then(|thread| {
+            let chosen = cx.try_global::<Chosen>()?;
+            chosen.0.get(thread).cloned()
+        });
         let mut this = Self {
             context,
             selection: Selection::default(),
@@ -228,7 +239,7 @@ impl DiffPanel {
             commits: None,
             refs: Vec::new(),
             listed: None,
-            repository: None,
+            repository,
             part: None,
             reached: Reached::default(),
             asked_folders: None,
@@ -437,6 +448,13 @@ impl DiffPanel {
     }
 
     fn choose_repository(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        if let Some(thread) = self.context.read(cx).thread_id().map(str::to_owned) {
+            let chosen = &mut cx.default_global::<Chosen>().0;
+            match &path {
+                Some(path) => chosen.insert(thread, path.clone()),
+                None => chosen.remove(&thread),
+            };
+        }
         self.repository = path;
         // A commit or a base of the repository being left means nothing in the next one.
         self.base = None;

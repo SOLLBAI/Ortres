@@ -17,7 +17,7 @@ use ortres_client::composer_dispatch::ActiveTurnComposerAction;
 use ortres_client::composer_pull_requests::repository_selector;
 use ortres_client::connection::ConnectionStatus;
 use ortres_client::store::{Row, ShellState, ThreadState};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::draft::{Draft, DraftAttachment, Notice};
 use super::history::Recalled;
@@ -25,6 +25,7 @@ use super::menu::Menu;
 use super::model::Picks;
 use super::popup::{Popup, PopupKind};
 use super::profile::Profiles;
+use super::side::seeded_model;
 use super::strings as copy;
 use super::suggestion::Suggestion;
 use super::thread_info::ThreadInfo;
@@ -71,13 +72,32 @@ pub struct Checkout {
     pub pull_request: String,
 }
 
-/// The pull request a new thread was opened on (`checkoutPullRequest`). The thread is linked to
-/// it when its first message is sent from that branch.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct CheckedOut {
-    pub project: String,
-    pub branch: String,
-    pub url: String,
+/// The preference that holds, by project, the pull request a new thread was opened on
+/// (`checkoutPullRequest`). The thread is linked to it when its first message is sent from
+/// that branch, also after a restart.
+const CHECKOUTS: &str = "nativeCheckoutPullRequests";
+
+pub(super) fn checkout_of(project: &str, cx: &App) -> Option<(String, String)> {
+    let held = preference(cx, CHECKOUTS)?.get(project)?;
+    let text = |key: &str| Some(held.get(key)?.as_str()?.to_owned());
+    text("branch").zip(text("url"))
+}
+
+pub(super) fn keep_checkout(project: &str, held: Option<(&str, &str)>, cx: &mut App) {
+    let all = preference(cx, CHECKOUTS).and_then(Value::as_object);
+    let mut all = all.cloned().unwrap_or_default();
+    match held {
+        Some((branch, url)) => {
+            all.insert(project.to_owned(), json!({ "branch": branch, "url": url }));
+        }
+        None => {
+            if all.remove(project).is_none() {
+                return;
+            }
+        }
+    }
+    // The link still happens; only a restart would miss it.
+    let _ = crate::live::save_preferences(cx, &[(CHECKOUTS, Value::Object(all))]);
 }
 
 /// Opens New thread for a project with `handover` added to what its box holds, as the web's
@@ -86,27 +106,20 @@ pub fn open_new_thread(handover: Handover, window: &mut Window, cx: &mut App) {
     let key = Key::default();
     let id = (window.window_handle().window_id(), key.clone());
     let thread_id = handover.checkout.as_ref().map(|it| it.thread_id.clone());
-    let checked_out = handover.checkout.as_ref().map(|it| CheckedOut {
-        project: handover.project.clone(),
-        branch: it.branch.clone(),
-        url: it.pull_request.clone(),
-    });
+    if let Some(checkout) = &handover.checkout {
+        let held = (checkout.branch.as_str(), checkout.pull_request.as_str());
+        keep_checkout(&handover.project, Some(held), cx);
+    }
     let held = cx.default_global::<Composers>().0.get(&id).cloned();
     if let Some(composer) = held {
         composer.update(cx, |composer, cx| {
             composer.new_thread_id = thread_id;
-            if checked_out.is_some() {
-                composer.checked_out = checked_out;
-            }
             composer.hand(&handover.prompt, &handover.contexts, window, cx);
         });
     } else {
         let closed = cx.default_global::<Closed>();
         let typed = closed.0.entry((key, BoxId::Thread)).or_default();
         typed.new_thread_id = thread_id;
-        if checked_out.is_some() {
-            typed.checked_out = checked_out;
-        }
         replace_records(&mut typed.contexts, &handover.contexts);
         typed.text = handed_text(&typed.text, &handover.prompt, &handover.contexts).into();
     }
@@ -169,7 +182,6 @@ impl Global for Closed {}
 #[derive(Default)]
 struct Typed {
     new_thread_id: Option<String>,
-    checked_out: Option<CheckedOut>,
     text: SharedString,
     attachments: Vec<DraftAttachment>,
     next_attachment: u64,
@@ -191,7 +203,6 @@ pub fn release(cx: &mut App) {
             }
             let typed = Typed {
                 new_thread_id: composer.new_thread_id.clone(),
-                checked_out: composer.checked_out.clone(),
                 text,
                 attachments: draft.attachments.clone(),
                 next_attachment: composer.next_attachment,
@@ -292,6 +303,20 @@ pub fn drop_on_thread(thread: &str, paths: Vec<PathBuf>, cx: &mut App) {
 }
 
 /// The composer of the thread that `context` shows, made when there is none yet.
+/// Whether the message box of the context's thread still holds `text`.
+pub fn box_holds(context: &ThreadContext, text: &str, cx: &App) -> bool {
+    let id = |id: Option<&str>| id.unwrap_or_default().to_owned();
+    let key = (id(context.environment_id()), id(context.thread_id()));
+    let Some(held) = cx.try_global::<Composers>() else {
+        return false;
+    };
+    let mut composers = held.0.iter().filter(|((_, held), _)| *held == key);
+    composers.any(|(_, composer)| {
+        let draft = composer.read(cx).drafts.get(&BoxId::Thread);
+        draft.is_some_and(|draft| draft.input.read(cx).value().contains(text))
+    })
+}
+
 pub fn for_context(
     context: &Entity<ThreadContext>,
     window: &mut Window,
@@ -329,7 +354,6 @@ pub struct Composer {
     pub next_attachment: u64,
     /// The id a new thread gets, kept when its message has to be sent again.
     pub new_thread_id: Option<String>,
-    pub(super) checked_out: Option<CheckedOut>,
     /// Set for a send after which a new thread opens (`composer.sendAndNewThread`).
     pub then_new: bool,
     /// The run that is being stopped.
@@ -381,7 +405,6 @@ impl Composer {
             drafts: HashMap::new(),
             next_attachment: 0,
             new_thread_id: None,
-            checked_out: None,
             then_new: false,
             stopping: None,
             starting_side_chat: false,
@@ -444,6 +467,7 @@ impl Composer {
                     this.insert(text, window, cx);
                     this.focus(window, cx);
                 }
+                ThreadEvent::RemoveText(text) => this.remove_text(text, window, cx),
                 ThreadEvent::Hand { prompt, contexts } => {
                     this.hand(prompt, contexts, window, cx);
                     this.focus(window, cx);
@@ -458,6 +482,13 @@ impl Composer {
 
     /// Reads the thread and the lists around it again, each only after it changed.
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(model) = self
+            .thread_id()
+            .map(str::to_owned)
+            .and_then(|thread| seeded_model(&thread, cx))
+        {
+            self.picks.model = Some(model);
+        }
         let state = self.context.upgrade().and_then(|context| {
             let context = context.read(cx);
             context.timeline().map(|timeline| timeline.state())
@@ -479,7 +510,6 @@ impl Composer {
             self.picks = Picks::default();
             self.profiles = Profiles::default();
             self.new_thread_id = None;
-            self.checked_out = None;
             self.project = None;
         }
         self.machine = active;
@@ -706,9 +736,6 @@ impl Composer {
                 draft.contexts = before.contexts;
                 draft.fresh_session = before.fresh_session;
                 draft.reply_to = before.reply_to;
-                if before.checked_out.is_some() {
-                    self.checked_out = before.checked_out;
-                }
                 if before.new_thread_id.is_some() {
                     self.new_thread_id = before.new_thread_id;
                 }
@@ -806,6 +833,16 @@ impl Composer {
         let caret = range.start + text.len();
         draft.replace(range, text, caret, window, cx);
         self.edited(&id, window, cx);
+    }
+
+    fn remove_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let id = BoxId::Thread;
+        let draft = self.draft(&id, window, cx);
+        let start = draft.input.read(cx).value().find(text);
+        if let Some(start) = start {
+            draft.replace(start..start + text.len(), "", start, window, cx);
+            self.edited(&id, window, cx);
+        }
     }
 
     pub fn focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {

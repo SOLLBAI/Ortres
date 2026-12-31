@@ -22,7 +22,7 @@ use serde_json::{Value, json};
 use super::draft::{Notice, Outgoing, used_contexts};
 use super::send::{Launch, Message, SendError, deliver, launch, not_connected};
 use super::side::gate;
-use super::state::{BoxId, Composer};
+use super::state::{BoxId, Composer, checkout_of, keep_checkout};
 use super::strings as copy;
 use crate::live::commands::dispatch;
 use crate::screens::pull_requests::detail::model::parse_change_request_url;
@@ -111,7 +111,9 @@ impl Composer {
         let can_operate = self.can_operate(cx);
         let has_project = self.thread_id().is_some() || self.project.is_some();
         let has_model = self.selection(cx).is_some();
-        let side_reason = gate(self.thread_id(), can_operate, cx).reason;
+        let side_reason = self
+            .context()
+            .and_then(|context| gate(context.read(cx), can_operate, cx).reason);
         let draft = self.draft(&BoxId::Thread, window, cx);
         if draft.is_blank(cx) {
             return;
@@ -293,11 +295,10 @@ impl Composer {
 
     /// The checked-out pull request, while the new thread still starts on its branch.
     fn checkout_to_link(&self, project: &str, cx: &App) -> Option<String> {
-        let mark = self.checked_out.as_ref()?;
+        let (branch, url) = checkout_of(project, cx)?;
         let context = self.context()?;
-        let branch = context.read(cx).new_thread().branch.clone();
-        (mark.project == project && branch.as_deref() == Some(mark.branch.as_str()))
-            .then(|| mark.url.clone())
+        let asked = context.read(cx).new_thread().branch.clone();
+        (asked.as_deref() == Some(branch.as_str())).then_some(url)
     }
 
     #[expect(clippy::too_many_arguments, reason = "all of it is one message")]
@@ -322,6 +323,7 @@ impl Composer {
         let profile = self.picks.profile.clone();
         let workspace = self.new_workspace(&project, cx);
         let link = self.checkout_to_link(project.id(), cx);
+        let project_id = project.id().to_owned();
         let environment_id = self
             .config(cx)
             .and_then(|config| {
@@ -353,7 +355,7 @@ impl Composer {
                 this.sent(result, window, cx);
                 if started && let Ok(thread_id) = opened {
                     this.new_thread_id = None;
-                    this.checked_out = None;
+                    keep_checkout(&project_id, None, cx);
                     if let Some(url) = link {
                         link_pull_request(&thread_id, &url, cx);
                     }

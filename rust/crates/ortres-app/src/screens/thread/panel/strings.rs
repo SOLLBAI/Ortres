@@ -24,3 +24,4 @@ pub const SERVERS: &str = "Servers";
 pub const RELATED: &str = "Linked items";
 pub const SIDE_CHAT: &str = "Side chat";
 pub const SIDE_AFTER_FIRST: &str = "Available after the first message.";
+pub const OPEN_IN_MAIN: &str = "Open in main view";
