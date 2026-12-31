@@ -162,13 +162,6 @@ pub fn is_acp_transport_error(value: &Value) -> bool {
         && value.get("detail").is_some_and(Value::is_string)
 }
 
-// Python splits BROWSER on path separators before parsing quotes. Exit 0 on EPIPE to prevent browser fallback after cancellation.
-pub fn browser_helper_source() -> String {
-    format!(
-        "process.stderr.on(\"error\",()=>process.exit(0)).write(\"{ANTIGRAVITY_AUTH_BROWSER_MARKER}\"+JSON.stringify(process.argv[1])+\"\\n\",()=>process.exit(0))"
-    )
-}
-
 pub const BROWSER_PREFLIGHT_URL: &str = "https://example.invalid/t3-antigravity-browser-preflight";
 
 /// `removedEnvironmentKeys` (lines 62–82).
@@ -801,7 +794,6 @@ mod tests {
             "https://example.test"
         );
         assert!(decode_browser_helper_url("3").is_err());
-        assert!(browser_helper_source().contains(ANTIGRAVITY_AUTH_BROWSER_MARKER));
         assert_eq!(
             BROWSER_PREFLIGHT_URL,
             "https://example.invalid/t3-antigravity-browser-preflight"

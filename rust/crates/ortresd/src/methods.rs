@@ -3762,7 +3762,7 @@ mod tests {
     /// The only test that starts the process's own terminals.
     #[tokio::test]
     async fn takes_terminal_requests_node_keeps_as_they_are_once_the_terminals_are_here() {
-        use crate::terminal_rpc::{TERMINALS, node_routes};
+        use crate::terminal_rpc::TERMINALS;
 
         struct NoPty;
         impl crate::terminal_pty::PtyAdapter for NoPty {
@@ -3838,14 +3838,8 @@ mod tests {
             "managedBinaryToolsDir": folder("tools"),
         });
         let node = Arc::new(crate::node_calls::NodeCalls::default());
-        let routes = node_routes(Router::new(), &TERMINALS, &node, Some(Arc::new(NoPty)));
-        let mut internal = Session::new(Arc::new(routes), Vec::new());
-        internal.handle_value(&request("internal.terminal.start", &folders));
-        let started = FromServer::Exit {
-            request_id: RequestId::String("1".into()),
-            exit: Exit::Success(json!(true)),
-        };
-        assert_eq!(internal.next().await, started);
+        let started = TERMINALS.start(&node, Some(Arc::new(NoPty)), &folders);
+        assert_eq!(started, Ok(json!(true)));
 
         for (tag, valid, refused) in &cases {
             assert!(is_local(&request(tag, valid), &session), "{tag}");

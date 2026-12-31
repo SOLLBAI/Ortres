@@ -1,26 +1,18 @@
-#![allow(dead_code)]
-
 //! `device.testHost`: `DeviceService.testHost` in `apps/server/src/device/DeviceService.ts`
 //! (lines 1402–1426).
-//!
-//! Node answers for a host that is this machine, whose summary it keeps in memory, and whatever
-//! failed for a reason only Node words: `ssh` that did not run, and an answer that does not decode.
 
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 
-use ortres_protocol::Failure;
 use serde_json::Value;
 
-use crate::device::device_service::probe_errors::probe_error;
 use crate::device::local_ssh_device_host::is_local_ssh_device_host;
 use crate::device::ssh_device_host::{
-    SshDeviceHostConfig, SshServices, forward_spawner, identity_args, probe, spawn_command,
-    target_for,
+    SshDeviceHostConfig, SshServices, forward_spawner, identity_args, spawn_command, target_for,
 };
 use crate::forge::ssh::command::{RunSshCommandOptions, run_ssh_command};
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::is_untrimmed;
 
 pub const DEVICE_TEST_HOST: &str = "device.testHost";
 
@@ -82,7 +74,7 @@ fn parse_input(payload: &Value) -> Option<SshDeviceHostConfig> {
     valid.then_some(config)
 }
 
-/// Whether Rust answers `payload`; anything else goes to Node.
+/// Whether `payload` is one the method takes.
 pub fn is_valid_input(payload: &Value) -> bool {
     parse_input(payload).is_some()
 }
@@ -112,23 +104,6 @@ pub(crate) async fn is_this_machine(
     is_local_ssh_device_host(ssh_config, lookup, addresses).await
 }
 
-/// Connects to an SSH device host and returns its `DeviceHostSummary`.
-pub async fn test_host(host: &DeviceTestHost, payload: &Value) -> Result<Value, Failure> {
-    let config = parse_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
-    let addresses = host.addresses().await;
-    if addresses.is_empty() || is_this_machine(&host.ssh, &addresses, &config).await {
-        return Err(hand_back_because(HandBack::Unsupported));
-    }
-    probe(&host.ssh, &config, None).await.map_err(|error| {
-        let cause = &error.cause;
-        let did_not_run = cause["_tag"] == "SshCommandError" && cause.get("cause").is_some();
-        if did_not_run || cause.get("_tag").is_none() {
-            return hand_back_because(HandBack::Unsupported);
-        }
-        Failure::Fail(probe_error(&config, &error).0)
-    })
-}
-
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 pub(crate) mod tests {
@@ -138,11 +113,9 @@ pub(crate) mod tests {
     use futures::StreamExt as _;
     use futures::future::BoxFuture;
     use futures::stream::BoxStream;
-    use pretty_assertions::assert_eq;
     use serde_json::json;
 
     use super::*;
-    use crate::device_eas_account::tests::{golden_cases, is_hand_back};
     use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
 
     struct Finished {
@@ -243,57 +216,6 @@ pub(crate) mod tests {
         host.ssh.spawner = Arc::clone(&spawner) as Arc<dyn ChildProcessSpawner>;
         host.local_addresses = Arc::new(|| vec!["127.0.0.1".to_owned(), "192.0.2.9".to_owned()]);
         (host, spawner)
-    }
-
-    /// Includes the four cases of `DeviceService.test.ts:759` ("Test connection preserves $name
-    /// guidance across the wire").
-    #[tokio::test]
-    async fn answers_every_recorded_case_like_node() {
-        let directory = tempfile::tempdir().unwrap();
-        for (case, line) in golden_cases(DEVICE_TEST_HOST) {
-            let name = &case["name"];
-            assert!(is_valid_input(&case["payload"]), "{name}");
-            let (host, spawner) = host(REMOTE, case["ssh"].clone(), directory.path());
-            let answer = test_host(&host, &case["payload"]).await;
-            if *name == "an unreadable check" {
-                assert!(is_hand_back(answer.unwrap_err()), "{name}");
-                continue;
-            }
-            let exit = match answer {
-                Ok(summary) => json!({ "ok": summary }),
-                Err(Failure::Fail(error)) => json!({ "err": error }),
-                Err(failure) => panic!("{name}: {failure:?}"),
-            };
-            assert_eq!(exit, line["exit"], "{name}");
-            assert_eq!(
-                json!(*spawner.commands.lock().unwrap()),
-                line["commands"],
-                "{name}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn node_answers_for_this_machine_and_for_ssh_that_did_not_run() {
-        let directory = tempfile::tempdir().unwrap();
-        let payload = json!({ "id": "probe", "label": "Probe", "target": "probe.test" });
-        let ready = json!({ "exitCode": 0, "stdout": "{}" });
-        let (this_machine, spawner) = host(THIS_MACHINE, ready, directory.path());
-        assert!(is_hand_back(
-            test_host(&this_machine, &payload).await.unwrap_err()
-        ));
-        assert_eq!(spawner.commands.lock().unwrap().len(), 1);
-
-        let (no_ssh, _) = host(REMOTE, Value::Null, directory.path());
-        assert!(is_hand_back(
-            test_host(&no_ssh, &payload).await.unwrap_err()
-        ));
-
-        let (mut unknown, _) = host(REMOTE, Value::Null, directory.path());
-        unknown.local_addresses = Arc::new(Vec::new);
-        assert!(is_hand_back(
-            test_host(&unknown, &payload).await.unwrap_err()
-        ));
     }
 
     #[test]

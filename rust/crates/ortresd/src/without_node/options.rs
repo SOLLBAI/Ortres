@@ -345,7 +345,7 @@ impl Given {
             .filter(|folder| !folder.trim().is_empty())
             .or(envelope.home.as_deref())
             .filter(|folder| !folder.trim().is_empty())
-            .with_context(|| format!("ortresd needs --base-dir"))?;
+            .with_context(|| "ortresd needs --base-dir".to_string())?;
         let host = self
             .flag("host")
             .or_else(|| self.variable("ORTRES_HOST"))

@@ -1,8 +1,7 @@
 //! `PortDiscovery`: which local servers listen, whose they are, and how one is stopped.
 //!
-//! One scanner serves this process and Node. Node still starts terminals and most agents, so it
-//! sends what it registered (`set_node_registrations`), and is asked for its process ids and told
-//! of stops through [`OtherServer`].
+//! Terminals and agents register their processes here. What another server runs is asked and told
+//! through [`OtherServer`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -105,7 +104,7 @@ pub struct OtherServerState {
     pub command_variables: Vec<String>,
 }
 
-/// The Node server beside this one.
+/// Another server whose processes run beside those of this one.
 pub trait OtherServer: Send + Sync {
     /// `None` when Node did not answer. Nothing is stopped then: an unknown agent CLI could be hit.
     fn state(&self) -> BoxFuture<'static, Option<OtherServerState>>;
@@ -219,28 +218,11 @@ struct Subscriber {
     listener: Listener,
 }
 
-/// `ScannerState.terminalProcesses`' values.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TerminalProcesses {
-    pub owner: TerminalOwner,
-    pub process_ids: Vec<i64>,
-}
-
-/// Everything Node registered, which replaces what it sent before.
-#[derive(Debug, Clone, Default)]
-pub struct NodeRegistrations {
-    pub terminals: Vec<TerminalProcesses>,
-    pub running_agents: u64,
-    /// How many agents have ended since Node started, so one that ran between two sends counts.
-    pub ended_agents: u64,
-}
-
 struct State {
     subscribers: Vec<Subscriber>,
     watchers: Vec<(u64, Arc<AgentCommandStopWatcher>)>,
     next_id: u64,
     terminals: IndexMap<(String, String), Vec<i64>>,
-    node: NodeRegistrations,
     running_agents: u64,
     /// An agent that exited, or a cache cleared with a marked listener, owes one listener read:
     /// the servers it left may still run. So does startup, for agents that ran before a restart.
@@ -481,7 +463,6 @@ impl PortDiscovery {
                 watchers: Vec::new(),
                 next_id: 0,
                 terminals: IndexMap::new(),
-                node: NodeRegistrations::default(),
                 running_agents: 0,
                 agent_scan_pending: true,
                 retain_count: 0,
@@ -847,15 +828,13 @@ impl PortDiscovery {
                     };
                     (owner, ids)
                 });
-            let node = state.node.terminals.iter();
-            let node = node.map(|terminal| (terminal.owner.clone(), &terminal.process_ids));
-            for (owner, process_ids) in own.chain(node) {
+            for (owner, process_ids) in own {
                 for pid in process_ids {
                     terminal_owners.insert(*pid, ServerOwner::Terminal(owner.clone()));
                 }
             }
             !is_windows
-                && (state.running_agents + state.node.running_agents > 0
+                && (state.running_agents > 0
                     || state.agent_scan_pending
                     || caches.agent_threads.values().any(Option::is_some))
         };
@@ -1047,14 +1026,6 @@ impl PortDiscovery {
     pub fn unregister_terminal(&self, thread_id: &str, terminal_id: &str) {
         let key = (thread_id.to_owned(), terminal_id.to_owned());
         self.state().terminals.shift_remove(&key);
-    }
-
-    pub fn set_node_registrations(&self, registrations: NodeRegistrations) {
-        let mut state = self.state();
-        if registrations.ended_agents != state.node.ended_agents {
-            state.agent_scan_pending = true;
-        }
-        state.node = registrations;
     }
 
     /// `trackAgent`: counts a running agent until the registration is dropped. While one runs, any

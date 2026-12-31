@@ -258,89 +258,6 @@ async fn launch_settings_that_pick_the_model_keep_the_catalog_and_stay_here() {
     assert_eq!(unanswered(base, None, None).await.unwrap_err(), UNANSWERED);
 }
 
-fn environment(config_dir: &str) -> Vec<(String, String)> {
-    vec![("CLAUDE_CONFIG_DIR".to_owned(), config_dir.to_owned())]
-}
-
-#[tokio::test]
-async fn node_reads_its_own_config_folder_and_the_worker_any_other() {
-    let node = Node::answering(|_, payload| match payload["op"].as_str().unwrap() {
-        "worker" => json!({
-            "executablePath": "/nowhere/ortres-node",
-            "isExecutable": true,
-            "entry": "",
-        }),
-        _ => match payload["method"].as_str().unwrap() {
-            "resolveSettings" => {
-                json!({ "result": { "effective": { "model": "opus" }, "sources": [] } })
-            }
-            "getSubagentMessages" => json!({ "result": [{ "type": "user" }] }),
-            _ => json!({ "failed": "Session not found" }),
-        },
-    });
-    let host = environment("/home/claude");
-    let history: Arc<dyn ClaudeHistory> = Arc::new(NodeHistory::new(
-        Arc::clone(&node.calls),
-        Some("/home/claude".to_owned()),
-    ));
-
-    let resolve = resolve_claude_settings(Arc::clone(&history), host.clone());
-    let resolved = resolve(ResolveSettingsOptions {
-        cwd: Some("/repo".to_owned()),
-        setting_sources: vec!["user".to_owned()],
-        server_managed_settings: None,
-    });
-    assert_eq!(
-        resolved.await.unwrap().effective,
-        json!({ "model": "opus" })
-    );
-    let read = subagent_messages(Arc::clone(&history), host.clone());
-    let messages = read("s".to_owned(), "a".to_owned(), json!({ "limit": 1 })).await;
-    assert_eq!(messages, Ok(vec![json!({ "type": "user" })]));
-    let options = json!({ "dir": "/repo" });
-    let forked = history.run("forkSession", "s", &options, &host).await;
-    assert_eq!(forked.unwrap_err().cause.to_string(), "Session not found");
-
-    let asked = node.payloads("history");
-    let asked: Vec<(&str, &str, Value)> = asked
-        .iter()
-        .map(|payload| {
-            let options = payload["options"].as_str().unwrap();
-            (
-                payload["method"].as_str().unwrap(),
-                payload["sessionId"].as_str().unwrap(),
-                serde_json::from_str(options).unwrap(),
-            )
-        })
-        .collect();
-    assert_eq!(
-        asked,
-        [
-            (
-                "resolveSettings",
-                "none",
-                json!({ "cwd": "/repo", "settingSources": ["user"] })
-            ),
-            (
-                "getSubagentMessages",
-                "s",
-                json!({ "limit": 1, "agentId": "a" })
-            ),
-            ("forkSession", "s", options.clone()),
-        ]
-    );
-
-    // The worker that Node names does not exist here.
-    let other = environment("/home/work");
-    for (method, environment) in [("forkSession", &other), ("getSessionMessages", &host)] {
-        let error = history.run(method, "s", &options, environment).await;
-        let error = error.unwrap_err().cause.to_string();
-        assert!(error.contains("ortres-node"), "{error}");
-    }
-    assert_eq!(node.payloads("history").len(), 3);
-    assert_eq!(node.payloads("worker").len(), 1);
-}
-
 #[tokio::test]
 async fn a_server_without_node_reads_the_files_of_claude_itself() {
     let home = tempfile::tempdir().unwrap();
@@ -357,15 +274,4 @@ async fn a_server_without_node_reads_the_files_of_claude_itself() {
         server_managed_settings: None,
     });
     assert_eq!(resolved.await.unwrap().effective["model"], "opus");
-}
-
-#[tokio::test]
-async fn an_unanswered_history_fails_and_is_asked_again() {
-    let host = environment("/home/claude");
-    let history = NodeHistory::new(away(), Some("/home/claude".to_owned()));
-    for method in ["forkSession", "getSessionMessages"] {
-        let error = history.run(method, "s", &json!({}), &host).await;
-        assert_eq!(error.unwrap_err().method, method);
-    }
-    assert!(history.worker.get().is_none());
 }

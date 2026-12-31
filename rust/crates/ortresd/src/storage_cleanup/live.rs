@@ -1,5 +1,5 @@
 //! `StorageCleanup` over this server's database, Git, terminals and task folders, and the calls
-//! for what only Node holds in memory (OrtresdStorageCleanup.ts). No answer keeps.
+//! for what is held in memory. No answer keeps.
 
 use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::Duration;
@@ -18,7 +18,7 @@ use tokio::sync::{OnceCell, watch};
 use super::inputs::{Answer, CleanupLease, CleanupProject, StorageCleanupInputs};
 use super::records::clean_thread_records;
 use super::service::{CleanupConfig, StartSources, StorageCleanup};
-use super::{BranchPullRequest, CleanupError, Report, Trigger};
+use super::{BranchPullRequest, CleanupError, Report};
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
 use crate::git_execute::{GitFailure, GitResult, GitRun};
 use crate::git_worktree_remove::{listed_worktree_paths, normalize_fallback_list};
@@ -26,7 +26,6 @@ use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::run::running;
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::project_shells;
-use crate::server_get_storage_cleanup_report::encode_report;
 use crate::server_source_control_host::SourceControlGitRemoteBranch;
 use crate::source_control::server_source_control_host::git::HostGit;
 use crate::vcs_branch::VcsState;
@@ -141,7 +140,7 @@ impl Drop for Started {
     }
 }
 
-/// `start`, for a server without Node: with one, Node decides when (see [`sweep`]).
+/// Starts the sweeps on activation, on settings changes and on domain events.
 pub async fn start(
     vcs: &Arc<VcsState>,
     tables: &Arc<OwnedTables>,
@@ -169,26 +168,6 @@ pub async fn start(
     };
     service.start(sources).await?;
     Ok(Started(service))
-}
-
-/// `internal.storageCleanup.sweep`: Node decides when, this process sweeps.
-pub async fn sweep(
-    vcs: &Arc<VcsState>,
-    tables: &Arc<OwnedTables>,
-    payload: &Value,
-) -> Result<Value, Failure> {
-    let die = |error: CleanupError| Failure::Die(json!(error.reason()));
-    let trigger = match payload["trigger"].as_str() {
-        Some("automatic") => Trigger::Automatic,
-        Some("manual") => Trigger::Manual,
-        _ => return Err(Failure::Die(json!("Expected a trigger"))),
-    };
-    ensure_ours(tables, Caller::Node).await?;
-    let service = cleanup(vcs, tables).await.map_err(die)?;
-    let report = service.run(trigger).await.map_err(die)?;
-    let report = encode_report(&report).map_err(|error| die(failed(error)))?;
-    let (waiting, kept) = service.waiting();
-    Ok(json!({ "report": report, "waiting": waiting, "kept": kept }))
 }
 
 async fn settings_of(node: &Arc<NodeCalls>) -> Result<ServerSettings, CleanupError> {
