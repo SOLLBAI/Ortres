@@ -1,0 +1,41 @@
+{
+  "preferences": {
+    "ortres:theme": "system",
+    "ortres:theme-appearance-mode": "light",
+    "ortres:theme-halves:v1": { "light": "harbor-light", "dark": "harbor-storm" },
+    "ortres:themes:v1": [
+      {
+        "id": "aurora",
+        "label": "Aurora",
+        "appearance": "light",
+        "colors": { "canvas": "#f4fbf8", "surface": "#ffffff", "sidebar": "#e6f4ee", "accent": "#0f766e", "messageAction": "#0f766e" }
+      },
+      {
+        "id": "harbor-light",
+        "label": "Harbor Light",
+        "appearance": "light",
+        "collection": { "id": "harbor", "label": "Harbor" },
+        "colors": { "canvas": "#fbfcfe", "surface": "#ffffff", "sidebar": "#eef3fa", "accent": "#2563eb", "messageAction": "#2563eb" }
+      },
+      {
+        "id": "harbor-dark",
+        "label": "Harbor Dark",
+        "appearance": "dark",
+        "collection": { "id": "harbor", "label": "Harbor" },
+        "colors": { "canvas": "#0f172a", "surface": "#1e293b", "sidebar": "#0b1220", "accent": "#60a5fa", "messageAction": "#60a5fa" }
+      },
+      {
+        "id": "harbor-storm",
+        "label": "Harbor Storm",
+        "appearance": "dark",
+        "collection": { "id": "harbor", "label": "Harbor" },
+        "colors": { "canvas": "#16161d", "surface": "#22222c", "sidebar": "#101016", "accent": "#a78bfa", "messageAction": "#a78bfa" }
+      }
+    ]
+  },
+  "config": {
+    "environmentThemes": [
+      { "id": "team-sunrise", "name": "Team Sunrise", "appearance": "light", "canvas": "#fffaf0", "accent": "#c2410c" }
+    ]
+  }
+}

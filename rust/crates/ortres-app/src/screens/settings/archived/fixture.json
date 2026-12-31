@@ -1,70 +1,72 @@
 {
-  "nowMs": 1737036000000,
-  "scope": {
-    "kind": "all",
-    "members": [],
-    "environmentIds": ["env-local", "env-remote"]
-  },
+  "now": 1737036000000,
   "environments": [
-    { "environmentId": "env-local", "label": "This device", "displayUrl": "" },
-    { "environmentId": "env-remote", "label": "This device", "displayUrl": "https://remote.example.invalid" }
-  ],
-  "projectGroups": [
     {
-      "projectKey": "group-shop",
-      "displayName": "Shop",
-      "memberProjectRefs": [
-        { "environmentId": "env-local", "projectId": "project-shop" },
-        { "environmentId": "env-remote", "projectId": "project-shop-remote" }
-      ]
-    }
-  ],
-  "snapshots": [
-    {
-      "environmentId": "env-local",
+      "key": "local",
+      "label": "Workstation",
       "snapshot": {
+        "schemaVersion": 1,
+        "snapshotSequence": 42,
         "projects": [
           { "id": "project-shop", "title": "Shop" },
-          { "id": "project-docs", "title": "Docs" }
+          { "id": "project-docs", "title": "Docs" },
+          { "id": "project-empty", "title": "Nothing archived" }
         ],
         "threads": [
           {
             "id": "thread-1",
             "projectId": "project-shop",
             "title": "Tidy the cart total",
-            "archivedAt": "2025-01-16T08:00:00.000Z",
-            "createdAt": "2025-01-14T09:00:00.000Z"
+            "archivedAt": "2025-01-15T08:00:00.000Z",
+            "createdAt": "2025-01-14T09:00:00.000Z",
+            "lineage": { "parentThreadId": null, "relationshipToParent": null }
+          },
+          {
+            "id": "thread-4",
+            "projectId": "project-shop",
+            "title": "Round prices in the summary the same way on every page of the checkout",
+            "archivedAt": "2025-01-16T13:35:00.000Z",
+            "createdAt": "2025-01-14T09:00:00.000Z",
+            "tags": ["private"],
+            "lineage": { "parentThreadId": null, "relationshipToParent": null }
+          },
+          {
+            "id": "thread-5",
+            "projectId": "project-shop",
+            "title": "Check the rounding",
+            "archivedAt": "2025-01-14T10:00:00.000Z",
+            "createdAt": "2025-01-14T09:30:00.000Z",
+            "lineage": { "parentThreadId": "thread-4", "relationshipToParent": "subagent" }
           },
           {
             "id": "thread-2",
             "projectId": "project-docs",
             "title": "Rewrite the setup steps",
             "archivedAt": "2025-01-15T12:00:00.000Z",
-            "createdAt": "2025-01-13T10:00:00.000Z"
+            "createdAt": "2025-01-13T10:00:00.000Z",
+            "lineage": { "parentThreadId": null, "relationshipToParent": null }
           }
         ]
       }
     },
     {
-      "environmentId": "env-remote",
+      "key": "vps",
+      "label": "Build server",
       "snapshot": {
-        "projects": [
-          { "id": "project-shop-remote", "title": "Shop (remote)" }
-        ],
+        "schemaVersion": 1,
+        "snapshotSequence": 7,
+        "projects": [{ "id": "project-shop", "title": "Shop" }],
         "threads": [
           {
             "id": "thread-3",
-            "projectId": "project-shop-remote",
+            "projectId": "project-shop",
             "title": "Fix the receipt layout",
             "archivedAt": "2025-01-16T09:00:00.000Z",
-            "createdAt": "2025-01-15T11:00:00.000Z"
+            "createdAt": "2025-01-15T11:00:00.000Z",
+            "lineage": { "parentThreadId": null, "relationshipToParent": null }
           }
         ]
       }
     }
-  ],
-  "isLoading": false,
-  "error": null,
-  "canWrite": true,
-  "disconnected": false
+  ]
 }

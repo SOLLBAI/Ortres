@@ -163,9 +163,11 @@ fn blue_orange_diff_uses_blue_additions_and_orange_deletions() {
     );
 }
 
-/// Recorded server data in a screen's tests carries label colours of its own.
+/// Recorded server data in a screen's tests carries label colours of its own, and the theme editor
+/// reads and writes the colours of theme files.
 fn names_app_colours(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|ext| ext == "rs")
+        && !path.components().any(|part| part.as_os_str() == "themes")
         && path.file_name().is_some_and(|name| name != "tests.rs")
 }
 

@@ -1,0 +1,71 @@
+{
+  "configs": [
+    {
+      "environment": {
+        "environmentId": "environment-local",
+        "label": "Workstation",
+        "platform": { "os": "linux", "arch": "x64", "machine": "desktop" },
+        "capabilities": { "peerLinks": true, "peerLinkPairingCodes": true }
+      },
+      "settings": { "linkedEnvironmentsEnabled": true, "environmentIcon": null }
+    },
+    {
+      "environment": {
+        "environmentId": "environment-vps",
+        "label": "Build server",
+        "platform": { "os": "linux", "arch": "x64", "machine": "server" },
+        "capabilities": { "peerLinks": true, "peerLinkPairingCodes": true }
+      },
+      "settings": { "linkedEnvironmentsEnabled": false, "environmentIcon": "cloud" },
+      "directEndpoints": [
+        { "httpBaseUrl": "http://127.0.0.1:3773" },
+        { "httpBaseUrl": "http://100.64.0.7:3773" },
+        { "httpBaseUrl": "http://10.0.0.7:3773" }
+      ]
+    }
+  ],
+  "session": {
+    "authenticated": true,
+    "scopes": [
+      "orchestration:read",
+      "orchestration:operate",
+      "settings:write",
+      "terminal:read",
+      "terminal:operate",
+      "filesystem:read",
+      "access:read"
+    ]
+  },
+  "links": [
+    {
+      "environmentId": "environment-vps",
+      "label": "Build server",
+      "urls": ["http://100.64.0.7:3773", "http://10.0.0.7:3773"],
+      "access": "full-access",
+      "expiresAt": "2026-10-01T12:00:00.000Z",
+      "lastReachedAt": "2026-09-03T11:58:00.000Z",
+      "lastError": null,
+      "status": "reachable"
+    },
+    {
+      "environmentId": "environment-gpu",
+      "label": "GPU box",
+      "urls": ["https://gpu.example.ts.net"],
+      "access": "approval-required",
+      "expiresAt": "2026-09-05T12:00:00.000Z",
+      "lastReachedAt": "2026-09-03T11:58:00.000Z",
+      "lastError": null,
+      "status": "reachable"
+    },
+    {
+      "environmentId": "environment-lab",
+      "label": "Lab",
+      "urls": ["http://192.168.1.40:3773"],
+      "access": "read-only",
+      "expiresAt": "2026-10-01T12:00:00.000Z",
+      "lastReachedAt": null,
+      "lastError": null,
+      "status": "unreachable"
+    }
+  ]
+}

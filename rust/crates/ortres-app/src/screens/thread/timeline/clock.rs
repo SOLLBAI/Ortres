@@ -77,7 +77,7 @@ fn wall(ms: i64) -> Wall {
 /// How far this computer's clock is ahead of UTC at `ms`. A date without a zone is local time,
 /// so reading the UTC time as one gives the offset; the second pass is right after a change to
 /// or from summer time.
-fn local_offset(ms: i64) -> i64 {
+pub fn local_offset(ms: i64) -> i64 {
     let offset_of = |local: i64| {
         let at = wall(local);
         let text = format!(

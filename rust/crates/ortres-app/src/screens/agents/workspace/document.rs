@@ -83,7 +83,7 @@ pub fn is_deleted(group: &Value) -> bool {
 }
 
 pub fn millis(iso: &str) -> Option<i64> {
-    crate::screens::settings::archived::parse_iso_millis(iso).and_then(|at| i64::try_from(at).ok())
+    ortres_shared::date_parse::date_parse(iso)
 }
 
 pub fn deletion_remaining_ms(group: &Value, now: i64) -> i64 {

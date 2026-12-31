@@ -10,7 +10,8 @@ impl AccessToken {
         Self(Arc::from(token.as_ref().trim()))
     }
 
-    pub(super) fn expose(&self) -> &str {
+    /// Only for a request to its own environment and for the file that keeps it.
+    pub fn expose(&self) -> &str {
         &self.0
     }
 }

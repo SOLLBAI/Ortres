@@ -1,58 +1,71 @@
 {
-  "recordedFrom": "apps/web/src/components/settings/AgentAssetsSettings.tsx (S22, issue #4186)",
-  "recordedAt": "2026-12-30",
-  "environmentId": "env-fixture",
-  "libraryPath": "/app/library",
-  "skills": [
-    {
-      "name": "release-checklist",
-      "slug": "release-checklist",
-      "description": "Run the release checklist before tagging.",
-      "directory": "/app/library/skills/release-checklist",
-      "origin": "library",
-      "source": "Library"
-    },
-    {
-      "name": "Project Notes",
-      "slug": "project-notes",
-      "description": null,
-      "directory": "/workspace/demo/.claude/skills/project-notes",
-      "origin": "project",
-      "source": "Project"
-    }
-  ],
-  "mcpServers": [
-    {
-      "name": "docs-search",
-      "url": "https://mcp.example.test/sse",
-      "command": null,
-      "transport": "http",
-      "path": "/app/library/mcp.json",
-      "origin": "library",
-      "source": "Library",
-      "disabled": false
-    },
-    {
-      "name": "local-tools",
-      "url": null,
-      "command": "node demo-server.mjs",
-      "transport": "stdio",
-      "path": "/workspace/demo/.mcp.json",
-      "origin": "project",
-      "source": "Project",
-      "disabled": true
-    }
-  ],
-  "marketplaceItems": [
-    {
-      "id": "acme/release-checklist",
-      "category": "skill",
-      "installation": { "enabled": true, "updateAvailable": true }
-    },
-    {
-      "id": "acme/project-notes",
-      "category": "skill",
-      "installation": { "enabled": true, "updateAvailable": false }
-    }
-  ]
+  "library": {
+    "skills": [
+      {
+        "name": "release-checklist",
+        "slug": "release-checklist",
+        "description": "Run the release checklist before tagging.",
+        "directory": "/app/library/skills/release-checklist",
+        "origin": "library",
+        "source": "Library"
+      },
+      {
+        "name": "Project Notes",
+        "slug": "project-notes",
+        "description": null,
+        "directory": "/workspace/demo/.claude/skills/project-notes",
+        "origin": "project",
+        "source": "Project"
+      },
+      {
+        "name": "Release notes",
+        "slug": "release-notes",
+        "description": "Write release notes from merged pull requests.",
+        "directory": "/workspace/demo/.codex/skills/release-notes",
+        "origin": "harness",
+        "source": "Codex"
+      }
+    ],
+    "mcpServers": [
+      {
+        "name": "docs-search",
+        "url": "https://mcp.example.test/sse",
+        "command": null,
+        "transport": "http",
+        "path": "/app/library/mcp.json",
+        "origin": "library",
+        "source": "Library",
+        "disabled": false
+      },
+      {
+        "name": "local-tools",
+        "url": null,
+        "command": "node demo-server.mjs",
+        "transport": "stdio",
+        "path": "/workspace/demo/.mcp.json",
+        "origin": "project",
+        "source": "Project",
+        "disabled": true
+      }
+    ],
+    "libraryPath": "/app/library"
+  },
+  "marketplace": {
+    "items": [
+      {
+        "id": "skills:release-checklist",
+        "category": "skill",
+        "installation": {
+          "updateAvailable": true
+        }
+      },
+      {
+        "id": "skills:project-notes",
+        "category": "skill",
+        "installation": {
+          "updateAvailable": false
+        }
+      }
+    ]
+  }
 }

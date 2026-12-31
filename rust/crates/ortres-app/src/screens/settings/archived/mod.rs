@@ -1,1062 +1,502 @@
-//! Settings → Archived, following the web panel `ArchivedThreadsPanel.tsx`.
-//!
-//! The screen reads only recorded snapshot data from `fixture.json`, keeps every mutation in
-//! `perform_action` (one callback for unarchive/delete plus one refresh callback), and draws only
-//! the rows near the current scroll position. Colours, type sizes and radii come from `Theme`
-//! (F2) and controls from `crate::ui` (F3).
+//! Settings → Archive (S8): `ArchivedThreadsPanel.tsx`.
 
-pub mod strings;
+mod rules;
+mod strings;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
-use std::ops::Range;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use gpui_kit::component::IconName;
+use gpui_kit::assets::IconName;
+use gpui_kit::component::menu::{ContextMenuExt as _, PopupMenuItem};
 use gpui_kit::*;
-use serde_json::Value;
+use ortres_client::connection::ConnectionStatus;
+use ortres_client::thread_commands::uuid_v4;
+use serde_json::{Value, json};
 
+use super::connected::{Notice, ServerState};
+use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
-    ButtonSize, ButtonVariant, IconButton, SettingsPageContainer, SettingsRow, SettingsSection,
-    Spinner, SpinnerSize, SpinnerTone, ToastData, ToastPosition, ToastStack, ToastType,
+    AlertDialog, ButtonSize, ButtonVariant, IconButton, SettingsPageContainer, SettingsRow,
+    SettingsSection, Spinner, SpinnerSize, SpinnerTone,
 };
 
-pub use strings as copy;
+use rules::{Group, Page, Thread, filterable, groups, hidden_tags};
+use strings as copy;
+pub use strings::ago;
 
-/// The chunk size used by the web panel.
-pub const ARCHIVED_ROW_CHUNK_SIZE: usize = 50;
-/// Estimated height of one archived row in pixels, matching the web panel.
-pub const ESTIMATED_ARCHIVED_ROW_PX: f32 = 67.0;
-/// How far outside the viewport a chunk stays mounted, matching the web panel.
-pub const ARCHIVED_OVERSCAN_PX: f32 = 1200.0;
+/// Every row has this height, so the ones out of sight need not be drawn to know their place.
+const ROW_HEIGHT: f32 = 67.;
+/// A title, the gap below it and the gap to the next group.
+const TITLE_HEIGHT: f32 = 70.;
+const OVERSCAN: f32 = 600.;
 
-/// The archived actions shown by the panel and its context menu.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ArchiveAction {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
     Unarchive,
     Delete,
 }
 
-impl ArchiveAction {
-    pub fn label(self) -> &'static str {
+impl Action {
+    fn label(self) -> &'static str {
         match self {
             Self::Unarchive => copy::UNARCHIVE,
             Self::Delete => copy::DELETE,
         }
     }
 
-    pub fn thread_label(self, title: &str) -> String {
+    fn command(self) -> &'static str {
         match self {
-            Self::Unarchive => copy::UNARCHIVE_THREAD.replace("{title}", title),
-            Self::Delete => copy::DELETE_THREAD.replace("{title}", title),
+            Self::Unarchive => "thread.unarchive",
+            Self::Delete => "thread.delete",
         }
     }
 
-    pub fn failure_title(self) -> &'static str {
+    fn failure(self) -> &'static str {
         match self {
-            Self::Unarchive => copy::FAILED_TO_UNARCHIVE,
-            Self::Delete => copy::FAILED_TO_DELETE,
+            Self::Unarchive => copy::UNARCHIVE_FAILED,
+            Self::Delete => copy::DELETE_FAILED,
         }
     }
-
-    pub fn destructive(self) -> bool {
-        matches!(self, Self::Delete)
-    }
 }
 
-/// The normalized result of one archive command. The web helpers
-/// `isAtomCommandInterrupted`, `settlePromise` and `squashAtomCommandFailure` are not present in
-/// `rust/crates/ortres-client` or `rust/crates/ortres-types`; the screen receives their normalized
-/// outcome through this callback instead of copying them.
-#[derive(Clone, PartialEq, Eq, Debug)]
-pub enum ActionOutcome {
-    Success,
-    Failure(String),
-    Interrupted,
-}
-
-pub type OnArchiveAction =
-    Arc<dyn Fn(&ArchivedThread, ArchiveAction) -> ActionOutcome + Send + Sync>;
-pub type OnRefresh = Arc<dyn Fn() + Send + Sync>;
-
-#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
-pub enum ScopeKind {
-    #[default]
-    All,
-    Project,
-    Checkout,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScopeMember {
-    pub environment_id: String,
-    pub id: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SettingsScope {
-    pub kind: ScopeKind,
-    pub members: Vec<ScopeMember>,
-    pub environment_ids: Vec<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ScopeEnvironment {
-    pub environment_id: String,
-    pub label: String,
-    pub display_url: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ProjectRef {
-    pub environment_id: String,
-    pub project_id: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LogicalProjectGroup {
-    pub project_key: String,
-    pub display_name: String,
-    pub member_project_refs: Vec<ProjectRef>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArchivedProject {
-    pub id: String,
-    pub title: String,
-    pub environment_id: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SnapshotThread {
-    pub id: String,
-    pub project_id: String,
-    pub title: String,
-    pub archived_at: Option<String>,
-    pub created_at: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ArchivedSnapshot {
-    pub projects: Vec<SnapshotProject>,
-    pub threads: Vec<SnapshotThread>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SnapshotProject {
-    pub id: String,
-    pub title: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArchivedSnapshotEntry {
-    pub environment_id: String,
-    pub snapshot: ArchivedSnapshot,
-}
-
-/// A thread presented by its snapshot. `presentThreadShell` is not available in
-/// `rust/crates/ortres-client` or `rust/crates/ortres-types` (the desktop sidebar has its own
-/// copy); the fixture therefore carries the presented fields the panel reads.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArchivedThread {
-    pub id: String,
-    pub project_id: String,
-    pub environment_id: String,
-    pub title: String,
-    pub archived_at: Option<String>,
-    pub created_at: String,
-    pub environment_label: String,
-}
-
-impl ArchivedThread {
-    pub fn scoped_key(&self) -> String {
-        format!("{}:{}", self.environment_id, self.id)
-    }
-
-    pub fn archived_timestamp(&self) -> &str {
-        self.archived_at.as_deref().unwrap_or(&self.created_at)
-    }
-
-    pub fn description(&self, has_multiple_environments: bool, now_ms: u64) -> String {
-        let archived = relative_label(self.archived_timestamp(), now_ms).unwrap_or_default();
-        let created = relative_label(&self.created_at, now_ms).unwrap_or_default();
-        let prefix = if has_multiple_environments {
-            format!("{} · ", self.environment_label)
-        } else {
-            String::new()
-        };
-        format!(
-            "{prefix}{} {archived} · {} {created}",
-            copy::ARCHIVED,
-            copy::CREATED
-        )
-    }
-}
-
-/// One project's archived rows, ready to draw.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ArchivedGroup {
-    pub key: String,
-    pub project: ArchivedProject,
-    pub title: String,
-    pub threads: Vec<ArchivedThread>,
-    pub first_row: usize,
-}
-
-/// The visible state the panel presents.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ArchivedViewState {
+enum Answer {
     Loading,
-    Empty,
+    Loaded(Value),
     Failed,
-    NoPermission,
-    Disconnected,
-    Ready,
 }
 
-#[derive(Clone, Debug)]
-pub struct ArchivedModel {
-    pub scope: SettingsScope,
-    pub environments: Vec<ScopeEnvironment>,
-    pub project_groups: Vec<LogicalProjectGroup>,
-    pub snapshots: Vec<ArchivedSnapshotEntry>,
-    pub is_loading: bool,
-    pub error: Option<String>,
-    pub can_write: bool,
-    pub can_read: bool,
-    pub disconnected: bool,
-    pub now_ms: u64,
-    pub pending_keys: BTreeSet<String>,
-    pub toasts: Vec<ToastData>,
-}
-
-impl ArchivedModel {
-    pub fn from_fixture(value: &Value) -> Self {
-        let scope = value
-            .get("scope")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({}));
-        let kind = match scope.get("kind").and_then(Value::as_str) {
-            Some("project") => ScopeKind::Project,
-            Some("checkout") => ScopeKind::Checkout,
-            _ => ScopeKind::All,
-        };
-        let members = scope
-            .get("members")
-            .and_then(Value::as_array)
-            .map(|members| {
-                members
-                    .iter()
-                    .filter_map(|member| {
-                        Some(ScopeMember {
-                            environment_id: member
-                                .get("environmentId")
-                                .and_then(Value::as_str)?
-                                .to_owned(),
-                            id: member.get("id").and_then(Value::as_str)?.to_owned(),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let environment_ids = scope
-            .get("environmentIds")
-            .and_then(Value::as_array)
-            .map(|ids| {
-                ids.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let environments = value
-            .get("environments")
-            .and_then(Value::as_array)
-            .map(|environments| {
-                environments
-                    .iter()
-                    .filter_map(|environment| {
-                        Some(ScopeEnvironment {
-                            environment_id: environment
-                                .get("environmentId")
-                                .and_then(Value::as_str)?
-                                .to_owned(),
-                            label: environment.get("label").and_then(Value::as_str)?.to_owned(),
-                            display_url: environment
-                                .get("displayUrl")
-                                .and_then(Value::as_str)
-                                .filter(|url| !url.is_empty())
-                                .map(str::to_owned),
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let project_groups = value
-            .get("projectGroups")
-            .and_then(Value::as_array)
-            .map(|groups| {
-                groups
-                    .iter()
-                    .filter_map(|group| {
-                        let member_project_refs = group
-                            .get("memberProjectRefs")
-                            .and_then(Value::as_array)?
-                            .iter()
-                            .filter_map(|reference| {
-                                Some(ProjectRef {
-                                    environment_id: reference
-                                        .get("environmentId")
-                                        .and_then(Value::as_str)?
-                                        .to_owned(),
-                                    project_id: reference
-                                        .get("projectId")
-                                        .and_then(Value::as_str)?
-                                        .to_owned(),
-                                })
-                            })
-                            .collect();
-                        Some(LogicalProjectGroup {
-                            project_key: group
-                                .get("projectKey")
-                                .and_then(Value::as_str)?
-                                .to_owned(),
-                            display_name: group
-                                .get("displayName")
-                                .and_then(Value::as_str)?
-                                .to_owned(),
-                            member_project_refs,
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let snapshots = value
-            .get("snapshots")
-            .and_then(Value::as_array)
-            .map(|entries| {
-                entries
-                    .iter()
-                    .filter_map(|entry| {
-                        let environment_id = entry
-                            .get("environmentId")
-                            .and_then(Value::as_str)?
-                            .to_owned();
-                        let snapshot = entry.get("snapshot")?;
-                        let projects = snapshot
-                            .get("projects")
-                            .and_then(Value::as_array)
-                            .map(|projects| {
-                                projects
-                                    .iter()
-                                    .filter_map(|project| {
-                                        Some(SnapshotProject {
-                                            id: project
-                                                .get("id")
-                                                .and_then(Value::as_str)?
-                                                .to_owned(),
-                                            title: project
-                                                .get("title")
-                                                .and_then(Value::as_str)?
-                                                .to_owned(),
-                                        })
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        let threads = snapshot
-                            .get("threads")
-                            .and_then(Value::as_array)
-                            .map(|threads| {
-                                threads
-                                    .iter()
-                                    .filter_map(|thread| {
-                                        Some(SnapshotThread {
-                                            id: thread
-                                                .get("id")
-                                                .and_then(Value::as_str)?
-                                                .to_owned(),
-                                            project_id: thread
-                                                .get("projectId")
-                                                .and_then(Value::as_str)?
-                                                .to_owned(),
-                                            title: thread
-                                                .get("title")
-                                                .and_then(Value::as_str)?
-                                                .to_owned(),
-                                            archived_at: thread
-                                                .get("archivedAt")
-                                                .and_then(Value::as_str)
-                                                .map(str::to_owned),
-                                            created_at: thread
-                                                .get("createdAt")
-                                                .and_then(Value::as_str)?
-                                                .to_owned(),
-                                        })
-                                    })
-                                    .collect()
-                            })
-                            .unwrap_or_default();
-                        Some(ArchivedSnapshotEntry {
-                            environment_id,
-                            snapshot: ArchivedSnapshot { projects, threads },
-                        })
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        Self {
-            scope: SettingsScope {
-                kind,
-                members,
-                environment_ids,
-            },
-            environments,
-            project_groups,
-            snapshots,
-            is_loading: value
-                .get("isLoading")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            error: value
-                .get("error")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-            can_write: value
-                .get("canWrite")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            can_read: value
-                .get("canRead")
-                .and_then(Value::as_bool)
-                .unwrap_or(true),
-            disconnected: value
-                .get("disconnected")
-                .and_then(Value::as_bool)
-                .unwrap_or(false),
-            now_ms: value.get("nowMs").and_then(Value::as_u64).unwrap_or(0),
-            pending_keys: BTreeSet::new(),
-            toasts: Vec::new(),
-        }
-    }
-
-    pub fn recorded() -> Self {
-        Self::from_fixture(
-            &serde_json::from_str(include_str!("fixture.json")).unwrap_or(Value::Null),
-        )
-    }
-
-    pub fn view_state(&self) -> ArchivedViewState {
-        if self.is_loading {
-            ArchivedViewState::Loading
-        } else if self.disconnected {
-            ArchivedViewState::Disconnected
-        } else if self.error.is_some() {
-            ArchivedViewState::Failed
-        } else if !self.can_read {
-            ArchivedViewState::NoPermission
-        } else if self.groups().is_empty() {
-            ArchivedViewState::Empty
-        } else {
-            ArchivedViewState::Ready
-        }
-    }
-
-    fn environment_label(&self, environment_id: &str) -> String {
-        let environment = self
-            .environments
-            .iter()
-            .find(|environment| environment.environment_id == environment_id);
-        let Some(environment) = environment else {
-            return environment_id.to_owned();
-        };
-        let labels = scope_environment_labels(environment, &self.environments);
-        if labels.secondary.is_empty() {
-            labels.primary
-        } else {
-            format!("{} ({})", labels.primary, labels.secondary)
-        }
-    }
-
-    pub fn groups(&self) -> Vec<ArchivedGroup> {
-        let selected_project_keys = match self.scope.kind {
-            ScopeKind::Project | ScopeKind::Checkout => Some(
-                self.scope
-                    .members
-                    .iter()
-                    .map(|member| format!("{}:{}", member.environment_id, member.id))
-                    .collect::<HashSet<_>>(),
-            ),
-            ScopeKind::All => None,
-        };
-        let mut projects_by_environment_and_id: Vec<(String, ArchivedProject)> = Vec::new();
-        let mut project_index: HashMap<String, usize> = HashMap::new();
-        for entry in &self.snapshots {
-            for project in &entry.snapshot.projects {
-                let physical_key = format!("{}:{}", entry.environment_id, project.id);
-                if selected_project_keys
-                    .as_ref()
-                    .is_some_and(|keys| !keys.contains(&physical_key))
-                {
-                    continue;
-                }
-                let project = ArchivedProject {
-                    id: project.id.clone(),
-                    title: project.title.clone(),
-                    environment_id: entry.environment_id.clone(),
-                };
-                project_index.insert(physical_key.clone(), projects_by_environment_and_id.len());
-                projects_by_environment_and_id.push((physical_key, project));
-            }
-        }
-        let environment_labels: HashMap<String, String> = self
-            .environments
-            .iter()
-            .map(|environment| {
-                (
-                    environment.environment_id.clone(),
-                    self.environment_label(&environment.environment_id),
-                )
-            })
-            .collect();
-        let threads: Vec<ArchivedThread> = self
-            .snapshots
-            .iter()
-            .flat_map(|entry| {
-                entry.snapshot.threads.iter().map(|thread| ArchivedThread {
-                    id: thread.id.clone(),
-                    project_id: thread.project_id.clone(),
-                    environment_id: entry.environment_id.clone(),
-                    title: thread.title.clone(),
-                    archived_at: thread.archived_at.clone(),
-                    created_at: thread.created_at.clone(),
-                    environment_label: environment_labels
-                        .get(&entry.environment_id)
-                        .cloned()
-                        .unwrap_or_else(|| entry.environment_id.clone()),
-                })
-            })
-            .collect();
-        let has_multiple_environments = threads
-            .iter()
-            .filter(|thread| {
-                project_index
-                    .contains_key(&format!("{}:{}", thread.environment_id, thread.project_id))
-            })
-            .map(|thread| thread.environment_id.as_str())
-            .collect::<HashSet<_>>()
-            .len()
-            > 1;
-        let logical_groups_by_project_key: HashMap<String, &LogicalProjectGroup> = self
-            .project_groups
-            .iter()
-            .flat_map(|group| {
-                group.member_project_refs.iter().map(move |member| {
-                    (
-                        format!("{}:{}", member.environment_id, member.project_id),
-                        group,
-                    )
-                })
-            })
-            .collect();
-        let mut groups: Vec<ArchivedGroup> = Vec::new();
-        let mut group_index: HashMap<String, usize> = HashMap::new();
-        for (physical_project_key, project) in &projects_by_environment_and_id {
-            let project_threads: Vec<ArchivedThread> = threads
-                .iter()
-                .filter(|thread| {
-                    thread.project_id == project.id
-                        && thread.environment_id == project.environment_id
-                })
-                .cloned()
-                .collect();
-            if project_threads.is_empty() {
-                continue;
-            }
-            let logical_group = if has_multiple_environments {
-                logical_groups_by_project_key
-                    .get(physical_project_key)
-                    .copied()
-            } else {
-                None
-            };
-            let group_key = logical_group
-                .map(|group| group.project_key.clone())
-                .unwrap_or_else(|| physical_project_key.clone());
-            let title = logical_group
-                .map(|group| group.display_name.clone())
-                .unwrap_or_else(|| project.title.clone());
-            if let Some(index) = group_index.get(&group_key).copied() {
-                groups[index].threads.extend(project_threads);
-            } else {
-                group_index.insert(group_key.clone(), groups.len());
-                groups.push(ArchivedGroup {
-                    key: group_key,
-                    project: project.clone(),
-                    title,
-                    threads: project_threads,
-                    first_row: 0,
-                });
-            }
-        }
-        let mut first_row = 0;
-        for group in &mut groups {
-            group.threads.sort_by(|left, right| {
-                let left_key = left.archived_at.as_deref().unwrap_or(&left.created_at);
-                let right_key = right.archived_at.as_deref().unwrap_or(&right.created_at);
-                right_key.cmp(left_key).then_with(|| right.id.cmp(&left.id))
-            });
-            group.first_row = first_row;
-            first_row += group.threads.len();
-        }
-        groups
-    }
-
-    pub fn total_rows(&self) -> usize {
-        self.groups().iter().map(|group| group.threads.len()).sum()
-    }
-
-    pub fn is_pending(&self, thread: &ArchivedThread) -> bool {
-        self.pending_keys.contains(&thread.scoped_key())
-    }
-
-    pub fn context_menu_items() -> Vec<(&'static str, ArchiveAction, bool)> {
-        vec![
-            (copy::UNARCHIVE, ArchiveAction::Unarchive, false),
-            (copy::DELETE, ArchiveAction::Delete, true),
-        ]
-    }
-
-    fn push_failure(&mut self, title: &str, error: &str) {
-        let id = format!("archived-toast-{}", self.toasts.len());
-        let description = if error.is_empty() {
-            copy::AN_ERROR_OCCURRED.to_owned()
-        } else {
-            error.to_owned()
-        };
-        self.toasts.push(
-            ToastData::new(id, title.to_owned())
-                .type_(ToastType::Error)
-                .description(description),
-        );
-    }
-
-    /// The one action path: pending guard, callback, refresh on success, failure toast, and
-    /// pending cleanup in every outcome.
-    pub fn perform_action(
-        &mut self,
-        thread: &ArchivedThread,
-        action: ArchiveAction,
-        on_action: &OnArchiveAction,
-        on_refresh: &OnRefresh,
-    ) {
-        if !self.can_write {
-            return;
-        }
-        let key = thread.scoped_key();
-        if self.pending_keys.contains(&key) {
-            return;
-        }
-        self.pending_keys.insert(key.clone());
-        let outcome = on_action(thread, action);
-        match outcome {
-            ActionOutcome::Success => on_refresh(),
-            ActionOutcome::Failure(error) => self.push_failure(action.failure_title(), &error),
-            ActionOutcome::Interrupted => {}
-        }
-        self.pending_keys.remove(&key);
-    }
-
-    pub fn report_context_failure(&mut self, error: &str) {
-        self.push_failure(copy::ARCHIVED_THREAD_ACTION_FAILED, error);
-    }
-}
-
-/// Port of `settingsScopeEnvironmentLabels` from `settingsScopeAxis.ts`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct EnvironmentLabels {
-    pub primary: String,
-    pub secondary: String,
-}
-
-pub fn scope_environment_labels(
-    environment: &ScopeEnvironment,
-    environments: &[ScopeEnvironment],
-) -> EnvironmentLabels {
-    let duplicates: Vec<&ScopeEnvironment> = environments
-        .iter()
-        .filter(|other| {
-            other.environment_id != environment.environment_id && other.label == environment.label
-        })
-        .collect();
-    let address = environment_address(environment);
-    let secondary = if duplicates
-        .iter()
-        .any(|other| environment_address(other) == address)
-    {
-        environment
-            .display_url
-            .clone()
-            .unwrap_or_else(|| environment.environment_id.clone())
-    } else {
-        address
-    };
-    EnvironmentLabels {
-        primary: environment.label.clone(),
-        secondary: if duplicates.is_empty() {
-            String::new()
-        } else {
-            secondary
-        },
-    }
-}
-
-fn environment_address(environment: &ScopeEnvironment) -> String {
-    let Some(url) = environment.display_url.as_deref() else {
-        return environment.environment_id.clone();
-    };
-    let rest = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
-    let authority = rest.split('/').next().unwrap_or(rest);
-    let authority = authority.rsplit('@').next().unwrap_or(authority);
-    if authority.is_empty() {
-        url.to_owned()
-    } else {
-        authority.to_owned()
-    }
-}
-
-/// Rows near the viewport, with the same 1200px overscan as the web panel.
-pub fn visible_row_range(scroll_top: f32, viewport_height: f32, total_rows: usize) -> Range<usize> {
-    if total_rows == 0 {
-        return 0..0;
-    }
-    let top = (scroll_top - ARCHIVED_OVERSCAN_PX).max(0.0);
-    let bottom = (scroll_top + viewport_height + ARCHIVED_OVERSCAN_PX).max(0.0);
-    let first = ((top / ESTIMATED_ARCHIVED_ROW_PX).floor() as usize).min(total_rows);
-    let last = ((bottom / ESTIMATED_ARCHIVED_ROW_PX).ceil() as usize).min(total_rows);
-    if last <= first {
-        first..first
-    } else {
-        first..last
-    }
-}
-
-/// Parse the UTC ISO timestamps in the recorded fixture.
-pub fn parse_iso_millis(iso: &str) -> Option<u64> {
-    let (date, time) = iso.strip_suffix('Z')?.split_once('T')?;
-    let mut date_parts = date.split('-');
-    let year: i64 = date_parts.next()?.parse().ok()?;
-    let month: i64 = date_parts.next()?.parse().ok()?;
-    let day: i64 = date_parts.next()?.parse().ok()?;
-    let mut time_parts = time.split(':');
-    let hour: i64 = time_parts.next()?.parse().ok()?;
-    let minute: i64 = time_parts.next()?.parse().ok()?;
-    let seconds_part = time_parts.next()?;
-    let seconds: i64 = seconds_part.split('.').next()?.parse().ok()?;
-    let millis: i64 = seconds_part
-        .split_once('.')
-        .map(|(_, fraction)| {
-            let digits: String = fraction.chars().take(3).collect();
-            format!("{digits:0<3}").parse::<i64>().unwrap_or(0)
-        })
-        .unwrap_or(0);
-    if !(1..=12).contains(&month)
-        || !(1..=31).contains(&day)
-        || !(0..=23).contains(&hour)
-        || !(0..=59).contains(&minute)
-        || !(0..=59).contains(&seconds)
-    {
-        return None;
-    }
-    let days = days_from_civil(year, month, day);
-    let total_ms =
-        days * 86_400_000 + hour * 3_600_000 + minute * 60_000 + seconds * 1_000 + millis;
-    u64::try_from(total_ms).ok()
-}
-
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let year = year - i64::from(month <= 2);
-    let era = if year >= 0 { year } else { year - 399 } / 400;
-    let year_of_era = year - era * 400;
-    let month_index = month + if month > 2 { -3 } else { 9 };
-    let day_of_year = (153 * month_index + 2) / 5 + day - 1;
-    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * 146_097 + day_of_era - 719_468
-}
-
-pub fn relative_label(timestamp: &str, now_ms: u64) -> Option<String> {
-    let then = parse_iso_millis(timestamp)?;
-    let elapsed = now_ms.saturating_sub(then);
-    let seconds = elapsed / 1_000;
-    if seconds < 60 {
-        return Some(copy::JUST_NOW.to_owned());
-    }
-    let minutes = seconds / 60;
-    if minutes < 60 {
-        return Some(copy::MINUTES_AGO.replace("{count}", &minutes.to_string()));
-    }
-    let hours = minutes / 60;
-    if hours < 24 {
-        return Some(copy::HOURS_AGO.replace("{count}", &hours.to_string()));
-    }
-    let days = hours / 24;
-    Some(copy::DAYS_AGO.replace("{count}", &days.to_string()))
-}
+/// The settings of the tag filter, for each environment.
+type Filters = Vec<(String, Option<Vec<String>>)>;
 
 pub struct ArchivedScreen {
-    theme: Theme,
-    model: ArchivedModel,
-    on_action: OnArchiveAction,
-    on_refresh: OnRefresh,
-    scroll_top: f32,
-    viewport_height: f32,
+    is_recorded: bool,
+    now: i64,
+    answers: BTreeMap<String, Answer>,
+    filters: Filters,
+    groups: Vec<Group>,
+    pending: HashSet<(String, String)>,
+    asked: Option<Thread>,
+    notice: Option<Notice>,
+    scroll: ScrollHandle,
+    _live: Subscription,
+}
+
+fn now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis() as i64)
+}
+
+/// The connections that answer now.
+fn connected(cx: &App) -> Vec<Arc<crate::data::Environment>> {
+    let data = Live::get(cx).and_then(Live::data);
+    let mut environments = data.map(|data| data.environments()).unwrap_or_default();
+    environments.retain(|it| it.status() == ConnectionStatus::Connected);
+    environments
 }
 
 impl ArchivedScreen {
-    pub fn new(
-        theme: Theme,
-        model: ArchivedModel,
-        on_action: OnArchiveAction,
-        on_refresh: OnRefresh,
-    ) -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut this = Self {
+            is_recorded: false,
+            now: now(),
+            answers: BTreeMap::new(),
+            filters: Vec::new(),
+            groups: Vec::new(),
+            pending: HashSet::new(),
+            asked: None,
+            notice: None,
+            scroll: ScrollHandle::new(),
+            _live: cx.observe_global::<Live>(|this, cx| {
+                this.sync(cx);
+                cx.notify();
+            }),
+        };
+        this.sync(cx);
+        this
+    }
+
+    pub fn recorded(cx: &mut Context<Self>) -> Self {
+        let recorded: Value =
+            serde_json::from_str(include_str!("fixture.json")).unwrap_or_default();
+        let pages: Vec<Page> = recorded["environments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|it| Page {
+                key: it["key"].as_str().unwrap_or_default(),
+                label: it["label"].as_str().unwrap_or_default(),
+                snapshot: Some(&it["snapshot"]),
+                hidden_tags: None,
+                live: Vec::new(),
+            })
+            .collect();
         Self {
-            theme,
-            model,
-            on_action,
-            on_refresh,
-            scroll_top: 0.0,
-            viewport_height: 720.0,
+            is_recorded: true,
+            now: recorded["now"].as_i64().unwrap_or_default(),
+            groups: groups(&pages),
+            ..Self::new(cx)
         }
     }
 
-    pub fn model(&self) -> &ArchivedModel {
-        &self.model
+    /// Asks each environment once after it connects.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        if self.is_recorded {
+            return;
+        }
+        let environments = connected(cx);
+        let count = self.answers.len();
+        self.answers
+            .retain(|key, _| environments.iter().any(|it| it.id() == key));
+        let filters: Filters = environments
+            .iter()
+            .map(|it| {
+                let config = it.server_config();
+                let tags = config.and_then(|config| hidden_tags(&config["settings"]));
+                (it.id().to_owned(), tags)
+            })
+            .collect();
+        for environment in &environments {
+            if !self.answers.contains_key(environment.id()) {
+                self.load(environment.id().to_owned(), cx);
+            }
+        }
+        if count != self.answers.len() || filters != self.filters {
+            self.filters = filters;
+            self.regroup(cx);
+        }
     }
 
-    pub fn scroll_top(&self) -> f32 {
-        self.scroll_top
+    fn load(&mut self, key: String, cx: &mut Context<Self>) {
+        self.answers.entry(key.clone()).or_insert(Answer::Loading);
+        let environment = key.clone();
+        live::run(
+            cx,
+            move |data| async move {
+                let method = "orchestration.getArchivedShellSnapshot";
+                data.call(Some(&environment), method, json!({})).await
+            },
+            move |this: &mut Self, result, cx| {
+                let answer = result.map_or(Answer::Failed, Answer::Loaded);
+                this.answers.insert(key, answer);
+                this.regroup(cx);
+            },
+        );
     }
 
-    pub fn scroll_to(&mut self, scroll_top: f32) {
-        self.scroll_top = scroll_top.max(0.0);
-    }
-
-    pub fn scroll_by(&mut self, delta: f32) {
-        self.scroll_top = (self.scroll_top + delta).max(0.0);
-    }
-
-    pub fn page_down(&mut self) {
-        self.scroll_by(self.viewport_height * 0.9);
-    }
-
-    pub fn page_up(&mut self) {
-        self.scroll_by(-self.viewport_height * 0.9);
-    }
-
-    pub fn home(&mut self) {
-        self.scroll_to(0.0);
-    }
-
-    pub fn end(&mut self) {
-        let max_scroll = (self.model.total_rows() as f32 * ESTIMATED_ARCHIVED_ROW_PX
-            - self.viewport_height)
-            .max(0.0);
-        self.scroll_to(max_scroll);
-    }
-
-    pub fn visible_range(&self) -> Range<usize> {
-        visible_row_range(
-            self.scroll_top,
-            self.viewport_height,
-            self.model.total_rows(),
-        )
-    }
-
-    fn act(&mut self, thread: ArchivedThread, action: ArchiveAction, cx: &mut Context<Self>) {
-        self.model
-            .perform_action(&thread, action, &self.on_action, &self.on_refresh);
+    fn regroup(&mut self, cx: &mut Context<Self>) {
+        let environments = connected(cx);
+        let named: Vec<(String, Vec<_>)> = environments
+            .iter()
+            .map(|it| {
+                let config = it.server_config();
+                let label = config
+                    .as_ref()
+                    .and_then(|config| config["environment"]["label"].as_str())
+                    .unwrap_or(it.id());
+                let shell = it.shell();
+                let snapshot = shell.as_ref().and_then(|shell| shell.snapshot.as_ref());
+                let threads = snapshot.map_or(&[][..], |snapshot| snapshot.threads.as_slice());
+                let live = threads.iter().map(|row| filterable(row.value()));
+                (label.to_owned(), live.collect())
+            })
+            .collect();
+        let pages: Vec<Page> = environments
+            .iter()
+            .zip(&named)
+            .map(|(it, (label, live))| Page {
+                key: it.id(),
+                label,
+                snapshot: match self.answers.get(it.id()) {
+                    Some(Answer::Loaded(snapshot)) => Some(snapshot),
+                    _ => None,
+                },
+                hidden_tags: it
+                    .server_config()
+                    .and_then(|config| hidden_tags(&config["settings"])),
+                live: live.clone(),
+            })
+            .collect();
+        self.groups = groups(&pages);
+        self.now = now();
         cx.notify();
     }
 
-    fn action_button(
-        &self,
-        thread: &ArchivedThread,
-        action: ArchiveAction,
-        cx: &mut Context<Self>,
-    ) -> IconButton {
-        let key = thread.scoped_key();
-        let pending = self.model.is_pending(thread);
-        let disabled = pending || !self.model.can_write;
-        let icon = match action {
-            ArchiveAction::Unarchive => IconName::Undo,
-            ArchiveAction::Delete => IconName::Delete,
-        };
-        let variant = if action.destructive() {
-            ButtonVariant::DestructiveOutline
+    fn ask(&mut self, action: Action, thread: &Thread, cx: &mut Context<Self>) {
+        let is_asked = action == Action::Delete
+            && Live::get(cx)
+                .is_none_or(|live| live.preferences().values()["confirmThreadDelete"] != false);
+        if is_asked {
+            self.asked = Some(thread.clone());
+            cx.notify();
         } else {
-            ButtonVariant::Outline
+            self.act(action, thread, cx);
+        }
+    }
+
+    fn act(&mut self, action: Action, thread: &Thread, cx: &mut Context<Self>) {
+        let pending = (thread.key.clone(), thread.id.clone());
+        let Ok(command) = uuid_v4() else {
+            return;
         };
-        let thread_for_click = thread.clone();
-        IconButton::new(format!("archived-{action:?}-{key}"), icon)
-            .label(action.thread_label(&thread.title))
-            .tooltip(action.label())
-            .variant(variant)
-            .size(ButtonSize::IconSm)
-            .disabled(disabled)
-            .on_click(
-                cx.listener(move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx| {
-                    this.act(thread_for_click.clone(), action, cx);
-                }),
+        if !self.pending.insert(pending.clone()) {
+            return;
+        }
+        cx.notify();
+        let payload = json!({
+            "type": action.command(),
+            "commandId": command,
+            "threadId": thread.id,
+        });
+        let key = thread.key.clone();
+        live::run(
+            cx,
+            move |data| async move {
+                data.call(Some(&key), "orchestration.dispatchCommand", payload)
+                    .await
+            },
+            move |this: &mut Self, result, cx| {
+                this.pending.remove(&pending);
+                match result {
+                    Ok(_) => this.load(pending.0, cx),
+                    Err(error) => this.notice = Some(Notice::error(action.failure(), error)),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn row(&self, thread: &Thread, is_first: bool, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let elapsed = |at: i64| copy::ago(self.now - at);
+        let environment = thread.environment.as_ref();
+        let description = format!(
+            "{}Archived {} · Created {}",
+            environment.map_or(String::new(), |it| format!("{it} · ")),
+            elapsed(thread.archived_at),
+            elapsed(thread.created_at)
+        );
+        let id = format!("{}:{}", thread.key, thread.id);
+        let is_pending = self
+            .pending
+            .contains(&(thread.key.clone(), thread.id.clone()));
+        let button = |action: Action, icon: IconName, variant: ButtonVariant| {
+            let target = thread.clone();
+            IconButton::new(format!("{}-{id}", action.label()), icon)
+                .label(format!("{} {}", action.label(), thread.title))
+                .tooltip(action.label())
+                .variant(variant)
+                .size(ButtonSize::IconSm)
+                .disabled(is_pending)
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    this.ask(action, &target, cx);
+                }))
+        };
+        let (screen, target) = (cx.weak_entity(), thread.clone());
+        let row = div()
+            .id(ElementId::Name(id.clone().into()))
+            .flex()
+            .items_center()
+            .gap_8()
+            .size_full()
+            .px_4()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap_1()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(thread.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .text_color(theme.colors.muted_foreground)
+                            .child(description),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .gap_2()
+                    .child(button(
+                        Action::Unarchive,
+                        IconName::ArchiveX,
+                        ButtonVariant::Outline,
+                    ))
+                    .child(button(
+                        Action::Delete,
+                        IconName::Trash,
+                        ButtonVariant::DestructiveOutline,
+                    )),
+            )
+            .context_menu(move |menu, _, _| {
+                [Action::Unarchive, Action::Delete]
+                    .into_iter()
+                    .fold(menu, |menu, action| {
+                        let (screen, target) = (screen.clone(), target.clone());
+                        menu.item(
+                            PopupMenuItem::new(action.label()).on_click(move |_, _, cx| {
+                                let _ = screen.update(cx, |this, cx| this.ask(action, &target, cx));
+                            }),
+                        )
+                    })
+            });
+        let line = if is_first {
+            theme.colors.border.opacity(0.)
+        } else {
+            theme.colors.border.opacity(0.5)
+        };
+        div()
+            .h(px(ROW_HEIGHT))
+            .w_full()
+            .border_t_1()
+            .border_color(line)
+            .child(row)
+    }
+
+    /// The rows of one group near the visible part, with the room of the others.
+    fn section(
+        &self,
+        group: &Group,
+        top: f32,
+        view: &std::ops::Range<f32>,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> SettingsSection {
+        let near = near(group.threads.len(), top, view);
+        let rows = group.threads[near.clone()]
+            .iter()
+            .enumerate()
+            .map(|(at, thread)| self.row(thread, near.start + at == 0, theme, cx));
+        let room = |rows: usize| div().h(px(rows as f32 * ROW_HEIGHT));
+        SettingsSection::new(group.id.clone(), group.title.clone())
+            .icon(gpui_kit::component::IconName::Folder)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .child(room(near.start))
+                    .children(rows)
+                    .child(room(group.threads.len() - near.end)),
             )
     }
-}
 
-impl Render for ArchivedScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme.clone();
-        let state = self.model.view_state();
-        let mut page = SettingsPageContainer::new("settings-archived-page");
-
-        if state == ArchivedViewState::Ready {
-            let groups = self.model.groups();
-            let range = visible_row_range(
-                self.scroll_top,
-                self.viewport_height,
-                groups.iter().map(|group| group.threads.len()).sum(),
-            );
-            let has_multiple_environments = groups
-                .iter()
-                .flat_map(|group| group.threads.iter())
-                .map(|thread| thread.environment_id.as_str())
-                .collect::<HashSet<_>>()
-                .len()
-                > 1;
-            for (index, group) in groups.iter().enumerate() {
-                let mut section = SettingsSection::new(
-                    if index == 0 {
-                        copy::ARCHIVE_SEARCH_TARGET.to_owned()
-                    } else {
-                        format!("archived-{}", group.key)
-                    },
-                    group.title.clone(),
-                )
-                .icon(IconName::Folder);
-                let mut rows_in_section = 0usize;
-                for (offset, thread) in group.threads.iter().enumerate() {
-                    let row_index = group.first_row + offset;
-                    if !range.contains(&row_index) {
-                        continue;
-                    }
-                    rows_in_section += 1;
-                    let control = div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(self.action_button(thread, ArchiveAction::Unarchive, cx))
-                        .child(self.action_button(thread, ArchiveAction::Delete, cx));
-                    let row = SettingsRow::new(
-                        format!("archived-row-{}:{}", thread.environment_id, thread.id),
-                        thread.title.clone(),
-                    )
-                    .description(thread.description(has_multiple_environments, self.model.now_ms))
-                    .control(control);
-                    section = section.child(row);
-                }
-                if rows_in_section > 0 {
-                    page = page.child(section);
-                }
-            }
-        } else {
-            let (title, description, loading) = match state {
-                ArchivedViewState::Loading => (
-                    copy::LOADING_ARCHIVED_THREADS,
-                    copy::CHECKING_CONNECTED_ENVIRONMENTS.to_owned(),
-                    true,
-                ),
-                ArchivedViewState::Empty => (
-                    copy::NO_ARCHIVED_THREADS,
-                    copy::ARCHIVED_THREADS_APPEAR_HERE.to_owned(),
-                    false,
-                ),
-                ArchivedViewState::Failed
-                | ArchivedViewState::NoPermission
-                | ArchivedViewState::Disconnected => (
-                    copy::COULD_NOT_LOAD_ARCHIVED_THREADS,
-                    self.model
-                        .error
-                        .clone()
-                        .unwrap_or_else(|| copy::ARCHIVED_THREADS_APPEAR_HERE.to_owned()),
-                    false,
-                ),
-                ArchivedViewState::Ready => unreachable!(),
-            };
-            let mut row = SettingsRow::new("archived-state-row", title);
-            row = row.description(description);
-            if loading {
-                row = row.control(
+    /// The page without threads: loading, failed or empty.
+    fn status(&self) -> SettingsSection {
+        let has = |state: fn(&Answer) -> bool| self.answers.values().any(state);
+        let row = if has(|it| matches!(it, Answer::Loading)) {
+            SettingsRow::new("archived-state", copy::LOADING)
+                .description(copy::LOADING_NOTE)
+                .control(
                     Spinner::new("archived-loading")
                         .size(SpinnerSize::Sm)
                         .tone(SpinnerTone::Muted),
-                );
-            }
-            let section = SettingsSection::new(copy::ARCHIVE_SEARCH_TARGET, copy::ARCHIVED_THREADS)
-                .icon(IconName::Folder)
-                .child(row);
-            page = page.child(section);
-        }
-
-        let mut root = div()
-            .id("settings-archived")
-            .size_full()
-            .bg(theme.colors.background)
-            .text_color(theme.colors.foreground)
-            .text_size(theme.typography.interface_size)
-            .child(
-                div()
-                    .id("archived-scroll")
-                    .size_full()
-                    .overflow_y_scroll()
-                    .child(page),
-            );
-        if !self.model.toasts.is_empty() {
-            let mut stack = ToastStack::new("archived-toasts", ToastPosition::BottomRight);
-            for toast in &self.model.toasts {
-                stack = stack.toast(toast.clone());
-            }
-            root = root.child(stack);
-        }
-        root
+                )
+        } else if has(|it| matches!(it, Answer::Failed)) {
+            SettingsRow::new("archived-state", copy::FAILED).description(copy::FAILED_NOTE)
+        } else {
+            SettingsRow::new("archived-state", copy::EMPTY).description(copy::EMPTY_NOTE)
+        };
+        SettingsSection::new("archive", copy::ARCHIVED_THREADS).child(row)
     }
 }
 
-/// Opens a window showing the recorded Settings → Archived screen.
-pub fn open_screen(
-    cx: &mut App,
-    theme: Theme,
-    model: ArchivedModel,
-    on_action: OnArchiveAction,
-    on_refresh: OnRefresh,
-) -> Task<Result<(AnyWindowHandle, Entity<ArchivedScreen>)>> {
-    gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
-        let theme = theme.clone();
-        crate::theme::apply_to_gpui_kit(&theme, cx);
-        let model = model.clone();
-        let on_action = Arc::clone(&on_action);
-        let on_refresh = Arc::clone(&on_refresh);
-        cx.new(move |_| ArchivedScreen::new(theme, model, on_action, on_refresh))
-    })
+/// The rows of a group whose list starts at `top` that touch `view`.
+fn near(count: usize, top: f32, view: &std::ops::Range<f32>) -> std::ops::Range<usize> {
+    let row = |at: f32| ((at - top) / ROW_HEIGHT).max(0.);
+    let start = (row(view.start).floor() as usize).min(count);
+    let end = (row(view.end).ceil() as usize).min(count);
+    start..end.max(start)
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
+impl Render for ArchivedScreen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let root = div()
+            .relative()
+            .size_full()
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground);
+        if !self.is_recorded
+            && self.answers.is_empty()
+            && let Some(notice) = ServerState::read(cx).notice()
+        {
+            return root.child(notice);
+        }
+        let mut page = SettingsPageContainer::new("archived-page");
+        if let Some(notice) = &self.notice {
+            page = page.child(notice.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.notice = None;
+                cx.notify();
+            })));
+        }
+        if self.groups.is_empty() {
+            page = page.child(self.status());
+        }
+        let scrolled = -f32::from(self.scroll.offset().y);
+        let height = f32::from(window.viewport_size().height);
+        let view = scrolled - OVERSCAN..scrolled + height + OVERSCAN;
+        let mut top = TITLE_HEIGHT;
+        for group in &self.groups {
+            page = page.child(self.section(group, top, &view, &theme, cx));
+            top += group.threads.len() as f32 * ROW_HEIGHT + TITLE_HEIGHT;
+        }
+        let question = self.asked.as_ref().map(|thread| {
+            let screen = cx.weak_entity();
+            AlertDialog::new("archived-delete")
+                .open(true)
+                .title(copy::delete_question(&thread.title))
+                .description(copy::DELETE_NOTE)
+                .cancel_label(copy::CANCEL)
+                .confirm_label(copy::CONFIRM)
+                .destructive(true)
+                .on_open_change(move |is_open, _, cx| {
+                    let _ = screen.update(cx, |this, cx| {
+                        if !is_open {
+                            this.asked = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_confirm(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if let Some(thread) = this.asked.take() {
+                        this.act(Action::Delete, &thread, cx);
+                    }
+                }))
+        });
+        root.child(
+            div()
+                .id("settings-archived")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.scroll)
+                .child(page),
+        )
+        .children(question)
+    }
+}
+
 pub const SCREEN_ID: &str = "S8";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        ArchivedScreen::new(cx)
+    })
 }
 
 #[cfg(test)]

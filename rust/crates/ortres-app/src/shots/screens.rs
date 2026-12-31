@@ -272,13 +272,6 @@ recorded!(
     Arc::new(|_| {})
 );
 recorded!(
-    settings_diffs,
-    settings::diffs,
-    DiffsScreen,
-    DiffsModel,
-    Arc::new(|_| {})
-);
-recorded!(
     settings_general,
     settings::general,
     GeneralScreen,
@@ -321,14 +314,6 @@ recorded!(
     Arc::new(|_| {})
 );
 recorded!(
-    settings_archived,
-    settings::archived,
-    ArchivedScreen,
-    ArchivedModel,
-    Arc::new(|_, _| screens::settings::archived::ActionOutcome::Success),
-    Arc::new(|| {})
-);
-recorded!(
     settings_inference,
     settings::inference,
     InferenceScreen,
@@ -356,6 +341,10 @@ fn usage_picture(metric: screens::usage::UsageMetric, theme: &Theme, cx: &mut Ap
 
 pub fn usage(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     usage_picture(screens::usage::UsageMetric::Cost, theme, cx)
+}
+
+pub fn usage_limits_tab(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    usage_picture(screens::usage::UsageMetric::Limits, theme, cx)
 }
 
 pub fn usage_tokens(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
@@ -422,37 +411,44 @@ pub fn add_project_new(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyV
     add_project_picture(screens::add_project::Picture::New, theme, window, cx)
 }
 
-pub fn settings_labs(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
-    use screens::settings::labs::{LabsModel, LabsScreen, Page};
-    let theme = theme.clone();
-    cx.new(|_| {
-        LabsScreen::new(
-            theme,
-            Page::Labs,
-            LabsModel::recorded(),
-            Arc::new(|_| {}),
-            Arc::new(|_| {}),
-        )
-    })
-    .into()
+pub fn settings_source_control_hosts(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::source_control::SourceControlScreen;
+    cx.new(|cx| SourceControlScreen::recorded_at(560., window, cx))
+        .into()
 }
 
-pub fn settings_source_control(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
-    use screens::settings::source_control::{
-        ActionOutcome, SourceControlModel, SourceControlScreen,
-    };
-    let theme = theme.clone();
-    cx.new(|cx| {
-        SourceControlScreen::new(
-            theme,
-            SourceControlModel::recorded(),
-            Arc::new(|_| ActionOutcome::Success),
-            Arc::new(|| {}),
-            window,
-            cx,
-        )
-    })
-    .into()
+pub fn settings_source_control_trackers(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::source_control::SourceControlScreen;
+    cx.new(|cx| SourceControlScreen::recorded_at(1300., window, cx))
+        .into()
+}
+
+pub fn settings_source_control_writing(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::source_control::SourceControlScreen;
+    cx.new(|cx| SourceControlScreen::recorded_at(2050., window, cx))
+        .into()
+}
+
+pub fn settings_labs(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| screens::settings::labs::LabsScreen::recorded(window, cx))
+        .into()
+}
+
+pub fn settings_diffs(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::diffs::{DiffsScreen, Panel};
+    cx.new(|cx| DiffsScreen::recorded(Panel::Diffs, window, cx))
+        .into()
+}
+
+pub fn settings_worktrees(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::diffs::{DiffsScreen, Panel};
+    cx.new(|cx| DiffsScreen::recorded(Panel::Worktrees, window, cx))
+        .into()
+}
+
+pub fn settings_source_control(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| screens::settings::source_control::SourceControlScreen::recorded(window, cx))
+        .into()
 }
 
 pub fn search(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
@@ -467,6 +463,82 @@ pub fn search(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
         )
     })
     .into()
+}
+
+pub fn settings_providers(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|_| screens::settings::providers::ProvidersScreen::recorded(theme))
+        .into()
+}
+
+pub fn pair(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(|cx| screens::connect::PairScreen::recorded(window, cx))
+        .into()
+}
+
+pub fn settings_archived(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::archived::ArchivedScreen::recorded)
+        .into()
+}
+
+pub fn settings_skills(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::skills::SkillsScreen::recorded)
+        .into()
+}
+
+pub fn settings_chat(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::chat::{ChatScreen, Panel};
+    cx.new(|cx| ChatScreen::recorded(Panel::Chat, window, cx))
+        .into()
+}
+
+pub fn settings_threads(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::chat::{ChatScreen, Panel};
+    cx.new(|cx| ChatScreen::recorded(Panel::Threads, window, cx))
+        .into()
+}
+
+pub fn settings_connections(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::connections::ConnectionsScreen::recorded)
+        .into()
+}
+
+pub fn settings_connections_add(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::connections::ConnectionsScreen;
+    cx.new(|cx| ConnectionsScreen::recorded(cx).with_add(window, cx))
+        .into()
+}
+
+pub fn settings_connections_link(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::connections::ConnectionsScreen;
+    cx.new(|cx| ConnectionsScreen::recorded(cx).with_link(window, cx))
+        .into()
+}
+
+pub fn settings_themes(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::themes::ThemesScreen::recorded)
+        .into()
+}
+
+pub fn settings_themes_import(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::themes::ThemesScreen;
+    cx.new(|cx| ThemesScreen::recorded(cx).with_import(window, cx))
+        .into()
+}
+
+pub fn settings_themes_editor(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    screens::settings::themes::recorded_editor(window, cx)
+}
+
+pub fn usage_limits(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::usage::limits::LimitsScreen::recorded)
+        .into()
+}
+
+pub fn usage_limits_prices(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use screens::usage::limits::LimitsScreen;
+    cx.new(|cx| LimitsScreen::recorded(cx).with_prices(cx))
+        .into()
 }
 
 fn pull_request(theme: &Theme, cx: &mut App, tab: screens::pull_requests::detail::Tab) -> AnyView {
