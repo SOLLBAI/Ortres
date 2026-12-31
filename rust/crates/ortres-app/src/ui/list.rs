@@ -4,6 +4,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::control::Control as _;
+
 pub type RowClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// The bordered discovery list container from `discovery-list.tsx`.
@@ -120,6 +122,8 @@ pub type DiscoveryListRow = ListRow;
 impl RenderOnce for ListRow {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
+        let title = self.title.clone();
+        let clicked = self.on_click.is_some() && !self.disabled;
         let mut row = div()
             .id(ElementId::Name(self.id))
             .flex()
@@ -132,7 +136,8 @@ impl RenderOnce for ListRow {
             .when(!self.disabled, |this| {
                 this.cursor_pointer()
                     .hover(|style| style.bg(theme.accent.opacity(0.4)))
-            });
+            })
+            .when(clicked, |this| this.control(Role::Button, title, cx));
         if let Some(icon) = self.icon {
             row = row.child(Icon::new(icon).text_color(theme.muted_foreground));
         }

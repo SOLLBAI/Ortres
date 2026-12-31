@@ -119,6 +119,11 @@ impl MarketplaceView {
         let rows = Section::ALL.map(|section| {
             let active = self.state.section == section;
             let hover = colors.accent.opacity(0.5);
+            let count = self.section_count(section);
+            let name = match count {
+                Some(count) => format!("{} {count}", section.label()),
+                None => section.label().to_owned(),
+            };
             h_flex()
                 .id(key("section", section.label()))
                 .justify_between()
@@ -126,17 +131,15 @@ impl MarketplaceView {
                 .py_2()
                 .text_sm()
                 .rounded(theme.sizes.radius_md)
-                .cursor_pointer()
+                .control(Role::Button, name, cx)
+                .aria_selected(active)
                 .when(active, |row| row.bg(colors.accent))
                 .when(!active, |row| {
                     row.text_color(colors.muted_foreground)
                         .hover(move |row| row.bg(hover))
                 })
                 .child(section.label())
-                .children(
-                    self.section_count(section)
-                        .map(|count| div().text_xs().child(count.to_string())),
-                )
+                .children(count.map(|count| div().text_xs().child(count.to_string())))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.act(UiAction::SetSection(section), window, cx);
                 }))
@@ -164,7 +167,7 @@ impl MarketplaceView {
             .rounded_full()
             .border_1()
             .text_xs()
-            .cursor_pointer()
+            .control(Role::Button, label.clone(), cx)
             .when(active, |pill| {
                 pill.border_color(colors.primary.opacity(0.4))
                     .bg(colors.primary.opacity(0.1))
@@ -186,6 +189,7 @@ impl MarketplaceView {
             };
             let active = self.state.section == section;
             self.pill(key("pill", section.label()), label, active, cx)
+                .aria_toggled(Toggled::from(active))
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.act(UiAction::SetSection(section), window, cx);
                 }))
@@ -279,7 +283,7 @@ impl MarketplaceView {
                 .py_1p5()
                 .text_sm()
                 .rounded(theme.sizes.radius_sm)
-                .cursor_pointer()
+                .control(Role::Button, item.name.clone(), cx)
                 .hover(move |row| row.bg(hover))
                 .child(self.icon_box(item, 24., 14., cx))
                 .child(div().flex_1().min_w_0().truncate().child(item.name.clone()))
@@ -469,7 +473,7 @@ impl MarketplaceView {
             .border_color(colors.border.opacity(0.7))
             .bg(colors.card.opacity(0.6))
             .shadow_xs()
-            .cursor_pointer()
+            .control(Role::Button, item.name.clone(), cx)
             .hover(move |card| card.border_color(colors.border).bg(colors.card))
             .child(head)
             .child(
@@ -661,7 +665,7 @@ impl MarketplaceView {
         h_flex()
             .id(id)
             .gap_1()
-            .cursor_pointer()
+            .control(Role::Link, label, cx)
             .text_color(Theme::installed(cx).colors.primary)
             .child(label)
             .child(Icon::new(IconName::ExternalLink).size(px(14.)))
