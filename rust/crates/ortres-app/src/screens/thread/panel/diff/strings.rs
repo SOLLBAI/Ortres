@@ -1,0 +1,58 @@
+//! Text of the diff tab, as in `DiffPanel.tsx`.
+
+pub const CHANGES: &str = "Changes";
+pub const UNCOMMITTED: &str = "Uncommitted";
+pub const LATEST_TURN: &str = "Latest turn";
+pub const TURN: &str = "Turn";
+pub const COMMIT: &str = "Commit {sha}";
+pub const COMMITS: &str = "Commits";
+pub const SCOPE: &str = "Diff scope: {scope}";
+pub const BASE: &str = "Compare against";
+pub const AUTOMATIC: &str = "Automatic";
+pub const LOADING_COMMITS: &str = "Loading commits...";
+pub const NO_COMMITS: &str = "No commits on this branch.";
+pub const LATEST_COMMITS: &str = "Showing latest {count} commits";
+pub const NO_REFS: &str = "No matching refs.";
+
+pub const REFRESH: &str = "Refresh diff";
+pub const EXPAND_ALL: &str = "Expand all files";
+pub const COLLAPSE_ALL: &str = "Collapse all files";
+pub const STACKED: &str = "Stacked diff view";
+pub const SPLIT: &str = "Split diff view";
+pub const WRAP: &str = "Enable line wrapping";
+pub const NO_WRAP: &str = "Disable line wrapping";
+pub const SHOW_WHITESPACE: &str = "Show whitespace changes";
+pub const HIDE_WHITESPACE: &str = "Hide whitespace changes";
+pub const HIDE_TESTS: &str = "Hide test files";
+pub const SHOW_TEST: &str = "Show 1 hidden test file";
+pub const SHOW_TESTS: &str = "Show {count} hidden test files";
+pub const SHOW_TREE: &str = "Show file tree";
+pub const HIDE_TREE: &str = "Hide file tree";
+
+pub const NOT_CONNECTED: &str = "This environment is not connected.";
+pub const NO_PERMISSION: &str = "This connection cannot read local diffs.";
+pub const NO_THREAD: &str = "Select a thread to inspect turn diffs.";
+pub const NO_TURNS: &str = "No completed turns yet.";
+pub const NO_REPOSITORY: &str =
+    "Turn diffs are unavailable because this project is not a git repository.";
+pub const LOADING_TURN: &str = "Loading checkpoint diff...";
+pub const LOADING_UNCOMMITTED: &str = "Loading uncommitted changes...";
+pub const LOADING_COMMIT: &str = "Loading commit...";
+pub const LOADING_CHANGES: &str = "Loading changes...";
+pub const NO_CHANGES: &str = "No net changes in this selection.";
+pub const NO_PATCH: &str = "No patch available for this selection.";
+pub const TRUNCATED: &str = "This preview exceeds the size limit. Changes shown are incomplete.";
+pub const FAILED: &str = "Unable to load diff.";
+pub const RETRY: &str = "Retry";
+
+pub const EXPAND_FILE: &str = "Expand {path}";
+pub const COLLAPSE_FILE: &str = "Collapse {path}";
+pub const COPY_PATH: &str = "Copy file path";
+pub const BINARY: &str = "Binary file";
+pub const NO_LINES: &str = "No changed lines";
+
+pub const COMMENT_ON_LINE: &str = "Comment on line {line}";
+pub const COMMENT_PLACEHOLDER: &str = "Add a comment…";
+pub const COMMENT_HINT: &str = "⌘/Ctrl Enter to send";
+pub const CANCEL: &str = "Cancel";
+pub const COMMENT: &str = "Comment";

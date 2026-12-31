@@ -1,0 +1,288 @@
+use std::sync::{Arc, Mutex};
+
+use core::prelude::v1::test;
+use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
+use ortres_client::connection::{RpcError, RpcStream};
+use ortres_client::store::{Row, ShellSnapshot, ShellState};
+use serde_json::{Value, json};
+
+use super::*;
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::shell::route::Route;
+use crate::theme::apply_to_gpui_kit;
+
+type Reply<T> = std::pin::Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+/// A server with one project, one thread and a few recorded answers.
+pub struct Recorded {
+    pub calls: Mutex<Vec<(String, Value)>>,
+    answer: fn(&str, &Value) -> Result<Value, RpcError>,
+}
+
+impl Recorded {
+    fn asked(&self, method: &str) -> Vec<Value> {
+        let calls = self.calls.lock().unwrap();
+        let calls = calls.iter().filter(|(asked, _)| asked == method);
+        calls.map(|(_, payload)| payload.clone()).collect()
+    }
+}
+
+impl EnvironmentTransport for Recorded {
+    fn status(&self) -> ortres_client::connection::ConnectionStatus {
+        ortres_client::connection::ConnectionStatus::Connected
+    }
+    fn shell(&self) -> Option<Arc<ShellState>> {
+        let rows = |value: Value| Arc::new(vec![Row::from(value)]);
+        Some(Arc::new(ShellState {
+            snapshot: Some(ShellSnapshot {
+                sequence: 1,
+                projects: rows(json!({"id": "p", "title": "Shop", "workspaceRoot": "/work"})),
+                threads: rows(json!({"id": "t", "projectId": "p", "worktreePath": null})),
+                older_settled: None,
+                removals: 0,
+            }),
+            ..ShellState::default()
+        }))
+    }
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        let answer = (self.answer)(&method, &payload);
+        self.calls.lock().unwrap().push((method, payload));
+        Box::pin(async { answer })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+pub struct Opened {
+    pub server: Arc<Recorded>,
+    pub window: AnyWindowHandle,
+    pub panel: Entity<PanelView>,
+    pub context: Entity<ThreadContext>,
+    _runtime: tokio::runtime::Runtime,
+}
+
+/// Opens the panel of the recorded thread in a window of its own.
+pub fn open_panel(
+    scopes: Option<Vec<String>>,
+    answer: fn(&str, &Value) -> Result<Value, RpcError>,
+    cx: &mut TestAppContext,
+) -> Opened {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Recorded {
+        calls: Mutex::new(Vec::new()),
+        answer,
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), scopes);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Live::with_data(Arc::new(data)));
+    });
+    let window = cx.add_window(|window, cx| {
+        let context = cx.new(|cx| ThreadContext::new(&Route::parse("/env/t"), cx));
+        PanelView::new(context, window, cx)
+    });
+    let panel = window.root(cx).unwrap();
+    let context = panel.read_with(cx, |panel, _| panel.context.clone());
+    Opened {
+        server,
+        window: window.into(),
+        panel,
+        context,
+        _runtime: runtime,
+    }
+}
+
+impl Opened {
+    pub fn show(&self, tab: PanelTab, cx: &mut TestAppContext) {
+        self.context
+            .update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
+        self.draw(cx);
+        cx.run_until_parked();
+        self.draw(cx);
+    }
+
+    pub fn draw(&self, cx: &mut TestAppContext) {
+        cx.run_until_parked();
+        cx.update_window(self.window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    }
+
+    pub fn press(&self, keys: &str, cx: &mut TestAppContext) {
+        cx.simulate_keystrokes(self.window, keys);
+        self.draw(cx);
+    }
+
+    fn open_tabs(&self, cx: &TestAppContext) -> Vec<PanelTab> {
+        self.panel.read_with(cx, |panel, _| panel.tabs().to_vec())
+    }
+}
+
+fn files(method: &str, payload: &Value) -> Result<Value, RpcError> {
+    Ok(match method {
+        "projects.listEntries" if payload["directoryPath"] == "src" => {
+            json!({"entries": [{"path": "src/main.rs", "kind": "file"}], "truncated": false})
+        }
+        "projects.listEntries" => json!({"entries": [
+            {"path": "src", "kind": "directory"},
+            {"path": "README.md", "kind": "file"}], "truncated": false}),
+        "projects.readFile" => json!({"relativePath": payload["relativePath"],
+            "contents": "one\ntwo\n", "byteLength": 8, "truncated": false}),
+        "projects.writeFile" => json!({"relativePath": payload["relativePath"]}),
+        "review.getDiffPreview" => json!({"cwd": "/work", "sources": [{"kind": "branch-range",
+            "title": "x", "baseRef": "main", "headRef": "topic", "truncated": false,
+            "diff": diff::patch::tests::edit("src/main.rs", "new")}]}),
+        "review.getBranchCommits" => json!({"commits": [], "truncated": false}),
+        "vcs.listRefs" => json!({"refs": [{"name": "main"}]}),
+        other => return Err(RpcError::Fail(json!({"message": other}))),
+    })
+}
+
+#[gpui_kit::test]
+fn tabs_open_from_other_parts_and_from_the_keyboard(cx: &mut TestAppContext) {
+    let opened = open_panel(None, files, cx);
+    assert!(!opened.panel.read_with(cx, |panel, _| panel.is_open()));
+    opened.show(PanelTab::Files, cx);
+    assert_eq!(opened.open_tabs(cx), [PanelTab::Files]);
+    // The terminal has no view yet, so nothing may open it.
+    opened.show(PanelTab::Terminal, cx);
+    assert_eq!(opened.open_tabs(cx), [PanelTab::Files]);
+    opened.press("ctrl-w", cx);
+    assert!(opened.open_tabs(cx).is_empty() || cfg!(target_os = "macos"));
+}
+
+#[gpui_kit::test]
+fn the_empty_panel_opens_a_surface_by_its_key(cx: &mut TestAppContext) {
+    let opened = open_panel(None, files, cx);
+    cx.update_window(opened.window, |_, window, cx| {
+        opened
+            .panel
+            .update(cx, |panel, cx| panel.toggle(window, cx));
+    })
+    .unwrap();
+    opened.draw(cx);
+    opened.press("d", cx);
+    assert_eq!(opened.open_tabs(cx), [PanelTab::Changes]);
+}
+
+#[gpui_kit::test]
+fn a_folder_is_read_when_it_is_opened(cx: &mut TestAppContext) {
+    let opened = open_panel(None, files, cx);
+    opened.show(PanelTab::Files, cx);
+    assert_eq!(
+        opened.server.asked("projects.listEntries"),
+        [json!({"cwd": "/work"})]
+    );
+    cx.update_window(opened.window, |_, window, cx| window.focus_next(cx))
+        .unwrap();
+    let explorer = opened
+        .panel
+        .read_with(cx, |panel, _| panel.files.clone().unwrap())
+        .downcast::<files::FileExplorer>()
+        .unwrap();
+    explorer.update(cx, |explorer, cx| explorer.activate(0, cx));
+    opened.draw(cx);
+    assert_eq!(
+        opened.server.asked("projects.listEntries").last(),
+        Some(&json!({"cwd": "/work", "directoryPath": "src"}))
+    );
+    // The file inside opens in a tab of its own.
+    explorer.update(cx, |explorer, cx| explorer.activate(1, cx));
+    opened.draw(cx);
+    let path = "src/main.rs".to_owned();
+    assert_eq!(
+        opened.open_tabs(cx),
+        [PanelTab::Files, PanelTab::File { path, line: None }]
+    );
+    assert_eq!(
+        opened.server.asked("projects.readFile"),
+        [json!({"cwd": "/work", "relativePath": "src/main.rs"})]
+    );
+}
+
+#[gpui_kit::test]
+fn a_comment_on_a_line_goes_to_the_message_box(cx: &mut TestAppContext) {
+    let opened = open_panel(None, files, cx);
+    let sent = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&sent);
+    let _listen = cx.update(|cx| {
+        cx.subscribe(&opened.context, move |_, event, _| {
+            if let ThreadEvent::InsertText(text) = event {
+                seen.lock().unwrap().push(text.clone());
+            }
+        })
+    });
+    opened.show(PanelTab::Changes, cx);
+    let panel = opened
+        .panel
+        .read_with(cx, |panel, _| panel.changes.clone().unwrap())
+        .downcast::<diff::DiffPanel>()
+        .unwrap();
+    let view = panel.read_with(cx, |panel, _| panel.view().clone());
+    cx.update_window(opened.window, |_, window, cx| {
+        let focus = view.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    })
+    .unwrap();
+    // The file starts folded: open it, then go to the added line and comment on it.
+    opened.press("down enter down down down down enter", cx);
+    cx.simulate_input(opened.window, "Why?");
+    opened.press("ctrl-enter", cx);
+    let sent = sent.lock().unwrap();
+    if !cfg!(target_os = "macos") {
+        assert_eq!(sent.len(), 1);
+        assert!(sent[0].contains("rangeLabel=\"+2\""), "{}", sent[0]);
+        assert!(sent[0].contains("sectionId=\"branch\""), "{}", sent[0]);
+        assert!(sent[0].contains("\nWhy?\n"), "{}", sent[0]);
+    }
+}
+
+#[gpui_kit::test]
+fn a_long_diff_keeps_its_place_when_it_is_read_again(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let patch = |from: usize| {
+        let added: String = (0..50_000)
+            .map(|line| format!("+line {}\n", from + line))
+            .collect();
+        let first = diff::patch::tests::edit("a.rs", "x");
+        format!(
+            "{first}diff --git a/b.rs b/b.rs\n--- a/b.rs\n+++ b/b.rs\n@@ -0,0 +1,50000 @@\n{added}"
+        )
+    };
+    let read = |patch: String| {
+        Arc::new(diff::patch::Document::read(vec![
+            diff::patch::tests::section(&patch),
+        ]))
+    };
+    let options = diff::view::DiffOptions {
+        split: false,
+        wrap: true,
+        hide_tests: false,
+        collapsed: false,
+    };
+    let window = cx.add_window(|_, cx| diff::view::DiffView::new(options, cx));
+    let view = window.root(cx).unwrap();
+    let draw = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    view.update(cx, |view, cx| view.set_document(read(patch(0)), cx));
+    draw(cx);
+    view.update(cx, |view, cx| view.reveal("b.rs", cx));
+    draw(cx);
+    let top = view.read_with(cx, |view, _| view.top_row());
+    assert!(top > 0);
+    // A newer version of the same files keeps the place.
+    view.update(cx, |view, cx| view.refresh_document(read(patch(1)), cx));
+    draw(cx);
+    assert_eq!(view.read_with(cx, |view, _| view.top_row()), top);
+}

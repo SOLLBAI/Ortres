@@ -1,22 +1,536 @@
-//! Placeholder for screen D3 (Files: the tree).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+//! The files of the project as a tree (`apps/web/src/components/files/FileBrowserPanel.tsx`).
+//! A folder is read when it is opened.
+
+pub mod menu;
+mod strings;
+mod tree;
+
+use std::collections::{HashSet, VecDeque};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::menu::ContextMenuExt as _;
+use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::{Icon, IconName};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::json;
+
+use self::menu::{ShowsError, file_menu};
+use self::tree::{Entry, Row, Tree, read_entries, search_rows};
+use super::shared::{
+    Folder, READ_FILES, failure, folder, is_connected, loading, may, message, tool_button, toolbar,
+};
+use super::tree::{TreeRow, step, tree_row};
+use crate::live;
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::theme::Theme;
+use crate::ui::input::input_state;
+use crate::ui::{InputField, InputSize};
 
 pub const SCREEN_ID: &str = "D3";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
+/// Folders asked for at once while many open together.
+const MOST_READS: usize = 4;
+const MOST_MATCHES: u64 = 200;
+const SEARCH_AFTER: Duration = Duration::from_millis(120);
+
+/// The files are a tab of the thread page, so their address shows that page.
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    crate::screens::thread::page::render(shell, window, cx)
 }
 
-/// This part of the thread page (`thread/page.rs`); `None` while it has nothing to show.
-pub fn part(
-    _: &gpui_kit::Entity<crate::screens::thread::page::ThreadContext>,
-    _: &mut gpui_kit::Window,
-    _: &mut gpui_kit::App,
-) -> Option<gpui_kit::AnyView> {
-    None
+/// The files tab of the right panel.
+pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
+    let context = context.clone();
+    Some(cx.new(|cx| FileExplorer::new(context, window, cx)).into())
+}
+
+struct Search {
+    query: String,
+    /// `None` until the first answer.
+    found: Option<Vec<Entry>>,
+    truncated: bool,
+    closed: HashSet<String>,
+    _wait: Task<()>,
+}
+
+pub struct FileExplorer {
+    context: Entity<ThreadContext>,
+    folder: Option<Folder>,
+    tree: Tree,
+    waiting: VecDeque<String>,
+    reading: usize,
+    expand_all: bool,
+    error: Option<String>,
+    search: Option<Search>,
+    input: Entity<InputState>,
+    rows: Vec<Row>,
+    scroll: UniformListScrollHandle,
+    focus: FocusHandle,
+    at: Option<usize>,
+    _subscriptions: [Subscription; 2],
+}
+
+impl ShowsError for FileExplorer {
+    fn show_error(&mut self, title: String, cx: &mut Context<Self>) {
+        self.error = Some(title);
+        cx.notify();
+    }
+}
+
+impl FileExplorer {
+    pub fn new(
+        context: Entity<ThreadContext>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = input_state(window, cx, strings::SEARCH);
+        let typed = cx.subscribe(&input, |this: &mut Self, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let query = input.read(cx).value().trim().to_owned();
+                this.search_for(query, cx);
+            }
+        });
+        let follow = cx.observe(&context, |this: &mut Self, _, cx| this.follow(cx));
+        let mut this = Self {
+            context,
+            folder: None,
+            tree: Tree::default(),
+            waiting: VecDeque::new(),
+            reading: 0,
+            expand_all: false,
+            error: None,
+            search: None,
+            input,
+            rows: Vec::new(),
+            scroll: UniformListScrollHandle::new(),
+            focus: cx.focus_handle(),
+            at: None,
+            _subscriptions: [typed, follow],
+        };
+        this.follow(cx);
+        this
+    }
+
+    /// Shows recorded folders, for pictures.
+    pub(super) fn show_recorded(
+        &mut self,
+        folders: &[(&str, serde_json::Value)],
+        cx: &mut Context<Self>,
+    ) {
+        for (folder, reply) in folders {
+            if let Some((entries, _)) = read_entries(reply) {
+                self.tree.read(folder, entries);
+                self.tree.open.insert((*folder).to_owned());
+            }
+        }
+        self.lay_out(cx);
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let folder = folder(self.context.read(cx), cx);
+        if folder != self.folder {
+            self.folder = folder;
+            self.tree = Tree::default();
+            self.waiting.clear();
+            self.error = None;
+            self.lay_out(cx);
+        }
+        let waits = self.tree.is_read("") || self.tree.loading.contains("");
+        if !waits && self.error.is_none() && self.folder.is_some() {
+            self.read(String::new(), cx);
+        }
+    }
+
+    fn read(&mut self, folder: String, cx: &mut Context<Self>) {
+        if !is_connected(cx) || !may(READ_FILES, cx) || !self.tree.loading.insert(folder.clone()) {
+            return;
+        }
+        self.waiting.push_back(folder);
+        self.read_waiting(cx);
+        cx.notify();
+    }
+
+    fn read_waiting(&mut self, cx: &mut Context<Self>) {
+        let Some(cwd) = self.folder.as_ref().map(|folder| folder.cwd.clone()) else {
+            return;
+        };
+        while self.reading < MOST_READS
+            && let Some(folder) = self.waiting.pop_front()
+        {
+            self.reading += 1;
+            let mut payload = json!({ "cwd": cwd });
+            if !folder.is_empty() {
+                payload["directoryPath"] = json!(folder);
+            }
+            let asked = cwd.clone();
+            live::call(
+                cx,
+                "projects.listEntries",
+                payload,
+                move |this: &mut Self, answer, cx| {
+                    this.reading -= 1;
+                    if this.folder.as_ref().is_some_and(|held| held.cwd == asked) {
+                        this.answered(&folder, answer, cx);
+                    }
+                    this.read_waiting(cx);
+                },
+            );
+        }
+    }
+
+    fn answered(
+        &mut self,
+        folder: &str,
+        answer: Result<serde_json::Value, crate::data::DataError>,
+        cx: &mut Context<Self>,
+    ) {
+        let entries = answer.map(|reply| read_entries(&reply));
+        match entries {
+            Ok(Some((entries, _))) => {
+                self.tree.read(folder, entries);
+                if self.expand_all {
+                    self.open_all(cx);
+                }
+            }
+            other => {
+                self.tree.loading.remove(folder);
+                self.error = Some(match other {
+                    Err(error) if folder.is_empty() => failure(&error),
+                    _ => strings::FOLDER_FAILED.to_owned(),
+                });
+            }
+        }
+        self.lay_out(cx);
+    }
+
+    /// Reads every folder that is open again.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.error = None;
+        let mut folders = self.tree.folders();
+        if folders.is_empty() {
+            folders.push(String::new());
+        }
+        for folder in folders {
+            self.read(folder, cx);
+        }
+        if let Some(search) = &self.search {
+            self.search_for(search.query.clone(), cx);
+        }
+        cx.notify();
+    }
+
+    fn search_for(&mut self, query: String, cx: &mut Context<Self>) {
+        if query.is_empty() {
+            self.search = None;
+            self.lay_out(cx);
+            return;
+        }
+        let Some(cwd) = self.folder.as_ref().map(|folder| folder.cwd.clone()) else {
+            return;
+        };
+        let (found, truncated) = match self.search.take() {
+            Some(search) => (search.found, search.truncated),
+            None => (None, false),
+        };
+        let asked = query.clone();
+        let wait = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SEARCH_AFTER).await;
+            let _ = this.update(cx, |_, cx| {
+                let payload = json!({ "cwd": cwd, "query": asked, "limit": MOST_MATCHES });
+                live::call(
+                    cx,
+                    "projects.searchEntries",
+                    payload,
+                    move |this: &mut Self, answer, cx| {
+                        let Some(search) = &mut this.search else {
+                            return;
+                        };
+                        if search.query != asked {
+                            return;
+                        }
+                        match answer.map(|reply| read_entries(&reply)) {
+                            Ok(Some((found, truncated))) => {
+                                search.found = Some(found);
+                                search.truncated = truncated;
+                                this.error = None;
+                            }
+                            Ok(None) => this.error = Some(strings::FOLDER_FAILED.to_owned()),
+                            Err(error) => this.error = Some(failure(&error)),
+                        }
+                        this.lay_out(cx);
+                    },
+                );
+            });
+        });
+        self.search = Some(Search {
+            query,
+            found,
+            truncated,
+            closed: HashSet::new(),
+            _wait: wait,
+        });
+        cx.notify();
+    }
+
+    fn lay_out(&mut self, cx: &mut Context<Self>) {
+        let at = self
+            .at
+            .and_then(|at| Some(self.rows.get(at)?.entry.path.clone()));
+        self.rows = match &self.search {
+            Some(search) => search_rows(search.found.as_deref().unwrap_or(&[]), &search.closed),
+            None => self.tree.rows(),
+        };
+        self.at = at.and_then(|path| self.rows.iter().position(|row| row.entry.path == path));
+        cx.notify();
+    }
+
+    fn open_all(&mut self, cx: &mut Context<Self>) {
+        for folder in self.tree.expandable() {
+            self.tree.open.insert(folder.clone());
+            if !self.tree.is_read(&folder) {
+                self.read(folder, cx);
+            }
+        }
+    }
+
+    fn toggle_all(&mut self, cx: &mut Context<Self>) {
+        self.expand_all = !self.expand_all;
+        if self.expand_all {
+            self.open_all(cx);
+        } else {
+            self.tree.open.clear();
+        }
+        self.lay_out(cx);
+    }
+
+    pub(super) fn activate(&mut self, index: usize, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.get(index).cloned() else {
+            return;
+        };
+        self.at = Some(index);
+        let path = row.entry.path;
+        if !row.entry.is_folder {
+            let tab = PanelTab::File { path, line: None };
+            self.context
+                .update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
+            cx.notify();
+            return;
+        }
+        if let Some(search) = &mut self.search {
+            if !search.closed.remove(&path) {
+                search.closed.insert(path);
+            }
+        } else if self.tree.open.remove(&path) {
+            self.expand_all = false;
+        } else {
+            self.tree.open.insert(path.clone());
+            self.read(path, cx);
+        }
+        self.lay_out(cx);
+    }
+
+    fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.search_for(String::new(), cx);
+        window.focus(&self.focus, cx);
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        let modifiers = keystroke.modifiers;
+        if modifiers.secondary(cx) && !modifiers.shift && !modifiers.alt && keystroke.key == "f" {
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+            cx.stop_propagation();
+            return;
+        }
+        if keystroke.key == "escape" && self.search.is_some() {
+            self.close_search(window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if !self.focus.is_focused(window) || modifiers.modified() {
+            return;
+        }
+        let open = self.at.and_then(|at| self.rows.get(at)?.open);
+        match (keystroke.key.as_str(), self.at) {
+            ("enter" | "space", Some(at)) => self.activate(at, cx),
+            ("left", Some(at)) if open == Some(true) => self.activate(at, cx),
+            ("right", Some(at)) if open == Some(false) => self.activate(at, cx),
+            (key, at) => {
+                let Some(at) = step(key, at, self.rows.len()) else {
+                    return;
+                };
+                self.at = Some(at);
+                self.scroll.scroll_to_item(at, ScrollStrategy::Center);
+                cx.notify();
+            }
+        }
+        cx.stop_propagation();
+    }
+
+    fn row(&self, index: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (Some(row), Some(folder)) = (self.rows.get(index), &self.folder) else {
+            return div().into_any_element();
+        };
+        let shown = TreeRow {
+            depth: row.depth,
+            name: row.name.clone().into(),
+            open: row.open,
+            selected: false,
+            focused: self.at == Some(index),
+            color: if row.entry.ignored {
+                theme.colors.muted_foreground
+            } else {
+                theme.colors.foreground
+            },
+        };
+        let (path, cwd) = (row.entry.path.clone(), folder.cwd.clone());
+        let (view, context) = (cx.entity(), self.context.clone());
+        tree_row(("file", index), shown, theme)
+            .on_click(cx.listener(move |this, _, _, cx| this.activate(index, cx)))
+            .context_menu(move |menu, window, cx| {
+                file_menu(menu, &path, &cwd, &view, &context, window, cx)
+            })
+            .into_any_element()
+    }
+
+    fn render_body(&self, theme: &Rc<Theme>, cx: &mut Context<Self>) -> AnyElement {
+        if self.rows.is_empty() {
+            if !is_connected(cx) {
+                return message("files-empty", strings::NOT_CONNECTED);
+            }
+            if !may(READ_FILES, cx) {
+                return message("files-empty", strings::NO_PERMISSION);
+            }
+            if self.folder.is_none() {
+                return message("files-empty", strings::NO_PROJECT);
+            }
+            let waits = match &self.search {
+                Some(search) => search.found.is_none(),
+                None => !self.tree.is_read(""),
+            };
+            return match (&self.error, waits) {
+                (Some(_), _) => div().into_any_element(),
+                (None, true) => loading("files-loading", strings::LOADING),
+                (None, false) => message("files-empty", strings::NO_MATCHES),
+            };
+        }
+        let theme = Rc::clone(theme);
+        div()
+            .relative()
+            .size_full()
+            .child(
+                uniform_list(
+                    "file-rows",
+                    self.rows.len(),
+                    cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                        range
+                            .map(|index| this.row(index, &theme, cx))
+                            .collect::<Vec<_>>()
+                    }),
+                )
+                .track_scroll(&self.scroll)
+                .size_full(),
+            )
+            .vertical_scrollbar(&self.scroll)
+            .into_any_element()
+    }
+}
+
+impl Render for FileExplorer {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Rc::new(Theme::installed(cx).clone());
+        let truncated = self.search.as_ref().is_some_and(|search| search.truncated);
+        let body = self.render_body(&theme, cx);
+        div()
+            .id("files")
+            .role(Role::Tree)
+            .aria_label(
+                self.folder
+                    .as_ref()
+                    .map_or_else(SharedString::default, |it| {
+                        SharedString::from(it.project.clone())
+                    }),
+            )
+            .track_focus(&self.focus)
+            .tab_index(0)
+            .on_key_down(cx.listener(Self::on_key))
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                toolbar(&theme)
+                    .child(
+                        tool_button(
+                            "files-refresh",
+                            IconName::RefreshCw,
+                            strings::REFRESH,
+                            false,
+                        )
+                        .loading(!self.tree.loading.is_empty())
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx))),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            InputField::new("files-search", self.input.clone())
+                                .size(InputSize::Sm)
+                                .aria_label(strings::SEARCH),
+                        ),
+                    )
+                    .child(
+                        tool_button(
+                            "files-fold",
+                            Icon::new(if self.expand_all {
+                                AssetIcon::ChevronsDownUp
+                            } else {
+                                AssetIcon::ChevronsUpDown
+                            }),
+                            if self.expand_all {
+                                strings::COLLAPSE_ALL
+                            } else {
+                                strings::EXPAND_ALL
+                            },
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
+                    ),
+            )
+            .when_some(self.error.clone(), |panel, error| {
+                panel.child(
+                    div()
+                        .id("files-error")
+                        .role(Role::Button)
+                        .tab_index(0)
+                        .flex_none()
+                        .p_4()
+                        .text_xs()
+                        .text_color(theme.colors.destructive)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
+                        .child(strings::RETRY.replace("{error}", &error)),
+                )
+            })
+            .when(truncated, |panel| {
+                panel.child(
+                    div()
+                        .flex_none()
+                        .px_3()
+                        .py_1()
+                        .text_xs()
+                        .text_color(theme.colors.muted_foreground)
+                        .child(strings::MORE_MATCHES),
+                )
+            })
+            .child(div().flex_1().min_h_0().w_full().child(body))
+    }
 }
