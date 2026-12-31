@@ -196,7 +196,6 @@ const NOT_NATIVE: &[&str] = &[
     // No such row yet.
     "cli-command",
     "composer-context",
-    "effort-display",
     "font-smoothing",
     "html-preview-width",
     "keep-running-in-background",

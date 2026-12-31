@@ -53,6 +53,23 @@ impl Control {
     }
 }
 
+/// The effort as bars, filled up to the current level, when Settings asks for them
+/// (`resolveEffortGlyph`): one bar per ordinary level, none filled for off. Levels such as Max
+/// keep their names, as do ladders too short or too long to read as bars.
+pub fn effort_bars(effort: &Control, preferences: &Value) -> Option<(usize, usize)> {
+    const NAMED: [&str; 4] = ["ultracode", "max", "default", "ultra"];
+    let current = effort.value.as_ref()?.as_str()?;
+    if preferences["effortDisplay"] != "bars" || NAMED.contains(&current) {
+        return None;
+    }
+    let ids = effort.levels.iter().map(|level| level.id.as_str());
+    let ids: Vec<&str> = ids.filter(|id| !NAMED.contains(id)).collect();
+    let from_off = matches!(ids.first(), Some(&("off" | "none")));
+    let count = ids.len() - usize::from(from_off);
+    let filled = ids.iter().position(|id| *id == current)? + usize::from(!from_off);
+    ((2..=7).contains(&ids.len())).then_some((count, filled))
+}
+
 fn stated<'a>(selection: &'a Value, id: &str) -> Option<&'a Value> {
     let options = selection.get("options")?.as_array()?;
     let option = options

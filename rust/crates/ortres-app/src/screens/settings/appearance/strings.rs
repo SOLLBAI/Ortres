@@ -12,6 +12,12 @@ pub const RESET_CHAT_WIDTH: &str = "Reset chat width to default";
 pub const COMFORTABLE_DEFAULT: &str = "Comfortable (default)";
 pub const WIDE: &str = "Wide";
 pub const FULL: &str = "Full";
+pub const EFFORT_DISPLAY: &str = "Effort display";
+pub const EFFORT_DISPLAY_DESCRIPTION: &str =
+    "Show reasoning effort in the composer as its name, such as High, or as bars.";
+pub const RESET_EFFORT_DISPLAY: &str = "Reset effort display to default";
+pub const WORD_DEFAULT: &str = "Word (default)";
+pub const BARS: &str = "Bars";
 pub const ADVANCED: &str = "Advanced";
 pub const TYPOGRAPHY: &str = "Typography";
 pub const USE_MONOSPACE_FONT: &str = "Use monospace font";

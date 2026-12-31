@@ -370,6 +370,21 @@ fn chat_width_row(stored: &Stored, cx: &mut Context<AppearanceScreen>) -> Settin
     fields::choice(&setting, &options, stored, cx)
 }
 
+fn effort_row(stored: &Stored, cx: &mut Context<AppearanceScreen>) -> SettingsRow {
+    let setting = setting(
+        "effortDisplay",
+        copy::EFFORT_DISPLAY,
+        copy::EFFORT_DISPLAY_DESCRIPTION,
+        json!("label"),
+        copy::RESET_EFFORT_DISPLAY,
+    );
+    let options = [
+        ("label", copy::WORD_DEFAULT.into()),
+        ("bars", copy::BARS.into()),
+    ];
+    fields::choice(&setting, &options, stored, cx)
+}
+
 impl Render for AppearanceScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut stored = self.stored(cx);
@@ -394,7 +409,8 @@ impl Render for AppearanceScreen {
         }
         let interface = SettingsSection::new("appearance-interface", copy::INTERFACE)
             .child(contrast)
-            .child(chat_width_row(&stored, cx));
+            .child(chat_width_row(&stored, cx))
+            .child(effort_row(&stored, cx));
         page.child(interface)
             .child(self.typography(&stored, window, cx))
     }
