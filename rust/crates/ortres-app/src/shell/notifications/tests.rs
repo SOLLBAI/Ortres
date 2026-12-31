@@ -1,9 +1,11 @@
 use core::prelude::v1::test;
 
+use gpui_kit::{AppContext as _, SystemNotificationResponse, TestAppContext};
 use ortres_client::store::Row;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::shell::notifications::shared;
 
 const NOW: i64 = 1_798_675_200_000;
 
@@ -103,4 +105,45 @@ fn keeps_one_tag_per_thread() {
     assert_eq!(tag("env", "a"), tag("env", "a"));
     assert_ne!(tag("env", "a"), tag("env", "b"));
     assert_eq!(tag("env", "a").len(), 16);
+}
+
+fn finish(id: &str, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        shared(cx).update(cx, |this, cx| {
+            this.mode = "notifications".to_owned();
+            this.environment_id = "env".to_owned();
+            this.seen.insert(id.to_owned(), thread(finished()));
+            this.present(id, Kind::Completion, cx);
+        });
+    });
+}
+
+#[gpui_kit::test]
+fn tells_while_the_window_is_closed_and_after_it_was_opened_again(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_app_identity("com.example.app", "Example");
+    });
+    let coordinator = cx.update(shared);
+    for (count, id) in [(1, "a"), (2, "b")] {
+        cx.update(crate::app::window::open);
+        cx.run_until_parked();
+        let window = cx
+            .update(|cx| cx.windows().first().copied())
+            .expect("a window");
+        cx.update_window(window, |_, window, _| window.remove_window())
+            .expect("the window closes");
+        cx.run_until_parked();
+        cx.update(crate::app::window::release);
+        finish(id, cx);
+        assert_eq!(cx.shown_system_notifications().len(), count);
+    }
+    assert_eq!(cx.update(shared), coordinator);
+    let tag = cx.shown_system_notifications()[1].tag.clone();
+    cx.simulate_system_notification_response(SystemNotificationResponse {
+        tag,
+        action_id: None,
+    });
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 }
