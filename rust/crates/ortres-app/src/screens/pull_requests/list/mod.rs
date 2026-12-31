@@ -46,12 +46,45 @@ const LIST: &str = "pullRequests.list";
 const STATS: &str = "pullRequests.listStats";
 /// The most pull requests one `listStats` takes.
 const STATS_LIMIT: usize = 500;
+/// The project and the order, which come back on the next visit; a remembered filter would hide
+/// new work without saying so (`pullRequestListPreferences.ts`).
+const PREFERENCE: &str = "t3.pullRequests.preferences";
+
+impl Search {
+    /// The route's search, or what is remembered when the route names nothing.
+    fn opening(route: &Route, cx: &App) -> Self {
+        let mut search = Self::from_route(route);
+        if !route.search().is_empty() {
+            return search;
+        }
+        let held = Live::get(cx).and_then(|live| live.preferences().values().get(PREFERENCE));
+        if let Some(held) = held {
+            let known = parts::projects(cx);
+            let project = held["projectId"].as_str().map(str::to_owned);
+            // A project that is gone would leave the list empty.
+            search.project = project.filter(|id| {
+                known
+                    .as_ref()
+                    .is_none_or(|known| known.iter().any(|it| it.id == *id))
+            });
+            search.sort = Sort::parse(held["sort"].as_str().unwrap_or_default());
+        }
+        search
+    }
+
+    fn remember(&self, cx: &mut App) {
+        let held = json!({ "projectId": self.project, "sort": self.sort.name() });
+        // Without the file the list only opens on everything next time.
+        let _ = live::save_preferences(cx, &[(PREFERENCE, held)]);
+    }
+}
+
 const SEARCH_WAIT: Duration = Duration::from_millis(300);
 const POLL_MS: u64 = 45_000;
 
 pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     let theme = shell.theme().clone();
-    let search = Search::from_route(shell.route());
+    let search = Search::opening(shell.route(), cx);
     let key = format!("{SCREEN_ID}:{}", shell.route().search());
     shell.kept_view(key, window, cx, |window, cx| {
         PullRequestList::live(theme, search, window, cx)
@@ -213,6 +246,9 @@ impl PullRequestList {
         change(&mut self.search);
         if self.search == before {
             return;
+        }
+        if (&before.project, before.sort) != (&self.search.project, self.search.sort) {
+            self.search.remember(cx);
         }
         let sort_only = Search {
             sort: before.sort,
