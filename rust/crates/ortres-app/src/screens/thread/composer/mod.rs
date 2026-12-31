@@ -2,17 +2,17 @@
 
 pub mod banner;
 mod chips;
-mod fanout;
 pub mod control;
 pub mod draft;
+mod fanout;
 pub mod history;
 pub mod menu;
 pub mod model;
 mod new_thread;
 pub mod popup;
+mod profile;
 #[cfg(any(test, feature = "shots"))]
 pub mod recorded;
-mod profile;
 pub mod reply;
 pub mod send;
 pub mod state;

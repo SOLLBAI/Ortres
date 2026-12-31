@@ -17,11 +17,11 @@ use crate::data::{ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
 use crate::live::Live;
 use crate::live::commands::holds;
 use crate::screens::thread::composer::banner::{NoticeCard, Tone};
-use crate::screens::thread::requests::children::{Waiting, waiting};
 use crate::screens::thread::composer::draft::Notice;
 use crate::screens::thread::composer::state::Composer;
 use crate::screens::thread::composer::submit::capability;
 use crate::screens::thread::git::checkout::Checkout;
+use crate::screens::thread::requests::children::{Waiting, waiting};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InlineButton};
 
 /// How long "Stopping..." stands before the button can be pressed again.
@@ -194,9 +194,8 @@ impl Composer {
         } else {
             copy::OPEN_QUESTION
         };
-        let open = InlineButton::new("child-open", label).on_click(
-            cx.listener(move |this, _, _, cx| this.open_child(&child, cx)),
-        );
+        let open = InlineButton::new("child-open", label)
+            .on_click(cx.listener(move |this, _, _, cx| this.open_child(&child, cx)));
         let titles: Vec<&str> = children.iter().map(|child| child.title).collect();
         Some(NoticeCard {
             id: "child-input",
@@ -229,9 +228,8 @@ impl Composer {
         let work = present(tasks)?;
         let mut actions = Vec::new();
         if let Some(child) = work.child {
-            let open = InlineButton::new("background-open", copy::OPEN_THREAD).on_click(
-                cx.listener(move |this, _, _, cx| this.open_child(&child, cx)),
-            );
+            let open = InlineButton::new("background-open", copy::OPEN_THREAD)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_child(&child, cx)));
             actions.push(open.into_any_element());
         }
         let is_stopping = self.banners.stopping_background.is_some();

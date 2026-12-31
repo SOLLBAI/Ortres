@@ -65,7 +65,9 @@ impl Composer {
                 let (Some(workspace), Some(cwd)) = (workspace, cwd) else {
                     return Err(SendError::Refused(copy::SEVERAL_NEED_GIT));
                 };
-                let refs = data.call(None, "vcs.listRefs", json!({ "cwd": cwd })).await?;
+                let refs = data
+                    .call(None, "vcs.listRefs", json!({ "cwd": cwd }))
+                    .await?;
                 if refs.get("isRepo") == Some(&json!(false)) {
                     return Err(SendError::Refused(copy::SEVERAL_NEED_GIT));
                 }

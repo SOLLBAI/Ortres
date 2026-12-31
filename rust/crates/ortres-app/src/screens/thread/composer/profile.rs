@@ -117,7 +117,10 @@ impl Composer {
             let name = profile["name"].as_str().unwrap_or_default();
             let choice = Choice::new(name.to_owned())
                 .checked(chosen.is_some() && chosen == profile["id"].as_str());
-            match profile["description"].as_str().filter(|text| !text.is_empty()) {
+            match profile["description"]
+                .as_str()
+                .filter(|text| !text.is_empty())
+            {
                 Some(description) => choice.tip(description.to_owned()),
                 None => choice,
             }

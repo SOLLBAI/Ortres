@@ -195,7 +195,10 @@ impl Composer {
         let is_pending = is_loading || self.config(cx).is_none();
         let several = self.picks.fanout.as_ref().map(Vec::len);
         let several = several.filter(|_| self.thread_id().is_none());
-        let label = match several.map(|count| format!("{count} models")).or_else(|| self.model_name(cx)) {
+        let label = match several
+            .map(|count| format!("{count} models"))
+            .or_else(|| self.model_name(cx))
+        {
             Some(name) => name,
             None if is_pending => "…".to_owned(),
             None => copy::NO_MODELS.to_owned(),
