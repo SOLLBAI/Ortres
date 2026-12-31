@@ -226,7 +226,7 @@ impl Updates {
     }
 
     fn draw_pill(&self, pill: Pill, cx: &mut Context<Self>) -> AnyElement {
-        let colors = Theme::installed(cx).colors.clone();
+        let colors = Theme::installed(cx).colors;
         let (text, background) = match pill.tone {
             Tone::Loading | Tone::Success => {
                 (colors.sidebar_foreground, colors.sidebar_control_surface)
@@ -290,7 +290,7 @@ impl Updates {
     }
 
     fn draw_offer(&self, candidates: Vec<Candidate>, cx: &mut Context<Self>) -> AnyElement {
-        let colors = Theme::installed(cx).colors.clone();
+        let colors = Theme::installed(cx).colors;
         let label = if candidates.len() == 1 {
             strings::UPDATE_ONE_PROVIDER.to_owned()
         } else {

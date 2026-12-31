@@ -469,7 +469,7 @@ impl Palette {
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
             .child(
-                Icon::new(item.icon.clone())
+                Icon::new(item.icon)
                     .size_4()
                     .flex_shrink_0()
                     .text_color(theme.colors.icon_muted),
