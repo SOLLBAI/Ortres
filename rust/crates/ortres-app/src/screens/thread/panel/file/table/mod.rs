@@ -190,9 +190,10 @@ impl TableView {
             .items_center()
             .w_full()
             .h(px(ROW_HEIGHT))
-            .pl(px(start))
+            .border_b_1()
+            .border_color(theme.colors.border.opacity(0.6))
             .when(index % 2 == 1, |row| {
-                row.bg(theme.colors.muted.opacity(0.4))
+                row.bg(theme.colors.muted.opacity(0.3))
             })
             .when(self.at == Some(index), |row| row.bg(theme.colors.accent))
             .child(
