@@ -422,6 +422,30 @@ impl Composer {
     }
 
     /// The line the keys act on: the highlighted one, or the first after it that can be picked.
+    /// Shift+Enter on the list, as Shift on a click; `false` when no model is under the keys.
+    fn toggle_highlighted(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let is_list = self
+            .popup
+            .as_ref()
+            .is_some_and(|popup| popup.nested.is_none() && popup.column.is_none());
+        if !is_list {
+            return false;
+        }
+        let lines = self.model_lines(cx);
+        let line = self.highlighted_line(&lines).map(|index| &lines[index]);
+        let Some(Line::Model {
+            instance_id,
+            slug,
+            unavailable: None,
+            ..
+        }) = line
+        else {
+            return false;
+        };
+        self.toggle_model(instance_id, slug, window, cx);
+        true
+    }
+
     pub(super) fn highlighted_line(&self, lines: &[Line]) -> Option<usize> {
         let from = self.popup.as_ref()?.highlighted;
         (from..lines.len()).find(|index| lines[*index].can_highlight())
@@ -595,7 +619,12 @@ impl Composer {
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
                 this.picker_key("escape", window, cx);
             }))
-            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+            .capture_action(cx.listener(|this, enter: &Enter, window, cx| {
+                if enter.shift && this.thread_id().is_none() && this.toggle_highlighted(window, cx)
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 this.picker_key("enter", window, cx);
             }))
             .capture_action(cx.listener(|this, _: &MoveUp, window, cx| {

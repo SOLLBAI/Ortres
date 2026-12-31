@@ -85,6 +85,57 @@ fn repository_scopes(state: &ThreadState) -> HashSet<&str> {
         .collect()
 }
 
+/// `repositoryRewindCheckpoint`: the snapshot a repository goes back to, if it has a true one.
+fn repository_checkpoint<'a>(own: &[&'a Row], target: u64) -> Option<&'a Row> {
+    let at = |checkpoint: &Row| number(checkpoint, "ordinalWithinScope").unwrap_or_default();
+    let ready = own
+        .iter()
+        .filter(|held| held.str("status") == Some("ready"));
+    let first = ready
+        .filter(|held| at(held) >= target)
+        .min_by_key(|held| at(held))?;
+    let of_run = |held: &Row| held.str("runId").is_some();
+    // A later run's own snapshot holds that run's changes, not the state before them.
+    if at(first) != target && of_run(first) {
+        return None;
+    }
+    let end = at(first);
+    // A run whose snapshot failed in between may have changed the repository unrecorded.
+    let is_unrecorded = own.iter().any(|held| {
+        of_run(held)
+            && matches!(held.str("status"), Some("error" | "missing"))
+            && at(held) > target
+            && at(held) < end
+    });
+    (!is_unrecorded).then_some(*first)
+}
+
+/// Whether a task folder's repositories can go back although the folder itself cannot
+/// (`rewindFileRestore`).
+pub fn can_restore_repositories(state: &ThreadState, target: &Row) -> bool {
+    let Some(shown) = &state.projection else {
+        return false;
+    };
+    let ordinal = number(target, "appRunOrdinal").unwrap_or_default();
+    repository_scopes(state).into_iter().any(|scope| {
+        let own: Vec<&Row> = shown
+            .checkpoints
+            .iter()
+            .filter(|held| held.str("scopeId") == Some(scope))
+            .collect();
+        repository_checkpoint(&own, ordinal).is_some()
+    })
+}
+
+/// What "Revert files too" can do in the dialog that is open.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restore {
+    Nothing,
+    Files,
+    /// Only the repositories of a task folder.
+    Repositories,
+}
+
 /// `findRevertCheckpoint`
 pub fn checkpoint(state: &ThreadState, turns: u64) -> Option<&Row> {
     let repositories = repository_scopes(state);
@@ -301,12 +352,43 @@ impl TimelineView {
         cx: &mut Context<Self>,
     ) {
         let thread = self.shown.projection.as_ref().map(|shown| &shown.thread);
-        let can_restore = thread.is_some_and(|thread| thread.str("worktreePath").is_some())
-            && checkpoint(&self.shown, turns)
-                .is_some_and(|checkpoint| checkpoint.str("status") == Some("ready"));
+        // The server refuses to restore files outside a worktree.
+        let folder = thread.and_then(|thread| thread.str("worktreePath"));
+        let target = checkpoint(&self.shown, turns);
+        let status = target.and_then(|target| target.str("status"));
+        self.restore = match (folder, status) {
+            (Some(_), Some("ready")) => Restore::Files,
+            _ => Restore::Nothing,
+        };
+        // Only a missing snapshot depends on the task folder.
+        if let (Some(folder), Some("missing"), Some(target)) = (folder, status, target) {
+            let restorable = can_restore_repositories(&self.shown, target);
+            let payload = json!({ "worktreePath": folder });
+            live::call(
+                cx,
+                "filesystem.taskFolder",
+                payload,
+                move |this, reply, cx| {
+                    let is_folder_only = reply.is_ok_and(|reply| {
+                        reply["taskFolder"]["projectIsWorktree"] == Value::Bool(false)
+                    });
+                    if is_folder_only && restorable {
+                        this.restore = Restore::Repositories;
+                        cx.notify();
+                        cx.refresh_windows();
+                    }
+                },
+            );
+        }
         let view = cx.entity();
         window.open_dialog(cx, move |dialog, _, cx| {
             let theme = Theme::installed(cx);
+            let restore = view.read(cx).restore;
+            let (description, revert) = if restore == Restore::Repositories {
+                (strings::REWIND_REPOSITORIES, strings::REVERT_REPOSITORIES)
+            } else {
+                (strings::REWIND_DESCRIPTION, strings::REVERT_FILES)
+            };
             let go = |restore_files: bool| {
                 let (view, message) = (view.clone(), message.clone());
                 move |_: &ClickEvent, window: &mut Window, cx: &mut App| {
@@ -322,7 +404,7 @@ impl TimelineView {
                 .child(
                     v_flex()
                         .text_color(theme.colors.muted_foreground)
-                        .child(strings::REWIND_DESCRIPTION),
+                        .child(description),
                 )
                 .footer(
                     h_flex()
@@ -339,10 +421,10 @@ impl TimelineView {
                         )
                         .child(
                             Button::new("rewind-files")
-                                .label(strings::REVERT_FILES)
+                                .label(revert)
                                 .variant(ButtonVariant::DestructiveOutline)
                                 .size(ButtonSize::Sm)
-                                .disabled(!can_restore)
+                                .disabled(restore == Restore::Nothing)
                                 .on_click(go(true)),
                         )
                         .child(
