@@ -2,17 +2,16 @@
 //! darkened `pierre-light` (`apps/web/src/lib/readableSyntaxTheme.ts`) in the light one.
 //!
 //! The kit asks for colours while it draws, so this answers from a cache and hands what it does
-//! not have to one worker thread, which loads syntect's languages on the first code of a run.
-//! When the worker is done the views are drawn again. Code that is asked for while it grows
+//! not have to the app's background threads, which load syntect's languages on the first code of
+//! a run. When they are done the views are drawn again. Code that is asked for while it grows
 //! keeps the colours of its start meanwhile.
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::str::FromStr as _;
-use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use gpui_kit::{App, FontStyle, Global, HighlightStyle, rgb};
+use gpui_kit::{App, BackgroundExecutor, FontStyle, Global, HighlightStyle, rgb};
 use syntect::highlighting::{
     Color, FontStyle as SyntectFont, HighlightIterator, HighlightState, Highlighter,
     ScopeSelectors, StyleModifier, Theme, ThemeItem, ThemeSettings,
@@ -130,17 +129,18 @@ struct Key {
 
 #[derive(Default)]
 struct Cache {
-    /// `None` while the worker has the code.
+    /// `None` while the code is being coloured.
     entries: HashMap<Key, Option<Spans>>,
     bytes: usize,
-    jobs: Option<Sender<Key>>,
 }
 
 /// The colours of code, shared by the Markdown views and the diffs.
 #[derive(Clone)]
 pub struct Syntax {
     cache: Arc<Mutex<Cache>>,
-    /// Tells the app that the worker has new colours.
+    data: Arc<OnceLock<Data>>,
+    background: BackgroundExecutor,
+    /// Tells the app that there are new colours.
     ready: UnboundedSender<()>,
 }
 
@@ -163,6 +163,8 @@ impl Syntax {
         .detach();
         let syntax = Self {
             cache: Arc::default(),
+            data: Arc::default(),
+            background: cx.background_executor().clone(),
             ready,
         };
         cx.set_global(syntax.clone());
@@ -191,21 +193,45 @@ impl Syntax {
             }
             cache.bytes += key.code.len();
             cache.entries.insert(key.clone(), None);
-            let jobs = cache.jobs.get_or_insert_with(|| self.start_worker());
-            // A worker that could not start leaves the code plain.
-            let _ = jobs.send(key);
+            drop(cache);
+            self.start(key);
         }
         start
     }
 
-    fn start_worker(&self) -> Sender<Key> {
-        let (jobs, asked) = channel();
+    /// Colours on the app's own background threads, which the tests' scheduler drives too.
+    fn start(&self, key: Key) {
         let cache = Arc::clone(&self.cache);
+        let data = Arc::clone(&self.data);
         let ready = self.ready.clone();
-        let _ = std::thread::Builder::new()
-            .name("syntax".to_owned())
-            .spawn(move || work(&asked, &cache, &ready));
-        jobs
+        let work = async move {
+            let data = data.get_or_init(Data::load);
+            let theme = &data.themes[usize::from(key.dark)];
+            let spans = colour(&data.syntaxes, theme, &key.language, &key.code);
+            let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(entry) = cache.entries.get_mut(&key) {
+                *entry = Some(spans.into());
+            }
+            drop(cache);
+            // Nobody listens once the app is closing.
+            let _ = ready.send(());
+        };
+        self.background.spawn(work).detach();
+    }
+}
+
+/// The languages and the two palettes, read on the first code.
+struct Data {
+    syntaxes: SyntaxSet,
+    themes: [Theme; 2],
+}
+
+impl Data {
+    fn load() -> Self {
+        Self {
+            syntaxes: two_face::syntax::extra_newlines(),
+            themes: [theme(false), theme(true)],
+        }
     }
 }
 
@@ -223,34 +249,6 @@ fn start_of(cache: &Cache, key: &Key) -> Spans {
         .max_by_key(|(length, _)| *length)
         .map(|(_, spans)| Arc::clone(spans))
         .unwrap_or_default()
-}
-
-fn work(asked: &Receiver<Key>, cache: &Mutex<Cache>, ready: &UnboundedSender<()>) {
-    let syntaxes = two_face::syntax::extra_newlines();
-    let themes = [theme(false), theme(true)];
-    let mut next = asked.recv();
-    while let Ok(key) = next {
-        let spans = colour(
-            &syntaxes,
-            &themes[usize::from(key.dark)],
-            &key.language,
-            &key.code,
-        );
-        let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = cache.entries.get_mut(&key) {
-            *entry = Some(spans.into());
-        }
-        drop(cache);
-        match asked.try_recv() {
-            Ok(more) => next = Ok(more),
-            Err(_) => {
-                if ready.send(()).is_err() {
-                    return;
-                }
-                next = asked.recv();
-            }
-        }
-    }
 }
 
 fn theme(dark: bool) -> Theme {
