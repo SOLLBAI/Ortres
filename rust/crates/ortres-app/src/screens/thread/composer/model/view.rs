@@ -23,8 +23,8 @@ use crate::screens::thread::composer::popup::{Choice, Edge, PopupKind, anchored}
 use crate::screens::thread::composer::state::Composer;
 use crate::theme::Theme;
 use crate::ui::{
-    Badge, BadgeSize, BadgeVariant, ButtonSize, ButtonVariant, IconButton, InlineButton, Tooltip,
-    TooltipSide,
+    Badge, BadgeSize, BadgeVariant, BrandIcon, ButtonSize, ButtonVariant, IconButton, InlineButton,
+    Tooltip, TooltipSide,
 };
 
 const ROW_HEIGHT: Pixels = px(32.);
@@ -138,8 +138,21 @@ pub fn lines(config: &Value, tab: Option<&str>, query: &str, shows_legacy: bool)
     lines
 }
 
-/// The logo of a provider, as the letters the web app shows for one without a logo.
-fn mark(name: &str, size: Pixels, cx: &App) -> Div {
+/// The driver of an instance, which its logo goes by.
+fn driver_of<'a>(config: Option<&'a Value>, instance_id: &str) -> Option<&'a str> {
+    config?
+        .get("providers")?
+        .as_array()?
+        .iter()
+        .find(|provider| text(provider, "instanceId") == Some(instance_id))
+        .and_then(|provider| text(provider, "driver"))
+}
+
+/// The logo of a provider, else the letters the web app shows for one without a logo.
+fn mark(driver: Option<&str>, name: &str, size: Pixels, cx: &App) -> AnyElement {
+    if let Some(brand) = driver.and_then(BrandIcon::of) {
+        return brand.size(size).into_any_element();
+    }
     let words = name.split_whitespace();
     let letters: String = match words.clone().count() {
         0 | 1 => name.chars().take(2).collect(),
@@ -158,6 +171,7 @@ fn mark(name: &str, size: Pixels, cx: &App) -> Div {
         .line_height(relative(1.))
         .font_weight(FontWeight::SEMIBOLD)
         .child(letters.to_uppercase())
+        .into_any_element()
 }
 
 impl Composer {
@@ -656,6 +670,7 @@ impl Composer {
         let theme = Theme::installed(cx);
         let (colors, sizes) = (theme.colors, theme.sizes);
         let selection = self.selection(cx);
+        let config = self.config(cx);
         let rows = models.into_iter().enumerate().map(|(index, model)| {
             let fanned = self.is_fanned_out(&model.instance_id, &model.slug);
             let is_selected = fanned.unwrap_or_else(|| {
@@ -679,7 +694,12 @@ impl Composer {
                 .cursor_pointer()
                 .hover(|row| row.bg(colors.accent.opacity(0.6)))
                 .text_sm()
-                .child(mark(provider, px(16.), cx))
+                .child(mark(
+                    driver_of(config.as_deref(), &model.instance_id),
+                    provider,
+                    px(16.),
+                    cx,
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -792,7 +812,12 @@ impl Composer {
                 index + 1,
                 Some(provider.instance_id.to_owned()),
                 name,
-                mark(provider.name, px(24.), cx).into_any_element(),
+                mark(
+                    driver_of(Some(config), provider.instance_id),
+                    provider.name,
+                    px(24.),
+                    cx,
+                ),
                 provider.is_ready,
             ));
         }
@@ -930,7 +955,12 @@ impl Composer {
                         this.pick_line(index, window, cx);
                     }))
             })
-            .child(mark(provider, px(16.), cx))
+            .child(mark(
+                driver_of(self.config(cx).as_deref(), instance_id),
+                provider,
+                px(16.),
+                cx,
+            ))
             .child(
                 div()
                     .flex_1()
