@@ -50,7 +50,7 @@ fn two_colours_make_the_palette_of_the_web_app() {
 fn one_colour_takes_its_family_along() {
     for case in golden()["families"].as_array().unwrap() {
         let appearance = definition::appearance_from(case["appearance"].as_str().unwrap()).unwrap();
-        let before = definition::standard_colors(appearance);
+        let before = definition::default_colors(appearance);
         let role = case["role"].as_str().unwrap();
         let after = set_family(appearance, &before, role, case["value"].as_str().unwrap());
         assert_eq!(differences(&after, &case["changed"]), [""; 0], "{role}");

@@ -86,7 +86,6 @@ pub const UPDATE_EXISTING: &str = "Update existing";
 pub const KEEP_BOTH: &str = "Keep both";
 pub const BACK: &str = "Back";
 pub const CANCEL: &str = "Cancel";
-pub const NOT_SELECTED: &str = "Theme added, but it could not be selected. Try again.";
 
 pub fn too_large(size: &str, limit: &str) -> String {
     format!(
