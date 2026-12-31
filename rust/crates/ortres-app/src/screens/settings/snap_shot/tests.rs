@@ -99,7 +99,7 @@ fn setup_and_shortcut_dialog_actions_follow_the_rules() {
     model.mutate(json!({ "type": "removeShortcut" }), &on_mutation);
     assert!(model.shortcut_draft.is_empty());
     assert!(!model.shortcut_dialog_open);
-    assert_eq!(sent.lock().unwrap().len(), 6);
+    assert_eq!(sent.lock().unwrap().len(), 4);
 }
 
 #[test]

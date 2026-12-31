@@ -371,7 +371,7 @@ impl StorageModel {
                 self.uninstall_running = true;
                 on_mutation(&json!({ "type": "uninstallOrtres" }));
             }
-            _ => return,
+            _ => (),
         }
     }
 }

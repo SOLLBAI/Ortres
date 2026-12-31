@@ -491,11 +491,7 @@ impl Render for BrowserScreen {
                 )
                 .child(control)
                 .into_any_element();
-            if disabled {
-                row.into_any_element()
-            } else {
-                row.into_any_element()
-            }
+            row
         };
         let toggle = |key: &'static str, value: bool, disabled: bool, cx: &mut Context<Self>| {
             div()

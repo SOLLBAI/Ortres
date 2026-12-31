@@ -299,7 +299,7 @@ fn every_used_string_exists_in_the_web_sources() {
         "apps/web/src/components/settings/ConnectionsSettings.tsx",
         "apps/web/src/components/settings/BrowserImportWizard.tsx",
     ] {
-        sources.push_str(&std::fs::read_to_string(&root.join(file)).unwrap_or_default());
+        sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
     let squash = |text: &str| text.split_whitespace().collect::<String>();
     let sources = squash(&sources);
