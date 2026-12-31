@@ -45,7 +45,7 @@ fn list<'a>(place: &'a Place, name: &str) -> &'a [Value] {
         .thread
         .as_ref()
         .and_then(|thread| thread.get(name)?.as_array())
-        .map_or(&[], Vec::as_slice)
+        .map_or(&[][..], Vec::as_slice)
 }
 
 fn pull_requests(place: &Place) -> Vec<Value> {
