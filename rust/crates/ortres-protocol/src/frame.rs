@@ -65,28 +65,59 @@ fn replace_lone_surrogates(text: &str) -> Option<String> {
 /// Splits a frame like `splitSocketFrame`: every part but the last starts with
 /// U+001E, and each part's UTF-8 size, prefix included, stays within `part_bytes`.
 pub fn split_frame(frame: &str, part_bytes: usize) -> Vec<String> {
-    // The JS original measures UTF-16 length; at most 3 UTF-8 bytes per code unit.
-    if frame.encode_utf16().count() * 3 <= part_bytes {
-        return vec![frame.to_string()];
-    }
-    let prefix_len = PART_PREFIX.len_utf8();
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut bytes = prefix_len;
-    for (index, ch) in frame.char_indices() {
-        let size = ch.len_utf8();
-        if bytes + size > part_bytes {
-            let mut part = String::with_capacity(index - start + prefix_len);
-            part.push(PART_PREFIX);
-            part.push_str(&frame[start..index]);
-            parts.push(part);
-            start = index;
-            bytes = prefix_len;
+    Frames::new(frame.to_string(), Some(part_bytes)).collect()
+}
+
+/// The frames of one text, each made when it is sent: all parts at once would hold a large
+/// answer twice.
+pub struct Frames {
+    text: Option<String>,
+    at: usize,
+    part_bytes: Option<usize>,
+}
+
+impl Frames {
+    /// Without `part_bytes` the text is one frame.
+    pub(crate) fn new(text: String, part_bytes: Option<usize>) -> Self {
+        // The JS original measures UTF-16 length; at most 3 UTF-8 bytes per code unit.
+        let part_bytes =
+            part_bytes.filter(|part_bytes| text.encode_utf16().count() * 3 > *part_bytes);
+        Self {
+            text: Some(text),
+            at: 0,
+            part_bytes,
         }
-        bytes += size;
     }
-    parts.push(frame[start..].to_string());
-    parts
+}
+
+impl Iterator for Frames {
+    type Item = String;
+
+    fn next(&mut self) -> Option<String> {
+        let Some(part_bytes) = self.part_bytes else {
+            return self.text.take();
+        };
+        let rest = self.text.as_deref()?.get(self.at..)?;
+        let room = part_bytes.saturating_sub(PART_PREFIX.len_utf8());
+        if rest.len() <= room {
+            let last = rest.to_string();
+            self.text = None;
+            return Some(last);
+        }
+        let mut end = room;
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        // A character that fits no part has one of its own, so the iterator always ends.
+        if end == 0 {
+            end = rest.chars().next()?.len_utf8();
+        }
+        let mut part = String::with_capacity(end + PART_PREFIX.len_utf8());
+        part.push(PART_PREFIX);
+        part.push_str(rest.get(..end)?);
+        self.at += end;
+        Some(part)
+    }
 }
 
 /// Client side: joins frame parts back into whole frames.

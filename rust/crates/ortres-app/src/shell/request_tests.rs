@@ -45,7 +45,14 @@ impl EnvironmentTransport for Counting {
     }
     fn subscribe(&self, method: String, _: Value) -> Reply<RpcStream> {
         *self.asked.lock().unwrap().entry(method).or_default() += 1;
-        Box::pin(async { Err(RpcError::Disconnected) })
+        let answers = self.answers;
+        Box::pin(async move {
+            if answers {
+                // A stream that is open and says nothing.
+                std::future::pending::<()>().await;
+            }
+            Err(RpcError::Fail(json!({ "message": "Not now." })))
+        })
     }
 }
 
@@ -145,6 +152,29 @@ async fn a_sheet_and_the_page_under_it_do_not_ask_in_turns(cx: &mut TestAppConte
     }
 }
 
+#[gpui_kit::test]
+async fn the_file_picker_looks_in_the_project_of_a_new_thread(cx: &mut TestAppContext) {
+    let app = App::open(true, cx).await;
+    for (path, folder) in [
+        ("/", Some("/shop")),
+        ("/e1/t1", Some("/shop")),
+        ("/agents", None),
+    ] {
+        app.go(path, cx);
+        let shell = app.shell.clone();
+        cx.update_window(app.window, |_, window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.toggle_search(SearchMode::Files, window, cx);
+                let (screen, _) = shell.search.as_ref().unwrap();
+                let target = screen.read(cx).model().target.clone();
+                assert_eq!(target.map(|it| it.cwd).as_deref(), folder, "{path}");
+                shell.toggle_search(SearchMode::Files, window, cx);
+            });
+        })
+        .unwrap();
+    }
+}
+
 /// The pages with a route of their own, and a thread.
 fn routes() -> impl Iterator<Item = &'static str> {
     registry::SCREENS
@@ -179,4 +209,21 @@ async fn an_open_page_asks_once_for_what_it_got(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 async fn an_open_page_does_not_ask_at_once_for_what_failed(cx: &mut TestAppContext) {
     none_asks_again(false, cx).await;
+}
+
+#[gpui_kit::test]
+async fn the_keyboard_comes_back_when_what_had_it_is_gone(cx: &mut TestAppContext) {
+    let app = App::open(true, cx).await;
+    app.go("/e1/t1", cx);
+    let focus = |cx: &mut TestAppContext| {
+        cx.update_window(app.window, |_, window, cx| window.focused(cx))
+            .unwrap()
+    };
+    let own = app
+        .shell
+        .read_with(cx, |shell, _| shell.focus_handle.clone());
+    let composer = focus(cx);
+    assert!(composer.is_some() && composer.as_ref() != Some(&own));
+    app.go("/agents", cx);
+    assert_eq!(focus(cx), Some(own));
 }

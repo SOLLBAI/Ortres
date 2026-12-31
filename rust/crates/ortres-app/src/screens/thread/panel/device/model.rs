@@ -2,7 +2,7 @@
 //! touch reaches the simulator.
 
 use ortres_client::connection::{LogBatch, LogEntry, Orientation};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::strings;
 
@@ -526,4 +526,49 @@ pub fn hid_usage(code: &str) -> Option<u8> {
         "ArrowUp" => 0x52,
         _ => return None,
     })
+}
+
+/// What a key that went down sends to an Android device; `command` says that control or the
+/// platform's key is held.
+pub fn android_key(key: &str, command: bool) -> Option<Value> {
+    if key == "Escape" {
+        return Some(json!({ "type": "back" }));
+    }
+    let code = match key {
+        "ArrowUp" => Some(19),
+        "ArrowDown" => Some(20),
+        "ArrowLeft" => Some(21),
+        "ArrowRight" => Some(22),
+        "Tab" => Some(61),
+        "Enter" => Some(66),
+        "Backspace" => Some(67),
+        "Delete" => Some(112),
+        "Home" => Some(122),
+        "End" => Some(123),
+        "PageUp" => Some(92),
+        "PageDown" => Some(93),
+        _ => None,
+    };
+    if let Some(keycode) = code {
+        return Some(json!({ "type": "key", "keycode": keycode }));
+    }
+    let typed = !command && key.chars().count() == 1;
+    typed.then(|| json!({ "type": "text", "text": key }))
+}
+
+/// Text in the pieces the device hub takes: at most 64 of at most 300 bytes.
+pub fn text_chunks(text: &str) -> Vec<&str> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    for (at, character) in text.char_indices() {
+        if at + character.len_utf8() - start > 300 {
+            chunks.push(&text[start..at]);
+            start = at;
+        }
+    }
+    if start < text.len() {
+        chunks.push(&text[start..]);
+    }
+    chunks.truncate(64);
+    chunks
 }

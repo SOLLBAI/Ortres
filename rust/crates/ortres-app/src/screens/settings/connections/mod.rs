@@ -4,7 +4,7 @@
 //! because `ortres-client` has no such transport.
 
 mod add;
-mod diagnosis;
+pub(crate) mod diagnosis;
 mod link;
 mod linking;
 mod map;

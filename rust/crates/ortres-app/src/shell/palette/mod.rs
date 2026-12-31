@@ -692,7 +692,9 @@ impl Palette {
             .text_sm()
             .text_color(self.theme.colors.muted_foreground);
         Some(match error {
-            Some(error) => row.child(error).into_any_element(),
+            Some(error) => row
+                .child(div().flex_1().min_w_0().child(error))
+                .into_any_element(),
             None if self.data.connected => row
                 .child(Spinner::new("palette-loading"))
                 .child(strings::LOADING)

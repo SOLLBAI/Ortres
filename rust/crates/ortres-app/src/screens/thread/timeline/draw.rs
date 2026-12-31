@@ -97,7 +97,7 @@ fn centered(text: impl Into<SharedString>, color: Hsla) -> Div {
         .px_6()
         .text_sm()
         .text_color(color)
-        .child(text.into())
+        .child(crate::ui::centered_words(text))
 }
 
 impl Render for TimelineView {
@@ -298,11 +298,9 @@ impl TimelineView {
         });
         let error = history.error.as_ref().map(|error| {
             div()
-                .flex()
-                .justify_center()
                 .text_xs()
                 .text_color(colors.muted_foreground)
-                .child(error.clone())
+                .child(crate::ui::centered_words(error.clone()))
         });
         div()
             .pt(px(if button.is_some() || error.is_some() {

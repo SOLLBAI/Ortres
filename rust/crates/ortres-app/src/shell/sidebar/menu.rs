@@ -118,7 +118,7 @@ pub struct ThreadMenu {
     pub presets: Vec<Preset>,
 }
 
-fn snooze_entries(presets: &[Preset]) -> Vec<Entry> {
+pub(super) fn snooze_entries(presets: &[Preset]) -> Vec<Entry> {
     let mut entries: Vec<Entry> = presets
         .iter()
         .map(|preset| Entry {

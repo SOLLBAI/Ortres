@@ -3,8 +3,29 @@
 
 use gpui_kit::Keystroke;
 
+/// The keys that move and delete in other text fields of the system, as shells know them.
+fn editing(key: &Keystroke, is_mac: bool) -> Option<&'static str> {
+    let held = &key.modifiers;
+    if held.shift || held.control {
+        return None;
+    }
+    match (key.key.as_str(), held.alt, held.platform) {
+        ("left", true, false) => Some("\x1bb"),
+        ("right", true, false) => Some("\x1bf"),
+        ("left", false, true) if is_mac => Some("\x01"),
+        ("right", false, true) if is_mac => Some("\x05"),
+        ("backspace", false, true) if is_mac => Some("\x15"),
+        // Clears the terminal.
+        ("k", false, true) if is_mac => Some("\x0c"),
+        _ => None,
+    }
+}
+
 /// `None` for a key that types text, and for one that means nothing to a terminal.
-pub fn bytes(key: &Keystroke, application_cursor: bool) -> Option<String> {
+pub fn bytes(key: &Keystroke, application_cursor: bool, is_mac: bool) -> Option<String> {
+    if let Some(data) = editing(key, is_mac) {
+        return Some(data.to_owned());
+    }
     let modifiers = &key.modifiers;
     // The system's own keys.
     if modifiers.platform {
@@ -72,8 +93,8 @@ pub fn bytes(key: &Keystroke, application_cursor: bool) -> Option<String> {
         "f11" => numbered(23),
         "f12" => numbered(24),
         "space" if control => escaped("\0"),
-        // AltGr is Control and Alt together on Windows, and types text.
-        _ if control && alt && key.key_char.is_some() => return None,
+        // AltGr is Control and Alt together on Windows, and types text. So does Option on a Mac.
+        _ if alt && (control || is_mac) && key.key_char.is_some() => return None,
         name => {
             let mut letters = name.chars();
             let (Some(letter), None) = (letters.next(), letters.next()) else {
@@ -113,7 +134,7 @@ mod tests {
 
     fn sent(keys: &'static str, application_cursor: bool) -> Option<String> {
         let key = Keystroke::parse(keys).unwrap();
-        bytes(&key, application_cursor)
+        bytes(&key, application_cursor, false)
     }
 
     #[test]
@@ -126,5 +147,28 @@ mod tests {
         assert_eq!(sent("shift-tab", false).as_deref(), Some("\x1b[Z"));
         assert_eq!(sent("alt-b", false).as_deref(), Some("\x1bb"));
         assert_eq!(sent("a", false), None);
+    }
+
+    #[test]
+    fn a_mac_edits_the_line_as_in_other_text_fields() {
+        let sent = |keys: &'static str, typed: Option<&str>, is_mac| {
+            let mut key = Keystroke::parse(keys).unwrap();
+            key.key_char = typed.map(str::to_owned);
+            bytes(&key, false, is_mac)
+        };
+        for (keys, mac, elsewhere) in [
+            ("alt-left", Some("\x1bb"), Some("\x1bb")),
+            ("alt-right", Some("\x1bf"), Some("\x1bf")),
+            ("cmd-left", Some("\x01"), None),
+            ("cmd-right", Some("\x05"), None),
+            ("cmd-backspace", Some("\x15"), None),
+            ("cmd-k", Some("\x0c"), None),
+            ("cmd-shift-k", None, None),
+        ] {
+            assert_eq!(sent(keys, None, true).as_deref(), mac, "{keys}");
+            assert_eq!(sent(keys, None, false).as_deref(), elsewhere, "{keys}");
+        }
+        assert_eq!(sent("alt-l", Some("@"), true), None);
+        assert_eq!(sent("alt-l", Some("l"), false).as_deref(), Some("\x1bl"));
     }
 }

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::actions::{encode, has_local_changes, orphaned_worktree, worktree_name};
 use super::commands::{Op, top_of_pinned_order_key};
-use super::list::{Dot, Entry, Settings, View, build};
+use super::list::{self, Dot, Entry, Settings, View, build, instance_name};
 use super::menu::{Pick, ThreadMenu, thread_entries};
 use super::model::Status;
 use super::*;
@@ -75,7 +75,10 @@ fn outline(snapshot: &ShellSnapshot, settings: &Settings, view: &View<'_>) -> Ve
             Entry::Project { title, .. } => format!("# {title}"),
             Entry::Snoozed { count, .. } => format!("z {count}"),
             Entry::Older { count, .. } => format!("+ {count}"),
-            Entry::Thread { row, nested } => {
+            Entry::Shelf { shelf, count, .. } => format!("{shelf:?} {count}"),
+            Entry::Recent { count } => format!("recent {count}"),
+            Entry::More { count, .. } => format!("more {count}"),
+            Entry::Thread { row, nested, .. } => {
                 format!("{}- {}", if *nested { "  " } else { "" }, row.id)
             }
         })
@@ -729,4 +732,180 @@ fn picking_from_the_menu_reaches_the_server_and_can_be_taken_back(cx: &mut TestA
         .collect();
     assert_eq!(types, ["thread.settle", "thread.unsettle"]);
     assert!(calls.iter().all(|(_, it)| it["commandId"].is_string()));
+}
+
+#[test]
+fn a_provider_without_a_name_of_its_own_is_named_as_the_web_names_it() {
+    let of = |id: &str, driver: &str, own: Option<&str>| {
+        instance_name(&json!({ "instanceId": id, "driver": driver, "displayName": own }))
+    };
+    assert_eq!(
+        of("claudeAgent", "claudeAgent", None).as_deref(),
+        Some("Claude")
+    );
+    assert_eq!(
+        of("codex_work", "codex", Some("Codex")).as_deref(),
+        Some("Codex Work")
+    );
+    assert_eq!(
+        of("kilo", "acpRegistry", Some("Kilo Code")).as_deref(),
+        Some("Kilo Code")
+    );
+    assert_eq!(
+        of("newHarness", "newHarness", None).as_deref(),
+        Some("New Harness")
+    );
+}
+
+/// The list without project folders, as short text.
+fn flat(threads: Vec<Row>, flat: list::Flat<'_>) -> Vec<String> {
+    let settings = Settings {
+        flat: true,
+        ..loaded()
+    };
+    let view = View {
+        flat,
+        ..View::default()
+    };
+    let projects = vec![project("p", "P", json!({}))];
+    outline(&snapshot(projects, threads), &settings, &view)
+}
+
+fn made(id: &str, day: u8, changes: Value) -> Row {
+    let mut fields = json!({
+        "createdAt": format!("2026-12-{day:02}T00:00:00.000Z"),
+        "latestUserMessageAt": format!("2026-12-{day:02}T00:00:00.000Z"),
+    });
+    if let (Some(fields), Some(changes)) = (fields.as_object_mut(), changes.as_object()) {
+        fields.extend(changes.clone());
+    }
+    thread(id, "p", fields)
+}
+
+#[test]
+fn without_folders_the_last_threads_are_recent_and_the_shelves_fold() {
+    let running = json!({ "latestRunId": "r", "status": "running" });
+    let done = |day: u8| {
+        json!({
+            "settledOverride": "settled",
+            "settledAt": format!("2026-12-{day:02}T00:00:00.000Z"),
+        })
+    };
+    let mut threads = vec![
+        made("pin", 1, json!({ "pinnedAt": "2026-12-01T00:00:00.000Z" })),
+        made("busy", 2, running),
+        made("idle", 3, json!({})),
+    ];
+    for day in 4..11 {
+        threads.push(made(&format!("s{day}"), day, done(day)));
+    }
+    let shelves = list::Flat {
+        working_shelf: true,
+        ..list::Flat::default()
+    };
+    assert_eq!(
+        flat(threads.clone(), shelves),
+        [
+            "recent 5",
+            "- s10",
+            "- s9",
+            "- s8",
+            "- s7",
+            "- s6",
+            "- pin",
+            "- idle",
+            "Working 1",
+            "Settled 2",
+        ]
+    );
+    let open = list::Flat {
+        working_shelf: true,
+        working_expanded: true,
+        settled_expanded: true,
+        settled_count: 30,
+        ..list::Flat::default()
+    };
+    let shown = flat(threads, open);
+    assert_eq!(
+        &shown[shown.len() - 5..],
+        ["Working 1", "- busy", "Settled 2", "- s5", "- s4"]
+    );
+}
+
+#[test]
+fn a_thread_that_stops_stays_working_for_a_moment() {
+    let at = |status: &str| {
+        let updated = "2026-12-22T12:00:00.000Z";
+        let run = json!({ "latestRunId": "r", "status": status, "updatedAt": updated });
+        snapshot(Vec::new(), vec![thread("t", "p", run)])
+    };
+    let mut inbox = super::flat::Inbox::default();
+    inbox.observe(&at("running").threads, NOW);
+    assert_eq!(inbox.is_working("t"), Some(true));
+    inbox.observe(&at("completed").threads, NOW + 1);
+    assert_eq!(inbox.is_working("t"), Some(true));
+    assert_eq!(inbox.next_deadline(), Some(NOW + 2_001));
+    inbox.observe(&at("completed").threads, NOW + 2_001);
+    assert_eq!(inbox.is_working("t"), Some(false));
+}
+
+#[test]
+fn only_terminals_with_something_running_are_marked() {
+    let terminal = |id: &str, busy: bool| json!({ "threadId": "t", "terminalId": id, "hasRunningSubprocess": busy });
+    let mut running = HashSet::new();
+    let snapshot = json!({
+        "type": "snapshot",
+        "terminals": [terminal("a", true), terminal("b", false)],
+    });
+    super::extras::apply_terminals(&mut running, &snapshot);
+    assert_eq!(running.len(), 1);
+    let upsert = json!({ "type": "upsert", "terminal": terminal("b", true) });
+    super::extras::apply_terminals(&mut running, &upsert);
+    assert_eq!(running.len(), 2);
+    let remove = json!({ "type": "remove", "threadId": "t", "terminalId": "a" });
+    super::extras::apply_terminals(&mut running, &remove);
+    let idle = json!({ "type": "upsert", "terminal": terminal("b", false) });
+    super::extras::apply_terminals(&mut running, &idle);
+    assert!(running.is_empty());
+}
+
+#[test]
+fn the_pull_request_badge_counts_and_names_as_the_web_does() {
+    use super::marks::{PrState, pull_request_badge};
+    let link = |number: u64, state: &str, head: &str, base: &str| {
+        json!({
+            "number": number,
+            "url": format!("https://example.com/pull/{number}"),
+            "snapshot": {
+                "state": state,
+                "isDraft": false,
+                "title": "Fix",
+                "headBranch": head,
+                "baseBranch": base,
+            },
+        })
+    };
+    assert_eq!(pull_request_badge(&[]), None);
+    let one = pull_request_badge(&[link(7, "merged", "a", "main")]).unwrap();
+    assert_eq!((one.text.as_str(), one.state), ("7", PrState::Merged));
+    assert_eq!(one.label, "PR #7: Fix");
+    assert!(one.url.is_some());
+    let two = [link(1, "open", "a", "main"), link(2, "closed", "b", "main")];
+    let two = pull_request_badge(&two).unwrap();
+    assert_eq!(
+        (two.text.as_str(), two.state, two.is_stack),
+        ("+2", PrState::Open, false)
+    );
+    let chain = [link(1, "open", "a", "main"), link(2, "open", "b", "a")];
+    let chain = pull_request_badge(&chain).unwrap();
+    assert_eq!((chain.text.as_str(), chain.is_stack), ("2", true));
+}
+
+#[test]
+fn a_working_time_is_written_as_the_web_writes_it() {
+    use super::cards::working_duration;
+    assert_eq!(working_duration(-5), "0s");
+    assert_eq!(working_duration(59_000), "59s");
+    assert_eq!(working_duration(61_000), "1m");
+    assert_eq!(working_duration(3_780_000), "1h 3m");
 }

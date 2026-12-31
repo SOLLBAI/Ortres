@@ -41,7 +41,7 @@ struct Server {
     outbox: Outbox<Value>,
     /// The `DeviceServiceState` of the server, for this machine's platforms.
     devices: Value,
-    stream: Option<Task<()>>,
+    stream: live::Following,
     _live: Subscription,
 }
 
@@ -102,7 +102,7 @@ impl DevicesScreen {
         screen.server = Some(Server {
             outbox,
             devices: Value::Null,
-            stream: None,
+            stream: live::Following::default(),
             _live: cx.observe_global::<Live>(|this, cx| {
                 this.sync(cx);
                 cx.notify();
@@ -117,8 +117,8 @@ impl DevicesScreen {
             return;
         };
         self.model = server_model(&config, &server.devices, holds_scope(SETTINGS_WRITE, cx));
-        if server.stream.is_none() {
-            server.stream = Some(live::follow(
+        if server.stream.is_due(cx) {
+            let stream = live::follow(
                 cx,
                 "subscribeDeviceState",
                 json!({}),
@@ -131,10 +131,11 @@ impl DevicesScreen {
                 },
                 |this, _, _| {
                     if let Some(server) = &mut this.server {
-                        server.stream = None;
+                        server.stream.end();
                     }
                 },
-            ));
+            );
+            server.stream.start(stream, cx);
         }
     }
 

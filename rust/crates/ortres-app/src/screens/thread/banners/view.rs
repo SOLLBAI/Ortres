@@ -249,6 +249,7 @@ impl Composer {
     /// The banners that hang on the message box.
     pub fn draw_banner_stack(&mut self, cx: &mut Context<Self>) -> Vec<Banner> {
         let mut rows = Vec::new();
+        rows.extend(self.away_row(cx));
         if let Some(row) = self.limit_row(cx) {
             rows.push(row);
         }

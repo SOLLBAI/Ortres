@@ -441,7 +441,10 @@ async fn converse<S, E>(
             if let Some(id) = methods::deferred_request(&reply) {
                 reply = failed(id.clone(), without_node());
             }
-            for frame in encode_frames(&reply, split_frames) {
+            let frames = encode_frames(&reply, split_frames);
+            // The values are not needed while the text goes out.
+            drop(reply);
+            for frame in frames {
                 if client.send(Message::Text(frame.into())).await.is_err() {
                     return;
                 }
@@ -483,10 +486,10 @@ fn take(
         messages.iter_mut().for_each(optional_fields::drop_nulls);
     }
     let mut replies = Vec::new();
-    for message in &messages {
+    for message in messages {
         // Before anything is said about what this server can do.
-        if let Some((id, missing)) = lacks_scope(message, scopes) {
-            calls.start(message);
+        if let Some((id, missing)) = lacks_scope(&message, scopes) {
+            calls.start(&message);
             let refused = failed(id, missing);
             // An answer to a notification is only logged.
             if message["isNotification"] == true {
@@ -494,11 +497,11 @@ fn take(
             } else {
                 replies.push(refused);
             }
-        } else if is_answered(message, session) {
-            calls.start(message);
-            replies.extend(session.handle_value(message));
+        } else if is_answered(&message, session) {
+            calls.start(&message);
+            replies.extend(session.handle_owned(message));
         } else {
-            replies.extend(refuse_request(message, calls));
+            replies.extend(refuse_request(&message, calls));
         }
     }
     replies

@@ -3,8 +3,9 @@
 use gpui_kit::*;
 
 use super::{ActiveProjectTarget, FILESYSTEM_READ_SCOPE, SearchMode, SearchScreen};
-use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent, ThreadPage};
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent, ThreadPage, thread_of};
 use crate::screens::thread::panel::shared::{folder, may};
+use crate::shell::route::Route;
 use crate::theme::Theme;
 
 /// The dialog a keyboard command opens.
@@ -16,13 +17,14 @@ pub fn mode_of(command: &str) -> Option<SearchMode> {
     }
 }
 
-/// The thread of the page at `path`, when `main` is that page.
+/// The thread of the page at `path`, also a new one, when `main` is that page.
 fn thread_at(main: Option<AnyView>, path: &str, cx: &App) -> Option<Entity<ThreadContext>> {
     let page = main?.downcast::<ThreadPage>().ok()?;
     let context = page.read(cx).context().clone();
     let shown = context.read(cx);
-    let own = format!("/{}/{}", shown.environment_id()?, shown.thread_id()?);
-    (own == path).then_some(context)
+    let own = (shown.environment_id(), shown.thread_id());
+    let (environment, thread) = thread_of(&Route::parse(path));
+    (own == (environment.as_deref(), thread.as_deref())).then_some(context)
 }
 
 pub fn overlay(
@@ -36,7 +38,8 @@ pub fn overlay(
         let context = context.read(cx);
         let folder = folder(context, cx)?;
         Some(ActiveProjectTarget {
-            environment_id: context.environment_id()?.to_owned(),
+            // A new thread is in the active one.
+            environment_id: context.environment_id().unwrap_or_default().to_owned(),
             cwd: folder.cwd,
             project_name: folder.project,
             filesystem_read: may(FILESYSTEM_READ_SCOPE, cx),

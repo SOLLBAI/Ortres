@@ -86,7 +86,9 @@ struct ServersView {
     error: Option<String>,
     shown: usize,
     stopping: Option<u64>,
-    following: Option<(String, Task<()>)>,
+    /// The thread whose list is followed.
+    thread: Option<String>,
+    following: live::Following,
     _context: Subscription,
 }
 
@@ -100,7 +102,8 @@ impl ServersView {
             error: None,
             shown: PAGE,
             stopping: None,
-            following: None,
+            thread: None,
+            following: live::Following::default(),
             _context: changed,
         };
         this.follow(cx);
@@ -109,9 +112,9 @@ impl ServersView {
 
     fn follow(&mut self, cx: &mut Context<Self>) {
         let thread = self.context.read(cx).thread_id().map(str::to_owned);
-        let followed = self.following.as_ref().map(|(id, _)| id);
         let connected = Live::get(cx).is_some_and(|live| live.data().is_some());
-        let Some(thread) = thread.filter(|id| connected && Some(id) != followed) else {
+        let is_due = connected && (thread != self.thread || self.following.is_due(cx));
+        let Some(thread) = thread.filter(|_| is_due) else {
             return;
         };
         let own = thread.clone();
@@ -130,12 +133,12 @@ impl ServersView {
             |this, error, cx| {
                 this.error = error.as_ref().map(reason);
                 this.servers.get_or_insert_default();
-                // The next change of the connection asks again.
-                this.following = None;
+                this.following.end();
                 cx.notify();
             },
         );
-        self.following = Some((thread, task));
+        self.thread = Some(thread);
+        self.following.start(task, cx);
     }
 
     fn open(&mut self, server: &Value, outside: bool, window: &mut Window, cx: &mut Context<Self>) {

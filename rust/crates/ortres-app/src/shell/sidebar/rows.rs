@@ -12,8 +12,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::card;
+use super::cards::status_icon;
 use super::commands::Op;
-use super::list::{Dot, Entry, ThreadRow};
+use super::list::{Dot, Entry, Kind, Shelf, ThreadRow};
 use super::menu::{OnPick, Pick, fill, project_entries};
 use super::model::{Section, Status};
 use super::{MINUTE_MS, SidebarView, strings};
@@ -24,6 +25,9 @@ use crate::ui::{
 };
 
 const ROW_HEIGHT: f32 = 36.0;
+const SHELF_HEIGHT: f32 = 32.0;
+/// Names the pages of older settled threads read for the Settled shelf.
+pub(super) const SETTLED_SCOPE: &str = "settled";
 /// Lines a title up with the folder's name, past its icon.
 /// The least room of a thread's age.
 const TIME_WIDTH: f32 = 12.;
@@ -41,6 +45,16 @@ pub(super) fn entry_key(entry: &Entry) -> String {
         Entry::Project { key, .. } => format!("folder:{key}"),
         Entry::Snoozed { .. } => "snoozed".to_owned(),
         Entry::Older { scope, .. } => format!("older:{scope}"),
+        Entry::Shelf {
+            shelf: Shelf::Working,
+            ..
+        } => "working".to_owned(),
+        Entry::Shelf {
+            shelf: Shelf::Settled,
+            ..
+        } => "settled".to_owned(),
+        Entry::Recent { .. } => "recent".to_owned(),
+        Entry::More { .. } => "more".to_owned(),
         Entry::Thread { row, .. } => thread_key(&row.id),
     }
 }
@@ -48,6 +62,8 @@ pub(super) fn entry_key(entry: &Entry) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Muted,
+    /// How old a thread is (`text-secondary-label`).
+    Age,
     Info,
     Warning,
     Guest,
@@ -56,10 +72,11 @@ pub enum Tone {
 }
 
 impl Tone {
-    fn color(self, theme: &Theme) -> Hsla {
+    pub(super) fn color(self, theme: &Theme) -> Hsla {
         let colors = &theme.colors;
         match self {
             Self::Muted => colors.sidebar_muted_foreground,
+            Self::Age => colors.sidebar_secondary_label,
             Self::Info => colors.info_foreground,
             Self::Warning => colors.warning_foreground,
             Self::Guest => colors.guest_foreground,
@@ -108,7 +125,7 @@ pub fn trailing_label(row: &ThreadRow, now_ms: i64) -> (String, Tone) {
             _ => format!("{}d", minutes / (24 * 60)),
         }
     });
-    (label, Tone::Muted)
+    (label, Tone::Age)
 }
 
 fn dot_color(dot: Dot, theme: &Theme) -> Hsla {
@@ -174,7 +191,7 @@ impl SidebarView {
             _ => return,
         };
         cx.stop_propagation();
-        self.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
+        self.scroll.scroll_to_reveal_item(next);
         let key = self.list.entries.get(next).map(entry_key);
         if let Some(key) = key {
             let focus = self.focus_of(&key, cx);
@@ -248,7 +265,81 @@ impl SidebarView {
             Entry::Thread {
                 row: thread,
                 nested,
-            } => self.render_thread(row, index, &thread, nested, window, cx),
+                kind,
+            } => self.render_thread(row, index, &thread, (nested, kind), window, cx),
+            Entry::Shelf {
+                shelf,
+                count,
+                expanded,
+            } => {
+                let name = match shelf {
+                    Shelf::Working => strings::WORKING,
+                    Shelf::Settled => strings::SETTLED,
+                };
+                let hint = shelf == Shelf::Settled && expanded && count > 0;
+                let header = row
+                    .role(Role::Button)
+                    .aria_label(format!("{name} {count}"))
+                    .aria_expanded(expanded)
+                    .h(px(SHELF_HEIGHT))
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.colors.sidebar_muted_foreground)
+                    .on_click(cx.listener(move |this, _, _, cx| this.toggle_shelf(shelf, cx)))
+                    .child(div().flex_1().child(name))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::NORMAL)
+                            .child(count.to_string()),
+                    )
+                    .child(chevron(expanded));
+                div()
+                    .w_full()
+                    .child(header)
+                    .when(hint, |all| {
+                        all.child(
+                            div()
+                                .px_2()
+                                .pb_1p5()
+                                .text_xs()
+                                .text_color(theme.colors.sidebar_muted_foreground.opacity(0.8))
+                                .child(strings::SETTLED_HINT),
+                        )
+                    })
+                    .into_any_element()
+            }
+            Entry::Recent { count } => h_flex()
+                .w_full()
+                .h(px(SHELF_HEIGHT))
+                .px_2()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.colors.sidebar_muted_foreground)
+                .child(div().flex_1().child(strings::RECENT))
+                .child(
+                    div()
+                        .font_weight(FontWeight::NORMAL)
+                        .child(count.to_string()),
+                )
+                .into_any_element(),
+            Entry::More { count, project_ids } => {
+                let text = if self.older.loading.contains(SETTLED_SCOPE) {
+                    strings::LOADING.to_owned()
+                } else if self.older.failed.contains(SETTLED_SCOPE) {
+                    strings::OLDER_FAILED.to_owned()
+                } else {
+                    strings::SHOW_MORE.replace("{count}", &count.to_string())
+                };
+                row.role(Role::Button)
+                    .aria_label(text.clone())
+                    .text_color(theme.colors.sidebar_muted_foreground)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.show_more(&project_ids, cx);
+                    }))
+                    .child(Icon::new(IconName::ChevronDown).size(px(16.)))
+                    .child(div().flex_1().truncate().child(text))
+                    .into_any_element()
+            }
         })
     }
 
@@ -351,15 +442,15 @@ impl SidebarView {
     }
 
     fn render_thread(
-        &self,
+        &mut self,
         row: Stateful<Div>,
         index: usize,
         thread: &ThreadRow,
-        nested: bool,
+        (nested, kind): (bool, Kind),
         _: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let theme = &self.theme;
+        let theme = self.theme.clone();
         let id = thread.id.clone();
         let open = self.open_thread.as_deref() == Some(id.as_str());
         let searching = !self.query(cx).is_empty();
@@ -386,7 +477,16 @@ impl SidebarView {
                 )
                 .into_any_element();
         }
-        let (label, tone) = trailing_label(thread, self.now_ms);
+        let (mut label, mut tone) = trailing_label(thread, self.now_ms);
+        // A one-line row outside a folder has no room for a status: it says its age.
+        if kind == Kind::Slim && thread.wake_ms.is_none() && !thread.woke {
+            let aged = ThreadRow {
+                status: Status::Ready,
+                unread: false,
+                ..thread.clone()
+            };
+            (label, tone) = trailing_label(&aged, self.now_ms);
+        }
         // Threads that need nothing step back, so the ones that do stand out.
         let receded = !open
             && !thread.unread
@@ -403,6 +503,7 @@ impl SidebarView {
                 let _ = view.update(cx, |this, cx| this.pick(&id, pick, window, cx));
             })
         };
+        let slot_pick = on_pick.clone();
         let menu = {
             let id = id.clone();
             move |menu, window: &mut Window, cx: &mut Context<_>| {
@@ -417,7 +518,13 @@ impl SidebarView {
         let hover = thread.clone();
         let target = id.clone();
         let selected = theme.colors.sidebar_row_selected;
-        row.role(Role::Button)
+        let ground = if open {
+            theme.colors.sidebar_row_active
+        } else {
+            theme.colors.sidebar_row_hover
+        };
+        let row = row
+            .role(Role::Button)
             .tooltip(move |window, cx| card::build(&hover, window, cx))
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(selected))
             .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
@@ -428,89 +535,163 @@ impl SidebarView {
             .aria_label(format!("{}, {label}", thread.title))
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_thread_click(&click, event, window, cx);
-            }))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .when(!receded, |title| title.font_weight(FontWeight::MEDIUM))
-                    .when(receded, |title| {
-                        let full = theme.colors.sidebar_foreground;
-                        title
-                            .text_color(full.opacity(0.75))
-                            .group_hover("sidebar-row", move |title| title.text_color(full))
-                    })
-                    .child(thread.title.clone()),
-            )
-            .when(!open && self.unsent.contains(&id), |row| {
-                row.child(
-                    div()
-                        .id("unsent")
-                        .flex_none()
-                        .tooltip(|window, cx| Tooltip::new(strings::UNSENT_DRAFT).build(window, cx))
-                        .child(
-                            Icon::new(IconName::SquarePen)
-                                .size_3()
-                                .text_color(theme.colors.sidebar_muted_foreground),
-                        ),
+            }));
+        let icon = self.row_project_icon(thread, kind, cx);
+        let theme = &self.theme;
+        let title = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_sm()
+            .when(!receded, |title| title.font_weight(FontWeight::MEDIUM))
+            .when(receded, |title| {
+                let full = theme.colors.sidebar_foreground;
+                title
+                    .text_color(full.opacity(0.75))
+                    .group_hover("sidebar-row", move |title| title.text_color(full))
+            })
+            .child(thread.title.clone());
+        let unsent = (!open && self.unsent.contains(&id)).then(|| {
+            div()
+                .id("unsent")
+                .flex_none()
+                .tooltip(|window, cx| Tooltip::new(strings::UNSENT_DRAFT).build(window, cx))
+                .child(
+                    Icon::new(IconName::SquarePen)
+                        .size_3()
+                        .text_color(theme.colors.sidebar_muted_foreground),
                 )
-            })
-            .when(thread.pinned && thread.section != Section::Snoozed, |row| {
-                row.child(self.icon_button(
-                    "unpin",
-                    IconName::Pin,
-                    strings::UNPIN,
-                    id.clone(),
-                    Pick::Unpin,
-                    cx,
-                ))
-            })
-            .children(self.render_provider(thread))
+        });
+        let pin = (thread.pinned && thread.section != Section::Snoozed).then(|| {
+            self.icon_button(
+                "unpin",
+                IconName::Pin,
+                strings::UNPIN,
+                id.clone(),
+                Pick::Unpin,
+                cx,
+            )
+        });
+        let menu_button = div()
+            .opacity(0.6)
             .child(
+                KitButton::new("thread-actions")
+                    .icon(IconName::Ellipsis)
+                    .ghost()
+                    .xsmall()
+                    .tab_stop(false)
+                    .accessibility_label(strings::THREAD_ACTIONS)
+                    .tooltip(strings::THREAD_ACTIONS)
+                    .dropdown_menu(menu.clone()),
+            )
+            .into_any_element();
+        let has_meta = self.has_meta(thread);
+        // A card tells its provider only once the cards use different ones.
+        let provider = self
+            .render_provider(thread)
+            .filter(|_| kind != Kind::Card || self.list.shows_card_providers);
+
+        if kind == Kind::Card {
+            let project = div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(self.theme.colors.sidebar_secondary_label)
+                .children(thread.card.project.clone());
+            let top = h_flex()
+                .w_full()
+                .h(px(20.))
+                .gap_1p5()
+                .children(unsent)
+                .children(icon)
+                .children(pin)
+                .child(project)
+                .children(self.profile_chip(thread))
+                .child(self.card_slot(thread, ground, menu_button, &slot_pick, cx));
+            let second = h_flex()
+                .w_full()
+                .mt_1()
+                .h(px(20.))
+                .gap_1p5()
+                .child(title)
+                .children(provider.filter(|_| !has_meta));
+            let meta = has_meta.then(|| self.meta_line(thread, cx).mt_0p5());
+            return row
+                .h_auto()
+                .flex_col()
+                .items_start()
+                .gap_0()
+                .py(px(8.))
+                .child(top)
+                .child(second)
+                .children(meta)
+                .context_menu(menu)
+                .into_any_element();
+        }
+
+        let slot = h_flex()
+            .h_full()
+            .flex_shrink_0()
+            .gap_1()
+            .children(self.machine_mark(&thread.id))
+            .child(
+                // The quick action lies over the status and is drawn from the start: the
+                // engine panics when a hover changes `display`.
                 h_flex()
+                    .relative()
                     .h_full()
-                    .flex_shrink_0()
-                    .gap_1()
-                    .children(self.machine_mark(&thread.id))
+                    .justify_end()
+                    .min_w(px(TIME_WIDTH))
+                    .child(self.render_status(thread, label, tone, cx))
                     .child(
-                        // The quick action lies over the status and is drawn from the start: the
-                        // engine panics when a hover changes `display`.
                         h_flex()
-                            .relative()
-                            .h_full()
-                            .justify_end()
-                            .min_w(px(TIME_WIDTH))
-                            .child(self.render_status(thread, label, tone, cx))
-                            .child(
-                                h_flex()
-                                    .when(!is_woke, |action| {
-                                        action.absolute().right_0().top_0().bottom_0()
-                                    })
-                                    .invisible()
-                                    .group_hover("sidebar-row", |action| action.visible())
-                                    .children(self.quick_action(thread, cx)),
-                            ),
-                    )
-                    .child(
-                        div().opacity(0.6).child(
-                            KitButton::new("thread-actions")
-                                .icon(IconName::Ellipsis)
-                                .ghost()
-                                .xsmall()
-                                .tab_stop(false)
-                                .accessibility_label(strings::THREAD_ACTIONS)
-                                .tooltip(strings::THREAD_ACTIONS)
-                                .dropdown_menu(menu.clone()),
-                        ),
+                            .when(!is_woke, |action| {
+                                action.absolute().right_0().top_0().bottom_0()
+                            })
+                            .invisible()
+                            .group_hover("sidebar-row", |action| action.visible())
+                            .children(self.quick_action(thread, cx)),
                     ),
             )
+            .child(menu_button);
+        if nested && self.settings.multiline_rows {
+            let top = h_flex()
+                .w_full()
+                .h(px(24.))
+                .gap_2p5()
+                .child(title)
+                .children(provider.filter(|_| !has_meta))
+                .children(unsent)
+                .children(pin)
+                .child(slot);
+            let meta = has_meta.then(|| self.meta_line(thread, cx).mt_0p5());
+            return row
+                .h_auto()
+                .flex_col()
+                .items_start()
+                .justify_center()
+                .gap_0()
+                .py_1p5()
+                .child(top)
+                .children(meta)
+                .context_menu(menu)
+                .into_any_element();
+        }
+        row.children(icon)
+            .child(title)
+            .children(unsent)
+            .children(pin)
+            .children(self.terminal_mark(thread, cx))
+            .children(self.issue_badge(thread, cx))
+            .children(provider)
+            .children(self.profile_chip(thread))
+            .child(slot)
             .context_menu(menu)
             .into_any_element()
     }
 
-    fn render_status(
+    pub(super) fn render_status(
         &self,
         thread: &ThreadRow,
         label: String,
@@ -540,6 +721,12 @@ impl SidebarView {
             .text_xs()
             .text_color(tone.color(theme))
             .group_hover("sidebar-row", |label| label.invisible())
+            // A folder row has no status line, so the status takes the time's place.
+            .children(
+                status_icon(thread)
+                    .filter(|_| tone != Tone::Age && thread.wake_ms.is_none())
+                    .map(|icon| Icon::new(icon).size(px(12.))),
+            )
             .when(thread.wake_ms.is_some(), |row| {
                 row.child(Icon::new(IconName::AlarmClock).size(px(12.)))
             })
@@ -548,7 +735,7 @@ impl SidebarView {
     }
 
     /// The provider's mark and name, which stay while the row is pointed at.
-    fn render_provider(&self, thread: &ThreadRow) -> Option<Div> {
+    pub(super) fn render_provider(&self, thread: &ThreadRow) -> Option<Div> {
         let name = thread.provider.clone()?;
         let colors = &self.theme.colors;
         let mark = thread

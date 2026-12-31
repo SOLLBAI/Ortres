@@ -9,6 +9,7 @@ use crate::provider::drivers::codex_usage::date_parse::date_parse;
 use indexmap::IndexMap;
 use ortres_shared::js_json;
 use serde::Deserialize;
+use serde::ser::SerializeMap as _;
 use serde_json::value::RawValue;
 use std::collections::HashSet;
 
@@ -16,6 +17,8 @@ const MESSAGE_RETENTION: usize = 2_000;
 /// `TASK_RETENTION`, `REQUEST_RETENTION` and `EVENT_RETENTION`.
 const LIST_RETENTION: [(&str, usize); 3] =
     [("tasks", 1_000), ("groupRequests", 500), ("events", 200)];
+/// Room beyond the longer document for conversations both hold a part of.
+const HEADROOM: usize = 64 * 1024;
 const UNREADABLE: &str = "The team workspace document could not be rewritten.";
 
 type Object<'a> = IndexMap<String, &'a RawValue>;
@@ -92,19 +95,54 @@ fn merge_messages<'a>(
         .collect()
 }
 
+/// A conversation as a save keeps it, borrowed from the two documents.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum Conversation<'a> {
+    Kept(&'a RawValue),
+    Merged(Vec<&'a RawValue>),
+}
+
+/// A document with other conversations, written once from the text of both.
+struct Rewritten<'d, 'a> {
+    doc: &'d Object<'a>,
+    messages: &'d IndexMap<&'d str, Conversation<'a>>,
+}
+
+impl serde::Serialize for Rewritten<'_, '_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut map = serializer.serialize_map(Some(self.doc.len()))?;
+        for (key, value) in self.doc {
+            if key == "messages" {
+                map.serialize_entry(key, self.messages)?;
+            } else {
+                map.serialize_entry(key, value)?;
+            }
+        }
+        map.end()
+    }
+}
+
+/// `value` as JSON text in one buffer of about `length` bytes: growing it would copy it.
+fn text_of(value: &impl serde::Serialize, length: usize) -> Result<String, &'static str> {
+    let mut text = Vec::with_capacity(length);
+    serde_json::to_writer(&mut text, value).map_err(|_| UNREADABLE)?;
+    String::from_utf8(text).map_err(|_| UNREADABLE)
+}
+
 /// `mergedState`: the incoming document with every stored conversation kept.
 pub fn merged_state(existing: &str, incoming: &str) -> Result<String, &'static str> {
     let hidden = js_json::hide([existing, incoming]).ok_or(UNREADABLE)?;
     let [existing_text, incoming_text] = &hidden.texts;
-    let (Some(existing_doc), Some(mut doc)) = (object(existing_text), object(incoming_text)) else {
+    let (Some(existing_doc), Some(doc)) = (object(existing_text), object(incoming_text)) else {
         return Ok(incoming.to_string());
     };
     let (Some(stored), Some(saved)) = (messages(&existing_doc)?, messages(&doc)?) else {
         return Ok(incoming.to_string());
     };
-    let mut merged: IndexMap<&str, Box<RawValue>> = stored
+    let mut merged: IndexMap<&str, Conversation> = stored
         .iter()
-        .map(|(id, list)| (id.as_str(), (*list).to_owned()))
+        .map(|(id, list)| (id.as_str(), Conversation::Kept(list)))
         .collect();
     for (id, value) in &saved {
         let lists = stored
@@ -112,14 +150,17 @@ pub fn merged_state(existing: &str, incoming: &str) -> Result<String, &'static s
             .and_then(|list| array(list))
             .zip(array(value));
         let value = match lists {
-            Some((stored, saved)) => raw(&merge_messages(stored, saved))?,
-            None => (*value).to_owned(),
+            Some((stored, saved)) => Conversation::Merged(merge_messages(stored, saved)),
+            None => Conversation::Kept(value),
         };
         merged.insert(id, value);
     }
-    let merged = raw(&merged)?;
-    doc.insert("messages".into(), &merged);
-    Ok(hidden.show(raw(&doc)?.get().to_string()))
+    let rewritten = Rewritten {
+        doc: &doc,
+        messages: &merged,
+    };
+    let length = existing.len().max(incoming.len()) + HEADROOM;
+    Ok(hidden.show(text_of(&rewritten, length)?))
 }
 
 fn latest(value: &RawValue, limit: usize) -> Result<Option<Box<RawValue>>, &'static str> {
@@ -140,14 +181,20 @@ pub fn retained_state(state: String) -> Result<String, &'static str> {
     };
     let mut trimmed: Vec<(&str, Box<RawValue>)> = Vec::new();
     if let Some(messages) = messages(&doc)? {
-        let mut bounded: IndexMap<&str, Box<RawValue>> = IndexMap::new();
-        let mut changed = false;
+        let mut shorter = Vec::new();
         for (id, list) in &messages {
-            let latest = latest(list, MESSAGE_RETENTION)?;
-            changed |= latest.is_some();
-            bounded.insert(id, latest.unwrap_or_else(|| (*list).to_owned()));
+            if let Some(latest) = latest(list, MESSAGE_RETENTION)? {
+                shorter.push((id, latest));
+            }
         }
-        if changed {
+        if !shorter.is_empty() {
+            let mut bounded: IndexMap<&str, &RawValue> = messages
+                .iter()
+                .map(|(id, list)| (id.as_str(), *list))
+                .collect();
+            for (id, latest) in &shorter {
+                bounded.insert(id, latest);
+            }
             trimmed.push(("messages", raw(&bounded)?));
         }
     }
@@ -164,7 +211,7 @@ pub fn retained_state(state: String) -> Result<String, &'static str> {
     for (key, value) in &trimmed {
         doc.insert((*key).to_string(), value);
     }
-    Ok(hidden.show(raw(&doc)?.get().to_string()))
+    Ok(hidden.show(text_of(&doc, state.len())?))
 }
 
 /// Whether `workflowWriteRefusal` (apps/server/src/team/teamLiveWork.ts) can refuse a save. It
@@ -345,5 +392,72 @@ mod tests {
         assert!(workflow_may_differ(&base, "{}"));
         // Not a team document, which has no work to protect.
         assert!(!workflow_may_differ("not json", &base));
+    }
+
+    /// The merge as it was, copy by copy: what the borrowing one must write.
+    fn copying_merge(existing: &str, incoming: &str) -> Result<String, &'static str> {
+        let hidden = js_json::hide([existing, incoming]).ok_or(UNREADABLE)?;
+        let [existing_text, incoming_text] = &hidden.texts;
+        let (Some(existing_doc), Some(mut doc)) = (object(existing_text), object(incoming_text))
+        else {
+            return Ok(incoming.to_string());
+        };
+        let (Some(stored), Some(saved)) = (messages(&existing_doc)?, messages(&doc)?) else {
+            return Ok(incoming.to_string());
+        };
+        let mut merged: IndexMap<&str, Box<RawValue>> = stored
+            .iter()
+            .map(|(id, list)| (id.as_str(), (*list).to_owned()))
+            .collect();
+        for (id, value) in &saved {
+            let lists = stored
+                .get(id)
+                .and_then(|list| array(list))
+                .zip(array(value));
+            let value = match lists {
+                Some((stored, saved)) => raw(&merge_messages(stored, saved))?,
+                None => (*value).to_owned(),
+            };
+            merged.insert(id, value);
+        }
+        let merged = raw(&merged)?;
+        doc.insert("messages".into(), &merged);
+        Ok(hidden.show(raw(&doc)?.get().to_string()))
+    }
+
+    #[test]
+    fn writes_the_bytes_of_the_merge_that_copied() {
+        let at = |second: u8| format!("2026-01-01T00:00:0{second}.000Z");
+        let message = |id: &str, second: u8| {
+            format!(
+                r#"{{"id":"{id}","at":"{}","text":"a \ud83d é \n","n":1.50}}"#,
+                at(second)
+            )
+        };
+        let stored = format!(
+            r#"{{ "version":1, "messages": {{ "a": [ {}, {} ], "b":[{}], "odd": 7 }}, "z":[1.0, -0] }}"#,
+            message("1", 1),
+            message("2", 2),
+            message("3", 3),
+        );
+        let saved = [
+            format!(
+                r#"{{"z" : {{"k":1}},"messages":{{"a":[{}, {}],"c":[]}},"last":null}}"#,
+                message("2", 2),
+                message("4", 4)
+            ),
+            format!(r#"{{"messages":{{"odd":[{}],"a":[]}}}}"#, message("5", 5)),
+            r#"{"no":"messages"}"#.to_string(),
+            r#"{"messages":{}}"#.to_string(),
+        ];
+        for stored in [stored.as_str(), r#"{"messages":{}}"#, "{}", "nothing"] {
+            for saved in &saved {
+                assert_eq!(
+                    merged_state(stored, saved),
+                    copying_merge(stored, saved),
+                    "{saved}"
+                );
+            }
+        }
     }
 }

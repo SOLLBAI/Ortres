@@ -72,6 +72,10 @@ pub trait EnvironmentTransport: Send + Sync {
     fn open_thread(&self, _thread_id: &str) -> Option<OpenThread> {
         None
     }
+    /// The server's display name, as last heard.
+    fn label(&self) -> Option<String> {
+        None
+    }
     /// The address in use, or being tried.
     fn address(&self) -> Option<String> {
         None
@@ -201,6 +205,10 @@ impl Environment {
         }
     }
 
+    pub fn label(&self) -> Option<String> {
+        self.transport.label()
+    }
+
     pub fn address(&self) -> Option<String> {
         self.transport.address()
     }
@@ -251,6 +259,10 @@ impl EnvironmentTransport for ConnectedEnvironment {
 
     fn address(&self) -> Option<String> {
         Some(self.connection.address().to_owned())
+    }
+
+    fn label(&self) -> Option<String> {
+        Some(self.connection.label())
     }
 
     fn connection_state(&self) -> Option<SupervisorConnectionState> {

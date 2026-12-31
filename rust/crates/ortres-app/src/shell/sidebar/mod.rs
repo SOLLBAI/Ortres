@@ -5,11 +5,15 @@
 
 mod actions;
 mod card;
+mod cards;
 pub(crate) mod commands;
 mod drafts;
+mod extras;
+mod flat;
 mod groups;
 mod icon;
 mod list;
+mod marks;
 pub(crate) mod menu;
 pub(crate) mod merge;
 pub(crate) mod model;
@@ -47,7 +51,7 @@ use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, Spinner};
 pub(crate) use actions::{encode, project_settings, worktree_name};
-use list::{Entry, List, Settings, View};
+use list::{Entry, Flat, Kind, List, Settings, Shelf, View};
 use picker::{Item, Picker, PickerEvent};
 
 /// The main area of a page with no other screen; the sidebar itself is drawn by the shell.
@@ -86,6 +90,8 @@ pub fn set_theme(theme: &Theme, cx: &mut App) {
         let theme = theme.clone();
         sidebar.clone().update(cx, |sidebar, cx| {
             sidebar.theme = theme;
+            // Other text sizes make other row heights.
+            sidebar.scroll.remeasure();
             cx.notify();
         });
     }
@@ -98,6 +104,9 @@ const MINUTE_MS: i64 = 60_000;
 const COLLAPSED_KEY: &str = "sidebarCollapsedProjects";
 const ALL: &str = "all";
 const ADD: &str = "add";
+/// The web app's keys for the shelves of the list without folders.
+const SETTLED_EXPANDED_KEY: &str = "ortres:sidebar:done-expanded";
+const WORKING_EXPANDED_KEY: &str = "ortres:sidebar:working-expanded";
 
 struct Rename {
     thread_id: String,
@@ -132,6 +141,15 @@ pub struct SidebarView {
     collapsed: HashSet<String>,
     scope: Vec<String>,
     snoozed_expanded: bool,
+    working_expanded: bool,
+    settled_expanded: bool,
+    settled_count: usize,
+    inbox: flat::Inbox,
+    /// Draws again when a thread's grace as working runs out.
+    inbox_wake: Option<Task<()>>,
+    extras: extras::Extras,
+    /// The rows the list element measured, as (key, shape).
+    measured: Vec<(String, u8)>,
     search: Entity<InputState>,
     /// The search result that Enter opens.
     highlighted: usize,
@@ -145,7 +163,7 @@ pub struct SidebarView {
     unsent: HashSet<String>,
     undo: Option<Undo>,
     picker: Option<(Entity<Picker>, Subscription)>,
-    scroll: UniformListScrollHandle,
+    scroll: ListState,
     focus: HashMap<String, FocusHandle>,
     _subscriptions: Vec<Subscription>,
     _tick: Option<Task<()>>,
@@ -183,6 +201,13 @@ impl SidebarView {
             collapsed: HashSet::new(),
             scope: Vec::new(),
             snoozed_expanded: false,
+            working_expanded: false,
+            settled_expanded: false,
+            settled_count: flat::SETTLED_INITIAL,
+            inbox: flat::Inbox::default(),
+            inbox_wake: None,
+            extras: extras::Extras::default(),
+            measured: Vec::new(),
             search,
             highlighted: 0,
             rename: None,
@@ -193,7 +218,7 @@ impl SidebarView {
             unsent: HashSet::new(),
             undo: None,
             picker: None,
-            scroll: UniformListScrollHandle::new(),
+            scroll: ListState::new(0, ListAlignment::Top, px(200.)),
             focus: HashMap::new(),
             _subscriptions: vec![typed],
             _tick: None,
@@ -310,6 +335,8 @@ impl SidebarView {
             .flatten()
             .filter_map(|key| key.as_str().map(str::to_owned))
             .collect();
+        self.working_expanded = self.preference(WORKING_EXPANDED_KEY, false);
+        self.settled_expanded = self.preference(SETTLED_EXPANDED_KEY, false);
         if let Some(id) = self
             .config
             .as_ref()
@@ -327,6 +354,7 @@ impl SidebarView {
         if !self.fixed_time {
             self.now_ms = now_ms();
         }
+        self.follow_inbox(cx);
         self.list = match self.snapshot() {
             Some(snapshot) => list::build(
                 snapshot,
@@ -339,12 +367,44 @@ impl SidebarView {
                     query: &self.query(cx),
                     open_thread: self.open_thread.as_deref(),
                     machines: &self.sources.ids(),
+                    flat: Flat {
+                        working_shelf: self.preference("sidebarWorkingShelfEnabled", true),
+                        working_expanded: self.working_expanded,
+                        settled_expanded: self.settled_expanded,
+                        settled_count: self.settled_count,
+                        inbox: Some(&self.inbox),
+                    },
                 },
                 self.now_ms,
                 strings::NO_PROJECT,
             ),
             None => List::default(),
         };
+        // Another machine has providers of its own.
+        for entry in &mut self.list.entries {
+            if let list::Entry::Thread { row, .. } = entry
+                && let Some(config) = self.sources.config_of(&row.id)
+            {
+                row.name_provider(config);
+            }
+        }
+        let instances: HashSet<&str> = self
+            .list
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Thread {
+                    row,
+                    kind: Kind::Card,
+                    ..
+                } => row.instance.as_deref(),
+                _ => None,
+            })
+            .collect();
+        self.list.shows_card_providers = instances.len() > 1;
+        if !self.fixed_time {
+            self.follow_extras(cx);
+        }
         let rows: HashSet<String> = self.list.entries.iter().map(rows::entry_key).collect();
         self.focus.retain(|key, _| rows.contains(key));
         let shown = &rows;
@@ -354,6 +414,89 @@ impl SidebarView {
         self.highlighted = self.highlighted.min(last);
         self.recount_older(cx);
         cx.notify();
+    }
+
+    /// Keeps the Working shelf's membership, which outlasts a run by a moment.
+    fn follow_inbox(&mut self, cx: &mut Context<Self>) {
+        self.inbox_wake = None;
+        let shelf = self.settings.flat && self.preference("sidebarWorkingShelfEnabled", true);
+        let Some(shell) = self.shell.clone().filter(|_| shelf) else {
+            self.inbox = flat::Inbox::default();
+            return;
+        };
+        let Some(snapshot) = &shell.snapshot else {
+            return;
+        };
+        self.inbox.observe(&snapshot.threads, self.now_ms);
+        if let Some(deadline) = self.inbox.next_deadline().filter(|_| !self.fixed_time) {
+            let wait = Duration::from_millis((deadline - self.now_ms).max(1).unsigned_abs());
+            self.inbox_wake = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                let _ = this.update(cx, |this, cx| this.rebuild(cx));
+            }));
+        }
+    }
+
+    fn toggle_shelf(&mut self, shelf: Shelf, cx: &mut Context<Self>) {
+        let (held, key) = match shelf {
+            Shelf::Working => (&mut self.working_expanded, WORKING_EXPANDED_KEY),
+            Shelf::Settled => (&mut self.settled_expanded, SETTLED_EXPANDED_KEY),
+        };
+        *held = !*held;
+        let open = *held;
+        self.rebuild(cx);
+        if !self.fixed_time {
+            let _ = save_preferences(cx, &[(key, Value::Bool(open))]);
+        }
+    }
+
+    /// Shows another page of settled threads, reading older ones when the shell's run out.
+    fn show_more(&mut self, project_ids: &[String], cx: &mut Context<Self>) {
+        self.settled_count += flat::SETTLED_PAGE;
+        if !project_ids.is_empty() {
+            self.load_older(rows::SETTLED_SCOPE.to_owned(), project_ids, cx);
+        }
+        self.rebuild(cx);
+    }
+
+    /// Tells the list element which rows changed, so it keeps its place and measures them again.
+    fn measure(&mut self) {
+        let shapes: Vec<(String, u8)> = self
+            .list
+            .entries
+            .iter()
+            .map(|entry| {
+                let shape = match entry {
+                    Entry::Thread { row, kind, nested } => {
+                        let two_lines = *nested && self.settings.multiline_rows;
+                        let meta = (two_lines || *kind == Kind::Card) && self.has_meta(row);
+                        u8::from(meta) + 2 * u8::from(two_lines) + 4 * u8::from(*kind == Kind::Card)
+                    }
+                    Entry::Shelf {
+                        expanded, count, ..
+                    } => u8::from(*expanded && *count > 0),
+                    _ => 0,
+                };
+                (rows::entry_key(entry), shape)
+            })
+            .collect();
+        if shapes == self.measured {
+            return;
+        }
+        let head = shapes
+            .iter()
+            .zip(&self.measured)
+            .take_while(|(new, old)| new == old)
+            .count();
+        let tail = shapes[head..]
+            .iter()
+            .rev()
+            .zip(self.measured[head..].iter().rev())
+            .take_while(|(new, old)| new == old)
+            .count();
+        self.scroll
+            .splice(head..self.measured.len() - tail, shapes.len() - head - tail);
+        self.measured = shapes;
     }
 
     fn snapshot(&self) -> Option<&ShellSnapshot> {
@@ -518,8 +661,7 @@ impl SidebarView {
             self.highlighted.saturating_sub(1)
         };
         cx.stop_propagation();
-        self.scroll
-            .scroll_to_item(self.highlighted, ScrollStrategy::Nearest);
+        self.scroll.scroll_to_reveal_item(self.highlighted);
         cx.notify();
     }
 
@@ -710,19 +852,23 @@ impl Render for SidebarView {
             .collect();
         let body = match self.vacant(cx) {
             Some(vacant) => vacant,
-            None => uniform_list(
-                "sidebar-rows",
-                self.list.entries.len(),
-                cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
-                    range
-                        .filter_map(|index| this.render_entry(index, window, cx))
-                        .collect::<Vec<_>>()
-                }),
-            )
-            .track_scroll(&self.scroll)
-            .size_full()
-            .px(self.theme.sizes.sidebar_content_inset)
-            .into_any_element(),
+            None => {
+                self.measure();
+                let inset = self.theme.sizes.sidebar_content_inset;
+                let row = cx.processor(move |this: &mut Self, index, window, cx| {
+                    let row = this.render_entry(index, window, cx);
+                    div()
+                        .w_full()
+                        .px(inset)
+                        .py(px(0.5))
+                        .children(row)
+                        .into_any_element()
+                });
+                list(self.scroll.clone(), row)
+                    .size_full()
+                    .min_h(crate::ui::LEAST_LIST_HEIGHT)
+                    .into_any_element()
+            }
         };
         v_flex()
             .id("sidebar-threads")

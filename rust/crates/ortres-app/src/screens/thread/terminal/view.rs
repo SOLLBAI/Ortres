@@ -398,7 +398,7 @@ impl TerminalView {
             cx.notify();
             return;
         }
-        if let Some(bytes) = keys::bytes(key, self.screen.vt().application_cursor()) {
+        if let Some(bytes) = keys::bytes(key, self.screen.vt().application_cursor(), is_mac) {
             window.prevent_default();
             cx.stop_propagation();
             self.send(bytes, cx);
@@ -425,7 +425,8 @@ impl TerminalView {
             let Ok(key) = Keystroke::parse(key) else {
                 return;
             };
-            if let Some(bytes) = keys::bytes(&key, self.screen.vt().application_cursor()) {
+            let application = self.screen.vt().application_cursor();
+            if let Some(bytes) = keys::bytes(&key, application, false) {
                 self.write(bytes.repeat(lines.unsigned_abs().min(20) as usize), cx);
             }
             return;

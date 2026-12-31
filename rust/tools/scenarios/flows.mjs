@@ -728,8 +728,9 @@ export const flows = [
       // The first question makes the server create its identity.
       await ask();
       const { lastEventLoopStall: _, providers, ...config } = await ask();
+      // Without it, no client shows a browser tab.
       const { serverBrowser, ...capabilities } = config.environment.capabilities;
-      if ((serverBrowser === true) !== (backend.backend !== "without-node")) {
+      if (serverBrowser !== true) {
         throw new Error(`The server says serverBrowser: ${serverBrowser}`);
       }
       const { sessionCookieName, ...auth } = config.auth;

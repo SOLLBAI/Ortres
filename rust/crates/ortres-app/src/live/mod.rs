@@ -17,10 +17,13 @@ pub use routing::set_routing_permission;
 pub use saved::SavedEnvironment;
 
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+use std::time::Duration;
 
 use gpui_kit::*;
-use ortres_client::connection::{ConnectionStatus, Paired, PairingError, PairingRequest};
+use ortres_client::connection::{
+    ConnectionStatus, Paired, PairingError, PairingRequest, RpcError, Session,
+};
 use ortres_client::store::{OpenThread, ShellState};
 use serde_json::Value;
 
@@ -472,6 +475,10 @@ pub fn remove_environment(cx: &mut App, id: &str) -> Result<(), LiveError> {
     })
 }
 
+/// How long a broken stream waits before it starts again, doubled each time, as in the web.
+const STREAM_RETRY: Duration = Duration::from_secs(1);
+const STREAM_RETRY_LONGEST: Duration = Duration::from_secs(30);
+
 /// Follows a streaming method of the active server: `each` gets every value, `ended` the reason
 /// once it stops. The request ends when the task is dropped or the screen is gone.
 pub fn follow<V: 'static>(
@@ -484,25 +491,76 @@ pub fn follow<V: 'static>(
     let data = Live::get(cx).and_then(|live| live.data.as_ref());
     let data = data.map(|data| data.pinned());
     cx.spawn(async move |this, cx| {
-        let end = async {
-            let data = data.ok_or(DataError::NoActiveEnvironment)?;
-            let mut stream = data.subscribe(None, method, payload).await?;
-            while let Some(values) = stream.next().await {
-                let values = values?;
-                let shown = this.update(cx, |this, cx| {
-                    for value in values {
-                        each(this, value, cx);
+        let mut wait = STREAM_RETRY;
+        let end = loop {
+            let end = async {
+                let data = data.as_ref().ok_or(DataError::NoActiveEnvironment)?;
+                let mut stream = data.subscribe(None, method, payload.clone()).await?;
+                while let Some(values) = stream.next().await {
+                    let values = values?;
+                    wait = STREAM_RETRY;
+                    let shown = this.update(cx, |this, cx| {
+                        for value in values {
+                            each(this, value, cx);
+                        }
+                    });
+                    if shown.is_err() {
+                        break;
                     }
-                });
-                if shown.is_err() {
-                    break;
                 }
+                Ok::<_, DataError>(())
             }
-            Ok(())
-        }
-        .await;
+            .await;
+            let is_broken = matches!(
+                &end,
+                Err(DataError::Rpc {
+                    error: RpcError::Disconnected | RpcError::Overflow,
+                    ..
+                })
+            );
+            // The connection is still there, so nothing else would start the stream again.
+            if !is_broken || session(data.as_ref()).is_none() {
+                break end;
+            }
+            cx.background_executor().timer(wait).await;
+            wait = (wait * 2).min(STREAM_RETRY_LONGEST);
+        };
         let _ = this.update(cx, |this, cx| ended(this, end.err(), cx));
     })
+}
+
+/// A stream that a screen keeps open while it is shown. One that ended is asked for again on a
+/// new connection: what the server refused it would refuse at every change.
+#[derive(Default)]
+pub struct Following {
+    task: Option<Task<()>>,
+    asked_on: Option<Weak<Session>>,
+}
+
+impl Following {
+    pub fn is_due(&self, cx: &App) -> bool {
+        let asked_on = self.asked_on.as_ref();
+        self.task.is_none() && asked_on.is_none_or(|it| !it.ptr_eq(&connection(cx)))
+    }
+
+    pub fn start(&mut self, task: Task<()>, cx: &App) {
+        self.task = Some(task);
+        self.asked_on = Some(connection(cx));
+    }
+
+    pub fn end(&mut self) {
+        self.task = None;
+    }
+}
+
+fn session(data: Option<&Data>) -> Option<Arc<Session>> {
+    data?.environment(None).ok()?.session()
+}
+
+fn connection(cx: &App) -> Weak<Session> {
+    let data = Live::get(cx).and_then(Live::data);
+    let session = session(data.map(Arc::as_ref));
+    session.as_ref().map(Arc::downgrade).unwrap_or_default()
 }
 
 /// Connects to the server this app runs itself, or signs in to it again.

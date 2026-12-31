@@ -11,8 +11,12 @@
 
 use crate::methods::is_untrimmed;
 use rusqlite::Connection;
-use rusqlite::types::Value as Sql;
+use serde::Deserialize;
+use serde::de::{Deserializer, MapAccess, Visitor};
+use serde_json::value::RawValue;
 use serde_json::{Map, Number, Value, json};
+use std::collections::HashSet;
+use std::fmt;
 
 /// The `isBetween({ minimum: 1, maximum: 500 })` bound on both page sizes in
 /// packages/contracts/src/teamWorkspace.ts.
@@ -45,13 +49,6 @@ pub fn is_valid_input(payload: &Value) -> bool {
     project && per_conversation && window
 }
 
-fn text(value: &Sql) -> Option<&str> {
-    match value {
-        Sql::Text(text) => Some(text),
-        _ => None,
-    }
-}
-
 /// The `TeamWorkspaceResult` for a payload `is_valid_input` accepted, in the
 /// schema's key order. `None` hands the request to Node.
 pub fn answer(connection: &Connection, payload: &Value) -> Option<Value> {
@@ -63,9 +60,9 @@ pub fn answer(connection: &Connection, payload: &Value) -> Option<Value> {
     let Some(row) = rows.next().ok()? else {
         return Some(json!({ "state": null, "updatedAt": null, "revision": null }));
     };
-    let state = row.get::<_, Sql>(0).ok()?;
-    let updated_at = row.get::<_, Sql>(1).ok()?;
-    let (state, updated_at) = (text(&state)?, text(&updated_at)?);
+    // Borrowed from SQLite: a copy would be the whole document a second time.
+    let state = row.get_ref(0).ok()?.as_str().ok()?;
+    let updated_at = row.get_ref(1).ok()?.as_str().ok()?;
     if let Some(window) = payload.get("messagesWindow") {
         let Some(doc) = document(state)? else {
             return Some(json!({
@@ -102,16 +99,134 @@ pub fn answer(connection: &Connection, payload: &Value) -> Option<Value> {
         return Some(json!({ "state": state, "updatedAt": updated_at, "revision": updated_at }));
     };
     let limit = usize::try_from(limit.as_u64()?).ok()?;
+    if let Some((state, older)) = bounded_text(state, limit) {
+        return Some(paged(state, updated_at, older));
+    }
     let Some(doc) = document(state)? else {
         return Some(json!({ "state": state, "updatedAt": updated_at, "revision": updated_at }));
     };
     let (doc, older) = bounded_document(doc, limit)?;
-    Some(json!({
-        "state": canonical(&doc)?.to_string(),
-        "updatedAt": updated_at,
-        "revision": updated_at,
-        "olderMessages": older,
-    }))
+    Some(paged(canonical(&doc)?.to_string(), updated_at, older))
+}
+
+/// The state is moved in: `json!` would copy the whole document.
+fn paged(state: String, updated_at: &str, older: Vec<String>) -> Value {
+    let mut answer = Map::new();
+    answer.insert("state".into(), Value::String(state));
+    answer.insert("updatedAt".into(), updated_at.into());
+    answer.insert("revision".into(), updated_at.into());
+    answer.insert("olderMessages".into(), older.into());
+    Value::Object(answer)
+}
+
+/// The members of one JSON object in order, their values still text.
+struct Entries<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de> Deserialize<'de> for Entries<'de> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members;
+        impl<'de> Visitor<'de> for Members {
+            type Value = Entries<'de>;
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut members = Vec::new();
+                while let Some(member) = map.next_entry::<String, &RawValue>()? {
+                    members.push(member);
+                }
+                Ok(Entries(members))
+            }
+        }
+        deserializer.deserialize_map(Members)
+    }
+}
+
+/// `bounded_document` and `canonical` without a tree of the whole document: one message, task or
+/// agent is parsed at a time, so a large team leaves no heap full of small freed blocks behind.
+/// `None` for anything out of the ordinary, which the whole-document path decides.
+fn bounded_text(state: &str, limit: usize) -> Option<(String, Vec<String>)> {
+    if !numbers_parse_exactly(state) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(state.len());
+    let mut older = Vec::new();
+    write_object(&mut out, state, |out, key, value| {
+        if key != "messages" {
+            return write_by_item(out, value);
+        }
+        write_object(out, value, |out, conversation_id, value| {
+            if !value.starts_with('[') {
+                return write_canonical(out, value);
+            }
+            let list: Vec<&RawValue> = serde_json::from_str(value).ok()?;
+            let (dropped, kept) = list.split_at(list.len().saturating_sub(limit));
+            if !dropped.is_empty() {
+                older.push(conversation_id.to_owned());
+                // What the whole-document path cannot parse, this one must not answer.
+                for message in dropped {
+                    serde_json::from_str::<Value>(message.get()).ok()?;
+                }
+            }
+            write_array(out, kept)
+        })
+    })?;
+    Some((String::from_utf8(out).ok()?, older))
+}
+
+/// `None` for text that is not an object, or has a key twice or one `canonical` refuses.
+fn write_object(
+    out: &mut Vec<u8>,
+    text: &str,
+    mut write_value: impl FnMut(&mut Vec<u8>, &str, &str) -> Option<()>,
+) -> Option<()> {
+    let Entries(members) = serde_json::from_str(text).ok()?;
+    let mut seen = HashSet::with_capacity(members.len());
+    out.push(b'{');
+    for (index, (key, value)) in members.iter().enumerate() {
+        if !seen.insert(key.as_str()) || is_reordered_key(key) {
+            return None;
+        }
+        if index > 0 {
+            out.push(b',');
+        }
+        serde_json::to_writer(&mut *out, key).ok()?;
+        out.push(b':');
+        write_value(out, key, value.get())?;
+    }
+    out.push(b'}');
+    Some(())
+}
+
+fn write_array(out: &mut Vec<u8>, items: &[&RawValue]) -> Option<()> {
+    out.push(b'[');
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(b',');
+        }
+        write_canonical(out, item.get())?;
+    }
+    out.push(b']');
+    Some(())
+}
+
+/// A list or an object item by item, so only one of them is a tree at a time.
+fn write_by_item(out: &mut Vec<u8>, text: &str) -> Option<()> {
+    match text.bytes().next() {
+        Some(b'[') => write_array(out, &serde_json::from_str::<Vec<&RawValue>>(text).ok()?),
+        Some(b'{') => write_object(out, text, |out, _, value| write_canonical(out, value)),
+        _ => write_canonical(out, text),
+    }
+}
+
+fn write_canonical(out: &mut Vec<u8>, text: &str) -> Option<()> {
+    let value = serde_json::from_str::<Value>(text).ok()?;
+    serde_json::to_writer(out, &canonical(&value)?).ok()
+}
+
+/// JavaScript puts integer-like keys first and reads `__proto__` as the prototype.
+fn is_reordered_key(key: &str) -> bool {
+    (!key.is_empty() && key.bytes().all(|b| b.is_ascii_digit())) || key == "__proto__"
 }
 
 /// `parseDocument`: `Some(None)` where Node finds no object. Text serde does
@@ -198,8 +313,7 @@ fn canonical(value: &Value) -> Option<Value> {
         Value::Object(object) => {
             let mut out = Map::new();
             for (key, value) in object {
-                let integer_like = !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit());
-                if integer_like || key == "__proto__" {
+                if is_reordered_key(key) {
                     return None;
                 }
                 out.insert(key.clone(), canonical(value)?);
@@ -442,6 +556,53 @@ mod tests {
             ),
             Some(r#"{"state":null,"updatedAt":"2026-12-01T00:00:00.000Z","revision":"2026-12-01T00:00:00.000Z","messages":{}}"#.to_string())
         );
+    }
+
+    /// The answer as the whole-document path writes it, which `bounded_text` must match.
+    fn from_tree(state: &str, limit: usize) -> Option<(String, Vec<String>)> {
+        let doc = document(state)??;
+        let (doc, older) = bounded_document(doc, limit)?;
+        Some((canonical(&doc)?.to_string(), older))
+    }
+
+    #[test]
+    fn pages_item_by_item_the_bytes_of_the_whole_document() {
+        let message = |n: usize| {
+            format!(
+                r#"{{"id":"m{n}","at":{n},"text":"l\u00edne {n}\n\/ \ud83d\ude00 \u0007 é","n":1.0,"e":2E+2,"o":{{"k":1,"k":2}}}}"#
+            )
+        };
+        let messages = (0..9).map(message).collect::<Vec<_>>().join(" , ");
+        let recorded = format!(
+            r#"{{ "version" : 1, "projectId":"p", "viewport":{{"x":-1106.7396542592282,"zoom":1.0}}, "agents":[ {{"id":"a","role":null,"skills":[],"meta":{{}}}} ], "tasks":{{"t\u0031a":{{"done":false,"cost":0.1}}}}, "cards":[], "empty":{{}}, "messages":{{"a\/b":[{messages}],"b":[{{"id":"n"}}],"c":"odd","d":{{}},"e":[]}}, "events":[1,2.50,"x",null] }}"#
+        );
+        for state in [
+            recorded.as_str(),
+            DOC,
+            "{}",
+            r#"{"messages":{}}"#,
+            r#"{"a":1}"#,
+        ] {
+            for limit in [1, 2, 9, 500] {
+                let tree = from_tree(state, limit).expect("the whole document answers");
+                assert_eq!(bounded_text(state, limit), Some(tree), "{limit}: {state}");
+            }
+        }
+        for state in [
+            "[1]",
+            "1",
+            "{",
+            r#"{"a":1,"a":2}"#,
+            r#"{"messages":{"a":[],"a":[{"id":"x"}]}}"#,
+            r#"{"messages":[1]}"#,
+            r#"{"1":true}"#,
+            r#"{"agents":{"__proto__":1}}"#,
+            r#"{"messages":{"7":[]}}"#,
+            r#"{"messages":{"a":["\ud800",{}]}}"#,
+            r#"{"tasks":[9007199254740993]}"#,
+        ] {
+            assert_eq!(bounded_text(state, 1), None, "{state}");
+        }
     }
 
     #[test]

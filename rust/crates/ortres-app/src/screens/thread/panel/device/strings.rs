@@ -63,13 +63,13 @@ pub const ANDROID_ON: &str = "The Android SDK and Emulator are available on {hos
 pub const ANDROID_HERE: &str = "The Android SDK and Emulator are available.";
 
 pub const IOS_SCREEN: &str = "iOS Simulator screen";
+pub const ANDROID_SCREEN: &str = "Android Emulator screen";
 pub const CONNECTING_VIDEO: &str = "Connecting video…";
 pub const NO_VIDEO: &str = "No video received from the device. Reconnect to try again.";
 pub const CANNOT_RECEIVE: &str = "Could not receive the device stream. Reconnect to try again.";
 pub const LEASE_ENDED: &str = "Device lease ended: {reason}";
 pub const ENDED: &str = "ended";
-pub const NO_ANDROID_DECODER: &str =
-    "This browser cannot decode the Android stream (WebCodecs unavailable).";
+pub const NO_WEBRTC: &str = "This browser cannot receive the device's WebRTC stream.";
 pub const NO_DECODER: &str =
     "This browser cannot decode this device's stream (WebCodecs unavailable).";
 pub const RECONNECT: &str = "Reconnect";
@@ -79,6 +79,9 @@ pub const INPUT_LOST_DETAIL: &str = "Input disconnected ({detail}), reconnecting
 pub const CONTROLS: &str = "Device controls";
 pub const HOME: &str = "Home";
 pub const ROTATE: &str = "Rotate device";
+pub const BUTTON_BACK: &str = "Back";
+pub const RECENTS: &str = "Recents";
+pub const TURNS: [(&str, &str); 2] = [("portrait", "Portrait"), ("landscape_left", "Landscape")];
 pub const MORE: &str = "More device actions";
 pub const POWER_OFF: &str = "Power off device";
 pub const RETURN_TO_POOL: &str = "Return device to the pool";
