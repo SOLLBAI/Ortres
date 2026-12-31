@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::Row;
 use ortres_client::timeline::{Fold, FoldLabel};
+use ortres_shared::prompt_links::prompt_link;
 use serde_json::Value;
 
 use super::clock::working_for;
@@ -691,10 +692,32 @@ impl TimelineView {
                 .tone(InlineButtonTone::Muted)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_thread(None, &thread, cx)))
         });
+        let task = matches!(author, Author::Automation)
+            .then(|| row.item.str("scheduledTaskId"))
+            .flatten()
+            .filter(|_| is_open)
+            .map(str::to_owned);
+        let automation = task.map(|task| {
+            InlineButton::new(id(&row.key, "automation"), strings::OPEN_AUTOMATION)
+                .tone(InlineButtonTone::Muted)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_automation(&task, cx)))
+        });
+        let link = prompt_link(row.whole_text()).map(|link| {
+            IconButton::new(id(&row.key, "prompt-link"), IconName::Link)
+                .label(strings::COPY_PROMPT_LINK)
+                .tooltip(strings::COPY_PROMPT_LINK)
+                .variant(ButtonVariant::GhostMuted)
+                .size(ButtonSize::IconXs)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                })
+        });
         let actions = Self::actions(group.clone())
             .children(open)
+            .children(automation)
             .children(self.timestamp(row))
-            .child(self.copy_button(row));
+            .child(self.copy_button(row))
+            .children(link);
         // Between messages of one person the actions stand beside the message, where they fit.
         let is_floating = around.own_after && self.width >= FLOATING_ACTIONS;
         let (beside, below) = if is_floating {

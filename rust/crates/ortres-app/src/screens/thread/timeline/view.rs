@@ -578,6 +578,16 @@ impl TimelineView {
         }
     }
 
+    pub(super) fn open_automation(&mut self, task: &str, cx: &mut App) {
+        let own = self.context.as_ref().map(|context| context.read(cx));
+        let environment = own.and_then(|context| context.environment_id());
+        let environment = environment.unwrap_or_default().to_owned();
+        navigate(
+            format!("/settings/scheduled-tasks?environmentId={environment}&taskId={task}"),
+            cx,
+        );
+    }
+
     pub(super) fn open_panel(&mut self, tab: PanelTab, cx: &mut App) {
         if let Some(context) = &self.context {
             context.update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
