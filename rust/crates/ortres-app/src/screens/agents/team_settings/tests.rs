@@ -78,6 +78,18 @@ fn closing_with_changes_asks_first(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn escape_with_changes_asks_first(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("ask", cx);
+    });
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.simulate_keystrokes("escape");
+    page.read_with(cx, |page, _| assert!(page.confirm.is_some()));
+}
+
+#[gpui_kit::test]
 fn every_section_draws(cx: &mut TestAppContext) {
     let (page, cx) = open(cx);
     cx.simulate_resize(size(px(900.), px(700.)));

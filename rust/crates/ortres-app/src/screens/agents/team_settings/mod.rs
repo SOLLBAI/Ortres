@@ -51,6 +51,8 @@ pub struct TeamSettings {
     form: Option<Form>,
     /// The question that is open, and whether it is about full access.
     confirm: Option<(Entity<Confirm>, bool)>,
+    /// Holds the keyboard on the page, so that Escape comes here before the shell closes it.
+    focus: FocusHandle,
     _workspace: Subscription,
 }
 
@@ -110,6 +112,7 @@ impl TeamSettings {
             section: Section::Decisions,
             form: None,
             confirm: None,
+            focus: cx.focus_handle(),
             _workspace: changes,
         }
     }
@@ -133,6 +136,7 @@ impl TeamSettings {
             PanelEvent::ApplyAccess => this.apply_access(window, cx),
         })
         .detach();
+        window.focus(&self.focus, cx);
         self.form = Some(Form {
             draft: initial.clone(),
             initial,
@@ -319,6 +323,16 @@ impl Render for TeamSettings {
         let rail = self.rail(&group, &theme, cx);
         frame::frame(rail, content, window, &theme)
             .relative()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                // As on the web, Escape asks before it drops changes. With none, the shell
+                // closes the page.
+                if event.keystroke.key == "escape" && this.form.as_ref().is_some_and(Form::is_dirty)
+                {
+                    cx.stop_propagation();
+                    this.close(window, cx);
+                }
+            }))
             .children(self.confirm.as_ref().map(|(confirm, _)| confirm.clone()))
     }
 }
