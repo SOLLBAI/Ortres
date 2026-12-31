@@ -1,9 +1,6 @@
 //! The words of `SettingsPanels.tsx`, `ProjectDefaultsSettings.tsx`,
 //! `SnoozePresetsSettings.tsx` and `threadSettled.ts`.
 
-pub const RESET_RICH_TEXT: &str = "Reset rich text composer to default";
-pub const RICH_TEXT: &str = "Rich text composer";
-pub const RICH_TEXT_DESC: &str = "Show formatted Markdown as you type.";
 pub const RESET_SEND_SHORTCUT: &str = "Reset send shortcut to default";
 pub const SEND_SHORTCUT_DESC: &str = "Choose when Enter sends a prompt or inserts a new line";
 pub const SEND_SHORTCUT: &str = "Send shortcut";

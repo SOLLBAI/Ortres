@@ -11,8 +11,8 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::data::SETTINGS_WRITE;
-use crate::live::Live;
 use crate::live::commands::reason;
+use crate::live::{self, Live};
 use crate::screens::settings::connected::{
     Notice, ServerState, holds_scope, ready_config, update_settings,
 };
@@ -44,7 +44,26 @@ pub struct BrowserScreen {
 
 struct Server {
     outbox: Outbox<(String, Value)>,
+    /// Whether this app may change the server's own setting.
+    may_write_server: bool,
     _live: Subscription,
+}
+
+/// The one setting here that the server keeps; the others are this app's own preferences.
+const AGENT_ACCESS: &str = "enableAgentBrowserAccess";
+
+/// The page for the server's settings and this app's preferences.
+pub(super) fn model_of(server: &Value, preferences: &Value) -> BrowserModel {
+    let mut settings = server.as_object().cloned().unwrap_or_default();
+    if let Some(preferences) = preferences.as_object() {
+        settings.extend(
+            preferences
+                .iter()
+                .filter(|(key, _)| *key != AGENT_ACCESS)
+                .map(|(key, value)| (key.clone(), value.clone())),
+        );
+    }
+    BrowserModel::from_fixture(&json!({ "settings": settings }))
 }
 
 impl BrowserScreen {
@@ -59,8 +78,7 @@ impl BrowserScreen {
         }
     }
 
-    /// The page of the server this app is connected to. The app has no browser of its own, so
-    /// only the server's setting can be changed here.
+    /// The page of the server this app is connected to, and of this app's own browser tab.
     pub fn connected(cx: &mut Context<Self>) -> Self {
         let outbox: Outbox<(String, Value)> = Outbox::default();
         let sink = outbox.clone();
@@ -75,6 +93,7 @@ impl BrowserScreen {
         );
         screen.server = Some(Server {
             outbox,
+            may_write_server: true,
             _live: cx.observe_global::<Live>(|this, cx| {
                 this.sync(cx);
                 cx.notify();
@@ -89,12 +108,12 @@ impl BrowserScreen {
             return;
         };
         let advanced_open = self.model.advanced_open;
-        self.model = BrowserModel::from_fixture(&json!({
-            "settings": config["settings"],
-            "desktop": false,
-            "canWrite": holds_scope(SETTINGS_WRITE, cx),
-        }));
+        let preferences = Live::get(cx).map(|live| live.preferences().values());
+        self.model = model_of(&config["settings"], preferences.unwrap_or(&Value::Null));
         self.model.advanced_open = advanced_open;
+        if let Some(server) = &mut self.server {
+            server.may_write_server = holds_scope(SETTINGS_WRITE, cx);
+        }
     }
 
     fn flush(&mut self, cx: &mut Context<Self>) {
@@ -102,6 +121,12 @@ impl BrowserScreen {
             return;
         };
         for (key, value) in server.outbox.take() {
+            if key != AGENT_ACCESS {
+                if let Err(error) = live::save_preferences(cx, &[(&key, value)]) {
+                    self.notice = Some(Notice::error(copy::NOT_SAVED, error));
+                }
+                continue;
+            }
             update_settings(cx, json!({ key: value }), |this: &mut Self, answer, cx| {
                 if let Err(error) = answer {
                     this.notice = Some(Notice::error(copy::NOT_SAVED, reason(&error)));
@@ -116,7 +141,7 @@ impl BrowserScreen {
         &self.model
     }
 
-    fn patch(&mut self, changes: &[(&str, Value)], cx: &mut Context<Self>) {
+    pub(super) fn patch(&mut self, changes: &[(&str, Value)], cx: &mut Context<Self>) {
         self.model.mutate(changes, &self.on_mutation);
         self.flush(cx);
         cx.notify();
@@ -128,7 +153,11 @@ impl BrowserScreen {
             key,
             "enableAgentBrowserAccess" | "browserSearchEngine" | "browserCustomSearchUrl"
         );
-        !self.model.can_mutate() || !(self.model.desktop || anywhere)
+        let read_only = self
+            .server
+            .as_ref()
+            .is_some_and(|server| key == AGENT_ACCESS && !server.may_write_server);
+        read_only || !self.model.can_mutate() || !(self.model.desktop || anywhere)
     }
 
     fn input(
@@ -634,22 +663,18 @@ impl BrowserScreen {
     }
 
     fn browsing_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsSection {
-        let rows = vec![
-            self.profiles_row(cx),
-            self.link_row(cx),
-            self.preview_row(cx),
-            self.sleep_row(cx),
-        ];
+        let mut rows = vec![self.profiles_row(cx), self.link_row(cx)];
+        // The running app has no floating preview and cannot put a page to sleep.
+        if self.server.is_none() {
+            rows.extend([self.preview_row(cx), self.sleep_row(cx)]);
+        }
         let mut section = self.desktop_rows(
             SettingsSection::new("browser-browsing", copy::BROWSING),
             "browser-browsing-desktop",
             rows,
         );
-        // The running app has no address bar that would use them.
-        if self.server.is_none() {
-            for row in self.search_rows(window, cx) {
-                section = section.child(row);
-            }
+        for row in self.search_rows(window, cx) {
+            section = section.child(row);
         }
         let open = self.model.advanced_open;
         let toggle = Button::new("browser-advanced")
@@ -731,17 +756,25 @@ impl Render for BrowserScreen {
                     cx,
                 );
                 let browsing = self.browsing_section(window, cx);
-                let rows = self.recording_rows(cx);
-                let recordings = self.desktop_rows(
-                    SettingsSection::new("browser-recordings", copy::RECORDINGS),
-                    "browser-recordings-desktop",
-                    rows,
-                );
-                page.child(
-                    SettingsSection::new("browser-agent-access", copy::AGENT_ACCESS).child(agent),
-                )
-                .child(browsing)
-                .child(recordings)
+                // The running app cannot record a page.
+                let recordings = self.server.is_none().then(|| {
+                    let rows = self.recording_rows(cx);
+                    self.desktop_rows(
+                        SettingsSection::new("browser-recordings", copy::RECORDINGS),
+                        "browser-recordings-desktop",
+                        rows,
+                    )
+                });
+                let page = page
+                    .child(
+                        SettingsSection::new("browser-agent-access", copy::AGENT_ACCESS)
+                            .child(agent),
+                    )
+                    .child(browsing);
+                match recordings {
+                    Some(recordings) => page.child(recordings),
+                    None => page,
+                }
             }
         };
         if let Some(notice) = &self.notice {

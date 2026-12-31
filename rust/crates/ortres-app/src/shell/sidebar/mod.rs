@@ -7,6 +7,7 @@ mod actions;
 mod card;
 mod cards;
 pub(crate) mod commands;
+mod default_project;
 mod drafts;
 mod extras;
 mod flat;
@@ -25,6 +26,8 @@ mod snooze;
 mod strings;
 #[cfg(test)]
 mod tests;
+
+pub(super) use default_project::new_thread_path;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -351,6 +354,15 @@ impl SidebarView {
 
     fn read_settings(&mut self) {
         self.settings = Settings::read(self.config.as_deref(), &self.preferences);
+        if let Some(preferred) = self.preferences["defaultThreadEnvironmentId"].as_str() {
+            self.settings.preferred_projects = self
+                .sources
+                .snapshots()
+                .filter(|(environment, _)| *environment == preferred)
+                .flat_map(|(_, snapshot)| snapshot.projects.iter())
+                .map(|project| project.id().to_owned())
+                .collect();
+        }
         self.collapsed = self
             .preferences
             .get(COLLAPSED_KEY)

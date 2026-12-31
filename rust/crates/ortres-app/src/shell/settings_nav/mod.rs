@@ -21,8 +21,10 @@ use serde_json::Value;
 use strings as s;
 
 use crate::shell::modal;
+use crate::shell::route::Route;
 use crate::theme::Theme;
 use crate::ui::input::input_state;
+use crate::ui::settings_target;
 use crate::ui::{
     ButtonSize, ButtonVariant, Control as _, IconButton, InputField, InputSize, Tooltip,
     snap_shot_icon,
@@ -32,6 +34,15 @@ use crate::ui::{
 const NARROW: f32 = 768.0;
 const WIDTH: f32 = 240.0;
 const COMPACT_WIDTH: f32 = 56.0;
+
+/// Has the settings page at `route` follow the row or section its address names.
+pub fn lead_to(route: &Route, cx: &mut App) {
+    let target = match route.pathname().starts_with("/settings") {
+        true => route.hash(),
+        false => "",
+    };
+    settings_target::seek(target, model::title(target), cx);
+}
 
 fn entry_icon(path: &str) -> Icon {
     model::icon(path).map_or_else(snap_shot_icon, Icon::new)

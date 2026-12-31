@@ -307,3 +307,30 @@ fn renders_browser_settings_light_and_dark(cx: &mut TestAppContext) {
     }
     assert!(cx.update(|cx| cx.windows().is_empty()));
 }
+
+#[gpui_kit::test]
+fn a_choice_for_this_app_stays_in_its_preferences(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| crate::theme::apply_to_gpui_kit(&Theme::light(), cx));
+    let screen = cx.update(|cx| cx.new(BrowserScreen::connected));
+    screen.update(cx, |screen, cx| {
+        screen.patch(&[("browserLinkTarget", json!("app"))], cx);
+    });
+    cx.run_until_parked();
+    let held = cx.update(|cx| {
+        let live = crate::live::Live::get(cx).unwrap();
+        live.preferences().values()["browserLinkTarget"].clone()
+    });
+    assert_eq!(held, json!("app"));
+}
+
+#[test]
+fn the_page_shows_this_apps_preferences_over_the_servers_settings() {
+    let model = view::model_of(
+        &json!({ "enableAgentBrowserAccess": false }),
+        &json!({ "browserLinkTarget": "app", "enableAgentBrowserAccess": true }),
+    );
+    assert_eq!(model.link_target, "app");
+    assert!(!model.agent_browser_access);
+    assert!(model.desktop && model.can_write);
+}

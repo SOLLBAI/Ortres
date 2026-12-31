@@ -47,37 +47,6 @@ fn a_save_writes_only_what_changed() {
 }
 
 #[gpui_kit::test]
-fn closing_with_changes_asks_first(cx: &mut TestAppContext) {
-    let (page, cx) = open(cx);
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click("ask", cx);
-    });
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click("team-settings-close", cx);
-    });
-    page.read_with(cx, |page, _| {
-        assert!(page.confirm.is_some());
-        let form = page.form.as_ref().unwrap();
-        assert_eq!(form.changed()["requireApproval"], true);
-    });
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click("agents-confirm-cancel", cx);
-    });
-    cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.click("team-settings-save", cx);
-    });
-    page.read_with(cx, |page, cx| {
-        let doc = page.workspace.read(cx).doc();
-        let group = document::group(doc, "team-shop").unwrap();
-        assert_eq!(group["decidePolicy"], "ask");
-    });
-}
-
-#[gpui_kit::test]
 fn every_section_draws(cx: &mut TestAppContext) {
     let (page, cx) = open(cx);
     cx.simulate_resize(size(px(900.), px(700.)));

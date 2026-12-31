@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::OpenThread;
 
+use super::announce::Announcer;
 use super::draft_id::{self, DraftIds};
 use super::find::{self, FindMatch};
 use super::panel::details::DetailsView;
@@ -161,6 +162,8 @@ pub struct NewThread {
     pub start_from_origin: bool,
     /// The tracked repositories that the worktree takes; `None` leaves it to the server.
     pub repositories: Option<Vec<String>>,
+    /// The machine or branch was picked, so load balancing leaves the thread where it is.
+    pub machine_chosen: bool,
 }
 
 /// The thread that every part of the page shows.
@@ -214,6 +217,7 @@ impl ThreadContext {
                     .query("envMode")
                     .filter(|mode| mode == "local")
                     .map(|_| false),
+                machine_chosen: route.query("machine").is_some() || route.query("branch").is_some(),
                 ..NewThread::default()
             },
             diff: None,
@@ -311,6 +315,7 @@ pub struct ThreadPage {
     terminal: Option<AnyView>,
     panel: Option<AnyView>,
     card: Entity<DetailsView>,
+    announcer: Entity<Announcer>,
     /// The width of the chat column as last laid out.
     chat_width: Pixels,
     _layout: Subscription,
@@ -331,6 +336,7 @@ impl ThreadPage {
             terminal: terminal::drawer(&context, cx),
             panel: panel::part(&context, window, cx),
             card: cx.new(|cx| DetailsView::new(context.clone(), window, cx).as_card()),
+            announcer: cx.new(|cx| Announcer::new(context.clone(), cx)),
             chat_width: px(0.),
             _layout: cx.observe_global::<Layout>(|_, cx| cx.notify()),
             context,
@@ -344,6 +350,7 @@ impl ThreadPage {
 
 impl Render for ThreadPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let theme = Theme::installed(cx);
         let sizes = theme.sizes;
         let context = self.context.read(cx);
@@ -412,6 +419,7 @@ impl Render for ThreadPage {
             .h_full()
             .child(measure.absolute().inset_0())
             .children(self.git.clone())
+            .child(self.announcer.clone())
             .child(lane)
             .children(self.terminal.clone())
             .when(card, |chat| {

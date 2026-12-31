@@ -55,7 +55,7 @@ pub struct Coordinator {
     mode: String,
     in_app: bool,
     toasts: Shown,
-    /// System notifications that are still up.
+    /// Where each system notification leads, also once it is dismissed.
     posted: Shown,
     release: Option<Task<()>>,
     /// When each team's last alert was shown.
@@ -97,6 +97,12 @@ pub fn shared(cx: &mut App) -> Entity<Coordinator> {
     });
     cx.set_global(Shared(coordinator.clone()));
     coordinator
+}
+
+/// The page the window shows.
+pub fn open_route(cx: &App) -> Option<crate::shell::route::Route> {
+    let shell = cx.try_global::<Shared>()?.0.read(cx).shell.upgrade()?;
+    Some(shell.read(cx).route().clone())
 }
 
 /// Follows the window of `shell`, which keeps the returned subscriptions.
@@ -157,8 +163,10 @@ impl Coordinator {
     }
 
     fn dismiss_posted(&mut self, cx: &mut Context<Self>) {
-        for (tag, _) in self.posted.0.drain() {
-            cx.dismiss_system_notification(&tag).detach();
+        // The pages stay known: a click brings the window to the front, which dismisses,
+        // before the click's own answer arrives.
+        for tag in self.posted.0.keys() {
+            cx.dismiss_system_notification(tag).detach();
         }
     }
 

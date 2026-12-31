@@ -18,6 +18,8 @@
 mod account;
 mod kept;
 pub mod layout;
+#[cfg(test)]
+mod leave_tests;
 pub mod modal;
 pub mod navigator;
 pub mod no_projects;
@@ -65,7 +67,8 @@ use crate::screens::usage::UsageScreen;
 use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
-use navigator::Navigator;
+pub use kept::{Guarded, Proceed};
+use navigator::{Navigator, Step};
 use rail::RailCapabilities;
 use route::{Route, ThreadRouteTarget};
 use shortcuts::{CommandAction, ModifierState as KeyModifiers};
@@ -124,6 +127,11 @@ pub struct Shell {
     under: Option<Route>,
 }
 
+/// Settings and Usage lie on a sheet over the page that opened them.
+fn lies_on_sheet(route: &Route) -> bool {
+    route.pathname().starts_with("/settings/") || route.pathname() == "/usage"
+}
+
 /// The shell of the window, for the screens inside it.
 struct OpenShell(WeakEntity<Shell>);
 
@@ -148,9 +156,7 @@ pub fn replace(path: impl Into<String>, cx: &mut App) {
         let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
         if let Some(shell) = shell {
             let _ = shell.update(cx, |shell, cx| {
-                let route = shell.navigator.replace(Route::parse(&path));
-                shell.open_placeholder_if_needed(&route, cx);
-                cx.notify();
+                shell.go(Step::Replace(Route::parse(&path)), cx);
             });
         }
     });
@@ -419,7 +425,7 @@ impl Shell {
         sidebar::set_theme(&theme, cx);
         self.theme = theme;
         self.size_text(cx);
-        self.pages.clear();
+        self.pages.drop_fixed_theme();
         cx.notify();
     }
 
@@ -439,7 +445,8 @@ impl Shell {
     }
 
     /// The screen shown at `place`. It is built once and kept with its state until `key`
-    /// changes there, such as another thread id, or the theme does.
+    /// changes there, such as another thread id. A settings page is also built again for
+    /// another theme; every other page reads the installed one when it draws.
     pub fn view<V: Render>(
         &mut self,
         place: &'static str,
@@ -454,8 +461,9 @@ impl Shell {
             return view.into_any_element();
         }
         let view: AnyView = cx.new(|cx| build(window, cx)).into();
-        self.pages
-            .show(place, kept::Page::new(key, view.clone()), cx);
+        let settings = self.route().pathname().starts_with("/settings");
+        let page = kept::Page::new(key, view.clone()).with_fixed_theme(settings);
+        self.pages.show(place, page, cx);
         view.into_any_element()
     }
 
@@ -557,10 +565,76 @@ impl Shell {
             "/approve-agent" => Route::parse("/"),
             _ => route,
         };
-        let route = self.navigator.navigate(route);
-        self.open_menu = None;
-        self.open_placeholder_if_needed(&route, cx);
-        cx.notify();
+        self.go(Step::Open(route), cx);
+    }
+
+    /// The one way the route changes, so that no way goes round a page with a draft.
+    fn go(&mut self, step: Step, cx: &mut Context<Self>) {
+        if self.held_by_draft(&step, cx) {
+            return;
+        }
+        if let Some(route) = self.navigator.step(&step) {
+            self.open_menu = None;
+            settings_nav::lead_to(&route, cx);
+            self.open_placeholder_if_needed(&route, cx);
+            cx.notify();
+        }
+    }
+
+    /// Whether the page stays, because `step` would lose its draft. The page then asks.
+    fn held_by_draft(&mut self, step: &Step, cx: &mut Context<Self>) -> bool {
+        let Some(guard) = self.pages.guard("main") else {
+            return false;
+        };
+        if !(guard.unsaved)(cx) {
+            return false;
+        }
+        let from = self.navigator.route();
+        let on_sheet = lies_on_sheet(from);
+        let page = match self.navigator.modal_return_href() {
+            Some(under) if on_sheet => under,
+            _ => from,
+        };
+        let Some(to) = self.navigator.clone().step(step) else {
+            return false;
+        };
+        // A sheet leaves the page under it as it is.
+        if to.href() == page.href() || (lies_on_sheet(&to) && !page.is_app_modal_page()) {
+            return false;
+        }
+        let mut step = step.clone();
+        if on_sheet {
+            // The question is the page's, so the sheet goes first.
+            self.navigator.close_modal();
+            step = Step::Open(to);
+            cx.notify();
+        }
+        let shell = cx.weak_entity();
+        let go = move |cx: &mut App| {
+            let _ = shell.update(cx, |shell, cx| shell.go(step, cx));
+        };
+        (guard.ask)(Box::new(go), cx);
+        true
+    }
+
+    /// [`Self::view`] for a page that is asked before it is left.
+    pub fn guarded_view<V: Guarded>(
+        &mut self,
+        place: &'static str,
+        key: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> AnyElement {
+        let key = key.into();
+        let place = self.place(place);
+        if let Some(view) = self.pages.find(place, &key, cx) {
+            return view.into_any_element();
+        }
+        let view = cx.new(|cx| build(window, cx));
+        let page = kept::Page::guarded(key, view.clone(), window.window_handle());
+        self.pages.show(place, page, cx);
+        view.into_any_element()
     }
 
     /// Drops the query and the hash of the current route, which may hold a pairing code.
@@ -584,7 +658,19 @@ impl Shell {
     }
 
     pub fn navigate_to_path(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.navigate_to(Route::parse(path), cx);
+        let preferred = self.default_new_thread(path, cx);
+        self.navigate_to(Route::parse(preferred.as_deref().unwrap_or(path)), cx);
+    }
+
+    /// "New thread" from a page without a project follows `defaultThreadEnvironmentId`.
+    fn default_new_thread(&self, path: &str, cx: &App) -> Option<String> {
+        let route = self.route();
+        if path != "/new" || route.has_thread() || route.query("project").is_some() {
+            return None;
+        }
+        let live = Live::get(cx)?;
+        let preferred = live.preferences().values()["defaultThreadEnvironmentId"].as_str()?;
+        sidebar::new_thread_path(&live.environments(), preferred)
     }
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -604,11 +690,7 @@ impl Shell {
     }
 
     pub fn close_modal(&mut self, cx: &mut Context<Self>) {
-        if let Some(route) = self.navigator.close_modal() {
-            self.open_menu = None;
-            self.open_placeholder_if_needed(&route, cx);
-            cx.notify();
-        }
+        self.go(Step::CloseModal, cx);
     }
 
     pub fn open_web_at_current(&self, cx: &mut App) {
@@ -824,20 +906,8 @@ impl Shell {
             }
             CommandAction::NewThread => self.navigate_to_path("/new", cx),
             CommandAction::Back | CommandAction::Forward if crate::screens::welcome::held(cx) => {}
-            CommandAction::Back => {
-                if let Some(route) = self.navigator.back() {
-                    self.open_menu = None;
-                    self.open_placeholder_if_needed(&route, cx);
-                    cx.notify();
-                }
-            }
-            CommandAction::Forward => {
-                if let Some(route) = self.navigator.forward() {
-                    self.open_menu = None;
-                    self.open_placeholder_if_needed(&route, cx);
-                    cx.notify();
-                }
-            }
+            CommandAction::Back => self.go(Step::Back, cx),
+            CommandAction::Forward => self.go(Step::Forward, cx),
             CommandAction::ZoomIn => self.apply_zoom(1.0, cx),
             CommandAction::ZoomOut => self.apply_zoom(-1.0, cx),
             CommandAction::ZoomReset => self.set_zoom(1.0, cx),
@@ -1688,9 +1758,10 @@ impl Render for Shell {
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
         self.focus_environment(cx);
+        let shown = thread_of(&route).1;
+        crate::screens::thread::announce::write_window_title(shown.as_deref(), window, cx);
         self.drawn_focus = [window.focused(cx), self.drawn_focus[0].take()];
-        // Settings and Usage lie on a sheet over the page that opened them.
-        let on_sheet = route.pathname().starts_with("/settings/") || route.pathname() == "/usage";
+        let on_sheet = lies_on_sheet(&route);
         if on_sheet != self.in_sheet {
             self.in_sheet = on_sheet;
             if !on_sheet {

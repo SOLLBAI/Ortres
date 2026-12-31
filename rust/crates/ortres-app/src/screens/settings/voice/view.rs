@@ -20,6 +20,7 @@ use super::{
 };
 use crate::screens::thread::voice::destination::{self, Destination, Provider};
 use crate::theme::Theme;
+use crate::ui::settings_target;
 use crate::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, IconButton, InputField,
     InputSize, SettingsPageContainer, SettingsRow, SettingsSection, Switch,
@@ -1035,6 +1036,8 @@ impl VoiceScreen {
 
 impl Render for VoiceScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.model.advanced_open |=
+            settings_target::wants(&["speech-streaming", "speech-hardware"], cx);
         let notice = match self.model.state {
             LoadState::Loading => Some(copy::LOADING),
             LoadState::Failed => Some(copy::ERROR),

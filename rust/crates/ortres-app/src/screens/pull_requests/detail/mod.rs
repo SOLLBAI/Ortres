@@ -763,6 +763,7 @@ fn recorded_fixture() -> Value {
 
 impl Render for PullRequestScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let Some(detail) = self.detail.value.clone() else {
             let waiting = self.connected && (self.detail.pending || self.reference.is_none());
             let known = self.target.is_some();

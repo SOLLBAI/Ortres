@@ -147,3 +147,37 @@ fn tells_while_the_window_is_closed_and_after_it_was_opened_again(cx: &mut TestA
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 1);
 }
+
+#[gpui_kit::test]
+fn a_clicked_notification_opens_its_page_after_the_window_came_back(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_app_identity("com.example.app", "Example");
+    });
+    let _opening = cx.update(crate::open_app_window);
+    cx.run_until_parked();
+    let window = cx.update(|cx| cx.windows().first().copied());
+    let window = window.expect("a window");
+    gpui_kit::VisualTestContext::from_window(window, cx).deactivate_window();
+    cx.run_until_parked();
+    cx.update(|cx| {
+        shared(cx).update(cx, |this, cx| {
+            this.mode = "notifications".to_owned();
+            this.team_finished("Crew", None, Some("g1"), cx);
+        });
+    });
+    let tag = cx.shown_system_notifications()[0].tag.clone();
+    // The click brings the app to the front before its answer arrives.
+    cx.update_window(window, |_, window, _| window.activate_window())
+        .expect("the window is open");
+    cx.run_until_parked();
+    cx.simulate_system_notification_response(SystemNotificationResponse {
+        tag,
+        action_id: None,
+    });
+    // The test platform answers outside an update; this one runs what the answer deferred.
+    cx.update(|_| {});
+    cx.run_until_parked();
+    let route = cx.update(|cx| crate::shell::notifications::open_route(cx));
+    assert_eq!(route.expect("a shell").pathname(), "/agents");
+}

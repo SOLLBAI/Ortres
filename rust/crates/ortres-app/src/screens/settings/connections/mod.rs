@@ -37,6 +37,7 @@ use crate::data::{
 };
 use crate::live::{self, Live};
 use crate::theme::Theme;
+use crate::ui::settings_target;
 use crate::ui::{
     AlertDialog, Button, ButtonSize, ButtonVariant, Choice, Dialog, IconButton, SegmentedTab,
     SegmentedTabs, SettingsPageContainer, SettingsRow, SettingsSection, Switch, SwitchSize,
@@ -1805,6 +1806,9 @@ fn permission_list(is_connected: bool, state: Option<&Permissions>, theme: &Them
 
 impl Render for ConnectionsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The closed sections open when a search leads to them.
+        self.sharing_open |= settings_target::wants(&["pull-request-routing"], cx);
+        self.balance_open |= settings_target::wants(&["load-balancing"], cx);
         let theme = Theme::installed(cx).clone();
         let places = self.places(cx);
         let has_room = window.viewport_size().width >= px(MAP_WIDTH);

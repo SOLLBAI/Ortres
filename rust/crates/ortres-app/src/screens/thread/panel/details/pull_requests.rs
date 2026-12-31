@@ -21,7 +21,8 @@ use crate::live::{self, Live};
 use crate::screens::thread::git::checkout::Checkout;
 use crate::screens::thread::git::place::Place;
 use crate::screens::thread::git::rules::Term;
-use crate::screens::thread::page::{ThreadContext, ThreadEvent};
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::panel::browser::open_link;
 use crate::screens::thread::panel::tabs::pull_request_tab;
 use crate::theme::{self, Theme};
 use crate::ui::{
@@ -467,9 +468,9 @@ impl PullRequests {
                     .text_xs()
                     .text_color(theme.colors.muted_foreground)
                     .child(div().mr_1().flex_shrink_0().child(format!("#{number}")))
-                    .children(
-                        checks.map(|(detail, state)| render_checks(index, detail, state, theme)),
-                    )
+                    .children(checks.map(|(detail, state)| {
+                        render_checks(index, detail, state, self.context.clone(), theme)
+                    }))
                     .children(watch)
                     .child(div().flex_1())
                     .children(pending.or(step).map(|step| {
@@ -537,24 +538,33 @@ pub(in crate::screens::thread::panel) fn open_request(
     let environment = context.read(cx).environment_id().map(str::to_owned);
     match (project_id, environment) {
         (Some(project), Some(environment)) if in_app => {
-            let encode = crate::shell::sidebar::encode;
-            let mut query = format!(
-                "repository={}&number={}&selectedProjectId={}&selectedEnvironmentId={}",
-                encode(link["repository"].as_str().unwrap_or_default()),
-                link["number"],
-                encode(project),
-                encode(&environment),
-            );
-            if let Some(host) = link["host"].as_str() {
-                query.push_str(&format!("&selectedHost={}", encode(host)));
-            }
             // A thread is beside the list, so the page opens in its right panel.
-            if let Some(tab) = pull_request_tab(&query) {
+            if let Some(tab) = request_tab(project, &environment, link) {
                 context.update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
             }
         }
-        _ => cx.open_url(link["url"].as_str().unwrap_or_default()),
+        _ => open_link(link["url"].as_str().unwrap_or_default(), Some(context), cx),
     }
+}
+
+/// The right panel's tab for a linked pull request.
+pub(in crate::screens::thread::panel) fn request_tab(
+    project: &str,
+    environment: &str,
+    link: &Value,
+) -> Option<PanelTab> {
+    let encode = crate::shell::sidebar::encode;
+    let mut query = format!(
+        "repository={}&number={}&selectedProjectId={}&selectedEnvironmentId={}",
+        encode(link["repository"].as_str().unwrap_or_default()),
+        link["number"],
+        encode(project),
+        encode(environment),
+    );
+    if let Some(host) = link["host"].as_str() {
+        query.push_str(&format!("&selectedHost={}", encode(host)));
+    }
+    pull_request_tab(&query)
 }
 
 /// `PULL_REQUEST_STATE_PRESENTATION`
@@ -635,7 +645,13 @@ fn check_icon(index: usize, status: &str, theme: &Theme) -> AnyElement {
 }
 
 /// `PullRequestChecksPopover`
-fn render_checks(index: usize, detail: &Value, state: Checks, theme: &Theme) -> impl IntoElement {
+fn render_checks(
+    index: usize,
+    detail: &Value,
+    state: Checks,
+    context: Entity<ThreadContext>,
+    theme: &Theme,
+) -> impl IntoElement {
     let summary = rules::describe(detail);
     let sorted = rules::sorted_checks(detail);
     let name = strings::OPEN_CHECKS.replace("{summary}", &summary);
@@ -696,7 +712,10 @@ fn render_checks(index: usize, detail: &Value, state: Checks, theme: &Theme) -> 
                                         format!("check-details-{index}"),
                                         strings::DETAILS,
                                     )
-                                    .on_click(move |_, _, cx| cx.open_url(&url))
+                                    .on_click({
+                                        let context = context.clone();
+                                        move |_, _, cx| open_link(&url, Some(&context), cx)
+                                    })
                                 }))
                         })),
                 )

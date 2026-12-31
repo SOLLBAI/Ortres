@@ -20,7 +20,7 @@ use super::strings::{CONFIRM, with};
 use super::workspace::document::{self, flag, some_text, text};
 use super::workspace::team_form::{changed_settings, manager_settings};
 use super::workspace::{Workspace, edits, form};
-use crate::shell::Shell;
+use crate::shell::{Guarded, Proceed, Shell};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant};
 
@@ -33,7 +33,7 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
         .to_owned();
     let workspace = Workspace::shared(cx);
     let key = format!("{SCREEN_ID}:{team}");
-    shell.view("main", key, window, cx, |_, cx| {
+    shell.guarded_view("main", key, window, cx, |_, cx| {
         TeamSettings::new(workspace, team, cx)
     })
 }
@@ -51,6 +51,8 @@ pub struct TeamSettings {
     form: Option<Form>,
     /// The question that is open, and whether it is about full access.
     confirm: Option<(Entity<Confirm>, bool)>,
+    /// Where the person was going when the page asked about its changes.
+    away: Option<Proceed>,
     _workspace: Subscription,
 }
 
@@ -110,6 +112,7 @@ impl TeamSettings {
             section: Section::Decisions,
             form: None,
             confirm: None,
+            away: None,
             _workspace: changes,
         }
     }
@@ -176,26 +179,19 @@ impl TeamSettings {
         let confirm = cx.new(|cx| Confirm::new(title, detail, action, window, cx));
         cx.subscribe(&confirm, |this, _, answer, cx| {
             let full_access = this.confirm.take().is_some_and(|(_, access)| access);
+            let away = this.away.take();
             if matches!(answer, Answer::Confirmed(_)) {
                 if full_access {
                     this.stage_access();
-                } else {
-                    crate::shell::close_modal(cx);
+                } else if let Some(go) = away {
+                    this.form = None;
+                    cx.defer(go);
                 }
             }
             cx.notify();
         })
         .detach();
         self.confirm = Some((confirm, full_access));
-    }
-
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.form.as_ref().is_some_and(Form::is_dirty) {
-            self.ask(false, s::DISCARD.into(), String::new(), CONFIRM, window, cx);
-            cx.notify();
-        } else {
-            crate::shell::close_modal(cx);
-        }
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -255,6 +251,24 @@ impl TeamSettings {
     }
 }
 
+/// The web's modal asks before every way of closing it.
+impl Guarded for TeamSettings {
+    fn unsaved(&self, cx: &App) -> bool {
+        // A team that is gone takes its draft along: nothing may hold the person on its page.
+        let doc = self.workspace.read(cx).doc();
+        self.form.as_ref().is_some_and(Form::is_dirty)
+            && document::group(doc, &self.team).is_some_and(|group| !document::is_deleted(group))
+    }
+
+    fn ask_leave(&mut self, go: Proceed, window: &mut Window, cx: &mut Context<Self>) {
+        self.away = Some(go);
+        if !matches!(self.confirm, Some((_, false))) {
+            self.ask(false, s::DISCARD.into(), String::new(), CONFIRM, window, cx);
+        }
+        cx.notify();
+    }
+}
+
 impl Render for TeamSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
@@ -263,7 +277,11 @@ impl Render for TeamSettings {
             let content = div()
                 .child(title)
                 .child(div().flex_1().min_h_0().child(state));
-            return frame::frame(Vec::new(), content, window, &theme);
+            // A draft may be open still, and its question has to show.
+            let confirm = self.confirm.as_ref().map(|(confirm, _)| confirm.clone());
+            return frame::frame(Vec::new(), content, window, &theme)
+                .relative()
+                .children(confirm);
         }
         let group = document::group(self.workspace.read(cx).doc(), &self.team)
             .filter(|group| !document::is_deleted(group))
@@ -302,7 +320,7 @@ impl Render for TeamSettings {
                     .label(s::CLOSE)
                     .variant(ButtonVariant::GhostMuted)
                     .size(ButtonSize::Sm)
-                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
+                    .on_click(|_, _, cx| crate::shell::close_modal(cx)),
             )
             .child(
                 Button::new("team-settings-save")

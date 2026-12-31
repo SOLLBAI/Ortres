@@ -1008,6 +1008,7 @@ impl IssueList {
 
 impl Render for IssueList {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let screen = cx.entity().downgrade();
         let chips = parts::filter_chips(self.chips(cx), move |_, _, cx| {
             let _ = screen.update(cx, |this, cx| {
