@@ -42,7 +42,7 @@ pub fn open(
 ) -> LocalSpeech {
     let asked = providers.clone();
     LocalSpeech::new(Inputs {
-        models: model::catalog(),
+        models: model::catalog,
         store: Arc::new(ModelStore::open(state_dir, host_process::home_directory())),
         settings,
         update_settings,
