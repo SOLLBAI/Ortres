@@ -270,7 +270,7 @@ impl Video {
             head(&mut self.bitmap, width, height);
             let pixels = &mut self.bitmap[BITMAP_HEAD..];
             picture.write_rgba8(pixels);
-            for pixel in pixels.chunks_exact_mut(4) {
+            for pixel in pixels.as_chunks_mut::<4>().0 {
                 pixel.swap(0, 2);
             }
             // The app links no image library to make a picture of pixels, so the kit reads them.
