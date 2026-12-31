@@ -18,6 +18,7 @@ use super::*;
 use crate::data::PermissionStatus;
 use crate::live::commands::now_ms;
 use crate::live::{self, Live};
+use crate::screens::thread::timeline::clock::Clock;
 use crate::shell::Kept;
 use crate::ui::BrandIcon;
 use crate::ui::Control as _;
@@ -322,6 +323,8 @@ impl UsageScreen {
             .selected_model_key
             .clone_from(&self.model.selected_model_key);
         model.refresh_pending = pending;
+        let format = live.and_then(|live| live.preferences().values()["timestampFormat"].as_str());
+        model.twelve_hour = Clock::new(format.unwrap_or_default()).is_twelve_hour();
         self.model = model;
         if let Some((server, _)) = &mut self.server {
             server.summary = answered.then_some(summary);
@@ -937,7 +940,7 @@ impl UsageScreen {
         let hourly = model.window.hourly();
         let named = |period: &String| {
             if hourly {
-                format_hour_short(period, &model.window.time_zone)
+                format_hour_short(period, &model.window.time_zone, model.twelve_hour)
             } else {
                 format_day_short(period)
             }
@@ -1371,7 +1374,9 @@ impl UsageScreen {
                 )
             });
             let name = match &period.hour_start {
-                Some(hour) => format_hour_short(hour, &self.model.window.time_zone),
+                Some(hour) => {
+                    format_hour_short(hour, &self.model.window.time_zone, self.model.twelve_hour)
+                }
                 None => format_day_short(period.day.as_deref().unwrap_or_default()),
             };
             row(
