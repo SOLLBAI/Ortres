@@ -38,6 +38,13 @@ struct Attempt {
     outcomes: HashMap<String, Outcome>,
 }
 
+/// What all rows of the table are drawn with.
+struct Sheet<'a> {
+    chosen: &'a [Target],
+    is_locked: bool,
+    theme: &'a Theme,
+}
+
 struct CellInput {
     state: Entity<InputState>,
     /// What the field held before the last change.
@@ -425,13 +432,14 @@ impl PriceDialog {
     fn row(
         &mut self,
         row: &Draft,
-        chosen: &[Target],
+        sheet: &Sheet,
         error: Option<String>,
-        is_locked: bool,
-        theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let Sheet {
+            is_locked, theme, ..
+        } = *sheet;
         let muted = theme.colors.muted_foreground;
         let name = if row.model.is_empty() {
             copy::NEW_MODEL.to_owned()
@@ -476,7 +484,7 @@ impl PriceDialog {
                     .child(copy::AFTER_SAVING),
             )
         } else {
-            self.edited_cells(line, row, &name, chosen, is_locked, theme, window, cx)
+            self.edited_cells(line, row, &name, sheet, window, cx)
         };
         let (icon, label) = match (row.is_new, row.is_removed) {
             (true, _) => (IconName::X, copy::REMOVE_ROW),
@@ -499,18 +507,20 @@ impl PriceDialog {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn edited_cells(
         &mut self,
         line: Div,
         row: &Draft,
         name: &str,
-        chosen: &[Target],
-        is_locked: bool,
-        theme: &Theme,
+        sheet: &Sheet,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        let Sheet {
+            chosen,
+            is_locked,
+            theme,
+        } = *sheet;
         let stored = alias_cell(chosen, &row.model);
         let placeholder = if row.is_new {
             copy::OPTIONAL
@@ -616,13 +626,18 @@ impl PriceDialog {
                     }),
             );
         }
+        let sheet = Sheet {
+            chosen,
+            is_locked,
+            theme,
+        };
         for row in rows {
             let error = errors.get(&row.id).filter(|error| {
                 !row.awaits_price() || matches!(error.as_str(), copy::ENTER_MODEL | copy::HAS_ROW)
             });
             let error = error.cloned();
             table = table.child(
-                self.row(&row, chosen, error, is_locked, theme, window, cx)
+                self.row(&row, &sheet, error, window, cx)
                     .border_t_1()
                     .border_color(line),
             );

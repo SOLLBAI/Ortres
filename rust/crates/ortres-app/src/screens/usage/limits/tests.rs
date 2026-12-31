@@ -1,3 +1,5 @@
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Mutex;
 
 use core::prelude::v1::test;
@@ -7,7 +9,7 @@ use super::prices::{
     Draft, FIELDS, Plan, Target, alias_cell, custom_models, errors, is_price_edit, price_cell,
 };
 use super::*;
-use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT, Reply};
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
 
 fn recorded_pools() -> (Vec<Pool>, i64) {
     let (places, now) = recorded_places();
@@ -45,7 +47,7 @@ fn one_login_on_two_servers_is_one_account() {
     assert_eq!(codex.accounts.len(), 1);
     assert_eq!(codex.accounts[0].places.len(), 2);
     assert_eq!(codex.windows[0].remaining_percent, 60);
-    // Two of five hours are left, so 40% should be: 60% is ahead of the plan.
+    // Two of five hours remain, so even use would leave 40%.
     assert_eq!(codex.windows[0].pace, Some(Pace::Under));
 }
 
@@ -217,6 +219,8 @@ fn wrong_rows_say_why() {
         Some(copy::HAS_ROW)
     );
 }
+
+type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
 struct Recorded {
     config: Arc<Value>,
