@@ -36,6 +36,18 @@ fn executable(folder: &Path, name: &str) -> PathBuf {
     folder.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
 }
 
+/// `codesign` refuses data files in `Contents/MacOS`, so a Mac app has its parts in
+/// `Contents/Resources`.
+fn parts_folder(program: &Path, is_mac: bool) -> Option<PathBuf> {
+    let folder = program.parent()?;
+    match folder.parent() {
+        Some(contents) if is_mac && folder.ends_with("Contents/MacOS") => {
+            Some(contents.join("Resources"))
+        }
+        _ => Some(folder.to_owned()),
+    }
+}
+
 /// The programs of one version, as `scripts/lib/native-package.ts` lays them out. The keeper is
 /// the app's own program.
 #[derive(Clone, Debug)]
@@ -44,7 +56,7 @@ pub struct Programs(PathBuf);
 impl Programs {
     /// `None` for a program without a server beside it, such as a development build.
     pub fn beside(program: &Path) -> Option<Self> {
-        let programs = Self(program.parent()?.to_owned());
+        let programs = Self(parts_folder(program, cfg!(target_os = "macos"))?);
         programs.ortresd().is_file().then_some(programs)
     }
 
@@ -221,5 +233,32 @@ fn follow(events: ChildStdout, secrets: &Secrets, shared: &Shared) {
         shared.set(Status::Failed(
             "The process that runs the server has ended".to_owned(),
         ));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mac_app_keeps_its_parts_in_resources() {
+        let program = Path::new("/Apps/Ortres Native.app/Contents/MacOS/ortres-app");
+        assert_eq!(
+            parts_folder(program, true),
+            Some(PathBuf::from("/Apps/Ortres Native.app/Contents/Resources"))
+        );
+        // No other system lays a package out like that.
+        assert_eq!(
+            parts_folder(program, false),
+            Some(PathBuf::from("/Apps/Ortres Native.app/Contents/MacOS"))
+        );
+    }
+
+    #[test]
+    fn every_other_program_has_its_parts_beside_itself() {
+        for folder in ["/build/release", "/build/MacOS", "/Contents/Helpers"] {
+            let program = Path::new(folder).join("ortres-app");
+            assert_eq!(parts_folder(&program, true), Some(PathBuf::from(folder)));
+        }
     }
 }
