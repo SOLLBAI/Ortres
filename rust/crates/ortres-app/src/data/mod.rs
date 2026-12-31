@@ -134,6 +134,13 @@ impl Environment {
         &self.id
     }
 
+    /// The id the server gives itself, once its configuration arrived.
+    pub fn server_id(&self) -> Option<String> {
+        let config = self.server_config()?;
+        let id = config["environment"]["environmentId"].as_str()?;
+        Some(id.to_owned())
+    }
+
     pub fn status(&self) -> ConnectionStatus {
         self.transport.status()
     }
@@ -275,11 +282,14 @@ struct DataState {
     active: Option<String>,
 }
 
-/// Every environment the app knows and the one screens show.
+/// Every environment the app knows and the one screens show. Clones share the environments.
+#[derive(Clone)]
 pub struct Data {
     runtime: tokio::runtime::Handle,
     on_change: ChangeCallback,
     state: Arc<Mutex<DataState>>,
+    /// What "the active environment" means to this clone, once [`Data::pinned`] fixed it.
+    pinned: Option<String>,
 }
 
 impl Data {
@@ -294,6 +304,47 @@ impl Data {
                 environments: HashMap::new(),
                 active: None,
             })),
+            pinned: None,
+        }
+    }
+
+    /// A clone whose active environment stays the one of this moment, so that a request which
+    /// outlives the page it came from does not reach another machine.
+    pub fn pinned(&self) -> Self {
+        Self {
+            pinned: self.active_id(),
+            ..self.clone()
+        }
+    }
+
+    /// Makes the environment of the page shown the active one. `id` is the one the server gives
+    /// itself; `None` stands for the app's own server.
+    pub fn focus(&self, id: Option<&str>) {
+        let found = {
+            let environments = self.environments();
+            let named = |environment: &&Arc<Environment>| {
+                Some(environment.id()) == id || environment.server_id().as_deref() == id
+            };
+            match id {
+                Some(id) => environments
+                    .iter()
+                    .find(named)
+                    .or_else(|| environments.first().filter(|_| environments.len() == 1))
+                    .map_or_else(|| id.to_owned(), |it| it.id().to_owned()),
+                None => match environments.first() {
+                    Some(own) => own.id().to_owned(),
+                    None => return,
+                },
+            }
+        };
+        let changed = {
+            let mut state = lock(&self.state);
+            let changed = state.active.as_ref() != Some(&found);
+            state.active = Some(found);
+            changed
+        };
+        if changed {
+            (self.on_change)();
         }
     }
 
@@ -377,18 +428,26 @@ impl Data {
     }
 
     pub fn active_id(&self) -> Option<String> {
-        lock(&self.state).active.clone()
+        self.pinned
+            .clone()
+            .or_else(|| lock(&self.state).active.clone())
     }
 
     pub fn environment(&self, environment_id: Option<&str>) -> Result<Arc<Environment>, DataError> {
-        let state = lock(&self.state);
+        let active = self.active_id();
         let id = match environment_id {
             Some(id) => id,
-            None => state
-                .active
-                .as_deref()
-                .ok_or(DataError::NoActiveEnvironment)?,
+            None => active.as_deref().ok_or(DataError::NoActiveEnvironment)?,
         };
+        let state = lock(&self.state);
+        if let (false, Some(id)) = (state.environments.contains_key(id), environment_id) {
+            // A route names a server by the id it gives itself, also the app's own.
+            let named = state.environments.values();
+            let mut named = named.filter(|it| it.server_id().as_deref() == Some(id));
+            if let Some(environment) = named.next() {
+                return Ok(Arc::clone(environment));
+            }
+        }
         state
             .environments
             .get(id)
