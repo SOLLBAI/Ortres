@@ -66,6 +66,7 @@ pub fn title(tab: &PanelTab) -> &str {
         PanelTab::Servers => strings::SERVERS,
         PanelTab::Related => strings::RELATED,
         PanelTab::SideChat { .. } => strings::SIDE_CHAT,
+        PanelTab::PullRequest { label, .. } => label,
     }
 }
 
@@ -81,7 +82,19 @@ fn name(tab: &PanelTab) -> String {
         PanelTab::Servers => "servers".into(),
         PanelTab::Related => "related".into(),
         PanelTab::SideChat { thread } => format!("side:{thread}"),
+        PanelTab::PullRequest { query, .. } => format!("pr:{query}"),
     }
+}
+
+/// The tab for the query of a pull request page's address.
+pub fn pull_request_tab(query: &str) -> Option<PanelTab> {
+    let number = query
+        .split('&')
+        .find_map(|pair| pair.strip_prefix("number="))?;
+    Some(PanelTab::PullRequest {
+        query: query.to_owned(),
+        label: format!("#{}", number.parse::<u64>().ok()?),
+    })
 }
 
 fn tab_named(name: &str) -> Option<PanelTab> {
@@ -97,6 +110,7 @@ fn tab_named(name: &str) -> Option<PanelTab> {
         name if name.starts_with("side:") => PanelTab::SideChat {
             thread: Some(&name[5..]).filter(|it| !it.is_empty())?.to_owned(),
         },
+        name if name.starts_with("pr:") => pull_request_tab(&name[3..])?,
         _ => PanelTab::File {
             path: name
                 .strip_prefix("file:")

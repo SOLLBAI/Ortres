@@ -30,8 +30,10 @@ use super::detail::parts::{hinted, icon};
 use crate::data::{Data, DataError};
 use crate::live;
 use crate::screens::thread::panel::diff::comment::Comment;
+use crate::screens::thread::panel::diff::expand::Wanted;
 use crate::screens::thread::panel::diff::files::ChangedFiles;
 use crate::screens::thread::panel::diff::patch::{Document, File, Section};
+use crate::screens::thread::panel::diff::strings as file_copy;
 use crate::screens::thread::panel::diff::view::{DiffOptions, DiffView, Note, note_place};
 use crate::screens::thread::panel::shared::{
     failure, loading, menu_button, message, preference, tool_button,
@@ -169,6 +171,42 @@ impl PullRequestScreen {
         }
     }
 
+    /// Reads a file of the pull request before and after, to show the lines its patch left out.
+    fn read_file(&mut self, wanted: Wanted, cx: &mut Context<Self>) {
+        let Some(reference) = &self.reference else {
+            return;
+        };
+        let mut payload = wanted.payload(reference.payload());
+        if let Some(commit) = &self.code.commit {
+            payload["commit"] = json!(commit);
+        }
+        live::call(
+            cx,
+            "pullRequests.diffFileContents",
+            payload,
+            move |this, answer, cx| {
+                let Some(viewer) = &this.code.viewer else {
+                    return;
+                };
+                let diff = viewer.diff.clone();
+                let failed = match answer {
+                    Ok(answer) => {
+                        let text = |key: &str| answer[key].as_str().unwrap_or_default().to_owned();
+                        let (old, new) = (text("oldContents"), text("newContents"));
+                        let shown = diff
+                            .update(cx, |diff, cx| diff.give_contents(&wanted.key, old, new, cx));
+                        (!shown).then(|| file_copy::FILE_CHANGED.to_owned())
+                    }
+                    Err(error) => Some(failure(&error)),
+                };
+                if let Some(failed) = failed {
+                    diff.update(cx, |diff, _| diff.contents_failed(&wanted.key));
+                    this.toast(ToastType::Error, failed, None, cx);
+                }
+            },
+        );
+    }
+
     fn hides_whitespace(&self, cx: &App) -> bool {
         self.code
             .ignore_whitespace
@@ -192,9 +230,9 @@ impl PullRequestScreen {
         cx.notify();
     }
 
-    fn drafts_file(&self, cx: &App) -> Option<(std::path::PathBuf, String)> {
+    fn drafts_file(&self, name: &str, cx: &App) -> Option<(std::path::PathBuf, String)> {
         let reference = self.reference.as_ref()?;
-        let path = live::Live::get(cx)?.preferences().beside(drafts::FILE)?;
+        let path = live::Live::get(cx)?.preferences().beside(name)?;
         let key = drafts::key(
             &reference.project_id,
             reference.host.as_deref(),
@@ -206,7 +244,7 @@ impl PullRequestScreen {
 
     /// The comments that waited for this pull request's review when the app was closed.
     pub(super) fn restore_pending(&mut self, cx: &mut Context<Self>) {
-        self.code.pending = match self.drafts_file(cx) {
+        self.code.pending = match self.drafts_file(drafts::FILE, cx) {
             Some((path, key)) => drafts::load(&path, &key),
             None => Vec::new(),
         };
@@ -214,10 +252,32 @@ impl PullRequestScreen {
     }
 
     pub(super) fn keep_pending(&mut self, cx: &mut Context<Self>) {
-        let Some((path, key)) = self.drafts_file(cx) else {
+        let Some((path, key)) = self.drafts_file(drafts::FILE, cx) else {
             return;
         };
         if let Err(error) = drafts::store(&path, &key, &self.code.pending) {
+            let reason = Some(error.to_string());
+            self.toast(ToastType::Error, copy::COMMENT_NOT_KEPT, reason, cx);
+        }
+    }
+
+    /// The review summary typed before the app was closed.
+    pub(in crate::screens::pull_requests) fn kept_summary(&self, cx: &App) -> String {
+        match self.drafts_file(drafts::SUMMARIES, cx) {
+            Some((path, key)) => drafts::load_summary(&path, &key),
+            None => String::new(),
+        }
+    }
+
+    pub(in crate::screens::pull_requests) fn keep_summary(
+        &mut self,
+        summary: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((path, key)) = self.drafts_file(drafts::SUMMARIES, cx) else {
+            return;
+        };
+        if let Err(error) = drafts::store_summary(&path, &key, summary) {
             let reason = Some(error.to_string());
             self.toast(ToastType::Error, copy::COMMENT_NOT_KEPT, reason, cx);
         }
@@ -297,6 +357,10 @@ impl PullRequestScreen {
                     },
                 ));
             }
+            let reads = screen.clone();
+            view = view.on_expand(Rc::new(move |wanted, _, cx| {
+                let _ = reads.update(cx, |this, cx| this.read_file(wanted, cx));
+            }));
             let notes = screen.clone();
             view = view.note_view(Rc::new(move |key, cx| {
                 notes

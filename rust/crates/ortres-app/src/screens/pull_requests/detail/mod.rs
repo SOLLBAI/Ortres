@@ -32,6 +32,7 @@ use super::timeline::model::{Conversation, conversations};
 use super::timeline::{Activities, TabList};
 use crate::data::DataError;
 use crate::live::{self, Live};
+use crate::screens::thread::page::ThreadContext;
 use crate::shell::Shell;
 use crate::theme::Theme;
 use crate::ui::{
@@ -149,6 +150,8 @@ pub struct PullRequestScreen {
     pub(super) actions: Actions,
     /// A checkout for a new thread is being prepared.
     pub(super) handoff: bool,
+    /// The thread whose right panel shows the page; it gets what would open a new thread.
+    pub(super) beside: Option<WeakEntity<ThreadContext>>,
     pub(super) comments: Comments,
     pub(super) pickers: Pickers,
     pub(super) activities: Activities,
@@ -189,6 +192,7 @@ impl PullRequestScreen {
             copied: None,
             actions: Actions::default(),
             handoff: false,
+            beside: None,
             comments: Comments::default(),
             pickers: Pickers::default(),
             activities: Activities::default(),
@@ -212,6 +216,12 @@ impl PullRequestScreen {
         screen.follow(cx);
         screen.live = Some(cx.observe_global::<Live>(|this, cx| this.follow(cx)));
         screen
+    }
+
+    /// The page in the right panel of `thread`.
+    pub fn beside(mut self, thread: &Entity<ThreadContext>) -> Self {
+        self.beside = Some(thread.downgrade());
+        self
     }
 
     /// The page on what `fixture.json` recorded, at the time it was recorded.

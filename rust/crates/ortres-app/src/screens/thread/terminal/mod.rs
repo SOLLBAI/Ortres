@@ -13,6 +13,7 @@ use gpui_kit::*;
 
 use self::home::{Drawer, InPanel};
 pub use self::tabs::TerminalTabs;
+pub use self::view::{TerminalView, Typed};
 use crate::screens::thread::page::ThreadContext;
 
 pub const SCREEN_ID: &str = "T1";

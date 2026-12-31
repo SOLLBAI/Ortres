@@ -105,9 +105,13 @@ impl PullRequestScreen {
                 TextareaChange::Submit => this.post_comment("comment", cx),
                 TextareaChange::Edited => cx.notify(),
             }),
-            cx.subscribe(&summary, |this, _, event, cx| match event {
+            cx.subscribe(&summary, |this, summary, event, cx| match event {
                 TextareaChange::Submit => this.submit_review(cx),
-                TextareaChange::Edited => cx.notify(),
+                TextareaChange::Edited => {
+                    let text = summary.read(cx).value(cx);
+                    this.keep_summary(&text, cx);
+                    cx.notify();
+                }
             }),
             cx.subscribe_in(
                 &select,
@@ -133,6 +137,10 @@ impl PullRequestScreen {
                 },
             ),
         ];
+        let kept = self.kept_summary(cx);
+        if !kept.is_empty() {
+            summary.update(cx, |summary, cx| summary.set_value(&kept, window, cx));
+        }
         Composer {
             review: !detail.can_comment(),
             comment,
@@ -278,6 +286,7 @@ impl PullRequestScreen {
                         };
                         this.comments.composer_open = false;
                         this.comments.clear_summary = true;
+                        this.keep_summary("", cx);
                         // Comments written meanwhile wait for the next review.
                         this.code
                             .pending
