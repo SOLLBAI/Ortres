@@ -325,6 +325,13 @@ pub fn orientation_name(orientation: Orientation) -> &'static str {
     }
 }
 
+/// The file a screenshot is saved as.
+pub fn screenshot_name(device: &str, now_ms: u128) -> String {
+    let plain = |it: char| if it.is_ascii_alphanumeric() { it } else { '-' };
+    let name: String = device.chars().map(plain).collect();
+    format!("{name}-{now_ms}.png")
+}
+
 /// `rawPoint`: a point of the picture as shown, in the upright framebuffer the simulator counts in.
 pub fn raw_point(orientation: Orientation, (x, y): (f32, f32)) -> (f32, f32) {
     match orientation {
