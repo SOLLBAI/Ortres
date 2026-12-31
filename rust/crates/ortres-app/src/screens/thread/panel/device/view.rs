@@ -1,0 +1,1321 @@
+//! The device tab: the thread's simulators, their setup and the picture of the open one
+//! (`DevicePanel.tsx`).
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::Icon;
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ortres_client::connection::{
+    DeviceEvent, DeviceStream, DeviceStreamTarget, Frames, Orientation, ScreenConfig,
+};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::super::browser::frame::Picture;
+use super::super::browser::keys::DomKey;
+use super::super::browser::wire;
+use super::super::shared::{failure, is_connected, may, menu_button, message, tool_button};
+use super::model::{self, Device, State};
+use super::strings;
+use super::turn::decode_held;
+use crate::live::{self, Live};
+use crate::theme::Theme;
+use crate::ui::{Button, ButtonSize, ButtonVariant, Spinner, Switch};
+
+const TOUCH: u8 = 0x03;
+const BUTTON: u8 = 0x04;
+const KEY: u8 = 0x06;
+const ORIENTATION: u8 = 0x07;
+/// Two presses of Home this close open the app switcher.
+const DOUBLE_PRESS: Duration = Duration::from_millis(400);
+const SETTINGS_WRITE: &str = "settings:write";
+const CONTEXT: &str = "DeviceScreen";
+
+/// The way input goes back to a running stream.
+pub trait Wire {
+    fn send(&self, tag: u8, payload: &Value);
+}
+
+impl Wire for DeviceStream {
+    fn send(&self, tag: u8, payload: &Value) {
+        DeviceStream::send(self, tag, payload);
+    }
+}
+
+pub type Stream = (Box<dyn Wire>, Frames, mpsc::UnboundedReceiver<DeviceEvent>);
+
+/// Opens a stream; `None` without a server.
+pub type Connect = Box<dyn Fn(DeviceStreamTarget, &App) -> Option<Stream>>;
+
+fn connect_live(target: DeviceStreamTarget, cx: &App) -> Option<Stream> {
+    let (session, runtime) = wire::server(cx)?;
+    let (stream, frames, events) = DeviceStream::start(session.http().clone(), target, &runtime);
+    Some((Box::new(stream), frames, events))
+}
+
+struct Running {
+    target: DeviceStreamTarget,
+    wire: Box<dyn Wire>,
+    _frames: Task<()>,
+    _events: Task<()>,
+}
+
+/// What the running stream has said.
+#[derive(Default)]
+struct Screen {
+    picture: Picture,
+    /// The frame on screen, to draw again when the device turns.
+    frame: Arc<Vec<u8>>,
+    config: Option<ScreenConfig>,
+    takes_input: bool,
+    input_detail: Option<String>,
+    failure: Option<String>,
+}
+
+impl Screen {
+    fn orientation(&self) -> Orientation {
+        self.config
+            .map_or_else(Default::default, |it| it.orientation)
+    }
+}
+
+#[derive(Default)]
+struct Touch {
+    down: bool,
+    moved: Option<Value>,
+    flushing: bool,
+}
+
+pub struct DeviceView {
+    thread_id: String,
+    shown: bool,
+    /// Shows a recorded state and asks no server.
+    pub(super) recorded: bool,
+    pub(super) state: Option<State>,
+    state_events: Option<Task<()>>,
+    probed: bool,
+    connect: Connect,
+    running: Option<Running>,
+    screen: Screen,
+    pub(super) chosen: Option<(String, String)>,
+    /// Whether a device that the thread opens is shown without being picked.
+    follows: bool,
+    pending: Option<Device>,
+    error: Option<String>,
+    /// The setup step.
+    step: usize,
+    saving: Option<&'static str>,
+    stage: Bounds<Pixels>,
+    touch: Touch,
+    home_pressed: Option<Instant>,
+    focus: FocusHandle,
+    _live: Subscription,
+}
+
+impl DeviceView {
+    pub fn new(thread_id: String, cx: &mut Context<Self>) -> Self {
+        cx.on_release(|this, cx| this.screen.picture.clear(cx))
+            .detach();
+        Self {
+            thread_id,
+            shown: false,
+            recorded: false,
+            state: None,
+            state_events: None,
+            probed: false,
+            connect: Box::new(connect_live),
+            running: None,
+            screen: Screen::default(),
+            chosen: None,
+            follows: true,
+            pending: None,
+            error: None,
+            step: 0,
+            saving: None,
+            stage: Bounds::default(),
+            touch: Touch::default(),
+            home_pressed: None,
+            focus: cx.focus_handle(),
+            _live: cx.observe_global::<Live>(|this, cx| this.sync(cx)),
+        }
+    }
+
+    #[cfg(any(test, feature = "shots"))]
+    pub(super) fn set_connect(&mut self, connect: Connect) {
+        self.connect = connect;
+    }
+
+    /// Whether the panel holds the tab, and whether the tab is the one that is looked at. Hiding
+    /// it ends the stream; the device stays open on the server.
+    pub fn set_panel(&mut self, present: bool, shown: bool, cx: &mut Context<Self>) {
+        if !present {
+            // Opened again, the tab offers the list.
+            self.chosen = None;
+            self.follows = false;
+        }
+        if self.shown == shown {
+            return;
+        }
+        self.shown = shown;
+        self.sync(cx);
+        cx.notify();
+    }
+
+    #[cfg(test)]
+    pub(super) fn frame_size(&self) -> Option<(f32, f32)> {
+        self.screen.picture.size()
+    }
+
+    pub(super) fn sync(&mut self, cx: &mut Context<Self>) {
+        if !self.shown {
+            self.state_events = None;
+            self.probed = false;
+            self.stop(cx);
+            return;
+        }
+        if !self.recorded {
+            if !is_connected(cx) {
+                self.state_events = None;
+                self.probed = false;
+                cx.notify();
+                return;
+            }
+            if self.state_events.is_none() {
+                self.state_events = wire::follow(
+                    "subscribeDeviceState",
+                    json!({}),
+                    |this: &mut Self, state, cx| this.set_state(&state, cx),
+                    cx,
+                );
+            }
+        }
+        self.sync_stream(cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_state(&mut self, state: &Value, cx: &mut Context<Self>) {
+        let state = State::read(state);
+        // Asking for the list starts the device hub.
+        if !self.recorded && !self.probed && state.is_enabled() {
+            self.probed = true;
+            self.list(cx);
+        }
+        self.state = Some(state);
+        self.sync(cx);
+    }
+
+    fn list(&mut self, cx: &mut Context<Self>) {
+        live::call(cx, "device.list", json!({}), |this, result, cx| {
+            if let Err(error) = result {
+                this.error = Some(failure(&error));
+                cx.notify();
+            }
+        });
+    }
+
+    /// The device this thread has open and the tab shows.
+    fn active(&self) -> Option<Device> {
+        let state = self.state.as_ref()?;
+        let (host_id, id) = self.chosen.clone().or_else(|| {
+            self.follows
+                .then(|| state.latest_session(&self.thread_id))?
+        })?;
+        state
+            .has_session(&self.thread_id, &host_id, &id)
+            .then(|| state.device(&host_id, &id).cloned())?
+    }
+
+    /// Why the app cannot show the picture of `device`.
+    fn undecodable(&self, device: &Device) -> Option<&'static str> {
+        let simlock = self
+            .state
+            .as_ref()
+            .and_then(|state| state.host(&device.host_id))
+            .is_some_and(|host| host.kind == "simlock");
+        if simlock {
+            Some(strings::NO_DECODER)
+        } else {
+            (!device.ios).then_some(strings::NO_ANDROID_DECODER)
+        }
+    }
+
+    fn sync_stream(&mut self, cx: &mut Context<Self>) {
+        let target = self
+            .active()
+            .filter(|device| self.undecodable(device).is_none())
+            .map(|device| DeviceStreamTarget {
+                host_id: device.host_id,
+                device_id: device.id,
+            });
+        match (&self.running, target) {
+            (Some(running), Some(target)) if running.target == target => {}
+            (_, Some(target)) => {
+                if self.screen.failure.is_none() {
+                    self.stop(cx);
+                    self.start(target, cx);
+                }
+            }
+            (_, None) => self.stop(cx),
+        }
+    }
+
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        self.running = None;
+        self.screen.picture.clear(cx);
+        self.screen = Screen::default();
+        self.touch = Touch::default();
+    }
+
+    fn start(&mut self, target: DeviceStreamTarget, cx: &mut Context<Self>) {
+        let Some((wire, mut frames, mut events)) = (self.connect)(target.clone(), cx) else {
+            return;
+        };
+        let frames = cx.spawn(async move |this, cx| {
+            // Frames that come while one decodes replace each other.
+            loop {
+                let bytes = frames.borrow_and_update().clone();
+                if !bytes.is_empty() && Self::show(&this, bytes, cx).await.is_none() {
+                    break;
+                }
+                if frames.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        let events = cx.spawn(async move |this, cx| {
+            while let Some(event) = events.recv().await {
+                if this.update(cx, |this, cx| this.apply(event, cx)).is_err() {
+                    break;
+                }
+            }
+        });
+        self.running = Some(Running {
+            target,
+            wire,
+            _frames: frames,
+            _events: events,
+        });
+    }
+
+    /// Decodes a frame off the window's thread and puts it on screen.
+    async fn show(this: &WeakEntity<Self>, bytes: Arc<Vec<u8>>, cx: &mut AsyncApp) -> Option<()> {
+        let (renderer, orientation) = this
+            .update(cx, |this, cx| {
+                this.screen.frame = bytes.clone();
+                (cx.svg_renderer(), this.screen.orientation())
+            })
+            .ok()?;
+        let image = cx
+            .background_executor()
+            .spawn(async move { decode_held(bytes.to_vec(), orientation, renderer) })
+            .await;
+        this.update(cx, |this, cx| {
+            if let Some(image) = image {
+                this.screen.picture.replace(image, cx);
+                cx.notify();
+            }
+        })
+        .ok()
+    }
+
+    fn apply(&mut self, event: DeviceEvent, cx: &mut Context<Self>) {
+        match event {
+            DeviceEvent::Screen(config) => {
+                let turned = self.screen.orientation() != config.orientation;
+                self.screen.config = Some(config);
+                if turned && !self.screen.frame.is_empty() {
+                    let frame = self.screen.frame.clone();
+                    cx.spawn(async move |this, cx| {
+                        Self::show(&this, frame, cx).await;
+                    })
+                    .detach();
+                }
+            }
+            DeviceEvent::Input { connected, detail } => {
+                self.screen.takes_input = connected;
+                self.screen.input_detail = detail;
+                if !connected {
+                    self.touch = Touch::default();
+                }
+            }
+            DeviceEvent::LeaseEnded(reason) => {
+                let reason = reason.unwrap_or_else(|| strings::ENDED.to_owned());
+                self.fail(strings::LEASE_ENDED.replace("{reason}", &reason), cx);
+            }
+            DeviceEvent::NoVideo => self.fail(strings::NO_VIDEO.to_owned(), cx),
+            DeviceEvent::VideoFailed => self.fail(strings::CANNOT_RECEIVE.to_owned(), cx),
+        }
+        cx.notify();
+    }
+
+    fn fail(&mut self, why: String, cx: &mut Context<Self>) {
+        self.stop(cx);
+        self.screen.failure = Some(why);
+    }
+
+    fn reconnect(&mut self, cx: &mut Context<Self>) {
+        self.screen.failure = None;
+        self.running = None;
+        self.sync(cx);
+    }
+
+    fn open(&mut self, device: Device, cx: &mut Context<Self>) {
+        let payload = json!({
+            "threadId": self.thread_id,
+            "hostId": device.host_id,
+            "deviceId": device.id,
+            "platform": device.platform(),
+        });
+        self.error = None;
+        self.pending = Some(device.clone());
+        cx.notify();
+        live::call(cx, "device.open", payload, move |this, result, cx| {
+            this.pending = None;
+            match result {
+                Ok(_) => this.chosen = Some((device.host_id, device.id)),
+                Err(error) => this.error = Some(failure(&error)),
+            }
+            this.sync(cx);
+        });
+    }
+
+    fn power_off(&mut self, device: &Device, cx: &mut Context<Self>) {
+        let payload = json!({
+            "threadId": self.thread_id,
+            "hostId": device.host_id,
+            "deviceId": device.id,
+            "shutdown": true,
+        });
+        self.chosen = None;
+        live::call(cx, "device.close", payload, |this, result, cx| {
+            if let Err(error) = result {
+                this.error = Some(failure(&error));
+                cx.notify();
+            }
+        });
+        self.sync(cx);
+    }
+
+    fn configure(&mut self, what: &'static str, payload: Value, cx: &mut Context<Self>) {
+        self.saving = Some(what);
+        cx.notify();
+        live::call(cx, "device.configure", payload, |this, result, cx| {
+            this.saving = None;
+            if let Err(error) = result {
+                this.error = Some(failure(&error));
+            }
+            cx.notify();
+        });
+    }
+
+    fn send(&self, tag: u8, payload: &Value) {
+        if let Some(running) = &self.running
+            && self.screen.takes_input
+        {
+            running.wire.send(tag, payload);
+        }
+    }
+
+    /// A position of the window as the simulator counts it, from 0 to 1 across the picture.
+    fn touch_at(&self, position: Point<Pixels>, clamp: bool) -> Option<(f32, f32)> {
+        let frame = self.screen.picture.size()?;
+        let stage = (
+            f32::from(self.stage.origin.x),
+            f32::from(self.stage.origin.y),
+            f32::from(self.stage.size.width),
+            f32::from(self.stage.size.height),
+        );
+        let (x, y) = super::super::browser::model::page_point(
+            (f32::from(position.x), f32::from(position.y)),
+            stage,
+            frame,
+            (1., 1.),
+            clamp,
+        )?;
+        let shown = (x as f32, y as f32);
+        let sideways = self.screen.config.is_some_and(|it| it.width > it.height);
+        Some(if sideways {
+            shown
+        } else {
+            model::raw_point(self.screen.orientation(), shown)
+        })
+    }
+
+    fn touch_message(kind: &str, (x, y): (f32, f32)) -> Value {
+        json!({ "type": kind, "x": x, "y": y })
+    }
+
+    fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        if let Some(at) = self.touch_at(event.position, false) {
+            self.touch.down = true;
+            self.send(TOUCH, &Self::touch_message("begin", at));
+        }
+    }
+
+    fn mouse_up(&mut self, event: &MouseUpEvent) {
+        if !std::mem::take(&mut self.touch.down) {
+            return;
+        }
+        self.flush();
+        if let Some(at) = self.touch_at(event.position, true) {
+            self.send(TOUCH, &Self::touch_message("end", at));
+        }
+    }
+
+    /// A drag goes out once a frame, the newest point.
+    fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.touch.down {
+            return;
+        }
+        let Some(at) = self.touch_at(event.position, true) else {
+            return;
+        };
+        self.touch.moved = Some(Self::touch_message("move", at));
+        if !self.touch.flushing {
+            self.touch.flushing = true;
+            cx.on_next_frame(window, |this, _, _| this.flush());
+        }
+    }
+
+    fn flush(&mut self) {
+        self.touch.flushing = false;
+        if let Some(moved) = self.touch.moved.take() {
+            self.send(TOUCH, &moved);
+        }
+    }
+
+    /// Sends one key; held modifiers go down with it and come up after it, as GPUI reports no
+    /// events of their own for them.
+    fn key(
+        &mut self,
+        down: bool,
+        keystroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let held = &keystroke.modifiers;
+        cx.stop_propagation();
+        if keystroke.key == "escape" && held.shift {
+            window.blur();
+            return;
+        }
+        let key = DomKey::read(&keystroke.key, keystroke.key_char.as_deref());
+        let Some(usage) = model::hid_usage(&key.code) else {
+            return;
+        };
+        let kind = if down { "down" } else { "up" };
+        let modifiers = [
+            (held.control, 0xe0u8),
+            (held.shift, 0xe1),
+            (held.alt, 0xe2),
+            (held.platform, 0xe3),
+        ];
+        let modifiers = modifiers
+            .into_iter()
+            .filter_map(|(held, usage)| held.then_some(usage));
+        if down {
+            for usage in modifiers.clone() {
+                self.send(KEY, &json!({ "type": "down", "usage": usage }));
+            }
+        }
+        self.send(KEY, &json!({ "type": kind, "usage": usage }));
+        if !down {
+            for usage in modifiers {
+                self.send(KEY, &json!({ "type": "up", "usage": usage }));
+            }
+        }
+    }
+
+    fn home(&mut self) {
+        let again = self
+            .home_pressed
+            .is_some_and(|pressed| pressed.elapsed() < DOUBLE_PRESS);
+        self.home_pressed = (!again).then(Instant::now);
+        let button = if again { "app_switcher" } else { "home" };
+        self.send(BUTTON, &json!({ "button": button }));
+    }
+
+    fn rotate(&self) {
+        let next = model::next_orientation(self.screen.orientation());
+        self.send(
+            ORIENTATION,
+            &json!({ "orientation": model::orientation_name(next) }),
+        );
+    }
+
+    fn render_stage(&self, device: &Device, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let view = cx.entity().downgrade();
+        let drawn = self.stage;
+        let measure = canvas(
+            move |bounds, _, cx| {
+                if bounds != drawn {
+                    let view = view.clone();
+                    cx.defer(move |cx| {
+                        let _ = view.update(cx, |this, cx| {
+                            this.stage = bounds;
+                            cx.notify();
+                        });
+                    });
+                }
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
+        let picture = self.screen.picture.image().map(|image| {
+            img(ImageSource::Render(image))
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+        });
+        let why = self
+            .undecodable(device)
+            .map(str::to_owned)
+            .or_else(|| self.screen.failure.clone());
+        let can_retry = self.undecodable(device).is_none();
+        let waiting = why.is_none() && picture.is_none();
+        let cover = why.map(|why| {
+            div()
+                .id("device-failed")
+                .role(Role::Alert)
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .px_6()
+                .text_xs()
+                .text_center()
+                .child(div().text_color(theme.colors.destructive).child(why))
+                .when(can_retry, |cover| {
+                    cover.child(
+                        Button::new("device-reconnect")
+                            .label(strings::RECONNECT)
+                            .size(ButtonSize::Sm)
+                            .variant(ButtonVariant::Outline)
+                            .on_click(cx.listener(|this, _, _, cx| this.reconnect(cx))),
+                    )
+                })
+        });
+        let lost = (!waiting && !self.screen.takes_input && self.screen.picture.image().is_some())
+            .then(|| match &self.screen.input_detail {
+                Some(detail) => strings::INPUT_LOST_DETAIL.replace("{detail}", detail),
+                None => strings::INPUT_LOST.to_owned(),
+            });
+        div()
+            .id("device-screen")
+            .role(Role::Group)
+            .aria_label(strings::IOS_SCREEN)
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .m_3()
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_move(cx.listener(Self::mouse_move))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event, _, _| this.mouse_up(event)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, event, _, _| this.mouse_up(event)),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.key(true, &event.keystroke, window, cx);
+            }))
+            .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
+                this.key(false, &event.keystroke, window, cx);
+            }))
+            .child(measure)
+            .children(picture)
+            .when(waiting, |stage| {
+                stage.child(div().absolute().inset_0().child(loading(
+                    &device.name,
+                    "",
+                    strings::CONNECTING_VIDEO,
+                    theme,
+                )))
+            })
+            .children(cover)
+            .children(lost.map(|words| {
+                div()
+                    .absolute()
+                    .inset_x_0()
+                    .bottom_0()
+                    .flex()
+                    .justify_center()
+                    .p_2()
+                    .child(
+                        div()
+                            .px_2()
+                            .py_1()
+                            .rounded(theme.sizes.radius_md)
+                            .bg(theme.colors.background.opacity(0.85))
+                            .text_xs()
+                            .text_color(theme.colors.muted_foreground)
+                            .child(words),
+                    )
+            }))
+            .into_any_element()
+    }
+
+    /// The buttons beside the picture.
+    fn render_rail(&self, device: &Device, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let shows = self.undecodable(device).is_none();
+        let disabled = !self.screen.takes_input;
+        let kind = self
+            .state
+            .as_ref()
+            .and_then(|state| state.host(&device.host_id))
+            .map(|host| host.kind.clone())
+            .unwrap_or_default();
+        let power_off = if kind == "simlock" {
+            strings::RETURN_TO_POOL
+        } else {
+            strings::POWER_OFF
+        };
+        let view = cx.entity();
+        let held = device.clone();
+        div()
+            .id("device-rail")
+            .role(Role::Group)
+            .aria_label(strings::CONTROLS)
+            .flex()
+            .flex_none()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .w(px(56.))
+            .pr_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .p_2()
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.colors.border.opacity(0.5))
+                    .when(shows, |rail| {
+                        rail.child(
+                            tool_button("device-home", AssetIcon::House, strings::HOME, false)
+                                .disabled(disabled)
+                                .on_click(cx.listener(|this, _, _, _| this.home())),
+                        )
+                        .child(
+                            tool_button(
+                                "device-rotate",
+                                AssetIcon::RotateCcw,
+                                strings::ROTATE,
+                                false,
+                            )
+                            .disabled(disabled)
+                            .on_click(cx.listener(|this, _, _, _| this.rotate())),
+                        )
+                    })
+                    .child(
+                        menu_button("device-more")
+                            .icon(Icon::new(AssetIcon::Ellipsis))
+                            .accessibility_label(strings::MORE)
+                            .tooltip(strings::MORE)
+                            .dropdown_menu(move |menu, _, _| {
+                                let (view, device) = (view.clone(), held.clone());
+                                menu.item(PopupMenuItem::new(power_off).on_click(
+                                    move |_, _, cx| {
+                                        view.update(cx, |this, cx| this.power_off(&device, cx));
+                                    },
+                                ))
+                            }),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_list(&self, state: &State, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (ready, busy) = state.readiness();
+        let grouped = state.grouped();
+        let empty = grouped.is_empty();
+        let muted = theme.colors.muted_foreground;
+        let mut column = div()
+            .mx_auto()
+            .w_full()
+            .max_w(px(576.))
+            .flex()
+            .flex_col()
+            .gap_6()
+            .when(empty, |column| {
+                column.my_auto().items_center().text_center()
+            });
+        if empty {
+            let words = if state.status == "failed" {
+                state
+                    .detail
+                    .clone()
+                    .unwrap_or_else(|| strings::HUB_FAILED.to_owned())
+            } else {
+                strings::NONE_FOUND.to_owned()
+            };
+            column = column
+                .child(Icon::new(AssetIcon::Smartphone).size(px(24.)))
+                .child(div().max_w(px(384.)).child(words));
+        }
+        if ready {
+            for (ios, devices) in grouped {
+                let title = if ios {
+                    strings::IOS_SIMULATORS
+                } else {
+                    strings::ANDROID_EMULATORS
+                };
+                let rows = devices
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, device)| self.render_device(index, device, state, theme, cx));
+                column = column.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .border_1()
+                                .border_color(theme.colors.border)
+                                .rounded(theme.sizes.radius_md)
+                                .children(rows),
+                        ),
+                );
+            }
+        }
+        let has_android = state.devices.iter().any(|device| !device.ios);
+        let unavailable = state.hosts.iter().any(|host| {
+            host.platforms
+                .iter()
+                .any(|platform| !platform.0 && !platform.1)
+        });
+        if ready && !state.is_android_uncertain() && !has_android && !unavailable {
+            column = column.child(div().max_w(px(384.)).text_xs().child(strings::NO_ANDROID));
+        }
+        if !busy {
+            column = column.child(
+                div().flex().when(empty, |row| row.justify_center()).child(
+                    Button::new("device-refresh")
+                        .label(strings::REFRESH)
+                        .size(ButtonSize::Sm)
+                        .variant(ButtonVariant::Outline)
+                        .on_click(cx.listener(|this, _, _, cx| this.list(cx))),
+                ),
+            );
+        }
+        div()
+            .id("device-list")
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .px_5()
+            .py_8()
+            .text_sm()
+            .text_color(muted)
+            .child(column)
+            .into_any_element()
+    }
+
+    fn render_device(
+        &self,
+        index: usize,
+        device: &Device,
+        state: &State,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let host = state
+            .host(&device.host_id)
+            .map_or(strings::DEVICE_HOST, |host| host.label.as_str());
+        let running = if device.booted {
+            strings::RUNNING
+        } else {
+            strings::STOPPED
+        };
+        let detail = format!("{host} · {} · {running}", device.version);
+        let (label, icon) = if device.booted {
+            (strings::OPEN, AssetIcon::ArrowUpRight)
+        } else {
+            (strings::START, AssetIcon::Play)
+        };
+        let pending = self
+            .pending
+            .as_ref()
+            .is_some_and(|it| it.host_id == device.host_id && it.id == device.id);
+        let held = device.clone();
+        let platform = device.platform();
+        div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py_3()
+            .child(Icon::new(AssetIcon::Smartphone).size(px(16.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.colors.foreground)
+                            .child(device.name.clone()),
+                    )
+                    .child(div().truncate().text_xs().child(detail)),
+            )
+            .child(
+                Button::new(format!("device-open-{platform}-{index}"))
+                    .label(label)
+                    .icon(Icon::new(icon))
+                    .aria_label(format!("{label} {}", device.name))
+                    .size(ButtonSize::Sm)
+                    .variant(ButtonVariant::Outline)
+                    .loading(pending)
+                    .disabled(self.pending.is_some())
+                    .on_click(cx.listener(move |this, _, _, cx| this.open(held.clone(), cx))),
+            )
+            .into_any_element()
+    }
+
+    fn render_setup(&self, state: &State, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let can_configure = may(SETTINGS_WRITE, cx) && self.saving.is_none();
+        let (ready, busy) = state.readiness();
+        let enabled = state.is_enabled();
+        let muted = theme.colors.muted_foreground;
+        let step = self.step;
+        let button = |id: &'static str, label: &'static str, variant: ButtonVariant| {
+            Button::new(id)
+                .label(label)
+                .size(ButtonSize::Sm)
+                .variant(variant)
+        };
+        let status = |words: &'static str, waiting: bool| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .text_xs()
+                .text_color(muted)
+                .child(if waiting {
+                    Spinner::new("device-setup-spinner").into_any_element()
+                } else {
+                    Icon::new(AssetIcon::Check).size(px(12.)).into_any_element()
+                })
+                .child(words)
+        };
+        let title = |words: &'static str| div().font_weight(FontWeight::MEDIUM).child(words);
+        let toggle = |words: &'static str, switch: Switch| {
+            div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap_4()
+                .child(div().flex_1().text_color(muted).child(words))
+                .child(switch)
+        };
+        let view = cx.entity();
+        let steps =
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .children(strings::STEPS.iter().enumerate().map(|(index, label)| {
+                    div()
+                        .id(("device-step", index))
+                        .role(Role::Button)
+                        .text_xs()
+                        .text_color(if index == step {
+                            theme.colors.foreground
+                        } else {
+                            muted
+                        })
+                        .when(index < step && !busy, |it| {
+                            it.cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.step = index;
+                                    cx.notify();
+                                }))
+                        })
+                        .child(format!("{}. {label}", index + 1))
+                }));
+        let mut body = div().flex().flex_col().gap_3();
+        if step == 0 {
+            let view = view.clone();
+            body = body.child(title(strings::ENABLE_HUB)).child(toggle(
+                strings::HUB_TEXT,
+                Switch::new("device-hub")
+                    .checked(enabled)
+                    .aria_label(strings::ENABLE_HUB_LABEL)
+                    .disabled(!can_configure || busy)
+                    .on_change(move |checked, _, cx| {
+                        let mut payload = json!({ "enabled": checked });
+                        if !checked {
+                            payload["agentAccessEnabled"] = false.into();
+                        }
+                        view.update(cx, |this, cx| this.configure("hub", payload, cx));
+                    }),
+            ));
+            if self.saving == Some("hub") || busy {
+                let words = match state.status.as_str() {
+                    "installing" => strings::INSTALLING_HUB,
+                    "starting" => strings::STARTING_HUB,
+                    _ => strings::UPDATING_HUB,
+                };
+                body = body.child(status(words, true));
+            } else if ready {
+                body = body.child(status(strings::HUB_READY, false));
+            }
+        }
+        let local_missing = state
+            .hosts
+            .iter()
+            .any(|host| host.kind == "local" && !host.platforms.iter().any(|platform| platform.1));
+        if step == 1 || (step == 0 && enabled && local_missing) {
+            let platforms = [true, false].map(|ios| {
+                let (ready, words) = state.platform_status(ios);
+                let icon = if ready {
+                    AssetIcon::Check
+                } else {
+                    AssetIcon::CircleAlert
+                };
+                div()
+                    .flex()
+                    .gap_2()
+                    .px_3()
+                    .py_2()
+                    .border_1()
+                    .border_color(theme.colors.border.opacity(0.6))
+                    .rounded(theme.sizes.radius_md)
+                    .child(Icon::new(icon).size(px(16.)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(title(if ios { "iOS" } else { "Android" }))
+                            .child(div().text_xs().text_color(muted).child(words)),
+                    )
+            });
+            body = body
+                .child(title(strings::CHECK_SUPPORT))
+                .children(platforms)
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(strings::EITHER_PLATFORM),
+                )
+                .child(
+                    div().flex().child(
+                        button("device-check", strings::CHECK_AGAIN, ButtonVariant::Outline)
+                            .disabled(!enabled || busy)
+                            .on_click(cx.listener(|this, _, _, cx| this.list(cx))),
+                    ),
+                );
+        }
+        if step == 2 {
+            let view = view.clone();
+            body = body.child(title(strings::ALLOW_CONTROL)).child(toggle(
+                strings::AGENT_TEXT,
+                Switch::new("device-agents")
+                    .checked(state.agent_access)
+                    .aria_label(strings::ALLOW_LABEL)
+                    .disabled(!can_configure || !enabled || busy)
+                    .on_change(move |checked, _, cx| {
+                        let payload = json!({ "agentAccessEnabled": checked });
+                        view.update(cx, |this, cx| this.configure("agent", payload, cx));
+                    }),
+            ));
+            if state.agent_access && ready && state.hosts.iter().any(|host| host.has_agent_tools) {
+                body = body.child(status(strings::AGENT_READY, false));
+            }
+            body = body.child(div().text_xs().text_color(muted).child(strings::LEAVE_OFF));
+        }
+        if state.status == "failed"
+            && let Some(detail) = &state.detail
+        {
+            body = body.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.colors.destructive)
+                    .child(detail.clone()),
+            );
+        }
+        let back = (step > 0).then(|| {
+            button("device-back", strings::BACK, ButtonVariant::Outline)
+                .disabled(busy || self.saving.is_some())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.step = this.step.saturating_sub(1);
+                    cx.notify();
+                }))
+        });
+        let next = if step < 2 {
+            button("device-continue", strings::CONTINUE, ButtonVariant::Default)
+                .disabled(!ready || self.saving.is_some())
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.step += 1;
+                    cx.notify();
+                }))
+        } else {
+            let label = if self.saving == Some("complete") {
+                strings::SAVING
+            } else {
+                strings::DONE
+            };
+            button("device-done", label, ButtonVariant::Default)
+                .disabled(!can_configure || !ready)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let payload = json!({ "onboardingCompleted": true });
+                    this.configure("complete", payload, cx);
+                }))
+        };
+        div()
+            .id("device-setup")
+            .size_full()
+            .overflow_y_scroll()
+            .px_5()
+            .py_6()
+            .text_sm()
+            .child(
+                div()
+                    .mx_auto()
+                    .max_w(px(512.))
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(
+                                div()
+                                    .text_lg()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(strings::SET_UP),
+                            )
+                            .child(div().text_color(muted).child(strings::SET_UP_TEXT)),
+                    )
+                    .child(steps)
+                    .child(body)
+                    .child(
+                        div()
+                            .flex()
+                            .justify_end()
+                            .gap_2()
+                            .children(back)
+                            .child(next),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    /// What is said over the list: discovery problems, devices that boot and what went wrong.
+    fn render_notices(
+        &self,
+        state: &State,
+        listing: bool,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut notices = Vec::new();
+        let line = || {
+            div()
+                .flex()
+                .flex_none()
+                .items_start()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(theme.colors.border)
+                .text_xs()
+        };
+        if listing {
+            for (index, host) in state.hosts.iter().enumerate() {
+                let detail = state
+                    .statuses
+                    .iter()
+                    .find(|(id, _)| *id == host.id)
+                    .filter(|(_, status)| status.status == "ready")
+                    .and_then(|(_, status)| status.detail.clone());
+                if let Some(detail) = detail {
+                    let label = strings::RETRY_DISCOVERY.replace("{host}", &host.label);
+                    notices.push(
+                        line()
+                            .text_color(theme.colors.muted_foreground)
+                            .child(div().flex_1().min_w_0().child(detail))
+                            .child(
+                                tool_button(
+                                    format!("device-retry-{index}"),
+                                    AssetIcon::RefreshCw,
+                                    label,
+                                    false,
+                                )
+                                .on_click(cx.listener(|this, _, _, cx| this.list(cx))),
+                            )
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
+        let booting: Vec<&str> = state
+            .booting
+            .iter()
+            .filter(|(thread, _)| *thread == self.thread_id)
+            .map(|(_, name)| name.as_str())
+            .collect();
+        if !booting.is_empty() {
+            let words = strings::STARTING.replace("{names}", &booting.join(", "));
+            notices.push(
+                line()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(words)
+                    .into_any_element(),
+            );
+        }
+        if let Some(error) = &self.error {
+            notices.push(
+                line()
+                    .id("device-error")
+                    .role(Role::Alert)
+                    .text_color(theme.colors.destructive)
+                    .child(div().flex_1().min_w_0().child(error.clone()))
+                    .child(
+                        tool_button(
+                            "device-dismiss",
+                            AssetIcon::X,
+                            strings::DISMISS_ERROR,
+                            false,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.error = None;
+                            cx.notify();
+                        })),
+                    )
+                    .into_any_element(),
+            );
+        }
+        notices
+    }
+}
+
+/// `DeviceLoadingView`
+fn loading(name: &str, description: &str, words: &str, theme: &Theme) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .px_6()
+        .text_center()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(name.to_owned()),
+        )
+        .when(!description.is_empty(), |view| {
+            view.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(description.to_owned()),
+            )
+        })
+        .child(Spinner::new("device-loading"))
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.colors.muted_foreground)
+                .child(words.to_owned()),
+        )
+        .into_any_element()
+}
+
+impl Render for DeviceView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let root = div()
+            .id("device-tab")
+            .size_full()
+            .flex()
+            .flex_col()
+            .min_h_0();
+        if !self.recorded && !is_connected(cx) {
+            return root.child(message("device-offline", strings::NOT_CONNECTED, &theme));
+        }
+        let Some(state) = self.state.clone() else {
+            return root.child(loading(strings::DEVICES, "", strings::FINDING, &theme));
+        };
+        if !state.onboarded || !state.is_enabled() {
+            let error = self.error.clone().map(|error| {
+                div()
+                    .px_3()
+                    .py_2()
+                    .text_xs()
+                    .text_color(theme.colors.destructive)
+                    .child(error)
+            });
+            return root
+                .children(error)
+                .child(self.render_setup(&state, &theme, cx));
+        }
+        let active = self.active();
+        let notices = self.render_notices(&state, active.is_none(), &theme, cx);
+        let (_, busy) = state.readiness();
+        let body = if let Some(device) = active {
+            div()
+                .flex()
+                .size_full()
+                .child(self.render_stage(&device, &theme, cx))
+                .child(self.render_rail(&device, &theme, cx))
+                .into_any_element()
+        } else if let Some(device) = &self.pending {
+            let host = state
+                .host(&device.host_id)
+                .map_or(strings::DEVICE_HOST, |host| host.label.as_str());
+            let words = if device.booted {
+                strings::OPENING_DEVICE
+            } else {
+                strings::STARTING_DEVICE
+            };
+            let description = format!("{host} · {}", device.version);
+            loading(&device.name, &description, words, &theme)
+        } else if busy {
+            let words = if state.status == "installing" {
+                state
+                    .detail
+                    .as_deref()
+                    .unwrap_or(strings::INSTALLING_SUPPORT)
+            } else {
+                strings::FINDING
+            };
+            loading(strings::DEVICES, "", words, &theme)
+        } else {
+            self.render_list(&state, &theme, cx)
+        };
+        root.children(notices)
+            .child(div().flex_1().min_h_0().child(body))
+    }
+}

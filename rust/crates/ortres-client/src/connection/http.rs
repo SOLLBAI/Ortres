@@ -346,6 +346,39 @@ impl EnvironmentHttp {
         Ok((status, body))
     }
 
+    /// The answer of a stream route that goes on for as long as it is read. An error names the
+    /// route without its query.
+    pub(super) async fn media_stream(
+        &self,
+        segments: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<reqwest::Response, HttpError> {
+        let mut url = self.endpoint.url(segments);
+        let shown = url.to_string();
+        let ticket = self.media_ticket().await?;
+        url.query_pairs_mut()
+            .extend_pairs(query)
+            .append_pair("wsTicket", &ticket);
+        let response = tokio::time::timeout(REQUEST_TIMEOUT, self.client.get(url).send())
+            .await
+            .map_err(|_| HttpError::Timeout {
+                url: shown.clone(),
+                timeout_ms: REQUEST_TIMEOUT.as_millis(),
+            })?
+            .map_err(|error| HttpError::Fetch {
+                url: shown.clone(),
+                cause: root_cause(&error.without_url()),
+            })?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        Err(HttpError::UndeclaredStatus {
+            url: shown,
+            status: status.as_u16(),
+        })
+    }
+
     async fn descriptor_within(&self, timeout: Duration) -> Result<Value, HttpError> {
         let url = self.endpoint.url(&[".well-known", "t3", "environment"]);
         self.send(Method::GET, url, None, false, timeout).await

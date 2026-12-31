@@ -164,6 +164,8 @@ impl PanelView {
             let shown = self.tabs.open && self.tabs.current() == Some(tab);
             if let Ok(browser) = view.clone().downcast::<browser::BrowserView>() {
                 browser.update(cx, |browser, cx| browser.set_panel(present, shown, cx));
+            } else if let Ok(device) = view.clone().downcast::<device::DeviceView>() {
+                device.update(cx, |device, cx| device.set_panel(present, shown, cx));
             }
         }
     }

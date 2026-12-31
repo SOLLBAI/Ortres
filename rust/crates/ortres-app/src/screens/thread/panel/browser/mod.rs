@@ -1,13 +1,13 @@
 //! The browser tab of the right panel.
 
-mod frame;
-mod keys;
-mod model;
+pub mod frame;
+pub mod keys;
+pub mod model;
 #[cfg(any(test, feature = "shots"))]
 pub mod recorded;
 mod strings;
 mod view;
-mod wire;
+pub mod wire;
 
 #[cfg(test)]
 mod tests;

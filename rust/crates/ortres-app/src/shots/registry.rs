@@ -226,6 +226,26 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::browser_empty,
     },
     ScreenShot {
+        id: "thread-device-connected",
+        build: crate::screens::device_connected,
+    },
+    ScreenShot {
+        id: "thread-device-connecting",
+        build: crate::screens::device_connecting,
+    },
+    ScreenShot {
+        id: "thread-device-failed",
+        build: crate::screens::device_failed,
+    },
+    ScreenShot {
+        id: "thread-device-list",
+        build: crate::screens::device_list,
+    },
+    ScreenShot {
+        id: "thread-device-setup",
+        build: crate::screens::device_setup,
+    },
+    ScreenShot {
         id: "thread-panel-diff",
         build: crate::screens::panel_diff,
     },

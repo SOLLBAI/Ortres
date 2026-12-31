@@ -18,7 +18,7 @@ impl Drop for Abort {
     }
 }
 
-fn server(cx: &App) -> Option<(Arc<Session>, tokio::runtime::Handle)> {
+pub fn server(cx: &App) -> Option<(Arc<Session>, tokio::runtime::Handle)> {
     let data = Live::get(cx)?.data()?;
     let session = data.environment(None).ok()?.session()?;
     Some((session, data.runtime().clone()))

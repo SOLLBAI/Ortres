@@ -309,6 +309,21 @@ browser!(browser_connecting, Connecting);
 browser!(browser_failed, Failed);
 browser!(browser_empty, Empty);
 
+macro_rules! device {
+    ($name:ident, $scene:ident) => {
+        pub fn $name(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+            use screens::thread::panel::device::recorded::{Scene, panel};
+            panel(Scene::$scene, window, cx)
+        }
+    };
+}
+
+device!(device_connected, Connected);
+device!(device_connecting, Connecting);
+device!(device_failed, Failed);
+device!(device_list, List);
+device!(device_setup, Setup);
+
 pub fn thread_new(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     use screens::thread::composer::recorded::{Scene, scene};
     scene(Scene::NewThread, window, cx)
