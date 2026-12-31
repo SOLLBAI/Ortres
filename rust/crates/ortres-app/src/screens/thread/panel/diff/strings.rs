@@ -67,3 +67,6 @@ pub const COMMENT_HINT: &str = "⌘/Ctrl Enter to send";
 pub const CANCEL: &str = "Cancel";
 pub const COMMENT: &str = "Comment";
 pub const OPEN_COMMIT: &str = "Open commit {sha}";
+pub const REPOSITORY: &str = "Repository: {name}";
+pub const ALL_REPOSITORIES: &str = "All repositories";
+pub const PROJECT_FOLDER: &str = "Project folder";
