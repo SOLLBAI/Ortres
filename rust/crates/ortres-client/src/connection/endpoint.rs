@@ -22,7 +22,7 @@ const CLIENT_CAPABILITIES: &str = "settingsSecretReferences,httpUsageLimitSource
 pub enum EndpointError {
     #[error("The server address is not a valid URL.")]
     Invalid,
-    #[error("Only http:// server addresses are supported.")]
+    #[error("This server address does not start with a supported scheme.")]
     UnsupportedScheme,
     #[error("The HTTP client could not be started.")]
     Client,
@@ -37,13 +37,15 @@ pub(super) struct Endpoint {
 }
 
 impl Endpoint {
-    /// Accepts the server's `http://host:port` address. Credentials, query and fragment are
+    /// Accepts the server's `http://host:port` or `https://host` address. Credentials, query and fragment are
     /// dropped: a pairing link's one-time token must not travel on.
     pub fn parse(address: &str) -> Result<Self, EndpointError> {
         let mut http_base = Url::parse(address.trim()).map_err(|_| EndpointError::Invalid)?;
-        if http_base.scheme() != "http" {
-            return Err(EndpointError::UnsupportedScheme);
-        }
+        let socket_scheme = match http_base.scheme() {
+            "http" => "ws",
+            "https" => "wss",
+            _ => return Err(EndpointError::UnsupportedScheme),
+        };
         http_base.set_query(None);
         http_base.set_fragment(None);
         http_base.set_path("/");
@@ -52,13 +54,17 @@ impl Endpoint {
         let route = route_kind(&http_base);
         let mut ws_base = http_base.clone();
         ws_base
-            .set_scheme("ws")
+            .set_scheme(socket_scheme)
             .map_err(|()| EndpointError::Invalid)?;
         Ok(Self {
             http_base,
             ws_base,
             route,
         })
+    }
+
+    pub fn is_secure(&self) -> bool {
+        self.http_base.scheme() == "https"
     }
 
     /// A server on this machine keeps connecting while the device reports offline.
@@ -142,6 +148,22 @@ mod tests {
     }
 
     #[test]
+    fn an_https_address_keeps_its_socket_encrypted() {
+        let endpoint = Endpoint::parse("https://box.example.com/pair#x").unwrap();
+        assert!(endpoint.is_secure());
+        assert_eq!(
+            endpoint.socket_path(&["api", "x"]).as_str(),
+            "wss://box.example.com/api/x"
+        );
+        assert!(
+            endpoint
+                .socket_url("t")
+                .as_str()
+                .starts_with("wss://box.example.com/ws?wsTicket=t&")
+        );
+    }
+
+    #[test]
     fn classifies_addresses() {
         let kind = |address: &str| Endpoint::parse(address).map(|endpoint| endpoint.route);
         assert_eq!(
@@ -157,7 +179,11 @@ mod tests {
         );
         assert_eq!(kind("http://example.com"), Ok(ConnectionRouteKind::Public));
         assert_eq!(
-            kind("https://example.com"),
+            kind("https://box.tail1.ts.net"),
+            Ok(ConnectionRouteKind::Tailnet)
+        );
+        assert_eq!(
+            kind("ftp://example.com"),
             Err(EndpointError::UnsupportedScheme)
         );
         assert_eq!(kind("nope"), Err(EndpointError::Invalid));

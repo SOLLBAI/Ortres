@@ -141,10 +141,8 @@ impl Session {
         let config = WebSocketConfig::default()
             .max_message_size(Some(MAX_MESSAGE_BYTES))
             .max_frame_size(Some(MAX_MESSAGE_BYTES));
-        let connecting =
-            tokio_tungstenite::connect_async_with_config(socket_url.as_str(), Some(config), true);
-        let Ok(Ok((socket, _))) = tokio::time::timeout(SOCKET_OPEN_TIMEOUT, connecting).await
-        else {
+        let connecting = super::tls::open_socket(&socket_url, Some(config), true);
+        let Ok(Ok(socket)) = tokio::time::timeout(SOCKET_OPEN_TIMEOUT, connecting).await else {
             return Err(transient(
                 ConnectionTransientReason::Transport,
                 format!("{label} could not establish a WebSocket connection."),

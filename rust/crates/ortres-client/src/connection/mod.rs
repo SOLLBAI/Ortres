@@ -2,7 +2,7 @@
 //! `packages/client-runtime/src/connection`, `rpc` and `authorization`.
 //!
 //! [`Connection`] owns the socket and every retry; the decisions live in
-//! [`crate::supervisor::reducer`]. It speaks to servers over plain `http`/`ws` with a bearer
+//! [`crate::supervisor::reducer`]. It speaks to servers over `http` or `https` with a bearer
 //! session, which it trades for a single-use WebSocket ticket on each attempt.
 mod device_stream;
 mod driver;
@@ -15,6 +15,7 @@ mod preview_stream;
 mod rpc;
 mod session;
 mod status;
+mod tls;
 mod token;
 mod wake;
 
@@ -32,6 +33,7 @@ pub use preview_stream::{
 pub use rpc::{RpcClient, RpcError, RpcStream};
 pub use session::Session;
 pub use status::ConnectionStatus;
+pub use tls::trust_certificates;
 pub use token::AccessToken;
 
 pub(crate) use handle::{Link, now_ms};

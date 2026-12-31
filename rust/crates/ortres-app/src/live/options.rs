@@ -12,7 +12,7 @@ pub struct ServerTarget {
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("Usage: ortres-app [--server <http://host:port> --token-file <path>]")]
+#[error("Usage: ortres-app [--server <address> --token-file <path>]")]
 pub struct Usage;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

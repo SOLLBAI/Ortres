@@ -5,6 +5,7 @@ use super::endpoint::{Endpoint, EndpointError};
 use super::http::EnvironmentHttp;
 use super::session::Session;
 use super::status::ConnectionStatus;
+use super::tls::http_client;
 use super::token::AccessToken;
 use super::wake::watch_for_sleep;
 use super::{AbortOnDrop, lock};
@@ -115,12 +116,7 @@ impl Connection {
         options: ConnectionOptions,
     ) -> Result<Self, EndpointError> {
         let endpoint = Endpoint::parse(&options.address)?;
-        // A proxy would see the bearer token of a plain-HTTP server.
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|_| EndpointError::Client)?;
+        let client = http_client(&endpoint)?;
         let intent = SupervisorIntent {
             desired: true,
             network: NetworkStatus::Unknown,

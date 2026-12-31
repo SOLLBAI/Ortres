@@ -1,6 +1,6 @@
 //! Settings → Environments (S2, #4166): the list view of `ConnectionsSettings.tsx`,
 //! `SavedEnvironmentRows.tsx`, `LinkedEnvironmentsSettings.tsx` and `LoadBalancingSettings.tsx`.
-//! Ortres Connect, SSH and https need transports that `ortres-client` does not have.
+//! Ortres Connect and SSH need transports that `ortres-client` does not have.
 
 mod add;
 mod link;
