@@ -361,6 +361,15 @@ impl PanelView {
                     self.show(tab, window, cx);
                 }
             }
+            Some("rightPanel.toggleMaximized") if self.tabs.open => {
+                self.edit(|tabs| tabs.maximized = !tabs.maximized, cx);
+            }
+            Some("view.reopenClosed") => self.reopen(window, cx),
+            Some("editor.openFavorite") => {
+                if let Some(folder) = shared::folder(self.context.read(cx), cx) {
+                    details::open_favorite(&folder.cwd, window, cx);
+                }
+            }
             Some("diff.toggle") => {
                 if self.tabs.open && self.tabs.current() == Some(&PanelTab::Changes) {
                     self.edit(|tabs| tabs.open = false, cx);
