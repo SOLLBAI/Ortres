@@ -28,6 +28,15 @@ serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
 thiserror = "2.0"
 
+# Hands the server its bootstrap descriptor.
+[target.'cfg(windows)'.dependencies]
+ortres-winfd = { path = "../ortres-winfd" }
+
+# It plays the server itself, with arguments a test harness would take for its own.
+[[test]]
+name = "local_server"
+harness = false
+
 [features]
 # Only the `shots` program needs the driver; the app is built without it.
 shots = ["gpui-kit/driver-in-release"]

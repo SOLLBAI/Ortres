@@ -183,7 +183,7 @@ impl Composer {
         self.busy_run.take_if(|busy| *busy == run_id);
         if let Err(error) = result {
             let title = match action {
-                QueuedAction::Cancel => "An error occurred.",
+                QueuedAction::Cancel | QueuedAction::Reorder { .. } => "An error occurred.",
                 QueuedAction::Start | QueuedAction::Promote { .. } => {
                     "Could not send queued message"
                 }

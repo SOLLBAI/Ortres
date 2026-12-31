@@ -7,7 +7,7 @@ use gpui_kit::*;
 use ortres_client::thread_commands::QueuedAction;
 use ortres_client::thread_workflows::QueuedRun;
 
-use super::stash::snippet;
+use super::stash::{Stash, snippet};
 use super::state::plain_words;
 use super::strings as copy;
 use crate::screens::settings::archived::ago;
@@ -17,6 +17,30 @@ use crate::screens::thread::composer::state::{Composer, now_ms};
 use crate::shell::shortcuts;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone};
+
+/// A queued message while it is dragged.
+#[derive(Clone)]
+struct DraggedMessage {
+    run_id: String,
+    words: SharedString,
+}
+
+impl Render for DraggedMessage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx);
+        div()
+            .max_w(px(320.))
+            .px_3()
+            .py_2()
+            .rounded(theme.sizes.radius_sm)
+            .border_1()
+            .border_color(theme.colors.primary)
+            .bg(theme.colors.background)
+            .text_sm()
+            .truncate()
+            .child(self.words.clone())
+    }
+}
 
 /// `QUEUE_VISIBLE_ROWS`; the last of them says how many more there are.
 const VISIBLE: usize = 3;
@@ -198,6 +222,39 @@ impl Composer {
             .flex_col()
             .items_end()
             .gap_1()
+            .when(total > 1 && !is_busy, |row| {
+                let dragged = DraggedMessage {
+                    run_id: run_id.clone(),
+                    words: (words.lines().next().unwrap_or_default().to_owned()).into(),
+                };
+                let (moved, target) = (run_id.clone(), colors.accent);
+                row.aria_description(copy::MOVE_HINT)
+                    .tab_index(0)
+                    .rounded(sizes.radius_sm)
+                    .cursor_grab()
+                    .focus_visible(|row| row.bg(target))
+                    .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                    .drag_over::<DraggedMessage>(move |style, _, _, _| style.bg(target))
+                    .on_drop(
+                        cx.listener(move |this, dragged: &DraggedMessage, window, cx| {
+                            this.move_queued(&dragged.run_id, index, window, cx);
+                        }),
+                    )
+                    .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                        let to = match event.keystroke.key.as_str() {
+                            "up" if event.keystroke.modifiers.alt => index.checked_sub(1),
+                            "down" if event.keystroke.modifiers.alt => Some(index + 1),
+                            _ => None,
+                        };
+                        let Some(to) = to.filter(|to| *to < total) else {
+                            return;
+                        };
+                        cx.stop_propagation();
+                        // A message moved out of the short list would take the focus along.
+                        this.queue.show_all = true;
+                        this.move_queued(&moved, to, window, cx);
+                    }))
+            })
             .child(
                 div()
                     .max_w(relative(0.8))
@@ -217,7 +274,7 @@ impl Composer {
                         colors.muted_foreground
                     })
                     .text_sm()
-                    .when(!words.is_empty(), |bubble| bubble.child(words))
+                    .when(!words.is_empty(), |bubble| bubble.child(words.clone()))
                     .children(names.into_iter().map(|name| {
                         div()
                             .flex()
@@ -235,7 +292,7 @@ impl Composer {
 
     /// `ComposerStashBadge`: how many prompts are set aside, at the right above the box.
     pub fn stash_badge(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let count = self.queue.stash.len();
+        let count = cx.global::<Stash>().entries.len();
         if count == 0 {
             return None;
         }
@@ -265,7 +322,7 @@ impl Composer {
         div()
             .font_weight(FontWeight::MEDIUM)
             .text_color(Theme::installed(cx).colors.muted_foreground)
-            .child(self.queue.stash.len().to_string())
+            .child(cx.global::<Stash>().entries.len().to_string())
     }
 
     /// `ComposerStashMenu`: the prompts that are set aside, in place of the banners.
@@ -276,10 +333,11 @@ impl Composer {
         let theme = Theme::installed(cx);
         let (colors, sizes) = (theme.colors, theme.sizes);
         let highlighted = self.popup.as_ref().map_or(0, |popup| popup.highlighted);
-        let count = self.queue.stash.len();
+        let entries = cx.global::<Stash>().entries.clone();
+        let count = entries.len();
         let now = now_ms();
         let row = || div().w_full().min_h(px(24.)).flex().items_center().gap_1();
-        let rows = self.queue.stash.iter().enumerate().map(|(index, entry)| {
+        let rows = entries.iter().enumerate().map(|(index, entry)| {
             let files = entry.attachments.len();
             let when = ago(now - entry.at);
             row()

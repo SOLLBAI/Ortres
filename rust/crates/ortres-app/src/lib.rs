@@ -29,6 +29,7 @@
 
 extern crate gpui_kit as gpui;
 
+pub mod app;
 pub mod data;
 pub mod live;
 pub mod screens;
@@ -38,6 +39,7 @@ pub mod theme;
 pub mod ui;
 
 use gpui_kit::*;
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use shell::Shell;
 
@@ -49,7 +51,11 @@ pub fn open_app_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<She
 
 /// Run the native application. The assets and `gpui_kit::init` are set up before the window is
 /// opened, as every foundation screen expects. Closing the window returns from this call cleanly.
-pub fn run(options: live::Options) {
+pub(crate) fn run(
+    options: live::Options,
+    plan: Option<app::local_server::Plan>,
+    mut requests: UnboundedReceiver<app::instance::Request>,
+) {
     gpui_kit::application()
         .with_assets(ui::Assets)
         .run(move |cx| {
@@ -63,7 +69,31 @@ pub fn run(options: live::Options) {
             teams::Teams::shared(cx);
             cx.activate(true);
             open_app_window(cx).detach_and_log_err(cx);
+            if let Some(plan) = plan {
+                app::own_server::start(plan, cx);
+            }
+            cx.spawn(async move |cx| {
+                while let Some(request) = requests.recv().await {
+                    cx.update(|cx| take(request, cx));
+                }
+            })
+            .detach();
         });
+}
+
+/// What a later start of the app asks of this one.
+fn take(request: app::instance::Request, cx: &mut App) {
+    use app::instance::Request;
+    match request {
+        Request::Open => {
+            cx.activate(true);
+            for window in cx.windows() {
+                let _ = window.update(cx, |_, window, _| window.activate_window());
+            }
+        }
+        Request::Stay => {}
+        Request::Quit => cx.quit(),
+    }
 }
 
 #[cfg(test)]
