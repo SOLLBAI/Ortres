@@ -443,6 +443,10 @@ pub fn scene(scene: Scene, window: &mut Window, cx: &mut App) -> AnyView {
     let parts = draws
         .into_iter()
         .map(|draw| Part::of(composer.clone(), draw, cx));
-    let parts = parts.collect();
+    let mut parts: Vec<AnyView> = parts.collect();
+    if matches!(scene, Scene::NewThread | Scene::Page) {
+        let new_thread = scene == Scene::NewThread;
+        parts.push(crate::screens::thread::git::recorded_strip(new_thread, cx));
+    }
     cx.new(|_| Page { timeline, parts }).into()
 }

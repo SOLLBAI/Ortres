@@ -21,7 +21,6 @@ use serde_json::Value;
 use crate::screens::thread::page::{NewThread, ThreadContext};
 use crate::shell::route::Route;
 use crate::theme::Theme;
-use actions::{GitActions, Look};
 use bar::{BranchBar, Shows};
 use checkout::Checkout;
 use header::Header;
@@ -38,44 +37,52 @@ pub fn render(
     crate::shell::render_placeholder(shell, window, cx)
 }
 
-/// This part of the thread page (`thread/page.rs`).
+/// This part of the thread page (`thread/page.rs`): the header.
 pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
     let context = context.clone();
     let view = cx.new(|cx| GitBar {
-        header: cx.new(|cx| Header::new(context.clone(), window, cx)),
-        branches: cx.new(|cx| BranchBar::new(context.clone(), Shows::Bar, cx)),
-        actions: cx.new(|cx| GitActions::new(context, Look::Header, cx)),
+        header: cx.new(|cx| Header::new(context, window, cx)),
     });
     Some(view.into())
 }
 
+/// The row under the message box: where the thread works (`BranchToolbar`,
+/// `ComposerWorkspaceStatus`).
+pub fn strip(context: &Entity<ThreadContext>, cx: &mut App) -> Option<AnyView> {
+    let context = context.clone();
+    Some(
+        cx.new(|cx| BranchBar::new(context, Shows::Strip, cx))
+            .into(),
+    )
+}
+
+/// The strip of the recorded thread, or of a new one in its project, for pictures.
+pub fn recorded_strip(new_thread: bool, cx: &mut App) -> AnyView {
+    let recorded = recorded();
+    let context = cx.new(|cx| ThreadContext::new(&Route::parse("/new"), cx));
+    let mut place = recorded_place(&recorded);
+    if new_thread {
+        place.thread = None;
+        place.worktree_path = None;
+    }
+    let status = serde_json::from_value(recorded["status"].clone()).unwrap_or_default();
+    let cwd = place.cwd().unwrap_or_default().to_owned();
+    let checkout = cx.new(|_| Checkout::recorded(&cwd, status));
+    cx.new(|cx| BranchBar::recorded(context, place, checkout, Shows::Strip, cx))
+        .into()
+}
+
 pub struct GitBar {
     header: Entity<Header>,
-    branches: Entity<BranchBar>,
-    actions: Entity<GitActions>,
 }
 
 impl GitBar {
     /// The bar of the recorded thread, for pictures.
     pub fn recorded(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let recorded = recorded();
+        let place = recorded_place(&recorded());
         let context = cx.new(|cx| ThreadContext::new(&Route::parse("/new"), cx));
-        let place = recorded_place(&recorded);
-        let status = serde_json::from_value(recorded["status"].clone()).unwrap_or_default();
-        let cwd = place.cwd().unwrap_or_default().to_owned();
-        let checkout = cx.new(|_| Checkout::recorded(&cwd, status));
         Self {
-            header: cx.new(|cx| Header::recorded(context.clone(), place.clone(), window, cx)),
-            branches: cx.new(|cx| {
-                BranchBar::recorded(
-                    context.clone(),
-                    place.clone(),
-                    checkout.clone(),
-                    Shows::Bar,
-                    cx,
-                )
-            }),
-            actions: cx.new(|cx| GitActions::recorded(context, checkout, Look::Header, cx)),
+            header: cx.new(|cx| Header::recorded(context, place, window, cx)),
         }
     }
 }
@@ -104,18 +111,15 @@ pub fn recorded_place(recorded: &Value) -> Place {
 
 impl Render for GitBar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::installed(cx);
+        let sizes = Theme::installed(cx).sizes;
         h_flex()
             .flex_shrink_0()
             .w_full()
-            .h(theme.sizes.workspace_topbar_height)
-            .px_3()
-            .gap_2()
-            .border_b_1()
-            .border_color(theme.colors.border)
+            .h(sizes.workspace_topbar_height)
+            .pl(sizes.workspace_gutter_sm)
+            // The panel's buttons stand over this end of the bar.
+            .pr(px(96.))
             .text_sm()
             .child(div().flex_1().min_w_0().child(self.header.clone()))
-            .child(div().min_w_0().child(self.branches.clone()))
-            .child(div().flex_shrink_0().child(self.actions.clone()))
     }
 }

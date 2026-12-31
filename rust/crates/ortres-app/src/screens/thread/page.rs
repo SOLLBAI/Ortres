@@ -175,6 +175,7 @@ pub struct ThreadPage {
     requests: Option<AnyView>,
     queue: Option<AnyView>,
     composer: Option<AnyView>,
+    strip: Option<AnyView>,
     panel: Option<AnyView>,
 }
 
@@ -190,6 +191,7 @@ impl ThreadPage {
             requests: requests::part(&context, window, cx),
             queue: queue::part(&context, window, cx),
             composer: composer::part(&context, window, cx),
+            strip: git::strip(&context, cx),
             panel: panel::part(&context, window, cx),
             context,
         }
@@ -227,6 +229,7 @@ impl Render for ThreadPage {
             .children(self.requests.clone())
             .children(self.queue.clone())
             .children(self.composer.clone())
+            .children(self.strip.clone())
             .when(is_new, |chat| {
                 chat.child(div().flex_1().flex_basis(px(HERO_HEIGHT)).min_h_0())
             });

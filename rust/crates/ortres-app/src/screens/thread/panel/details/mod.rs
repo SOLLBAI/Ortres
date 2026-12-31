@@ -29,7 +29,7 @@ use super::{related, servers};
 use crate::live::commands::{now_ms, twelve_hour};
 use crate::live::{self, Live};
 use crate::screens::thread::git;
-use crate::screens::thread::git::actions::{GitActions, Look};
+use crate::screens::thread::git::actions::GitActions;
 use crate::screens::thread::git::bar::{BranchBar, Shows};
 use crate::screens::thread::git::checkout::Checkout;
 use crate::screens::thread::git::place::Place;
@@ -90,7 +90,7 @@ impl DetailsView {
         let mut this = Self {
             workspace: cx.new(|cx| BranchBar::new(context.clone(), Shows::WorkspaceRow, cx)),
             branch: cx.new(|cx| BranchBar::new(context.clone(), Shows::BranchRow, cx)),
-            actions: cx.new(|cx| GitActions::new(context.clone(), Look::Row, cx)),
+            actions: cx.new(|cx| GitActions::new(context.clone(), cx)),
             requests: cx.new(|cx| PullRequests::new(context.clone(), cx)),
             issues: cx.new(|_| Issues::new()),
             scripts: scripts::row(&context, window, cx),
@@ -130,8 +130,7 @@ impl DetailsView {
         };
         this.workspace = bar(Shows::WorkspaceRow, cx);
         this.branch = bar(Shows::BranchRow, cx);
-        this.actions =
-            cx.new(|cx| GitActions::recorded(context.clone(), checkout.clone(), Look::Row, cx));
+        this.actions = cx.new(|cx| GitActions::recorded(context.clone(), checkout.clone(), cx));
         let list = |name: &str| recorded[name].as_array().cloned().unwrap_or_default();
         this.requests.update(cx, |it, _| {
             it.record(&list("pullRequests"), &list("details"))
