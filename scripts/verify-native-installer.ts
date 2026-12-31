@@ -411,10 +411,18 @@ NodeAssert.deepEqual(checkPackage(packageDir), []);
 const { version, arch, updates } = readJson(
   NodePath.join(packageDir, PACKAGE_FILE),
 ) as NativePackage;
+// The app starts without the speech engine's libraries. Whether to ship their runtime is open (#4069).
+const speechEngine = NodePath.join(packageDir, "ortresd/node_modules/@transcribe-cpp", NodePath.sep);
 for (const program of signableFiles(packageDir)) {
   // The runner has this library, and a fresh Windows does not: the program would not start there.
-  const needsRuntime = NodeFS.readFileSync(program).includes("VCRUNTIME140");
-  NodeAssert.ok(!needsRuntime, `${program} needs the Visual C++ Redistributable`);
+  if (!NodeFS.readFileSync(program).includes("VCRUNTIME140")) continue;
+  NodeAssert.ok(
+    program.startsWith(speechEngine),
+    `${program} needs the Visual C++ Redistributable`,
+  );
+  console.log(
+    `::notice::${program} needs the Visual C++ Redistributable: without it, voice input does not work (#4069).`,
+  );
 }
 const installer = NodePath.join(outputDir, nativeInstallerName(version, arch));
 NodeAssert.ok(NodeFS.existsSync(installer), `${installer} is missing`);
