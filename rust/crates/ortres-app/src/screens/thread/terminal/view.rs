@@ -4,6 +4,7 @@
 
 use gpui_kit::*;
 use serde_json::{Value, json};
+use vt100::MouseProtocolMode;
 
 use super::grid::{self, Cells, Frame};
 use super::screen::{At, Screen, Status};
@@ -49,6 +50,10 @@ pub struct TerminalView {
     /// The first and the last cell selected, and whether the mouse is still down.
     selection: Option<(At, At)>,
     dragging: bool,
+    /// The button a program that asked for the mouse was told is down, and the cell it
+    /// heard of last.
+    pressed: Option<u8>,
+    hovered: At,
     /// Typed and not yet sent: one write is under way at a time, so their order holds.
     pending: String,
     writing: bool,
@@ -95,6 +100,8 @@ impl TerminalView {
             cells: Cells::default(),
             selection: None,
             dragging: false,
+            pressed: None,
+            hovered: (0, 0),
             pending: String::new(),
             writing: false,
             scrolled: 0.,
@@ -435,6 +442,14 @@ impl TerminalView {
             return;
         }
         cx.stop_propagation();
+        if self.reports_mouse(event.modifiers) {
+            let at = self.cell_at(event.position);
+            let button = if lines > 0 { 64 } else { 65 };
+            for _ in 0..lines.unsigned_abs().min(20) {
+                self.report(button, at, false, event.modifiers, cx);
+            }
+            return;
+        }
         if self.screen.vt().alternate_screen() {
             // A full-screen program keeps no history: the wheel moves in it.
             let key = if lines > 0 { "up" } else { "down" };
@@ -452,6 +467,58 @@ impl TerminalView {
         cx.notify();
     }
 
+    /// Whether the mouse is the program's. Shift keeps it for selecting text.
+    fn reports_mouse(&self, held: Modifiers) -> bool {
+        self.screen.status == Status::Running
+            && self.screen.vt().mouse_protocol_mode() != MouseProtocolMode::None
+            && !held.shift
+    }
+
+    fn report(
+        &mut self,
+        button: u8,
+        at: At,
+        released: bool,
+        held: Modifiers,
+        cx: &mut Context<Self>,
+    ) {
+        let keys = 8 * u8::from(held.alt) + 16 * u8::from(held.control);
+        let encoding = self.screen.vt().mouse_protocol_encoding();
+        self.hovered = at;
+        if let Some(report) = keys::mouse(button + keys, at, released, encoding) {
+            self.write(report, cx);
+        }
+    }
+
+    /// Tells the program of a press; false when the mouse is not its own.
+    fn press(&mut self, event: &MouseDownEvent, button: u8, cx: &mut Context<Self>) -> bool {
+        if !self.reports_mouse(event.modifiers) {
+            return false;
+        }
+        self.screen.scroll_to_end();
+        self.selection = None;
+        self.pressed = Some(button);
+        let at = self.cell_at(event.position);
+        self.report(button, at, false, event.modifiers, cx);
+        cx.notify();
+        true
+    }
+
+    fn on_other_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        let button = if event.button == MouseButton::Middle {
+            1
+        } else {
+            2
+        };
+        self.press(event, button, cx);
+    }
+
     fn on_mouse_down(
         &mut self,
         event: &MouseDownEvent,
@@ -466,12 +533,29 @@ impl TerminalView {
             cx.open_url(&link);
             return;
         }
+        if self.press(event, 0, cx) {
+            return;
+        }
         self.selection = Some((at, at));
         self.dragging = true;
         cx.notify();
     }
 
     fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let mode = self.screen.vt().mouse_protocol_mode();
+        let follows = match mode {
+            MouseProtocolMode::AnyMotion => true,
+            MouseProtocolMode::ButtonMotion => self.pressed.is_some(),
+            _ => false,
+        };
+        if follows && !self.dragging && self.reports_mouse(event.modifiers) {
+            let at = self.cell_at(event.position);
+            if at != self.hovered {
+                let button = 32 + self.pressed.unwrap_or(3);
+                self.report(button, at, false, event.modifiers, cx);
+            }
+            return;
+        }
         if !self.dragging || event.pressed_button != Some(MouseButton::Left) {
             return;
         }
@@ -484,7 +568,15 @@ impl TerminalView {
         }
     }
 
-    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(button) = self.pressed.take() {
+            // The oldest mode hears of presses only.
+            if self.screen.vt().mouse_protocol_mode() != MouseProtocolMode::Press {
+                let at = self.cell_at(event.position);
+                self.report(button, at, true, event.modifiers, cx);
+            }
+            return;
+        }
         self.dragging = false;
         // A click selects nothing.
         if self.selection.is_some_and(|(start, end)| start == end) {
@@ -624,6 +716,62 @@ impl Render for TerminalView {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_other_down))
+            .on_mouse_up(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::on_mouse_up))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::on_other_down))
+            .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .child(surface)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+    use crate::theme::apply_to_gpui_kit;
+
+    #[gpui_kit::test]
+    fn a_program_that_asked_for_the_mouse_hears_of_a_click(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_to_gpui_kit(&Theme::light(), cx);
+        });
+        let window = cx.add_window(|_, cx| TerminalView::relayed(cx));
+        let sent = Rc::new(RefCell::new(String::new()));
+        let heard = sent.clone();
+        cx.update(|cx| {
+            let view = window.entity(cx).unwrap();
+            cx.subscribe(&view, move |_, typed: &Typed, _| {
+                if let Typed::Data(data) = typed {
+                    heard.borrow_mut().push_str(data);
+                }
+            })
+            .detach();
+        });
+        window
+            .update(cx, |view, window, cx| {
+                view.show_output("\x1b[?1000h\x1b[?1006h", 16, cx);
+                let down = MouseDownEvent {
+                    button: MouseButton::Left,
+                    ..MouseDownEvent::default()
+                };
+                view.on_mouse_down(&down, window, cx);
+                let up = MouseUpEvent {
+                    button: MouseButton::Left,
+                    ..MouseUpEvent::default()
+                };
+                view.on_mouse_up(&up, window, cx);
+                assert_eq!(view.selection, None);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(*sent.borrow(), "\x1b[<0;1;1M\x1b[<0;1;1m");
     }
 }
