@@ -2715,7 +2715,13 @@ impl Render for SourceControlScreen {
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
             .text_size(theme.typography.interface_size)
-            .child(div().p_8().w_full().child(page));
+            .child(
+                div()
+                    .id("source_control-scroll")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .child(page),
+            );
         if !self.model.toasts.is_empty() {
             let mut stack = ToastStack::new("source-control-toasts", ToastPosition::BottomRight);
             for toast in &self.model.toasts {

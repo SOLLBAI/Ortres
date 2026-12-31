@@ -1,9 +1,7 @@
 //! Settings → General (F8), following the web panel at `_chat.settings.general.tsx` /
 //! `SettingsPanels.tsx:GeneralSettingsPanel`. It is the sample screen for later screens: state is
 //! recorded in this folder, every change is a single settings patch sent through the mutation
-//! callback (the F4 `server.updateSettings` call), and colours, text sizes and radii come from
-//! `Theme` (F2). Controls below follow the F3 `src/ui/` contract (#4145); until F3 lands they are
-//! private to this screen so the screen stays testable.
+//! callback, and the page is built from the shared controls in `crate::ui`.
 
 pub mod strings;
 
@@ -14,6 +12,9 @@ use serde_json::{Map, Value, json};
 
 use crate::live::{Live, save_preferences};
 use crate::theme::Theme;
+use crate::ui::{
+    Choice, SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection, Switch,
+};
 
 pub use strings as copy;
 
@@ -342,29 +343,10 @@ impl GeneralScreen {
         }
     }
 
-    fn cycle(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        let options: Vec<&str> = match key {
-            "notificationMode" => vec!["off", "notifications", "sound", "notifications-and-sound"],
-            "sidebarProjectSortOrder" => vec!["updated_at", "created_at", "manual"],
-            "confirmQuit" => vec!["direct", "hold", "double-click"],
-            "timestampFormat" => vec!["locale", "12-hour", "24-hour"],
-            "language" => {
-                let mut options: Vec<&str> =
-                    self.model.locales.iter().map(String::as_str).collect();
-                if !options.contains(&"system") {
-                    options.insert(0, "system");
-                }
-                options
-            }
-            _ => return,
-        };
-        let current = self.model.selection(key).unwrap_or_default();
-        let next = options
-            .iter()
-            .position(|option| *option == current)
-            .map(|index| options[(index + 1) % options.len()])
-            .unwrap_or(options[0]);
-        self.patch(vec![(key, json!(next))], cx);
+    fn choose(&mut self, key: &'static str, value: &str, cx: &mut Context<Self>) {
+        if self.model.selection(key) != Some(value) {
+            self.patch(vec![(key, json!(value))], cx);
+        }
     }
 
     fn reset(&mut self, key: &'static str, cx: &mut Context<Self>) {
@@ -374,383 +356,261 @@ impl GeneralScreen {
     }
 }
 
+fn choice_options(key: &str, locales: &[String]) -> Vec<(String, String)> {
+    let known: &[(&str, &str)] = match key {
+        "notificationMode" => &[
+            ("off", copy::OFF),
+            ("notifications", copy::NOTIFICATIONS_ONLY),
+            ("sound", copy::SOUND_ONLY),
+            ("notifications-and-sound", copy::NOTIFICATIONS_WITH_SOUND),
+        ],
+        "sidebarProjectSortOrder" => &[
+            ("updated_at", copy::LAST_USER_MESSAGE),
+            ("created_at", copy::CREATED_AT),
+            ("manual", copy::MANUAL),
+        ],
+        "confirmQuit" => &[
+            ("direct", copy::DIRECT),
+            ("hold", copy::HOLD),
+            ("double-click", copy::DOUBLE_PRESS),
+        ],
+        "language" => &[("system", copy::SYSTEM_DEFAULT)],
+        "timestampFormat" => &[
+            ("locale", copy::SYSTEM_DEFAULT),
+            ("12-hour", copy::HOUR_12),
+            ("24-hour", copy::HOUR_24),
+        ],
+        _ => &[],
+    };
+    let mut options: Vec<(String, String)> = known
+        .iter()
+        .map(|(value, label)| ((*value).to_owned(), (*label).to_owned()))
+        .collect();
+    if key == "language" {
+        options.extend(
+            locales
+                .iter()
+                .filter(|locale| *locale != "system")
+                .map(|locale| (locale.clone(), native_language_name(locale).to_owned())),
+        );
+    }
+    options
+}
+
+/// Each language in its own words, as `nativeLanguageName` in `packages/client-runtime` has them.
+fn native_language_name(locale: &str) -> &str {
+    match locale {
+        "en" => "English",
+        "de" => "Deutsch",
+        "es" => "Español",
+        "fr" => "Français",
+        "ja" => "日本語",
+        "ko" => "한국어",
+        "pt-BR" => "Português (Brasil)",
+        "ru" => "Русский",
+        "sv" => "Svenska",
+        "zh" => "中文（简体）",
+        _ => locale,
+    }
+}
+
+impl GeneralScreen {
+    fn switch(&self, key: &'static str, label: &'static str, cx: &mut Context<Self>) -> Switch {
+        Switch::new(format!("toggle-{key}"))
+            .checked(self.model.flag(key).unwrap_or(false))
+            .disabled(!self.model.can_write)
+            .aria_label(label)
+            .on_change(cx.listener(move |this, _: &bool, _: &mut Window, cx| this.toggle(key, cx)))
+    }
+
+    fn choice(&self, key: &'static str, label: &'static str, cx: &mut Context<Self>) -> Choice {
+        Choice::new(
+            format!("select-{key}"),
+            self.model.selection(key).unwrap_or_default().to_owned(),
+        )
+        .options(choice_options(key, &self.model.locales))
+        .disabled(!self.model.can_write)
+        .aria_label(label)
+        .on_pick(
+            cx.listener(move |this, value: &SharedString, _: &mut Window, cx| {
+                this.choose(key, value, cx);
+            }),
+        )
+    }
+
+    fn row(
+        &self,
+        key: &'static str,
+        title: &'static str,
+        description: &'static str,
+        reset_label: Option<&'static str>,
+        control: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> SettingsRow {
+        let row = SettingsRow::new(format!("row-{key}"), title)
+            .description(description)
+            .control(control);
+        match reset_label.filter(|_| self.model.can_write && !self.model.is_default(key)) {
+            Some(label) => row.reset_action(
+                SettingResetButton::new(format!("reset-{key}"), label).on_click(cx.listener(
+                    move |this, _: &ClickEvent, _: &mut Window, cx| {
+                        this.reset(key, cx);
+                    },
+                )),
+            ),
+            None => row,
+        }
+    }
+
+    fn switch_row(
+        &self,
+        key: &'static str,
+        title: &'static str,
+        description: &'static str,
+        reset_label: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> SettingsRow {
+        let control = self.switch(key, title, cx);
+        self.row(key, title, description, reset_label, control, cx)
+    }
+
+    fn choice_row(
+        &self,
+        key: &'static str,
+        title: &'static str,
+        description: &'static str,
+        reset_label: Option<&'static str>,
+        cx: &mut Context<Self>,
+    ) -> SettingsRow {
+        let control = self.choice(key, title, cx);
+        self.row(key, title, description, reset_label, control, cx)
+    }
+}
+
 impl Render for GeneralScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme.clone();
-        let muted = theme.colors.muted_foreground;
-        let title_size = theme.typography.interface_size;
-        let body_size = theme.typography.interface_size;
-
-        let row = |title: &'static str,
-                   description: &'static str,
-                   control: AnyElement,
-                   _: &mut Context<Self>|
-         -> AnyElement {
-            let row = div()
-                .flex()
-                .flex_col()
-                .gap_1()
-                .py_3()
-                .border_b_1()
-                .border_color(theme.colors.border)
-                .child(
-                    div()
-                        .flex()
-                        .justify_between()
-                        .items_center()
-                        .gap_4()
-                        .child(div().text_color(theme.colors.foreground).child(title))
-                        .child(control),
-                );
-            if description.is_empty() {
-                row.into_any_element()
-            } else {
-                row.child(
-                    div()
-                        .text_size(theme.typography.text_2xs)
-                        .text_color(muted)
-                        .child(description),
-                )
-                .into_any_element()
-            }
-        };
-
-        let toggle = |key: &'static str, _label: &'static str, cx: &mut Context<Self>| {
-            let checked = self.model.flag(key).unwrap_or(false);
-            div()
-                .id(SharedString::from(format!("toggle-{key}")))
-                .px_2()
-                .py_1()
-                .rounded(theme.sizes.radius_sm)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(if checked {
-                    theme.colors.accent
-                } else {
-                    theme.colors.muted
-                })
-                .text_color(if checked {
-                    theme.colors.accent_foreground
-                } else {
-                    theme.colors.muted_foreground
-                })
-                .child(if checked { "On" } else { "Off" })
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                        this.toggle(key, cx);
-                    }),
-                )
-                .into_any_element()
-        };
-
-        let cycle = |key: &'static str, _label: &'static str, cx: &mut Context<Self>| {
-            let value = self.model.selection(key).unwrap_or("").to_owned();
-            div()
-                .id(SharedString::from(format!("select-{key}")))
-                .px_2()
-                .py_1()
-                .rounded(theme.sizes.radius_sm)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.secondary)
-                .text_color(theme.colors.secondary_foreground)
-                .child(value)
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                        this.cycle(key, cx);
-                    }),
-                )
-                .into_any_element()
-        };
-
-        let reset = |key: &'static str, _label: &'static str, cx: &mut Context<Self>| {
-            if self.model.is_default(key) {
-                return div().into_any_element();
-            }
-            div()
-                .id(SharedString::from(format!("reset-{key}")))
-                .px_1()
-                .text_size(theme.typography.text_2xs)
-                .text_color(muted)
-                .child("Reset")
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                        this.reset(key, cx);
-                    }),
-                )
-                .into_any_element()
-        };
-
-        let mut sections: Vec<AnyElement> = Vec::new();
-
-        let notifications = vec![
-            row(
+        let notifications = SettingsSection::new("notifications", copy::NOTIFICATIONS)
+            .child(self.choice_row(
+                "notificationMode",
                 copy::THREAD_NOTIFICATIONS,
                 copy::THREAD_NOTIFICATIONS_DESCRIPTION,
-                cycle("notificationMode", copy::THREAD_NOTIFICATIONS, cx),
+                None,
                 cx,
-            ),
-            row(
+            ))
+            .child(self.switch_row(
+                "inAppNotificationsEnabled",
                 copy::IN_APP_NOTIFICATIONS,
                 copy::IN_APP_NOTIFICATIONS_DESCRIPTION,
-                toggle("inAppNotificationsEnabled", copy::IN_APP_NOTIFICATIONS, cx),
+                None,
                 cx,
-            ),
-        ];
-        sections.push(section(&theme, copy::NOTIFICATIONS, notifications, cx));
-
-        let sidebar = vec![
-            row(
+            ));
+        let sidebar = SettingsSection::new("sidebar", copy::SIDEBAR)
+            .child(self.switch_row(
+                "sidebarProjectGroupingMode",
                 copy::PROJECT_GROUPING,
                 copy::PROJECT_GROUPING_DESCRIPTION,
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(toggle(
-                        "sidebarProjectGroupingMode",
-                        copy::PROJECT_GROUPING,
-                        cx,
-                    ))
-                    .child(reset(
-                        "sidebarProjectGroupingMode",
-                        copy::RESET_PROJECT_GROUPING,
-                        cx,
-                    ))
-                    .into_any_element(),
+                Some(copy::RESET_PROJECT_GROUPING),
                 cx,
-            ),
-            row(
+            ))
+            .child(self.choice_row(
+                "sidebarProjectSortOrder",
                 copy::PROJECT_ORDER,
                 copy::PROJECT_ORDER_DESCRIPTION,
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(cycle("sidebarProjectSortOrder", copy::PROJECT_ORDER, cx))
-                    .child(reset(
-                        "sidebarProjectSortOrder",
-                        copy::RESET_PROJECT_ORDER,
-                        cx,
-                    ))
-                    .into_any_element(),
+                Some(copy::RESET_PROJECT_ORDER),
                 cx,
-            ),
-            row(
+            ))
+            .child(self.switch_row(
+                "sidebarWorkingShelfEnabled",
                 copy::WORKING_SECTION,
-                "",
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(toggle(
-                        "sidebarWorkingShelfEnabled",
-                        copy::WORKING_SECTION,
-                        cx,
-                    ))
-                    .child(reset(
-                        "sidebarWorkingShelfEnabled",
-                        copy::RESET_WORKING_SECTION,
-                        cx,
-                    ))
-                    .into_any_element(),
+                copy::WORKING_SECTION_DESCRIPTION,
+                Some(copy::RESET_WORKING_SECTION),
                 cx,
-            ),
-        ];
-        sections.push(section(&theme, copy::SIDEBAR, sidebar, cx));
-
-        let mut confirmations = vec![
-            confirmation_row(
-                &theme,
+            ));
+        let mut confirmations = SettingsSection::new("confirmations", copy::CONFIRMATIONS);
+        for (key, title, description, reset) in [
+            (
+                "confirmThreadUnpin",
                 copy::UNPIN_CONFIRMATION,
                 copy::UNPIN_CONFIRMATION_DESCRIPTION,
-                "confirmThreadUnpin",
                 copy::RESET_UNPIN,
-                toggle("confirmThreadUnpin", copy::UNPIN_CONFIRMATION, cx),
-                reset("confirmThreadUnpin", copy::RESET_UNPIN, cx),
-                cx,
             ),
-            confirmation_row(
-                &theme,
-                copy::ARCHIVE_CONFIRMATION,
-                "",
+            (
                 "confirmThreadArchive",
+                copy::ARCHIVE_CONFIRMATION,
+                copy::ARCHIVE_CONFIRMATION_DESCRIPTION,
                 copy::RESET_ARCHIVE,
-                toggle("confirmThreadArchive", copy::ARCHIVE_CONFIRMATION, cx),
-                reset("confirmThreadArchive", copy::RESET_ARCHIVE, cx),
-                cx,
             ),
-            confirmation_row(
-                &theme,
+            (
+                "confirmThreadDelete",
                 copy::DELETE_CONFIRMATION,
                 copy::DELETE_CONFIRMATION_DESCRIPTION,
-                "confirmThreadDelete",
                 copy::RESET_DELETE,
-                toggle("confirmThreadDelete", copy::DELETE_CONFIRMATION, cx),
-                reset("confirmThreadDelete", copy::RESET_DELETE, cx),
-                cx,
             ),
-            confirmation_row(
-                &theme,
+            (
+                "confirmTerminalClose",
                 copy::TERMINAL_CLOSE_CONFIRMATION,
                 copy::TERMINAL_CLOSE_CONFIRMATION_DESCRIPTION,
-                "confirmTerminalClose",
                 copy::RESET_TERMINAL,
-                toggle(
-                    "confirmTerminalClose",
-                    copy::TERMINAL_CLOSE_CONFIRMATION,
-                    cx,
-                ),
-                reset("confirmTerminalClose", copy::RESET_TERMINAL, cx),
-                cx,
             ),
-        ];
+        ] {
+            confirmations =
+                confirmations.child(self.switch_row(key, title, description, Some(reset), cx));
+        }
         if self.model.desktop {
-            confirmations.push(confirmation_row(
-                &theme,
+            confirmations = confirmations.child(self.choice_row(
+                "confirmQuit",
                 copy::QUIT_SHORTCUT_BEHAVIOR,
                 copy::QUIT_SHORTCUT_BEHAVIOR_DESCRIPTION,
-                "confirmQuit",
-                copy::RESET_QUIT,
-                cycle("confirmQuit", copy::QUIT_SHORTCUT_BEHAVIOR, cx),
-                reset("confirmQuit", copy::RESET_QUIT, cx),
+                Some(copy::RESET_QUIT),
                 cx,
             ));
         }
-        sections.push(section(&theme, copy::CONFIRMATIONS, confirmations, cx));
-
-        let display = vec![
-            row(
+        let display = SettingsSection::new("display", copy::DISPLAY)
+            .child(self.choice_row(
+                "language",
                 copy::LANGUAGE,
-                "",
-                cycle("language", copy::LANGUAGE, cx),
+                copy::LANGUAGE_DESCRIPTION,
+                None,
                 cx,
-            ),
-            row(
+            ))
+            .child(self.choice_row(
+                "timestampFormat",
                 copy::TIME_FORMAT,
-                "",
-                cycle("timestampFormat", copy::TIME_FORMAT, cx),
+                copy::TIME_FORMAT_DESCRIPTION,
+                None,
                 cx,
-            ),
-        ];
-        sections.push(section(&theme, copy::DISPLAY, display, cx));
+            ));
 
-        let heading = self
-            .model
-            .managed_organization
-            .as_ref()
-            .map(|organization| {
+        let mut page = SettingsPageContainer::new("settings-general-page");
+        if let Some(organization) = &self.model.managed_organization {
+            page = page.child(
                 div()
-                    .text_size(title_size)
+                    .text_sm()
                     .text_color(theme.colors.warning)
-                    .child(format!("Managed by {organization}."))
-            });
-
-        let error = self
-            .error
-            .clone()
-            .map(|error| div().text_color(theme.colors.destructive).child(error));
-
+                    .child(format!("Managed by {organization}.")),
+            );
+        }
+        if let Some(error) = self.error.clone() {
+            page = page.child(
+                div()
+                    .text_sm()
+                    .text_color(theme.colors.destructive)
+                    .child(error),
+            );
+        }
         div()
             .id("settings-general")
             .size_full()
             .overflow_y_scroll()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
-            .text_size(body_size)
             .child(
-                div()
-                    .max_w(px(760.0))
-                    .mx_auto()
-                    .p_8()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(div().text_size(px(20.0)).child(copy::GENERAL))
-                    .children(heading)
-                    .children(error)
-                    .children(sections),
+                page.child(notifications)
+                    .child(sidebar)
+                    .child(confirmations)
+                    .child(display),
             )
-    }
-}
-
-fn section(
-    theme: &Theme,
-    title: &'static str,
-    rows: Vec<AnyElement>,
-    _cx: &mut Context<GeneralScreen>,
-) -> AnyElement {
-    div()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .child(
-            div()
-                .text_size(theme.typography.text_2xs)
-                .text_color(theme.colors.muted_foreground)
-                .child(title),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .rounded(theme.sizes.radius_xl)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.card)
-                .px_4()
-                .children(rows),
-        )
-        .into_any_element()
-}
-
-#[allow(clippy::too_many_arguments)]
-fn confirmation_row(
-    theme: &Theme,
-    title: &'static str,
-    description: &'static str,
-    _key: &'static str,
-    _reset_label: &'static str,
-    control: AnyElement,
-    reset: AnyElement,
-    _cx: &mut Context<GeneralScreen>,
-) -> AnyElement {
-    let row = div()
-        .flex()
-        .flex_col()
-        .gap_1()
-        .py_3()
-        .border_b_1()
-        .border_color(theme.colors.border)
-        .child(
-            div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .gap_4()
-                .child(div().child(title))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .child(control)
-                        .child(reset),
-                ),
-        );
-    if description.is_empty() {
-        row.into_any_element()
-    } else {
-        row.child(
-            div()
-                .text_size(theme.typography.text_2xs)
-                .text_color(theme.colors.muted_foreground)
-                .child(description),
-        )
-        .into_any_element()
     }
 }
 
