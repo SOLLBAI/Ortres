@@ -86,8 +86,6 @@ pub struct LiveTaskFolders {
     tables: Arc<OwnedTables>,
     git: String,
     sql: SqlClient,
-    /// Whether `fastWorktreeCheckout` has Node clone a checkout here: on macOS only.
-    clones_checkouts: bool,
 }
 
 impl LiveTaskFolders {
@@ -104,7 +102,6 @@ impl LiveTaskFolders {
             tables: Arc::clone(tables),
             git: git.to_owned(),
             sql: sql.ok_or_else(|| hand_back_because(HandBack::Db))?,
-            clones_checkouts: cfg!(target_os = "macos"),
         })
     }
 
@@ -114,19 +111,6 @@ impl LiveTaskFolders {
         let answer = answer.await.ok();
         let context = answer.and_then(|answer| Context::read(&answer));
         context.ok_or_else(|| hand_back_because(HandBack::NodeCall))
-    }
-
-    /// The context of a request that checks out: the clone cache has no Rust version, so without
-    /// Node the checkout is a plain one.
-    async fn checkout_context(&self) -> Result<Context, Failure> {
-        let context = self.context().await?;
-        if self.clones_checkouts
-            && !ortres_fs::collation::alone()
-            && context.settings["fastWorktreeCheckout"] == true
-        {
-            return Err(hand_back_because(HandBack::Unsupported));
-        }
-        Ok(context)
     }
 
     /// One per request is enough: what holds the runs of a layout command apart is the process's.
@@ -174,7 +158,7 @@ impl LiveTaskFolders {
         input: &ProjectFolderWorktree,
         commands: ProjectCommands,
     ) -> Result<Option<Value>, Failure> {
-        let service = self.service(self.checkout_context().await?)?;
+        let service = self.service(self.context().await?)?;
         unless_nodes(service.create_is_nodes(input).await)?;
         rpc::create_worktree(&self.vcs, &service, input, commands.into()).await
     }
@@ -192,7 +176,7 @@ impl LiveTaskFolders {
 
     /// `workspace.addTaskFolderRepository`.
     pub async fn add(&self, input: AddRepository) -> Result<Value, Failure> {
-        let service = self.service(self.checkout_context().await?)?;
+        let service = self.service(self.context().await?)?;
         unless_nodes(service.thread_is_nodes(&input.thread_id).await)?;
         rpc::add_task_folder_repository(&self.vcs, &service, input).await
     }

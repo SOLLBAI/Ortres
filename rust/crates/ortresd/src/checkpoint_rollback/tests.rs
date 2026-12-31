@@ -386,6 +386,7 @@ fn git_workflow_with(project_submodules: ProjectSubmodules) -> Arc<RollbackGitWo
         registry: Arc::new(registry),
         git: "git".to_owned(),
         project_submodules,
+        checkout_cache: Arc::new(|_| Box::pin(async { None })),
     })
 }
 

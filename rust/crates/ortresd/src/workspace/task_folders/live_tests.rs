@@ -83,9 +83,7 @@ impl Product {
     }
 
     async fn open(&self) -> Result<LiveTaskFolders, Failure> {
-        let mut live = LiveTaskFolders::open(&self.vcs, &self.tables, "git").await?;
-        live.clones_checkouts = true;
-        Ok(live)
+        LiveTaskFolders::open(&self.vcs, &self.tables, "git").await
     }
 
     fn input(&self) -> ProjectFolderWorktree {
@@ -168,22 +166,11 @@ async fn a_project_with_a_layout_is_left_to_node() {
     product.untouched();
 }
 
-#[tokio::test]
-async fn fast_checkout_leaves_what_checks_out_to_node() {
-    let product = Product::new(HEAD).await;
-    product.answer(true);
-    let live = product.open().await.unwrap();
-    let refused = hand_back_because(HandBack::Unsupported);
-    let created = live.create(&product.input(), PERMITTED).await;
-    assert_eq!(created, Err(refused.clone()));
-    assert_eq!(live.add(product.addition()).await, Err(refused));
-    product.untouched();
-}
-
 #[cfg(unix)]
 #[tokio::test]
 async fn makes_a_task_folder_and_removes_it_with_fast_checkout_on() {
     let product = Product::new(HEAD).await;
+    product.answer(true);
     let live = product.open().await.unwrap();
     let made = live.create(&product.input(), PERMITTED).await;
     let made = made.unwrap().unwrap();
@@ -191,7 +178,6 @@ async fn makes_a_task_folder_and_removes_it_with_fast_checkout_on() {
     assert_eq!(product.rows(), 1);
     assert!(exists(&path));
 
-    product.answer(true);
     let removed = live.remove(&product.removal(&path), PERMITTED).await;
     assert_eq!(removed, Ok(true));
     assert_eq!(product.rows(), 0);
@@ -202,6 +188,7 @@ async fn makes_a_task_folder_and_removes_it_with_fast_checkout_on() {
 #[tokio::test]
 async fn adds_to_a_task_folder_and_leaves_one_with_a_layout_to_node() {
     let product = Product::new(HEAD).await;
+    product.answer(true);
     let live = product.open().await.unwrap();
     let made = live.create(&product.input(), PERMITTED).await;
     let made = made.unwrap().unwrap();

@@ -670,7 +670,7 @@ pub async fn create_worktree(
         default_worktrees_dir: &plan.default_worktrees_dir,
         home: &plan.home,
         submodules: plan.submodules.as_deref(),
-        fast_checkout: plan.fast_checkout,
+        checkout_cache: vcs.checkout_cache().filter(|_| plan.fast_checkout),
         on_checked_out: None,
         progress: None,
         attempt: None,
