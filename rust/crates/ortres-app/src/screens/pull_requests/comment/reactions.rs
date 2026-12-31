@@ -1,7 +1,6 @@
 //! Reactions, shown as the reader left them while the host takes them
 //! (`packages/client-runtime/src/state/pullRequestReactions.ts`).
 
-use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants};
 use gpui_kit::component::popover::Popover;
@@ -102,7 +101,7 @@ pub(super) fn tooltip(reaction: &Reaction, name: &str) -> String {
 }
 
 impl PullRequestScreen {
-    pub(super) fn reaction_bar(
+    pub(in crate::screens::pull_requests) fn reaction_bar(
         &self,
         subject: &str,
         reactions: &[Reaction],
@@ -161,7 +160,8 @@ impl PullRequestScreen {
         let trigger = KitButton::new(SharedString::from(format!("add-reaction-{subject}")))
             .ghost()
             .xsmall()
-            .icon(AssetIcon::Smile)
+            // The app's icon set has no smile.
+            .label("🙂")
             .accessibility_label(copy::ADD_REACTION);
         Popover::new(SharedString::from(format!("reaction-picker-{subject}")))
             .trigger(trigger)

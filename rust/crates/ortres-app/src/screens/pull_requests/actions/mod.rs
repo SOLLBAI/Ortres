@@ -8,9 +8,9 @@ pub mod strings;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::*;
 use ortres_client::pull_request_editing::{
     MaintainerEditsChoice, maintainer_edits_choice_in_force,
@@ -26,9 +26,7 @@ use super::detail::strings as detail_copy;
 use super::detail::{Loaded, PullRequestScreen};
 use crate::live;
 use crate::shell::Shell;
-use crate::ui::{
-    AlertDialog, Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, ToastType,
-};
+use crate::ui::{AlertDialog, Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ToastType};
 use stack::{Stack, StackAction};
 use strings as copy;
 

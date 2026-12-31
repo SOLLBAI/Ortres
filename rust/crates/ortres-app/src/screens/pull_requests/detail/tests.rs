@@ -142,20 +142,21 @@ fn a_failed_read_offers_to_try_again(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn every_tab_draws_and_merging_asks_first(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    for tab in [Tab::Summary, Tab::Guide, Tab::Timeline] {
+    for tab in [Tab::Guide, Tab::Timeline, Tab::Summary] {
         let window = cx.add_window(|_, _| PullRequestScreen::recorded(Theme::light(), tab));
-        window.render_frame(cx);
-    }
-    let window = cx.add_window(|_, _| PullRequestScreen::recorded(Theme::light(), Tab::Summary));
-    window.render_frame(cx);
-    let id = "pull-request-enable-auto-merge";
-    window.click(id, cx);
-    window
-        .update(cx, |screen, _, _| {
-            assert!(screen.is_confirming("enable-auto-merge"));
-            assert_eq!(screen.actions.pending, None);
+        cx.update_window(window.into(), |_, window, cx| {
+            window.render_frame(cx);
+            assert!(window.try_find("pull-request-actions").is_some());
+            window.click("pull-request-enable-auto-merge", cx);
         })
         .unwrap();
+        window
+            .update(cx, |screen, _, _| {
+                assert!(screen.is_confirming("enable-auto-merge"));
+                assert_eq!(screen.actions.pending, None);
+            })
+            .unwrap();
+    }
 }
 
 #[test]

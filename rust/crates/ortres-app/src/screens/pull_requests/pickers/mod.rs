@@ -384,7 +384,7 @@ impl PullRequestScreen {
     }
 
     /// The rows for the query, whether more are being looked for, and what is missing.
-    fn people(&self) -> (Vec<Candidate>, bool, Option<String>) {
+    fn found_people(&self) -> (Vec<Candidate>, bool, Option<String>) {
         let error = self
             .pickers
             .found
@@ -410,7 +410,7 @@ impl PullRequestScreen {
         (rows, view.search_pending, note)
     }
 
-    fn labels(&self) -> (Vec<Candidate>, bool, Option<String>) {
+    fn found_labels(&self) -> (Vec<Candidate>, bool, Option<String>) {
         let Some(list) = &self.pickers.label_list.value else {
             return (Vec::new(), false, None);
         };
@@ -433,7 +433,7 @@ impl PullRequestScreen {
                 self.pickers.people.value.is_none(),
                 self.pickers.people.error.as_ref(),
                 [copy::NOBODY, copy::NO_PERSON_MATCHES, copy::PEOPLE_NOT_READ],
-                self.people(),
+                self.found_people(),
             ),
             PickerKind::Labels => (
                 &self.pickers.labels,
@@ -444,7 +444,7 @@ impl PullRequestScreen {
                     copy::NO_LABEL_MATCHES,
                     copy::LABELS_NOT_READ,
                 ],
-                self.labels(),
+                self.found_labels(),
             ),
         };
         let [empty, no_match, not_read] = texts;

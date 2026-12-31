@@ -269,9 +269,10 @@ impl PullRequestScreen {
             .map(str::to_owned);
         let reference = self.reference.clone().or_else(|| {
             let shell = live.shell()?;
+            let projects = &shell.snapshot.as_ref()?.projects;
             self.target
                 .as_ref()?
-                .resolve(shell.projects.iter().map(|project| project.value()))
+                .resolve(projects.iter().map(|project| project.value()))
         });
         let mut changed = connected != self.connected || guides != self.guide.enabled;
         let reconnected = connected && !self.connected;
