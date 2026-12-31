@@ -190,12 +190,7 @@ impl TerminalView {
             cx,
             "terminal.attach",
             request,
-            |this: &mut Self, event, cx| {
-                if let Some(reply) = this.screen.apply(&event) {
-                    this.write(reply, cx);
-                }
-                cx.notify();
-            },
+            Self::take_event,
             |this, error, cx| {
                 this.stream = None;
                 this.failed = true;
@@ -208,12 +203,33 @@ impl TerminalView {
         ));
     }
 
+    /// Takes in one event of `terminal.attach`.
+    pub(super) fn take_event(&mut self, event: Value, cx: &mut Context<Self>) {
+        // The web app closes a terminal whose process ended, also one that had ended before.
+        let ended = match event["type"].as_str() {
+            Some("exited") => true,
+            Some("snapshot") => event["snapshot"]["status"] == "exited",
+            _ => false,
+        };
+        if let Some(reply) = self.screen.apply(&event) {
+            self.write(reply, cx);
+        }
+        if ended {
+            cx.emit(TerminalCommand("terminal.exited"));
+        }
+        cx.notify();
+    }
+
     /// Sends bytes to the shell, after what is already on its way.
     fn write(&mut self, data: String, cx: &mut Context<Self>) {
         if self.relayed {
             if !data.is_empty() {
                 cx.emit(Typed::Data(data));
             }
+            return;
+        }
+        if !holds(cx, TERMINAL_OPERATE) {
+            self.pending.clear();
             return;
         }
         self.pending.push_str(&data);
@@ -252,7 +268,7 @@ impl TerminalView {
     }
 
     /// What a person typed or pasted.
-    fn send(&mut self, data: String, cx: &mut Context<Self>) {
+    pub(super) fn send(&mut self, data: String, cx: &mut Context<Self>) {
         if matches!(self.screen.status, Status::Exited | Status::Closed) {
             return;
         }
@@ -270,7 +286,7 @@ impl TerminalView {
         if self.relayed {
             return cx.emit(Typed::Size { rows, cols });
         }
-        if self.stream.is_none() {
+        if self.stream.is_none() || !holds(cx, TERMINAL_OPERATE) {
             return;
         }
         let request = json!({

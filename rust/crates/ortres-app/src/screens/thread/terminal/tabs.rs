@@ -276,7 +276,7 @@ impl TerminalTabs {
         cx.notify();
     }
 
-    fn close(&mut self, id: &str, window: AnyWindowHandle, cx: &mut Context<Self>) {
+    fn close(&mut self, id: &str, window: Option<AnyWindowHandle>, cx: &mut Context<Self>) {
         let Some(thread_id) = self.context.read(cx).work_id() else {
             return;
         };
@@ -290,11 +290,12 @@ impl TerminalTabs {
             "terminal.close",
             request,
             move |_: &mut Self, answer, cx| {
-                if let Err(error) = answer {
+                if let (Err(error), Some(window)) = (answer, window) {
                     notify_failure(window, strings::CLOSE_FAILED, &error, cx);
                 }
             },
         );
+        let in_front = self.groups.active.as_deref() == Some(id);
         self.groups.remove(id);
         self.views.remove(id);
         // The drawer goes with its last terminal.
@@ -302,7 +303,10 @@ impl TerminalTabs {
             self.drawer_open = false;
             self.tell_layout(cx);
         }
-        self.focus_active(cx);
+        // One that ends behind the others does not take the keyboard from anywhere.
+        if in_front {
+            self.focus_active(cx);
+        }
         cx.notify();
     }
 
@@ -314,7 +318,7 @@ impl TerminalTabs {
         let handle = window.window_handle();
         if preferences(cx)["confirmTerminalClose"] == false {
             for id in ids {
-                self.close(&id, handle, cx);
+                self.close(&id, Some(handle), cx);
             }
             return;
         }
@@ -355,7 +359,7 @@ impl TerminalTabs {
                                     let handle = window.window_handle();
                                     tabs.update(cx, |tabs, cx| {
                                         for id in &ids {
-                                            tabs.close(id, handle, cx);
+                                            tabs.close(id, Some(handle), cx);
                                         }
                                     });
                                 }),
@@ -366,6 +370,13 @@ impl TerminalTabs {
 
     /// A shortcut pressed in the terminal `id`.
     fn run(&mut self, id: &str, command: &'static str, cx: &mut Context<Self>) {
+        if command == "terminal.exited" {
+            // Without the scope the close is refused and only the tab would be gone.
+            if holds(cx, TERMINAL_OPERATE) {
+                self.close(id, cx.active_window(), cx);
+            }
+            return;
+        }
         self.groups.activate(id);
         match command {
             "terminal.new" => self.open(cx),
@@ -767,5 +778,55 @@ impl Render for TerminalTabs {
                     }),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use gpui_kit::TestAppContext;
+    use ortres_client::connection::RpcError;
+
+    use super::*;
+    use crate::screens::thread::panel::tests::{Opened, open_panel};
+
+    fn accept(_: &str, _: &Value) -> Result<Value, RpcError> {
+        Ok(Value::Null)
+    }
+
+    /// Types into the first of two terminals and ends its process; what is left and was asked.
+    fn end_the_first(scope: &str, cx: &mut TestAppContext) -> (Vec<String>, Vec<String>) {
+        let opened: Opened = open_panel(Some(vec![scope.to_owned()]), accept, cx);
+        let context = opened.context.clone();
+        let tabs = cx.update(|cx| cx.new(|cx| TerminalTabs::new(context, cx)));
+        tabs.update(cx, |tabs, cx| {
+            tabs.show_recorded(&["term-1", "term-2"], "ready", cx);
+        });
+        let view = tabs.read_with(cx, |tabs, _| tabs.views["term-1"].0.clone());
+        view.update(cx, |view, cx| {
+            view.send("ls".to_owned(), cx);
+            view.take_event(json!({ "type": "exited" }), cx);
+        });
+        cx.run_until_parked();
+        let left = tabs.read_with(cx, |tabs, _| tabs.groups.ids().map(str::to_owned).collect());
+        let calls = opened.server.calls.lock().unwrap();
+        let asked = calls.iter().map(|(method, _)| method.clone());
+        let asked = asked.filter(|method| method.starts_with("terminal."));
+        (left, asked.collect())
+    }
+
+    #[gpui_kit::test]
+    fn a_terminal_whose_process_ended_is_closed(cx: &mut TestAppContext) {
+        let (left, asked) = end_the_first(TERMINAL_OPERATE, cx);
+        assert_eq!(left, ["term-2"]);
+        assert_eq!(asked, ["terminal.write", "terminal.close"]);
+    }
+
+    #[gpui_kit::test]
+    fn without_the_scope_nothing_is_typed_or_closed(cx: &mut TestAppContext) {
+        let (left, asked) = end_the_first("filesystem:read", cx);
+        assert_eq!(left, ["term-1", "term-2"]);
+        assert!(asked.is_empty(), "{asked:?}");
     }
 }
