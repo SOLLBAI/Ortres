@@ -5,6 +5,7 @@ pub(in crate::screens) mod parts;
 pub mod strings;
 #[cfg(test)]
 mod tests;
+mod views;
 
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -17,12 +18,16 @@ use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::detail::model::{ChecksState, Reference, host_label, readable_failure, relative_time};
+use self::views::Views;
+use super::detail::model::{
+    ChecksState, Reference, Target, host_label, readable_failure, relative_time,
+};
 use super::detail::parts::{checks_look, diff_stat, hinted, icon, outcome_look, state_look};
-use super::detail::{Loaded, allowed, decode, now_ms};
+use super::detail::{Loaded, PullRequestScreen, allowed, decode, now_ms};
 use super::timeline::TabList;
 use super::timeline::model::Outcome;
 use crate::live::{self, Live};
+use crate::shell::route::Route;
 use crate::shell::{Kept, Shell};
 use crate::theme::Theme;
 use crate::ui::input::input_state;
@@ -84,6 +89,10 @@ pub struct PullRequestList {
     rows: TabList<Row>,
     debounce: Option<Task<()>>,
     poll: Option<Task<()>>,
+    views: Views,
+    /// The pull request open beside the list, and whether the panel shows it.
+    detail: Option<Entity<PullRequestScreen>>,
+    detail_shown: bool,
     /// The page was left and is only kept, so it does not ask on a timer.
     away: bool,
     fixed_now: Option<i64>,
@@ -127,6 +136,9 @@ impl PullRequestList {
             rows: TabList::default(),
             debounce: None,
             poll: None,
+            views: Views::default(),
+            detail: None,
+            detail_shown: false,
             away: false,
             fixed_now: None,
             live: None,
@@ -702,6 +714,7 @@ impl PullRequestList {
             Self::pick(cx, |search, value| search.sort = Sort::parse(value)),
         ));
         buttons.push(parts::filter_button(copy::FILTER, self.filters(cx)));
+        buttons.push(self.views_button(cx));
         buttons.push(
             IconButton::new("list-refresh", Icon::new(AssetIcon::RefreshCw))
                 .label(copy::REFRESH)
@@ -903,7 +916,7 @@ impl PullRequestList {
                     .child(heading)
                     .into_any_element()
             }
-            Row::Entry(entry) => self.entry(entry),
+            Row::Entry(entry) => self.entry(entry, cx.entity().downgrade()),
             Row::LoadMore => div()
                 .flex()
                 .justify_center()
@@ -921,7 +934,7 @@ impl PullRequestList {
         parts::column(div().pb(px(2.)).child(content)).into_any_element()
     }
 
-    fn entry(&self, entry: &Entry) -> AnyElement {
+    fn entry(&self, entry: &Entry, screen: WeakEntity<Self>) -> AnyElement {
         let theme = &self.theme;
         let quiet = theme.colors.muted_foreground;
         let id = format!("{}-{}-{}", entry.host, entry.repository, entry.number);
@@ -1036,8 +1049,41 @@ impl PullRequestList {
             name,
             glyph.into_any_element(),
             lines,
-            move |_, _, cx| crate::shell::navigate(route.clone(), cx),
+            move |_, _, cx| {
+                let _ = screen.update(cx, |this, cx| this.open_beside(&route, cx));
+            },
         )
+    }
+}
+
+impl PullRequestList {
+    /// Opens the pull request at `route` in the panel beside the list.
+    fn open_beside(&mut self, route: &str, cx: &mut Context<Self>) {
+        let Some(target) = Target::from_route(&Route::parse(route)) else {
+            return;
+        };
+        let theme = self.theme.clone();
+        self.detail = Some(cx.new(|cx| PullRequestScreen::live(theme, Some(target), cx)));
+        self.detail_shown = true;
+        cx.notify();
+    }
+
+    pub fn toggle_panel(&mut self, cx: &mut Context<Self>) {
+        self.detail_shown = !self.detail_shown && self.detail.is_some();
+        cx.notify();
+    }
+
+    /// The commands of the pull request in the panel.
+    pub fn run_command(&mut self, command: &str, cx: &mut Context<Self>) {
+        match command {
+            "rightPanel.toggle" => self.toggle_panel(cx),
+            _ if self.detail_shown => {
+                if let Some(detail) = &self.detail {
+                    detail.update(cx, |detail, cx| detail.run_command(command, cx));
+                }
+            }
+            _ => {}
+        }
     }
 }
 
@@ -1054,7 +1100,7 @@ impl Kept for PullRequestList {
 }
 
 impl Render for PullRequestList {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let chips = self.chips(cx);
         let screen = cx.entity().downgrade();
         let chips = parts::filter_chips(chips, move |_, _, cx| {
@@ -1069,14 +1115,69 @@ impl Render for PullRequestList {
             .child(self.toolbar(cx))
             .children(chips)
             .children(self.alert(cx));
-        parts::page(&self.theme)
-            .child(parts::header(
-                &self.theme,
-                parts::PULL_REQUESTS,
-                self.search.project.as_deref(),
-            ))
+        let toggle = IconButton::new("list-panel", Icon::new(AssetIcon::PanelRight))
+            .label(copy::TOGGLE_PANEL)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconSm)
+            .disabled(self.detail.is_none())
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx)));
+        let list = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .pr(px(13.))
+                    .child(div().flex_1().min_w_0().child(parts::header(
+                        &self.theme,
+                        parts::PULL_REQUESTS,
+                        self.search.project.as_deref(),
+                    )))
+                    .child(toggle),
+            )
             .child(parts::column(head))
-            .child(div().flex_1().min_h_0().child(self.body(cx)))
+            .child(div().flex_1().min_h_0().child(self.body(cx)));
+        // A narrow window has no room for both.
+        let width = f32::from(window.viewport_size().width);
+        let narrow = width <= 760.;
+        let panel = self
+            .detail
+            .clone()
+            .filter(|_| self.detail_shown)
+            .map(|detail| {
+                let panel = div()
+                    .flex_none()
+                    .min_h_0()
+                    .border_l_1()
+                    .border_color(self.theme.colors.border)
+                    .child(detail);
+                if narrow {
+                    panel
+                        .occlude()
+                        .absolute()
+                        .top(px(38.))
+                        .bottom_0()
+                        .right_0()
+                        .w(px((width * 0.88).min(384.)))
+                } else {
+                    panel.w(px((width * 0.7).min(540.)))
+                }
+            });
+        let dialog = self.view_dialog(&self.theme.clone(), window, cx);
+        parts::page(&self.theme)
+            .child(
+                div()
+                    .relative()
+                    .flex()
+                    .size_full()
+                    .min_h_0()
+                    .child(list)
+                    .children(panel),
+            )
+            .children(dialog)
     }
 }
 
