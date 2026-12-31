@@ -20,13 +20,15 @@ const POLL: Duration = Duration::from_secs(1);
 pub(super) struct Catalog {
     environment: String,
     models: Vec<Value>,
+    /// `cpu` or `accelerated`: which of a model's timings count here.
+    tier: Option<String>,
     hardware: Option<String>,
     unload: Option<String>,
     polling: bool,
 }
 
 /// `EnvironmentSpeechModel` as the page's model rows read it.
-pub fn row(model: &Value) -> Value {
+pub fn row(model: &Value, tier: Option<&str>) -> Value {
     let state = match model["state"].as_str() {
         Some("installed") if model["active"] == true => "selected",
         Some("installed") => "downloaded",
@@ -39,7 +41,20 @@ pub fn row(model: &Value) -> Value {
     } else {
         ""
     };
+    // Servers send the timings as one object, or as a number beside the processor's.
+    let benchmark = &model["benchmark"];
+    let seconds = tier.and_then(|tier| {
+        let timings = &benchmark["secondsPer30s"];
+        match tier {
+            _ if timings.is_object() => timings[tier].as_f64(),
+            "accelerated" => timings.as_f64(),
+            _ => benchmark["cpuSecondsPer30s"].as_f64(),
+        }
+    });
     json!({
+        "description": model["description"],
+        "errorPercent": benchmark["accuracy"]["en"]["errorPercent"],
+        "secondsPer30s": seconds,
         "id": model["id"],
         "name": model["name"],
         "size": model["size"].as_f64().unwrap_or(0.0) as u64,
@@ -82,7 +97,8 @@ impl VoiceScreen {
                 self.load_catalog(cx);
             }
         }
-        let rows: Vec<Value> = self.catalog.models.iter().map(row).collect();
+        let tier = self.catalog.tier.as_deref();
+        let rows: Vec<Value> = self.catalog.models.iter().map(|it| row(it, tier)).collect();
         model.models = VoiceModel::from_fixture(&json!({ "models": rows })).models;
         if let Some(hardware) = &self.catalog.hardware {
             model.hardware.clone_from(hardware);
@@ -122,6 +138,7 @@ impl VoiceScreen {
                 return;
             };
             let text = |key: &str| status[key].as_str().map(str::to_owned);
+            this.catalog.tier = text("benchmarkTier");
             this.catalog.hardware = text("acceleration");
             this.catalog.unload = text("modelUnloadTimeout");
             this.follow(cx);

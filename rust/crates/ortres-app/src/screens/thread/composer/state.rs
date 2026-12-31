@@ -637,6 +637,7 @@ impl Composer {
 
     fn is_disposable(&self, cx: &App) -> bool {
         self.context.upgrade().is_none()
+            && self.voice.is_idle()
             && self.queue.editing.is_none()
             && self.drafts.values().all(|draft| draft.is_disposable(cx))
     }
@@ -648,6 +649,10 @@ impl Composer {
 
     pub fn environment_id(&self) -> &str {
         &self.key.0
+    }
+
+    pub fn window_handle(&self) -> AnyWindowHandle {
+        self.window
     }
 
     pub fn context(&self) -> Option<Entity<ThreadContext>> {

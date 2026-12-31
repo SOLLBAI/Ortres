@@ -454,7 +454,15 @@ impl Render for Setup {
                 cx.listener(|this, _: &ClickEvent, window, cx| this.open_settings(window, cx)),
             );
             return dialog
-                .child(self.microphone_choice(cx))
+                .child(
+                    div()
+                        // A microphone plugged in since is listed once the menu opens.
+                        .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                            this.devices = mic::list();
+                            cx.notify();
+                        }))
+                        .child(self.microphone_choice(cx)),
+                )
                 .child(h_flex().justify_between().child(settings).child(start));
         }
         let may = holds_scope(SETTINGS_WRITE, cx);

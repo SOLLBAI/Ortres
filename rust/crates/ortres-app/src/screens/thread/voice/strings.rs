@@ -66,3 +66,4 @@ pub const CLEANUP_FAILED: &str = "Transcript cleanup failed";
 pub const ORIGINAL_ADDED: &str = "The original transcript was added.";
 pub const CHOOSE_OPENROUTER_MODEL: &str = "Choose an OpenRouter model in Settings → Voice.";
 pub const MISSING_KEY: &str = "Add your {name} API key in Settings → Voice.";
+pub const UNTITLED_THREAD: &str = "Untitled thread";
