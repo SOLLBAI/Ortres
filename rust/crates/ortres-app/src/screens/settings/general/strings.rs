@@ -16,6 +16,8 @@ pub const PROJECT_ORDER_DESCRIPTION: &str =
 pub const WORKING_SECTION: &str = "Working section";
 pub const WORKING_SECTION_DESCRIPTION: &str = "Fold working and monitoring threads into a Working section. They return to the top of the inbox when they need you. The boring sidebar in Labs has no Working section.";
 pub const CONFIRMATIONS: &str = "Confirmations";
+pub const KEEP_RUNNING: &str = "Keep running in the background";
+pub const KEEP_RUNNING_DESCRIPTION: &str = "Closing the window keeps agents running and frees the window's memory. Reopen or quit Ortres from the tray icon.";
 pub const UNPIN_CONFIRMATION: &str = "Unpin confirmation";
 pub const UNPIN_CONFIRMATION_DESCRIPTION: &str =
     "Ask before unpinning a thread from the pinned section.";

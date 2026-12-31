@@ -32,6 +32,7 @@ pub struct GeneralSettings {
     pub confirm_thread_delete: bool,
     pub confirm_terminal_close: bool,
     pub confirm_quit: String,
+    pub keep_running_in_background: bool,
     pub language: String,
     pub timestamp_format: String,
 }
@@ -49,6 +50,7 @@ impl Default for GeneralSettings {
             confirm_thread_delete: true,
             confirm_terminal_close: true,
             confirm_quit: "hold".to_owned(),
+            keep_running_in_background: true,
             language: "en".to_owned(),
             timestamp_format: "locale".to_owned(),
         }
@@ -90,6 +92,10 @@ impl GeneralSettings {
             confirm_thread_delete: flag("confirmThreadDelete", defaults.confirm_thread_delete),
             confirm_terminal_close: flag("confirmTerminalClose", defaults.confirm_terminal_close),
             confirm_quit: text("confirmQuit", &defaults.confirm_quit),
+            keep_running_in_background: flag(
+                "keepRunningInBackground",
+                defaults.keep_running_in_background,
+            ),
             language: text("language", &defaults.language),
             timestamp_format: text("timestampFormat", &defaults.timestamp_format),
         }
@@ -104,6 +110,8 @@ pub struct GeneralModel {
     pub managed_organization: Option<String>,
     pub can_write: bool,
     pub desktop: bool,
+    /// The tray icon is there to reopen or quit by; macOS has no such choice.
+    pub tray: bool,
 }
 
 impl GeneralModel {
@@ -136,6 +144,7 @@ impl GeneralModel {
                 .get("desktop")
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
+            tray: value.get("tray").and_then(Value::as_bool).unwrap_or(false),
         }
     }
 
@@ -144,7 +153,8 @@ impl GeneralModel {
         let settings = Live::get(cx)
             .map(|live| live.preferences().values().clone())
             .unwrap_or_default();
-        Self::from_fixture(&json!({ "settings": settings, "desktop": true }))
+        let tray = crate::app::tray::is_shown(cx) && !cfg!(target_os = "macos");
+        Self::from_fixture(&json!({ "settings": settings, "desktop": true, "tray": tray }))
     }
 
     pub fn recorded() -> Self {
@@ -206,6 +216,7 @@ impl GeneralModel {
             "confirmThreadArchive" => self.settings.confirm_thread_archive,
             "confirmThreadDelete" => self.settings.confirm_thread_delete,
             "confirmTerminalClose" => self.settings.confirm_terminal_close,
+            "keepRunningInBackground" => self.settings.keep_running_in_background,
             _ => return None,
         })
     }
@@ -231,6 +242,7 @@ impl GeneralModel {
             "confirmThreadDelete" => json!(self.defaults.confirm_thread_delete),
             "confirmTerminalClose" => json!(self.defaults.confirm_terminal_close),
             "confirmQuit" => json!(self.defaults.confirm_quit),
+            "keepRunningInBackground" => json!(self.defaults.keep_running_in_background),
             _ => return None,
         })
     }
@@ -249,6 +261,7 @@ impl GeneralModel {
             "confirmThreadDelete" => json!(self.settings.confirm_thread_delete) == default,
             "confirmTerminalClose" => json!(self.settings.confirm_terminal_close) == default,
             "confirmQuit" => json!(self.settings.confirm_quit) == default,
+            "keepRunningInBackground" => json!(self.settings.keep_running_in_background) == default,
             _ => true,
         })
     }
@@ -274,6 +287,9 @@ fn apply(settings: &mut GeneralSettings, key: &str, value: &Value) -> Result<(),
         "confirmThreadDelete" => settings.confirm_thread_delete = value.as_bool().ok_or(())?,
         "confirmTerminalClose" => settings.confirm_terminal_close = value.as_bool().ok_or(())?,
         "confirmQuit" => settings.confirm_quit = value.as_str().ok_or(())?.to_owned(),
+        "keepRunningInBackground" => {
+            settings.keep_running_in_background = value.as_bool().ok_or(())?
+        }
         "language" => settings.language = value.as_str().ok_or(())?.to_owned(),
         "timestampFormat" => settings.timestamp_format = value.as_str().ok_or(())?.to_owned(),
         _ => return Err(()),
@@ -568,6 +584,15 @@ impl Render for GeneralScreen {
                 copy::QUIT_SHORTCUT_BEHAVIOR,
                 copy::QUIT_SHORTCUT_BEHAVIOR_DESCRIPTION,
                 Some(copy::RESET_QUIT),
+                cx,
+            ));
+        }
+        if self.model.tray {
+            confirmations = confirmations.child(self.switch_row(
+                "keepRunningInBackground",
+                copy::KEEP_RUNNING,
+                copy::KEEP_RUNNING_DESCRIPTION,
+                None,
                 cx,
             ));
         }

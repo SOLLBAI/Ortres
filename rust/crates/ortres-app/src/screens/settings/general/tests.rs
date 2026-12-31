@@ -156,6 +156,8 @@ fn every_source_string_exists_in_the_web_app() {
         copy::WORKING_SECTION,
         copy::WORKING_SECTION_DESCRIPTION,
         copy::CONFIRMATIONS,
+        copy::KEEP_RUNNING,
+        copy::KEEP_RUNNING_DESCRIPTION,
         copy::UNPIN_CONFIRMATION,
         copy::UNPIN_CONFIRMATION_DESCRIPTION,
         copy::ARCHIVE_CONFIRMATION,
