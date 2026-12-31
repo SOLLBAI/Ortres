@@ -167,26 +167,24 @@ fn every_string_is_verbatim_from_the_web_sources() {
         s::RETRY,
         s::TRACKER_CANNOT_BE_READ,
         s::NOTHING_MATCHES,
-        s::NO_ISSUES_UNDER_FILTERS,
+        s::NO_ISSUES_MATCH_FILTERS,
+        s::NO_OPEN_ISSUES,
         s::LOADING,
         s::LOAD_MORE,
-        s::ISSUES_BREADCRUMB,
-        s::ALL_WORK_BREADCRUMB,
-        s::ALL_WORK_TITLE,
         s::SELECT_ISSUE_FIRST,
         s::SEARCH_ISSUES,
-        s::SEARCH_ALL_WORK,
         s::SORT_ISSUES,
         s::SORT,
-        s::FILTER_BY_TRACKER,
         s::REFRESH_ISSUES,
-        s::REFRESH_ALL_WORK,
     ];
     for value in page_vox {
         assert!(page.contains(value), "missing from IssuesPage.tsx: {value}");
     }
+    let tabs = include_str!("../../../../../../../apps/web/src/components/TrackerTabs.tsx");
+    assert!(tabs.contains(s::ALL_WORK_TITLE));
     let picker_vox = [
         s::FILTERS,
+        s::TRACKER,
         s::STATE,
         s::INVOLVEMENT,
         s::PROJECTS,
@@ -209,7 +207,7 @@ fn every_string_is_verbatim_from_the_web_sources() {
     }
     let assigned_vox = [
         s::ME,
-        s::ALL,
+        s::ANYONE,
         s::SEARCH_PEOPLE,
         s::PEOPLE_COULD_NOT_BE_READ,
         s::MORE_PEOPLE,
@@ -384,7 +382,10 @@ fn projects_targets_and_scoping_follow_issues_search_logic() {
     assert_eq!(choices.len(), 4, "one choice per project; scratch stays");
     assert_eq!(choices[0].environment_label.as_deref(), Some("Demo"));
     let keys = issue_project_keys(&[("env-demo".into(), "project-demo".into())]);
-    assert!(keys.contains(&"[\"env-demo\",\"project-demo\"]".to_owned()));
+    assert!(
+        keys.iter()
+            .any(|key| key == "[\"env-demo\",\"project-demo\"]")
+    );
     let input = IssueListInput {
         state: IssueListState::Open,
         who: Involvement::All,
@@ -479,7 +480,8 @@ fn projects_targets_and_scoping_follow_issues_search_logic() {
             }
         )
         .len()
-            == 1
+            == 2,
+        "only a known project narrows the read"
     );
     assert_eq!(
         resolve_project_scope(Some("project-demo"), &projects, true).as_deref(),
@@ -844,7 +846,7 @@ fn grouped_rows_show_headers_counts_and_empty_group_copy() {
     no_filter.search.status = IssueListState::Closed;
     no_filter.search.labels = vec!["bug".into()];
     let view_nf = super::view(&no_filter, &Theme::dark(), 600.0, 0);
-    assert!(view_nf.items.iter().any(|item| matches!(item.item, ListItem::EmptyGroup { text } if text == s::NO_ISSUES_UNDER_FILTERS)));
+    assert!(view_nf.items.iter().any(|item| matches!(item.item, ListItem::EmptyGroup { text } if text == s::NO_ISSUES_MATCH_FILTERS)));
     let mut errored = state.clone();
     errored.data_mut().unwrap().errors.push(IssueListError {
         environment_id: "env-demo".into(),
@@ -878,7 +880,6 @@ fn toolbar_and_filter_menus_expose_every_web_control() {
     state.search.who = Involvement::Assigned;
     state.search.labels = vec!["bug".into()];
     let view = super::view(&state, &Theme::dark(), 600.0, 0);
-    assert_eq!(view.toolbar.breadcrumb, s::ISSUES_BREADCRUMB);
     assert_eq!(view.toolbar.title, s::ALL_WORK_TITLE);
     assert_eq!(view.toolbar.search.label, s::SEARCH_ISSUES);
     assert_eq!(view.toolbar.assigned.label, "Assigned to: me");
@@ -954,15 +955,6 @@ fn toolbar_and_filter_menus_expose_every_web_control() {
         two_hosts
             .toolbar_controls()
             .contains(&ToolbarControl::Tracker)
-    );
-    let mut everything = state.clone();
-    everything.search.kinds_all = true;
-    let ev = super::view(&everything, &Theme::dark(), 600.0, 0);
-    assert_eq!(ev.toolbar.breadcrumb, s::ALL_WORK_BREADCRUMB);
-    assert_eq!(ev.toolbar.search.placeholder, s::SEARCH_ALL_WORK);
-    assert_eq!(
-        ev.toolbar.refresh.aria_label.as_deref(),
-        Some(s::REFRESH_ALL_WORK)
     );
     let mut selected = state.clone();
     selected.selected_key = Some(issue_entry_key(&open_entry()));

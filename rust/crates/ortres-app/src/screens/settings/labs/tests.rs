@@ -180,7 +180,7 @@ fn guest_sign_in_policy_and_read_only_gate_mutations() {
 
     let mut enabled = LabsModel::from_fixture(&json!({
         "cloudConfigured": true,
-        "signedIn": false,
+        "signedIn": true,
         "settings": { "guestSharingEnabled": true },
         "managedDenial": "Denied"
     }));
@@ -228,7 +228,7 @@ fn every_source_string_exists_in_the_web_app() {
     }
     let normalize = |text: &str| {
         text.replace('’', "'")
-            .replace("â€™", "'")
+            .replace("’", "'")
             .replace("&apos;", "'")
             .replace("&amp;", "&")
             .split_whitespace()

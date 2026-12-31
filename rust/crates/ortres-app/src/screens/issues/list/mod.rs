@@ -591,18 +591,18 @@ pub fn matches_issue_filters(
     input: &IssueListInput,
     viewer: Option<&str>,
 ) -> bool {
-    if let Some(project_id) = &input.project_id {
-        if &entry.project_id != project_id {
-            return false;
-        }
+    if let Some(project_id) = &input.project_id
+        && &entry.project_id != project_id
+    {
+        return false;
     }
     if input.state != IssueListState::All && entry.state.value() != input.state.value() {
         return false;
     }
-    if let Some(host) = &input.host {
-        if entry.host.to_lowercase() != host.to_lowercase() {
-            return false;
-        }
+    if let Some(host) = &input.host
+        && entry.host.to_lowercase() != host.to_lowercase()
+    {
+        return false;
     }
     match input.who {
         Involvement::All => {}
@@ -632,10 +632,10 @@ pub fn matches_issue_filters(
             }
         }
     }
-    if let Some(assignee) = &input.assignee {
-        if !entry.assignees.iter().any(|a| login_is(a, assignee)) {
-            return false;
-        }
+    if let Some(assignee) = &input.assignee
+        && !entry.assignees.iter().any(|a| login_is(a, assignee))
+    {
+        return false;
     }
     let labels: HashSet<String> = entry
         .labels
@@ -804,7 +804,7 @@ pub fn visible_people(
             )
         })
         .collect();
-    rows.sort_by(|a, b| a.login.to_lowercase().cmp(&b.login.to_lowercase()));
+    rows.sort_by_key(|a| a.login.to_lowercase());
     rows.truncate(VISIBLE_CHOICES);
     rows
 }
@@ -817,24 +817,13 @@ pub enum Connection {
     Denied,
     Disconnected(String),
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Candidates {
     pub pending: bool,
     pub error: Option<String>,
     pub truncated: bool,
     pub labels: Vec<Label>,
     pub assignees: Vec<Actor>,
-}
-impl Default for Candidates {
-    fn default() -> Self {
-        Self {
-            pending: false,
-            error: None,
-            truncated: false,
-            labels: Vec::new(),
-            assignees: Vec::new(),
-        }
-    }
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ReadyData {
@@ -1005,14 +994,14 @@ impl ScreenState {
                 }
             }
         }
-        if let Some(chosen) = &self.search.host {
-            if !hosts.contains_key(chosen) {
-                options.push(SelectOption {
-                    value: chosen.clone(),
-                    label: chosen.clone(),
-                    unavailable: None,
-                });
-            }
+        if let Some(chosen) = &self.search.host
+            && !hosts.contains_key(chosen)
+        {
+            options.push(SelectOption {
+                value: chosen.clone(),
+                label: chosen.clone(),
+                unavailable: None,
+            });
         }
         let mut list: Vec<&TrackerSummary> = hosts.values().copied().collect();
         list.sort_by(|a, b| {
@@ -1285,6 +1274,13 @@ pub fn filter_count(search: &Search) -> usize {
         + usize::from(!search.hide_projects.is_empty())
         + search.labels.len()
 }
+/// Whether the page shows a filter chip: the menu's count plus the filters with their own button.
+pub fn has_active_filters(search: &Search) -> bool {
+    filter_count(search) > 0
+        || search.who == Involvement::Assigned
+        || search.assignee.is_some()
+        || search.host.is_some()
+}
 
 // ---- Grouped view ----
 
@@ -1354,7 +1350,6 @@ pub struct VisibleItem {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolbarView {
-    pub breadcrumb: &'static str,
     pub title: &'static str,
     pub search: SearchInput,
     pub assigned: Button,
@@ -1428,10 +1423,10 @@ pub fn build_items(state: &ScreenState) -> Vec<ListItem> {
         viewer,
     );
     for tracker in groups {
-        if let Some(host_filter) = &state.search.host {
-            if host_filter.to_lowercase() != tracker.host.to_lowercase() {
-                continue;
-            }
+        if let Some(host_filter) = &state.search.host
+            && host_filter.to_lowercase() != tracker.host.to_lowercase()
+        {
+            continue;
         }
         let key = issue_tracker_key(&tracker.tracker, &tracker.host);
         let rows: Vec<&IssueEntry> = all_filtered
@@ -1483,8 +1478,10 @@ pub fn build_items(state: &ScreenState) -> Vec<ListItem> {
                     .is_some_and(|q| !q.trim().is_empty())
                 {
                     s::NOTHING_MATCHES
+                } else if has_active_filters(&state.search) {
+                    s::NO_ISSUES_MATCH_FILTERS
                 } else {
-                    s::NO_ISSUES_UNDER_FILTERS
+                    s::NO_OPEN_ISSUES
                 },
             });
         }
@@ -1550,20 +1547,15 @@ pub fn build_items(state: &ScreenState) -> Vec<ListItem> {
 
 fn toolbar(state: &ScreenState) -> ToolbarView {
     let enabled = state.can_read();
-    let everything = state.search.kinds_all;
-    let search_label = if everything {
-        s::SEARCH_ALL_WORK
-    } else {
-        s::SEARCH_ISSUES
-    };
     let assigned_who = state.search.assignee.clone().unwrap_or_else(|| {
         if state.search.who == Involvement::Assigned {
             s::ME.to_owned()
         } else {
-            s::ALL.to_owned()
+            s::ANYONE.to_owned()
         }
     });
-    let has_host_filter = state.host_options().len() > 1;
+    // "All" and the only tracker leave nothing to choose.
+    let has_host_filter = state.host_options().len() > 2;
     let data = state.data();
     let candidate_labels = data.map(|d| d.candidates.labels.as_slice()).unwrap_or(&[]);
     let label_choices = visible_choices(&state.search.labels, candidate_labels, &state.label_query)
@@ -1658,19 +1650,10 @@ fn toolbar(state: &ScreenState) -> ToolbarView {
         ),
     ];
     ToolbarView {
-        breadcrumb: if everything {
-            s::ALL_WORK_BREADCRUMB
-        } else {
-            s::ISSUES_BREADCRUMB
-        },
-        title: if everything {
-            s::ALL_WORK_TITLE
-        } else {
-            s::ALL_WORK_TITLE
-        },
+        title: s::ALL_WORK_TITLE,
         search: SearchInput {
-            label: search_label.to_owned(),
-            placeholder: search_label.to_owned(),
+            label: s::SEARCH_ISSUES.to_owned(),
+            placeholder: s::SEARCH_ISSUES.to_owned(),
             value: state.search.q.clone().unwrap_or_default(),
         },
         assigned: Button {
@@ -1695,8 +1678,8 @@ fn toolbar(state: &ScreenState) -> ToolbarView {
         tracker: has_host_filter.then(|| {
             (
                 Button {
-                    label: s::FILTER_BY_TRACKER.to_owned(),
-                    aria_label: Some(s::FILTER_BY_TRACKER.to_owned()),
+                    label: s::TRACKER.to_owned(),
+                    aria_label: Some(s::TRACKER.to_owned()),
                     disabled: !enabled,
                     busy: false,
                 },
@@ -1705,15 +1688,8 @@ fn toolbar(state: &ScreenState) -> ToolbarView {
             )
         }),
         refresh: Button {
-            label: s::REFRESH_ALL_WORK.to_owned(),
-            aria_label: Some(
-                if everything {
-                    s::REFRESH_ALL_WORK
-                } else {
-                    s::REFRESH_ISSUES
-                }
-                .to_owned(),
-            ),
+            label: s::REFRESH_ISSUES.to_owned(),
+            aria_label: Some(s::REFRESH_ISSUES.to_owned()),
             disabled: !enabled || data.is_some_and(|d| d.refreshing),
             busy: data.is_some_and(|d| d.refreshing),
         },
