@@ -82,6 +82,18 @@ pub struct Document {
     pub last_line_number: u32,
 }
 
+impl Line {
+    /// The number to show: in the old file or the new one, whichever has the line.
+    pub fn number(&self, before: bool) -> u32 {
+        let (first, second) = if before {
+            (self.old, self.new)
+        } else {
+            (self.new, self.old)
+        };
+        if first > 0 { first } else { second }
+    }
+}
+
 impl Document {
     /// Reads and orders the files. Slow for a large diff: never call it while drawing.
     pub fn read(sections: Vec<Section>) -> Self {
@@ -501,6 +513,14 @@ pub(in crate::screens::thread::panel) mod tests {
             .iter()
             .map(|line| (line.kind, line.old, line.new, document.text(file, line)))
             .collect()
+    }
+
+    #[test]
+    fn each_side_counts_its_own_lines() {
+        let document = read("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,2 @@\n+new\n same\n");
+        let lines = &document.files[0].lines;
+        assert_eq!((lines[2].number(true), lines[2].number(false)), (1, 2));
+        assert_eq!((lines[1].number(true), lines[1].number(false)), (1, 1));
     }
 
     #[test]
