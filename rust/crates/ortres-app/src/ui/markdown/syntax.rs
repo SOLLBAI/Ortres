@@ -11,7 +11,7 @@ use std::ops::Range;
 use std::str::FromStr as _;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
-use gpui_kit::{App, BackgroundExecutor, FontStyle, Global, HighlightStyle, rgb};
+use gpui_kit::{App, BackgroundExecutor, FontStyle, Global, HighlightStyle};
 use syntect::highlighting::{
     Color, FontStyle as SyntectFont, HighlightIterator, HighlightState, Highlighter,
     ScopeSelectors, StyleModifier, Theme, ThemeItem, ThemeSettings,
@@ -19,6 +19,8 @@ use syntect::highlighting::{
 use syntect::parsing::{ParseState, ScopeStack, SyntaxReference, SyntaxSet};
 use syntect::util::LinesWithEndings;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
+
+use crate::theme::terminal;
 
 /// Longer code stays plain.
 const LONGEST_CODE: usize = 100_000;
@@ -332,7 +334,7 @@ fn colour(
             }
             let Color { r, g, b, .. } = style.foreground;
             let shown = HighlightStyle {
-                color: Some(rgb(u32::from_be_bytes([0, r, g, b])).into()),
+                color: Some(terminal::color((r, g, b))),
                 font_style: style
                     .font_style
                     .contains(SyntectFont::ITALIC)
