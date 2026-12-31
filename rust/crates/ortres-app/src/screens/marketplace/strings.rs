@@ -219,3 +219,6 @@ pub fn dependency_failed(count: usize) -> String {
 pub fn dependency_error(label: &str, error: &str) -> String {
     format!("{label}: {error}")
 }
+
+pub const LIBRARY_TITLE: &str = "Skills & MCP servers";
+pub const LIBRARY_HINT: &str = "Install once: MCP servers reach Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agents, and skills reach Claude Code, Kilo, OpenCode, and Codex. Project skills and MCP servers only apply inside their project.";
