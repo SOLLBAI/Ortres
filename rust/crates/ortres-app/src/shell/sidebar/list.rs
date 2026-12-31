@@ -32,6 +32,8 @@ pub struct Settings {
     pub hidden_tags: Option<Vec<String>>,
     /// The shown name of each provider instance.
     pub providers: HashMap<String, String>,
+    /// The driver of each provider instance, which picks its mark.
+    pub drivers: HashMap<String, String>,
     /// `sidebarProjectGroupingMode` is "separate".
     pub separate_projects: bool,
 }
@@ -64,6 +66,15 @@ impl Settings {
                     Some((id.to_owned(), field(provider, "displayName")?.to_owned()))
                 })
                 .collect(),
+            drivers: config
+                .and_then(|config| config.get("providers")?.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|provider| {
+                    let id = field(provider, "instanceId")?;
+                    Some((id.to_owned(), field(provider, "driver")?.to_owned()))
+                })
+                .collect(),
             separate_projects: preferences
                 .get("sidebarProjectGroupingMode")
                 .and_then(Value::as_str)
@@ -78,6 +89,7 @@ pub struct ThreadRow {
     pub title: String,
     /// `null` until the provider list is known.
     pub provider: Option<String>,
+    pub driver: Option<String>,
     pub section: Section,
     pub status: Status,
     pub unread: bool,
@@ -278,6 +290,7 @@ fn visible_threads<'a>(
 
 struct Builder<'a> {
     providers: &'a HashMap<String, String>,
+    drivers: &'a HashMap<String, String>,
     requests: HashMap<&'a str, model::SubagentRequest>,
     now_ms: i64,
 }
@@ -285,17 +298,18 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn row(&self, thread: &Row, section: Section) -> ThreadRow {
         let request = self.requests.get(thread.id()).copied();
+        let instance = thread
+            .get("runtime")
+            .and_then(|runtime| field(runtime, "providerInstanceId"))
+            .or_else(|| field(thread.get("modelSelection")?, "instanceId"));
         ThreadRow {
             id: thread.id().to_owned(),
             title: thread
                 .str("title")
                 .unwrap_or_default()
                 .replace(['\n', '\r'], " "),
-            provider: thread
-                .get("runtime")
-                .and_then(|runtime| field(runtime, "providerInstanceId"))
-                .or_else(|| field(thread.get("modelSelection")?, "instanceId"))
-                .and_then(|id| self.providers.get(id).cloned()),
+            provider: instance.and_then(|id| self.providers.get(id).cloned()),
+            driver: instance.and_then(|id| self.drivers.get(id).cloned()),
             section,
             status: model::row_status(thread, request),
             unread: model::has_unseen_completion(thread),
@@ -347,6 +361,7 @@ pub fn build(
 ) -> List {
     let builder = Builder {
         providers: &settings.providers,
+        drivers: &settings.drivers,
         requests: model::subagent_requests(&snapshot.threads),
         now_ms,
     };
