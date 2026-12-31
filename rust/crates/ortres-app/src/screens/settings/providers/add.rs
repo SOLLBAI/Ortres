@@ -211,7 +211,7 @@ impl ProvidersScreen {
         default_label(add)
     }
 
-    fn new_id(&self, cx: &App) -> String {
+    pub(super) fn new_id(&self, cx: &App) -> String {
         let typed = self.form.value("add-id", cx);
         match &self.add {
             Some(add) if typed.trim().is_empty() => {
@@ -238,7 +238,7 @@ impl ProvidersScreen {
         rules::instance_id_error(&self.new_id(cx), |id| taken.contains(id))
     }
 
-    fn next_step(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn next_step(&mut self, cx: &mut Context<Self>) {
         let agent_error = self.agent_error(cx).is_some();
         let id_error = self.id_error(cx).is_some();
         let Some(add) = &mut self.add else {

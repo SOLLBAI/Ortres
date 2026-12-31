@@ -22,13 +22,13 @@ use self::auth::AuthPanel;
 use self::rules::{Row, StatusKey, UpdateState};
 use self::strings as copy;
 use super::connected::{
-    Form, Notice, ServerState, TextField, flag, holds_scope, ready_config, reset_button, row_input,
-    text, update_settings,
+    Form, Notice, ServerState, TextField, holds_scope, ready_config, reset_button, row_input, text,
+    update_settings,
 };
 use crate::data::DataError;
 use crate::live::{self, Live};
 use crate::theme::Theme;
-use crate::ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
+use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::dialog::AlertDialog;
 use crate::ui::select::{Select, SelectOption, SelectSize};
 use crate::ui::settings::{SettingsRow, SettingsSection};
