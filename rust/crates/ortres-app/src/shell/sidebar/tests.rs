@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use core::prelude::v1::test;
+use gpui_kit::test::TestWindowExt as _;
 use ortres_client::connection::{RpcError, RpcStream};
 use ortres_client::store::{OlderSettled, Row, ShellSnapshot};
 use serde_json::{Value, json};
