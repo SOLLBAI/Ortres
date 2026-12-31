@@ -25,6 +25,7 @@
 //!   chunk per `(method, payload)` key and hands out an aborting [`StreamWatch`].
 
 mod permissions;
+mod pr_routing;
 mod subscriptions;
 
 pub use permissions::{
@@ -32,6 +33,7 @@ pub use permissions::{
     PROVIDERS_MANAGE, SETTINGS_WRITE, SOURCE_CONTROL_WRITE, TERMINAL_OPERATE, has_required_scopes,
     required_scopes,
 };
+pub use pr_routing::RoutingPermission;
 pub use subscriptions::{DataStream, StreamWatch, StreamWatchState};
 
 use std::collections::{HashMap, HashSet};
@@ -307,6 +309,7 @@ impl EnvironmentTransport for ConnectedEnvironment {
 struct DataState {
     environments: HashMap<String, Arc<Environment>>,
     active: Option<String>,
+    routing: pr_routing::Routing,
 }
 
 /// Every environment the app knows and the one screens show. Clones share the environments.
@@ -330,6 +333,7 @@ impl Data {
             state: Arc::new(Mutex::new(DataState {
                 environments: HashMap::new(),
                 active: None,
+                routing: pr_routing::Routing::default(),
             })),
             pinned: None,
         }
@@ -518,6 +522,9 @@ impl Data {
     ) -> Result<Value, DataError> {
         let environment = self.environment(environment_id)?;
         environment.check_permission(method, &payload)?;
+        if method.starts_with("pullRequests.") {
+            return self.pull_request_call(environment, method, payload).await;
+        }
         environment
             .transport
             .call(method.to_owned(), payload)

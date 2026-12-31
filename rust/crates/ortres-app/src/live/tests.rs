@@ -305,3 +305,30 @@ fn a_route_is_removed_and_the_last_one_stays(cx: &mut TestAppContext) {
         assert_eq!(addresses(cx), [second]);
     });
 }
+
+#[gpui_kit::test]
+fn trust_holds_for_the_addresses_it_was_given_for(cx: &mut TestAppContext) {
+    use ortres_client::connection::AccessToken;
+
+    use crate::data::RoutingPermission;
+
+    let token = AccessToken::new("token");
+    let first = "http://192.168.1.20:3773";
+    let mut saved = SavedEnvironment::new("id".into(), "Box".into(), first.into(), &token);
+    saved.enabled = false;
+    cx.update(|cx| {
+        let mut live = Live::offline();
+        live.saved.put(saved);
+        cx.set_global(live);
+        let held = |cx: &App| Live::get(cx).unwrap().routing_permission("id");
+        set_routing_permission(cx, "id", Some(RoutingPermission::Read)).unwrap();
+        assert_eq!(held(cx), Some(RoutingPermission::Read));
+        set_routing_permission(cx, "id", None).unwrap();
+        assert_eq!(held(cx), None);
+        set_routing_permission(cx, "id", Some(RoutingPermission::ReadWrite)).unwrap();
+        cx.update_global::<Live, _>(|live, _| {
+            live.saved.list[0].add_route("https://ortres.example.com", &token);
+        });
+        assert_eq!(held(cx), None);
+    });
+}

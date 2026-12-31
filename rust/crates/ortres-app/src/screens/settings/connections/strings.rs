@@ -436,3 +436,24 @@ pub fn remove_route_question(route: &str) -> String {
 pub fn route_added_note(environment: &str) -> String {
     format!("{environment} now has another way to connect.")
 }
+pub const SHARING: &str = "Pull request sharing";
+pub const SHARING_NOTE: &str = "Machines you trust here can read PR data through each other's source control access. Enable both machines. Read and act may use broader permissions than the machine that owns them. This applies only to this device.";
+pub const SHARING_FAILED: &str = "Could not save pull request routing permission";
+/// The values are those of `PullRequestRoutingPermission`.
+pub const SHARING_CHOICES: [(&str, &str); 3] = [
+    ("off", "Off"),
+    ("read", "Read PRs"),
+    ("read-write", "Read and act"),
+];
+
+pub fn sharing_label(environment: &str) -> String {
+    format!("{environment} pull request routing")
+}
+
+pub fn read_and_act(machines: &str) -> String {
+    format!("{machines} read and act")
+}
+
+pub fn read_prs(machines: &str) -> String {
+    format!("{machines} read PRs")
+}

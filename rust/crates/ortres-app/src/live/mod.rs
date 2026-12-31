@@ -8,10 +8,12 @@
 pub mod commands;
 mod options;
 mod preferences;
+mod routing;
 mod saved;
 
 pub use options::{Options, ServerTarget, Usage};
 pub use preferences::{Preferences, PreferencesError};
+pub use routing::set_routing_permission;
 pub use saved::SavedEnvironment;
 
 use std::future::Future;
@@ -116,6 +118,7 @@ impl Live {
                 live.error = Some(error.to_string().into());
             }
         }
+        live.apply_routing();
         cx.set_global(live);
     }
 
@@ -188,6 +191,8 @@ impl Live {
             .list
             .iter()
             .find(|it| it.id == paired.environment_id);
+        // Trust does not carry over to an address it was not given for.
+        let is_new_route = known.is_some_and(|it| it.addresses().all(|known| known != address));
         let environment = match known.cloned() {
             Some(mut known) => {
                 known.add_route(address, &paired.token);
@@ -202,7 +207,12 @@ impl Live {
             ),
         };
         self.open_saved(&environment, cx)?;
+        let id = environment.id.clone();
         self.saved.put(environment);
+        if is_new_route {
+            self.keep_routing(&id, None)?;
+        }
+        self.apply_routing();
         Ok(self.saved.save()?)
     }
 
@@ -441,6 +451,7 @@ pub fn remove_route(cx: &mut App, id: &str, address: &str) -> Result<(), LiveErr
             return Ok(());
         };
         live.saved.list[at].remove_route(address);
+        live.keep_routing(id, None)?;
         let environment = live.saved.list[at].clone();
         if environment.enabled {
             live.open_saved(&environment, cx)?;
@@ -455,6 +466,7 @@ pub fn remove_environment(cx: &mut App, id: &str) -> Result<(), LiveError> {
         if let Some(data) = &live.data {
             data.remove(id);
         }
+        live.keep_routing(id, None)?;
         live.saved.list.retain(|it| it.id != id);
         Ok(live.saved.save()?)
     })
@@ -502,6 +514,7 @@ pub fn use_session(cx: &mut App, address: &str, token: &str) -> Result<(), LiveE
         live.data_for_connecting(cx)?
             .connect(LOCAL_ENVIRONMENT, address, token)?;
         live.web_base_url = Some(address.to_owned());
+        live.apply_routing();
         Ok(())
     })
 }

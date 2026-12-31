@@ -32,7 +32,9 @@ use serde_json::{Value, json};
 
 use super::connected::Notice;
 use crate::app::own_server;
-use crate::data::{ACCESS_WRITE, DataError, LOCAL_ENVIRONMENT, PermissionStatus, SETTINGS_WRITE};
+use crate::data::{
+    ACCESS_WRITE, DataError, LOCAL_ENVIRONMENT, PermissionStatus, RoutingPermission, SETTINGS_WRITE,
+};
 use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
@@ -304,6 +306,7 @@ pub struct ConnectionsScreen {
     forgetting: HashSet<(String, String)>,
     question: Option<Question>,
     balance_open: bool,
+    sharing_open: bool,
     adding: Option<(Entity<PairingForm>, Subscription)>,
     linking: Option<(Entity<LinkDialog>, [Subscription; 2])>,
     several: Option<(Entity<SeveralDialog>, [Subscription; 2])>,
@@ -329,6 +332,7 @@ impl ConnectionsScreen {
             forgetting: HashSet::new(),
             question: None,
             balance_open: false,
+            sharing_open: false,
             adding: None,
             linking: None,
             several: None,
@@ -1371,6 +1375,111 @@ impl ConnectionsScreen {
             })
     }
 
+    /// `PullRequestRoutingSettings`
+    fn sharing(&self, places: &[&Place], theme: &Theme, cx: &mut Context<Self>) -> SettingsSection {
+        let held: Vec<Option<RoutingPermission>> = places
+            .iter()
+            .map(|place| Live::get(cx).and_then(|live| live.routing_permission(&place.key)))
+            .collect();
+        let named = |wanted| {
+            let names: Vec<&str> = places
+                .iter()
+                .zip(&held)
+                .filter(|(_, held)| **held == Some(wanted))
+                .map(|(place, _)| place.label.as_str())
+                .collect();
+            (!names.is_empty()).then(|| names.join(", "))
+        };
+        let groups = [
+            named(RoutingPermission::ReadWrite).map(|it| copy::read_and_act(&it)),
+            named(RoutingPermission::Read).map(|it| copy::read_prs(&it)),
+        ];
+        let summary = groups.into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let summary = if summary.is_empty() {
+            copy::OFF.to_owned()
+        } else {
+            summary
+        };
+        let is_open = self.sharing_open;
+        let section = SettingsSection::new("pull-request-routing", copy::SHARING)
+            .collapsible(true)
+            .open(is_open)
+            .header_action(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(theme.colors.muted_foreground)
+                    .when(!is_open, |it| it.child(summary))
+                    .child(
+                        IconButton::new(
+                            "pull-request-routing-fold",
+                            if is_open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            },
+                        )
+                        .label(copy::SHARING)
+                        .variant(ButtonVariant::GhostMuted)
+                        .size(ButtonSize::IconXs)
+                        .on_click(cx.listener(
+                            |this, _: &ClickEvent, _, cx| {
+                                this.sharing_open = !this.sharing_open;
+                                cx.notify();
+                            },
+                        )),
+                    ),
+            )
+            .child(
+                div()
+                    .px_4()
+                    .py(px(10.))
+                    .text_xs()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(copy::SHARING_NOTE),
+            );
+        let this = cx.weak_entity();
+        places
+            .iter()
+            .zip(held)
+            .fold(section, |section, (place, held)| {
+                let (this, key) = (this.clone(), place.key.clone());
+                let value = match held {
+                    None => "off",
+                    Some(RoutingPermission::Read) => "read",
+                    Some(RoutingPermission::ReadWrite) => "read-write",
+                };
+                let subtitle = div().child(place.address.clone().unwrap_or_default());
+                let kind = machine_kind(place.config.as_deref());
+                section.child(
+                    row(&kind, &place.label, false, subtitle, theme).child(
+                        Choice::new(format!("sharing-{}", place.key), value)
+                            .options(copy::SHARING_CHOICES)
+                            .aria_label(copy::sharing_label(&place.label))
+                            .on_pick(move |value, _, cx| {
+                                let permission = match value.as_ref() {
+                                    "read" => Some(RoutingPermission::Read),
+                                    "read-write" => Some(RoutingPermission::ReadWrite),
+                                    _ => None,
+                                };
+                                let _ = this.update(cx, |this, cx| {
+                                    this.share(&key, permission, cx);
+                                });
+                            }),
+                    ),
+                )
+            })
+    }
+
+    fn share(&mut self, key: &str, permission: Option<RoutingPermission>, cx: &mut Context<Self>) {
+        if let Err(error) = live::set_routing_permission(cx, key, permission) {
+            self.notice = Some(Notice::error(copy::SHARING_FAILED, error));
+        }
+        cx.notify();
+    }
+
     fn balancing(
         &self,
         places: &[Place],
@@ -1725,6 +1834,13 @@ impl Render for ConnectionsScreen {
         }
         if places.len() > 1 {
             page = page.child(self.balancing(&places, &theme, cx));
+        }
+        let shared: Vec<&Place> = places
+            .iter()
+            .filter(|it| it.status.is_some() && !it.state.as_ref().is_some_and(is_unsupported))
+            .collect();
+        if shared.len() > 1 {
+            page = page.child(self.sharing(&shared, &theme, cx));
         }
         let adding = self.adding.as_ref().map(|(form, _)| {
             let this = cx.weak_entity();
