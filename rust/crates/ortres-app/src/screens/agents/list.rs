@@ -1002,7 +1002,7 @@ fn model_line(
     theme: &Theme,
 ) -> Div {
     let detail = session.detail(state, team, thread);
-    let brand = (detail == session.model.trim())
+    let brand = (detail == session.short_model())
         .then(|| BrandIcon::of(&session.driver))
         .flatten();
     let color = if state == SessionState::Failed {

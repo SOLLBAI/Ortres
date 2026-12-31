@@ -196,12 +196,48 @@ impl Default for Search {
 
 impl Search {
     pub fn from_route(route: &Route) -> Self {
-        let find = |key: &str| {
+        Self::read(|key| {
             route
                 .query_value(key)
                 .map(|value| value.trim_matches('"').to_owned())
                 .filter(|value| !value.is_empty())
-        };
+        })
+    }
+
+    /// The search a saved view holds.
+    pub fn from_preferences(preferences: &Value) -> Self {
+        Self::read(|key| {
+            let value = preferences.get(key)?;
+            let text = match value.as_str() {
+                Some(text) => text.to_owned(),
+                None if value.is_array() => value.to_string(),
+                None => return None,
+            };
+            Some(text).filter(|text| !text.is_empty())
+        })
+    }
+
+    /// What a saved view keeps of this search, the same for the same search.
+    pub fn preferences(&self) -> Value {
+        let mut labels = self.labels.clone();
+        labels.sort();
+        json!({
+            "state": self.state,
+            "involvement": self.involvement,
+            "sort": self.sort.name(),
+            "projectId": self.project,
+            "host": self.host,
+            "draft": self.draft,
+            "review": self.review,
+            "checks": self.checks,
+            "author": self.author,
+            "assignedTo": self.assigned_to,
+            "labels": labels,
+            "q": self.query,
+        })
+    }
+
+    fn read(find: impl Fn(&str) -> Option<String>) -> Self {
         let one_of = |key: &str, known: &[&str]| find(key).filter(|it| known.contains(&&**it));
         let fresh = Self::default();
         Self {

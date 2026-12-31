@@ -644,8 +644,9 @@ impl Board {
                         div()
                             .truncate()
                             .text_size(small)
+                            .line_height(z(14.))
                             .text_color(muted)
-                            .child(text(agent, "role").to_owned()),
+                            .child(text(agent, "role").to_uppercase()),
                     ),
             )
             .child(
@@ -661,6 +662,7 @@ impl Board {
                     .px(z(6.))
                     .py(z(2.))
                     .text_size(tiny)
+                    .line_height(z(8.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.colors.foreground.opacity(0.75))
                     .child(kit::dot(status.color(theme)).size(z(6.)))
@@ -1263,6 +1265,7 @@ impl Render for Board {
                         .px_2()
                         .py_1()
                         .text_size(theme.typography.text_3xs)
+                        .line_height(px(14.))
                         .text_color(theme.colors.muted_foreground)
                         .child(s::HOW_TO),
                 )
