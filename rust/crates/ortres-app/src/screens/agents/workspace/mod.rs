@@ -13,6 +13,7 @@ pub mod form;
 pub mod lock;
 pub mod providers;
 pub mod queue;
+pub mod rules;
 pub mod team_form;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

@@ -16,6 +16,7 @@ mod strings;
 pub mod tasks;
 pub mod team_edit;
 pub mod team_settings;
+mod toast;
 pub mod workspace;
 
 #[cfg(test)]

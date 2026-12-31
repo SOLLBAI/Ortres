@@ -369,7 +369,7 @@ impl TeamTasks {
         let member = form
             .member
             .show(options, &form.picked, s::MANAGER_ASSIGNS, window, cx)
-            .aria_label(s::MEMBER_POOL);
+            .accessibility_label(s::MEMBER_POOL);
         let star = if form.urgent {
             Icon::new(IconName::StarFill).text_color(colors.warning_foreground)
         } else {

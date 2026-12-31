@@ -1,9 +1,12 @@
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use super::{Button, ButtonSize};
 
 /// The look and meaning of a toast.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -286,15 +289,30 @@ impl ToastManager {
     }
 }
 
+type ActionHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 /// One toast view.
 #[derive(IntoElement)]
 pub struct Toast {
     data: ToastData,
+    on_action: Option<ActionHandler>,
 }
 
 impl Toast {
     pub fn new(data: ToastData) -> Self {
-        Self { data }
+        Self {
+            data,
+            on_action: None,
+        }
+    }
+
+    /// Makes the toast's action a button.
+    pub fn on_action(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_action = Some(Rc::new(handler));
+        self
     }
 
     pub fn data(&self) -> &ToastData {
@@ -368,6 +386,16 @@ impl RenderOnce for Toast {
         }
         row = row.child(body);
         if let Some(action) = self.data.action {
+            if let Some(handler) = self.on_action {
+                return row
+                    .child(
+                        Button::new(format!("{}-action", self.data.id))
+                            .label(action.label)
+                            .size(ButtonSize::Xs)
+                            .on_click(move |event, window, cx| handler(event, window, cx)),
+                    )
+                    .into_any_element();
+            }
             row = row.child(
                 div()
                     .text_sm()

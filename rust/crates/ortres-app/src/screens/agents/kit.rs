@@ -243,6 +243,36 @@ pub fn hint(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> 
     move |window, cx| Tooltip::new(text.clone()).build(window, cx)
 }
 
+/// `PanelSection`: one part of the team panel, set apart by a wide band.
+pub fn panel_section(
+    title: Option<SharedString>,
+    action: Option<AnyElement>,
+    theme: &Theme,
+) -> Div {
+    div()
+        .border_t_4()
+        .border_color(theme.colors.muted)
+        .p_3()
+        .when_some(title, |this, title| {
+            this.child(
+                div()
+                    .mb_2()
+                    .min_h(px(28.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title),
+                    )
+                    .children(action),
+            )
+        })
+}
+
 /// An icon, a title and a line under it in the middle of an empty place.
 pub fn centered(
     icon: IconName,
