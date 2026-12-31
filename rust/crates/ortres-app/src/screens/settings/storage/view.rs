@@ -20,10 +20,10 @@ use crate::screens::settings::connected::{
     Notice, ServerState, holds_scope, ready_config, update_settings,
 };
 use crate::theme::Theme;
+use crate::ui::Control as _;
 use crate::ui::{
-    AlertDialog, Button, ButtonSize, ButtonVariant, Choice, InputField, SettingResetButton,
-    SettingsGroup, SettingsPageContainer, SettingsRow, SettingsSection, SettingsSectionVariant,
-    Spinner, Switch,
+    AlertDialog, Button, ButtonSize, ButtonVariant, Choice, SettingResetButton, SettingsGroup,
+    SettingsPageContainer, SettingsRow, SettingsSection, SettingsSectionVariant, Spinner, Switch,
 };
 
 /// The age a rule starts from when it is switched on, as in the web app.
@@ -666,7 +666,8 @@ impl StorageScreen {
             .gap_2()
             .min_h_11()
             .px_4()
-            .cursor_pointer()
+            .control(Role::Button, title, cx)
+            .aria_expanded(open)
             .child(
                 Icon::new(if open {
                     IconName::ChevronDown
@@ -784,7 +785,7 @@ impl StorageScreen {
         page
     }
 
-    fn cleanup(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsSection {
+    fn cleanup(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> SettingsSection {
         let running = self.model.cleanup_state == CleanupState::Running;
         let now_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)

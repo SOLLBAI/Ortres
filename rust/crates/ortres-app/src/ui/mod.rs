@@ -11,6 +11,7 @@ pub mod button;
 pub mod choice;
 pub mod closing_positioner;
 pub mod combobox;
+pub mod control;
 pub mod dialog;
 pub mod empty;
 pub mod input;
@@ -39,6 +40,7 @@ pub use combobox::{
     ComboboxOption, ComboboxPopup, ComboboxSearchInput, ComboboxSize, ComboboxState,
     ComboboxStatus, ComboboxTrigger, combobox_filter, use_combobox_filter,
 };
+pub use control::Control;
 pub use dialog::{
     AlertDialog, Dialog, DialogAction, DialogFooter, DialogFooterVariant, DialogHeader,
     DialogPanel, DialogTitleSize, DialogVariant,

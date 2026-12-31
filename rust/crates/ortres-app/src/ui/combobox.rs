@@ -6,6 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::closing_positioner::{ClosingPositioner, PopupAlign, PopupPlacement, PopupSide};
+use super::control::Control as _;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -514,6 +515,10 @@ impl RenderOnce for ComboboxItem {
                 this.cursor_pointer()
                     .hover(|style| style.bg(theme.foreground.opacity(0.09)))
             })
+            .when(!self.disabled, |this| {
+                this.control(Role::ListBoxOption, self.label.clone(), cx)
+            })
+            .aria_selected(self.selected)
             .child(div().min_w_0().flex_1().truncate().child(self.label));
         if self.selected && !self.hide_indicator {
             row = row.child(Icon::new(IconName::Check).text_color(theme.muted_foreground));
