@@ -4,6 +4,7 @@
 mod issues;
 pub mod items;
 mod open_in;
+pub use open_in::open_favorite;
 mod pull_requests;
 mod request_rules;
 pub mod row;
@@ -29,7 +30,7 @@ use super::{related, servers};
 use crate::live::commands::{now_ms, twelve_hour};
 use crate::live::{self, Live};
 use crate::screens::thread::git;
-use crate::screens::thread::git::actions::{GitActions, Look};
+use crate::screens::thread::git::actions::GitActions;
 use crate::screens::thread::git::bar::{BranchBar, Shows};
 use crate::screens::thread::git::checkout::Checkout;
 use crate::screens::thread::git::place::Place;
@@ -76,6 +77,8 @@ pub struct DetailsView {
     measured: Option<String>,
     preferences: Value,
     scroll: ScrollHandle,
+    /// The floating card of the page, which is as high as what it says.
+    card: bool,
     _checkout: Option<Subscription>,
     _context: Subscription,
 }
@@ -90,7 +93,7 @@ impl DetailsView {
         let mut this = Self {
             workspace: cx.new(|cx| BranchBar::new(context.clone(), Shows::WorkspaceRow, cx)),
             branch: cx.new(|cx| BranchBar::new(context.clone(), Shows::BranchRow, cx)),
-            actions: cx.new(|cx| GitActions::new(context.clone(), Look::Row, cx)),
+            actions: cx.new(|cx| GitActions::new(context.clone(), cx)),
             requests: cx.new(|cx| PullRequests::new(context.clone(), cx)),
             issues: cx.new(|_| Issues::new()),
             scripts: scripts::row(&context, window, cx),
@@ -105,11 +108,22 @@ impl DetailsView {
             measured: None,
             preferences: Value::Null,
             scroll: ScrollHandle::new(),
+            card: false,
             _checkout: None,
             _context: changed,
         };
         this.follow(cx);
         this
+    }
+
+    pub fn as_card(mut self) -> Self {
+        self.card = true;
+        self
+    }
+
+    /// Whether there is a project or a folder to say anything about.
+    pub fn has_project(&self) -> bool {
+        self.place.project.is_some()
     }
 
     /// The details of the recorded thread, for pictures.
@@ -130,8 +144,7 @@ impl DetailsView {
         };
         this.workspace = bar(Shows::WorkspaceRow, cx);
         this.branch = bar(Shows::BranchRow, cx);
-        this.actions =
-            cx.new(|cx| GitActions::recorded(context.clone(), checkout.clone(), Look::Row, cx));
+        this.actions = cx.new(|cx| GitActions::recorded(context.clone(), checkout.clone(), cx));
         let list = |name: &str| recorded[name].as_array().cloned().unwrap_or_default();
         this.requests.update(cx, |it, _| {
             it.record(&list("pullRequests"), &list("details"))
@@ -467,11 +480,16 @@ impl Render for DetailsView {
         );
         let workspace = self.render_workspace(&theme, cx);
         let version_control = self.render_version_control(&theme, cx);
+        let scroll = self.scroll.clone();
         v_flex()
             .id("thread-details")
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.scroll)
+            .map(|list| {
+                if self.card {
+                    list.w_full()
+                } else {
+                    list.size_full().overflow_y_scroll().track_scroll(&scroll)
+                }
+            })
             .text_color(theme.colors.foreground)
             .children(workspace)
             .children(version_control)

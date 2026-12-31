@@ -20,6 +20,7 @@ use self::strings as s;
 use super::kit::pressable;
 use super::strings as page;
 use super::workspace::Workspace;
+use super::workspace::access;
 use super::workspace::catalog::{self, Capability, capabilities, is_tool_of};
 use super::workspace::document::{flag, list, number, some_text, text, texts};
 use super::workspace::form::{self, EXECUTION_MODES, ROLE_TEMPLATES, mode_label};
@@ -351,7 +352,16 @@ impl AgentFields {
         let options = default_label
             .map(|label| SelectOption::new(TEAM_DEFAULT, label))
             .into_iter()
-            .chain(EXECUTION_MODES.map(|mode| SelectOption::new(mode, mode_label(mode))))
+            .chain(EXECUTION_MODES.map(|mode| {
+                let config = self.workspace.read(cx).config();
+                match access::mode_denial(config, mode) {
+                    None => SelectOption::new(mode, mode_label(mode)),
+                    Some(why) => {
+                        let label = format!("{} ({why})", mode_label(mode));
+                        SelectOption::new(mode, label).disabled(true)
+                    }
+                }
+            }))
             .collect();
         let choice = self.choices.entry("executionMode").or_insert_with(|| {
             Choice::new(false, window, cx, |this: &mut Self, picked, _, cx| {

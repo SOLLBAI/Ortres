@@ -165,3 +165,7 @@ pub const ADD_PROJECT: &str = "Add project";
 pub const RUN_ON: &str = "Run on";
 pub const THIS_DEVICE: &str = "This device";
 pub const MACHINE_FAILED: &str = "Could not switch machine";
+
+/// Under the message box.
+pub const DETACHED_LABEL: &str = "Detached HEAD";
+pub const NOT_A_REPOSITORY: &str = "Not a Git repository";

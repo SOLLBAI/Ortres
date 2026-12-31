@@ -65,7 +65,21 @@ pub fn editors(
     (all, chosen)
 }
 
-fn open(folder: &str, editor: &str, window: &mut Window, cx: &mut Context<DetailsView>) {
+/// Opens `folder` in the editor used last, or the first the server found.
+pub fn open_favorite<T: 'static>(folder: &str, window: &mut Window, cx: &mut Context<T>) {
+    let config = Live::get(cx).and_then(Live::server_config);
+    let available = config.map_or(Value::Null, |config| config["availableEditors"].clone());
+    let last = super::items::preferences(cx)[LAST_EDITOR]
+        .as_str()
+        .map(str::to_owned);
+    if let Some(editor) = editors(&available, last.as_deref()).1
+        && holds(cx, ORCHESTRATION_OPERATE)
+    {
+        open(folder, editor, window, cx);
+    }
+}
+
+fn open<T: 'static>(folder: &str, editor: &str, window: &mut Window, cx: &mut Context<T>) {
     // Forgetting which editor was last is no reason to not open it.
     let _ = live::save_preferences(cx, &[(LAST_EDITOR, json!(editor))]);
     let request = json!({ "cwd": folder, "editor": editor });

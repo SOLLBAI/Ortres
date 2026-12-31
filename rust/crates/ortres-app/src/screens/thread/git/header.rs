@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::h_flex;
+use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -312,8 +313,15 @@ impl Header {
         let trigger = KitButton::new("header-project")
             .icon(IconName::Folder)
             .child(cut(name))
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(px(12.))
+                    .flex_shrink_0(),
+            )
             .ghost()
             .xsmall()
+            .px_0()
+            .gap_1()
             .max_w(px(200.))
             .accessibility_label(strings::CHANGE_PROJECT)
             .tooltip(strings::CHANGE_PROJECT);
@@ -357,6 +365,7 @@ impl Header {
             .child(cut(title.clone()))
             .ghost()
             .xsmall()
+            .px_0()
             .w_full()
             .dropdown_caret(true)
             .accessibility_label(strings::THREAD_ACTIONS.replace("{title}", &title))
@@ -387,7 +396,8 @@ impl Render for Header {
             .aria_label("Thread breadcrumb")
             .flex_1()
             .min_w_0()
-            .gap_1()
+            .gap_3()
+            .font_weight(FontWeight::MEDIUM)
             .overflow_hidden();
         if let Some(name) = self.project_name() {
             row = row.child(self.render_project(name, cx)).child(slash());

@@ -93,9 +93,6 @@ fn offers_only_what_the_page_and_the_server_allow() {
             "action:search-project-contents",
             "action:new-project",
             "action:pull-requests",
-            "action:usage",
-            "action:agents",
-            "action:marketplace",
             "action:more-actions",
         ]
     );

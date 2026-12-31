@@ -20,7 +20,7 @@ use super::strings;
 use crate::data::{DataError, ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
 use crate::live::commands::{detach_sessions, dispatch, holds, notify_failure};
 use crate::live::{self, Live};
-use crate::screens::thread::page::{NewThread, ThreadContext};
+use crate::screens::thread::page::{NewThread, PanelTab, ThreadContext, ThreadEvent};
 use crate::screens::thread::panel::details::row;
 use crate::screens::worktrees::repositories::{self, Repositories};
 use crate::screens::worktrees::strings as words;
@@ -91,10 +91,10 @@ struct OpenPicker {
     _picked: Subscription,
 }
 
-/// How much of the bar is drawn: all of it in the header, one row each in the details.
+/// How much of the bar is drawn: all of it under the message box, one row each in the details.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shows {
-    Bar,
+    Strip,
     WorkspaceRow,
     BranchRow,
 }
@@ -189,7 +189,7 @@ impl BranchBar {
     /// The project whose repositories the user can choose from (`offersRepositoryChoice`).
     fn repositories_of<'a>(&self, place: &'a Place) -> Option<&'a str> {
         let project = place.project.as_ref()?;
-        let offers = self.shows == Shows::Bar && place.thread.is_none();
+        let offers = self.shows == Shows::Strip && place.thread.is_none();
         (offers && place.tracks_folders()).then(|| project.id())
     }
 
@@ -817,6 +817,65 @@ impl BranchBar {
             .into_any_element()
     }
 
+    /// `ComposerWorkspaceStatus`; a click opens the workspace in the thread's details.
+    fn render_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let local = self.checkout.as_ref().and_then(|it| it.read(cx).local());
+        let is_repo = match local {
+            _ if self.place.is_scratch() => false,
+            Some(local) => local.is_repo,
+            None => return None,
+        };
+        let color = theme.colors.muted_foreground.opacity(0.7);
+        let mark = |icon: IconName| Icon::new(icon).size(px(12.)).flex_shrink_0();
+        let content = h_flex().min_w_0().gap_1p5().text_xs().text_color(color);
+        let (label, content) = if is_repo {
+            let (icon, workspace) = if self.place.worktree_path.is_some() {
+                (IconName::FolderGit2, strings::CURRENT_WORKTREE)
+            } else {
+                (IconName::FolderGit, strings::CURRENT_CHECKOUT)
+            };
+            let (head, branch) = match self.branch(cx) {
+                Some(branch) => (IconName::GitBranch, branch),
+                None => (
+                    IconName::GitCommitHorizontal,
+                    strings::DETACHED_LABEL.to_owned(),
+                ),
+            };
+            let label = format!("{branch} · {workspace}");
+            let content = content
+                .child(mark(head))
+                .child(div().min_w_0().truncate().child(branch))
+                .child("·")
+                .child(mark(icon))
+                .child(div().flex_shrink_0().child(workspace));
+            (label, content)
+        } else {
+            let content = content
+                .child(mark(IconName::Folder))
+                .child(strings::NOT_A_REPOSITORY);
+            (strings::NOT_A_REPOSITORY.to_owned(), content)
+        };
+        let context = self.context.clone();
+        let button = KitButton::new("thread-workspace-status")
+            .ghost()
+            .xsmall()
+            .max_w_full()
+            .accessibility_label(label)
+            .child(content)
+            .on_click(move |_, _, cx| {
+                context.update(cx, |_, cx| {
+                    cx.emit(ThreadEvent::OpenPanel(PanelTab::Details));
+                });
+            });
+        Some(
+            div()
+                .flex()
+                .justify_center()
+                .child(button)
+                .into_any_element(),
+        )
+    }
+
     fn render_workspace(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let label = self.workspace_label();
         let icon = if self.place.new_worktree {
@@ -1093,7 +1152,7 @@ impl Render for BranchBar {
         let branch = shown && is_repo && self.shows != Shows::WorkspaceRow;
         // The details put the machine into the workspace's row.
         let in_row = self.shows == Shows::WorkspaceRow && self.machines.is_shown();
-        let machine = (self.shows == Shows::Bar)
+        let machine = (self.shows == Shows::Strip)
             .then(|| self.render_machine(&theme, cx))
             .flatten();
         let repositories = self.repositories.clone();
@@ -1110,9 +1169,25 @@ impl Render for BranchBar {
                 words::FROM_BRANCH.replace("{branch}", &base)
             }
         });
-        h_flex()
+        let strip = self.shows == Shows::Strip;
+        // A thread that was sent only says where it works.
+        if strip && self.place.thread.is_some() {
+            let status = self.render_status(&theme, cx);
+            let Some(machine) = machine else {
+                return status.unwrap_or_else(|| Empty.into_any_element());
+            };
+            let row = h_flex().w_full().min_w_0().justify_center().gap_2();
+            return row.child(machine).children(status).into_any_element();
+        }
+        if strip && !shown && machine.is_none() {
+            return Empty.into_any_element();
+        }
+        let bar = h_flex()
             .min_w_0()
-            .when(self.shows != Shows::Bar, |bar| bar.w_full())
+            .w_full()
+            .when(strip, |bar| {
+                bar.px_2().text_color(theme.colors.muted_foreground)
+            })
             .gap_1()
             .text_sm()
             .children(machine)
@@ -1133,6 +1208,14 @@ impl Render for BranchBar {
                     .text_color(theme.colors.muted_foreground)
                     .child(base)
             }))
-            .when(branch, |bar| bar.child(self.render_branch(cx)))
+            .when(branch, |bar| {
+                bar.child(
+                    div()
+                        .min_w_0()
+                        .when(strip, |end| end.ml_auto())
+                        .child(self.render_branch(cx)),
+                )
+            });
+        bar.into_any_element()
     }
 }

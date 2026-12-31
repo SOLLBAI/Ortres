@@ -115,6 +115,7 @@ fn read_only_connections_never_signal_or_change_background_activity() {
     let (actions, on_action) = sink();
     let mut model = DiagnosticsModel::recorded();
     model.can_maintain = false;
+    model.can_write_settings = false;
     model.signal_process(4200, 1, "SIGINT", &on_action);
     model.set_background(
         &[("backgroundActivityProfile", json!("performance"))],

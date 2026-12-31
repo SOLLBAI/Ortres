@@ -172,8 +172,8 @@ impl SettingsNav {
             .id(ElementId::Name(id))
             .w_full()
             .gap_2()
-            .px_2()
-            .rounded(self.theme.sizes.radius_md)
+            .px_2p5()
+            .rounded(self.theme.sizes.radius_lg)
             .text_sm()
             .hover(move |row| row.bg(hover))
     }
@@ -182,24 +182,25 @@ impl SettingsNav {
         let colors = &self.theme.colors;
         let label = model::label(path).unwrap_or_default();
         let active = model::is_active(&self.path, path);
+        let muted = colors.sidebar_muted_foreground.opacity(0.8);
         let row = self
             .row(path.into())
             .control(Role::Button, label, cx)
             .aria_selected(active)
             .h_8()
             .when(compact, |row| row.justify_center())
-            .text_color(colors.sidebar_muted_foreground)
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(muted)
             .when(active, |row| {
                 row.bg(colors.sidebar_row_active)
                     .text_color(colors.sidebar_foreground)
-                    .font_weight(FontWeight::MEDIUM)
             })
             .when_some(self.stops.get(path), |row, stop| row.track_focus(stop))
-            .child(
-                entry_icon(path)
-                    .size(px(16.))
-                    .text_color(colors.sidebar_icon_color),
-            )
+            .child(entry_icon(path).size(px(16.)).text_color(if active {
+                colors.sidebar_foreground
+            } else {
+                muted
+            }))
             .when(!compact, |row| {
                 row.child(div().min_w_0().truncate().child(label))
             })
@@ -212,7 +213,7 @@ impl SettingsNav {
 
     fn entries(&self, compact: bool, cx: &mut Context<Self>) -> Div {
         let available = self.available();
-        let muted = self.theme.colors.sidebar_muted_foreground;
+        let muted = self.theme.colors.sidebar_muted_foreground.opacity(0.8);
         let border = self.theme.colors.sidebar_border;
         let mut groups = Vec::new();
         for (index, group) in model::GROUPS.iter().enumerate() {
@@ -232,6 +233,7 @@ impl SettingsNav {
                     column.child(
                         div()
                             .px_2()
+                            .h_4()
                             .text_xs()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(muted)
@@ -253,6 +255,8 @@ impl SettingsNav {
             .h_8()
             .gap_2()
             .px_2()
+            .text_sm()
+            .font_weight(FontWeight::MEDIUM)
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step(false, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step(true, cx)))
             .capture_action(cx.listener(|this, _: &Escape, window, cx| {
@@ -281,10 +285,12 @@ impl SettingsNav {
                     .into_any_element()
             } else {
                 div()
-                    .px_1p5()
+                    .size_5()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .rounded(self.theme.sizes.radius_sm)
-                    .border_1()
-                    .border_color(self.theme.colors.sidebar_border)
+                    .bg(self.theme.colors.sidebar_foreground.opacity(0.07))
                     .text_xs()
                     .text_color(muted)
                     .child("/")

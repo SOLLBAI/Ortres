@@ -71,6 +71,8 @@ pub(crate) fn run(
         teams::Teams::shared(cx);
         app::window::keep(cx);
         app::tray::start(cx);
+        // Also for a start without a window.
+        shell::notifications::shared(cx);
         if !options.background {
             app::window::open(cx);
         }
