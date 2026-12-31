@@ -230,9 +230,9 @@ impl PullRequestScreen {
         cx.notify();
     }
 
-    fn drafts_file(&self, cx: &App) -> Option<(std::path::PathBuf, String)> {
+    fn drafts_file(&self, name: &str, cx: &App) -> Option<(std::path::PathBuf, String)> {
         let reference = self.reference.as_ref()?;
-        let path = live::Live::get(cx)?.preferences().beside(drafts::FILE)?;
+        let path = live::Live::get(cx)?.preferences().beside(name)?;
         let key = drafts::key(
             &reference.project_id,
             reference.host.as_deref(),
@@ -244,7 +244,7 @@ impl PullRequestScreen {
 
     /// The comments that waited for this pull request's review when the app was closed.
     pub(super) fn restore_pending(&mut self, cx: &mut Context<Self>) {
-        self.code.pending = match self.drafts_file(cx) {
+        self.code.pending = match self.drafts_file(drafts::FILE, cx) {
             Some((path, key)) => drafts::load(&path, &key),
             None => Vec::new(),
         };
@@ -252,10 +252,32 @@ impl PullRequestScreen {
     }
 
     pub(super) fn keep_pending(&mut self, cx: &mut Context<Self>) {
-        let Some((path, key)) = self.drafts_file(cx) else {
+        let Some((path, key)) = self.drafts_file(drafts::FILE, cx) else {
             return;
         };
         if let Err(error) = drafts::store(&path, &key, &self.code.pending) {
+            let reason = Some(error.to_string());
+            self.toast(ToastType::Error, copy::COMMENT_NOT_KEPT, reason, cx);
+        }
+    }
+
+    /// The review summary typed before the app was closed.
+    pub(in crate::screens::pull_requests) fn kept_summary(&self, cx: &App) -> String {
+        match self.drafts_file(drafts::SUMMARIES, cx) {
+            Some((path, key)) => drafts::load_summary(&path, &key),
+            None => String::new(),
+        }
+    }
+
+    pub(in crate::screens::pull_requests) fn keep_summary(
+        &mut self,
+        summary: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((path, key)) = self.drafts_file(drafts::SUMMARIES, cx) else {
+            return;
+        };
+        if let Err(error) = drafts::store_summary(&path, &key, summary) {
             let reason = Some(error.to_string());
             self.toast(ToastType::Error, copy::COMMENT_NOT_KEPT, reason, cx);
         }

@@ -2596,6 +2596,8 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
                 require_scope(&scopes, "orchestration:operate")?;
                 let write = workspace_write(tag, &payload)
                     .ok_or_else(|| hand_back_because(HandBack::Gate))?;
+                // The write holds its own copy of the document.
+                drop(payload);
                 crate::team_workspace_service::write(&tables, &node, Caller::Client, write).await
             }
             .boxed()
