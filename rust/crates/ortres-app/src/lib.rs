@@ -60,6 +60,7 @@ pub(crate) fn run(
     application.on_reopen(app::window::open);
     application.run(move |cx| {
         gpui_kit::init(cx);
+        theme::load_fonts(cx);
         // What the system files the app's notifications under.
         cx.set_app_identity("com.sollbai.ortres", "Ortres");
         ortres_client::connection::trust_certificates(|| {
