@@ -5,17 +5,17 @@
 //!   never name a colour or font themselves.
 //! - `data/` is the only way to the server, through `ortres-client`.
 //! - `shell/` has the navigation, rail and title bar. Every screen has its folder under
-//!   `screens/`; the window opened here is the single application window and lives until the
-//!   user closes it.
+//!   `screens/`; the window opened here is the single application window.
 //! - The `shots` program draws the screens for their pictures. Never use a real profile or
 //!   account, and keep secrets, names and paths out of recorded data and pictures.
 //! - `ortres-desktop` (egui) stays untouched until Z3 switches over. Nothing here may import it.
 //!
 //! Window lifecycle: `run` initialises GPUI Kit once, then `open_app_window` opens one window.
 //! `gpui_kit::open_window` returns a task; keep it (or detach it) because dropping it cancels the
-//! open. Closing the last window ends the application; tests close through `Window::remove_window`
-//! and assert that no windows remain. Tests use the `test-support` dev feature and the gpui-kit
-//! test platform (headless), so they run on CI without a desktop session.
+//! open. What closing the window means is decided in `app::window`; tests close through
+//! `Window::remove_window` and assert that no windows remain. Tests use the `test-support`
+//! dev feature and the gpui-kit test platform (headless), so they run on CI without a desktop
+//! session.
 
 #![cfg_attr(
     test,
@@ -49,46 +49,45 @@ pub fn open_app_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<She
 }
 
 /// Run the native application. The assets and `gpui_kit::init` are set up before the window is
-/// opened, as every foundation screen expects. Closing the window returns from this call cleanly.
+/// opened, as every foundation screen expects. It returns when the app quits.
 pub(crate) fn run(
     options: live::Options,
     plan: Option<app::local_server::Plan>,
     mut requests: UnboundedReceiver<app::instance::Request>,
 ) {
-    gpui_kit::application()
-        .with_assets(ui::Assets)
-        .run(move |cx| {
-            gpui_kit::init(cx);
-            // What the system files the app's notifications under.
-            cx.set_app_identity("com.sollbai.ortres", "Ortres");
-            ortres_client::connection::trust_certificates(|| {
-                rustls_native_certs::load_native_certs().certs
-            });
-            live::Live::start(&options, cx);
-            cx.activate(true);
-            open_app_window(cx).detach_and_log_err(cx);
-            if let Some(plan) = plan {
-                app::own_server::start(plan, cx);
-            }
-            cx.spawn(async move |cx| {
-                while let Some(request) = requests.recv().await {
-                    cx.update(|cx| take(request, cx));
-                }
-            })
-            .detach();
+    let application = gpui_kit::application().with_assets(ui::Assets);
+    // A click on the Dock icon of macOS.
+    application.on_reopen(app::window::open);
+    application.run(move |cx| {
+        gpui_kit::init(cx);
+        // What the system files the app's notifications under.
+        cx.set_app_identity("com.sollbai.ortres", "Ortres");
+        ortres_client::connection::trust_certificates(|| {
+            rustls_native_certs::load_native_certs().certs
         });
+        live::Live::start(&options, cx);
+        app::window::keep(cx);
+        app::tray::start(cx);
+        if !options.background {
+            app::window::open(cx);
+        }
+        if let Some(plan) = plan {
+            app::own_server::start(plan, cx);
+        }
+        cx.spawn(async move |cx| {
+            while let Some(request) = requests.recv().await {
+                cx.update(|cx| take(request, cx));
+            }
+        })
+        .detach();
+    });
 }
 
 /// What a later start of the app asks of this one.
 fn take(request: app::instance::Request, cx: &mut App) {
     use app::instance::Request;
     match request {
-        Request::Open => {
-            cx.activate(true);
-            for window in cx.windows() {
-                let _ = window.update(cx, |_, window, _| window.activate_window());
-            }
-        }
+        Request::Open => app::window::open(cx),
         Request::Stay => {}
         Request::Quit => cx.quit(),
     }

@@ -14,7 +14,7 @@ pub struct ServerTarget {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error(
     "Usage: ortres-app [--server <address> --token-file <path>]\n       \
-     ortres-app [--home <folder>] [--quit]"
+     ortres-app [--home <folder>] [--background] [--quit]"
 )]
 pub struct Usage;
 
@@ -24,6 +24,8 @@ pub struct Options {
     pub target: Option<ServerTarget>,
     /// The data folder of its own server.
     pub home: Option<PathBuf>,
+    /// Starts without a window, as a start at login does.
+    pub background: bool,
     /// Has the running app of the data folder quit, and starts none.
     pub quit: bool,
 }
@@ -32,6 +34,7 @@ impl Options {
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, Usage> {
         let (mut address, mut token_file) = (None, None);
         let (mut home, mut quit, mut without_node) = (None, false, false);
+        let mut background = false;
         let mut args = args.into_iter();
         while let Some(name) = args.next() {
             let mut value = || args.next().ok_or(Usage);
@@ -41,6 +44,7 @@ impl Options {
                 "--home" => home = Some(PathBuf::from(value()?)),
                 // Every server is ortresd alone; installed shortcuts still say so.
                 "--without-node" => without_node = true,
+                "--background" => background = true,
                 "--quit" => quit = true,
                 _ => return Err(Usage),
             }
@@ -56,6 +60,11 @@ impl Options {
         if target.is_some() && (home.is_some() || quit || without_node) {
             return Err(Usage);
         }
-        Ok(Self { target, home, quit })
+        Ok(Self {
+            target,
+            home,
+            background,
+            quit,
+        })
     }
 }
