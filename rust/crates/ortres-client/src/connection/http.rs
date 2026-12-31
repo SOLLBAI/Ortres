@@ -33,6 +33,8 @@ pub enum HttpError {
     NotFound { reason: String },
     #[error("The environment failed to answer this request ({reason}).")]
     Internal { reason: String },
+    #[error("Pull request operation {operation} failed: {detail}")]
+    PullRequest { operation: String, detail: String },
     #[error("This device is waiting for approval on the host.")]
     ApprovalPending,
     #[error("Remote environment endpoint {url} timed out after {timeout_ms}ms.")]
@@ -59,6 +61,10 @@ impl HttpError {
             "EnvironmentRequestInvalidError" => Self::RequestInvalid { reason: reason()? },
             "EnvironmentResourceNotFoundError" => Self::NotFound { reason: reason()? },
             "EnvironmentInternalError" => Self::Internal { reason: reason()? },
+            "PullRequestOperationError" => Self::PullRequest {
+                operation: text("operation")?,
+                detail: text("detail")?,
+            },
             "EnvironmentConnectApprovalPendingError" => Self::ApprovalPending,
             _ => return None,
         })
@@ -101,7 +107,7 @@ impl HttpError {
             Self::Timeout { .. } => transient(Transient::Timeout, &own),
             Self::Fetch { .. } => transient(Transient::Network, &own),
             Self::ApprovalPending => transient(Transient::ApprovalPending, &own),
-            Self::InvalidJson { .. } | Self::UndeclaredStatus { .. } => {
+            Self::PullRequest { .. } | Self::InvalidJson { .. } | Self::UndeclaredStatus { .. } => {
                 transient(Transient::RemoteUnavailable, &own)
             }
         }
@@ -129,6 +135,7 @@ impl EnvironmentHttp {
         &self,
         method: Method,
         url: Url,
+        body: Option<&Value>,
         authorized: bool,
         timeout: Duration,
     ) -> Result<Value, HttpError> {
@@ -139,6 +146,11 @@ impl EnvironmentHttp {
                 ORCHESTRATION_PROTOCOL_HEADER,
                 ORCHESTRATION_PROTOCOL_VERSION_TEXT,
             );
+        }
+        if let Some(body) = body {
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.to_string());
         }
         let exchange = async {
             let response = request.send().await?;
@@ -178,7 +190,19 @@ impl EnvironmentHttp {
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
-        self.send(Method::GET, url, true, timeout).await
+        self.send(Method::GET, url, None, true, timeout).await
+    }
+
+    /// A POST of JSON on an authenticated route, such as the diff of a pull request.
+    pub async fn post(
+        &self,
+        segments: &[&str],
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<Value, HttpError> {
+        let url = self.endpoint.url(segments);
+        self.send(Method::POST, url, Some(body), true, timeout)
+            .await
     }
 
     /// Reads a file behind the signed `relativeUrl` of `assets.createUrl`. That URL is the
@@ -274,7 +298,7 @@ impl EnvironmentHttp {
 
     async fn descriptor_within(&self, timeout: Duration) -> Result<Value, HttpError> {
         let url = self.endpoint.url(&[".well-known", "t3", "environment"]);
-        self.send(Method::GET, url, false, timeout).await
+        self.send(Method::GET, url, None, false, timeout).await
     }
 
     /// `fetchRemoteEnvironmentDescriptor`; public, so it sends no credential.
@@ -304,6 +328,7 @@ impl EnvironmentHttp {
             self.send(
                 Method::POST,
                 self.endpoint.url(segments),
+                None,
                 true,
                 REQUEST_TIMEOUT,
             )
