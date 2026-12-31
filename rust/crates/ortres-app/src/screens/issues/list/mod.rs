@@ -1551,7 +1551,7 @@ fn toolbar(state: &ScreenState) -> ToolbarView {
         if state.search.who == Involvement::Assigned {
             s::ME.to_owned()
         } else {
-            s::ALL.to_owned()
+            s::ANYONE.to_owned()
         }
     });
     // "All" and the only tracker leave nothing to choose.

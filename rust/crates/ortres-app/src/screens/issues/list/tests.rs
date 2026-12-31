@@ -207,7 +207,7 @@ fn every_string_is_verbatim_from_the_web_sources() {
     }
     let assigned_vox = [
         s::ME,
-        s::ALL,
+        s::ANYONE,
         s::SEARCH_PEOPLE,
         s::PEOPLE_COULD_NOT_BE_READ,
         s::MORE_PEOPLE,
