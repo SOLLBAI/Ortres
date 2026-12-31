@@ -161,7 +161,9 @@ fn a_changed_snooze_option_is_sent_once_with_the_others(cx: &mut TestAppContext)
         cx.add_window_view(|window, cx| ChatScreen::new(Panel::Threads, window, cx));
     window.run_until_parked();
     screen.update_in(window, |screen, _, cx| {
-        let key = screen.snooze.rows[0].key;
+        // The rows are in the order they wake, which depends on the hour of the day.
+        let hour = screen.snooze.rows.iter().find(|it| it.preset == after(60));
+        let key = hour.unwrap().key;
         screen.edit_snooze(key, cx, |row| row.set_amount(2, 1));
         screen.edit_snooze(key, cx, |row| row.set_amount(2, 1));
     });
