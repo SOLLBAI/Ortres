@@ -12,7 +12,6 @@ pub const PULL_REQUESTS: &str = "Pull requests";
 pub const COUNTS: &str = "{open} open · {linked} linked";
 pub const SYNCED: &str = "synced {time}";
 pub const WAITING: &str = "Waiting for host state";
-pub const WATCHING: &str = "Watching";
 pub const ACTIONS: &str = "Actions for #{number}";
 pub const COPY_LINK: &str = "Copy link";
 pub const OPEN: &str = "Open";
