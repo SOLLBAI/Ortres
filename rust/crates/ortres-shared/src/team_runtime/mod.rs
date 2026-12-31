@@ -27,3 +27,7 @@ pub mod turn;
 pub mod user_rules;
 pub mod words;
 pub mod workflow;
+
+#[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+mod web_calls;
