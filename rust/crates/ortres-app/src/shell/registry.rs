@@ -1354,8 +1354,8 @@ pub fn route_matches(pattern: &str, pathname: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::shortcuts::{DEFAULT_SHORTCUTS, binding_for_command};
     use super::*;
+    use crate::screens::settings::keybindings::default_bindings;
     use std::path::Path;
 
     fn screens_in_group(group: ScreenGroup) -> usize {
@@ -1419,17 +1419,15 @@ mod tests {
 
     #[test]
     fn every_shortcut_command_has_a_default_binding() {
+        let defaults = default_bindings();
         for screen in SCREENS {
             for command in screen.shortcuts {
                 assert!(
-                    binding_for_command(command).is_some(),
+                    defaults.iter().any(|binding| binding.command == *command),
                     "{} names unknown shortcut command {command}",
                     screen.id
                 );
             }
-        }
-        for binding in DEFAULT_SHORTCUTS {
-            assert!(!binding.command.is_empty());
         }
     }
 

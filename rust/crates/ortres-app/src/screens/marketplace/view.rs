@@ -25,8 +25,10 @@ use super::{
 use crate::data::ORCHESTRATION_OPERATE;
 use crate::live::commands::{Question, ask, holds, notify, notify_failure, reason};
 use crate::live::{self, Live};
+use crate::screens::settings::skills::SkillsScreen;
 use crate::shell::Kept;
 use crate::theme::Theme;
+use crate::ui::Control as _;
 use crate::ui::{
     Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Empty,
     EmptyMediaVariant, InputField, Spinner, Switch,
@@ -103,6 +105,8 @@ pub struct MarketplaceView {
     focus: FocusHandle,
     window: AnyWindowHandle,
     recorded: bool,
+    /// The library under Installed, made when that section is first shown.
+    library: Option<Entity<SkillsScreen>>,
     _watch: Vec<Subscription>,
     _credential_watch: Vec<Subscription>,
     _follow: Option<Task<()>>,
@@ -129,6 +133,7 @@ impl MarketplaceView {
             focus: cx.focus_handle(),
             window: window.window_handle(),
             recorded: false,
+            library: None,
             _watch: vec![typed],
             _credential_watch: Vec::new(),
             _follow: None,
@@ -242,6 +247,11 @@ impl MarketplaceView {
                 "marketplace.subscribe",
                 json!({}),
                 |this, snapshot, cx| {
+                    if this.snapshot != snapshot
+                        && let Some(library) = &this.library
+                    {
+                        library.update(cx, SkillsScreen::rescan);
+                    }
                     this.show(snapshot);
                     cx.notify();
                 },
@@ -260,6 +270,21 @@ impl MarketplaceView {
             }
             cx.notify();
         });
+    }
+
+    fn library(&mut self, cx: &mut Context<Self>) -> Entity<SkillsScreen> {
+        let recorded = self.recorded;
+        self.library
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    if recorded {
+                        SkillsScreen::recorded(cx).embedded()
+                    } else {
+                        SkillsScreen::new(cx).embedded()
+                    }
+                })
+            })
+            .clone()
     }
 
     fn environment_label(&self) -> Option<String> {

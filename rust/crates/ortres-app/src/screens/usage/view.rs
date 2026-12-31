@@ -16,6 +16,7 @@ use super::*;
 use crate::live::commands::{holds, now_ms, reason};
 use crate::live::{self, Live};
 use crate::shell::Kept;
+use crate::ui::Control as _;
 use crate::ui::{
     ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs, Skeleton, SkeletonShape,
     ToastPosition, ToastStack,
@@ -868,7 +869,7 @@ impl UsageScreen {
                 )
                 .py_2p5()
                 .id(("usage-model", index))
-                .cursor_pointer()
+                .control(Role::Button, model.model.clone(), cx)
                 .hover(move |row| row.bg(hover))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let open = this.model.selected_model_key.as_ref() == Some(&chosen);

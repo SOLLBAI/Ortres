@@ -23,6 +23,7 @@ use crate::data::PROVIDERS_MANAGE;
 use crate::live::Live;
 use crate::live::commands::{Question, ask, holds, reason};
 use crate::theme::Theme;
+use crate::ui::Control as _;
 use crate::ui::{IconButton, Spinner};
 
 pub const SCREEN_ID: &str = "U8";
@@ -262,8 +263,7 @@ impl Updates {
                     .gap_2()
                     .px_2()
                     .py_1p5()
-                    .cursor_pointer()
-                    .aria_label(description.clone())
+                    .control(Role::Button, description.clone(), cx)
                     .tooltip(move |window, cx| {
                         gpui_kit::component::tooltip::Tooltip::new(description.clone())
                             .build(window, cx)
@@ -298,6 +298,7 @@ impl Updates {
         };
         h_flex()
             .id("update-providers")
+            .control(Role::Button, label.clone(), cx)
             .w_full()
             .min_h_7()
             .gap_2()
@@ -306,7 +307,6 @@ impl Updates {
             .bg(colors.sidebar_control_surface)
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
-            .cursor_pointer()
             .hover(move |row| row.bg(colors.sidebar_row_hover))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.confirm(candidates.clone(), window, cx);

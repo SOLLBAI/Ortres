@@ -31,6 +31,8 @@ enum Scan {
 }
 
 pub struct SkillsScreen {
+    /// Drawn inside another page (Marketplace → Installed), which scrolls it.
+    embedded: bool,
     is_recorded: bool,
     scan: Scan,
     marketplace: Value,
@@ -62,6 +64,7 @@ fn project_roots(cx: &App) -> Value {
 impl SkillsScreen {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut this = Self {
+            embedded: false,
             is_recorded: false,
             scan: Scan::Waiting,
             marketplace: Value::Null,
@@ -86,6 +89,18 @@ impl SkillsScreen {
             marketplace: recorded["marketplace"].take(),
             scan: Scan::Done(recorded["library"].take()),
             ..Self::new(cx)
+        }
+    }
+
+    pub fn embedded(mut self) -> Self {
+        self.embedded = true;
+        self
+    }
+
+    /// Scans again after the marketplace installed or removed something.
+    pub fn rescan(&mut self, cx: &mut Context<Self>) {
+        if !self.is_recorded && !matches!(self.scan, Scan::Waiting) {
+            self.load(cx);
         }
     }
 
@@ -564,8 +579,9 @@ impl Render for SkillsScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let root = div()
-            .size_full()
-            .bg(theme.colors.background)
+            .when(!self.embedded, |root| {
+                root.size_full().bg(theme.colors.background)
+            })
             .text_color(theme.colors.foreground);
         if !self.is_recorded
             && let Some(notice) = ServerState::read(cx).notice()
@@ -613,16 +629,21 @@ impl Render for SkillsScreen {
                 }
             }
         }
-        let mut page = SettingsPageContainer::new("skills-page");
+        let mut parts = Vec::new();
         if let Some(notice) = &self.notice {
-            page = page.child(notice.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
-                this.notice = None;
-                cx.notify();
-            })));
+            parts.push(
+                notice
+                    .alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                        this.notice = None;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
         }
-        page = page.child(skills).child(servers);
+        parts.push(skills.into_any_element());
+        parts.push(servers.into_any_element());
         if let Some(failure) = failure {
-            page = page.child(
+            parts.push(
                 div()
                     .rounded(px(10.))
                     .border_1()
@@ -632,15 +653,22 @@ impl Render for SkillsScreen {
                     .py_2()
                     .text_xs()
                     .text_color(theme.colors.destructive)
-                    .child(failure),
+                    .child(failure)
+                    .into_any_element(),
             );
+        }
+        if self.embedded {
+            return root.flex().flex_col().gap_8().children(parts);
         }
         root.child(
             div()
                 .id("settings-skills")
                 .size_full()
                 .overflow_y_scroll()
-                .child(page),
+                .child(parts.into_iter().fold(
+                    SettingsPageContainer::new("skills-page"),
+                    SettingsPageContainer::child,
+                )),
         )
     }
 }

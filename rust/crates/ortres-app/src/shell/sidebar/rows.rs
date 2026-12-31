@@ -23,6 +23,8 @@ use crate::ui::{
 
 const ROW_HEIGHT: f32 = 36.0;
 /// Lines a title up with the folder's name, past its icon.
+/// Room for the two actions of a thread, which take the place of its status.
+const ACTIONS_WIDTH: f32 = 52.;
 const NESTED_INSET: f32 = 36.0;
 /// Shorter than its place in the list, whose rows are all as high as a thread.
 const FOLDER_HEIGHT: f32 = 32.0;
@@ -203,6 +205,8 @@ impl SidebarView {
         Some(match entry {
             Entry::Project { .. } => self.render_folder(row, entry, cx),
             Entry::Snoozed { count, expanded } => row
+                .role(Role::Button)
+                .aria_label(format!("{} {count}", strings::SNOOZED_SHELF))
                 .text_color(theme.colors.sidebar_muted_foreground)
                 .aria_expanded(expanded)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -229,6 +233,8 @@ impl SidebarView {
                     strings::OLDER.replace("{count}", &count.to_string())
                 };
                 row.pl(px(NESTED_INSET))
+                    .role(Role::Button)
+                    .aria_label(text.clone())
                     .text_color(theme.colors.sidebar_muted_foreground)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.load_older(scope.clone(), &project_ids, cx);
@@ -282,6 +288,7 @@ impl SidebarView {
             });
         });
         row.h(px(FOLDER_HEIGHT))
+            .role(Role::Button)
             .aria_label(name)
             .aria_expanded(!collapsed)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(&key, cx)))
@@ -392,7 +399,10 @@ impl SidebarView {
             }
         };
         let click = id.clone();
-        row.aria_label(format!("{}, {label}", thread.title))
+        let is_woke = thread.woke && thread.status == Status::Ready;
+        row.role(Role::Button)
+            .aria_label(format!("{}, {label}", thread.title))
+            .aria_selected(open)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_thread_click(&click, event, window, cx);
             }))
@@ -417,22 +427,36 @@ impl SidebarView {
                     cx,
                 ))
             })
-            .child(self.render_status(thread, label, tone, cx))
             .child(
+                // The actions lie over the status and are drawn from the start: the engine panics
+                // when a hover changes `display`.
                 h_flex()
-                    .hidden()
+                    .relative()
+                    .h_full()
+                    .flex_shrink_0()
                     .gap_1()
-                    .group_hover("sidebar-row", |actions| actions.flex())
-                    .children(self.quick_action(thread, cx))
+                    .justify_end()
+                    .when(!is_woke, |end| end.min_w(px(ACTIONS_WIDTH)))
+                    .child(self.render_status(thread, label, tone, cx))
                     .child(
-                        KitButton::new("thread-actions")
-                            .icon(IconName::Ellipsis)
-                            .ghost()
-                            .xsmall()
-                            .tab_stop(false)
-                            .accessibility_label(strings::THREAD_ACTIONS)
-                            .tooltip(strings::THREAD_ACTIONS)
-                            .dropdown_menu(menu.clone()),
+                        h_flex()
+                            .when(!is_woke, |actions| {
+                                actions.absolute().right_0().top_0().bottom_0()
+                            })
+                            .invisible()
+                            .gap_1()
+                            .group_hover("sidebar-row", |actions| actions.visible())
+                            .children(self.quick_action(thread, cx))
+                            .child(
+                                KitButton::new("thread-actions")
+                                    .icon(IconName::Ellipsis)
+                                    .ghost()
+                                    .xsmall()
+                                    .tab_stop(false)
+                                    .accessibility_label(strings::THREAD_ACTIONS)
+                                    .tooltip(strings::THREAD_ACTIONS)
+                                    .dropdown_menu(menu.clone()),
+                            ),
                     ),
             )
             .context_menu(menu)
@@ -468,7 +492,7 @@ impl SidebarView {
             .gap_1()
             .text_xs()
             .text_color(tone.color(theme))
-            .group_hover("sidebar-row", |label| label.hidden())
+            .group_hover("sidebar-row", |label| label.invisible())
             .when(thread.wake_ms.is_some(), |row| {
                 row.child(Icon::new(IconName::AlarmClock).size(px(12.)))
             })

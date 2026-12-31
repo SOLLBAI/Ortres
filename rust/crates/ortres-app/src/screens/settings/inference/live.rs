@@ -116,6 +116,10 @@ impl InferenceScreen {
             cx.notify();
             return;
         };
+        self.snapshots_raw = config["inferenceServers"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
         let mut model = server_model(&config);
         model.can_write = can("server.updateSettings", cx) || holds_scope("providers:manage", cx);
         model.can_refresh = can("server.refreshInferenceServers", cx);
@@ -129,8 +133,26 @@ impl InferenceScreen {
         if !self.listed {
             self.listed = true;
             self.list_engines(false, cx);
+            self.read_usage(cx);
         }
         cx.notify();
+    }
+
+    /// What the gateway recorded of the last day's requests, for the server rows.
+    fn read_usage(&mut self, cx: &mut Context<Self>) {
+        if !can("server.getInferenceUsage", cx) {
+            return;
+        }
+        live::call(
+            cx,
+            "server.getInferenceUsage",
+            json!({ "window": "24h" }),
+            |this: &mut Self, result, cx| {
+                // Without an answer the rows leave the lines out, as the web app does.
+                this.usage = result.ok();
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn list_engines(&mut self, fresh: bool, cx: &mut Context<Self>) {
@@ -296,6 +318,7 @@ impl InferenceScreen {
         if self.live.is_none() {
             return;
         }
+        self.read_usage(cx);
         live::call(
             cx,
             "server.refreshInferenceServers",
@@ -304,6 +327,10 @@ impl InferenceScreen {
                 this.model.refreshing = false;
                 match result {
                     Ok(value) => {
+                        this.snapshots_raw = value["inferenceServers"]
+                            .as_array()
+                            .cloned()
+                            .unwrap_or_default();
                         this.model.snapshots =
                             server_model(&json!({ "inferenceServers": value["inferenceServers"] }))
                                 .snapshots;
@@ -380,6 +407,36 @@ impl InferenceScreen {
         }
     }
 
+    /// Asks the server to read the reference, so a typo shows here and not at the first request.
+    pub(super) fn check_secret(&mut self, cx: &mut Context<Self>) {
+        let Some(Open::Server(form)) = &mut self.open else {
+            return;
+        };
+        let Some(provider) = form.source.clone() else {
+            return;
+        };
+        let reference = form.reference.read(cx).value().trim().to_owned();
+        form.checked = Some(copy::CHECKING_SECRET.to_owned());
+        let input = json!({ "source": { "provider": provider, "reference": reference } });
+        live::call(
+            cx,
+            "server.checkSecretSource",
+            input,
+            |this: &mut Self, result, cx| {
+                if let Some(Open::Server(form)) = &mut this.open {
+                    form.checked = Some(match result {
+                        Ok(value) if value["_tag"] == "Resolved" => {
+                            copy::SECRET_RESOLVED.to_owned()
+                        }
+                        Ok(value) => value["detail"].as_str().unwrap_or_default().to_owned(),
+                        Err(_) => copy::UNREACHABLE_CHECK.to_owned(),
+                    });
+                }
+                cx.notify();
+            },
+        );
+    }
+
     pub(super) fn save_servers(&mut self, patch: &Value, cx: &mut Context<Self>) {
         if self.live.is_none() {
             return;
@@ -387,7 +444,15 @@ impl InferenceScreen {
         let Some(config) = ready_config(cx) else {
             return;
         };
-        let merged = merged_servers(&config["settings"]["inferenceServers"], patch);
+        let mut merged = merged_servers(&config["settings"]["inferenceServers"], patch);
+        if let Some(key) = self.key_override.take() {
+            // The dialog's patch holds only the server it saved.
+            for entry in merged.as_object_mut().into_iter().flatten() {
+                if entry.1.is_object() {
+                    entry.1["apiKey"] = key.clone();
+                }
+            }
+        }
         self.alert = None;
         update_settings(
             cx,

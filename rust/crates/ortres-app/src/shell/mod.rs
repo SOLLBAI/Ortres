@@ -360,6 +360,11 @@ impl Shell {
         if crate::screens::welcome::held(cx) {
             return;
         }
+        // Only the hosted web app has this page; the others redirect.
+        let route = match route.pathname() {
+            "/approve-agent" => Route::parse("/"),
+            _ => route,
+        };
         let route = self.navigator.navigate(route);
         self.open_menu = None;
         self.open_placeholder_if_needed(&route, cx);
@@ -480,7 +485,8 @@ impl Shell {
             shift: event.keystroke.modifiers.shift,
             platform: event.keystroke.modifiers.platform,
         };
-        if let Some(command) = shortcuts::command_for(
+        let keymap = shortcuts::keymap(cx);
+        if let Some(command) = keymap.command_for(
             &event.keystroke.key,
             modifiers,
             self.shortcut_context(),
@@ -654,7 +660,8 @@ impl Shell {
             nav = nav.child(wrapper);
         }
 
-        let search_label = shortcuts::label_for_command("commandPalette.toggle", "mod+k", is_mac);
+        let search_label = shortcuts::label("commandPalette.toggle", cx)
+            .unwrap_or_else(|| if is_mac { "⌘K" } else { "Ctrl+K" }.to_owned());
         let width = f32::from(self.viewport_width);
         let search_width = if width < 640. {
             192.
@@ -769,7 +776,7 @@ impl Shell {
                 MenuRow::Item(item) => {
                     let disabled = item.requires_thread && !has_thread;
                     let shortcut = match (item.command, item.chord) {
-                        (Some(command), _) => shortcuts::label_for_command(command, "", is_mac),
+                        (Some(command), _) => shortcuts::label(command, cx).unwrap_or_default(),
                         (None, Some(chord)) => shortcuts::KeyChord::parse(chord)
                             .map(|parsed| parsed.display(is_mac))
                             .unwrap_or_else(|| chord.to_string()),
