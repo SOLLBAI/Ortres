@@ -107,10 +107,6 @@ impl TeamHost for Harness {
         &self.promised
     }
 
-    fn node_promises(&self) -> bool {
-        !self.without_node
-    }
-
     fn now(&self) -> String {
         AT.to_owned()
     }

@@ -7,7 +7,6 @@ use std::sync::Arc;
 
 use futures::FutureExt as _;
 use ortres_protocol::Failure;
-use ortres_provider::outbound_client::node_accepts_every_certificate;
 use serde_json::Value;
 
 use crate::fetch_client::fetch_client;
@@ -41,16 +40,9 @@ pub fn is_valid_input(payload: &Value) -> bool {
     read_input(payload).is_some()
 }
 
-/// Told to accept every certificate, Node lists servers that the client here refuses.
-fn is_for_node(environment: &HashMap<String, String>, is_alone: bool) -> bool {
-    !is_alone && node_accepts_every_certificate(|name| environment.get(name).cloned())
-}
-
-/// `is_alone` is whether there is no Node server to hand back to.
 pub async fn discover(
     settings: Arc<crate::agent_sessions::SettingsSource>,
     payload: &Value,
-    is_alone: bool,
 ) -> Result<Value, Failure> {
     let unsupported = || hand_back_because(HandBack::Unsupported);
     let input = read_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
@@ -62,9 +54,6 @@ pub async fn discover(
         .ok_or_else(unsupported)?
         .into_iter()
         .collect();
-    if is_for_node(&environment, is_alone) {
-        return Err(unsupported());
-    }
     let read = settings_file(settings.path.clone(), settings.managed_policy);
     let settings = tokio::task::spawn_blocking(move || read())
         .await
@@ -141,7 +130,7 @@ mod tests {
             path: folder.path().join("settings.json"),
             managed_policy: false,
         });
-        let answer = discover(settings, &json!({ "host": "nowhere.invalid" }), false)
+        let answer = discover(settings, &json!({ "host": "nowhere.invalid" }))
             .await
             .unwrap();
         assert_eq!(answer["servers"], json!([]));
@@ -281,16 +270,5 @@ mod tests {
             assert!(client(request).await.is_err(), "{port}");
         }
         assert_eq!(sent.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn leaves_the_search_to_a_node_that_accepts_every_certificate() {
-        let environment =
-            |name: &str, value: &str| HashMap::from([(name.to_owned(), value.to_owned())]);
-        let accepts = environment("NODE_TLS_REJECT_UNAUTHORIZED", "0");
-        assert!(is_for_node(&accepts, false));
-        assert!(!is_for_node(&accepts, true));
-        let own_authorities = environment("NODE_EXTRA_CA_CERTS", "/company.pem");
-        assert!(!is_for_node(&own_authorities, false));
     }
 }

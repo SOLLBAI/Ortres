@@ -357,8 +357,7 @@ fn launch_payload(input: &ThreadLaunchInput) -> Value {
 
 impl ScheduledTaskThreads for NodeInputs {
     fn are_ready(&self) -> bool {
-        // While Node is there it launches what this process cannot.
-        !self.node.answers_here() || (self.local)().is_some()
+        (self.local)().is_some()
     }
 
     fn launch(&self, input: ThreadLaunchInput) -> BoxFuture<'_, Result<String, String>> {

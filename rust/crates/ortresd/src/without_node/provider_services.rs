@@ -634,7 +634,6 @@ impl Shared {
                     environment: process.environment.clone(),
                     ..HostProcess::current()
                 },
-                own_browser_helper: true,
                 home_directory: process.home_directory.clone(),
                 ..AntigravityProfileServices::current()
             },

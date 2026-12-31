@@ -168,6 +168,7 @@ pub fn layer() -> ProviderInstallationGate {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::node_calls::test_link::FakeLink as _;
     use futures::StreamExt as _;
     use ortres_protocol::Exit;
     use pretty_assertions::assert_eq;

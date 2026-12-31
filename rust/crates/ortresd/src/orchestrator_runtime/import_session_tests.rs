@@ -1,3 +1,4 @@
+use crate::node_calls::test_link::FakeLink as _;
 use std::sync::Mutex;
 
 use futures::StreamExt as _;

@@ -14,17 +14,13 @@ fn with(mut payload: Value, key: &str, value: Value) -> Value {
 }
 
 #[test]
-fn says_without_node_why_the_checkout_was_not_given() {
+fn says_why_the_checkout_was_not_given() {
     let told =
         |detail: &str| Failure::Fail(StepError::manager("runStackedAction", "/a", detail).error);
     let busy = "The checkout is busy with another Git action. Try again when it is done.";
     let plain = "This folder is not a Git working tree.";
-    assert_eq!(without_lease(NotGiven::Busy, "/a", true), told(busy));
-    assert_eq!(without_lease(NotGiven::Refused, "/a", true), told(plain));
-    assert_eq!(
-        without_lease(NotGiven::Refused, "/a", false),
-        hand_back_because(HandBack::Lease)
-    );
+    assert_eq!(without_lease(NotGiven::Busy, "/a"), told(busy));
+    assert_eq!(without_lease(NotGiven::Refused, "/a"), told(plain));
 }
 
 #[test]

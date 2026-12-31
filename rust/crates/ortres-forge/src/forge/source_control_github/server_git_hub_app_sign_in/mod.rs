@@ -353,7 +353,6 @@ impl ThroughNode {
             .map_err(|error| {
                 failed(match error {
                     NodeCallError::NotConnected => "the Node server is not connected",
-                    NodeCallError::Busy => "the Node server is busy",
                     NodeCallError::Disconnected => "the Node server disconnected",
                     NodeCallError::TimedOut => "the Node server did not answer in time",
                     NodeCallError::Failed(_) => "the Node server could not read the sign-in",

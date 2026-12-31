@@ -218,7 +218,6 @@ async fn refuses_an_update_without_a_launcher() {
         node: Arc::clone(&home.node),
         source_control: None,
         node_cwd: None,
-        refuses_updates: true,
     });
     let input = json!({ "targetVersion": NEW });
     let refused = format!("{:?}", methods.ask_for_update(input).await.unwrap_err());

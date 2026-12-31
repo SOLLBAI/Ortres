@@ -52,15 +52,11 @@ impl NodePullRequestInputs {
         match WriteLease::ask(self.node(), cwd, lock).await {
             Ok(lease) => Ok(Box::new(lease)),
             Err(NotGiven::Busy) => Err(manager_failure(cwd, BUSY)),
-            Err(NotGiven::Refused) => Err(self.unanswered(cwd, None, HandBack::Lease)),
+            Err(NotGiven::Refused) => Err(self.unanswered(cwd, None)),
         }
     }
 
-    /// `left` is for Node. Without one, the reason that this process gave itself.
-    fn unanswered(&self, cwd: &str, error: Option<&NodeCallError>, left: HandBack) -> Failure {
-        if !self.node().answers_here() {
-            return hand_back_because(left);
-        }
+    fn unanswered(&self, cwd: &str, error: Option<&NodeCallError>) -> Failure {
         let reason = match error {
             Some(NodeCallError::Failed(reasons)) => {
                 reasons.iter().find_map(|reason| match reason {
@@ -85,10 +81,6 @@ fn manager_failure(cwd: &str, detail: &str) -> Failure {
 }
 
 impl PreparePullRequestInputs for NodePullRequestInputs {
-    fn answers_here(&self) -> bool {
-        self.vcs.node().answers_here()
-    }
-
     fn assert_checkout_idle<'a>(
         &'a self,
         operation: &'a str,
@@ -103,7 +95,7 @@ impl PreparePullRequestInputs for NodePullRequestInputs {
                     Err(Failure::Fail(answer["error"].take()))
                 }
                 // Node refuses a busy checkout in its own words.
-                answer => Err(self.unanswered(cwd, answer.err().as_ref(), HandBack::NodeCall)),
+                answer => Err(self.unanswered(cwd, answer.err().as_ref())),
             }
         })
     }
@@ -153,7 +145,7 @@ impl PreparePullRequestInputs for NodePullRequestInputs {
                 .node()
                 .call(CREATE_WORKTREE_PLAN, payload, ASK_TIMEOUT)
                 .await
-                .map_err(|error| self.unanswered(cwd, Some(&error), HandBack::NodeCall))?;
+                .map_err(|error| self.unanswered(cwd, Some(&error)))?;
             // Null where the project's worktrees are task folders.
             WorktreePlan::parse(&plan).ok_or_else(|| hand_back_because(HandBack::Unsupported))
         })

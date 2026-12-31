@@ -15,9 +15,7 @@ use futures::stream::BoxStream;
 use futures::{Stream, StreamExt};
 use ortres_shared::host_process;
 use ortres_shared::js_text::{is_js_space, js_trim};
-use ortres_shared::node_runtime::{
-    HostProcess, NodeRuntimeFeature, node_runtime_unavailable_message, resolve_node_executable,
-};
+use ortres_shared::node_runtime::HostProcess;
 use reqwest::Url;
 use serde_json::{Map, Value};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -28,8 +26,8 @@ use super::{
     AcpTransportError, AntigravityAuthConfig, AntigravityAuthorizationUrl, AntigravityProfile,
     AuthSupportTransportError, BROWSER_PREFLIGHT_URL, MAX_AUTHORIZATION_URL_LENGTH,
     MAX_BROWSER_HELPER_LINE_LENGTH, MAX_STDOUT_LINE_BYTES, antigravity_environment,
-    antigravity_profile_settings, auth_support_error, browser_helper_source,
-    decode_browser_helper_url, quote_browser_argument,
+    antigravity_profile_settings, auth_support_error, decode_browser_helper_url,
+    quote_browser_argument,
 };
 use crate::antigravity_skills::{
     antigravity_user_skill_directories, resolve_antigravity_user_home,
@@ -275,8 +273,6 @@ pub type RunBrowserPreflightFn = Arc<
 #[derive(Clone)]
 pub struct AntigravityProfileServices {
     pub host: HostProcess,
-    /// Whether this executable stands in for the browser itself, as it must without Node.
-    pub own_browser_helper: bool,
     pub home_directory: String,
     /// `fs.exists` for the CA bundle candidates.
     pub exists: Arc<dyn Fn(&str) -> bool + Send + Sync>,
@@ -290,7 +286,6 @@ impl AntigravityProfileServices {
     pub fn current() -> Self {
         Self {
             host: HostProcess::current(),
-            own_browser_helper: false,
             home_directory: host_process::home_directory(),
             exists: Arc::new(|path| Path::new(path).exists()),
             run_browser_preflight: Arc::new(|command| Box::pin(run_browser_preflight(command))),
@@ -376,27 +371,14 @@ pub async fn prepare_antigravity_profile(
     });
     let runtime_executable_path = match input.runtime_executable_path {
         Some(path) => path,
-        None if services.own_browser_helper => services.host.executable_path.clone(),
-        None => {
-            let feature = NodeRuntimeFeature::AntigravitySignIn;
-            resolve_node_executable(feature, environment, &services.host).map_err(|cause| {
-                AuthSupportTransportError {
-                    detail: node_runtime_unavailable_message(feature),
-                    cause: Some(cause.to_string()),
-                }
-            })?
-        }
+        None => services.host.executable_path.clone(),
     };
     let helper_executable = if windows {
         runtime_executable_path.replace('\\', "/")
     } else {
         runtime_executable_path
     };
-    let helper_args = if services.own_browser_helper {
-        vec![antigravity_browser_helper::ARGUMENT.to_owned()]
-    } else {
-        vec!["-e".to_owned(), browser_helper_source(), "--".to_owned()]
-    };
+    let helper_args = vec![antigravity_browser_helper::ARGUMENT.to_owned()];
     let browser_command = std::iter::once(helper_executable.as_str())
         .chain(helper_args.iter().map(String::as_str))
         .chain(["%s"])
@@ -1323,7 +1305,6 @@ mod tests {
                 platform: host_process::platform().to_owned(),
                 environment: HashMap::new(),
             },
-            own_browser_helper: false,
             home_directory: "/no-such-home".to_owned(),
             exists: Arc::new(move |path| bundles.iter().any(|bundle| bundle == path)),
             run_browser_preflight: Arc::new(move |_| {
@@ -1468,7 +1449,6 @@ mod tests {
         let commands = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&commands);
         let mut services = packaged_services();
-        services.own_browser_helper = true;
         services.run_browser_preflight = Arc::new(move |command| {
             seen.lock().unwrap().push(command);
             async { Ok(passing_preflight()) }.boxed()

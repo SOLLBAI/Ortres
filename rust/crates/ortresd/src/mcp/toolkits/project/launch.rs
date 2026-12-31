@@ -486,10 +486,6 @@ pub(super) async fn thread_launch(
         .as_ref()
         .map(|shell| shell["modelSelection"].clone());
     let replaying = launched_model.is_some();
-    // Before the scratch project is made: Node cannot take over after a write.
-    if !ports.has_texts(&json!({ "initialMessage": { "attachments": attachments } })) {
-        return Err(Stop::Node);
-    }
 
     let project_id = if scratch {
         let held = Arc::clone(ports);

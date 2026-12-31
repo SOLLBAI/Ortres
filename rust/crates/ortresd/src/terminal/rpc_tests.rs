@@ -3,6 +3,7 @@
 //! `terminal.*` of ws.ts and the other side of apps/server/src/ortresd/OrtresdTerminals.test.ts,
 //! over a fake PTY and a fake Node.
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::sync::Mutex;
 
 use futures::channel::mpsc as frames;

@@ -1,5 +1,6 @@
 #![allow(clippy::panic, clippy::unwrap_used)]
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use futures::StreamExt as _;

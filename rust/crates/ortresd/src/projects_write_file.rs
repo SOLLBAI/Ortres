@@ -241,6 +241,7 @@ pub async fn refresh_entries(node: &NodeCalls, cwd: &str) {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic)]
 mod tests {
+    use crate::node_calls::test_link::FakeLink as _;
     use std::path::{Path, PathBuf};
 
     use pretty_assertions::assert_eq;

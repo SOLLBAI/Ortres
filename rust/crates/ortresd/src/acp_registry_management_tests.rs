@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -318,18 +319,6 @@ async fn hands_back_while_node_is_not_connected() {
         };
         assert_eq!(exit["cause"][0]["defect"], defect, "{tag}");
     }
-}
-
-#[test]
-fn says_that_a_change_got_no_turn_where_nobody_else_can_wait_for_it() {
-    let node = NodeCalls::default();
-    let with_node = no_turn(&node, "session_delete_failed");
-    assert_eq!(with_node, hand_back_because(HandBack::Lease));
-    node.answer_here(Box::new(|_, _| None));
-    let Failure::Fail(alone) = no_turn(&node, "session_delete_failed") else {
-        panic!("it is worded here");
-    };
-    assert_eq!(alone["reason"], "session_delete_failed");
 }
 
 #[tokio::test]

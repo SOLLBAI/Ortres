@@ -751,7 +751,6 @@ use ortres_store::thread_titles;
 mod turn_diff;
 mod turn_diff_authored;
 mod turn_diff_repositories;
-mod turn_item;
 mod usage_aggregator;
 mod usage_antigravity;
 mod issue {
@@ -1014,14 +1013,13 @@ fn preview_browser(listen: &listen::Listen) -> preview::preview_browser::Preview
 fn html_render(
     listen: &listen::Listen,
     browser: preview::preview_browser::PreviewBrowser,
-    without_node: bool,
 ) -> html_render::HtmlRender {
     let state_dir = std::path::PathBuf::from(&listen.state_dir);
     let base_dir = state_dir.parent().unwrap_or(&state_dir);
-    let own_browser = without_node.then(|| {
-        let base_dir = base_dir.to_string_lossy().into_owned();
-        html_render::own_browser::OwnBrowser::new(browser.clone(), base_dir)
-    });
+    let own_browser = Some(html_render::own_browser::OwnBrowser::new(
+        browser.clone(),
+        base_dir.to_string_lossy().into_owned(),
+    ));
     let environment = ortres_shared::host_process::environment()
         .into_iter()
         .filter_map(|(name, value)| Some((name, value?)))
@@ -1225,40 +1223,26 @@ async fn make_state(
             listen.home_dir.clone(),
         ))
     });
-    let device_credentials = Arc::new(device_eas_account::DeviceCredentials::new(
-        std::path::Path::new(&listen.state_dir),
-        listen.managed_policy,
-        listen.secrets_dir.clone().into(),
-    ));
-    let device_test_host = Arc::new(device_test_host::DeviceTestHost::new(std::path::Path::new(
-        &listen.state_dir,
-    )));
-    let assets = (vcs.node().answers_here() || assets::asset_host::served_here())
-        .then(|| {
-            let dirs = assets::asset_host::AssetDirs {
-                home: listen.home_dir.clone(),
-                state_dir: listen.state_dir.clone(),
-                secrets_dir: listen.secrets_dir.clone(),
-                mtls_dir: listen.mtls_dir.clone(),
-            };
-            assets::asset_host::asset_access(&dirs, db.clone())
-        })
-        .flatten()
-        .map(Arc::new);
+    let assets = assets::asset_host::asset_access(
+        &assets::asset_host::AssetDirs {
+            home: listen.home_dir.clone(),
+            state_dir: listen.state_dir.clone(),
+            secrets_dir: listen.secrets_dir.clone(),
+            mtls_dir: listen.mtls_dir.clone(),
+        },
+        db.clone(),
+    )
+    .map(Arc::new);
     let server_methods = Arc::new(server_methods::ServerMethods::new(
         server_methods::ServerMethodsInput {
             node: Arc::clone(vcs.node()),
             source_control: source_control.clone(),
             node_cwd: listen.cwd.clone(),
-            refuses_updates: listen.no_self_update && !listen.managed_policy,
         },
     ));
-    let without_node = vcs.node().answers_here();
     let browser = preview_browser(listen);
-    if without_node {
-        let state_dir = std::path::Path::new(&listen.state_dir);
-        preview::own_server_browser::start(state_dir, browser.clone()).await;
-    }
+    let state_dir = std::path::Path::new(&listen.state_dir);
+    preview::own_server_browser::start(state_dir, browser.clone()).await;
     let mcp_host = mcp::tool_handler::McpHost::new(vcs.node(), listen.state_dir.clone());
     let mcp = mcp::http_server::McpEndpoint::new(mcp_host.with_services(
         mcp::tool_handler::McpServices {
@@ -1267,7 +1251,7 @@ async fn make_state(
             source_control: source_control.clone(),
             secrets_dir: Some(listen.secrets_dir.clone().into()),
             pull_requests: pull_requests.clone(),
-            html: Some(Arc::new(html_render(listen, browser, without_node))),
+            html: Some(Arc::new(html_render(listen, browser))),
         },
     ));
     Ok(Arc::new(AppState {
@@ -1306,8 +1290,6 @@ async fn make_state(
         pull_requests,
         source_control_rpc: repositories.as_ref().map(|state| state.rpc.clone()),
         project_clones: repositories,
-        device_credentials,
-        device_test_host,
         background: prepared.background.clone(),
         project_folders: Arc::default(),
         thread_search: Arc::default(),

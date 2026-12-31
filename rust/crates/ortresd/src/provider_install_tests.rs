@@ -1,5 +1,6 @@
 //! The installs ortresd owns, against a fake Node and a fake download server.
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 

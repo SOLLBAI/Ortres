@@ -15,7 +15,6 @@ use crate::inference::inference_host::rpc as inference_host;
 use crate::inference::latest_for_thread;
 use crate::layout_command_approval_writes::{ApproveLayoutCommandsInput, approve_layout_commands};
 use crate::list_entries;
-use crate::node_calls::NodeCalls;
 use crate::orchestrator_runtime::{card_methods, client_methods, import_session, project_methods};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::preview::port_scanner::rpc as preview_ports;
@@ -1152,8 +1151,6 @@ pub fn router(
     let link_scopes = scopes.clone();
     let link_db = db.clone();
     let turn_item_scopes = scopes.clone();
-    let turn_item_db = db.clone();
-    let is_alone = state.vcs.node().answers_here();
     let projection_scopes = scopes.clone();
     let projection_db = db.clone();
     let family_scopes = scopes.clone();
@@ -1254,12 +1251,7 @@ pub fn router(
     let router = with_asset_urls(router, &scopes, state.assets.as_ref(), &state.db);
     let router = with_issues(router, &scopes, state.source_control.as_ref());
     let router = with_repositories(router, &scopes, state.source_control_rpc.as_ref());
-    let router = with_pull_request_lookup(
-        router,
-        &scopes,
-        state.source_control.as_ref(),
-        state.vcs.node(),
-    );
+    let router = with_pull_request_lookup(router, &scopes, state.source_control.as_ref());
     let router = with_pull_requests(router, &scopes, state.pull_requests.as_ref());
     let router = review_guides::client_routes(router, &scopes, &review_guides::REVIEW_GUIDES);
     let router = with_pull_request_thread(
@@ -1278,7 +1270,7 @@ pub fn router(
     );
     let router = with_project_clones(router, &scopes, state.project_clones.as_ref());
     let router = with_devices(router, &scopes, state);
-    let router = with_chat_gpt_handoff(router, &scopes, state.vcs.node());
+    let router = with_chat_gpt_handoff(router, &scopes);
     // `settings.json` is in the state directory, which is in the base directory.
     let base_dir = state
         .settings
@@ -1770,27 +1762,18 @@ pub fn router(
                 match answer {
                     Some(Some(Ok(projection))) => Ok(projection),
                     Some(Some(Err(error))) => Err(Failure::Fail(error)),
-                    _ if is_alone => client_methods::thread_projection(&thread_id).await,
-                    Some(None) => Err(unsupported()),
-                    None => Err(hand_back_because(HandBack::Db)),
+                    _ => client_methods::thread_projection(&thread_id).await,
                 }
             }
             .boxed()
         })
         .unary(GET_TURN_ITEM, move |payload, _| {
             let scopes = turn_item_scopes.clone();
-            let db = turn_item_db.clone();
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let thread_id = payload["threadId"].as_str().unwrap_or_default().to_string();
                 let item_id = payload["itemId"].as_str().unwrap_or_default().to_string();
-                if is_alone {
-                    return client_methods::turn_item(&thread_id, &item_id).await;
-                }
-                read_store(db, move |connection| {
-                    crate::turn_item::answer(connection, &thread_id, &item_id)
-                })
-                .await
+                client_methods::turn_item(&thread_id, &item_id).await
             }
             .boxed()
         })
@@ -1981,7 +1964,7 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:operate")?;
                 let state_dir = dirs.server.state_dir.clone();
-                crate::attachments_delete::answer(&payload, state_dir, is_alone).await
+                crate::attachments_delete::answer(&payload, state_dir).await
             }
             .boxed()
         })
@@ -2322,18 +2305,16 @@ fn with_pull_request_lookup(
     router: Router,
     scopes: &Arc<Vec<String>>,
     services: Option<&Arc<SourceControlServices>>,
-    node: &Arc<NodeCalls>,
 ) -> Router {
-    let (scopes, services, node) = (scopes.clone(), services.cloned(), node.clone());
+    let (scopes, services) = (scopes.clone(), services.cloned());
     router.unary(GIT_RESOLVE_PULL_REQUEST, move |payload, _| {
         let (scopes, services) = (scopes.clone(), services.clone());
-        let answers_here = node.answers_here();
         async move {
             require_scope(&scopes, "orchestration:read")?;
             let services = services.ok_or_else(hand_back)?;
             services.require_settings_for(GIT_RESOLVE_PULL_REQUEST, &payload)?;
             let input = ResolvePullRequestInput::read(&payload).ok_or_else(gate)?;
-            resolve_pull_request(&services.vcs, &services.providers, input, answers_here).await
+            resolve_pull_request(&services.vcs, &services.providers, input).await
         }
         .boxed()
     })
@@ -2470,44 +2451,34 @@ fn project_clone_answer(
 /// `providers:manage`, is not taken by `is_local`.
 fn with_devices(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppState) -> Router {
     use crate::device::device_service::rpc;
-    use crate::device_eas_account::{DEVICE_EAS_ACCOUNT, eas_account};
-    use crate::device_simlock_identity::{DEVICE_SIMLOCK_IDENTITY, identity};
-    use crate::device_test_host::{DEVICE_TEST_HOST, test_host};
+    use crate::device_eas_account::DEVICE_EAS_ACCOUNT;
+    use crate::device_simlock_identity::DEVICE_SIMLOCK_IDENTITY;
+    use crate::device_test_host::DEVICE_TEST_HOST;
 
-    let is_alone = state.vcs.node().answers_here();
-    let (eas_scopes, eas_credentials) = (scopes.clone(), state.device_credentials.clone());
+    let eas_scopes = scopes.clone();
     router = router.unary(DEVICE_EAS_ACCOUNT, move |payload, _| {
-        let (scopes, credentials) = (eas_scopes.clone(), eas_credentials.clone());
+        let scopes = eas_scopes.clone();
         async move {
             require_scope(&scopes, "settings:write")?;
-            if is_alone {
-                return rpc::check_sign_in(DEVICE_EAS_ACCOUNT, payload).await;
-            }
-            eas_account(&credentials, &payload).await
+            rpc::check_sign_in(DEVICE_EAS_ACCOUNT, payload).await
         }
         .boxed()
     });
-    let (simlock_scopes, simlock_credentials) = (scopes.clone(), state.device_credentials.clone());
+    let simlock_scopes = scopes.clone();
     router = router.unary(DEVICE_SIMLOCK_IDENTITY, move |payload, _| {
-        let (scopes, credentials) = (simlock_scopes.clone(), simlock_credentials.clone());
+        let scopes = simlock_scopes.clone();
         async move {
             require_scope(&scopes, "settings:write")?;
-            if is_alone {
-                return rpc::check_sign_in(DEVICE_SIMLOCK_IDENTITY, payload).await;
-            }
-            identity(&credentials, &payload).await
+            rpc::check_sign_in(DEVICE_SIMLOCK_IDENTITY, payload).await
         }
         .boxed()
     });
-    let (host_scopes, hosts) = (scopes.clone(), state.device_test_host.clone());
+    let host_scopes = scopes.clone();
     router = router.unary(DEVICE_TEST_HOST, move |payload, _| {
-        let (scopes, host) = (host_scopes.clone(), hosts.clone());
+        let scopes = host_scopes.clone();
         async move {
             require_scope(&scopes, "settings:write")?;
-            if is_alone {
-                return rpc::test_host(payload).await;
-            }
-            test_host(&host, &payload).await
+            rpc::test_host(payload).await
         }
         .boxed()
     });
@@ -2577,18 +2548,12 @@ fn with_reset_credits(router: Router, scopes: &Arc<Vec<String>>) -> Router {
     })
 }
 
-fn with_chat_gpt_handoff(
-    router: Router,
-    scopes: &Arc<Vec<String>>,
-    node: &Arc<NodeCalls>,
-) -> Router {
-    let (scopes, node) = (scopes.clone(), node.clone());
+fn with_chat_gpt_handoff(router: Router, scopes: &Arc<Vec<String>>) -> Router {
+    let scopes = scopes.clone();
     router.stream(
         PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE,
         move |payload, _| match require_scope(&scopes, "providers:manage") {
-            Ok(()) => {
-                crate::provider_chatgpt_handoff_subscribe::subscribe(&payload, node.answers_here())
-            }
+            Ok(()) => crate::provider_chatgpt_handoff_subscribe::subscribe(&payload),
             Err(failure) => stream::once(async { Err(failure) }).boxed(),
         },
     )
@@ -2942,7 +2907,6 @@ fn with_environment_tools(
     });
     let generator_scopes = scopes.clone();
     let (settings, files) = (state.settings.clone(), state.files.clone());
-    let is_alone = state.vcs.node().answers_here();
     router = router.unary(LIST_TEXT_GENERATOR_MODELS, move |payload, _| {
         let scopes = generator_scopes.clone();
         let (settings, files) = (settings.clone(), files.clone());
@@ -2952,7 +2916,6 @@ fn with_environment_tools(
                 &settings.path,
                 &files.server.secrets_dir,
                 settings.managed_policy,
-                is_alone,
             );
             service.handle(&payload).await
         }
@@ -3002,12 +2965,11 @@ fn with_environment_tools(
         .boxed()
     });
     let (discovery_scopes, discovery_settings) = (scopes.clone(), state.settings.clone());
-    let is_alone = state.vcs.node().answers_here();
     router = router.unary(DISCOVER_INFERENCE_SERVERS, move |payload, _| {
         let (scopes, settings) = (discovery_scopes.clone(), discovery_settings.clone());
         async move {
             require_scope(&scopes, "settings:write")?;
-            discovery::discover(settings, &payload, is_alone).await
+            discovery::discover(settings, &payload).await
         }
         .boxed()
     });
@@ -3549,7 +3511,7 @@ mod tests {
     #[tokio::test]
     async fn a_chat_gpt_handoff_needs_the_scope_that_manages_providers() {
         let scopes = Arc::new(vec!["orchestration:operate".to_owned()]);
-        let router = with_chat_gpt_handoff(Router::new(), &scopes, &Arc::default());
+        let router = with_chat_gpt_handoff(Router::new(), &scopes);
         let mut session = Session::new(Arc::new(router), Vec::new());
         session.handle_value(&json!({
             "_tag": "Request", "id": "1", "tag": PROVIDER_CHATGPT_HANDOFF_SUBSCRIBE, "headers": [],

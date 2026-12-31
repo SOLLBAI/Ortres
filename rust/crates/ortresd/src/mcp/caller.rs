@@ -38,7 +38,7 @@ impl Caller {
         }
     }
 
-    /// Without Node nobody else could word the refusal, so the caller is settled here at once.
+    /// Settles the caller at once, so that the refusal is worded here.
     pub async fn without_node(
         self,
         node: &NodeCalls,
@@ -47,9 +47,6 @@ impl Caller {
         let Self::Asked(peer) = self else {
             return Ok(self);
         };
-        if !node.answers_here() {
-            return Ok(self);
-        }
         if let Some(scope) = self.scope(node, parts).await {
             return Ok(Self::Known(Box::new(scope)));
         }
@@ -164,6 +161,7 @@ async fn ask(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use crate::node_calls::test_link::FakeLink as _;
     use std::net::Ipv4Addr;
     use std::sync::Arc;
 

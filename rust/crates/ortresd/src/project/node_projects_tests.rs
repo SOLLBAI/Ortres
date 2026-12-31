@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::path::Path;
 
 use futures::StreamExt;

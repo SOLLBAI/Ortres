@@ -4,6 +4,7 @@ use super::super::OpenArchive;
 use super::super::tests::{FakeNode, fake_node, files_in, golden, recorded};
 use super::super::{Index, SEARCH_HOST};
 use super::*;
+use crate::node_calls::test_link::FakeLink as _;
 use futures::StreamExt;
 use pretty_assertions::assert_eq;
 use std::io::Write as _;

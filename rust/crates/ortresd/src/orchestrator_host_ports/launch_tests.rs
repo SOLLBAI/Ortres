@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::node_calls::test_link::FakeLink as _;
 use futures::{FutureExt as _, StreamExt as _};
 use ortres_protocol::message::Exit;
 use ortres_shared::branch_names::{BranchNamingMode, BranchNamingOptions};

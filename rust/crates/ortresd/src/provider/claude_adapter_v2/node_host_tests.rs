@@ -1,5 +1,6 @@
 //! The other side is `apps/server/src/ortresd/OrtresdClaudeInstances.test.ts`.
 
+use crate::node_calls::test_link::FakeLink as _;
 use futures::StreamExt as _;
 use ortres_protocol::Exit;
 use pretty_assertions::assert_eq;
@@ -349,7 +350,7 @@ async fn a_server_without_node_reads_the_files_of_claude_itself() {
         assert_ne!(tag, ORCHESTRATION_CLAUDE, "nothing here can answer it");
         None
     }));
-    let resolve = resolve_claude_settings(history(&node, None), claude_home(home.path()));
+    let resolve = resolve_claude_settings(Arc::new(LocalHistory), claude_home(home.path()));
     let resolved = resolve(ResolveSettingsOptions {
         cwd: Some(text(home.path())),
         setting_sources: vec!["user".to_owned()],

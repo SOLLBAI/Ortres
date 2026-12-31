@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
 use super::*;
+use crate::node_calls::test_link::FakeLink as _;
 use crate::vcs_write::HELD_FOR;
 use futures::FutureExt as _;
 use ortres_protocol::Exit;

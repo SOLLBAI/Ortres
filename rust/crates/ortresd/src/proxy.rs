@@ -78,8 +78,6 @@ pub struct AppState {
     pub project_clones: Option<Arc<crate::source_control::source_control_rpc::SourceControlState>>,
     /// Host resources, npm releases, source control discovery and the update refusals.
     pub server_methods: Arc<crate::server_methods::ServerMethods>,
-    pub device_credentials: Arc<crate::device_eas_account::DeviceCredentials>,
-    pub device_test_host: Arc<crate::device_test_host::DeviceTestHost>,
     /// The one background policy, which Node asks too.
     pub background: Arc<crate::background::background_policy::live_policy::LivePolicy>,
     /// What `/api/assets` and `assets.createUrl` share; `None` leaves both with Node.

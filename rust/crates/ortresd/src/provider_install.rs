@@ -75,7 +75,6 @@ pub fn host() -> Option<Arc<ProviderInstalls>> {
 /// Takes the installs over: resumes what is on disk, updates an older Codex and drops old
 /// releases, once Node can hold a runtime.
 pub fn serve(node: Arc<NodeCalls>, base_dir: PathBuf) {
-    let own_browser_helper = node.answers_here();
     let host = ProviderInstalls::new(node);
     if HOST.set(Arc::clone(&host)).is_err() {
         return;
@@ -95,7 +94,6 @@ pub fn serve(node: Arc<NodeCalls>, base_dir: PathBuf) {
         let antigravity = AntigravityInstallationOptions {
             base_dir,
             host: AntigravityInstallationHost {
-                own_browser_helper,
                 ..AntigravityInstallationHost::default()
             },
             ..AntigravityInstallationOptions::default()

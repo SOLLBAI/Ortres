@@ -86,17 +86,7 @@ pub fn make_node_claude_adapter(host: NodeClaudeHost) -> MakeAdapter {
 }
 
 fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
-    let config_dir = host.process.environment.get("CLAUDE_CONFIG_DIR").cloned();
-    let history = history(&host.node, config_dir);
-    driver_env_over(host, history)
-}
-
-fn history(node: &Arc<NodeCalls>, config_dir: Option<String>) -> Arc<dyn ClaudeHistory> {
-    if node.answers_here() {
-        Arc::new(LocalHistory)
-    } else {
-        Arc::new(NodeHistory::new(Arc::clone(node), config_dir))
-    }
+    driver_env_over(host, Arc::new(LocalHistory))
 }
 
 pub(crate) fn driver_env_over(

@@ -45,8 +45,6 @@ const UNARY: [&str; 5] = [
     COMMIT_DESKTOP_UPDATE,
 ];
 
-const NO_SERVICE: &str = "Remote updates require the Ortres background service. Run `t3 service install` on the server machine.";
-
 /// Past the 15 s Node gives the login shell.
 const PATH_REFRESH_TIMEOUT: Duration = Duration::from_secs(35);
 const RESCANNED_TIMEOUT: Duration = Duration::from_secs(10);
@@ -109,9 +107,6 @@ pub struct ServerMethods {
     node: Arc<NodeCalls>,
     server_cwd: Option<String>,
     self_update: OnceCell<Arc<ServerSelfUpdate>>,
-    /// Neither a service launcher nor a desktop app can update this server, and no policy says
-    /// more about it.
-    refuses_updates: bool,
 }
 
 struct Discovery {
@@ -126,7 +121,6 @@ pub struct ServerMethodsInput {
     /// The working directory Node's server runs in; discovery stays with Node unless it is
     /// ortresd's own. Without Node, the folder this server was started for.
     pub node_cwd: Option<String>,
-    pub refuses_updates: bool,
 }
 
 /// Has Node read the login shell again and takes the `PATH` it found. Node repairs its own `PATH`
@@ -184,18 +178,11 @@ fn discovery(
 
 impl ServerMethods {
     pub fn new(input: ServerMethodsInput) -> Self {
-        let own_cwd = host_process::working_directory();
         let ServerMethodsInput {
             node,
             source_control,
             node_cwd,
-            refuses_updates,
         } = input;
-        // Nobody else can discover without Node, whichever folder this process was started in.
-        let discovery_cwd = match &node_cwd {
-            Some(cwd) if *cwd == own_cwd || node.answers_here() => Some(cwd.clone()),
-            _ => None,
-        };
         Self {
             host_resources: host_resources::make(HostResourcesInput {
                 platform: host_process::platform().to_owned(),
@@ -206,15 +193,13 @@ impl ServerMethods {
             }),
             npm_release: npm_release::layer(ortres_provider::outbound_client::client()),
             discovery: source_control
-                .zip(discovery_cwd)
+                .zip(node_cwd.clone())
                 .map(|(services, cwd)| Discovery {
                     discovery: discovery(Arc::clone(&node), Arc::clone(&services), cwd),
                     services,
                 }),
             server_cwd: node_cwd,
             self_update: OnceCell::new(),
-            // Without Node the answer to `selfUpdateFacts` says it.
-            refuses_updates: refuses_updates && !node.answers_here(),
             node,
         }
     }
@@ -236,14 +221,8 @@ impl ServerMethods {
         wire(&found)
     }
 
-    /// The one that does the updates, or why there is none: `refusal` where nothing can start,
-    /// and otherwise a hand-back.
-    async fn self_update(&self, refusal: &str) -> Result<Arc<ServerSelfUpdate>, Failure> {
-        if self.refuses_updates {
-            return Err(Failure::Fail(
-                json!({ "_tag": "ServerSelfUpdateError", "reason": refusal }),
-            ));
-        }
+    /// The one that does the updates.
+    async fn self_update(&self) -> Result<Arc<ServerSelfUpdate>, Failure> {
         let connected = self
             .self_update
             .get_or_try_init(|| node_self_update::connect(&self.node));
@@ -260,7 +239,7 @@ impl ServerMethods {
     ) -> Result<(Arc<ServerSelfUpdate>, ServerSelfUpdateInput), Failure> {
         let input =
             serde_json::from_value(payload).map_err(|_| hand_back_because(HandBack::Gate))?;
-        Ok((self.self_update(NO_SERVICE).await?, input))
+        Ok((self.self_update().await?, input))
     }
 
     #[cfg(test)]
@@ -293,8 +272,7 @@ impl ServerMethods {
                 let request_id = payload["requestId"]
                     .as_str()
                     .ok_or_else(|| hand_back_because(HandBack::Gate))?;
-                let refusal = "This server cannot commit a desktop app update.";
-                let self_update = self.self_update(refusal).await?;
+                let self_update = self.self_update().await?;
                 // An install that went well ends this process.
                 match self_update
                     .commit_desktop_update(request_id, || ready(()))

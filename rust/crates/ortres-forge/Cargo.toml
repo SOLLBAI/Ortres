@@ -4,6 +4,10 @@ version = "0.1.0"
 edition.workspace = true
 license.workspace = true
 
+[features]
+# `node_calls::test_link`, for the tests of other crates.
+test-link = []
+
 [dependencies]
 ortres-provider = { path = "../ortres-provider" }
 futures = "0.3"

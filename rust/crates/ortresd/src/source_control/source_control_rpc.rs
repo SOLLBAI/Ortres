@@ -281,10 +281,7 @@ fn publish(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
         let branch = rpc.repositories.git.status_branch(input.cwd.clone());
         let provider = input.provider.clone();
         let no_repository = "This folder is not a Git repository that can be published.";
-        let refused = |left: HandBack, detail: &str| {
-            if !rpc.node.answers_here() {
-                return hand_back_because(left);
-            }
+        let refused = |detail: &str| {
             Failure::Fail(json!({
                 "_tag": "SourceControlRepositoryError",
                 "provider": provider,
@@ -293,15 +290,15 @@ fn publish(payload: Value, rpc: &SourceControlRpc) -> Answer<'_> {
             }))
         };
         if branch.await.is_err() {
-            return Err(refused(HandBack::NoGit, no_repository));
+            return Err(refused(no_repository));
         }
         // Adding the remote needs Node's lock, and the forge has the repository by then: without
         // Node, or outside a repository, Node answers before anything is created.
         let lease = WriteLease::ask(&rpc.node, &input.cwd, WriteLock::Repository)
             .await
             .map_err(|why| match why {
-                NotGiven::Busy => refused(HandBack::Lease, BUSY),
-                NotGiven::Refused => refused(HandBack::Lease, no_repository),
+                NotGiven::Busy => refused(BUSY),
+                NotGiven::Refused => refused(no_repository),
             })?;
         let after = AfterPublish {
             published: Arc::clone(&rpc.published),

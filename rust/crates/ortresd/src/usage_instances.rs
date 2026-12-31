@@ -841,9 +841,7 @@ fn prepare(sources: &SummarySources) -> Option<Prepared> {
         windows: cfg!(windows),
     };
     let mut instances = driver_instances(&settings, &host)?;
-    if sources.node.answers_here() {
-        leave_out_unread(&mut instances);
-    }
+    leave_out_unread(&mut instances);
     if instances.muse_installed != Some(false) || instances.cursor_has_api_key != Some(false) {
         return None;
     }
@@ -936,9 +934,7 @@ pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
             .await
             .ok()??
     };
-    if sources.node.answers_here() {
-        prepared.instances.cursor_scans = cursor_scans(&payload, &sources, &prepared).await?;
-    }
+    prepared.instances.cursor_scans = cursor_scans(&payload, &sources, &prepared).await?;
     let plan = sources
         .node
         .call(USAGE_SUMMARY_PLAN, payload.clone(), PLAN_TIMEOUT)

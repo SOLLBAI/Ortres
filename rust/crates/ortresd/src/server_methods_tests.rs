@@ -51,12 +51,11 @@ fn expected(case: &Value) -> Result<Value, Failure> {
     }
 }
 
-fn methods(refuses_updates: bool) -> ServerMethods {
+fn methods() -> ServerMethods {
     ServerMethods::new(ServerMethodsInput {
         node: Arc::default(),
         source_control: None,
         node_cwd: None,
-        refuses_updates,
     })
 }
 
@@ -163,7 +162,7 @@ async fn looks_releases_up_through_npm_as_node_did() {
         with_tools("looks_releases_up_through_npm_as_node_did", "npm", &tools);
         return;
     }
-    let methods = methods(false);
+    let methods = methods();
     let cases = recorded(NPM_RELEASE);
     assert_eq!(cases.len(), 6);
     for case in cases {
@@ -216,7 +215,6 @@ async fn discovers_source_control_as_node_did() {
         node: Arc::clone(&node.node),
         source_control: Some(source_control(folder.path(), json!({})).await),
         node_cwd: Some(cwd.clone()),
-        refuses_updates: false,
     });
     let case = recorded(DISCOVER_SOURCE_CONTROL)
         .into_iter()
@@ -256,7 +254,6 @@ async fn leaves_discovery_with_node_when_it_cannot_answer_like_it() {
             node: Arc::default(),
             source_control: Some(services),
             node_cwd,
-            refuses_updates: false,
         });
         assert_eq!(
             methods.answer(DISCOVER_SOURCE_CONTROL, json!({})).await,
@@ -268,7 +265,7 @@ async fn leaves_discovery_with_node_when_it_cannot_answer_like_it() {
 
 #[tokio::test]
 async fn reports_the_host_in_the_shape_node_did() {
-    let methods = methods(false);
+    let methods = methods();
     let ours = methods.answer(HOST_RESOURCES, json!({})).await.unwrap();
     let case = &recorded(HOST_RESOURCES)[0];
     let node = expected(case).unwrap();
@@ -303,33 +300,6 @@ async fn reports_the_host_in_the_shape_node_did() {
     }
     // Two connections share one sample.
     assert_eq!(methods.answer(HOST_RESOURCES, json!({})).await, Ok(ours));
-}
-
-#[tokio::test]
-async fn refuses_updates_as_node_did_only_where_none_can_start() {
-    let (refusing, able) = (methods(true), methods(false));
-    let cases = recorded(UPDATE);
-    assert_eq!(cases.len(), 5);
-    for case in cases {
-        let tag = case["method"].as_str().unwrap();
-        let payload = case["payload"].clone();
-        assert!(is_local(tag, &payload), "{payload}");
-        let answer = async |methods: &ServerMethods| {
-            if tag == UPDATE_WITH_PROGRESS {
-                methods.update(payload.clone()).await.map(|_| Value::Null)
-            } else {
-                methods.answer(tag, payload.clone()).await
-            }
-        };
-        assert_eq!(answer(&refusing).await, expected(&case), "{}", case["name"]);
-        // A launcher or a desktop app may carry it out, but Node does not say what it has.
-        assert_eq!(
-            answer(&able).await,
-            Err(hand_back_because(HandBack::NodeCall)),
-            "{}",
-            case["name"]
-        );
-    }
 }
 
 #[test]
@@ -383,7 +353,7 @@ fn takes_only_the_inputs_node_reads_the_same_way() {
 #[tokio::test]
 async fn asks_for_the_scope_node_does() {
     let update = json!({ "targetVersion": "1.2.3" });
-    let methods = Arc::new(methods(true));
+    let methods = Arc::new(methods());
     for (tag, payload, needed) in [
         (HOST_RESOURCES, json!({}), "orchestration:read"),
         (

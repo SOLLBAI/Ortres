@@ -97,6 +97,7 @@ pub fn follow(node: &Arc<NodeCalls>, feed: Value) -> BoxStream<'static, Value> {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use crate::node_calls::test_link::FakeLink as _;
     use ortres_protocol::message::Exit;
     use pretty_assertions::assert_eq;
 

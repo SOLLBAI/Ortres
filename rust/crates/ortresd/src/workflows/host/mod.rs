@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures::stream::StreamExt;
 use futures::{FutureExt, future};
 use jiff::tz::TimeZone;
 use ortres_forge::node_calls::NodeCalls;
@@ -24,7 +23,6 @@ use tokio::sync::{OnceCell, watch};
 
 use self::bodies::{Bodies, NodeForge, NodeSchemas, RemoteAgents};
 use self::remote::{RemoteDefinition, RemoteLoader};
-use crate::milestones::milestone_hub::{self, MilestoneHub};
 use crate::owned_tables::OwnedTables;
 use crate::pull_request::pull_request_service::pull_request_merge_event::Sleep;
 use crate::workflows::workflow_engine::node_engine::{NodeEngine, RunFeed};
@@ -180,14 +178,7 @@ fn open(
     let clock: Clock = Arc::new(crate::owned_tables::now_millis);
     let sleep: Sleep = Arc::new(|length| tokio::time::sleep(length).boxed());
     let engine: Arc<dyn Engine<RemoteDefinition>> = if activation.ours {
-        // Without Node this process has the hub that clients read.
-        let hub = if node.answers_here() {
-            crate::milestones::HUB.clone()
-        } else {
-            let hub = milestone_hub::layer();
-            tokio::spawn(tell_milestones(hub.clone(), Arc::clone(&node)));
-            hub
-        };
+        let hub = crate::milestones::HUB.clone();
         let settings = Arc::clone(&node);
         Arc::new(workflow_engine::layer(EngineOptions {
             sql: sql.clone(),
@@ -246,15 +237,6 @@ fn open(
 }
 
 /// Clients and rules hear of milestones from Node's hub.
-async fn tell_milestones(hub: MilestoneHub, node: Arc<NodeCalls>) {
-    let mut events = hub.subscribe(None);
-    while let Some(event) = events.next().await {
-        if let Err(error) = node.call("workflowMilestone", event, ANSWER).await {
-            tracing::warn!(?error, "Node did not hear of a workflow's milestone");
-        }
-    }
-}
-
 const PREFIX: &str = "internal.workflows.";
 
 async fn answer(hosted: Hosted, method: &'static str, payload: Value) -> Result<Value, Failure> {

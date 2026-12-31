@@ -758,7 +758,6 @@ impl Fixture {
                 platform: host_process::platform().to_owned(),
                 environment: HashMap::new(),
             },
-            own_browser_helper: false,
             home_directory: self.folder("home"),
             exists: Arc::new(|_| false),
             run_browser_preflight: Arc::new(move |command| {

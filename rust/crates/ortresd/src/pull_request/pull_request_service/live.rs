@@ -217,10 +217,6 @@ impl FilesViewedStore for ViewedMarks {
 
     fn set(&self, input: SetPullRequestFilesViewedInput) -> BoxFuture<'static, StoreAnswer<()>> {
         const OPERATION: &str = "PullRequestFilesViewedRepository.set";
-        if !self.node.answers_here() {
-            let error = store_error(OPERATION, "Only the Node server writes this table.");
-            return std::future::ready(Err(error)).boxed();
-        }
         let path = self.database_path.clone();
         async move {
             tokio::task::spawn_blocking(move || Self::write(&path, &input))
@@ -316,13 +312,11 @@ fn pull_requests(
     let github: Arc<dyn PullRequestProviderApi> =
         Arc::new(GitHubApi::new(GitHubPullRequestProvider::make(api))?);
     let mut providers = vec![("github".to_owned(), github)];
-    if node.answers_here() {
-        providers.extend(forge_adapters::adapters(
-            &services.drivers,
-            &services.gitcafe_pull_requests,
-            &services.host,
-        )?);
-    }
+    providers.extend(forge_adapters::adapters(
+        &services.drivers,
+        &services.gitcafe_pull_requests,
+        &services.host,
+    )?);
     let settings = Arc::clone(services);
     let identities: Arc<RepositoryIdentityResolver> = Arc::clone(&services.repository_identities);
     Ok(make(PullRequestServiceDependencies {
@@ -466,13 +460,7 @@ impl PullRequestLive {
         reference: &Value,
     ) -> Result<SupportedProject, Failure> {
         let project = self.rpc.pull_requests.require_project(reference).await;
-        project.map_err(|error| {
-            if self.node.answers_here() {
-                Failure::Fail(wire_error(error))
-            } else {
-                hand_back()
-            }
-        })
+        project.map_err(|error| Failure::Fail(wire_error(error)))
     }
 
     /// Whether the schema of the diff takes `payload`.

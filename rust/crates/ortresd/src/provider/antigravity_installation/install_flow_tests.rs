@@ -501,7 +501,6 @@ async fn harness(input: Input) -> Harness {
                 is_executable: input.is_executable,
                 ..HostProcess::current()
             },
-            own_browser_helper: input.own_browser_helper,
             files: Arc::new(input.files.clone()),
             free_bytes: Arc::new(move |_| std::future::ready(free_bytes).boxed()),
             session_runtime: input

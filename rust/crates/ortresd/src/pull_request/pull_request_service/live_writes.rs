@@ -57,7 +57,7 @@ pub(super) fn report(
 fn undelivered(answer: &Result<Value, NodeCallError>) -> bool {
     matches!(
         answer,
-        Err(NodeCallError::NotConnected | NodeCallError::Busy | NodeCallError::Disconnected)
+        Err(NodeCallError::NotConnected | NodeCallError::Disconnected)
     )
 }
 

@@ -1,3 +1,4 @@
+use crate::node_calls::test_link::FakeLink as _;
 use std::collections::HashMap;
 use std::sync::Mutex;
 

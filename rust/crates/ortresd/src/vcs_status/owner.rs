@@ -1474,6 +1474,7 @@ pub fn stream_status(state: Arc<VcsState>, raw_cwd: String, include_remote: bool
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::node_calls::test_link::FakeLink as _;
     use pretty_assertions::assert_eq;
     use std::path::Path;
     use std::process::Command;
