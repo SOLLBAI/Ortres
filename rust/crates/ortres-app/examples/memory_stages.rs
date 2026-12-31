@@ -5,6 +5,7 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_app::ui::markdown::{MarkdownOptions, install_defaults, markdown_view};
 
@@ -89,10 +90,8 @@ fn main() {
         if stage == STAGES.len() - 1 {
             ortres_app::open_app_window(cx).detach();
         } else if stage == 0 {
-            let opened = cx.open_window(options(), |_, cx| cx.new(|_| Page(stage)));
-            if let Err(error) = opened {
-                eprintln!("{error:#}");
-            }
+            cx.open_window(options(), |_, cx| cx.new(|_| Page(stage)))
+                .detach();
         } else {
             gpui_kit::open_window(options(), cx, move |_, cx| cx.new(|_| Page(stage))).detach();
         }
