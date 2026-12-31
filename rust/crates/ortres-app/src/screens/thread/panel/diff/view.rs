@@ -43,6 +43,31 @@ pub type OnComment = Rc<dyn Fn(Comment, &mut Window, &mut App)>;
 /// What a page adds at the end of the row that names a file.
 pub type FileExtra = Rc<dyn Fn(&File, &mut App) -> AnyElement>;
 pub type OnOpenFile = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+/// Draws the note with this key.
+pub type NoteView = Rc<dyn Fn(&str, &mut App) -> AnyElement>;
+
+/// Something that stands under one line of the diff.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Note {
+    pub path: String,
+    /// Whether `number` counts the old file.
+    pub before: bool,
+    pub number: u32,
+    pub key: String,
+}
+
+/// The file and line that `note` stands under, when the diff has them.
+pub fn note_place(document: &Document, note: &Note) -> Option<(usize, usize)> {
+    let file = document.files.iter().position(|it| it.path == note.path)?;
+    let line = document.files[file].lines.iter().position(|line| {
+        if note.before {
+            line.old == note.number && line.kind != LineKind::Added
+        } else {
+            line.new == note.number && line.kind != LineKind::Removed
+        }
+    })?;
+    Some((file, line))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiffOptions {
@@ -77,6 +102,8 @@ pub struct DiffView {
     draft: Option<Draft>,
     on_comment: Option<OnComment>,
     on_open_file: Option<OnOpenFile>,
+    notes: Vec<Note>,
+    note_view: Option<NoteView>,
     file_extra: Option<FileExtra>,
     /// What the button that sends a comment says.
     comment_label: &'static str,
@@ -103,6 +130,8 @@ impl DiffView {
             draft: None,
             on_comment: None,
             on_open_file: None,
+            notes: Vec::new(),
+            note_view: None,
             file_extra: None,
             comment_label: strings::COMMENT,
         }
@@ -128,6 +157,18 @@ impl DiffView {
     pub fn file_extra(mut self, extra: FileExtra) -> Self {
         self.file_extra = Some(extra);
         self
+    }
+
+    pub fn note_view(mut self, view: NoteView) -> Self {
+        self.note_view = Some(view);
+        self
+    }
+
+    pub fn set_notes(&mut self, notes: Vec<Note>, cx: &mut Context<Self>) {
+        if notes != self.notes {
+            self.notes = notes;
+            self.lay_out(cx);
+        }
     }
 
     /// Whether the reader is close enough to the end to need the next part of the diff.
@@ -251,10 +292,16 @@ impl DiffView {
         let at = self.at.and_then(|at| self.rows.get(at).copied());
         let draft = self.draft.as_ref().map(|draft| (draft.file, draft.last));
         let hide_tests = self.options.hide_tests;
+        let notes: Vec<_> = self
+            .notes
+            .iter()
+            .map(|note| note_place(&self.document, note))
+            .collect();
         self.rows = rows(
             &self.document,
             self.options.split,
             draft,
+            &notes,
             |file| hide_tests && is_test_changed_file(&file.path),
             |file| self.is_collapsed(file),
         );
@@ -466,6 +513,15 @@ impl DiffView {
                     })
                     .into_any_element()
             }
+            Row::Note(note) => match (self.notes.get(note), self.note_view.clone()) {
+                (Some(note), Some(view)) => div()
+                    .font_family(look.theme.typography.interface_font_family.clone())
+                    .px_3()
+                    .py_2()
+                    .child(view(&note.key, cx))
+                    .into_any_element(),
+                _ => div().into_any_element(),
+            },
             Row::Draft => self.draft_row(look, cx),
             Row::Line { file, line } => {
                 let Some((held, shown)) = self.line(file, line) else {

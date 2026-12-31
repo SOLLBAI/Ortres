@@ -270,6 +270,7 @@ impl PullRequestScreen {
         self.guide.enabled = guides;
         if self.reference != reference {
             self.reference = reference;
+            self.restore_pending(cx);
             changed = true;
         }
         if connected
