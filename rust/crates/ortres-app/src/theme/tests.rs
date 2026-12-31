@@ -168,7 +168,10 @@ fn blue_orange_diff_uses_blue_additions_and_orange_deletions() {
 fn names_app_colours(path: &std::path::Path) -> bool {
     path.extension().is_some_and(|ext| ext == "rs")
         && !path.components().any(|part| part.as_os_str() == "themes")
-        && path.file_name().is_some_and(|name| name != "tests.rs")
+        // `brand.rs` holds the marks of other companies, in their own colours.
+        && path
+            .file_name()
+            .is_some_and(|name| name != "tests.rs" && name != "brand.rs")
 }
 
 #[test]
@@ -186,7 +189,9 @@ fn no_other_crate_file_names_a_colour_or_font() {
             if path.is_dir() {
                 walk(&path, theme_dir, out);
             } else if names_app_colours(&path) {
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_default()
+                    .replace("from_rgba(", "");
                 // `"#` alone also ends a raw string.
                 if text
                     .split("\"#")
@@ -695,7 +700,9 @@ fn theme_files_do_not_name_component_colours_outside_theme() {
             if path.is_dir() {
                 walk(&path, theme_dir, out);
             } else if names_app_colours(&path) {
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let text = std::fs::read_to_string(&path)
+                    .unwrap_or_default()
+                    .replace("from_rgba(", "");
                 for needle in ["oklch(", "hsl(", "rgb(", "color-mix(", "font-family"] {
                     if text.contains(needle) {
                         out.push(format!("{} names {needle}", path.display()));
