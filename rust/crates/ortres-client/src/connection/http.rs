@@ -140,6 +140,14 @@ impl EnvironmentHttp {
                 ORCHESTRATION_PROTOCOL_VERSION_TEXT,
             );
         }
+        Self::exchange(request, shown, timeout).await
+    }
+
+    async fn exchange(
+        request: reqwest::RequestBuilder,
+        shown: String,
+        timeout: Duration,
+    ) -> Result<Value, HttpError> {
         let exchange = async {
             let response = request.send().await?;
             let status = response.status();
@@ -179,6 +187,61 @@ impl EnvironmentHttp {
             url.query_pairs_mut().extend_pairs(query);
         }
         self.send(Method::GET, url, true, timeout).await
+    }
+
+    /// A POST with a JSON body on an authenticated route, such as `/api/auth/pairing-token`.
+    pub async fn post(
+        &self,
+        segments: &[&str],
+        body: &Value,
+        timeout: Duration,
+    ) -> Result<Value, HttpError> {
+        let url = self.endpoint.url(segments);
+        let shown = url.to_string();
+        let request = self
+            .client
+            .post(url)
+            .bearer_auth(self.token.expose())
+            .header(
+                ORCHESTRATION_PROTOCOL_HEADER,
+                ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+            )
+            .json(body);
+        Self::exchange(request, shown, timeout).await
+    }
+
+    /// `bootstrapRemoteBearerSession`: trades a one-time pairing code for a session.
+    pub(super) async fn redeem(
+        &self,
+        code: &str,
+        client_label: &str,
+    ) -> Result<AccessToken, HttpError> {
+        let url = self.endpoint.url(&["oauth", "token"]);
+        let shown = url.to_string();
+        let request = self.client.post(url).form(&[
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+            ),
+            ("subject_token", code),
+            (
+                "subject_token_type",
+                "urn:t3:params:oauth:token-type:environment-bootstrap",
+            ),
+            (
+                "requested_token_type",
+                "urn:ietf:params:oauth:token-type:access_token",
+            ),
+            ("client_label", client_label),
+            ("client_device_type", "desktop"),
+        ]);
+        let answer = Self::exchange(request, shown.clone(), REQUEST_TIMEOUT).await?;
+        answer
+            .get("access_token")
+            .and_then(Value::as_str)
+            .filter(|token| !token.trim().is_empty())
+            .map(AccessToken::new)
+            .ok_or(HttpError::InvalidJson { url: shown })
     }
 
     /// Reads a file behind the signed `relativeUrl` of `assets.createUrl`. That URL is the

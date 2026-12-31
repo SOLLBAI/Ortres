@@ -234,6 +234,23 @@ pub fn settings_providers(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyVie
         .into()
 }
 
+pub fn settings_connections(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::connections::ConnectionsScreen::recorded)
+        .into()
+}
+
+pub fn settings_connections_add(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::connections::ConnectionsScreen;
+    cx.new(|cx| ConnectionsScreen::recorded(cx).with_add(window, cx))
+        .into()
+}
+
+pub fn settings_connections_link(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::settings::connections::ConnectionsScreen;
+    cx.new(|cx| ConnectionsScreen::recorded(cx).with_link(window, cx))
+        .into()
+}
+
 pub fn settings_themes(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     cx.new(screens::settings::themes::ThemesScreen::recorded)
         .into()

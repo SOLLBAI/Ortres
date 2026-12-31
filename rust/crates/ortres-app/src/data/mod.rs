@@ -362,8 +362,15 @@ impl Data {
             .ok_or_else(|| DataError::UnknownEnvironment(id.to_owned()))
     }
 
+    /// The app's own server first, then by id, so that lists keep their order.
     pub fn environments(&self) -> Vec<Arc<Environment>> {
-        lock(&self.state).environments.values().cloned().collect()
+        let mut environments: Vec<Arc<Environment>> =
+            lock(&self.state).environments.values().cloned().collect();
+        environments.sort_by(|left, right| {
+            let place = |it: &Environment| (it.id != LOCAL_ENVIRONMENT, it.id.clone());
+            place(left).cmp(&place(right))
+        });
+        environments
     }
 
     /// One place for unary server calls: the active environment when none is named, scope check

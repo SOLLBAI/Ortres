@@ -136,3 +136,35 @@ fn a_server_needs_an_address_and_a_token_file() {
     assert_eq!(parse(&["--server", "http://127.0.0.1:1"]), Err(Usage));
     assert_eq!(parse(&["--other", "x"]), Err(Usage));
 }
+
+#[test]
+fn saved_environments_are_replaced_in_place_and_a_broken_file_is_kept() {
+    let folder = std::env::temp_dir().join(format!("ortres-app-saved-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(saved::FILE);
+    let environment = |id: &str, token: &str| {
+        SavedEnvironment::new(
+            id.to_owned(),
+            "Build server".to_owned(),
+            "http://127.0.0.1:1".to_owned(),
+            &ortres_client::connection::AccessToken::new(token),
+        )
+    };
+    let (mut saved, error) = SavedEnvironments::load(path.clone());
+    assert!(error.is_none());
+    saved.put(environment("a", "first"));
+    saved.put(environment("b", "second"));
+    saved.put(environment("a", "third"));
+    saved.save().unwrap();
+    let (stored, _) = SavedEnvironments::load(path.clone());
+    let tokens: Vec<_> = stored.list.iter().map(SavedEnvironment::token).collect();
+    assert_eq!(tokens, ["third", "second"]);
+
+    std::fs::write(&path, "not json").unwrap();
+    let (mut broken, error) = SavedEnvironments::load(path.clone());
+    assert!(matches!(error, Some(PreferencesError::Invalid)));
+    broken.put(environment("a", "first"));
+    broken.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+    std::fs::remove_dir_all(&folder).unwrap();
+}

@@ -362,15 +362,24 @@ impl LimitsScreen {
             .child(
                 div()
                     .flex()
-                    .items_baseline()
+                    .items_end()
                     .gap_2()
                     .child(
                         div()
                             .text_3xl()
+                            .line_height(relative(1.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(format!("{}%", window.remaining_percent)),
                     )
-                    .child(div().text_sm().text_color(muted).child(copy::LEFT))
+                    // The engine lines boxes up by their bottoms, so the small text is lifted.
+                    .child(
+                        div()
+                            .mb(px(3.))
+                            .text_sm()
+                            .line_height(relative(1.))
+                            .text_color(muted)
+                            .child(copy::LEFT),
+                    )
                     .children(
                         window
                             .pace
@@ -420,7 +429,7 @@ impl LimitsScreen {
     ) -> Div {
         let mut parts = div().flex().w_full().gap_1();
         let mut legend = div().flex().flex_col().gap_1();
-        let mut said = div().flex().flex_col().gap_1();
+        let mut said = Vec::new();
         for (at, account) in pool.accounts.iter().enumerate() {
             let slot = div().flex_1().min_w_0();
             let member = window.members.iter().find(|member| member.account == at);
@@ -464,7 +473,7 @@ impl LimitsScreen {
                     Redemption::Busy => copy::USING_CREDIT,
                     Redemption::Said(said) => said.as_str(),
                 };
-                said = said.child(
+                said.push(
                     div()
                         .flex()
                         .gap_1()
@@ -493,7 +502,7 @@ impl LimitsScreen {
         } else {
             bar
         };
-        bar.child(said)
+        bar.children(said)
     }
 
     /// A button that shows everything known about the account.
@@ -775,6 +784,7 @@ fn pace_icon(driver: &str, window: &str, pace: Pace, color: Hsla) -> Stateful<Di
     div()
         .id(SharedString::from(format!("pace-{driver}-{window}")))
         .aria_label(label)
+        .mb(px(3.))
         .tooltip(move |window, cx| crate::ui::Tooltip::new(label).build(window, cx))
         .child(Icon::new(icon).size(px(14.)).text_color(color))
 }

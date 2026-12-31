@@ -7,17 +7,21 @@
 
 mod options;
 mod preferences;
+mod saved;
 
 pub use options::{Options, ServerTarget, Usage};
 pub use preferences::{Preferences, PreferencesError};
+pub use saved::SavedEnvironment;
 
 use std::future::Future;
 use std::sync::Arc;
 
 use gpui_kit::*;
-use ortres_client::connection::ConnectionStatus;
+use ortres_client::connection::{ConnectionStatus, Paired, PairingError, PairingRequest};
 use ortres_client::store::{OpenThread, ShellState};
 use serde_json::Value;
+
+use saved::SavedEnvironments;
 
 use crate::data::{Data, DataError, LOCAL_ENVIRONMENT};
 
@@ -29,11 +33,20 @@ pub enum LiveError {
     Runtime(#[source] std::io::Error),
     #[error(transparent)]
     Data(#[from] DataError),
+    #[error(transparent)]
+    Pairing(#[from] PairingError),
+    #[error("That address reaches the server this app is already connected to.")]
+    OwnServer,
+    #[error("The pairing was interrupted.")]
+    Interrupted,
+    #[error(transparent)]
+    Preferences(#[from] PreferencesError),
 }
 
 pub struct Live {
     data: Option<Arc<Data>>,
     preferences: Preferences,
+    saved: SavedEnvironments,
     web_base_url: Option<String>,
     error: Option<SharedString>,
     /// `None` runs requests on the caller's own executor, as tests need.
@@ -49,6 +62,7 @@ impl Live {
         Self {
             data: None,
             preferences: Preferences::default(),
+            saved: SavedEnvironments::default(),
             web_base_url: None,
             error: None,
             runtime: None,
@@ -72,20 +86,39 @@ impl Live {
     pub fn start(options: &Options, cx: &mut App) {
         let mut live = Self::offline();
         if let Some(path) = preferences::default_path(|name| std::env::var(name).ok()) {
+            let (saved, saved_error) = SavedEnvironments::load(path.with_file_name(saved::FILE));
             let (preferences, error) = Preferences::load(path);
-            live.preferences = preferences;
-            live.error = error.map(|error| error.to_string().into());
+            (live.saved, live.preferences) = (saved, preferences);
+            live.error = error.or(saved_error).map(|error| error.to_string().into());
         }
         if let Some(target) = &options.target
             && let Err(error) = live.connect(target, cx)
         {
             live.error = Some(error.to_string().into());
         }
+        for environment in live.saved.list.clone() {
+            if environment.enabled
+                && let Err(error) = live.open_saved(&environment, cx)
+            {
+                live.error = Some(error.to_string().into());
+            }
+        }
         cx.set_global(live);
     }
 
     fn connect(&mut self, target: &ServerTarget, cx: &mut App) -> Result<(), LiveError> {
         let token = std::fs::read_to_string(&target.token_file).map_err(LiveError::TokenFile)?;
+        let data = self.data_for_connecting(cx)?;
+        data.connect(LOCAL_ENVIRONMENT, &target.address, token.trim())?;
+        self.web_base_url = Some(target.address.clone());
+        Ok(())
+    }
+
+    /// The data, started on first use.
+    fn data_for_connecting(&mut self, cx: &mut App) -> Result<Arc<Data>, LiveError> {
+        if let Some(data) = &self.data {
+            return Ok(Arc::clone(data));
+        }
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
@@ -94,10 +127,8 @@ impl Live {
         // Many changes between two wake-ups become one, so a fast answer cannot flood the window.
         let changed = Arc::new(tokio::sync::Notify::new());
         let notify = Arc::clone(&changed);
-        let data = Data::new(runtime.handle(), move || notify.notify_one());
-        data.connect(LOCAL_ENVIRONMENT, &target.address, token.trim())?;
-        self.data = Some(Arc::new(data));
-        self.web_base_url = Some(target.address.clone());
+        let data = Arc::new(Data::new(runtime.handle(), move || notify.notify_one()));
+        self.data = Some(Arc::clone(&data));
         self.runtime = Some(runtime);
         self.wake = Some(cx.spawn(async move |cx| {
             loop {
@@ -105,7 +136,48 @@ impl Live {
                 cx.update(|cx| cx.update_global::<Self, _>(|_, _| {}));
             }
         }));
+        Ok(data)
+    }
+
+    fn open_saved(
+        &mut self,
+        environment: &SavedEnvironment,
+        cx: &mut App,
+    ) -> Result<(), LiveError> {
+        self.data_for_connecting(cx)?.connect(
+            &environment.id,
+            &environment.address,
+            environment.token(),
+        )?;
         Ok(())
+    }
+
+    /// The id the server of the command line gives itself.
+    pub fn own_environment_id(&self) -> Option<String> {
+        let config = self.data.as_ref()?.server_config(Some(LOCAL_ENVIRONMENT));
+        let config = config.ok()?;
+        Some(config["environment"]["environmentId"].as_str()?.to_owned())
+    }
+
+    /// The environments this app was paired with, also those switched off.
+    pub fn saved(&self) -> &[SavedEnvironment] {
+        &self.saved.list
+    }
+
+    /// Saves a pairing and connects. It holds for this run also when the file cannot be written.
+    fn accept(&mut self, paired: Paired, address: &str, cx: &mut App) -> Result<(), LiveError> {
+        if self.own_environment_id().as_ref() == Some(&paired.environment_id) {
+            return Err(LiveError::OwnServer);
+        }
+        let environment = SavedEnvironment::new(
+            paired.environment_id,
+            paired.label,
+            address.to_owned(),
+            &paired.token,
+        );
+        self.open_saved(&environment, cx)?;
+        self.saved.put(environment);
+        Ok(self.saved.save()?)
     }
 
     pub fn data(&self) -> Option<&Arc<Data>> {
@@ -186,6 +258,80 @@ pub fn call<V: 'static>(
         move |data| async move { data.call(None, method, payload).await },
         done,
     );
+}
+
+/// How this app is called in a server's list of clients.
+const CLIENT_LABEL: &str = "Ortres Native";
+
+/// Trades a one-time code for a session, saves the environment and connects to it. `done` gets
+/// its name.
+pub fn pair<V: 'static>(
+    cx: &mut Context<V>,
+    address: String,
+    code: String,
+    done: impl FnOnce(&mut V, Result<String, LiveError>, &mut Context<V>) + 'static,
+) {
+    if !cx.has_global::<Live>() {
+        cx.set_global(Live::offline());
+    }
+    let request = PairingRequest {
+        address: address.clone(),
+        code,
+        environment_id: None,
+        client_label: CLIENT_LABEL.to_owned(),
+    };
+    let data = cx.update_global::<Live, _>(|live, cx| live.data_for_connecting(cx));
+    cx.spawn(async move |this, cx| {
+        let result = match data {
+            Err(error) => Err(error),
+            Ok(data) => match data
+                .runtime()
+                .spawn(ortres_client::connection::pair(request))
+                .await
+            {
+                Err(_) => Err(LiveError::Interrupted),
+                Ok(Err(error)) => Err(error.into()),
+                Ok(Ok(paired)) => cx.update(|cx| {
+                    let label = paired.label.clone();
+                    cx.update_global::<Live, _>(|live, cx| live.accept(paired, &address, cx))
+                        .map(|()| label)
+                }),
+            },
+        };
+        let _ = this.update(cx, |this, cx| done(this, result, cx));
+    })
+    .detach();
+}
+
+/// Connects a saved environment or lets it go, and remembers that.
+pub fn set_environment_enabled(cx: &mut App, id: &str, enabled: bool) -> Result<(), LiveError> {
+    cx.update_global::<Live, _>(|live, cx| {
+        let Some(at) = live.saved.list.iter().position(|it| it.id == id) else {
+            return Ok(());
+        };
+        if live.saved.list[at].enabled == enabled {
+            return Ok(());
+        }
+        if enabled {
+            let environment = live.saved.list[at].clone();
+            live.open_saved(&environment, cx)?;
+        } else if let Some(data) = &live.data {
+            data.remove(id);
+        }
+        live.saved.list[at].enabled = enabled;
+        Ok(live.saved.save()?)
+    })
+}
+
+/// Forgets a saved environment with its token.
+pub fn remove_environment(cx: &mut App, id: &str) -> Result<(), LiveError> {
+    cx.update_global::<Live, _>(|live, _| {
+        if let Some(data) = &live.data {
+            data.remove(id);
+        }
+        live.saved.list.retain(|it| it.id != id);
+        Ok(live.saved.save()?)
+    })
 }
 
 /// Applies and saves preferences under the web app's `ClientSettings` names. Every screen that
