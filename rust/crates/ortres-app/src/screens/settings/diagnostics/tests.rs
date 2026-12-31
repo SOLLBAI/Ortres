@@ -415,6 +415,12 @@ fn every_used_string_exists_in_the_web_sources() {
     let _ = copy::WAITING_COLLECTOR_HEALTH;
 }
 
+#[test]
+fn server_state_words_are_written_for_people() {
+    assert_eq!(view::state_words("nominal"), "Nominal");
+    assert_eq!(view::state_words(""), copy::UNKNOWN);
+}
+
 #[gpui_kit::test]
 fn renders_recorded_loading_empty_error_and_no_access_in_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
@@ -432,6 +438,7 @@ fn renders_recorded_loading_empty_error_and_no_access_in_light_and_dark(cx: &mut
         ),
     ];
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         for (_, model) in &models {
             let opening =
                 cx.update(|cx| open_screen(cx, theme.clone(), model.clone(), Arc::new(|_| {})));

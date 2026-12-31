@@ -2,13 +2,15 @@
 //! following `_chat.settings.access.tsx`, `AuthorizedClientsSettings.tsx` and
 //! `ConnectDeviceApprovalSettings.tsx`. State comes from recorded fixture data, every action is
 //! one central mutation callback (F4 `authEnvironment` commands), and colours/sizes come from
-//! F2 `Theme`. Controls are private according to F3 #4145 until F3 lands.
+//! F2 `Theme`.
 
 pub mod strings;
+mod view;
+
+pub use view::AccessScreen;
 
 use std::sync::Arc;
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -75,7 +77,6 @@ pub struct AccessModel {
     /// Form for the pairing link dialog (`create link`).
     pub draft_label: String,
     pub draft_read_only: bool,
-    pub showing_code: bool,
     pub busy: Option<String>,
 }
 
@@ -92,7 +93,6 @@ impl Default for AccessModel {
             connect_devices: Vec::new(),
             draft_label: String::new(),
             draft_read_only: false,
-            showing_code: false,
             busy: None,
         }
     }
@@ -296,349 +296,9 @@ impl AccessModel {
                 });
                 self.draft_label.clear();
             }
-            Some("toggleCode") => {
-                self.showing_code = !self.showing_code;
-            }
             _ => return,
         }
         on_action(&action);
-    }
-}
-
-pub struct AccessScreen {
-    theme: Theme,
-    model: AccessModel,
-    on_action: OnAction,
-}
-
-impl AccessScreen {
-    pub fn new(theme: Theme, model: AccessModel, on_action: OnAction) -> Self {
-        Self {
-            theme,
-            model,
-            on_action,
-        }
-    }
-
-    pub fn model(&self) -> &AccessModel {
-        &self.model
-    }
-
-    fn dispatch(&mut self, action: Value, cx: &mut Context<Self>) {
-        self.model.mutate(action, &self.on_action);
-        cx.notify();
-    }
-}
-
-impl Render for AccessScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme.clone();
-        let muted = theme.colors.muted_foreground;
-        let heading = |text: &'static str| {
-            div()
-                .text_size(theme.typography.text_2xs)
-                .text_color(muted)
-                .child(text)
-        };
-        let card = |children: Vec<AnyElement>| {
-            div()
-                .flex()
-                .flex_col()
-                .rounded(theme.sizes.radius_xl)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.card)
-                .px_4()
-                .children(children)
-                .into_any_element()
-        };
-        let row = |title: String, description: String, controls: Vec<AnyElement>| {
-            let row = div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .gap_4()
-                .py_3()
-                .border_b_1()
-                .border_color(theme.colors.border)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().child(title))
-                        .when(!description.is_empty(), |el| {
-                            el.child(
-                                div()
-                                    .text_size(theme.typography.text_2xs)
-                                    .text_color(muted)
-                                    .child(description),
-                            )
-                        }),
-                )
-                .child(div().flex().items_center().gap_2().children(controls));
-            row.into_any_element()
-        };
-        let button = |id: String, label: &'static str, action: Value, cx: &mut Context<Self>| {
-            div()
-                .id(SharedString::from(id))
-                .px_2()
-                .py_1()
-                .rounded(theme.sizes.radius_sm)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.secondary)
-                .text_color(theme.colors.secondary_foreground)
-                .child(label)
-                .cursor_pointer()
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                        this.dispatch(action.clone(), cx);
-                    }),
-                )
-                .into_any_element()
-        };
-        let enabled = self.model.can_mutate();
-
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(div().text_size(px(20.0)).child(copy::AUTHORIZED_CLIENTS))
-            .child(if enabled && self.model.state == LoadState::Ready {
-                button(
-                    "access-create-link".to_owned(),
-                    copy::CREATE_PAIRING_LINK,
-                    json!({ "type": "createPairingLink", "label": self.model.draft_label, "readOnly": self.model.draft_read_only }),
-                    cx,
-                )
-            } else {
-                div().into_any_element()
-            });
-
-        let content: AnyElement = match self.model.state {
-            LoadState::Loading => div()
-                .text_color(muted)
-                .child(copy::LOADING)
-                .into_any_element(),
-            LoadState::Failed => div()
-                .text_color(theme.colors.muted_foreground)
-                .child(copy::FAILED)
-                .into_any_element(),
-            LoadState::Disconnected => div()
-                .text_color(muted)
-                .child(copy::DISCONNECTED)
-                .into_any_element(),
-            LoadState::NoPermission => div()
-                .text_color(muted)
-                .child(copy::NO_PERMISSION)
-                .into_any_element(),
-            LoadState::Ready => {
-                let mut sections: Vec<AnyElement> = Vec::new();
-
-                let mut sessions: Vec<AnyElement> = self
-                    .model
-                    .sessions
-                    .iter()
-                    .map(|session| {
-                        let title = if session.connected {
-                            format!("{} · {}", session.label, copy::CONNECTED)
-                        } else {
-                            format!("{} · {}", session.label, copy::NOT_CONNECTED)
-                        };
-                        let scopes = session.scopes.join(", ");
-                        let mut controls = vec![button(
-                            format!("access-scopes-{}", session.id),
-                            copy::GRANTED_SCOPES,
-                            json!({ "type": "toggleCode" }),
-                            cx,
-                        )];
-                        if !session.current && enabled {
-                            controls.push(button(
-                                format!("access-revoke-session-{}", session.id),
-                                copy::REVOKE,
-                                json!({ "type": "revokeClientSession", "id": session.id }),
-                                cx,
-                            ));
-                        }
-                        row(title, scopes, controls)
-                    })
-                    .collect();
-                if sessions.is_empty() {
-                    sessions.push(
-                        div()
-                            .py_3()
-                            .text_size(theme.typography.text_2xs)
-                            .text_color(muted)
-                            .child(copy::NO_LINKS)
-                            .into_any_element(),
-                    );
-                }
-                sections.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(heading(copy::SIGNED_IN_DEVICES))
-                        .child(card(sessions))
-                        .into_any_element(),
-                );
-
-                let links = |items: &[SharingLink], kind: &'static str, cx: &mut Context<Self>| {
-                    let mut rows: Vec<AnyElement> = items
-                        .iter()
-                        .map(|link| {
-                            let description = if self.model.showing_code {
-                                format!("{} · {}", link.code, link.scopes.join(", "))
-                            } else {
-                                format!("{} · {}", link.url, link.scopes.join(", "))
-                            };
-                            let mut controls = vec![button(
-                                format!("access-toggle-{}-{}", kind, link.id),
-                                if self.model.showing_code {
-                                    copy::SHOW_LINK
-                                } else {
-                                    copy::SHOW_CODE
-                                },
-                                json!({ "type": "toggleCode" }),
-                                cx,
-                            )];
-                            if enabled {
-                                controls.push(button(
-                                    format!("access-revoke-{}-{}", kind, link.id),
-                                    copy::REVOKE,
-                                    json!({ "type": if kind == "pairing" { "revokePairingLink" } else { "revokeGuestLink" }, "id": link.id }),
-                                    cx,
-                                ));
-                            }
-                            row(link.label.clone(), description, controls)
-                        })
-                        .collect();
-                    if rows.is_empty() {
-                        rows.push(
-                            div()
-                                .py_3()
-                                .text_size(theme.typography.text_2xs)
-                                .text_color(muted)
-                                .child(copy::NO_LINKS)
-                                .into_any_element(),
-                        );
-                    }
-                    rows
-                };
-
-                sections.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(heading(copy::PAIRING_LINKS))
-                        .child(card(links(&self.model.pairing_links, "pairing", cx)))
-                        .into_any_element(),
-                );
-                sections.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(heading(copy::GUEST_LINKS))
-                        .child(card(links(&self.model.guest_links, "guest", cx)))
-                        .into_any_element(),
-                );
-
-                let mut connect: Vec<AnyElement> = Vec::new();
-                for request in &self.model.connect_requests {
-                    let mut controls = Vec::new();
-                    if enabled {
-                        controls.push(button(
-                            format!("access-deny-{}", request.id),
-                            copy::DENY,
-                            json!({ "type": "denyConnectDevice", "id": request.id }),
-                            cx,
-                        ));
-                        controls.push(button(
-                            format!("access-approve-{}", request.id),
-                            copy::APPROVE,
-                            json!({ "type": "approveConnectDevice", "id": request.id }),
-                            cx,
-                        ));
-                    }
-                    connect.push(row(
-                        format!("Waiting for approval · {}", request.verification_code),
-                        format!(
-                            "{}. Approve only if the device in front of you shows this code.",
-                            request.client
-                        ),
-                        controls,
-                    ));
-                }
-                for device in &self.model.connect_devices {
-                    let mut controls = Vec::new();
-                    if enabled {
-                        controls.push(button(
-                            format!("access-revoke-device-{}", device.id),
-                            copy::REVOKE,
-                            json!({ "type": "revokeConnectDevice", "id": device.id }),
-                            cx,
-                        ));
-                    }
-                    connect.push(row(
-                        device.client.clone(),
-                        format!(
-                            "{} · {} {}",
-                            device.verification_code,
-                            copy::TRUSTED_SINCE,
-                            device.approved_at
-                        ),
-                        controls,
-                    ));
-                }
-                if connect.is_empty() {
-                    connect.push(
-                        div()
-                            .py_3()
-                            .text_size(theme.typography.text_2xs)
-                            .text_color(muted)
-                            .child(copy::NO_CONNECT_DEVICES)
-                            .into_any_element(),
-                    );
-                }
-                sections.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(heading(copy::CONNECT_DEVICES))
-                        .child(card(connect))
-                        .into_any_element(),
-                );
-
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .children(sections)
-                    .into_any_element()
-            }
-        };
-
-        div()
-            .id("settings-access")
-            .size_full()
-            .bg(theme.colors.background)
-            .text_color(theme.colors.foreground)
-            .text_size(theme.typography.interface_size)
-            .child(
-                div()
-                    .max_w(px(900.0))
-                    .mx_auto()
-                    .p_8()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(header)
-                    .child(content),
-            )
     }
 }
 

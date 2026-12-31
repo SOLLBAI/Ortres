@@ -59,8 +59,8 @@ fn each_setting_change_sends_its_exact_patch() {
         ("diffColorScheme", json!("blue-orange")),
         ("glassOpacity", json!(65)),
         ("chatWidth", json!("wide")),
-        ("fontFamilyInterface", json!("Inter")),
-        ("fontFamilyPrompt", json!("Mono")),
+        ("fontFamilySans", json!("Inter")),
+        ("fontFamilyComposer", json!("Mono")),
         ("fontFamilyCode", json!("JetBrains Mono")),
         ("fontFamilyTerminal", json!("Cascadia Mono")),
         ("fontSizeInterface", json!(18.0)),
@@ -152,19 +152,30 @@ fn source_copy_exists_in_the_web_settings() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let mut sources = String::new();
     for file in [
-        "apps/web/src/components/settings/AppearanceSettingsPanel.tsx",
-        "apps/web/src/components/settings/SettingsPanels.tsx",
-        "apps/web/src/components/settings/TypographySettings.tsx",
-        "apps/web/src/components/settings/settingsSearch.ts",
+        "settings/AppearanceSettingsPanel.tsx",
+        "settings/TypographySettings.tsx",
+        "settings/AdvancedSettings.tsx",
+        "settings/ThemeSettings.tsx",
+        "settings/settingsSearch.ts",
+        "CommandPaletteThemeItems.tsx",
     ] {
-        sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
+        sources.push_str(
+            &std::fs::read_to_string(root.join("apps/web/src/components").join(file))
+                .unwrap_or_default(),
+        );
     }
     let squash = |text: &str| text.split_whitespace().collect::<String>();
-    let sources = squash(&sources);
+    // The web source writes a backslash in a string as two.
+    let sources = squash(&sources.replace("\\\\", "\\"));
     for text in [
-        copy::COLORS_AND_THEMES,
+        copy::APPEARANCE_MODE,
+        copy::FOLLOW_SYSTEM,
+        copy::USE_APPEARANCE,
+        copy::SYSTEM,
+        copy::LIGHT,
+        copy::DARK,
+        copy::OLED,
         copy::INTERFACE,
-        copy::TYPOGRAPHY,
         copy::CONTRAST,
         copy::CONTRAST_DESCRIPTION,
         copy::RESET_CONTRAST,
@@ -174,17 +185,71 @@ fn source_copy_exists_in_the_web_settings() {
         copy::CHAT_WIDTH,
         copy::CHAT_WIDTH_DESCRIPTION,
         copy::RESET_CHAT_WIDTH,
-        copy::COMFORTABLE,
         copy::COMFORTABLE_DEFAULT,
         copy::WIDE,
         copy::FULL,
-        copy::DIFF_COLORS,
+        copy::HTML_PREVIEW_WIDTH,
+        copy::HTML_PREVIEW_WIDTH_DESCRIPTION,
+        copy::RESET_HTML_PREVIEW_WIDTH,
+        copy::MATCH_CHAT_DEFAULT,
+        copy::EFFORT_DISPLAY,
+        copy::EFFORT_DISPLAY_DESCRIPTION,
+        copy::RESET_EFFORT_DISPLAY,
+        copy::WORD_DEFAULT,
+        copy::BARS,
+        copy::RENDER_MATH,
+        copy::RENDER_MATH_DESCRIPTION,
+        copy::RESET_MATH_RENDERING,
+        copy::ADVANCED,
+        copy::PANEL_ANIMATIONS,
+        copy::PANEL_ANIMATIONS_DESCRIPTION,
+        copy::RESET_PANEL_ANIMATIONS,
+        copy::PANEL_ANIMATION_DURATION,
+        copy::ENVIRONMENT_IDENTIFICATION,
+        copy::ENVIRONMENT_IDENTIFICATION_DESCRIPTION,
+        copy::RESET_ENVIRONMENT_IDENTIFICATION,
+        copy::NONE,
+        copy::NIGHTLY_ARTWORK,
+        copy::DEV_ARTWORK,
+        copy::COMPOSER_CONTEXT,
+        copy::COMPOSER_CONTEXT_DESCRIPTION,
+        copy::RESET_COMPOSER_CONTEXT,
+        copy::KEEP_COMPOSER_CONTEXT,
+        copy::TYPOGRAPHY,
+        copy::USE_MONOSPACE_FONT,
+        copy::USE_MONOSPACE_FONT_DESCRIPTION,
+        copy::RESET_USE_MONOSPACE_FONT,
+        copy::INTERFACE_FONT,
         copy::INTERFACE_FONT_DESCRIPTION,
+        copy::RESET_INTERFACE_FONT,
+        copy::INTERFACE_FONT_SIZE,
+        copy::PROMPT_FONT,
         copy::PROMPT_FONT_DESCRIPTION,
+        copy::RESET_PROMPT_FONT,
+        copy::PROMPT_FONT_SIZE,
+        copy::CODE_FONT,
         copy::CODE_FONT_DESCRIPTION,
+        copy::RESET_CODE_FONT,
+        copy::CODE_FONT_SIZE,
+        copy::TERMINAL_FONT,
         copy::TERMINAL_FONT_DESCRIPTION,
+        copy::RESET_TERMINAL_FONT,
+        copy::TERMINAL_FONT_SIZE,
         copy::MONOSPACE_FONT,
         copy::MONOSPACE_FONT_DESCRIPTION,
+        copy::RESET_MONOSPACE_FONT,
+        copy::FONT_FAMILY,
+        copy::SYSTEM_DEFAULT,
+        copy::SYSTEM_MONOSPACE,
+        copy::WORD_WRAP,
+        copy::WORD_WRAP_DESCRIPTION,
+        copy::RESET_WORD_WRAP,
+        copy::WRAP_BY_DEFAULT,
+        copy::SEPARATE_FONTS,
+        copy::SEPARATE_FONTS_DESCRIPTION,
+        copy::FONT_SMOOTHING,
+        copy::FONT_SMOOTHING_DESCRIPTION,
+        copy::RESET_FONT_SMOOTHING,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -193,9 +258,30 @@ fn source_copy_exists_in_the_web_settings() {
     }
 }
 
+#[test]
+fn an_appearance_tile_stores_the_mode_and_only_dark_tiles_the_dark_style() {
+    let mut model = AppearanceModel::recorded();
+    let (sent, on_mutation) = sink();
+    let [system, light, dark, oled] = APPEARANCE_TILES;
+    for tile in [oled, light, dark, system] {
+        model.mutate(&view::tile_changes(tile), &on_mutation);
+        assert!(view::tile_is_active(&model.settings, tile));
+    }
+    assert_eq!(
+        *sent.lock().unwrap(),
+        [
+            json!({ "appearanceMode": "dark", "darkStyle": "oled" }),
+            json!({ "appearanceMode": "light" }),
+            json!({ "appearanceMode": "dark", "darkStyle": "gray" }),
+            json!({ "appearanceMode": "system" }),
+        ]
+    );
+}
+
 #[gpui_kit::test]
 fn renders_light_dark_and_oled_through_theme_tokens(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
+    cx.update(|cx| crate::theme::apply_to_gpui_kit(&Theme::light(), cx));
     for fixture in [
         json!({ "settings": { "appearanceMode": "light" } }),
         json!({ "settings": { "appearanceMode": "dark", "darkStyle": "gray" } }),

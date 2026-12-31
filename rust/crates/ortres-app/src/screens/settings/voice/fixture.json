@@ -3,24 +3,78 @@
   "canWrite": true,
   "settings": {
     "speechLanguage": "en",
-    "speechModel": "base",
     "speechStreaming": true,
-    "speechHardware": "auto",
     "speechModelUnloadTimeout": "min_5",
-    "speechShortcutMode": "auto",
     "speechTranslateToEnglish": false,
-    "speechCustomWords": ["Ortres"],
+    "speechCustomWords": [
+      {
+        "term": "Ortres",
+        "aliases": []
+      }
+    ],
     "speechProjectCustomWords": [],
-    "speechMicrophoneOrder": ["mic-1"]
+    "speechModelId": "base",
+    "speechAcceleration": "auto",
+    "voiceShortcutMode": "auto",
+    "voiceMicrophones": [
+      {
+        "kind": "device",
+        "deviceId": "mic-1",
+        "label": "Built-in microphone"
+      },
+      {
+        "kind": "device",
+        "deviceId": "mic-2",
+        "label": "USB microphone"
+      },
+      {
+        "kind": "default"
+      }
+    ]
   },
   "microphones": [
-    { "id": "mic-1", "label": "Built-in microphone", "connected": true },
-    { "id": "mic-2", "label": "USB microphone", "connected": false }
+    {
+      "id": "mic-1",
+      "label": "Built-in microphone",
+      "connected": true
+    },
+    {
+      "id": "mic-2",
+      "label": "USB microphone",
+      "connected": false
+    }
   ],
-  "destination": { "kind": "device" },
-  "languages": ["en", "vi"],
+  "destination": {
+    "kind": "environment"
+  },
+  "languages": [
+    "en",
+    "vi"
+  ],
   "models": [
-    { "id": "base", "name": "Base", "size": 104857600, "state": "selected", "badge": "recommended", "languages": ["en", "vi"], "streaming": true },
-    { "id": "small", "name": "Small", "size": 209715200, "state": "missing", "badge": "faster", "languages": ["en"], "streaming": false }
+    {
+      "id": "base",
+      "name": "Base",
+      "size": 104857600,
+      "state": "selected",
+      "badge": "recommended",
+      "languages": [
+        "en",
+        "vi"
+      ],
+      "streaming": true,
+      "translation": true
+    },
+    {
+      "id": "small",
+      "name": "Small",
+      "size": 209715200,
+      "state": "missing",
+      "badge": "faster",
+      "languages": [
+        "en"
+      ],
+      "streaming": false
+    }
   ]
 }

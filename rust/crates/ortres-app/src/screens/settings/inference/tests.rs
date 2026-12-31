@@ -286,6 +286,7 @@ fn every_source_string_exists_in_the_web_app() {
     let mut sources = String::new();
     for file in [
         "apps/web/src/components/settings/InferenceSettings.tsx",
+        "apps/web/src/components/settings/settingsSearch.ts",
         "apps/web/src/components/settings/LocalEnginesSection.tsx",
         "apps/web/src/components/settings/InferenceServerDialog.tsx",
         "apps/web/src/components/settings/FindInferenceServerDialog.tsx",
@@ -403,6 +404,13 @@ fn every_source_string_exists_in_the_web_app() {
         copy::ERROR_FALLBACK,
         copy::SAME_MODEL,
         copy::NO_MODELS_FOUND,
+        copy::INFERENCE_SERVERS,
+        copy::EDIT,
+        copy::REMOVE,
+        copy::REMOVE_TITLE,
+        copy::REMOVE_SERVER,
+        copy::REMOVE_DESCRIPTION,
+        copy::URL_PLACEHOLDER,
     ] {
         assert!(
             sources.contains(&text.split_whitespace().collect::<String>()),
@@ -411,10 +419,23 @@ fn every_source_string_exists_in_the_web_app() {
     }
 }
 
+#[test]
+fn running_engines_come_first_and_installed_ones_next() {
+    let engines = InferenceModel::recorded().engines;
+    let mut reversed = engines.clone();
+    reversed.reverse();
+    let names: Vec<&str> = view::sorted_engines(&reversed)
+        .iter()
+        .map(|engine| engine.kind.as_str())
+        .collect();
+    assert_eq!(names.first(), Some(&engines[0].kind.as_str()));
+}
+
 #[gpui_kit::test]
 fn renders_the_recorded_screen_in_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let opening = cx.update(|cx| {
             open_screen(
                 cx,
