@@ -32,6 +32,10 @@ thiserror = "2.0"
 [target.'cfg(windows)'.dependencies]
 ortres-winfd = { path = "../ortres-winfd" }
 
+# The tray icon. Linux would need GTK for it.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
+
 # It plays the server itself, with arguments a test harness would take for its own.
 [[test]]
 name = "local_server"
