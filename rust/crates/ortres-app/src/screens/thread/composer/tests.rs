@@ -1,5 +1,6 @@
 use core::prelude::v1::test;
 use gpui_kit::component::input::Enter;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -70,6 +71,27 @@ fn a_prompt_over_the_limit_says_by_how_much() {
             .title
             .contains("2 characters over the 120,000-character limit")
     );
+}
+
+#[gpui_kit::test]
+fn a_long_model_name_stays_between_the_buttons_of_a_narrow_box(cx: &mut TestAppContext) {
+    let mut config = config();
+    config["providers"][0]["models"][0]["name"] =
+        json!("a-provider/with-a-very-long-name/of-a-model-v4.1-flash-1214-free");
+    cx.update(|cx| connect(config, cx).unwrap());
+    let (_composer, cx) = window(None, cx);
+    for width in [900., 420.] {
+        cx.simulate_resize(size(px(width), px(600.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let attach = window.find("composer-attach").bounds();
+            let model = window.find("composer-model").bounds();
+            let send = window.find("composer-send").bounds();
+            assert!(model.left() >= attach.right(), "{model:?} over {attach:?}");
+            assert!(model.right() <= send.left(), "{model:?} over {send:?}");
+        });
+    }
 }
 
 #[gpui_kit::test]
