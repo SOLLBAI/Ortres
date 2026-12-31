@@ -657,6 +657,12 @@ impl Workspace {
         self.read(cx);
     }
 
+    /// Reads every folder's workspace again, behind what is held.
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.read(cx);
+        self.read_others(cx);
+    }
+
     fn read(&mut self, cx: &mut Context<Self>) {
         // A save answers with the new revision, so a read beside it would only be thrown away.
         if self.project.is_none() || self._live.is_none() || self.saving || self.reading {

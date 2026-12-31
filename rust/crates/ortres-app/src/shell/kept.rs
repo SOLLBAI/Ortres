@@ -1,0 +1,180 @@
+//! The pages of the window. A main page that can be asked again quietly is kept for a while
+//! after it was left, so that coming back shows it as it was.
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui_kit::*;
+
+/// How many left pages are kept: each one holds its data.
+const KEPT: usize = 3;
+
+/// A page that is worth keeping after it was left.
+pub trait Kept: Render {
+    /// The page went out of sight: what it asks for on a timer stops.
+    fn leave(&mut self, _: &mut Context<Self>) {}
+
+    /// It came back: ask the server again behind what it shows.
+    fn revisit(&mut self, cx: &mut Context<Self>);
+}
+
+type Hook = Rc<dyn Fn(&mut App)>;
+
+pub(super) struct Page {
+    key: String,
+    view: AnyView,
+    /// What to call when the page is left and when it comes back.
+    hooks: Option<(Hook, Hook)>,
+}
+
+impl Page {
+    pub fn new(key: String, view: AnyView) -> Self {
+        Self {
+            key,
+            view,
+            hooks: None,
+        }
+    }
+
+    pub fn kept<V: Kept>(key: String, view: Entity<V>) -> Self {
+        let (left, back) = (view.downgrade(), view.downgrade());
+        let leave: Hook = Rc::new(move |cx| {
+            let _ = left.update(cx, V::leave);
+        });
+        let revisit: Hook = Rc::new(move |cx| {
+            let _ = back.update(cx, V::revisit);
+        });
+        Self {
+            key,
+            view: view.into(),
+            hooks: Some((leave, revisit)),
+        }
+    }
+
+    pub fn view(&self) -> AnyView {
+        self.view.clone()
+    }
+}
+
+/// The view of each place (`main`, `sidebar`, `panel` and so on), and the left ones.
+#[derive(Default)]
+pub(super) struct Pages {
+    shown: HashMap<&'static str, Page>,
+    /// The newest last.
+    left: Vec<Page>,
+}
+
+impl Pages {
+    pub fn shown(&self, place: &str) -> Option<AnyView> {
+        self.shown.get(place).map(Page::view)
+    }
+
+    /// The view of `key` at `place`: the shown one, or a kept one that comes back.
+    pub fn find(&mut self, place: &'static str, key: &str, cx: &mut App) -> Option<AnyView> {
+        if let Some(page) = self.shown.get(place)
+            && page.key == key
+        {
+            return Some(page.view());
+        }
+        let index = self.left.iter().position(|page| page.key == key)?;
+        let page = self.left.remove(index);
+        let view = page.view();
+        if let Some((_, revisit)) = &page.hooks {
+            let revisit = revisit.clone();
+            cx.defer(move |cx| revisit(cx));
+        }
+        self.show(place, page, cx);
+        Some(view)
+    }
+
+    pub fn show(&mut self, place: &'static str, page: Page, cx: &mut App) {
+        let Some(old) = self.shown.insert(place, page) else {
+            return;
+        };
+        if let Some((leave, _)) = &old.hooks {
+            let leave = leave.clone();
+            cx.defer(move |cx| leave(cx));
+            self.left.push(old);
+            if self.left.len() > KEPT {
+                self.left.remove(0);
+            }
+        }
+    }
+
+    /// Forgets the left pages; those shown stay.
+    pub fn forget(&mut self) {
+        self.left.clear();
+    }
+
+    pub fn clear(&mut self) {
+        self.shown.clear();
+        self.left.clear();
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    #[derive(Default)]
+    struct Counted {
+        left: usize,
+        revisited: usize,
+    }
+
+    impl Render for Counted {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    impl Kept for Counted {
+        fn leave(&mut self, _: &mut Context<Self>) {
+            self.left += 1;
+        }
+
+        fn revisit(&mut self, _: &mut Context<Self>) {
+            self.revisited += 1;
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_left_page_comes_back_as_it_was_and_only_three_are_kept(cx: &mut TestAppContext) {
+        let mut pages = Pages::default();
+        let first = cx.new(|_| Counted::default());
+        cx.update(|cx| {
+            pages.show("main", Page::kept("a".into(), first.clone()), cx);
+            let other = cx.new(|_| Counted::default());
+            pages.show("main", Page::kept("b".into(), other), cx);
+            let back = pages.find("main", "a", cx).unwrap();
+            assert_eq!(back.entity_id(), first.entity_id());
+        });
+        cx.run_until_parked();
+        first.read_with(cx, |page, _| {
+            assert_eq!((page.left, page.revisited), (1, 1))
+        });
+        cx.update(|cx| {
+            for key in ["c", "d", "e", "f"] {
+                let next = cx.new(|_| Counted::default());
+                pages.show("main", Page::kept(key.into(), next), cx);
+            }
+            assert!(pages.find("main", "a", cx).is_none());
+            assert!(pages.find("main", "c", cx).is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_page_that_is_not_kept_is_built_again(cx: &mut TestAppContext) {
+        let mut pages = Pages::default();
+        cx.update(|cx| {
+            let thread = cx.new(|_| Counted::default());
+            pages.show("main", Page::new("thread".into(), thread.into()), cx);
+            let next = cx.new(|_| Counted::default());
+            pages.show("main", Page::kept("usage".into(), next), cx);
+            assert!(pages.find("main", "thread", cx).is_none());
+        });
+    }
+}
