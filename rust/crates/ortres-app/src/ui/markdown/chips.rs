@@ -60,7 +60,7 @@ pub fn skill_chips(text: &str, skills: &[InlineSkill]) -> Vec<MarkdownChip> {
         .map(|matched| MarkdownChip {
             kind: MarkdownChipKind::Skill,
             label: format_provider_skill_display_name(
-                matched.skill.name,
+                &matched.skill.name,
                 matched.skill.display_name.as_deref(),
             ),
             start: matched.start,

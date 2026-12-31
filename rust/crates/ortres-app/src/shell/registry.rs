@@ -122,7 +122,7 @@ impl ScreenSpec {
 
 macro_rules! screen {
     (
-        $id:literal, $group:ident, $path:path, $slug:literal,
+        $id:literal, $group:ident, $($path:ident)::+, $slug:literal,
         $title:literal, $route:literal, $extra:expr, $menus:expr, $shortcuts:expr
     ) => {
         ScreenSpec {
@@ -134,8 +134,8 @@ macro_rules! screen {
             extra_routes: $extra,
             menus: $menus,
             shortcuts: $shortcuts,
-            render: $path::render,
-            implemented: $path::IMPLEMENTED,
+            render: $($path)::+::render,
+            implemented: $($path)::+::IMPLEMENTED,
         }
     };
 }

@@ -24,6 +24,7 @@ pub enum EmptyMediaVariant {
 }
 
 /// A centered empty state with an optional icon, title, description and action.
+#[derive(IntoElement)]
 pub struct Empty {
     id: SharedString,
     size: EmptySize,
@@ -113,6 +114,8 @@ impl RenderOnce for Empty {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn empty_state_keeps_its_content() {

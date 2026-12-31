@@ -146,6 +146,7 @@ impl ComboboxState {
     }
 }
 
+#[derive(IntoElement)]
 pub struct Combobox {
     id: SharedString,
     children: Vec<AnyElement>,
@@ -175,6 +176,7 @@ impl RenderOnce for Combobox {
     }
 }
 
+#[derive(IntoElement)]
 pub struct ComboboxInput {
     id: SharedString,
     query: SharedString,
@@ -271,6 +273,7 @@ impl RenderOnce for ComboboxInput {
     }
 }
 
+#[derive(IntoElement)]
 pub struct ComboboxSearchInput {
     input: ComboboxInput,
 }
@@ -297,10 +300,11 @@ impl ComboboxSearchInput {
 
 impl RenderOnce for ComboboxSearchInput {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.input.render(window, cx)
+        RenderOnce::render(self.input, window, cx)
     }
 }
 
+#[derive(IntoElement)]
 pub struct ComboboxPopup {
     id: SharedString,
     placement: PopupPlacement,
@@ -384,6 +388,7 @@ impl RenderOnce for ComboboxPopup {
     }
 }
 
+#[derive(IntoElement)]
 pub struct ComboboxTrigger {
     id: SharedString,
     disabled: bool,
@@ -432,6 +437,7 @@ impl RenderOnce for ComboboxTrigger {
     }
 }
 
+#[derive(IntoElement)]
 pub struct ComboboxItem {
     id: SharedString,
     label: SharedString,
@@ -517,6 +523,7 @@ impl RenderOnce for ComboboxItem {
     }
 }
 
+#[derive(IntoElement)]
 pub struct ComboboxEmpty {
     label: SharedString,
 }
@@ -540,6 +547,7 @@ impl RenderOnce for ComboboxEmpty {
     }
 }
 
+#[derive(IntoElement)]
 pub struct ComboboxList {
     id: SharedString,
     children: Vec<AnyElement>,
@@ -574,6 +582,7 @@ impl RenderOnce for ComboboxList {
     }
 }
 
+#[derive(IntoElement)]
 pub struct ComboboxClear {
     id: SharedString,
     on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
@@ -614,6 +623,7 @@ impl RenderOnce for ComboboxClear {
     }
 }
 
+#[derive(IntoElement)]
 pub struct ComboboxStatus {
     label: SharedString,
 }
@@ -649,6 +659,8 @@ pub fn use_combobox_filter<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     fn options() -> Vec<ComboboxOption> {
         vec![

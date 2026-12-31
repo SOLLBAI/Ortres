@@ -79,11 +79,8 @@ pub fn resolve_file_link_meta(
             resolve_markdown_file_link(href, workspace)?,
         )
     };
-    let relative = cwd.and_then(|cwd| {
-        let split = split_file_path_position(&path.path);
-        let _ = split.path;
-        ortres_paths::workspace_relative_file_path(&path.path, cwd)
-    });
+    let relative =
+        cwd.and_then(|cwd| ortres_paths::workspace_relative_file_path(&path.path, Some(cwd)));
     Some(FileLinkMeta {
         href,
         file_path: path.path.clone(),
@@ -166,7 +163,7 @@ pub fn file_copy_menu_items(
         title: "Full path",
     }];
     if let Some(relative) = workspace_relative_path {
-        let position = &target_path[split_file_path_position(target_path).path.len()..];
+        let position = &target_path[split_file_path_position(target_path, "").path.len()..];
         items.insert(
             0,
             FileCopyMenuItem {

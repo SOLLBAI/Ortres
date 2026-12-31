@@ -2,7 +2,6 @@ use gpui_kit::AppContext as _;
 use gpui_kit::component::searchable_list::{SearchableListDelegate, SearchableListItem};
 use gpui_kit::component::select::{Select as KitSelect, SelectState as KitSelectState};
 use gpui_kit::component::{Disableable as _, IconName, IndexPath, Sizable as _, Size};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// One option in a select.
@@ -90,7 +89,7 @@ impl SearchableListDelegate for SelectList {
     {
         self.items
             .iter()
-            .position(|item| item.value() == value)
+            .position(|item| SearchableListItem::value(item) == value)
             .map(IndexPath::new)
     }
 }
@@ -114,7 +113,9 @@ pub fn select_state(
     })
 }
 
-/// A select control matching the web app's `Select`.
+/// A select control matching the web app's `Select`. A list with a search field is
+/// `KitSelectState::searchable` on the state, not a property of the control.
+#[derive(IntoElement)]
 pub struct Select {
     id: SharedString,
     state: Entity<SelectState>,
@@ -122,7 +123,6 @@ pub struct Select {
     size: SelectSize,
     icon: Option<IconName>,
     disabled: bool,
-    searchable: bool,
     aria_label: Option<SharedString>,
 }
 
@@ -146,7 +146,6 @@ impl Select {
             size: SelectSize::Default,
             icon: None,
             disabled: false,
-            searchable: false,
             aria_label: None,
         }
     }
@@ -171,11 +170,6 @@ impl Select {
         self
     }
 
-    pub fn searchable(mut self, searchable: bool) -> Self {
-        self.searchable = searchable;
-        self
-    }
-
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.aria_label = Some(label.into());
         self
@@ -196,8 +190,7 @@ impl RenderOnce for Select {
         let mut select = KitSelect::new(&self.state)
             .id(ElementId::Name(self.id))
             .with_size(self.kit_size())
-            .disabled(self.disabled)
-            .searchable(self.searchable);
+            .disabled(self.disabled);
         if let Some(placeholder) = self.placeholder {
             select = select.placeholder(placeholder);
         }
@@ -214,6 +207,8 @@ impl RenderOnce for Select {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn list_finds_items_by_value() {

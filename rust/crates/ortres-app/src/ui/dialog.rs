@@ -45,6 +45,7 @@ pub enum DialogTitleSize {
 }
 
 /// A dialog matching the web app's `Dialog` parts and open state.
+#[derive(IntoElement)]
 pub struct Dialog {
     id: SharedString,
     open: bool,
@@ -253,6 +254,7 @@ impl RenderOnce for Dialog {
 }
 
 /// Shared dialog header wrapper.
+#[derive(IntoElement)]
 pub struct DialogHeader {
     id: SharedString,
     children: Vec<AnyElement>,
@@ -288,6 +290,7 @@ impl RenderOnce for DialogHeader {
 }
 
 /// Shared dialog footer wrapper.
+#[derive(IntoElement)]
 pub struct DialogFooter {
     id: SharedString,
     variant: DialogFooterVariant,
@@ -337,6 +340,7 @@ impl RenderOnce for DialogFooter {
 }
 
 /// Scrollable dialog body wrapper.
+#[derive(IntoElement)]
 pub struct DialogPanel {
     id: SharedString,
     space_y: bool,
@@ -381,6 +385,7 @@ impl RenderOnce for DialogPanel {
 }
 
 /// A dialog action button, initially focused by alert dialogs in the web app.
+#[derive(IntoElement)]
 pub struct DialogAction {
     button: Button,
 }
@@ -416,12 +421,13 @@ impl DialogAction {
 
 impl RenderOnce for DialogAction {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.button.render(window, cx)
+        RenderOnce::render(self.button, window, cx)
     }
 }
 
 /// A confirmation modal matching `alert-dialog.tsx`: no close button, not dismissible by
 /// clicking outside, and its first action is the initial focus target.
+#[derive(IntoElement)]
 pub struct AlertDialog {
     id: SharedString,
     open: bool,
@@ -643,6 +649,8 @@ impl RenderOnce for AlertDialog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn dialog_keeps_parts_and_dismiss_rule() {

@@ -107,6 +107,7 @@ impl Menu {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuTrigger {
     button: Button,
 }
@@ -147,12 +148,13 @@ impl MenuTrigger {
 
 impl RenderOnce for MenuTrigger {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.button.render(window, cx)
+        RenderOnce::render(self.button, window, cx)
     }
 }
 
 /// The glass popup used by menus and submenus (`menu.tsx`: `sideOffset = 4`, `align = center`,
 /// `side = bottom`, width min `10rem`, max height from the available height).
+#[derive(IntoElement)]
 pub struct MenuPopup {
     id: SharedString,
     children: Vec<AnyElement>,
@@ -253,6 +255,7 @@ impl RenderOnce for MenuPopup {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuSearchInput {
     id: SharedString,
     placeholder: Option<SharedString>,
@@ -320,6 +323,7 @@ impl RenderOnce for MenuSearchInput {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuGroup {
     id: SharedString,
     children: Vec<AnyElement>,
@@ -349,6 +353,7 @@ impl RenderOnce for MenuGroup {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuItem {
     id: SharedString,
     label: SharedString,
@@ -493,6 +498,7 @@ impl RenderOnce for MenuItem {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuItemLabel {
     label: SharedString,
 }
@@ -511,6 +517,7 @@ impl RenderOnce for MenuItemLabel {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuCheckboxItem {
     id: SharedString,
     label: SharedString,
@@ -615,6 +622,7 @@ impl RenderOnce for MenuCheckboxItem {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuRadioGroup {
     id: SharedString,
     value: SharedString,
@@ -650,6 +658,7 @@ impl RenderOnce for MenuRadioGroup {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuRadioItem {
     id: SharedString,
     label: SharedString,
@@ -724,6 +733,7 @@ impl RenderOnce for MenuRadioItem {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuRadioItemIndicator {
     checked: bool,
     label: Option<SharedString>,
@@ -746,24 +756,20 @@ impl MenuRadioItemIndicator {
 impl RenderOnce for MenuRadioItemIndicator {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let content = self.label.unwrap_or_else(|| {
-            if self.checked {
-                Icon::new(IconName::Check).into_any_element()
-            } else {
-                div().into_any_element()
-            }
-        });
-        let _ = content;
         div()
             .flex()
             .flex_none()
             .size(px(14.))
             .text_color(theme.foreground)
-            .when(self.checked, |this| this.child(Icon::new(IconName::Check)))
+            .when(self.checked, |this| {
+                this.child(Icon::new(IconName::Check))
+                    .when_some(self.label, |this, label| this.child(label))
+            })
             .into_any_element()
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuGroupLabel {
     label: SharedString,
     inset: bool,
@@ -796,6 +802,7 @@ impl RenderOnce for MenuGroupLabel {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuSeparator {
     id: SharedString,
 }
@@ -817,6 +824,7 @@ impl RenderOnce for MenuSeparator {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuShortcut {
     label: SharedString,
 }
@@ -844,6 +852,7 @@ impl RenderOnce for MenuShortcut {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuItemDetail {
     label: SharedString,
 }
@@ -873,6 +882,7 @@ impl RenderOnce for MenuItemDetail {
 }
 
 /// A submenu root; its trigger opens the nested popup.
+#[derive(IntoElement)]
 pub struct MenuSub {
     id: SharedString,
     open: bool,
@@ -930,6 +940,7 @@ impl RenderOnce for MenuSub {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuSubTrigger {
     id: SharedString,
     label: SharedString,
@@ -1019,6 +1030,7 @@ impl RenderOnce for MenuSubTrigger {
     }
 }
 
+#[derive(IntoElement)]
 pub struct MenuSubPopup {
     popup: MenuPopup,
 }
@@ -1059,13 +1071,15 @@ impl MenuSubPopup {
 
 impl RenderOnce for MenuSubPopup {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.popup.render(window, cx)
+        RenderOnce::render(self.popup, window, cx)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn menu_popup_defaults_and_submenu_placement() {

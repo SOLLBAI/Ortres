@@ -34,6 +34,7 @@ pub enum SpinnerTone {
 }
 
 /// A loading spinner. It only animates while visible.
+#[derive(IntoElement)]
 pub struct Spinner {
     id: SharedString,
     size: SpinnerSize,
@@ -100,6 +101,7 @@ pub enum SkeletonShape {
 }
 
 /// A loading placeholder that animates only while visible.
+#[derive(IntoElement)]
 pub struct Skeleton {
     id: SharedString,
     shape: SkeletonShape,
@@ -172,6 +174,8 @@ impl RenderOnce for Skeleton {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn spinner_defaults_and_toggles_visibility() {

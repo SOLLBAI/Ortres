@@ -287,6 +287,7 @@ impl ToastManager {
 }
 
 /// One toast view.
+#[derive(IntoElement)]
 pub struct Toast {
     data: ToastData,
 }
@@ -383,6 +384,7 @@ impl RenderOnce for Toast {
 }
 
 /// A stack of toasts at one position.
+#[derive(IntoElement)]
 pub struct ToastStack {
     id: SharedString,
     toasts: Vec<ToastData>,
@@ -433,6 +435,8 @@ impl RenderOnce for ToastStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn timers_pause_while_hidden_and_loading_never_expires() {

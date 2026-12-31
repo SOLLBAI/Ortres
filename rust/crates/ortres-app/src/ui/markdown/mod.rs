@@ -14,11 +14,15 @@ use gpui_kit::base::markdown_ast::Node as MdastNode;
 use gpui_kit::base::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView,
 };
+use gpui_kit::component::IconName;
 use gpui_kit::*;
 
+use crate::ui::{Button, ButtonSize, ButtonVariant};
+
 pub use code_block::{
-    code_block_heading, create_highlight_cache_key, extract_fence_language, extract_fence_title,
-    highlighter_language_of, serialize_code_block_to_markdown, wrap_inline_code,
+    code_block_copy_payload, code_block_heading, create_highlight_cache_key,
+    extract_fence_language, extract_fence_title, highlighter_language_of,
+    serialize_code_block_to_markdown, wrap_inline_code,
 };
 pub use links::{
     FileCopyMenuItem, FileLinkMeta, FilePrimaryActions, MarkdownLinkKind,
@@ -89,7 +93,7 @@ impl MarkdownPlugin for LinkChipPlugin {
 
     fn render(&self, node: &MarkdownNode, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let Some(data) = node.data::<ChipData>() else {
-            return div().child(node.as_text().to_owned());
+            return div().child(node.as_text().to_owned()).into_any_element();
         };
         let colors = Theme::global(cx).tokens.colors;
         let on_click = self.options.on_link_click.clone();
@@ -113,17 +117,8 @@ impl MarkdownPlugin for LinkChipPlugin {
                 }
             })
             .child(label)
-            .tooltip(move |_window, cx| {
-                let colors = Theme::global(cx).tokens.colors;
-                div()
-                    .px_2()
-                    .py_1()
-                    .rounded_md()
-                    .bg(colors.popover)
-                    .text_color(colors.popover_foreground)
-                    .child(href.clone())
-                    .into_any_element()
-            })
+            .tooltip(move |window, cx| crate::ui::Tooltip::new(href.clone()).build(window, cx))
+            .into_any_element()
     }
 }
 
@@ -174,6 +169,7 @@ pub fn markdown_view(
             let language = block.lang();
             let meta = block.meta();
             let heading = code_block_heading(language.as_deref(), meta.as_deref());
+            let copied = code_block_copy_payload(&block.code(), language.as_deref());
             div()
                 .flex()
                 .items_center()
@@ -181,6 +177,16 @@ pub fn markdown_view(
                 .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(heading)
+                .child(
+                    Button::new("copy-code")
+                        .icon(IconName::Copy)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::IconXs)
+                        .tooltip("Copy code")
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                        }),
+                )
         })
         .on_link_click(move |url, _event, window, cx| {
             let action = classify_markdown_link(
@@ -205,6 +211,8 @@ pub fn markdown_view(
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn mermaid_fences_keep_their_source_and_language() {

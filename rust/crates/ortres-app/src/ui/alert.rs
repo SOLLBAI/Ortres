@@ -27,6 +27,7 @@ pub enum AlertSurface {
 }
 
 /// A notice surface matching the web app's `Alert`.
+#[derive(IntoElement)]
 pub struct Alert {
     id: SharedString,
     variant: AlertVariant,
@@ -85,7 +86,7 @@ impl Alert {
     }
 
     fn default_icon(&self) -> Option<IconName> {
-        self.icon.or(match self.variant {
+        self.icon.clone().or(match self.variant {
             AlertVariant::Error => Some(IconName::Close),
             AlertVariant::Warning => Some(IconName::Info),
             AlertVariant::Success => Some(IconName::Check),
@@ -119,7 +120,7 @@ impl RenderOnce for Alert {
             background
         };
         let mut row = div()
-            .id(ElementId::Name(self.id))
+            .id(ElementId::Name(self.id.clone()))
             .flex()
             .flex_row()
             .items_start()
@@ -160,6 +161,7 @@ impl RenderOnce for Alert {
 }
 
 /// The shared failed state: an error alert with an optional retry action.
+#[derive(IntoElement)]
 pub struct Failed {
     id: SharedString,
     title: SharedString,
@@ -200,7 +202,7 @@ impl Failed {
 
 impl RenderOnce for Failed {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let mut alert = Alert::error(ElementId::Name(self.id)).title(self.title);
+        let mut alert = Alert::error(self.id).title(self.title);
         if let Some(description) = self.description {
             alert = alert.description(description);
         }
@@ -219,6 +221,8 @@ impl RenderOnce for Failed {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn failed_state_uses_an_error_alert_and_keeps_retry() {

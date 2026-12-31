@@ -28,6 +28,7 @@ pub enum BadgeSize {
 }
 
 /// A small label for a status or count, matching `Badge`.
+#[derive(IntoElement)]
 pub struct Badge {
     id: SharedString,
     label: SharedString,
@@ -105,6 +106,8 @@ impl RenderOnce for Badge {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn builders_preserve_variant_and_size() {

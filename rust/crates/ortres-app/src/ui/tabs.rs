@@ -18,6 +18,7 @@ fn tab_click(
 }
 
 /// The underline tabs from `TrackerTabs.tsx` (`role="tablist"`, active border and label colours).
+#[derive(IntoElement)]
 pub struct Tabs {
     id: SharedString,
     tabs: Vec<TabItem>,
@@ -26,7 +27,7 @@ pub struct Tabs {
     on_change: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct TabItem {
     pub id: SharedString,
     pub label: SharedString,
@@ -96,7 +97,7 @@ impl RenderOnce for Tabs {
             .gap_5()
             .self_stretch();
         if let Some(label) = self.aria_label {
-            row = row.accessibility_label(label);
+            row = row.aria_label(label);
         }
         let base_id = self.id.clone();
         for (index, tab) in self.tabs.into_iter().enumerate() {
@@ -122,7 +123,7 @@ impl RenderOnce for Tabs {
                         .text_color(theme.foreground)
                 })
                 .when(!active, |this| {
-                    this.border_transparent()
+                    this.border_color(transparent_black())
                         .text_color(theme.muted_foreground)
                         .hover(|style| {
                             style
@@ -144,6 +145,7 @@ impl RenderOnce for Tabs {
 }
 
 /// The segmented pill tabs from `WorkspaceChrome.tsx`.
+#[derive(IntoElement)]
 pub struct SegmentedTabs {
     id: SharedString,
     tabs: Vec<SegmentedTab>,
@@ -226,10 +228,9 @@ impl RenderOnce for SegmentedTabs {
             .rounded_lg()
             .bg(theme.muted.opacity(0.6))
             .p_1()
-            .when(!self.fit, |this| this.w_full())
-            .when(self.fit, |this| this.w_fit());
+            .when(!self.fit, |this| this.w_full());
         if let Some(label) = self.aria_label {
-            list = list.accessibility_label(label);
+            list = list.aria_label(label);
         }
         let base_id = self.id.clone();
         for (index, tab) in self.tabs.into_iter().enumerate() {
@@ -288,6 +289,8 @@ impl RenderOnce for SegmentedTabs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn underline_tabs_keep_active_and_items() {

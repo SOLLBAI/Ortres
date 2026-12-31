@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use gpui_kit::component::Placement;
 use gpui_kit::component::tooltip::Tooltip as KitTooltip;
+use gpui_kit::component::{ActiveTheme as _, Placement};
 use gpui_kit::*;
 
 /// The tooltip look.
@@ -87,6 +87,8 @@ impl Tooltip {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn tooltip_keeps_text_variant_side_and_delay() {

@@ -25,6 +25,7 @@ impl SwitchSize {
 type ChangeHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 /// A controlled switch with checked, unchecked, mixed, disabled and focus states.
+#[derive(IntoElement)]
 pub struct Switch {
     id: SharedString,
     label: Option<SharedString>,
@@ -119,6 +120,8 @@ impl RenderOnce for Switch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn a_switch_can_be_off_on_or_mixed() {

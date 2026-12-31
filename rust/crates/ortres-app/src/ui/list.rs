@@ -7,6 +7,7 @@ use gpui_kit::*;
 pub type RowClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// The bordered discovery list container from `discovery-list.tsx`.
+#[derive(IntoElement)]
 pub struct List {
     id: SharedString,
     children: Vec<AnyElement>,
@@ -52,6 +53,7 @@ impl RenderOnce for List {
 }
 
 /// A full-width row from `DiscoveryListRow`: icon, title, description, optional action.
+#[derive(IntoElement)]
 pub struct ListRow {
     id: SharedString,
     icon: Option<IconName>,
@@ -165,6 +167,8 @@ impl RenderOnce for ListRow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn list_row_keeps_content_and_disabled_state() {

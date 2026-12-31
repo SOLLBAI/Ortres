@@ -912,6 +912,8 @@ pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn shell_layout_keeps_forty_pixel_titlebar_and_rail_width() {

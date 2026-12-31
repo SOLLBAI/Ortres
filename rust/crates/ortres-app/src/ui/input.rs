@@ -11,6 +11,7 @@ use gpui_kit::*;
 pub enum InputSize {
     Sm,
     Compact,
+    #[default]
     Default,
     Lg,
     Number,
@@ -56,6 +57,7 @@ pub fn textarea_state(
 }
 
 /// A single-line text field wrapping gpui-component's `Input`.
+#[derive(IntoElement)]
 pub struct InputField {
     id: SharedString,
     state: Entity<InputState>,
@@ -134,6 +136,7 @@ impl RenderOnce for InputField {
 }
 
 /// A multi-line text area. Its type and colour come from the shared theme, never per instance.
+#[derive(IntoElement)]
 pub struct TextareaField {
     id: SharedString,
     state: Entity<TextareaState>,
@@ -206,6 +209,7 @@ impl RenderOnce for TextareaField {
 
 /// A draft prompt input: a multi-line text area that submits on Enter when asked and grows up to a
 /// maximum height. It deliberately never overrides the theme's font or text colour per instance.
+#[derive(IntoElement)]
 pub struct DraftInput {
     id: SharedString,
     state: Entity<TextareaState>,
@@ -289,6 +293,8 @@ impl RenderOnce for DraftInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn input_sizes_have_distinct_heights() {

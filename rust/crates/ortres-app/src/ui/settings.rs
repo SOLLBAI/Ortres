@@ -29,6 +29,7 @@ impl InheritanceState {
 }
 
 /// The outer page wrapper for a settings screen.
+#[derive(IntoElement)]
 pub struct SettingsPageContainer {
     id: SharedString,
     children: Vec<AnyElement>,
@@ -71,6 +72,7 @@ pub enum SettingsSectionVariant {
 }
 
 /// A titled settings section.
+#[derive(IntoElement)]
 pub struct SettingsSection {
     id: SharedString,
     title: SharedString,
@@ -176,6 +178,7 @@ pub enum SettingsGroupVariant {
 }
 
 /// A group of settings rows.
+#[derive(IntoElement)]
 pub struct SettingsGroup {
     id: SharedString,
     variant: SettingsGroupVariant,
@@ -231,6 +234,7 @@ impl RenderOnce for SettingsGroup {
 }
 
 /// A message shown above controls that cannot be changed right now.
+#[derive(IntoElement)]
 pub struct SettingsUnavailableGroup {
     id: SharedString,
     message: SharedString,
@@ -272,6 +276,7 @@ impl RenderOnce for SettingsUnavailableGroup {
 }
 
 /// One settings row: title, description, status, control and reset affordance.
+#[derive(IntoElement)]
 pub struct SettingsRow {
     id: SharedString,
     title: SharedString,
@@ -430,6 +435,7 @@ impl RenderOnce for SettingsRow {
 }
 
 /// The reset control shown for an overridden setting.
+#[derive(IntoElement)]
 pub struct SettingResetButton {
     id: SharedString,
     aria_label: SharedString,
@@ -486,6 +492,7 @@ impl RenderOnce for SettingResetButton {
 }
 
 /// A small information control that explains an organization-managed policy.
+#[derive(IntoElement)]
 pub struct PolicyTooltip {
     id: SharedString,
     tooltip: SharedString,
@@ -519,6 +526,7 @@ impl RenderOnce for PolicyTooltip {
 }
 
 /// A collapsible group of settings with a one-line summary while folded.
+#[derive(IntoElement)]
 pub struct FoldedSettingsSection {
     id: SharedString,
     title: SharedString,
@@ -602,6 +610,8 @@ impl RenderOnce for FoldedSettingsSection {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn inheritance_decides_marker_and_reset() {

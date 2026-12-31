@@ -182,14 +182,14 @@ impl Typography {
             .as_deref()
             .map(str::trim)
             .filter(|family| !family.is_empty())
-            .unwrap_or_else(platform_interface_font)
+            .unwrap_or_else(|| platform_interface_font())
             .to_owned();
         let code_family = preferences
             .code_font_family
             .as_deref()
             .map(str::trim)
             .filter(|family| !family.is_empty())
-            .unwrap_or_else(platform_code_font)
+            .unwrap_or_else(|| platform_code_font())
             .to_owned();
         Self {
             sans_stack: DEFAULT_SANS_FONT_STACK.to_owned(),

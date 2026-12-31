@@ -83,6 +83,7 @@ impl ButtonSize {
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// A shared button with the web app's variants and sizes.
+#[derive(IntoElement)]
 pub struct Button {
     id: SharedString,
     label: Option<SharedString>,
@@ -212,6 +213,7 @@ impl RenderOnce for Button {
 }
 
 /// An icon-only button (the web app draws these with `Button`'s `icon-*` sizes).
+#[derive(IntoElement)]
 pub struct IconButton {
     button: Button,
 }
@@ -264,7 +266,7 @@ impl IconButton {
 
 impl RenderOnce for IconButton {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        self.button.render(window, cx)
+        RenderOnce::render(self.button, window, cx)
     }
 }
 
@@ -287,6 +289,7 @@ pub enum InlineTouchTarget {
 }
 
 /// A text button that behaves like the web app's `InlineButton`.
+#[derive(IntoElement)]
 pub struct InlineButton {
     id: SharedString,
     label: SharedString,
@@ -372,6 +375,8 @@ impl RenderOnce for InlineButton {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
 
     #[test]
     fn sizes_report_icon_only_and_map_to_kit_sizes() {
