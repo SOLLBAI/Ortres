@@ -11,6 +11,7 @@ pub mod recorded;
 pub mod related;
 pub mod servers;
 pub mod shared;
+mod side;
 mod strings;
 mod tabs;
 mod tree;
@@ -28,9 +29,13 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use self::file::FileView;
-use self::shared::{is_sheet, menu_button, tool_button};
+use self::shared::{is_sheet, may, menu_button, tool_button};
+use self::side::SideChat;
 use self::tabs::{PREFERENCE, Tabs, same_tab, title};
+use super::composer::side::{Gate, gate};
 use super::page::{Layout, PanelTab, ThreadContext, ThreadEvent};
+use crate::data::ORCHESTRATION_OPERATE;
+use crate::live::commands::dispatch;
 use crate::live::{self, Live};
 use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::pull_requests::detail::model::Target;
@@ -100,6 +105,7 @@ pub struct PanelView {
     changes: Option<AnyView>,
     files: Option<AnyView>,
     open_files: Vec<(String, Entity<FileView>)>,
+    side_chats: Vec<(String, Entity<SideChat>)>,
     /// The pull request pages, by the query of their address.
     open_requests: Vec<(String, Entity<PullRequestScreen>)>,
     focus: FocusHandle,
@@ -168,6 +174,7 @@ impl PanelView {
             changes: None,
             files: None,
             open_files: Vec::new(),
+            side_chats: Vec::new(),
             open_requests: Vec::new(),
             focus: cx.focus_handle(),
             chosen: 0,
@@ -225,6 +232,12 @@ impl PanelView {
         if !is_known(&tab, &self.others) {
             return;
         }
+        // The entry of the list starts a side chat; its tab opens once it is there.
+        if matches!(&tab, PanelTab::SideChat { thread } if thread.is_empty()) {
+            let start = ThreadEvent::Command("side_chat.open");
+            self.context.update(cx, |_, cx| cx.emit(start));
+            return;
+        }
         if let PanelTab::File {
             path,
             line: Some(line),
@@ -245,6 +258,12 @@ impl PanelView {
                 .tabs
                 .iter()
                 .any(|tab| matches!(tab, PanelTab::File { path: open, .. } if open == path))
+        });
+        self.side_chats.retain(|(thread, _)| {
+            self.tabs
+                .tabs
+                .iter()
+                .any(|tab| matches!(tab, PanelTab::SideChat { thread: open } if open == thread))
         });
         self.open_requests.retain(|(query, _)| {
             self.tabs.tabs.iter().any(
@@ -271,8 +290,24 @@ impl PanelView {
         let gone = before
             .into_iter()
             .filter(|tab| !held.iter().any(|it| same_tab(it, tab)));
+        let gone: Vec<PanelTab> = gone.collect();
+        for tab in &gone {
+            if let PanelTab::SideChat { thread } = tab {
+                delete_unused(thread, cx);
+            }
+        }
         self.closed.extend(gone);
         self.changed(cx);
+    }
+
+    /// Moves a side chat to the main screen. Its tab goes; the chat is not thrown away.
+    fn open_in_main(&mut self, index: usize, thread: &str, cx: &mut Context<Self>) {
+        self.tabs.close(index);
+        self.changed(cx);
+        let environment = self.context.read(cx).environment_id().map(str::to_owned);
+        if let Some(environment) = environment {
+            crate::shell::navigate(format!("/{environment}/{thread}"), cx);
+        }
     }
 
     /// Tells the title bar and the page whether the panel is open.
@@ -401,8 +436,14 @@ impl PanelView {
         }
     }
 
+    fn side_gate(&self, cx: &App) -> Gate {
+        gate(self.context.read(cx), may(ORCHESTRATION_OPERATE, cx), cx)
+    }
+
     /// What can be opened, with the key that opens it, in the web app's order.
-    fn surfaces(&self) -> Vec<Surface> {
+    fn surfaces(&self, cx: &App) -> Vec<Surface> {
+        let side = self.side_gate(cx);
+        let started = self.context.read(cx).thread_id().is_some();
         let all = [
             Surface::new(PanelTab::Browser, "B"),
             Surface::new(PanelTab::Terminal, "T"),
@@ -412,9 +453,26 @@ impl PanelView {
             Surface::new(PanelTab::Device, "M"),
             Surface::new(PanelTab::Servers, ""),
             Surface::new(PanelTab::Details, ""),
+            Surface::new(
+                PanelTab::SideChat {
+                    thread: String::new(),
+                },
+                "",
+            ),
         ];
         all.into_iter()
             .filter(|surface| is_known(&surface.tab, &self.others))
+            .filter(|surface| !matches!(surface.tab, PanelTab::SideChat { .. }) || side.offered)
+            .map(|mut surface| {
+                if matches!(surface.tab, PanelTab::SideChat { .. }) && side.reason.is_some() {
+                    surface.off = if started {
+                        side.reason
+                    } else {
+                        Some(strings::SIDE_AFTER_FIRST)
+                    };
+                }
+                surface
+            })
             .collect()
     }
 
@@ -422,7 +480,7 @@ impl PanelView {
         if !self.focus.is_focused(window) || event.keystroke.modifiers.modified() {
             return;
         }
-        let surfaces = self.surfaces();
+        let surfaces = self.surfaces(cx);
         let key = event.keystroke.key.as_str();
         if self.tabs.current().is_some() || surfaces.is_empty() {
             return;
@@ -473,6 +531,16 @@ impl PanelView {
                 self.open_files.push((path.clone(), view.clone()));
                 Some(view.into())
             }
+            PanelTab::SideChat { thread } => {
+                let held = self.side_chats.iter().find(|(held, _)| held == thread);
+                if let Some((_, view)) = held {
+                    return Some(view.clone().into());
+                }
+                let context = self.context.clone();
+                let view = cx.new(|cx| SideChat::new(&context, thread, window, cx));
+                self.side_chats.push((thread.clone(), view.clone()));
+                Some(view.into())
+            }
             PanelTab::PullRequest { query, .. } => {
                 let held = self.open_requests.iter().find(|(held, _)| held == query);
                 if let Some((_, view)) = held {
@@ -501,6 +569,10 @@ impl PanelView {
         let label = SharedString::from(title(tab).to_owned());
         let path = match tab {
             PanelTab::File { path, .. } => Some(path.clone()),
+            _ => None,
+        };
+        let side = match tab {
+            PanelTab::SideChat { thread } => Some(thread.clone()),
             _ => None,
         };
         let panel = cx.entity();
@@ -597,6 +669,17 @@ impl PanelView {
             )
             .child(div().min_w_0().truncate().child(label))
             .context_menu(move |menu, _, _| {
+                let menu = match side.clone() {
+                    Some(thread) => {
+                        let panel = panel.clone();
+                        menu.item(PopupMenuItem::new(strings::OPEN_IN_MAIN).on_click(
+                            move |_, _, cx| {
+                                panel.update(cx, |this, cx| this.open_in_main(index, &thread, cx));
+                            },
+                        ))
+                    }
+                    None => menu,
+                };
                 let item = |label: &'static str, change: fn(&mut Tabs, usize)| {
                     let panel = panel.clone();
                     PopupMenuItem::new(label).on_click(move |_, _, cx| {
@@ -622,7 +705,7 @@ impl PanelView {
     }
 
     fn render_header(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let surfaces = self.surfaces();
+        let surfaces = self.surfaces(cx);
         let panel = cx.entity();
         let maximized = self.tabs.maximized;
         let tabs = (0..self.tabs.tabs.len())
@@ -688,7 +771,7 @@ impl PanelView {
 
     fn render_empty(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let rows = self
-            .surfaces()
+            .surfaces(cx)
             .into_iter()
             .enumerate()
             .map(|(index, surface)| {
@@ -724,6 +807,14 @@ impl PanelView {
                     )
                     .when(!surface.key.is_empty(), |row| {
                         row.child(Kbd::label(surface.key))
+                    })
+                    .when_some(surface.off, |row, why| {
+                        row.opacity(0.5).child(
+                            div()
+                                .text_xs()
+                                .text_color(theme.colors.muted_foreground)
+                                .child(why),
+                        )
                     })
             })
             .collect::<Vec<_>>();
@@ -789,11 +880,17 @@ impl PanelView {
 struct Surface {
     tab: PanelTab,
     key: &'static str,
+    /// Why it cannot be opened yet.
+    off: Option<&'static str>,
 }
 
 impl Surface {
     fn new(tab: PanelTab, key: &'static str) -> Self {
-        Self { tab, key }
+        Self {
+            tab,
+            key,
+            off: None,
+        }
     }
 }
 
@@ -803,11 +900,31 @@ fn add_menu(menu: PopupMenu, surfaces: &[Surface], panel: &Entity<PanelView>) ->
         menu.item(
             PopupMenuItem::new(title(&surface.tab).to_owned())
                 .icon(tab_icon(&surface.tab))
+                .disabled(surface.off.is_some())
                 .on_click(move |_, window, cx| {
                     panel.update(cx, |this, cx| this.show(tab.clone(), window, cx));
                 }),
         )
     })
+}
+
+/// Throws a side chat away with its tab. The server keeps one with a run or a message.
+fn delete_unused(thread: &str, cx: &mut Context<PanelView>) {
+    let shell = Live::get(cx).and_then(Live::shell);
+    let is_side = shell.and_then(|shell| {
+        let snapshot = shell.snapshot.as_ref()?;
+        let row = snapshot.threads.iter().find(|row| row.id() == thread)?;
+        Some(row.value()["lineage"]["sideChat"] == true)
+    });
+    if is_side != Some(true) || !may(ORCHESTRATION_OPERATE, cx) {
+        return;
+    }
+    let command = serde_json::json!({
+        "type": "thread.delete",
+        "threadId": thread,
+        "onlyIfUnused": true,
+    });
+    dispatch(cx, command, |_, _, _| {});
 }
 
 fn stored(cx: &App) -> Option<serde_json::Value> {
@@ -821,7 +938,11 @@ fn stored(cx: &App) -> Option<serde_json::Value> {
 fn is_known(tab: &PanelTab, others: &[(PanelTab, AnyView)]) -> bool {
     matches!(
         tab,
-        PanelTab::Changes | PanelTab::Files | PanelTab::File { .. } | PanelTab::PullRequest { .. }
+        PanelTab::Changes
+            | PanelTab::Files
+            | PanelTab::File { .. }
+            | PanelTab::SideChat { .. }
+            | PanelTab::PullRequest { .. }
     ) || others.iter().any(|(held, _)| same_tab(held, tab))
 }
 
@@ -836,6 +957,7 @@ fn tab_icon(tab: &PanelTab) -> Icon {
         PanelTab::Device => AssetIcon::Smartphone,
         PanelTab::Servers => AssetIcon::Server,
         PanelTab::Related => AssetIcon::Link,
+        PanelTab::SideChat { .. } => AssetIcon::MessagesSquare,
         PanelTab::PullRequest { .. } => AssetIcon::GitPullRequestArrow,
     })
 }

@@ -104,6 +104,10 @@ pub enum PanelTab {
     Device,
     Servers,
     Related,
+    /// A side chat of the thread, by its id; without one, the entry that starts one.
+    SideChat {
+        thread: String,
+    },
     /// A pull request beside the thread: the query of its page's address, and its `#12`.
     PullRequest {
         query: String,
@@ -125,6 +129,8 @@ pub struct ToolDiff {
 pub enum ThreadEvent {
     /// For the message box: put this text at the cursor and focus it.
     InsertText(String),
+    /// For the message box: take this text out again, when it still holds it.
+    RemoveText(String),
     /// For the message box: add this question and these context records to what it holds.
     Hand {
         prompt: String,

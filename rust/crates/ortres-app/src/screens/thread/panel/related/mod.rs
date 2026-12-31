@@ -27,7 +27,7 @@ use super::details::items::{self, Item};
 use super::details::row;
 use crate::live::commands::{detach_sessions, dispatch, notify_failure, now_ms};
 use crate::live::{self, Live};
-use crate::screens::thread::page::ThreadContext;
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::theme::Theme;
 use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 
@@ -295,6 +295,23 @@ impl RelatedView {
         }
     }
 
+    /// A side chat opens beside the thread unless the user wants side threads in the main view.
+    fn pick(&self, thread_id: &str, side_chat: bool, cx: &mut Context<Self>) {
+        let in_main = Live::get(cx).is_some_and(|live| {
+            let target = live.preferences().values().get("sideThreadOpenTarget");
+            target.and_then(Value::as_str) == Some("main")
+        });
+        if !side_chat || in_main {
+            self.open(thread_id, cx);
+            return;
+        }
+        let tab = PanelTab::SideChat {
+            thread: thread_id.to_owned(),
+        };
+        self.context
+            .update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
+    }
+
     fn merge(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let source = self.context.read(cx).thread_id().map(str::to_owned);
         let (Some(source), Some(target), Some(run), None) = (
@@ -486,9 +503,10 @@ impl RelatedView {
         let end = (!is_target).then(|| end.into_any_element());
         let content = self.line(self.icon(glyph, status, theme), title.clone(), end, theme);
         let target = id.clone();
+        let side = related.side_chat;
         let link = row::button(group.clone(), format!("{title} {label}"), content)
             .tooltip(format!("{title}\n{}", rules::hint(related)))
-            .on_click(cx.listener(move |this, _, _, cx| this.open(&target, cx)));
+            .on_click(cx.listener(move |this, _, _, cx| this.pick(&target, side, cx)));
         let row = h_flex().relative().w_full().group(group.clone());
         if is_target {
             return row
