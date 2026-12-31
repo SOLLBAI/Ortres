@@ -116,7 +116,7 @@ pub fn tell_thread(event: ThreadEvent, window: &mut Window, cx: &mut App) {
         let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
         if let Some(shell) = shell {
             let _ = shell.update(cx, |shell, cx| {
-                let main = shell.views.get("main").map(|(_, view)| view.clone());
+                let main = shell.pages.shown("main");
                 let at = shell.route().pathname().to_owned();
                 search::tell_thread(main, &at, event, cx);
             });
