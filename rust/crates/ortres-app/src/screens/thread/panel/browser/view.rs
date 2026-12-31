@@ -168,6 +168,8 @@ pub struct BrowserView {
     /// Holds the keyboard while the box is open: all of it, and its main button.
     dialog_focus: FocusHandle,
     accept_focus: FocusHandle,
+    /// What had the keyboard when the box opened, to give it back.
+    returns: Option<FocusHandle>,
     /// The keys whose press went to the page, so that only their release follows.
     pressed: Vec<String>,
     width: Entity<InputState>,
@@ -195,7 +197,7 @@ pub(super) fn server_browser(cx: &App) -> bool {
 }
 
 /// `preview.open` of `url` with the Browser settings' choices.
-pub(super) fn open_payload(thread_id: &str, url: &str, cx: &App) -> Value {
+pub fn open_payload(thread_id: &str, url: &str, cx: &App) -> Value {
     let values = Live::get(cx).map(|live| live.preferences().values());
     let value = |key: &str, default: Value| {
         values
@@ -343,6 +345,7 @@ impl BrowserView {
             asked: None,
             dialog_focus: cx.focus_handle(),
             accept_focus: cx.focus_handle(),
+            returns: None,
             pressed: Vec::new(),
             width,
             height,
@@ -1410,6 +1413,14 @@ impl BrowserView {
         .detach();
     }
 
+    fn focus_box(&self, prompts: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if prompts {
+            self.prompt.update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            window.focus(&self.accept_focus, cx);
+        }
+    }
+
     /// Writes into the fields what the server said last.
     fn fill_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = self
@@ -1435,17 +1446,24 @@ impl BrowserView {
             let value = asked.map(|(_, value)| value).unwrap_or_default();
             self.prompt
                 .update(cx, |input, cx| input.set_value(value, window, cx));
-            // The box takes the keyboard from the page, and gives it back.
+            // The box takes the keyboard from the page only, so that no words typed elsewhere
+            // go into it, and gives it back to where it was.
+            let inside = self.dialog_focus.contains_focused(window, cx);
             if opened {
-                cx.defer_in(window, move |this, window, cx| {
-                    if prompts {
-                        this.prompt.update(cx, |input, cx| input.focus(window, cx));
-                    } else {
-                        window.focus(&this.accept_focus, cx);
-                    }
-                });
-            } else if self.dialog_focus.contains_focused(window, cx) {
-                window.focus(&self.focus, cx);
+                let ours = inside
+                    || self.focus.is_focused(window)
+                    || self.address.focus_handle(cx).is_focused(window);
+                if !inside {
+                    self.returns = window.focused(cx);
+                }
+                if ours {
+                    cx.defer_in(window, move |this, window, cx| {
+                        this.focus_box(prompts, window, cx);
+                    });
+                }
+            } else if inside {
+                let back = self.returns.take().unwrap_or_else(|| self.focus.clone());
+                window.focus(&back, cx);
             }
         }
         let size = self.current().and_then(Session::fixed_size);
@@ -1973,6 +1991,7 @@ impl BrowserView {
             .and_then(|control| control.dialog.as_ref())
         {
             let mut children = vec![line(dialog.message.clone().into())];
+            let prompts = dialog.prompts;
             if self.has_control() {
                 if dialog.prompts {
                     children.push(
@@ -2029,6 +2048,12 @@ impl BrowserView {
                     .role(Role::Dialog)
                     .aria_label(strings::DIALOG)
                     .track_focus(&self.dialog_focus)
+                    // A click into a box that did not get the keyboard gives it to the box.
+                    .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+                        if this.has_control() && !this.dialog_focus.contains_focused(window, cx) {
+                            this.focus_box(prompts, window, cx);
+                        }
+                    }))
                     .absolute()
                     .inset_0()
                     .child(cover("browser-dialog", children))

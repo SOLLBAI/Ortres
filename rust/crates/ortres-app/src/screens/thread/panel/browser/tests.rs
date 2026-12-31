@@ -4,8 +4,13 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use core::prelude::v1::test;
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::input::InputState;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, Modifiers, TestAppContext};
+use gpui_kit::{
+    AppContext as _, Context, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _,
+    Render, Styled as _, TestAppContext, Window, div,
+};
 use ortres_client::connection::{
     ConnectionStatus, Controller, PageDialog, PreviewControl, PreviewEvent, RpcError, RpcStream,
 };
@@ -24,6 +29,8 @@ use crate::live::{self, Live};
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::shell::route::Route;
 use crate::theme::{Theme, apply_to_gpui_kit};
+use crate::ui::InputField;
+use crate::ui::input::input_state;
 
 /// The streams a view opened and what it said to them.
 #[derive(Clone, Default)]
@@ -70,6 +77,12 @@ fn open(
     cx.update(|cx| apply_to_gpui_kit(&Theme::light(), cx));
     let window = cx.add_window(|window, cx| BrowserView::new("thread".to_owned(), window, cx));
     let view = window.root(cx).unwrap();
+    let server = shown(&view, cx);
+    (server, view, window.into())
+}
+
+/// Gives the view a page whose stream is the returned server.
+fn shown(view: &gpui_kit::Entity<BrowserView>, cx: &mut TestAppContext) -> Server {
     let server = Server::default();
     let streams = server.clone();
     view.update(cx, |view, cx| {
@@ -84,7 +97,7 @@ fn open(
         view.set_shown(true, cx);
     });
     cx.run_until_parked();
-    (server, view, window.into())
+    server
 }
 
 #[gpui_kit::test]
@@ -767,4 +780,85 @@ fn a_download_can_be_saved_until_it_was(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read(&path).unwrap(), b"a,b");
     std::fs::remove_file(path).unwrap();
     assert_eq!(view.read_with(cx, |view, _| view.downloads.len()), 0);
+}
+
+/// The page beside a field that is not the browser's, as the message box is.
+struct Beside {
+    field: gpui_kit::Entity<InputState>,
+    view: gpui_kit::Entity<BrowserView>,
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .id("message")
+                    .test_support()
+                    .child(InputField::new("message-field", self.field.clone())),
+            )
+            .child(div().flex_1().child(self.view.clone()))
+    }
+}
+
+#[gpui_kit::test]
+fn a_box_leaves_the_keyboard_where_the_user_types(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| apply_to_gpui_kit(&Theme::light(), cx));
+    let window = cx.add_window(|window, cx| Beside {
+        field: input_state(window, cx, ""),
+        view: cx.new(|cx| BrowserView::new("thread".to_owned(), window, cx)),
+    });
+    let (field, view) = window
+        .update(cx, |beside, _, _| {
+            (beside.field.clone(), beside.view.clone())
+        })
+        .unwrap();
+    let server = shown(&view, cx);
+    let window = gpui_kit::AnyWindowHandle::from(window);
+    emit_box(&server, None);
+    cx.run_until_parked();
+    let draw = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let click = |id: &'static str, cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    click("message", cx);
+    emit_box(
+        &server,
+        Some(PageDialog {
+            prompts: true,
+            message: "Your name?".to_owned(),
+            default_value: String::new(),
+        }),
+    );
+    draw(cx);
+    server.sent.borrow_mut().clear();
+    keys(window, "half a message", "enter", cx);
+    assert_eq!(*server.sent.borrow(), Vec::<Value>::new());
+    let typed = field.read_with(cx, |field, _| field.value().to_string());
+    assert_eq!(typed, "half a message");
+    click("browser-prompt-field", cx);
+    keys(window, "Ada", "enter", cx);
+    assert_eq!(
+        *server.sent.borrow(),
+        [json!({ "type": "dialog", "accept": true, "promptText": "Ada" })]
+    );
+    emit_box(&server, None);
+    draw(cx);
+    keys(window, " mor", "e", cx);
+    let typed = field.read_with(cx, |field, _| field.value().to_string());
+    assert_eq!(typed, "half a message more");
 }
