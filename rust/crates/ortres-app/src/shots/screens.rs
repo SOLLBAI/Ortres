@@ -21,6 +21,127 @@ macro_rules! recorded {
         }
     };
 }
+
+recorded!(
+    settings_about,
+    settings::about,
+    AboutScreen,
+    AboutModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_access,
+    settings::access,
+    AccessScreen,
+    AccessModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_agent_profiles,
+    settings::agent_profiles,
+    AgentProfilesScreen,
+    AgentProfilesModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_appearance,
+    settings::appearance,
+    AppearanceScreen,
+    AppearanceModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_browser,
+    settings::browser,
+    BrowserScreen,
+    BrowserModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_devices,
+    settings::devices,
+    DevicesScreen,
+    DevicesModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_diagnostics,
+    settings::diagnostics,
+    DiagnosticsScreen,
+    DiagnosticsModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_diffs,
+    settings::diffs,
+    DiffsScreen,
+    DiffsModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_general,
+    settings::general,
+    GeneralScreen,
+    GeneralModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_keybindings,
+    settings::keybindings,
+    KeybindingsScreen,
+    KeybindingsModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_projects,
+    settings::projects,
+    ProjectsScreen,
+    ProjectsModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_scheduled_tasks,
+    settings::scheduled_tasks,
+    ScheduledTasksScreen,
+    ScheduledTasksModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_secrets,
+    settings::secrets,
+    SecretsScreen,
+    SecretsModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_snap_shot,
+    settings::snap_shot,
+    SnapShotScreen,
+    SnapShotModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_storage,
+    settings::storage,
+    StorageScreen,
+    StorageModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_voice,
+    settings::voice,
+    VoiceScreen,
+    VoiceModel,
+    Arc::new(|_| {})
+);
+recorded!(
+    settings_inference,
+    settings::inference,
+    InferenceScreen,
+    InferenceModel,
+    Arc::new(|_| {}),
+    Arc::new(|_, _| {})
+);
 recorded!(
     usage,
     usage,
