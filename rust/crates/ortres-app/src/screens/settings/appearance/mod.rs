@@ -200,6 +200,7 @@ impl AppearanceScreen {
             .rounded(theme.sizes.radius_md)
             .bg(theme.colors.muted)
             .text_xs()
+            .font_weight(FontWeight::MEDIUM)
             .child(format!("{value}%"));
         let slider = Slider::new(&state).accessibility_label(copy::CONTRAST);
         fields::row(&setting, stored, cx).control(
@@ -338,7 +339,7 @@ impl Render for AppearanceScreen {
         let stored = self.stored(cx);
         let theme = Theme::installed(cx).clone();
         let contrast = self.contrast_row(&stored, &theme, window, cx);
-        let mut page = div().flex().flex_col().gap_8().pt_8();
+        let mut page = div().flex().flex_col().gap_8();
         if let Some(notice) = &self.notice {
             page = page.child(notice.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.notice = None;
