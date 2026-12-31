@@ -17,7 +17,6 @@ use super::menu::{OnPick, Pick, fill, project_entries};
 use super::model::{Section, Status};
 use super::{MINUTE_MS, SidebarView, strings};
 use crate::theme::Theme;
-use crate::ui::Tooltip;
 use crate::ui::{
     ButtonSize, ButtonVariant, IconButton, InlineButton, InputField, InputSize, Tooltip,
 };
