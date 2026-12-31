@@ -5,6 +5,7 @@
 
 pub mod chips;
 pub mod code_block;
+pub mod images;
 pub mod links;
 pub mod syntax;
 pub mod syntax;
@@ -44,6 +45,8 @@ pub type MarkdownActionHandler = Arc<dyn Fn(MarkdownLinkKind, &mut Window, &mut 
 pub struct MarkdownOptions {
     pub cwd: Option<String>,
     pub base_dir: Option<String>,
+    /// The thread whose files a message's pictures are.
+    pub thread_id: Option<String>,
     pub local_hostname: Option<String>,
     /// Called when a link is chosen. Without it external links open in the system browser.
     pub on_link_click: Option<MarkdownActionHandler>,
@@ -246,7 +249,10 @@ pub fn chat_markdown(
     extensions: MarkdownExtensions,
     link_options: MarkdownOptions,
 ) -> TextView {
+    let thread = link_options.thread_id.clone();
+    let workspace = link_options.cwd.clone();
     view.markdown_extensions(extensions)
+        .image_source(move |url| images::source(url, thread.as_deref(), workspace.as_deref()))
         .code_block_actions(|block, _window, cx| {
             let colors = Theme::global(cx).tokens.colors;
             let language = block.lang();
