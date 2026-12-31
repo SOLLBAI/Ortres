@@ -39,6 +39,7 @@ use std::sync::Arc;
 use ortres_client::connection::ConnectionStatus;
 use serde_json::Value;
 
+use crate::app::own_server::{self, OwnServer, Waiting};
 use crate::live::Live;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
@@ -74,6 +75,7 @@ pub struct Shell {
     config: Option<Arc<Value>>,
     _live: Subscription,
     _appearance: Subscription,
+    _own_server: Subscription,
     _notifications: Entity<notifications::Coordinator>,
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
@@ -156,6 +158,7 @@ impl Shell {
             }
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
+        let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
         let notifications = notifications::start(window, cx);
         let updates = cx.new(updates::Updates::new);
         Self {
@@ -178,6 +181,7 @@ impl Shell {
             config: Live::get(cx).and_then(Live::server_config),
             _live: live,
             _appearance: appearance,
+            _own_server: own_server,
             _notifications: notifications,
             updates,
         }
@@ -1009,7 +1013,11 @@ impl Render for Shell {
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
         let titlebar = self.render_titlebar(&theme, cx);
-        let content = if shell_less {
+        let waiting = own_server::waiting(cx);
+        let shell_less = shell_less && waiting.is_none();
+        let content = if let Some(waiting) = waiting {
+            render_waiting(waiting, &theme)
+        } else if shell_less {
             match registry::screen_for_route(&route) {
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_placeholder_view(window, cx),
@@ -1069,6 +1077,31 @@ pub fn render_placeholder(
     cx: &mut Context<Shell>,
 ) -> AnyElement {
     shell.render_placeholder_view(window, cx)
+}
+
+/// The app's own server is not there yet, or could not start.
+fn render_waiting(waiting: Waiting, theme: &Theme) -> AnyElement {
+    let empty = match waiting {
+        Waiting::Starting(message) => Empty::new("own-server").title(message),
+        Waiting::Failed(reason) => Empty::new("own-server")
+            .title(own_server::FAILED)
+            .description(reason)
+            .action(
+                Button::new("own-server-retry")
+                    .label(own_server::RETRY)
+                    .size(ButtonSize::Sm)
+                    .on_click(|_, _, cx| own_server::retry(cx)),
+            ),
+    };
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .bg(theme.colors.background)
+        .child(empty)
+        .into_any_element()
 }
 
 /// Open the single application window with the shell in the chosen theme.
