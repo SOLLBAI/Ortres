@@ -1,0 +1,496 @@
+{
+  "detail": {
+    "provider": "github",
+    "capabilities": {
+      "diff": true,
+      "comment": true,
+      "actions": [
+        "merge",
+        "ready",
+        "draft",
+        "close",
+        "reopen",
+        "enable-auto-merge",
+        "disable-auto-merge",
+        "revert",
+        "delete-branch",
+        "update-branch"
+      ],
+      "mergeMethods": [
+        "merge",
+        "squash",
+        "rebase"
+      ],
+      "deleteBranch": true,
+      "updateMethods": [
+        "merge",
+        "rebase"
+      ],
+      "reactions": true,
+      "review": {
+        "inlineComment": true,
+        "rangeComment": true,
+        "reply": true,
+        "resolve": true,
+        "verdicts": [
+          "comment",
+          "approve",
+          "request-changes"
+        ]
+      },
+      "reviewers": {
+        "request": true,
+        "listCandidates": true,
+        "searchCandidates": true
+      },
+      "edit": {
+        "changeRequest": true,
+        "comment": true
+      },
+      "labels": true,
+      "mentions": true,
+      "referenceSigils": [
+        "#"
+      ]
+    },
+    "viewerPermissions": {
+      "actions": [
+        "merge",
+        "ready",
+        "draft",
+        "close",
+        "reopen",
+        "enable-auto-merge",
+        "disable-auto-merge",
+        "revert",
+        "delete-branch",
+        "update-branch"
+      ],
+      "comment": true,
+      "resolve": true,
+      "verdicts": [
+        "comment",
+        "approve",
+        "request-changes"
+      ],
+      "requestReviewers": true,
+      "updateMethods": [
+        "merge",
+        "rebase"
+      ],
+      "labels": true
+    },
+    "projectId": "project-garden",
+    "workspaceRoot": "/work/garden",
+    "repository": "example/garden",
+    "number": 128,
+    "title": "Water the beds by soil moisture",
+    "body": "Beds were watered **every morning**, dry or not.\n\n- Reads the moisture sensor before each run\n- Skips a bed above `40%`\n- Keeps the old schedule when a sensor is silent\n",
+    "url": "https://github.com/example/garden/pull/128",
+    "author": {
+      "login": "rose",
+      "name": "Rose Field",
+      "avatarUrl": null
+    },
+    "state": "open",
+    "isDraft": false,
+    "mergeability": "mergeable",
+    "additions": 214,
+    "deletions": 37,
+    "changedFiles": 6,
+    "headBranch": "soil-moisture",
+    "headSha": "4f2c9d1e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d",
+    "baseBranch": "main",
+    "createdAt": "2026-03-02T09:00:00Z",
+    "updatedAt": "2026-03-04T11:30:00Z",
+    "observedAt": 1772625600000,
+    "mergedAt": null,
+    "closedAt": null,
+    "reviewers": [
+      {
+        "login": "fern",
+        "name": null,
+        "avatarUrl": null
+      },
+      {
+        "login": "moss",
+        "name": "Moss Stone",
+        "avatarUrl": null
+      }
+    ],
+    "labels": [
+      {
+        "name": "irrigation",
+        "color": "1d76db",
+        "description": "Pumps, valves and schedules"
+      },
+      {
+        "name": "enhancement",
+        "color": "a2eeef"
+      }
+    ],
+    "checks": [
+      {
+        "name": "build",
+        "status": "success",
+        "url": "https://example.com/checks/1"
+      },
+      {
+        "name": "unit tests",
+        "status": "success",
+        "url": "https://example.com/checks/2"
+      },
+      {
+        "name": "greenhouse simulation",
+        "status": "failure",
+        "description": "Bed 4 was watered twice",
+        "url": "https://example.com/checks/3"
+      },
+      {
+        "name": "lint",
+        "status": "pending"
+      }
+    ],
+    "mergeCapabilities": {
+      "merge": true,
+      "squash": true,
+      "rebase": true
+    },
+    "viewer": "rose",
+    "baseComparison": "behind",
+    "behindBy": 3,
+    "autoMergeEnabled": false,
+    "workflowApprovalsRequired": 0,
+    "visibility": "private"
+  },
+  "activity": {
+    "author": {
+      "login": "rose",
+      "name": "Rose Field",
+      "avatarUrl": null
+    },
+    "reviewers": [
+      {
+        "login": "fern",
+        "name": null,
+        "avatarUrl": null
+      },
+      {
+        "login": "moss",
+        "name": "Moss Stone",
+        "avatarUrl": null
+      }
+    ],
+    "comments": [
+      {
+        "id": "c1",
+        "kind": "issue-comment",
+        "author": {
+          "login": "leaf-bot",
+          "name": null,
+          "avatarUrl": null,
+          "isBot": true
+        },
+        "body": "Preview deployed for `soil-moisture`.",
+        "createdAt": "2026-03-02T09:10:00Z",
+        "url": "https://github.com/example/garden/pull/128#c1"
+      },
+      {
+        "id": "c2",
+        "kind": "issue-comment",
+        "author": {
+          "login": "fern",
+          "name": null,
+          "avatarUrl": null
+        },
+        "body": "Tried it on the tomato beds for a day. Two of them stayed off all morning, which is right: it rained.",
+        "createdAt": "2026-03-02T15:00:00Z",
+        "url": "https://github.com/example/garden/pull/128#c2",
+        "reactions": [
+          {
+            "content": "thumbs-up",
+            "count": 2,
+            "actors": [
+              "rose",
+              "moss"
+            ],
+            "viewerHasReacted": true
+          },
+          {
+            "content": "rocket",
+            "count": 1,
+            "actors": [
+              "rose"
+            ],
+            "viewerHasReacted": false
+          }
+        ]
+      },
+      {
+        "id": "c6",
+        "kind": "review-comment",
+        "author": {
+          "login": "fern",
+          "name": null,
+          "avatarUrl": null
+        },
+        "body": "This constant deserves a name.",
+        "createdAt": "2026-03-03T08:00:00Z",
+        "url": "https://github.com/example/garden/pull/128#c6",
+        "path": "src/threshold.ts"
+      },
+      {
+        "id": "c3",
+        "kind": "review",
+        "author": {
+          "login": "moss",
+          "name": "Moss Stone",
+          "avatarUrl": null
+        },
+        "body": "One question about silent sensors, otherwise this is close.",
+        "createdAt": "2026-03-03T10:00:00Z",
+        "url": "https://github.com/example/garden/pull/128#c3",
+        "reviewState": "CHANGES_REQUESTED"
+      },
+      {
+        "id": "c4",
+        "kind": "review-comment",
+        "author": {
+          "login": "moss",
+          "name": "Moss Stone",
+          "avatarUrl": null
+        },
+        "body": "What happens when the sensor returns nothing at all?",
+        "createdAt": "2026-03-03T10:00:00Z",
+        "url": "https://github.com/example/garden/pull/128#c4",
+        "path": "src/pump.ts"
+      },
+      {
+        "id": "c5",
+        "kind": "review-comment",
+        "author": {
+          "login": "rose",
+          "name": "Rose Field",
+          "avatarUrl": null
+        },
+        "body": "The bed falls back to its schedule. There is a test for it now.",
+        "createdAt": "2026-03-03T10:20:00Z",
+        "url": "https://github.com/example/garden/pull/128#c5",
+        "path": "src/pump.ts",
+        "reactions": [
+          {
+            "content": "heart",
+            "count": 1,
+            "actors": [
+              "moss"
+            ],
+            "viewerHasReacted": false
+          }
+        ]
+      },
+      {
+        "id": "c7",
+        "kind": "review",
+        "author": {
+          "login": "fern",
+          "name": null,
+          "avatarUrl": null
+        },
+        "body": "Reads well. Thanks for the simulation.",
+        "createdAt": "2026-03-04T09:00:00Z",
+        "url": "https://github.com/example/garden/pull/128#c7",
+        "reviewState": "APPROVED"
+      }
+    ],
+    "commentCount": 7,
+    "commentsTruncated": false,
+    "reviewThreads": [
+      {
+        "id": "t1",
+        "path": "src/pump.ts",
+        "line": 42,
+        "side": "RIGHT",
+        "isResolved": false,
+        "isOutdated": false,
+        "comments": [
+          {
+            "id": "c4",
+            "kind": "review-comment",
+            "author": {
+              "login": "moss",
+              "name": "Moss Stone",
+              "avatarUrl": null
+            },
+            "body": "What happens when the sensor returns nothing at all?",
+            "createdAt": "2026-03-03T10:00:00Z",
+            "url": "https://github.com/example/garden/pull/128#c4",
+            "path": "src/pump.ts"
+          },
+          {
+            "id": "c5",
+            "kind": "review-comment",
+            "author": {
+              "login": "rose",
+              "name": "Rose Field",
+              "avatarUrl": null
+            },
+            "body": "The bed falls back to its schedule. There is a test for it now.",
+            "createdAt": "2026-03-03T10:20:00Z",
+            "url": "https://github.com/example/garden/pull/128#c5",
+            "path": "src/pump.ts",
+            "reactions": [
+              {
+                "content": "heart",
+                "count": 1,
+                "actors": [
+                  "moss"
+                ],
+                "viewerHasReacted": false
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": "t2",
+        "path": "src/threshold.ts",
+        "line": 7,
+        "side": "RIGHT",
+        "isResolved": true,
+        "isOutdated": true,
+        "comments": [
+          {
+            "id": "c6",
+            "kind": "review-comment",
+            "author": {
+              "login": "fern",
+              "name": null,
+              "avatarUrl": null
+            },
+            "body": "This constant deserves a name.",
+            "createdAt": "2026-03-03T08:00:00Z",
+            "url": "https://github.com/example/garden/pull/128#c6",
+            "path": "src/threshold.ts"
+          }
+        ]
+      }
+    ],
+    "commits": [
+      {
+        "oid": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b",
+        "messageHeadline": "Read soil moisture before watering",
+        "committedDate": "2026-03-02T08:55:00Z",
+        "additions": 160,
+        "deletions": 30,
+        "authors": [
+          {
+            "login": "rose",
+            "name": "Rose Field",
+            "avatarUrl": null
+          }
+        ]
+      },
+      {
+        "oid": "4f2c9d1e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d",
+        "messageHeadline": "Fall back to the schedule for silent sensors",
+        "committedDate": "2026-03-03T10:15:00Z",
+        "additions": 54,
+        "deletions": 7,
+        "authors": [
+          {
+            "login": "rose",
+            "name": "Rose Field",
+            "avatarUrl": null
+          }
+        ]
+      }
+    ],
+    "reactions": [
+      {
+        "content": "hooray",
+        "count": 3,
+        "actors": [
+          "fern",
+          "moss",
+          "ivy"
+        ],
+        "viewerHasReacted": false
+      }
+    ]
+  },
+  "refs": [
+    {
+      "name": "main",
+      "isDefault": true
+    }
+  ],
+  "guide": {
+    "guide": {
+      "headSha": "4f2c9d1e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d",
+      "generatedAt": "2026-03-04T10:00:00Z",
+      "stops": [
+        {
+          "title": "Why beds are watered less",
+          "summary": "The old schedule ran no matter how wet the soil was.",
+          "attention": null,
+          "excerpts": [],
+          "files": [],
+          "notes": [],
+          "questions": []
+        },
+        {
+          "title": "The pump asks the soil first",
+          "summary": "`waterBed` now reads the sensor and returns early above the threshold.",
+          "attention": {
+            "kind": "tradeoff",
+            "note": "One reading decides the whole run. A noisy sensor can skip a dry bed."
+          },
+          "excerpts": [
+            {
+              "path": "src/pump.ts",
+              "side": "new",
+              "start": 36,
+              "end": 58,
+              "caption": "The early return"
+            }
+          ],
+          "files": [
+            {
+              "path": "src/pump.ts"
+            },
+            {
+              "path": "src/pump.test.ts",
+              "note": "Covers a silent sensor"
+            }
+          ],
+          "notes": [
+            {
+              "path": "src/pump.ts",
+              "line": 42,
+              "title": "Falls back to the schedule",
+              "body": "A missing reading is not a dry bed."
+            }
+          ],
+          "questions": [
+            "Should two readings agree before a bed is skipped?"
+          ]
+        },
+        {
+          "title": "The threshold has a name",
+          "summary": "",
+          "attention": null,
+          "excerpts": [],
+          "files": [
+            {
+              "path": "src/threshold.ts"
+            }
+          ],
+          "notes": [],
+          "questions": []
+        }
+      ]
+    },
+    "run": null,
+    "currentHeadSha": "4f2c9d1e8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d"
+  }
+}

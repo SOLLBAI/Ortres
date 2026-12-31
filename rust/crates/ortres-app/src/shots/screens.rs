@@ -227,3 +227,21 @@ pub fn search(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     })
     .into()
 }
+
+fn pull_request(theme: &Theme, cx: &mut App, tab: screens::pull_requests::detail::Tab) -> AnyView {
+    use screens::pull_requests::detail::PullRequestScreen;
+    let theme = theme.clone();
+    cx.new(|_| PullRequestScreen::recorded(theme, tab)).into()
+}
+
+pub fn pull_request_summary(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    pull_request(theme, cx, screens::pull_requests::detail::Tab::Summary)
+}
+
+pub fn pull_request_guide(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    pull_request(theme, cx, screens::pull_requests::detail::Tab::Guide)
+}
+
+pub fn pull_request_timeline(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    pull_request(theme, cx, screens::pull_requests::detail::Tab::Timeline)
+}

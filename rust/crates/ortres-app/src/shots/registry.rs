@@ -129,6 +129,18 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         id: "welcome",
         build: crate::screens::welcome,
     },
+    ScreenShot {
+        id: "pull-request.summary",
+        build: crate::screens::pull_request_summary,
+    },
+    ScreenShot {
+        id: "pull-request.guide",
+        build: crate::screens::pull_request_guide,
+    },
+    ScreenShot {
+        id: "pull-request.timeline",
+        build: crate::screens::pull_request_timeline,
+    },
 ];
 
 /// Look a screen up by its id, for the Windows child process and the tests.
