@@ -2,7 +2,7 @@
 //! order.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use ortres_client::locale_compare::locale_compare;
 use ortres_client::store::Row;
@@ -133,6 +133,7 @@ pub(super) fn groups<'a>(
     no_project: &str,
     separate: bool,
     sort: ProjectSort,
+    preferred: &HashSet<String>,
 ) -> (Vec<Group<'a>>, HashMap<String, usize>) {
     let mut keys = Vec::new();
     let mut members: HashMap<String, Vec<&Row>> = HashMap::new();
@@ -148,11 +149,15 @@ pub(super) fn groups<'a>(
     let mut fallback = Vec::with_capacity(keys.len());
     for (index, key) in keys.into_iter().enumerate() {
         let members = members.remove(&key).unwrap_or_default();
-        let Some(representative) = members
-            .iter()
-            .copied()
-            .find(|member| is_repository_root(member))
-            .or_else(|| members.first().copied())
+        // `buildProjectGroups`: the preferred machine's member first, else any.
+        let lead = |wanted: &dyn Fn(&Row) -> bool| {
+            let mut held = members.iter().copied().filter(|member| wanted(member));
+            held.clone()
+                .find(|member| is_repository_root(member))
+                .or_else(|| held.next())
+        };
+        let Some(representative) =
+            lead(&|member| preferred.contains(member.id())).or_else(|| lead(&|_| true))
         else {
             continue;
         };

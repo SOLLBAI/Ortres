@@ -96,6 +96,8 @@ pub struct Settings {
     pub separate_projects: bool,
     /// `sidebarProjectSortOrder`.
     pub project_sort: ProjectSort,
+    /// The projects on `defaultThreadEnvironmentId`, which a shared folder opens first.
+    pub preferred_projects: HashSet<String>,
     /// `boringSidebarEnabled` is off: no project folders.
     pub flat: bool,
     /// `boringSidebarMultilineRows`: folder rows carry the card's second line.
@@ -156,6 +158,7 @@ impl Settings {
                 .and_then(Value::as_str)
                 == Some("separate"),
             project_sort: ProjectSort::read(preferences),
+            preferred_projects: HashSet::new(),
             // The web turns folders on once for settings saved before they were the default.
             flat: preferences.get("boringSidebarEnabled") == Some(&Value::Bool(false))
                 && preferences.get("projectFoldersDefaultApplied") != Some(&Value::Bool(false)),
@@ -596,6 +599,7 @@ pub fn build(
         no_project,
         settings.separate_projects,
         settings.project_sort,
+        &settings.preferred_projects,
     );
     let in_scope = |key: &str| view.scope.is_empty() || view.scope.iter().any(|it| it == key);
     let visible: Vec<&Row> = all

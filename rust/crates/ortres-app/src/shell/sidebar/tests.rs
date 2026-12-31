@@ -204,6 +204,38 @@ fn projects_follow_the_chosen_order() {
 }
 
 #[test]
+fn a_folder_on_two_machines_opens_on_the_default_one() {
+    let shared = || json!({ "repositoryIdentity": { "canonicalKey": "host/repo" } });
+    let snapshot = snapshot(
+        vec![
+            project("here", "Repo", shared()),
+            project("there", "Repo", shared()),
+        ],
+        vec![thread("t", "here", json!({}))],
+    );
+    let first = |preferred: &[&str]| {
+        let settings = Settings {
+            preferred_projects: preferred.iter().map(|id| (*id).to_owned()).collect(),
+            ..loaded()
+        };
+        let list = build(
+            &snapshot,
+            "env",
+            &settings,
+            &View::default(),
+            NOW,
+            "No project",
+        );
+        list.entries.iter().find_map(|entry| match entry {
+            Entry::Project { project_ids, .. } => project_ids.first().cloned(),
+            _ => None,
+        })
+    };
+    assert_eq!(first(&[]).as_deref(), Some("here"));
+    assert_eq!(first(&["there"]).as_deref(), Some("there"));
+}
+
+#[test]
 fn leaves_out_the_threads_the_web_app_leaves_out() {
     let lineage = |key: &str, value: Value| {
         let mut lineage = json!({ "parentThreadId": "chat", "relationshipToParent": null });

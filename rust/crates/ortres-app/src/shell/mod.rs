@@ -584,7 +584,19 @@ impl Shell {
     }
 
     pub fn navigate_to_path(&mut self, path: &str, cx: &mut Context<Self>) {
-        self.navigate_to(Route::parse(path), cx);
+        let preferred = self.default_new_thread(path, cx);
+        self.navigate_to(Route::parse(preferred.as_deref().unwrap_or(path)), cx);
+    }
+
+    /// "New thread" from a page without a project follows `defaultThreadEnvironmentId`.
+    fn default_new_thread(&self, path: &str, cx: &App) -> Option<String> {
+        let route = self.route();
+        if path != "/new" || route.has_thread() || route.query("project").is_some() {
+            return None;
+        }
+        let live = Live::get(cx)?;
+        let preferred = live.preferences().values()["defaultThreadEnvironmentId"].as_str()?;
+        sidebar::new_thread_path(&live.environments(), preferred)
     }
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
