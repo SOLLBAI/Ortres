@@ -147,7 +147,7 @@ fn outside_code(source: &str, change: impl Fn(&str) -> String) -> String {
             body.find("```").map(|end| end + 6)
         } else {
             let end = code[1..].find(['`', '\n']);
-            end.filter(|end| code[1..].as_bytes().get(*end) == Some(&b'`'))
+            end.filter(|end| code.as_bytes().get(*end + 1) == Some(&b'`'))
                 .map(|end| end + 2)
         };
         let Some(length) = length else {

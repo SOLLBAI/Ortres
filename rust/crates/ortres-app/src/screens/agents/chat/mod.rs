@@ -400,7 +400,7 @@ impl Chat {
                 let query = draft.get(range.start + 1..range.end).unwrap_or_default();
                 words::candidates(&self.members(doc), query)
                     .into_iter()
-                    .map(|member| Suggestion::member(member))
+                    .map(Suggestion::member)
                     .collect()
             }
             Some(Typed::Command(range)) => {
