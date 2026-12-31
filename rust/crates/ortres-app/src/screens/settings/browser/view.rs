@@ -232,7 +232,7 @@ impl BrowserScreen {
         }
         SettingsRow::new("browser-profiles-row", copy::BROWSER_PROFILES)
             .description(copy::PROFILES_DESCRIPTION)
-            .nested(list)
+            .child(list)
     }
 
     fn link_row(&self, cx: &mut Context<Self>) -> SettingsRow {

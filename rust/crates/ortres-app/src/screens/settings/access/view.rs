@@ -292,7 +292,7 @@ impl AccessScreen {
         });
         let permission = |id: &'static str, label, read_only: bool, cx: &mut Context<Self>| {
             let variant = if self.model.draft_read_only == read_only {
-                ButtonVariant::Secondary
+                ButtonVariant::Default
             } else {
                 ButtonVariant::Outline
             };

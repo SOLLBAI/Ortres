@@ -397,7 +397,7 @@ impl AppearanceScreen {
                 copy::USE_APPEARANCE.replace("{appearance}", label)
             };
             let variant = if tile_is_active(&self.model.settings, tile) {
-                ButtonVariant::Secondary
+                ButtonVariant::Default
             } else {
                 ButtonVariant::Outline
             };

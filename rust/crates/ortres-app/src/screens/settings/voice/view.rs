@@ -287,7 +287,7 @@ impl VoiceScreen {
         }
         SettingsRow::new("voice-microphone-row", copy::MICROPHONE)
             .description(copy::MICROPHONE_DESCRIPTION)
-            .nested(list)
+            .child(list)
     }
 
     fn input_section(&self, cx: &mut Context<Self>) -> SettingsSection {
@@ -481,7 +481,7 @@ impl VoiceScreen {
         for (index, model) in self.model.visible_models().iter().enumerate() {
             list = list.child(self.model_card(model, index == 0, cx));
         }
-        SettingsRow::new("voice-models-row", copy::MODELS).nested(list)
+        SettingsRow::new("voice-models-row", copy::MODELS).child(list)
     }
 
     fn advanced_rows(&self, section: SettingsSection, cx: &mut Context<Self>) -> SettingsSection {
@@ -674,7 +674,7 @@ impl VoiceScreen {
         }
         SettingsRow::new(format!("{id}-row"), title)
             .description(description)
-            .nested(
+            .child(
                 div()
                     .mt_3()
                     .mb_2()
@@ -737,7 +737,7 @@ impl VoiceScreen {
         if custom {
             let value = self.model.cleanup_instructions.clone();
             let input = self.input(INSTRUCTIONS, "", value, window, cx);
-            instructions = instructions.nested(
+            instructions = instructions.child(
                 div().mt_3().mb_2().child(
                     InputField::new(INSTRUCTIONS, input)
                         .size(InputSize::Compact)

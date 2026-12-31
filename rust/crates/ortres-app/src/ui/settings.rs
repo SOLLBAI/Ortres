@@ -330,6 +330,7 @@ pub struct SettingsRow {
     mixed: bool,
     unavailable: bool,
     nested: Vec<AnyElement>,
+    below: Vec<AnyElement>,
 }
 
 impl SettingsRow {
@@ -348,6 +349,7 @@ impl SettingsRow {
             mixed: false,
             unavailable: false,
             nested: Vec::new(),
+            below: Vec::new(),
         }
     }
 
@@ -399,6 +401,12 @@ impl SettingsRow {
     }
 
     /// Rows that belong to this setting, set off under it by a line.
+    /// Content under the row across its width, such as a list the row manages.
+    pub fn child(mut self, child: impl IntoElement) -> Self {
+        self.below.push(child.into_any_element());
+        self
+    }
+
     pub fn nested(mut self, child: impl IntoElement) -> Self {
         self.nested.push(child.into_any_element());
         self
@@ -488,6 +496,9 @@ impl RenderOnce for SettingsRow {
             .when(self.unavailable, |this| this.opacity(0.6))
             .child(text)
             .child(right)
+            .when(!self.below.is_empty(), |this| {
+                this.child(div().w_full().children(self.below))
+            })
             .when(!self.nested.is_empty(), |this| {
                 this.child(
                     div()
