@@ -54,6 +54,18 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::foundation::markdown,
     },
     ScreenShot {
+        id: "marketplace",
+        build: crate::screens::marketplace,
+    },
+    ScreenShot {
+        id: "marketplace.detail",
+        build: crate::screens::marketplace_detail,
+    },
+    ScreenShot {
+        id: "marketplace.install",
+        build: crate::screens::marketplace_install,
+    },
+    ScreenShot {
         id: "add-project",
         build: crate::screens::add_project,
     },

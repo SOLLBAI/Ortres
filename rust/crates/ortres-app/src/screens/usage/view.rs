@@ -36,7 +36,7 @@ pub struct UsageScreen {
     theme: Theme,
     model: UsageModel,
     on_command: OnUsageCommand,
-    scroll_top: f32,
+    pub(super) scroll_top: f32,
     viewport_height: f32,
     server: Option<(Server, Subscription)>,
 }

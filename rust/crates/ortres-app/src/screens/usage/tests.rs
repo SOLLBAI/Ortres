@@ -469,7 +469,6 @@ fn long_model_lists_only_draw_near_the_viewport() {
         Theme::light(),
         model,
         Arc::new(|_| ActionOutcome::Interrupted),
-        Arc::new(|| {}),
     );
     screen.scroll_by(120.0);
     assert_eq!(screen.scroll_top, 120.0);

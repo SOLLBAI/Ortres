@@ -619,7 +619,7 @@ fn path_text(theme: &Theme, path: &str) -> Div {
     h_flex()
         .min_w_0()
         .text_xs()
-        .font_family(theme.typography.mono_family.clone())
+        .font_family(theme.typography.code_font_family.clone())
         .child(div().min_w_0().truncate().child(split.parent))
         .child(div().flex_shrink_0().child(split.name))
 }

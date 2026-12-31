@@ -57,6 +57,7 @@ pub struct Dialog {
     children: Vec<AnyElement>,
     footer: Option<AnyElement>,
     on_open_change: Option<OpenChange>,
+    max_width: Option<Pixels>,
 }
 
 impl Dialog {
@@ -72,7 +73,14 @@ impl Dialog {
             children: Vec::new(),
             footer: None,
             on_open_change: None,
+            max_width: None,
         }
+    }
+
+    /// Widens past the variant, as a `max-w-*` class does.
+    pub fn max_width(mut self, max_width: Pixels) -> Self {
+        self.max_width = Some(max_width);
+        self
     }
 
     pub fn open(mut self, open: bool) -> Self {
@@ -160,7 +168,7 @@ impl RenderOnce for Dialog {
             .flex()
             .flex_col()
             .w_full()
-            .max_w(self.variant.max_width())
+            .max_w(self.max_width.unwrap_or(self.variant.max_width()))
             .max_h_full()
             .rounded(px(14.))
             .bg(theme.background)
@@ -241,6 +249,8 @@ impl RenderOnce for Dialog {
         let _ = window;
         div()
             .id(ElementId::Name(backdrop_id.into()))
+            // The page behind must not take the clicks.
+            .occlude()
             .absolute()
             .inset_0()
             .flex()

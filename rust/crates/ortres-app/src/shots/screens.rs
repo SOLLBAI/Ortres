@@ -102,6 +102,28 @@ macro_rules! recorded {
     };
 }
 
+fn marketplace_picture(
+    picture: screens::marketplace::Picture,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    crate::theme::apply_to_gpui_kit(theme, cx);
+    screens::marketplace::recorded(picture, window, cx).into()
+}
+
+pub fn marketplace(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    marketplace_picture(screens::marketplace::Picture::Catalog, theme, window, cx)
+}
+
+pub fn marketplace_detail(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    marketplace_picture(screens::marketplace::Picture::Detail, theme, window, cx)
+}
+
+pub fn marketplace_install(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    marketplace_picture(screens::marketplace::Picture::Install, theme, window, cx)
+}
+
 recorded!(
     settings_about,
     settings::about,

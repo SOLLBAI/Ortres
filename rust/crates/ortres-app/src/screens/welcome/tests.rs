@@ -351,19 +351,30 @@ fn copy_exists_in_web_sources() {
     assert!(sources.contains("Settingup"));
 }
 
+fn ready<T: 'static>(task: Task<T>) -> T {
+    let mut task = std::pin::pin!(task);
+    match std::future::Future::poll(
+        task.as_mut(),
+        &mut std::task::Context::from_waker(std::task::Waker::noop()),
+    ) {
+        std::task::Poll::Ready(output) => output,
+        std::task::Poll::Pending => panic!("the window should be open"),
+    }
+}
+
 #[gpui_kit::test]
 fn renders_the_recorded_pictures(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for picture in [Picture::Start, Picture::Review] {
         for theme in [crate::theme::Theme::light(), crate::theme::Theme::dark()] {
-            let window = cx.update(|cx| {
+            let opening = cx.update(|cx| {
                 crate::theme::apply_to_gpui_kit(&theme, cx);
-                cx.open_window(WindowOptions::default(), |window, cx| {
-                    let view = recorded(picture, window, cx);
-                    cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
+                gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+                    recorded(picture, window, cx)
                 })
             });
-            let window: AnyWindowHandle = window.expect("window opens").into();
+            cx.run_until_parked();
+            let (window, _) = ready(opening).expect("the welcome window opens");
             cx.run_until_parked();
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
