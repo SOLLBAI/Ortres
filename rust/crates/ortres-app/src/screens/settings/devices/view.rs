@@ -14,6 +14,7 @@ use crate::screens::settings::connected::{
 };
 use crate::screens::settings::outbox::Outbox;
 
+use super::versions::Tool;
 use super::{
     DeviceEnvironment, DevicesModel, LoadState, OnMutation, copy, eas_session_limits,
     simlock_host_problem, simlock_lease_limits,
@@ -31,6 +32,9 @@ pub struct DevicesScreen {
     /// Present in the running app, which reads the server; the pictures have none.
     server: Option<Server>,
     notice: Option<Notice>,
+    /// An update, a version check or a retry is on its way.
+    pub(super) tool_pending: bool,
+    pub(super) tool_error: Option<(Tool, String)>,
 }
 
 struct Server {
@@ -81,6 +85,8 @@ impl DevicesScreen {
             on_mutation,
             server: None,
             notice: None,
+            tool_pending: false,
+            tool_error: None,
         }
     }
 
@@ -177,6 +183,16 @@ impl DevicesScreen {
         }
     }
 
+    /// The `DeviceServiceState`, once the server sent it.
+    pub(super) fn devices(&self) -> Option<&Value> {
+        let devices = &self.server.as_ref()?.devices;
+        (!devices.is_null()).then_some(devices)
+    }
+
+    pub(super) fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
     pub fn model(&self) -> &DevicesModel {
         &self.model
     }
@@ -228,12 +244,15 @@ impl DevicesScreen {
             .child(
                 SettingsRow::new("devices-hub-row", copy::USE_DEVICES)
                     .description(copy::USE_DEVICES_DESCRIPTION)
-                    .control(hub),
+                    .control(hub)
+                    .when_some(self.versions(Tool::Hub, cx), SettingsRow::child)
+                    .when_some(self.host_failure(cx), SettingsRow::child),
             )
             .child(
                 SettingsRow::new("devices-agents-row", copy::AGENTS_USE_DEVICES)
                     .description(copy::AGENTS_DESCRIPTION)
-                    .control(agents),
+                    .control(agents)
+                    .when_some(self.versions(Tool::Agent, cx), SettingsRow::child),
             )
     }
 
