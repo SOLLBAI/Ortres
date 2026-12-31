@@ -34,6 +34,7 @@ pub mod data;
 pub mod live;
 pub mod screens;
 pub mod shell;
+pub mod teams;
 pub mod theme;
 pub mod ui;
 
@@ -67,6 +68,7 @@ pub(crate) fn run(
             rustls_native_certs::load_native_certs().certs
         });
         live::Live::start(&options, cx);
+        teams::Teams::shared(cx);
         app::window::keep(cx);
         app::tray::start(cx);
         if !options.background {

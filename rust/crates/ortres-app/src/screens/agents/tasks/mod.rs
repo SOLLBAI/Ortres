@@ -26,8 +26,8 @@ use super::kit::{self, AvatarSize, Rows, pressable};
 use super::strings::with;
 use super::workspace::cards::Stage;
 use super::workspace::document::some_text;
-use super::workspace::queue::{self, Change};
-use super::workspace::{Conversation, Workspace, iso_now, new_id};
+use super::workspace::queue::Change;
+use super::workspace::{Conversation, Workspace};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, SelectOption};
 
@@ -170,7 +170,7 @@ impl TeamTasks {
     fn change(&mut self, change: Change, cx: &mut Context<Self>) {
         let team = self.team.clone();
         self.workspace.update(cx, |workspace, cx| {
-            workspace.edit(move |doc| queue::change(doc, &team, &change), cx);
+            workspace.change_queue(&team, &change, cx);
         });
     }
 
@@ -215,8 +215,6 @@ impl TeamTasks {
             return;
         }
         let change = Change::Add {
-            id: new_id(),
-            at: iso_now(),
             task,
             member: Some(form.picked.clone()).filter(|id| !id.is_empty()),
             urgent: std::mem::take(&mut form.urgent),
