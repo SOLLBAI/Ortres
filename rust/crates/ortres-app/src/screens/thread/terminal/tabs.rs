@@ -1,6 +1,6 @@
 //! The terminals of a thread as tabs, listed by the server.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{Icon, WindowExt as _};
@@ -10,14 +10,15 @@ use ortres_shared::project_scripts::project_script_runtime_env;
 use serde_json::{Map, Value, json};
 
 use super::groups::{Groups, MAX_PER_GROUP};
-use super::view::{Launch, TerminalCommand, TerminalView};
+use super::view::{Launch, Quoted, TerminalCommand, TerminalView};
 use super::{screen, strings};
 use crate::data::TERMINAL_OPERATE;
-use crate::live::commands::{holds, notify_failure, reason};
+use crate::live::commands::{holds, new_id, notify_failure, reason};
 use crate::live::{self, Live};
 use crate::screens::thread::git::place::Place;
 use crate::screens::thread::page::{Layout, PanelTab, ThreadContext, ThreadEvent};
 use crate::screens::thread::panel::details::items::preferences;
+use crate::screens::thread::scripts::{self, ScriptsRow};
 use crate::shell::shortcuts;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner};
@@ -30,7 +31,13 @@ pub struct TerminalTabs {
     /// Whether the drawer holds the terminals, rather than the panel: never both.
     pub(super) drawer_open: bool,
     pub(super) maximized: bool,
-    views: HashMap<String, (Entity<TerminalView>, Subscription)>,
+    views: HashMap<String, (Entity<TerminalView>, [Subscription; 2])>,
+    /// The terminals in which a program runs.
+    busy: HashSet<String>,
+    /// Those given to a project action that is still starting.
+    claimed: HashSet<String>,
+    /// Hears the shortcuts of the project's actions for as long as the page is there.
+    _scripts: Entity<ScriptsRow>,
     following: Option<Task<()>>,
     /// The server has listed its terminals.
     listed: bool,
@@ -46,6 +53,7 @@ impl TerminalTabs {
     pub fn new(context: Entity<ThreadContext>, cx: &mut Context<Self>) -> Self {
         let changed = cx.observe(&context, |this, _, cx| {
             this.follow_id(cx);
+            this.follow(cx);
             cx.notify();
         });
         let of = context.read(cx).work_id().map(str::to_owned);
@@ -55,6 +63,7 @@ impl TerminalTabs {
             .is_some_and(|thread| Layout::drawer_open(thread, cx));
         let live = cx.observe_global::<Live>(|this, cx| {
             this.error = None;
+            this.follow(cx);
             cx.notify();
         });
         let events = cx.subscribe(&context, |this, _, event, cx| {
@@ -80,20 +89,27 @@ impl TerminalTabs {
                 _ => {}
             }
         });
-        Self {
+        let scripts = scripts::keys(&context, cx);
+        let mut this = Self {
             context,
             of,
             groups: Groups::default(),
             drawer_open,
             maximized: false,
             views: HashMap::new(),
+            busy: HashSet::new(),
+            claimed: HashSet::new(),
+            _scripts: scripts,
             following: None,
             listed: false,
             error: None,
             closing: None,
             wants_first: true,
             _subscriptions: [changed, live, events],
-        }
+        };
+        // Which terminals are idle is known before anything asks for one.
+        this.follow(cx);
+        this
     }
 
     /// A draft gets another id once a thread was made of it, or on another machine.
@@ -105,6 +121,8 @@ impl TerminalTabs {
         self.of = id;
         self.groups = Groups::default();
         self.views.clear();
+        self.busy.clear();
+        self.claimed.clear();
         self.following = None;
         self.listed = false;
         self.error = None;
@@ -174,18 +192,73 @@ impl TerminalTabs {
             cx,
             "subscribeTerminalMetadata",
             json!({}),
-            move |this: &mut Self, event, cx| {
-                this.groups.apply(&thread, &event, this.listed);
-                this.views.retain(|id, _| this.groups.contains(id));
-                this.listed |= event["type"] == "snapshot";
-                cx.notify();
-            },
+            move |this: &mut Self, event, cx| this.take_listed(&thread, &event, cx),
             |this, error, cx| {
                 this.following = None;
                 this.error = Some(error.as_ref().map(reason).unwrap_or_default());
                 cx.notify();
             },
         ));
+    }
+
+    /// Takes in one event of `subscribeTerminalMetadata`.
+    fn take_listed(&mut self, thread: &str, event: &Value, cx: &mut Context<Self>) {
+        let mut runs = |terminal: &Value| {
+            let id = terminal["terminalId"].as_str();
+            let Some(id) = id.filter(|_| terminal["threadId"] == thread) else {
+                return;
+            };
+            if terminal["hasRunningSubprocess"] == true {
+                self.busy.insert(id.to_owned());
+            } else {
+                self.busy.remove(id);
+            }
+        };
+        match event["type"].as_str().unwrap_or_default() {
+            "snapshot" => {
+                let terminals = event["terminals"].as_array().into_iter().flatten();
+                terminals.for_each(&mut runs);
+            }
+            "upsert" => runs(&event["terminal"]),
+            _ => {}
+        }
+        self.groups.apply(thread, event, self.listed);
+        self.views.retain(|id, _| self.groups.contains(id));
+        self.listed |= event["type"] == "snapshot";
+        cx.notify();
+    }
+
+    /// The terminal a project action runs in (`findReusableProjectScriptTerminal`): unless
+    /// `fresh`, an idle one, the one in front first; else a new one. Whether it was there.
+    pub fn claim(&mut self, fresh: bool) -> (String, bool) {
+        let idle = |id: &&str| !self.busy.contains(*id) && !self.claimed.contains(*id);
+        let front = self.groups.active.as_deref().filter(idle);
+        let found = front
+            .or_else(|| self.groups.ids().find(idle))
+            .filter(|_| self.listed && !fresh)
+            .map(str::to_owned);
+        let reused = found.is_some();
+        let id = found.unwrap_or_else(|| {
+            let claimed = self.claimed.iter().map(String::as_str);
+            let next = screen::next_id(self.groups.ids().chain(claimed));
+            // Before the server's list is here, a bare number could name a shell in use.
+            if self.listed {
+                next
+            } else {
+                format!("{next}-{}", new_id())
+            }
+        });
+        self.claimed.insert(id.clone());
+        (id, reused)
+    }
+
+    /// The action of a claimed terminal runs, or did not start: then it is not shown.
+    pub fn settle(&mut self, id: String, started: bool, cx: &mut Context<Self>) {
+        self.claimed.remove(&id);
+        if started {
+            self.groups.open(id);
+            cx.notify();
+        }
     }
 
     fn place(&self, cx: &App) -> Option<(String, String, Option<String>, Value)> {
@@ -213,7 +286,14 @@ impl TerminalTabs {
         let commands = cx.subscribe(&view, move |this, _, command: &TerminalCommand, cx| {
             this.run(&own, command.0, cx);
         });
-        self.views.insert(id, (view.clone(), commands));
+        let quotes = cx.subscribe(&view, |this, _, quoted: &Quoted, cx| {
+            let hand = ThreadEvent::Hand {
+                prompt: String::new(),
+                contexts: vec![quoted.0.clone()],
+            };
+            this.context.update(cx, |_, cx| cx.emit(hand));
+        });
+        self.views.insert(id, (view.clone(), [commands, quotes]));
         view
     }
 
@@ -828,5 +908,32 @@ mod tests {
         let (left, asked) = end_the_first("filesystem:read", cx);
         assert_eq!(left, ["term-1", "term-2"]);
         assert!(asked.is_empty(), "{asked:?}");
+    }
+
+    #[gpui_kit::test]
+    fn a_project_action_takes_an_idle_terminal_or_a_new_number(cx: &mut TestAppContext) {
+        let opened: Opened = open_panel(None, accept, cx);
+        let context = opened.context.clone();
+        let tabs = cx.update(|cx| cx.new(|cx| TerminalTabs::new(context, cx)));
+        let listed = |id: &str, running: bool| json!({"threadId": "t", "terminalId": id, "hasRunningSubprocess": running});
+        tabs.update(cx, |tabs, cx| {
+            let (early, _) = tabs.claim(false);
+            assert!(early.starts_with("term-1-"), "{early}");
+            tabs.settle(early, false, cx);
+            let terminals = [listed("term-1", true), listed("term-2", false)];
+            let event = json!({"type": "snapshot", "terminals": terminals});
+            tabs.take_listed("t", &event, cx);
+            assert_eq!(tabs.claim(false), ("term-2".to_owned(), true));
+            // The one above is still starting, so nothing is idle.
+            assert_eq!(tabs.claim(false), ("term-3".to_owned(), false));
+            assert_eq!(tabs.claim(false), ("term-4".to_owned(), false));
+            tabs.settle("term-2".to_owned(), true, cx);
+            assert_eq!(tabs.claim(true), ("term-5".to_owned(), false));
+            assert_eq!(tabs.groups.active.as_deref(), Some("term-2"));
+            let event = json!({"type": "upsert", "terminal": listed("term-1", false)});
+            tabs.take_listed("t", &event, cx);
+            assert_eq!(tabs.claim(false), ("term-2".to_owned(), true));
+            assert_eq!(tabs.claim(false), ("term-1".to_owned(), true));
+        });
     }
 }

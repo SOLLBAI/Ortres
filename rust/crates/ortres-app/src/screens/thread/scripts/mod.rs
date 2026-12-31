@@ -26,8 +26,9 @@ use super::git::place::Place;
 use super::page::{PanelTab, ThreadContext, ThreadEvent};
 use super::panel::details::row;
 use crate::data::{DataError, ORCHESTRATION_OPERATE, TERMINAL_OPERATE};
-use crate::live::commands::{holds, new_id, notify, notify_failure};
+use crate::live::commands::{holds, notify, notify_failure};
 use crate::live::{self, Live};
+use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::Theme;
 use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 
@@ -110,12 +111,38 @@ pub(crate) struct ScriptsRow {
     /// Those of [`Self::from_file`] that the project does not have.
     offered: Vec<Value>,
     read_from: Option<String>,
-    terminals: usize,
+    /// The row offers the scripts of `t3.json`; the shortcuts have no use for them.
+    reads_file: bool,
+    _keys: Option<Subscription>,
     _context: Subscription,
+}
+
+/// Runs the project's actions on their shortcuts, as long as the page holds what it returns.
+pub(super) fn keys(context: &Entity<ThreadContext>, cx: &mut App) -> Entity<ScriptsRow> {
+    let context = context.clone();
+    cx.new(|cx| {
+        let mut row = ScriptsRow::read_only(context, cx);
+        row._keys = Some(cx.observe_keystrokes(|this, event, window, cx| {
+            if event.action.is_none() {
+                let held = event.context_stack.iter();
+                let in_terminal = { held }.any(|context| context.contains("Terminal"));
+                this.shortcut(&event.keystroke, in_terminal, window, cx);
+            }
+        }));
+        row
+    })
 }
 
 impl ScriptsRow {
     fn new(context: Entity<ThreadContext>, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::read_only(context, cx);
+        this.reads_file = true;
+        this.follow(cx);
+        this
+    }
+
+    /// The project's own scripts, without asking the server for those of its file.
+    fn read_only(context: Entity<ThreadContext>, cx: &mut Context<Self>) -> Self {
         let changed = cx.observe(&context, |this, _, cx| this.follow(cx));
         let mut this = Self {
             context,
@@ -124,7 +151,8 @@ impl ScriptsRow {
             from_file: Vec::new(),
             offered: Vec::new(),
             read_from: None,
-            terminals: 0,
+            reads_file: false,
+            _keys: None,
             _context: changed,
         };
         this.follow(cx);
@@ -140,7 +168,9 @@ impl ScriptsRow {
         let own = scripts_of(project);
         self.scripts = resolve_project_scripts(&config["settings"], project.id(), &own);
         self.offered = rules::importable(&self.scripts, &self.from_file);
-        self.read_file(cx);
+        if self.reads_file {
+            self.read_file(cx);
+        }
         cx.notify();
     }
 
@@ -236,7 +266,37 @@ impl ScriptsRow {
             && holds(cx, TERMINAL_OPERATE)
     }
 
-    /// Runs a script in a terminal of its own, and shows it.
+    fn shortcut(
+        &mut self,
+        keystroke: &Keystroke,
+        in_terminal: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let held = keystroke.modifiers;
+        let modifiers = ModifierState {
+            control: held.control,
+            alt: held.alt,
+            shift: held.shift,
+            platform: held.platform,
+        };
+        let context = ShortcutContext {
+            terminal_focus: in_terminal,
+            ..ShortcutContext::default()
+        };
+        let keymap = shortcuts::keymap(cx);
+        let is_mac = cfg!(target_os = "macos");
+        let command = keymap.command_for(&keystroke.key, modifiers, context, is_mac);
+        let script = command.and_then(|command| {
+            let mut scripts = self.scripts.iter();
+            scripts.find(|script| rules::run_command(text(script, "id")) == command)
+        });
+        if let Some(script) = script.cloned() {
+            self.run(&script, window, cx);
+        }
+    }
+
+    /// Runs a script in an idle terminal or a new one, and shows it.
     fn run(&mut self, script: &Value, window: &mut Window, cx: &mut Context<Self>) {
         let thread_id = self.context.read(cx).work_id().map(str::to_owned);
         let (Some(thread_id), Some(cwd), Some(root)) =
@@ -244,8 +304,12 @@ impl ScriptsRow {
         else {
             return;
         };
-        self.terminals += 1;
-        let terminal_id = format!("term-{}-{}", self.terminals, new_id());
+        if !self.can_run(cx) {
+            return;
+        }
+        let stops = rules::flag(script, "stopOnSettle");
+        let tabs = super::terminal::shared(&self.context, cx);
+        let (terminal_id, reused) = tabs.update(cx, |tabs, _| tabs.claim(stops));
         let worktree = self.place.worktree_path.as_deref();
         let env: Map<String, Value> = project_script_runtime_env(root, worktree, None)
             .into_iter()
@@ -256,10 +320,13 @@ impl ScriptsRow {
             "terminalId": terminal_id,
             "cwd": cwd,
             "env": env,
-            "cols": 120,
-            "rows": 30,
-            "stopOnSettle": rules::flag(script, "stopOnSettle"),
+            "stopOnSettle": stops,
         });
+        // A shell that is there keeps its size.
+        if !reused {
+            open["cols"] = json!(120);
+            open["rows"] = json!(30);
+        }
         if let Some(worktree) = worktree {
             open["worktreePath"] = json!(worktree);
         }
@@ -288,6 +355,8 @@ impl ScriptsRow {
                 data.call(None, "terminal.write", write).await
             },
             move |this: &mut Self, answer, cx| {
+                let started = answer.is_ok();
+                tabs.update(cx, |tabs, cx| tabs.settle(terminal_id, started, cx));
                 if let Err(error) = answer {
                     notify_failure(handle, failed, &error, cx);
                     return;
