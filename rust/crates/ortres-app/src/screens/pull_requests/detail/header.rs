@@ -1,10 +1,10 @@
 //! The top of the page: where the pull request lives, its title, its branches and the tabs.
 
 use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants};
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::popover::Popover;
-use gpui_kit::component::{Icon, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::json;
@@ -13,14 +13,14 @@ use super::model::{
     Detail, Freshness, author_profile_url, counted, grouped, is_stacked_base, readable_failure,
     repository_url,
 };
-use super::parts::{avatar, diff_stat, hinted, icon, state_look, text_link};
+use super::parts::{avatar, diff_stat, edit_button, hinted, icon, state_look, text_link};
 use super::strings as copy;
 use super::{PullRequestScreen, Tab};
 use crate::live;
 use crate::screens::pull_requests::timeline::model::{Outcome, latest_verdicts};
 use crate::ui::{
-    Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, IconButton, InputField,
-    InputSize, SegmentedTab, SegmentedTabs, ToastType,
+    Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, InputField, InputSize,
+    SegmentedTab, SegmentedTabs, ToastType,
 };
 
 impl PullRequestScreen {
@@ -166,29 +166,26 @@ impl PullRequestScreen {
         let _ = window;
         let title = self.title_saving.as_ref().unwrap_or(&detail.title).clone();
         div()
+            .group("pull-request-title")
             .flex()
             .items_center()
             .gap_1()
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
                     .truncate()
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title.clone()),
             )
-            .when(detail.can_edit(), |row| {
-                row.child(
-                    IconButton::new("pull-request-edit-title", Icon::new(AssetIcon::Pencil))
-                        .label(copy::EDIT_TITLE)
-                        .tooltip(copy::EDIT_TITLE)
-                        .size(ButtonSize::IconXs)
-                        .variant(ButtonVariant::GhostMuted)
-                        .disabled(self.title_saving.is_some())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.edit_title(&title, window, cx);
-                        })),
-                )
+            .when(detail.can_edit() && self.title_saving.is_none(), |row| {
+                row.child(edit_button(
+                    "pull-request-edit-title",
+                    copy::EDIT_TITLE,
+                    "pull-request-title",
+                    cx.listener(move |this, _, window, cx| this.edit_title(&title, window, cx)),
+                ))
             })
             .into_any_element()
     }

@@ -12,6 +12,7 @@ use serde_json::json;
 
 use super::PullRequestScreen;
 use super::model::{Activity, Actor, Detail, Label, counted, readable_failure};
+use super::parts::edit_button;
 use super::strings as copy;
 use crate::live;
 use crate::screens::pull_requests::actions::strings as actions_copy;
@@ -333,24 +334,7 @@ impl PullRequestScreen {
     fn description_section(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
         let (open, heading) = self.section("description", copy::DESCRIPTION.to_owned(), true, cx);
         let editor = self.editor(DESCRIPTION);
-        let head = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(heading)
-            .when(open && detail.can_edit() && editor.is_none(), |head| {
-                head.child(
-                    Button::new("pull-request-edit-description")
-                        .label(copy::EDIT_DESCRIPTION)
-                        .icon(AssetIcon::Pencil)
-                        .size(ButtonSize::Xs)
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.edit_description(window, cx);
-                        })),
-                )
-            });
-        let shell = div().flex().flex_col().child(head);
+        let shell = div().flex().flex_col().child(heading);
         if !open {
             return shell.into_any_element();
         }
@@ -366,11 +350,26 @@ impl PullRequestScreen {
             .map(|it| it.reactions.clone())
             .unwrap_or_default();
         shell
-            .child(div().text_sm().child(self.markdown(
-                "pull-request-description".to_owned(),
-                body,
-                detail,
-            )))
+            .child(
+                div()
+                    .group("pull-request-description")
+                    .flex()
+                    .items_start()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().text_sm().child(self.markdown(
+                        "pull-request-description".to_owned(),
+                        body,
+                        detail,
+                    )))
+                    .when(detail.can_edit(), |row| {
+                        row.child(edit_button(
+                            "pull-request-edit-description",
+                            copy::EDIT_DESCRIPTION,
+                            "pull-request-description",
+                            cx.listener(|this, _, window, cx| this.edit_description(window, cx)),
+                        ))
+                    }),
+            )
             .children(
                 self.reaction_bar("", &reactions, detail.capabilities.reactions, cx)
                     .map(|bar| div().pt_2().child(bar)),

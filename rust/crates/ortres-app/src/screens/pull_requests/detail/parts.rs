@@ -11,7 +11,7 @@ use crate::screens::pull_requests::actions::strings as actions_copy;
 use crate::screens::pull_requests::comment::strings as comment_copy;
 use crate::screens::pull_requests::timeline::model::Outcome;
 use crate::theme::Theme;
-use crate::ui::Tooltip;
+use crate::ui::{ButtonSize, ButtonVariant, IconButton, Tooltip};
 
 pub fn icon(name: AssetIcon, size: f32, color: Hsla) -> Icon {
     Icon::new(name).size(px(size)).text_color(color)
@@ -50,6 +50,30 @@ pub fn hinted(
 }
 
 /// Text that opens or copies something, underlined on hover like a link.
+/// The pencil that edits something, seen while the pointer or the keyboard is in `group`.
+pub fn edit_button(
+    id: &str,
+    label: &'static str,
+    group: impl Into<SharedString>,
+    edit: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(format!("{id}-reveal")))
+        .flex_none()
+        .focusable()
+        .opacity(0.)
+        .group_hover(group, |button| button.opacity(1.))
+        .in_focus(|button| button.opacity(1.))
+        .child(
+            IconButton::new(id.to_owned(), Icon::new(AssetIcon::Pencil))
+                .label(label)
+                .tooltip(label)
+                .size(ButtonSize::IconXs)
+                .variant(ButtonVariant::GhostMuted)
+                .on_click(edit),
+        )
+}
+
 pub fn text_link(
     id: impl Into<SharedString>,
     label: impl IntoElement,

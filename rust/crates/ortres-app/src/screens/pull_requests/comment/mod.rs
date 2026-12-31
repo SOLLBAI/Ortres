@@ -20,7 +20,7 @@ use serde_json::json;
 
 use super::detail::PullRequestScreen;
 use super::detail::model::{Comment, Detail, author_profile_url, counted, login_of};
-use super::detail::parts::{avatar, hinted, icon, outcome_look, text_link};
+use super::detail::parts::{avatar, edit_button, hinted, icon, outcome_look, text_link};
 use super::timeline::model::{Conversation, Outcome, ThreadPlace, review_outcome, visible_body};
 use crate::live;
 use crate::shell::Shell;
@@ -368,18 +368,12 @@ impl PullRequestScreen {
         let mut tools = div().flex().flex_wrap().items_center().gap_1();
         if detail.can_edit_comment(comment) && editing.is_none() {
             let comment = Arc::clone(comment);
-            tools = tools.child(
-                IconButton::new(
-                    format!("edit-{}-open", comment.id),
-                    Icon::new(AssetIcon::Pencil),
-                )
-                .label(copy::EDIT_COMMENT)
-                .size(ButtonSize::IconXs)
-                .variant(ButtonVariant::GhostMuted)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.edit_comment(&comment, window, cx);
-                })),
-            );
+            tools = tools.child(edit_button(
+                &format!("edit-{}-open", comment.id),
+                copy::EDIT_COMMENT,
+                format!("comment-{}", comment.id),
+                cx.listener(move |this, _, window, cx| this.edit_comment(&comment, window, cx)),
+            ));
         }
         if let Some((id, place)) = card.thread {
             tools = tools.children(self.resolve_button(detail, id, place, cx));
@@ -433,6 +427,7 @@ impl PullRequestScreen {
                 .map(|body| self.comment_body(comment, body, detail, card.framed, cx)),
         };
         div()
+            .group(SharedString::from(format!("comment-{}", comment.id)))
             .w_full()
             .flex()
             .flex_col()

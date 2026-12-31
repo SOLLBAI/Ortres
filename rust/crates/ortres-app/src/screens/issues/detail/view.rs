@@ -19,7 +19,9 @@ use crate::screens::pull_requests::comment::reactions::{React, overlay, reaction
 use crate::screens::pull_requests::detail::model::{
     Actor, Reaction, Reference, readable_failure, relative_time,
 };
-use crate::screens::pull_requests::detail::parts::{avatar, icon, state_look, text_link};
+use crate::screens::pull_requests::detail::parts::{
+    avatar, edit_button, icon, state_look, text_link,
+};
 use crate::screens::pull_requests::detail::{label_chip, now_ms, section_heading};
 use crate::ui::markdown::{MarkdownOptions, markdown_view};
 use crate::ui::{
@@ -211,25 +213,26 @@ impl IssueScreen {
                 .into_any_element();
         }
         div()
+            .group("issue-title")
             .flex()
             .items_start()
             .gap_1()
             .mt_1()
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
                     .text_base()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(detail.title.clone()),
             )
             .when(access.edit, |row| {
-                row.child(
-                    IconButton::new("issue-edit-title", Icon::new(AssetIcon::Pencil))
-                        .label(copy::EDIT_TITLE)
-                        .size(ButtonSize::IconXs)
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_click(cx.listener(|this, _, window, cx| this.edit_title(window, cx))),
-                )
+                row.child(edit_button(
+                    "issue-edit-title",
+                    copy::EDIT_TITLE,
+                    "issue-title",
+                    cx.listener(|this, _, window, cx| this.edit_title(window, cx)),
+                ))
             })
             .into_any_element()
     }
@@ -394,18 +397,20 @@ impl IssueScreen {
     fn description(&self, detail: &Detail, cx: &mut Context<Self>) -> AnyElement {
         let access = detail.access(self.can_write);
         let (open, heading) = self.section("description", copy::DESCRIPTION.to_owned(), cx);
-        let head = div().flex().items_center().child(heading).when(
-            access.edit && self.body.is_none(),
-            |head| {
-                head.child(
-                    IconButton::new("issue-edit-description", Icon::new(AssetIcon::Pencil))
-                        .label(copy::EDIT_DESCRIPTION)
-                        .size(ButtonSize::IconXs)
-                        .variant(ButtonVariant::GhostMuted)
-                        .on_click(cx.listener(|this, _, window, cx| this.edit_body(window, cx))),
+        let editable = access.edit && self.body.is_none();
+        let head = div()
+            .group("issue-description")
+            .flex()
+            .items_center()
+            .child(heading)
+            .children(editable.then(|| {
+                edit_button(
+                    "issue-edit-description",
+                    copy::EDIT_DESCRIPTION,
+                    "issue-description",
+                    cx.listener(|this, _, window, cx| this.edit_body(window, cx)),
                 )
-            },
-        );
+            }));
         let shell = div().flex().flex_col().gap_2().child(head);
         if let Some(editor) = &self.body {
             return shell.child(editor.view.clone()).into_any_element();
