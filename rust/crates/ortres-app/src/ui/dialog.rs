@@ -16,7 +16,7 @@ pub fn over_window(
     focus: &FocusHandle,
     window: &mut Window,
     on_escape: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement + use<> {
+) -> AnyElement {
     let size = window.viewport_size();
     let layer = div()
         .relative()
@@ -31,7 +31,9 @@ pub fn over_window(
             }
         })
         .child(dialog.into_any_element());
-    deferred(anchored().position(point(px(0.), px(0.))).child(layer)).with_priority(10)
+    deferred(anchored().position(point(px(0.), px(0.))).child(layer))
+        .with_priority(10)
+        .into_any_element()
 }
 
 /// Dialog styling variants from `dialog.tsx`.
