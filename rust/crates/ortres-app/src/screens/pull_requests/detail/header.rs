@@ -1,11 +1,11 @@
 //! The top of the page: where the pull request lives, its title, its branches and the tabs.
 
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::Sizable;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants};
 use gpui_kit::component::input::{Escape, InputEvent, InputState};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::component::popover::Popover;
+use gpui_kit::component::{Disableable, Sizable};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use serde_json::json;
