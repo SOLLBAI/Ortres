@@ -1,9 +1,11 @@
 //! What the diff tab asks the server for (`useCheckpointDiff` in `apps/web/src/state/queries.ts`
 //! and `reviewEnvironment.diffPreview`), and how it reads the answer.
 
+use std::collections::HashMap;
+
 use serde_json::{Value, json};
 
-use super::patch::{Document, Section};
+use super::patch::{Change, Document, File, Section};
 use super::tool_call;
 use super::turns::Turn;
 use crate::screens::thread::page::ToolDiff;
@@ -61,6 +63,73 @@ pub struct Loaded {
     pub recorded_files: usize,
     /// The folders a turn changed, when one of them is a tracked repository.
     pub repositories: Vec<Part>,
+    /// How to read one file's patch, when the answer only listed the files.
+    pub deferred: Option<Deferred>,
+}
+
+/// A comparison whose patches are read file by file (`useReviewFilePatches`).
+#[derive(Clone, Debug)]
+pub struct Deferred {
+    request: Value,
+    /// What the server calls each file, by its path.
+    files: HashMap<String, Value>,
+}
+
+impl Deferred {
+    /// The payload of `review.getDiffPreview` for the file at `path`.
+    pub fn request(&self, path: &str) -> Option<Value> {
+        let mut payload = self.request.clone();
+        payload["file"] = self.files.get(path)?.clone();
+        Some(payload)
+    }
+}
+
+/// The answer to [`Deferred::request`]: the file's patch, and whether it was cut.
+pub fn read_patch(mut reply: Value, request: &Value) -> Option<(Document, bool)> {
+    let kind = &request["file"]["sourceKind"];
+    let source = reply
+        .get_mut("sources")?
+        .as_array_mut()?
+        .iter_mut()
+        .find(|source| source["kind"] == *kind)?;
+    let truncated = source["truncated"].as_bool().unwrap_or(false);
+    let document = Document::read(vec![Section {
+        folder: String::new(),
+        patch: take_text(source, "diff")?,
+    }]);
+    Some((document, truncated))
+}
+
+/// The files of a source that sent no patch, or a cut one, and what names each to the server.
+fn listed(source: &Value, kind: &str) -> Option<(Vec<File>, HashMap<String, Value>)> {
+    let mut files = Vec::new();
+    let mut named = HashMap::new();
+    for file in source["files"].as_array()? {
+        let path = file["path"].as_str()?.to_owned();
+        let previous = file["previousPath"].as_str().map(str::to_owned);
+        let change = match file["changeType"].as_str() {
+            Some("new") => Change::Added,
+            Some("deleted") => Change::Deleted,
+            Some("rename-pure" | "rename-changed") => Change::Renamed,
+            Some(_) => Change::Modified,
+            None if previous.is_some() => Change::Renamed,
+            None => Change::Modified,
+        };
+        let mut name = json!({"path": path, "previousPath": previous, "sourceKind": kind});
+        if let Some(change) = file.get("changeType") {
+            name["changeType"] = change.clone();
+        }
+        named.insert(path.clone(), name);
+        files.push(File {
+            path,
+            previous,
+            change,
+            added: file["additions"].as_u64().unwrap_or(0),
+            removed: file["deletions"].as_u64().unwrap_or(0),
+            ..File::default()
+        });
+    }
+    (!files.is_empty()).then_some((files, named))
 }
 
 /// The patch of one folder in a turn.
@@ -124,7 +193,12 @@ impl Target {
                 base,
                 ignore_whitespace,
             } => {
-                let mut payload = json!({ "cwd": cwd, "ignoreWhitespace": ignore_whitespace });
+                // The patches of the files are asked for one by one, as they come into view.
+                let mut payload = json!({
+                    "cwd": cwd,
+                    "ignoreWhitespace": ignore_whitespace,
+                    "metadataOnly": true,
+                });
                 if let Some(base) = base {
                     payload["baseRef"] = json!(base);
                 }
@@ -140,7 +214,7 @@ impl Target {
 
     /// Reads an answer. Slow for a large diff: never call it while drawing.
     pub fn read(&self, reply: Value) -> Option<Loaded> {
-        let selection = match self {
+        let (selection, cwd, base_ref, ignore_whitespace) = match self {
             Self::Turn { repository, .. } => {
                 let (sections, repositories) = turn_sections(reply, repository.as_deref())?;
                 return Some(Loaded {
@@ -150,7 +224,12 @@ impl Target {
                 });
             }
             Self::Tool { root, .. } => return tool_call::read(&reply, root.as_deref()),
-            Self::Git { selection, .. } => selection,
+            Self::Git {
+                selection,
+                cwd,
+                base,
+                ignore_whitespace,
+            } => (selection, cwd, base, ignore_whitespace),
         };
         let kind = match selection {
             Selection::Commit(_) => "commit",
@@ -171,6 +250,34 @@ impl Target {
         let (base, head) = (text("baseRef"), text("headRef"));
         let commit_subject = text("commitSubject");
         let truncated = source["truncated"].as_bool().unwrap_or(false);
+        let deferred = truncated || source["patchesDeferred"].as_bool().unwrap_or(false);
+        if let Some((files, named)) = deferred.then(|| listed(source, kind)).flatten() {
+            let mut request = json!({ "cwd": cwd, "ignoreWhitespace": ignore_whitespace });
+            let against = match selection {
+                Selection::Commit(_) => base_ref.clone(),
+                _ => base.clone().or_else(|| base_ref.clone()),
+            };
+            if let Some(against) = against {
+                request["baseRef"] = json!(against);
+            }
+            if matches!(selection, Selection::Commit(_)) {
+                request["commitSha"] = source["id"].take();
+            }
+            if let Some(merge_base) = source.get("mergeBase") {
+                request["mergeBase"] = merge_base.clone();
+            }
+            return Some(Loaded {
+                document: Document::listed(files),
+                base,
+                head,
+                commit_subject,
+                deferred: Some(Deferred {
+                    request,
+                    files: named,
+                }),
+                ..Loaded::default()
+            });
+        }
         let mut document = Document::read(vec![Section {
             folder: String::new(),
             patch: take_text(source, "diff")?,
@@ -315,16 +422,18 @@ mod tests {
         };
         assert_eq!(
             ask(Selection::Branch, Some("main")),
-            json!({"cwd": "/work", "ignoreWhitespace": false, "baseRef": "main",
-                "sourceKind": "branch-range"})
+            json!({"cwd": "/work", "ignoreWhitespace": false, "metadataOnly": true,
+                "baseRef": "main", "sourceKind": "branch-range"})
         );
         assert_eq!(
             ask(Selection::Uncommitted, None),
-            json!({"cwd": "/work", "ignoreWhitespace": false, "sourceKind": "working-tree"})
+            json!({"cwd": "/work", "ignoreWhitespace": false, "metadataOnly": true,
+                "sourceKind": "working-tree"})
         );
         assert_eq!(
             ask(Selection::Commit("abc".into()), None),
-            json!({"cwd": "/work", "ignoreWhitespace": false, "commitSha": "abc"})
+            json!({"cwd": "/work", "ignoreWhitespace": false, "metadataOnly": true,
+                "commitSha": "abc"})
         );
     }
 

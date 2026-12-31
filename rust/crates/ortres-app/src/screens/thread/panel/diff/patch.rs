@@ -5,8 +5,10 @@
 use super::expand::STEP;
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use ortres_client::diff_file_order::{OrderableDiffFile, order_diff_files_for_review};
+use ortres_client::locale_compare::locale_compare;
 use ortres_shared::git_patch_path::unquote_git_patch_path;
 
 /// `CHECKPOINT_DIFF_TRUNCATED_MARKER`
@@ -62,7 +64,7 @@ pub struct File {
     pub columns: u32,
     /// The lines after the last hunk that are not shown, once the contents have told.
     pub rest: Option<u32>,
-    section: usize,
+    pub(super) section: usize,
 }
 
 /// One repository's patch and where that repository is from the thread's folder.
@@ -74,7 +76,8 @@ pub struct Section {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Document {
-    sections: Vec<Section>,
+    /// Shared, so that a copy of the document holds no second copy of the text.
+    sections: Vec<Arc<Section>>,
     pub files: Vec<File>,
     pub added: u64,
     pub removed: u64,
@@ -109,6 +112,7 @@ impl Document {
                 // Lines are found by 32-bit offsets; the server stops at 10 MB.
                 .filter(|section| u32::try_from(section.patch.len()).is_ok())
                 .filter(|section| !section.patch.trim().is_empty())
+                .map(Arc::new)
                 .collect(),
             ..Self::default()
         };
@@ -140,6 +144,80 @@ impl Document {
         document
     }
 
+    /// The files of a comparison whose patches are read one by one, by path.
+    pub fn listed(mut files: Vec<File>) -> Self {
+        files.sort_by(|a, b| locale_compare(&a.path, &b.path));
+        let mut document = Self::default();
+        for mut file in files {
+            file.section = usize::MAX;
+            document.added += file.added;
+            document.removed += file.removed;
+            document.files.push(file);
+        }
+        document.name_files();
+        document
+    }
+
+    /// Takes the lines of the file at `file` from its own patch. `false` when the patch has
+    /// no such file. The counts stay those of the list.
+    pub fn fill(&mut self, file: usize, patch: &Document) -> bool {
+        let Some(held) = self.files.get_mut(file) else {
+            return false;
+        };
+        let read = match &*patch.files {
+            _ if patch.raw => None,
+            [only] => Some(only),
+            files => files.iter().find(|read| read.path == held.path),
+        };
+        let Some((read, section)) = read.and_then(|read| {
+            let section = patch.sections.get(read.section)?;
+            Some((read, Arc::clone(section)))
+        }) else {
+            return false;
+        };
+        held.change = read.change;
+        held.binary = read.binary;
+        held.columns = read.columns;
+        held.rest = None;
+        held.lines.clone_from(&read.lines);
+        // A file read again takes its old place.
+        match self.sections.get_mut(held.section) {
+            Some(slot) => *slot = section,
+            None => {
+                held.section = self.sections.len();
+                self.sections.push(section);
+            }
+        }
+        for line in &held.lines {
+            self.last_line_number = self.last_line_number.max(line.old).max(line.new);
+        }
+        true
+    }
+
+    /// Keeps the lines `old` holds of the files named in `keys`, until they are read again.
+    pub fn carry(&mut self, old: &Document, keys: impl Fn(&str) -> bool) {
+        let places: HashMap<&str, &File> = old
+            .files
+            .iter()
+            .filter(|file| keys(&file.key))
+            .map(|file| (file.key.as_str(), file))
+            .collect();
+        for file in &mut self.files {
+            let Some(was) = places.get(file.key.as_str()) else {
+                continue;
+            };
+            let Some(section) = old.sections.get(was.section) else {
+                continue;
+            };
+            file.lines.clone_from(&was.lines);
+            file.binary = was.binary;
+            file.columns = was.columns;
+            file.section = self.sections.len();
+            self.sections.push(Arc::clone(section));
+            self.last_line_number = self.last_line_number.max(old.last_line_number);
+        }
+    }
+
     /// Shows lines that differ only in whitespace as unchanged (`hideWhitespaceChanges`). A
     /// file's counts stay those of the patch.
     pub fn hide_whitespace(&mut self) {
@@ -158,6 +236,7 @@ impl Document {
         let Some(section) = self.sections.get_mut(held.section) else {
             return;
         };
+        let section = Arc::make_mut(section);
         let numbers = |line: &Line| (line.old, line.new);
         let count = u32::try_from(contents.lines().count()).unwrap_or(u32::MAX);
         // The numbers of the first line to show, how many, and where they go.
@@ -238,17 +317,17 @@ impl Document {
         let patches: Vec<String> = self
             .sections
             .drain(..)
-            .map(|section| section.patch)
+            .map(|section| section.patch.clone())
             .collect();
         let patch = patches.join("\n");
         let mut file = File::default();
         for (range, text) in lines_of(&patch) {
             file.push(range, text, LineKind::Context, 0, 0);
         }
-        self.sections.push(Section {
+        self.sections.push(Arc::new(Section {
             folder: String::new(),
             patch,
-        });
+        }));
         self.files = vec![file];
         self.raw = true;
         self

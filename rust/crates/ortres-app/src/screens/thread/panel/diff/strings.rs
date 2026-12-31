@@ -49,6 +49,11 @@ pub const AFTER: &str = "Recorded content after";
 pub const EMPTY_CONTENT: &str = "Empty content.";
 pub const OMITTED_FILES: &str =
     "This tool call changed {recorded} files. The recorded patch omits {omitted} of them.";
+pub const LOADING_PATCH: &str = "Loading diff…";
+pub const RETRY_PATCH: &str = "Retry loading diff";
+pub const PARTIAL_PATCH: &str = "Partial diff preview";
+pub const PARTIAL_FILE: &str =
+    "This file is too large to show in full. Counts include all changes.";
 pub const TRUNCATED: &str = "This preview exceeds the size limit. Changes shown are incomplete.";
 
 pub const EXPAND_FILE: &str = "Expand {path}";

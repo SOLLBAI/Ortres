@@ -48,6 +48,21 @@ pub type FileExtra = Rc<dyn Fn(&File, &mut App) -> AnyElement>;
 pub type OnOpenFile = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 /// Asks for the contents of a file; the answer goes to [`DiffView::give_contents`].
 pub type OnExpand = Rc<dyn Fn(Wanted, &mut Window, &mut App)>;
+/// Asks for the patch of one listed file, by its key and path; the answer goes to
+/// [`DiffView::give_patch`].
+pub type OnPatch = Rc<dyn Fn(String, String, &mut Window, &mut App)>;
+/// As many patches are read at once as the web app reads.
+const MOST_PATCHES: usize = 4;
+
+/// How far the patch of a listed file is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fetch {
+    Needed,
+    Asked,
+    Failed,
+    Read { cut: bool },
+}
+
 /// Draws the note with this key.
 pub type NoteView = Rc<dyn Fn(&str, &mut App) -> AnyElement>;
 
@@ -108,6 +123,9 @@ pub struct DiffView {
     on_comment: Option<OnComment>,
     on_open_file: Option<OnOpenFile>,
     on_expand: Option<OnExpand>,
+    on_patch: Option<OnPatch>,
+    /// The listed files by [`File::key`]; a file that is not here came with its lines.
+    patches: HashMap<String, Fetch>,
     /// The files before and after their change, by [`File::key`], as far as they were asked for.
     contents: HashMap<String, (String, String)>,
     /// What waits for contents: the file, and the hunk to show the lines before.
@@ -141,6 +159,8 @@ impl DiffView {
             on_comment: None,
             on_open_file: None,
             on_expand: None,
+            on_patch: None,
+            patches: HashMap::new(),
             contents: HashMap::new(),
             waiting: None,
             notes: Vec::new(),
@@ -175,6 +195,89 @@ impl DiffView {
     pub fn on_expand(mut self, handler: OnExpand) -> Self {
         self.on_expand = Some(handler);
         self
+    }
+
+    pub fn on_patch(mut self, handler: OnPatch) -> Self {
+        self.on_patch = Some(handler);
+        self
+    }
+
+    /// Shows a list of files whose patches are read as they come into view. `same` says that
+    /// it is a newer list of the diff on screen, whose lines stay until they are read again.
+    pub fn set_listed(&mut self, mut document: Document, same: bool, cx: &mut Context<Self>) {
+        if same {
+            document.carry(&self.document, |key| self.patches.contains_key(key));
+        }
+        let patches = document
+            .files
+            .iter()
+            .map(|file| (file.key.clone(), Fetch::Needed))
+            .collect();
+        let document = Arc::new(document);
+        if same {
+            self.refresh_document(document, cx);
+        } else {
+            self.set_document(document, cx);
+        }
+        self.patches = patches;
+        cx.notify();
+    }
+
+    /// Takes the patch of a listed file, or without one notes that it did not come.
+    pub fn give_patch(
+        &mut self,
+        key: &str,
+        patch: Option<(Document, bool)>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.patches.get(key) != Some(&Fetch::Asked) {
+            return;
+        }
+        let file = self.document.files.iter().position(|file| file.key == key);
+        let Some(file) = file else {
+            return;
+        };
+        let fetched = match patch {
+            // A change of whitespace alone leaves no patch while whitespace is hidden.
+            Some((patch, cut)) if patch.files.is_empty() => Fetch::Read { cut },
+            Some((patch, cut)) if Arc::make_mut(&mut self.document).fill(file, &patch) => {
+                self.contents.remove(key);
+                self.waiting.take_if(|(wanted, _)| wanted == key);
+                Fetch::Read { cut }
+            }
+            _ => Fetch::Failed,
+        };
+        self.patches.insert(key.to_owned(), fetched);
+        self.lay_out(cx);
+    }
+
+    fn retry_patch(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.patches.insert(key.to_owned(), Fetch::Needed);
+        cx.notify();
+    }
+
+    /// Asks for the patch of a file that is on screen and unfolded.
+    fn want_patch(&mut self, file: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(handler), Some(held)) = (self.on_patch.clone(), self.document.files.get(file))
+        else {
+            return;
+        };
+        // Lines under a comment being written stay as they are.
+        let is_written = self.draft.as_ref().is_some_and(|draft| draft.file == file);
+        if self.patches.get(&held.key) != Some(&Fetch::Needed)
+            || is_written
+            || self.is_collapsed(held)
+        {
+            return;
+        }
+        let asked = self.patches.values().filter(|it| **it == Fetch::Asked);
+        if asked.count() >= MOST_PATCHES {
+            return;
+        }
+        let (key, path) = (held.key.clone(), held.path.clone());
+        self.patches.insert(key.clone(), Fetch::Asked);
+        // The page answers into this view, which is busy while it draws.
+        window.defer(cx, move |window, cx| handler(key, path, window, cx));
     }
 
     /// Takes the contents asked for and shows what waited for them. `false` when they are not
@@ -291,6 +394,7 @@ impl DiffView {
 
     /// Shows another diff. Files folded by hand stay so while they are in it.
     pub fn set_document(&mut self, document: Arc<Document>, cx: &mut Context<Self>) {
+        self.patches.clear();
         self.document = document;
         self.contents.clear();
         self.waiting = None;
@@ -640,13 +744,34 @@ impl DiffView {
                 }))
                 .into_any_element(),
             Row::NoLines(file) => {
-                let binary = self.document.files.get(file).is_some_and(|it| it.binary);
+                let held = self.document.files.get(file);
+                let binary = held.is_some_and(|it| it.binary);
+                let fetch = held.and_then(|it| self.patches.get(&it.key));
+                if let (Some(held), Some(Fetch::Failed)) = (held, fetch) {
+                    let key = held.key.clone();
+                    return div()
+                        .px_3()
+                        .py_1()
+                        .child(
+                            Button::new(format!("diff-retry-patch-{file}"))
+                                .label(strings::RETRY_PATCH)
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::GhostMuted)
+                                .on_click(
+                                    cx.listener(move |this, _, _, cx| this.retry_patch(&key, cx)),
+                                ),
+                        )
+                        .into_any_element();
+                }
+                let loading = matches!(fetch, Some(Fetch::Needed | Fetch::Asked));
                 div()
                     .px_3()
                     .py_2()
                     .text_xs()
                     .text_color(look.theme.colors.muted_foreground)
-                    .child(if binary {
+                    .child(if loading {
+                        strings::LOADING_PATCH
+                    } else if binary {
                         strings::BINARY
                     } else {
                         strings::NO_LINES
@@ -891,6 +1016,8 @@ impl DiffView {
         };
         let open = self.on_open_file.clone();
         let copied = path.clone();
+        let fetch = self.patches.get(&file.key).copied();
+        let key = file.key.clone();
         div()
             .id(id)
             .flex()
@@ -968,6 +1095,25 @@ impl DiffView {
                         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                     }),
             )
+            .when(fetch == Some(Fetch::Failed), |row| {
+                row.child(
+                    IconButton::new(format!("diff-retry-{index}"), IconName::RefreshCw)
+                        .label(strings::RETRY_PATCH)
+                        .tooltip(strings::RETRY_PATCH)
+                        .size(ButtonSize::IconMicro)
+                        .variant(ButtonVariant::GhostMuted)
+                        .on_click(cx.listener(move |this, _, _, cx| this.retry_patch(&key, cx))),
+                )
+            })
+            .when(fetch == Some(Fetch::Read { cut: true }), |row| {
+                row.child(
+                    IconButton::new(format!("diff-cut-{index}"), IconName::Info)
+                        .label(strings::PARTIAL_PATCH)
+                        .tooltip(strings::PARTIAL_FILE)
+                        .size(ButtonSize::IconMicro)
+                        .variant(ButtonVariant::GhostMuted),
+                )
+            })
             .child(div().flex_1())
             .child(file_stat(file, look))
             .children(self.file_extra.as_ref().map(|extra| extra(file, cx)))
@@ -1171,7 +1317,13 @@ impl Render for DiffView {
             .child(
                 list(
                     self.list.clone(),
-                    cx.processor(move |this, index, _, cx| this.row(index, &row_look, cx)),
+                    cx.processor(move |this, index, window, cx| {
+                        let file = this.rows.get(index).and_then(|row: &Row| row.file());
+                        if let Some(file) = file {
+                            this.want_patch(file, window, cx);
+                        }
+                        this.row(index, &row_look, cx)
+                    }),
                 )
                 .size_full()
                 .min_h(crate::ui::LEAST_LIST_HEIGHT),
