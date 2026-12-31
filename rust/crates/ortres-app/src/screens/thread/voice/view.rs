@@ -1,0 +1,163 @@
+//! The microphone button and the capsule that takes its place while voice input runs.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::*;
+
+use super::super::composer::state::Composer;
+use super::session::{Action, Failure, Phase};
+use super::strings as copy;
+use crate::theme::Theme;
+use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, Tooltip};
+
+fn clock(seconds: u64) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn capsule(fill: Hsla, ring: Hsla) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_1p5()
+        .h_8()
+        .p_0p5()
+        .rounded_full()
+        .border_1()
+        .border_color(ring)
+        .bg(fill)
+}
+
+impl Composer {
+    /// The microphone, or the capsule of the state it is in; nothing where voice input is off.
+    pub(in crate::screens::thread) fn draw_voice(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let colors = Theme::installed(cx).colors;
+        let dismiss = |id: &'static str, label: &'static str, cx: &mut Context<Self>| {
+            IconButton::new(id, IconName::X)
+                .label(label)
+                .tooltip(label)
+                .size(ButtonSize::IconSmPill)
+                .variant(ButtonVariant::Ghost)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.cancel_voice(cx)))
+        };
+        let status = |words: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .pr_2p5()
+                .text_sm()
+                .text_color(colors.muted_foreground)
+                .child(Spinner::new("voice-busy").size(SpinnerSize::Sm))
+                .child(words)
+        };
+        let normal = || capsule(colors.muted.opacity(0.48), colors.border);
+        Some(match &self.voice.phase {
+            Phase::Idle => {
+                if Self::voice_destination(cx).as_deref() == Some("off") {
+                    return None;
+                }
+                IconButton::new("composer-voice", IconName::Mic)
+                    .label(copy::START)
+                    .tooltip(copy::START)
+                    .size(ButtonSize::IconSm)
+                    .variant(ButtonVariant::Ghost)
+                    .disabled(self.box_is_disabled())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.start_voice(cx)))
+                    .into_any_element()
+            }
+            Phase::Starting => normal()
+                .child(dismiss("voice-cancel", copy::CANCEL, cx))
+                .child(status(copy::STARTING))
+                .into_any_element(),
+            Phase::Transcribing => normal()
+                .child(dismiss("voice-cancel", copy::CANCEL, cx))
+                .child(status(copy::TRANSCRIBING))
+                .into_any_element(),
+            Phase::Recording { since, levels, .. } => normal()
+                .child(dismiss("voice-cancel", copy::CANCEL, cx))
+                .child(div().size_2().rounded_full().bg(colors.destructive))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(colors.muted_foreground)
+                        .child(clock(since.elapsed().as_secs())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_end()
+                        .gap_0p5()
+                        .h_4()
+                        .w_16()
+                        .mr_1p5()
+                        .overflow_hidden()
+                        .children(levels.iter().map(|level| {
+                            div()
+                                .flex_none()
+                                .w_0p5()
+                                .h(px(16. * level.max(0.2)))
+                                .rounded_full()
+                                .bg(colors.foreground.opacity(0.3 + level * 0.55))
+                        })),
+                )
+                .child(
+                    IconButton::new("voice-finish", IconName::Check)
+                        .label(copy::FINISH)
+                        .tooltip(copy::FINISH)
+                        .size(ButtonSize::IconSmPill)
+                        .variant(ButtonVariant::Default)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.finish_voice(cx))),
+                )
+                .into_any_element(),
+            Phase::Failed(failure) => self.voice_failure(failure, dismiss, cx),
+        })
+    }
+
+    fn voice_failure(
+        &self,
+        failure: &Failure,
+        dismiss: impl Fn(&'static str, &'static str, &mut Context<Self>) -> IconButton,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = Theme::installed(cx).colors;
+        let action = failure.action;
+        let words = match action {
+            Action::Settings => copy::OPEN_SETTINGS,
+            Action::Retry => copy::RETRY,
+            Action::Again => copy::RECORD_AGAIN,
+        };
+        let detail = SharedString::from(failure.detail.clone());
+        capsule(
+            colors.destructive.opacity(0.06),
+            colors.destructive.opacity(0.24),
+        )
+        .text_color(colors.destructive)
+        .child(dismiss("voice-dismiss", copy::DISMISS_ERROR, cx))
+        .child(
+            div()
+                .id("voice-error")
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .child(Icon::new(IconName::CircleAlert).size(px(14.)))
+                .child(failure.label)
+                .tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx)),
+        )
+        .child(
+            Button::new("voice-retry")
+                .label(words)
+                .size(ButtonSize::Sm)
+                .variant(ButtonVariant::Outline)
+                .on_click(
+                    cx.listener(move |this, _: &ClickEvent, _, cx| this.retry_voice(action, cx)),
+                ),
+        )
+        .into_any_element()
+    }
+}

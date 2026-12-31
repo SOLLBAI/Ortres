@@ -1,0 +1,65 @@
+use core::prelude::v1::test;
+use serde_json::json;
+
+use super::pcm::{self, Capture};
+use super::session::refusal;
+
+/// A made-up source: half a second of a tone at 48 kHz on two channels.
+fn tone() -> Vec<f32> {
+    (0..24_000)
+        .flat_map(|at| {
+            let value = (at as f32 * 0.06).sin() * 0.5;
+            [value, value]
+        })
+        .collect()
+}
+
+#[test]
+fn a_recording_is_sent_as_mono_16_khz_floats() {
+    let mut capture = Capture::default();
+    assert!(capture.listen(48_000, 2));
+    for block in tone().chunks(1_024) {
+        capture.feed(block);
+    }
+    assert!(capture.level > 0.5);
+    assert!(!capture.is_full());
+    assert_eq!(capture.take().len(), 8_000 * 4);
+    assert!(capture.is_empty());
+    assert!(!Capture::default().listen(8_000, 1));
+}
+
+#[test]
+fn the_request_carries_the_options_and_then_the_samples() {
+    let preferences = json!({ "speechLanguage": "de", "speechRemoveFillerWords": false });
+    let server = json!({ "speechProjectCustomWords": [{ "term": "Ortres", "aliases": [] }] });
+    let options = pcm::options(&preferences, &server, Some("  my   project "));
+    assert_eq!(options["speechLanguage"], "de");
+    assert_eq!(options["speechRemoveFillerWords"], false);
+    assert_eq!(options["speechSilenceFiltering"], true);
+    assert_eq!(options["speechCustomWords"][0]["term"], "Ortres");
+    assert_eq!(options["speechHints"], json!(["my project"]));
+    let body = pcm::request(&options, &[1, 2, 3, 4]);
+    let length = u32::from_le_bytes([body[0], body[1], body[2], body[3]]) as usize;
+    let sent: serde_json::Value = serde_json::from_slice(&body[4..4 + length]).expect("options");
+    assert_eq!(sent, options);
+    assert_eq!(&body[4 + length..], [1, 2, 3, 4]);
+}
+
+#[test]
+fn the_transcript_is_spaced_from_the_words_around_it() {
+    assert_eq!(pcm::spaced("Hello", "", " world ", "auto"), " world");
+    assert_eq!(pcm::spaced("", "there", "Hello", "en"), "Hello ");
+    assert_eq!(pcm::spaced("Hello ", "", "world", "en"), "world");
+    assert_eq!(pcm::spaced("这是", "", "测试", "zh-CN"), "测试");
+}
+
+#[test]
+fn a_server_that_cannot_transcribe_says_why() {
+    let unsupported = json!({ "supported": false, "reason": "No engine for this system." });
+    assert_eq!(
+        refusal(&unsupported).map(|it| it.detail),
+        Some("No engine for this system.".to_owned())
+    );
+    assert!(refusal(&json!({ "supported": true, "state": "missing-model" })).is_some());
+    assert!(refusal(&json!({ "supported": true, "state": "ready" })).is_none());
+}
