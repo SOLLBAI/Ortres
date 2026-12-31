@@ -94,12 +94,19 @@ pub enum PanelTab {
     Details,
     Changes,
     Files,
-    File { path: String, line: Option<u32> },
+    File {
+        path: String,
+        line: Option<u32>,
+    },
     Terminal,
     Browser,
     Device,
     Servers,
     Related,
+    /// A side chat of the thread, by its id; without one, the entry that starts one.
+    SideChat {
+        thread: String,
+    },
 }
 
 /// A file change of a step, whose diff the right panel shows.

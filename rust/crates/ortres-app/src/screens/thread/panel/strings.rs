@@ -22,3 +22,5 @@ pub const BROWSER: &str = "Browser";
 pub const DEVICE: &str = "Device";
 pub const SERVERS: &str = "Servers";
 pub const RELATED: &str = "Linked items";
+pub const SIDE_CHAT: &str = "Side chat";
+pub const SIDE_AFTER_FIRST: &str = "Available after the first message.";

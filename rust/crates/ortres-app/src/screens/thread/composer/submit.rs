@@ -21,6 +21,7 @@ use serde_json::Value;
 
 use super::draft::{Notice, Outgoing, used_contexts};
 use super::send::{Launch, Message, SendError, deliver, launch, not_connected};
+use super::side::gate;
 use super::state::{BoxId, Composer};
 use super::strings as copy;
 
@@ -108,6 +109,7 @@ impl Composer {
         let can_operate = self.can_operate(cx);
         let has_project = self.thread_id().is_some() || self.project.is_some();
         let has_model = self.selection(cx).is_some();
+        let side_reason = gate(self.thread_id(), can_operate, cx).reason;
         let draft = self.draft(&BoxId::Thread, window, cx);
         if draft.is_blank(cx) {
             return;
@@ -122,10 +124,12 @@ impl Composer {
             self.edited(&BoxId::Thread, window, cx);
             return;
         }
+        let side = parse_side_chat_command(prompt);
+        let side_refused = side.as_ref().and(side_reason);
         let refusal = if draft.sending.is_some() {
             Some(still_sending())
-        } else if parse_side_chat_command(prompt).is_some() {
-            Some(Notice::error(copy::SIDE_CHAT_NOT_STARTED).detail(copy::UNAVAILABLE))
+        } else if let Some(reason) = side_refused {
+            Some(Notice::error(copy::SIDE_CHAT_NOT_STARTED).detail(reason))
         } else if is_usage_limits_command(prompt) {
             Some(Notice::error(copy::UNAVAILABLE))
         } else if let Some(notice) = length_notice(prompt) {
@@ -149,6 +153,18 @@ impl Composer {
             draft.held_send = Some(alternate);
             return;
         }
+        // A side question leaves what this thread waits for alone.
+        if let Some(question) = side {
+            if question.is_empty() && only_text {
+                draft.set_text("", window, cx);
+                draft.notice = None;
+                self.edited(&BoxId::Thread, window, cx);
+                self.start_side_chat(None, cx);
+            } else {
+                self.send(alternate, window, cx);
+            }
+            return;
+        }
         if self.answer_approvals(alternate, window, cx) {
             self.send(alternate, window, cx);
         }
@@ -168,6 +184,10 @@ impl Composer {
         if let Some(record) = &outgoing.reply_to {
             prompt = replying(record, &prompt);
             context.push(record.clone());
+        }
+        let side = parse_side_chat_command(&prompt);
+        if let Some(question) = &side {
+            prompt.clone_from(question);
         }
         let names: Vec<(bool, &str)> = (outgoing.attachments.iter())
             .map(|held| (held.is_image, held.name.as_str()))
@@ -217,6 +237,16 @@ impl Composer {
             context,
             fresh_context,
         };
+        if side.is_some() {
+            // The side chat is new, so there is no turn to steer and no session to leave.
+            let message = Message {
+                mode: ComposerDispatchMode::Auto,
+                fresh_context: false,
+                ..message
+            };
+            self.start_side_chat(Some(message), cx);
+            return;
+        }
         self.ask(cx, |data| deliver(data, message), Self::sent);
     }
 

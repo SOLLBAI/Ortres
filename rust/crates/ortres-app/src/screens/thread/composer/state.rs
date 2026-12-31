@@ -312,6 +312,8 @@ pub struct Composer {
     pub then_new: bool,
     /// The run that is being stopped.
     pub stopping: Option<String>,
+    /// One side chat starts at a time.
+    pub(super) starting_side_chat: bool,
     pub picks: Picks,
     /// The environment the new thread's picks were made on.
     machine: Option<String>,
@@ -358,6 +360,7 @@ impl Composer {
             new_thread_id: None,
             then_new: false,
             stopping: None,
+            starting_side_chat: false,
             picks: Picks::default(),
             machine: None,
             uncertain: HashSet::new(),
@@ -723,6 +726,7 @@ impl Composer {
     fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             "thread.stop" => self.stop(window, cx),
+            "side_chat.open" => self.open_side_chat(window, cx),
             "composer.increaseEffort" => self.step_effort(true, window, cx),
             "composer.decreaseEffort" => self.step_effort(false, window, cx),
             "modelPicker.toggle" if self.popup_is(&PopupKind::Models) => {

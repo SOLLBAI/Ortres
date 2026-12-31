@@ -65,6 +65,7 @@ pub fn title(tab: &PanelTab) -> &str {
         PanelTab::Device => strings::DEVICE,
         PanelTab::Servers => strings::SERVERS,
         PanelTab::Related => strings::RELATED,
+        PanelTab::SideChat { .. } => strings::SIDE_CHAT,
     }
 }
 
@@ -79,6 +80,7 @@ fn name(tab: &PanelTab) -> String {
         PanelTab::Device => "device".into(),
         PanelTab::Servers => "servers".into(),
         PanelTab::Related => "related".into(),
+        PanelTab::SideChat { thread } => format!("side:{thread}"),
     }
 }
 
@@ -92,6 +94,9 @@ fn tab_named(name: &str) -> Option<PanelTab> {
         "device" => PanelTab::Device,
         "servers" => PanelTab::Servers,
         "related" => PanelTab::Related,
+        name if name.starts_with("side:") => PanelTab::SideChat {
+            thread: Some(&name[5..]).filter(|it| !it.is_empty())?.to_owned(),
+        },
         _ => PanelTab::File {
             path: name
                 .strip_prefix("file:")
