@@ -1,5 +1,7 @@
 //! The Local models page, built from the shared settings controls.
 
+use std::collections::{HashMap, HashSet};
+
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
@@ -99,6 +101,10 @@ pub struct InferenceScreen {
     /// The servers' last checks as the server sent them.
     pub(super) snapshots_raw: Vec<Value>,
     pub(super) usage: Option<Value>,
+    /// The models being sent test images, by server and model.
+    pub(super) checking_images: HashSet<(String, String)>,
+    /// Why the last check of a model could not finish.
+    pub(super) image_notes: HashMap<(String, String), String>,
     /// The API key the dialog saves in place of a typed one.
     pub(super) key_override: Option<Value>,
     setup_events: Option<Subscription>,
@@ -125,6 +131,8 @@ impl InferenceScreen {
             alert: None,
             snapshots_raw: Vec::new(),
             usage: None,
+            checking_images: HashSet::new(),
+            image_notes: HashMap::new(),
             key_override: None,
             setup_events: None,
         }
@@ -568,7 +576,60 @@ impl InferenceScreen {
             move |this, _, _| this.open = Some(Open::Remove(removed.clone())),
             cx,
         ));
+        for (model, line) in self.image_checks(server, checked, cx) {
+            row = row.child(line.id(SharedString::from(format!("images-{}-{model}", server.id))));
+        }
         row.control(controls)
+    }
+
+    /// Under a ready server, each model that has no fresh answer to whether it reads images.
+    fn image_checks(
+        &self,
+        server: &InferenceServer,
+        checked: Option<&Value>,
+        cx: &mut Context<Self>,
+    ) -> Vec<(String, Div)> {
+        let Some(held) = checked.filter(|held| held["status"] == "ready") else {
+            return Vec::new();
+        };
+        let now = crate::screens::agents::workspace::now_ms();
+        let models = held["models"].as_array().into_iter().flatten();
+        models
+            .filter_map(|model| {
+                let id = model["id"].as_str()?;
+                let words = health::image_check(model, now)?;
+                let key = (server.id.clone(), id.to_owned());
+                let is_checking = self.checking_images.contains(&key);
+                let note = self.image_notes.get(&key).cloned();
+                let asked = key.clone();
+                let button = self.button(
+                    SharedString::from(format!("check-images-{}-{id}", server.id)),
+                    if is_checking {
+                        copy::CHECKING_IMAGES
+                    } else {
+                        words
+                    },
+                    ButtonVariant::Ghost,
+                    move |this, _, cx| this.check_images(asked.clone(), cx),
+                    cx,
+                );
+                let line = div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .child(id.to_owned())
+                    .child(button.disabled(is_checking));
+                let note = note.map(|note| {
+                    div()
+                        .text_xs()
+                        .text_color(self.theme.colors.warning)
+                        .child(note)
+                });
+                Some((id.to_owned(), div().child(line).children(note)))
+            })
+            .collect()
     }
 
     fn servers(&self, cx: &mut Context<Self>) -> SettingsSection {
@@ -1402,10 +1463,14 @@ fn server_status(
                 .context_window
                 .map(|window| format!("{}K ctx", window / 1024)),
         };
-        lines.push(match context {
+        let mut line = match context {
             Some(context) => format!("{} · {context}", model.id),
             None => model.id.clone(),
-        });
+        };
+        if let Some(images) = raw.and_then(health::image_words) {
+            line = format!("{line} · {images}");
+        }
+        lines.push(line);
     }
     if snapshot.models.is_empty() && snapshot.status == "ready" {
         lines.push(copy::NO_MODELS_REPORTED.to_owned());

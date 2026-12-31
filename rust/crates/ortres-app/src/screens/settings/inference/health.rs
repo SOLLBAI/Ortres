@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+use super::copy;
+
 use crate::live::commands::from_local;
 use crate::screens::settings::access::minute;
 
@@ -35,6 +37,28 @@ pub fn model_context(model: &Value) -> Option<String> {
 }
 
 /// `describeInferenceServerLoad`
+/// Whether the model reads images, once the server says or a check has found out.
+pub fn image_words(model: &Value) -> Option<&'static str> {
+    let supported = model["capabilities"]["image"]["supported"].as_bool()?;
+    Some(if supported {
+        copy::READS_IMAGES
+    } else {
+        copy::TEXT_ONLY
+    })
+}
+
+/// The words of the button that checks a model, when a check is worth offering. A server can
+/// swap the weights behind a model id, so a day-old check is offered again.
+pub fn image_check(model: &Value, now: i64) -> Option<&'static str> {
+    let image = &model["capabilities"]["image"];
+    if image.is_null() {
+        return Some(copy::CHECK_IMAGES);
+    }
+    let checked = image["checkedAt"].as_str()?;
+    let checked = ortres_shared::date_parse::date_parse(checked)?;
+    (now - checked > 24 * 60 * 60_000).then_some(copy::CHECK_IMAGES_AGAIN)
+}
+
 pub fn load(snapshot: &Value) -> Option<String> {
     let mut parts = Vec::new();
     let load = &snapshot["load"];

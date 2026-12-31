@@ -9,6 +9,10 @@ use serde_json::{Map, json};
 use core::prelude::v1::test;
 
 use super::*;
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::live::Live;
+use gpui_kit::{SharedString, VisualTestContext, px, size};
+use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
 
 fn ready<T: 'static>(task: Task<T>) -> T {
     let mut task = std::pin::pin!(task);
@@ -281,6 +285,17 @@ fn source_copy_exists_in_the_web_browser_files() {
         copy::KEY_PRESSES_DESCRIPTION,
         copy::MOUSE_PRESSES,
         copy::MOUSE_PRESSES_DESCRIPTION,
+        copy::NEW_PROFILE,
+        copy::ADD_PROFILE,
+        copy::PROFILE_LIMIT,
+        copy::CLEAR_PROFILE,
+        copy::REMOVE_WITH_DATA,
+        copy::CLEAR_DESCRIPTION,
+        copy::REMOVE_DESCRIPTION,
+        copy::DELETE_FAILED,
+        copy::CONNECT_TO_REMOVE,
+        copy::REMOVE_PROFILE,
+        copy::CLEAR_DATA,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -333,4 +348,117 @@ fn the_page_shows_this_apps_preferences_over_the_servers_settings() {
     assert_eq!(model.link_target, "app");
     assert!(!model.agent_browser_access);
     assert!(model.desktop && model.can_write);
+}
+
+struct Recorded {
+    calls: Mutex<Vec<(String, Value)>>,
+}
+
+type Reply<T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, RpcError>> + Send>>;
+
+impl EnvironmentTransport for Recorded {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
+    }
+    fn server_config(&self) -> Option<Arc<Value>> {
+        Some(Arc::new(serde_json::json!({
+            "environment": { "capabilities": { "serverBrowser": true } },
+            "settings": { "enableAgentBrowserAccess": true },
+        })))
+    }
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        self.calls.lock().unwrap().push((method, payload));
+        Box::pin(async { Ok(serde_json::json!({})) })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+fn connected<'a>(
+    cx: &'a mut TestAppContext,
+    runtime: &tokio::runtime::Runtime,
+    preferences: &[(&str, Value)],
+) -> (
+    Arc<Recorded>,
+    gpui_kit::Entity<BrowserScreen>,
+    &'a mut VisualTestContext,
+) {
+    let server = Arc::new(Recorded {
+        calls: Mutex::new(Vec::new()),
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Live::with_data(Arc::new(data)));
+        crate::live::save_preferences(cx, preferences).unwrap();
+    });
+    let (screen, window) = cx.add_window_view(|_, cx| BrowserScreen::connected(cx));
+    window.simulate_resize(size(px(900.), px(2000.)));
+    window.run_until_parked();
+    (server, screen, window)
+}
+
+fn click(id: &str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(SharedString::from(id.to_owned()), cx);
+    });
+    cx.run_until_parked();
+}
+
+fn preference(key: &str, cx: &mut VisualTestContext) -> Value {
+    cx.update(|_, cx| {
+        Live::get(cx)
+            .map(|live| live.preferences().values()[key].clone())
+            .unwrap_or_default()
+    })
+}
+
+#[gpui_kit::test]
+fn a_profile_is_added_cleared_and_removed(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let (server, screen, cx) = connected(cx, &runtime, &[]);
+    click("browser-add-profile", cx);
+    click("browser-add-profile", cx);
+    let added = preference("browserProfiles", cx);
+    assert_eq!(added[0]["name"], "New profile");
+    assert_eq!(added[1]["name"], "New profile 2");
+    let id = added[0]["id"].as_str().unwrap().to_owned();
+
+    click(&format!("browser-default-{id}"), cx);
+    click(&format!("browser-clear-{id}"), cx);
+    assert!(server.calls.lock().unwrap().is_empty(), "it asks first");
+    click("browser-profile-question-confirm", cx);
+    assert_eq!(
+        server.calls.lock().unwrap().last().cloned(),
+        Some((
+            "preview.clearProfile".to_owned(),
+            serde_json::json!({ "profileId": id })
+        ))
+    );
+
+    click(&format!("browser-remove-{id}"), cx);
+    click("browser-profile-question-confirm", cx);
+    assert_eq!(server.calls.lock().unwrap().len(), 2);
+    let left = preference("browserProfiles", cx);
+    assert_eq!(left.as_array().unwrap().len(), 1);
+    assert_eq!(left[0]["name"], "New profile 2");
+    assert_eq!(
+        preference("browserDefaultProfileId", cx),
+        serde_json::json!("default")
+    );
+    screen.read_with(cx, |screen, _| {
+        assert!(
+            !screen
+                .model()
+                .profiles
+                .iter()
+                .any(|profile| profile.id == id)
+        );
+    });
 }

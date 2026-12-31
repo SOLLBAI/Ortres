@@ -75,3 +75,18 @@ pub const MOUSE_PRESSES_DESCRIPTION: &str =
 pub const LOADING: &str = "Loading…";
 pub const ERROR: &str = "An error occurred.";
 pub const DISCONNECTED: &str = "Disconnected";
+pub const NEW_PROFILE: &str = "New profile";
+pub const ADD_PROFILE: &str = "Add profile";
+pub const PROFILE_LIMIT: &str = "You’ve reached the profile limit";
+pub const CLEAR_PROFILE: &str = "Clear cookies and cache";
+pub const REMOVE_WITH_DATA: &str = "Remove profile and data";
+pub const CLEAR_DESCRIPTION: &str =
+    "You are signed out of its sites. Server browser tabs open in this profile close now.";
+pub const REMOVE_DESCRIPTION: &str = "Its cookies and logins are deleted. Desktop tabs already open in this profile stay open until you close them; server browser tabs close now.";
+pub const DELETE_FAILED: &str = "Profile data could not be deleted. Try again.";
+pub const CONNECT_TO_REMOVE: &str =
+    "Connect to an environment to remove this profile and its data.";
+pub const CANCEL: &str = "Cancel";
+pub const REMOVE_PROFILE: &str = "Remove profile";
+pub const REMOVING: &str = "Removing…";
+pub const CLEAR_DATA: &str = "Clear data";

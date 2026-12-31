@@ -2,6 +2,7 @@
 //! import is not implemented. The desktop-only rows are unavailable on the web client, as in the
 //! panel. State is recorded fixture data and mutations are one callback.
 
+mod profiles;
 pub mod strings;
 mod view;
 
@@ -155,28 +156,6 @@ impl BrowserModel {
                 .and_then(Value::as_bool)
                 .unwrap_or(fallback)
         };
-        let profiles = |value: Option<&Value>| {
-            value
-                .and_then(Value::as_array)
-                .map(|items| {
-                    items
-                        .iter()
-                        .map(|item| BrowserProfile {
-                            id: item
-                                .get("id")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned(),
-                            name: item
-                                .get("name")
-                                .and_then(Value::as_str)
-                                .unwrap_or_default()
-                                .to_owned(),
-                        })
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
         let state = match value.get("connection").and_then(Value::as_str) {
             Some("loading") => LoadState::Loading,
             Some("failed") => LoadState::Failed,
@@ -217,7 +196,7 @@ impl BrowserModel {
                     .collect()
             })
             .unwrap_or_default();
-        let import_target_profiles = profiles(value.get("importTargetProfiles"));
+        let import_target_profiles = profile_list(value.get("importTargetProfiles"));
         Self {
             state,
             desktop: value
@@ -229,7 +208,7 @@ impl BrowserModel {
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
             agent_browser_access: flag("enableAgentBrowserAccess", true),
-            profiles: built_in_profiles(profiles(settings.get("browserProfiles"))),
+            profiles: built_in_profiles(profile_list(settings.get("browserProfiles"))),
             default_profile_id: text("browserDefaultProfileId", DEFAULT_PROFILE_ID),
             custom_search_url: text("browserCustomSearchUrl", ""),
             viewport: settings
@@ -292,6 +271,7 @@ impl BrowserModel {
                 "browserSearchEngine" => set(&mut self.search_engine, text),
                 "browserCustomSearchUrl" => set(&mut self.custom_search_url, text),
                 "browserDefaultProfileId" => set(&mut self.default_profile_id, text),
+                "browserProfiles" => self.profiles = built_in_profiles(profile_list(Some(value))),
                 "browserDefaultAppearance" => set(&mut self.appearance, text),
                 "browserDefaultViewport" => self.viewport = Viewport::from_value(value),
                 "browserDefaultZoomFactor" => set(
@@ -352,6 +332,24 @@ impl BrowserModel {
 pub struct WizardTarget {
     pub profile_id: String,
     pub name: Option<String>,
+}
+
+fn profile_list(value: Option<&Value>) -> Vec<BrowserProfile> {
+    let text = |item: &Value, key: &str| {
+        item.get(key)
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    };
+    value
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(|item| BrowserProfile {
+            id: text(item, "id"),
+            name: text(item, "name"),
+        })
+        .collect()
 }
 
 fn set<T>(field: &mut T, value: Option<T>) {
