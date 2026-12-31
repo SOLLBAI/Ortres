@@ -3,6 +3,7 @@ pub mod agents;
 pub mod connect;
 pub mod issues;
 pub mod marketplace;
+pub mod plugins;
 pub mod pull_requests;
 pub mod search;
 pub mod settings;

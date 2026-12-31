@@ -213,6 +213,49 @@ impl EnvironmentHttp {
             .await
     }
 
+    /// An authenticated request to a route that words its own failures, such as the plugins': the
+    /// status with whatever JSON came back.
+    pub async fn answered(
+        &self,
+        post: bool,
+        segments: &[&str],
+        body: Option<&Value>,
+        timeout: Duration,
+    ) -> Result<(u16, Value), HttpError> {
+        let url = self.endpoint.url(segments);
+        let shown = url.to_string();
+        let method = if post { Method::POST } else { Method::GET };
+        let mut request = self
+            .client
+            .request(method, url)
+            .bearer_auth(self.token.expose())
+            .header(
+                ORCHESTRATION_PROTOCOL_HEADER,
+                ORCHESTRATION_PROTOCOL_VERSION_TEXT,
+            );
+        if let Some(body) = body {
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body.to_string());
+        }
+        let exchange = async {
+            let response = request.send().await?;
+            let status = response.status().as_u16();
+            Ok::<_, reqwest::Error>((status, response.bytes().await?))
+        };
+        let (status, body) = tokio::time::timeout(timeout, exchange)
+            .await
+            .map_err(|_| HttpError::Timeout {
+                url: shown.clone(),
+                timeout_ms: timeout.as_millis(),
+            })?
+            .map_err(|error| HttpError::Fetch {
+                url: shown,
+                cause: root_cause(&error.without_url()),
+            })?;
+        Ok((status, serde_json::from_slice(&body).unwrap_or(Value::Null)))
+    }
+
     /// `bootstrapRemoteBearerSession`: trades a one-time pairing code for a session.
     pub(super) async fn redeem(
         &self,

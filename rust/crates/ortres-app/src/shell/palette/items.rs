@@ -54,6 +54,8 @@ pub enum Page {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Run {
+    /// The plugin manager.
+    Plugins,
     Navigate(String),
     OpenPage(Page),
     ParallelWorktrees,
@@ -419,6 +421,13 @@ impl<'a> Source<'a> {
             IconName::Settings,
             Run::Navigate("/settings/general".to_owned()),
             &["settings", "preferences", "configuration", "keybindings"],
+        ));
+        actions.push(item(
+            "action:plugins",
+            strings::MANAGE_PLUGINS,
+            IconName::Puzzle,
+            Run::Plugins,
+            &["plugins", "extensions", "add-ons", "manage plugins"],
         ));
         if let Some(project) = self.current_project().filter(|_| self.can_pin) {
             let pinned = project.str("pinnedAt").is_some();
