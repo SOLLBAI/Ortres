@@ -1512,6 +1512,7 @@ impl RunFeed {
 
 impl Render for RunFeed {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         self.narrow = window.viewport_size().width < px(768.);
         let wide = self.is_wide() && self.feed.is_some();
         let timeline = list(

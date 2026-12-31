@@ -532,6 +532,12 @@ impl WorkflowsPage {
         cx.notify();
     }
 
+    /// What the page was last drawn with.
+    #[cfg(test)]
+    pub fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
     #[cfg(test)]
     pub fn begin_draft(&mut self, cx: &mut Context<Self>) {
         self.open_definitions(None, cx);
@@ -1051,6 +1057,7 @@ fn loading(text: &'static str, theme: &Theme) -> AnyElement {
 
 impl Render for WorkflowsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let width = window.viewport_size().width;
         let theme = self.theme.clone();
         let data = Live::get(cx).and_then(Live::data).is_some();

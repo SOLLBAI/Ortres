@@ -425,7 +425,7 @@ impl Shell {
         sidebar::set_theme(&theme, cx);
         self.theme = theme;
         self.size_text(cx);
-        self.pages.clear();
+        self.pages.drop_fixed_theme();
         cx.notify();
     }
 
@@ -445,7 +445,8 @@ impl Shell {
     }
 
     /// The screen shown at `place`. It is built once and kept with its state until `key`
-    /// changes there, such as another thread id, or the theme does.
+    /// changes there, such as another thread id. A settings page is also built again for
+    /// another theme; every other page reads the installed one when it draws.
     pub fn view<V: Render>(
         &mut self,
         place: &'static str,
@@ -460,8 +461,9 @@ impl Shell {
             return view.into_any_element();
         }
         let view: AnyView = cx.new(|cx| build(window, cx)).into();
-        self.pages
-            .show(place, kept::Page::new(key, view.clone()), cx);
+        let settings = self.route().pathname().starts_with("/settings");
+        let page = kept::Page::new(key, view.clone()).with_fixed_theme(settings);
+        self.pages.show(place, page, cx);
         view.into_any_element()
     }
 

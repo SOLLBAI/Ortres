@@ -328,6 +328,7 @@ impl RunPane {
 
 impl Render for RunPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let active = active_pane_index(&self.state);
         let tabs: Vec<Div> = self
             .state

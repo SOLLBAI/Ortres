@@ -43,6 +43,8 @@ pub(super) struct Page {
     /// What to call when the page is left and when it comes back.
     hooks: Option<(Hook, Hook)>,
     guard: Option<Guard>,
+    /// It draws with the theme it was built with, so another theme needs a new one.
+    fixed_theme: bool,
 }
 
 impl Page {
@@ -52,6 +54,7 @@ impl Page {
             view,
             hooks: None,
             guard: None,
+            fixed_theme: false,
         }
     }
 
@@ -68,6 +71,7 @@ impl Page {
             view: view.into(),
             hooks: Some((leave, revisit)),
             guard: None,
+            fixed_theme: false,
         }
     }
 
@@ -89,6 +93,13 @@ impl Page {
                 ask: Rc::new(ask),
             }),
             ..Self::new(key, view.into())
+        }
+    }
+
+    pub fn with_fixed_theme(self, fixed_theme: bool) -> Self {
+        Self {
+            fixed_theme,
+            ..self
         }
     }
 
@@ -161,9 +172,10 @@ impl Pages {
         self.left.clear();
     }
 
-    pub fn clear(&mut self) {
-        self.shown.clear();
-        self.left.clear();
+    /// Drops the pages that would go on drawing with the old theme.
+    pub fn drop_fixed_theme(&mut self) {
+        self.shown.retain(|_, page| !page.fixed_theme);
+        self.left.retain(|page| !page.fixed_theme);
     }
 }
 

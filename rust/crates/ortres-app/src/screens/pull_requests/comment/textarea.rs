@@ -369,6 +369,7 @@ impl MarkdownTextarea {
 
 impl Render for MarkdownTextarea {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let open = self.is_completing();
         div()
             .w_full()

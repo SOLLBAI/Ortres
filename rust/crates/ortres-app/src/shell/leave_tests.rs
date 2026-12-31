@@ -221,3 +221,36 @@ fn a_draft_of_a_workflow_file_is_asked_about(cx: &mut TestAppContext) {
     app.click("workflow-leave-confirm");
     assert_eq!(app.at(), "/marketplace");
 }
+
+#[gpui_kit::test]
+fn a_draft_stays_when_the_theme_changes(cx: &mut TestAppContext) {
+    let mut app = open(cx);
+    app.go("/workflows");
+    let page = app.page::<WorkflowsPage>();
+    app.cx
+        .update(|_, cx| page.update(cx, WorkflowsPage::begin_draft));
+    app.draw();
+    app.go("/settings/general");
+    let settings = |app: &Open| {
+        app.shell.read_with(app.cx, |shell, _| {
+            shell.pages.shown(SHEET).unwrap().entity_id()
+        })
+    };
+    let before = settings(&app);
+
+    let dark = Theme::dark();
+    app.shell
+        .update(app.cx, |shell, cx| shell.set_theme(dark.clone(), cx));
+    app.draw();
+
+    assert_eq!(
+        app.page::<WorkflowsPage>(),
+        page,
+        "the page under the sheet"
+    );
+    page.read_with(app.cx, |page, cx| {
+        assert_eq!(page.theme(), &dark, "drawn with the new theme");
+        assert!(page.unsaved(cx), "the draft");
+    });
+    assert_ne!(settings(&app), before, "settings are built again");
+}

@@ -832,6 +832,7 @@ impl Definitions {
 
 impl Render for Definitions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         self.follow_file(window, cx);
         let refused = self.refusal.as_ref().filter(|it| it.at == self.open);
         let between = match (refused, &self.files) {
