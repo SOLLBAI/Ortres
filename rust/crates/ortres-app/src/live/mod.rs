@@ -68,6 +68,7 @@ pub struct EnvironmentView {
     pub label: Option<String>,
     pub shell: Option<Arc<ShellState>>,
     pub config: Option<Arc<Value>>,
+    pub connected: bool,
 }
 
 impl Live {
@@ -259,6 +260,7 @@ impl Live {
                     label,
                     shell: environment.shell(),
                     config,
+                    connected: environment.status() == ConnectionStatus::Connected,
                 }
             })
             .collect()

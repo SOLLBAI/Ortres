@@ -386,3 +386,58 @@ fn renders_the_recorded_pictures(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[test]
+fn a_new_install_offers_every_agent_under_the_webs_names() {
+    let data: serde_json::Value = serde_json::from_str(include_str!("first.json")).unwrap();
+    let providers: Vec<ProviderInfo> = data["config"]["providers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(super::view::provider_info)
+        .collect();
+    let agents = group_welcome_agents(&providers);
+    assert!(!agents.checking);
+    assert!(agents.found.is_empty());
+    assert_eq!(agents.ready_count, 0);
+    let names: Vec<&str> = agents.available.iter().map(|it| it.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Antigravity",
+            "Claude",
+            "Codex",
+            "Cursor",
+            "fx",
+            "Grok",
+            "Kiro",
+            "Muse Code",
+            "NoName",
+            "OMP",
+            "OpenCode",
+            "Pi"
+        ]
+    );
+}
+
+#[test]
+fn an_agent_found_on_the_computer_is_listed_apart() {
+    let found = serde_json::json!({
+        "instanceId": "codex", "driver": "codex", "enabled": true, "installed": true,
+        "status": "ready", "auth": { "status": "authenticated" }
+    });
+    let provider = super::view::provider_info(&found).unwrap();
+    let agents = group_welcome_agents(&[provider]);
+    assert_eq!((agents.found.len(), agents.ready_count), (1, 1));
+}
+
+#[test]
+fn the_words_of_the_first_start_are_the_webs() {
+    assert_eq!(
+        strings::LOCAL_MODELS_LEAD,
+        "Run models on your own hardware. Cloud agents remain available."
+    );
+    assert_eq!(strings::USE_LOCAL_MODEL, "Use a local model");
+    assert_eq!(strings::MORE_IN_REGISTRY, "More agents in the ACP Registry");
+    assert_eq!(strings::BROWSE, "Browse");
+}

@@ -44,6 +44,8 @@ pub(super) fn of_electron_app(user_home: &Path) -> Option<Map<String, Value>> {
         std::fs::read_to_string(user_home.join(home).join("userdata").join(FILE)).ok()
     })?;
     let mut values = serde_json::from_str::<Map<String, Value>>(&text).ok()?;
+    // Setting up that app did not set up this one.
+    values.remove(crate::screens::welcome::COMPLETED);
     // The browser storage of that app holds light or dark, but the OLED tile always chose dark.
     if values.get("darkStyle").is_some_and(|style| style == "oled") {
         values

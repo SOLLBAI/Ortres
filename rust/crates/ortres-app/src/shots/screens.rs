@@ -357,6 +357,21 @@ fn welcome_picture(
     screens::welcome::recorded(picture, window, cx)
 }
 
+pub fn welcome_first(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    welcome_picture(screens::welcome::Picture::First, theme, window, cx)
+}
+
+/// The whole window after that first Welcome: no project yet.
+pub fn first_start(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|cx| {
+        ortres_app::shell::Shell::new(window, cx)
+            .with_theme(theme)
+            .recorded_first_start(window, cx)
+    })
+    .into()
+}
+
 pub fn welcome(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     welcome_picture(screens::welcome::Picture::Start, theme, window, cx)
 }

@@ -82,6 +82,8 @@ pub struct ProvidersScreen {
     detected: detected::Detected,
     generators: generators::Generators,
     live: Option<Subscription>,
+    /// Only the dialog that adds an agent is drawn, over another page.
+    dialog_only: bool,
 }
 
 impl ProvidersScreen {
@@ -112,6 +114,7 @@ impl ProvidersScreen {
             detected: detected::Detected::default(),
             generators: generators::Generators::default(),
             live: None,
+            dialog_only: false,
         }
     }
 
@@ -171,6 +174,20 @@ impl ProvidersScreen {
             cx.notify();
         }));
         screen
+    }
+
+    /// `AddProviderInstanceDialog` with `showMoreProviders`, for a page of its own.
+    pub(crate) fn browse_registry(theme: Theme, cx: &mut Context<Self>) -> Self {
+        let mut screen = Self::live(theme, cx);
+        screen.dialog_only = true;
+        screen.open_add(cx);
+        screen.show_more(cx);
+        screen
+    }
+
+    /// Whether that dialog is still open.
+    pub(crate) fn is_adding(&self) -> bool {
+        self.add.is_some()
     }
 
     fn read_scopes(&mut self, cx: &App) {
@@ -927,6 +944,11 @@ impl ProvidersScreen {
 
 impl Render for ProvidersScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.dialog_only {
+            return div()
+                .children(self.add_dialog(window, cx))
+                .into_any_element();
+        }
         let page = match self.state.notice() {
             Some(notice) => div().p_6().child(notice),
             None => self.page(window, cx),
@@ -957,7 +979,13 @@ impl Render for ProvidersScreen {
                     .child(page),
             )
             .children(dialog)
+            .into_any_element()
     }
+}
+
+/// Whether this computer's policy lets agents of the ACP Registry be added.
+pub(crate) fn allows_registry(config: &Value) -> bool {
+    rules::driver_allowed(config, drivers::ACP_REGISTRY)
 }
 
 /// The name of a harness; one from a newer server keeps its own id.

@@ -20,6 +20,7 @@ mod kept;
 pub mod layout;
 pub mod modal;
 pub mod navigator;
+pub mod no_projects;
 pub mod notifications;
 pub mod palette;
 pub mod placeholder;
@@ -96,6 +97,9 @@ pub struct Shell {
     connection: Option<ConnectionStatus>,
     config: Option<Arc<Value>>,
     _live: Subscription,
+    bare: Option<no_projects::Bare>,
+    /// The sidebar of a recorded first start, for pictures.
+    first_start: Option<Entity<sidebar::SidebarView>>,
     _appearance: Subscription,
     _own_server: Subscription,
     _notifications: [Subscription; 2],
@@ -195,6 +199,10 @@ pub fn perform(action: MenuAction, cx: &mut App) {
     });
 }
 
+fn read_bare(cx: &App) -> Option<no_projects::Bare> {
+    no_projects::state(&Live::get(cx)?.environments())
+}
+
 /// Whether the window's shell shows the home page.
 pub fn at_home(cx: &App) -> bool {
     let shell = cx.try_global::<OpenShell>().and_then(|it| it.0.upgrade());
@@ -250,6 +258,11 @@ impl Shell {
                 (old, new) => old.is_none() && new.is_none(),
             };
             shell.config = config;
+            let bare = read_bare(cx);
+            if shell.bare != bare {
+                shell.bare = bare;
+                cx.notify();
+            }
             shell.follow_environment(cx);
             if !same {
                 themes::apply(cx);
@@ -308,6 +321,8 @@ impl Shell {
             connection: Live::get(cx).and_then(Live::connection),
             config: Live::get(cx).and_then(Live::server_config),
             _live: live,
+            bare: read_bare(cx),
+            first_start: None,
             _appearance: appearance,
             _own_server: own_server,
             _notifications: notifications,
@@ -329,6 +344,53 @@ impl Shell {
     pub fn with_theme(mut self, theme: Theme) -> Self {
         self.theme = theme;
         self
+    }
+
+    /// The home page of a first start, for pictures: no project anywhere, on recorded data.
+    pub fn recorded_first_start(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let theme = self.theme.clone();
+        let sidebar = cx.new(|cx| sidebar::SidebarView::without_projects(theme, window, cx));
+        self.first_start = Some(sidebar);
+        self.bare = Some(no_projects::Bare {
+            scratch: Some(no_projects::Scratch { environment: None }),
+        });
+        self
+    }
+
+    fn start_without_project(
+        &mut self,
+        scratch: no_projects::Scratch,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = window.window_handle();
+        let environment = scratch.environment.clone();
+        crate::live::run(
+            cx,
+            move |data| async move {
+                let input = serde_json::json!({});
+                data.call(environment.as_deref(), "projects.ensureScratch", input)
+                    .await
+            },
+            move |shell, answer, cx| match answer {
+                Ok(answer) => {
+                    let Some(project) = answer["projectId"].as_str() else {
+                        return;
+                    };
+                    let mut path = format!("/new?project={}", sidebar::encode(project));
+                    if let Some(id) = &scratch.environment {
+                        path = format!("{path}&environment={}", sidebar::encode(id));
+                    }
+                    shell.navigate_to_path(&path, cx);
+                }
+                Err(error) => crate::live::commands::notify_failure(
+                    handle,
+                    crate::screens::thread::composer::strings::SCRATCH_FAILED,
+                    &error,
+                    cx,
+                ),
+            },
+        );
     }
 
     pub fn with_web_base_url(mut self, base: Option<String>) -> Self {
@@ -991,6 +1053,10 @@ impl Shell {
         if !route.has_thread() && !matches!(route.pathname(), "/" | "/new") {
             return None;
         }
+        // The page without a project has no thread to lay out.
+        if self.bare.is_some() && no_projects::is_home(route) {
+            return None;
+        }
         // New thread has its id already, so its panels work before it is sent.
         let thread = thread_of(route).1.or_else(|| draft_id::peek(cx));
         let details_on = Layout::details_shown(cx);
@@ -1362,7 +1428,11 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let threads = sidebar::shared(theme, window, cx);
+        let threads = match &self.first_start {
+            Some(recorded) => recorded.clone(),
+            None => sidebar::shared(theme, window, cx),
+        };
+        let has_projects = threads.read(cx).has_projects();
         // Behind Settings and the like, the thread underneath stays the open one.
         let behind = self.navigator.modal_return_thread_target().cloned();
         let open = match self.route().thread_target().or(behind) {
@@ -1379,6 +1449,7 @@ impl Shell {
             .label("New thread")
             .variant(ButtonVariant::Secondary)
             .size(ButtonSize::Compact)
+            .disabled(!has_projects)
             .on_click(cx.listener(
                 |shell: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
                     shell.navigate_to_path("/new", cx)
@@ -1654,6 +1725,12 @@ impl Render for Shell {
                 // The home screen has nothing to work with while no computer is connected.
                 _ if shown.pathname() == "/" && own_server::is_off_and_alone(cx) => {
                     render_off(&theme)
+                }
+                _ if self.bare.is_some() && no_projects::is_home(&shown) => {
+                    match self.bare.clone() {
+                        Some(bare) => no_projects::draw(&theme, &bare, cx),
+                        None => self.render_not_found(&theme, cx),
+                    }
                 }
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_not_found(&theme, cx),

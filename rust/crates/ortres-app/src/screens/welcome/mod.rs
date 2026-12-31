@@ -12,7 +12,7 @@ use gpui_kit::*;
 
 use crate::shell::Shell;
 
-pub use gate::{arrived, held, recovery, watch};
+pub use gate::{COMPLETED, arrived, held, recovery, watch};
 pub use strings as copy;
 pub use view::{Picture, recorded};
 
