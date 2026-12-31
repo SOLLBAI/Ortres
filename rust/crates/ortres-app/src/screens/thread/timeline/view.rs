@@ -58,7 +58,7 @@ pub(super) enum WorkLoad {
 
 pub struct TimelineView {
     context: Option<Entity<ThreadContext>>,
-    _subscriptions: Vec<Subscription>,
+    pub(super) _subscriptions: Vec<Subscription>,
     pub(in crate::screens::thread) theme: Rc<Theme>,
     pub(super) focus: FocusHandle,
     pub(in crate::screens::thread) rows: Rows,
