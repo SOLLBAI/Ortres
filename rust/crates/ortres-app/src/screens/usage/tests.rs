@@ -95,8 +95,9 @@ fn preferences_follow_the_web_defaults() {
     assert_eq!(limits.metric, UsageMetric::Limits);
     let cost = resolve_usage_preferences(None, false, false);
     assert_eq!(cost.metric, UsageMetric::Cost);
-    assert!(is_compatible_usage_contract_version(1, 1));
-    assert!(!is_compatible_usage_contract_version(2, 1));
+    assert!(is_compatible_usage_contract_version(4, 6));
+    assert!(!is_compatible_usage_contract_version(3, 6));
+    assert!(!is_compatible_usage_contract_version(7, 6));
 }
 
 #[test]
@@ -468,7 +469,6 @@ fn long_model_lists_only_draw_near_the_viewport() {
         Theme::light(),
         model,
         Arc::new(|_| ActionOutcome::Interrupted),
-        Arc::new(|| {}),
     );
     screen.scroll_by(120.0);
     assert_eq!(screen.scroll_top, 120.0);
@@ -673,9 +673,7 @@ fn renders_light_and_dark_and_all_states(cx: &mut TestAppContext) {
     for model in models {
         for theme in [Theme::light(), Theme::dark()] {
             let on_command: OnUsageCommand = Arc::new(|_| ActionOutcome::Success);
-            let on_model_prices: OnModelPrices = Arc::new(|| {});
-            let opening =
-                cx.update(|cx| open_screen(cx, theme, model.clone(), on_command, on_model_prices));
+            let opening = cx.update(|cx| open_screen(cx, theme, model.clone(), on_command));
             cx.run_until_parked();
             let (window, _) = ready(opening).expect("the usage window opens");
             cx.update_window(window, |_, window, cx| {
@@ -687,4 +685,41 @@ fn renders_light_and_dark_and_all_states(cx: &mut TestAppContext) {
         }
     }
     assert!(cx.update(|cx| cx.windows().is_empty()));
+}
+
+#[test]
+fn a_servers_summary_is_merged_as_the_web_merges_it() {
+    let bucket = |provider: &str, model: &str, cost: f64, output: u64| {
+        json!({
+            "day": "2026-12-30", "provider": provider, "model": model,
+            "totals": {
+                "uncachedInputTokens": 10, "cachedInputTokens": 20,
+                "cacheCreationTokens": 0, "outputTokens": output, "reasoningTokens": 5
+            },
+            "costUsd": cost, "cacheSavingsUsd": 0.5, "records": 2, "unpricedRecords": 0
+        })
+    };
+    let source = |provider: &str, sessions: u64| {
+        json!({
+            "fingerprint": { "provider": provider }, "status": "ok",
+            "distinctSessions": sessions
+        })
+    };
+    let summary = json!({
+        "buckets": [bucket("codex", "a", 1.0, 70), bucket("claude", "b", 3.0, 70)],
+        "sources": [source("codex", 2), source("claude", 3)]
+    });
+    let merged = server::merged(&summary, &[]);
+    assert_eq!(merged["totals"]["totalTokens"], 200.0);
+    assert_eq!(merged["totals"]["sessions"], 5);
+    assert_eq!(merged["providers"][0]["provider"], "claude");
+    assert_eq!(merged["providers"][0]["costShare"], 0.75);
+    assert_eq!(merged["models"][1]["model"], "a");
+    assert_eq!(
+        merged["daily"][0]["byProvider"]["codex"]["totalTokens"],
+        100.0
+    );
+    let without = server::merged(&summary, &["claude".to_owned()]);
+    assert_eq!(without["totals"]["costUsd"], 1.0);
+    assert_eq!(without["totals"]["sessions"], 2);
 }

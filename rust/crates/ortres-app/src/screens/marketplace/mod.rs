@@ -6,7 +6,10 @@
 //! `AgentAssetsLibrary` section on Installed belongs to the separate Skills screen and is left
 //! out here (its heading and description remain).
 
+mod server;
 pub mod strings;
+mod view;
+pub use view::{MarketplaceView, Picture};
 
 #[cfg(test)]
 mod tests;
@@ -2277,14 +2280,27 @@ pub fn activate_intent(
     }
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "U3";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    let view = shell.view("main", "marketplace", window, cx, MarketplaceView::new);
+    gpui_kit::IntoElement::into_any_element(view)
+}
+
+/// A recorded page, for pictures.
+pub fn recorded(
+    picture: Picture,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> gpui_kit::Entity<MarketplaceView> {
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("recorded.json")).unwrap_or_default();
+    gpui_kit::AppContext::new(cx, |cx| {
+        MarketplaceView::recorded(&data, picture, window, cx)
+    })
 }

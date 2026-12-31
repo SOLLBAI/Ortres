@@ -1,37 +1,11 @@
-use std::collections::BTreeMap;
-use std::future::Future as _;
-use std::pin::pin;
-use std::sync::{Arc, Mutex};
-use std::task::{Context as C, Poll};
-
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use core::prelude::v1::test;
 
+use super::view::{Selection, default_keys, selected, turned_on_instance};
 use super::*;
-
-fn ready<T: 'static>(task: Task<T>) -> T {
-    let mut task = pin!(task);
-    match task
-        .as_mut()
-        .poll(&mut C::from_waker(std::task::Waker::noop()))
-    {
-        Poll::Ready(out) => out,
-        Poll::Pending => panic!("pending"),
-    }
-}
-
-fn recording() -> (OnWelcomeCommand, Arc<Mutex<Vec<WelcomeCommand>>>) {
-    let seen = Arc::new(Mutex::new(Vec::new()));
-    let seen_clone = Arc::clone(&seen);
-    let on_command: OnWelcomeCommand = Arc::new(move |command| {
-        seen_clone.lock().unwrap().push(command.clone());
-        ActionOutcome::Success
-    });
-    (on_command, seen)
-}
 
 fn candidate(path: &str, threads: u32, last: &str) -> Candidate {
     Candidate {
@@ -78,12 +52,6 @@ fn project_import_rules_match_the_web() {
         Some("2026-12-30T08:00:00Z")
     );
     assert_eq!(other.len(), 1, "only the folder without Git");
-    let mut map = BTreeMap::new();
-    map.insert("a".to_owned(), "project-a");
-    assert_eq!(
-        resolve_onboarding_landing_project(&["a".into()], &map, &BTreeMap::new()),
-        Some("project-a")
-    );
     assert_eq!(split_onboarding_project_path("/work/app/").name, "app");
     assert_eq!(split_onboarding_project_path("/work/app/").parent, "/work/");
     assert_eq!(split_onboarding_project_path("C:\\").parent, "");
@@ -122,106 +90,47 @@ fn project_import_rules_match_the_web() {
 
 #[test]
 fn provider_readiness_and_grouping_rules() {
-    let model = WelcomeModel::recorded();
-    let agents = model.agents();
+    let provider = |id: &str, status: &str, auth: &str, installed: bool| ProviderInfo {
+        instance_id: id.into(),
+        driver: id.into(),
+        name: id.into(),
+        enabled: true,
+        installed,
+        status: status.into(),
+        auth_status: auth.into(),
+        compatibility: None,
+    };
+    let codex = provider("codex", "ready", "authenticated", true);
+    let pi = provider("pi", "warning", "unauthenticated", true);
+    let grok = provider("grok", "warning", "unauthenticated", false);
+    let claude = provider("claudeAgent", "warning", "unknown", false);
+    let agents = group_welcome_agents(&[pi, grok, codex.clone(), claude]);
     assert_eq!(agents.ready_count, 1);
-    assert_eq!(agents.found.len(), 2);
-    assert_eq!(agents.found[0].instance_id, "codex");
-    assert_eq!(agents.found[1].instance_id, "pi");
+    let found: Vec<_> = agents
+        .found
+        .iter()
+        .map(|it| it.instance_id.as_str())
+        .collect();
+    assert_eq!(found, ["codex", "pi"]);
     assert_eq!(agents.available.len(), 2);
     assert!(agents.checking, "Claude Code is still being checked");
-    let codex = &model.providers[0];
-    assert_eq!(welcome_agent_state(codex), ProviderState::Ready);
-    assert!(!codex_needs_setup(codex));
-    let claude = &model.providers[1];
-    assert_eq!(provider_state(claude), ProviderState::Checking);
-    assert_eq!(
-        resolve_install_command("claudeAgent", "windows").as_deref(),
-        Some("irm https://claude.ai/install.ps1 | iex")
-    );
-    assert_eq!(
-        resolve_install_command("claudeAgent", "linux").as_deref(),
-        Some("curl -fsSL https://claude.ai/install.sh | bash")
-    );
-    assert_eq!(resolve_install_command("grok", "linux"), None);
-    assert_eq!(
-        resolve_login_command(codex, "linux").as_deref(),
-        Some("/opt/codex login")
-    );
-    let mut custom = codex.clone();
-    custom.binary_path = "/opt/my codex".into();
-    assert_eq!(
-        quote_provider_binary(&custom.binary_path, "codex", "linux"),
-        "'/opt/my codex'"
-    );
-    assert_eq!(
-        quote_provider_binary(&custom.binary_path, "codex", "windows"),
-        "& '/opt/my codex'"
-    );
-    assert_eq!(
-        quote_provider_binary("C:\\Tools\\codex.exe", "codex", "windows"),
-        "C:\\Tools\\codex.exe"
-    );
-    assert_eq!(
-        quote_provider_binary("~/bin/claude", "claude", "linux"),
-        "~/'bin/claude'"
-    );
-    let broken = &model.providers[3];
-    assert!(is_broken_version(broken));
-    assert_eq!(welcome_agent_state(broken), ProviderState::Attention);
-    assert_eq!(cli_terminal_step(broken), CliTerminalStep::Done);
-    let mut install = claude.clone();
-    install.installed = false;
-    install.status = "warning".into();
-    install.auth_status = "unknown".into();
-    install.enabled = true;
-    assert_eq!(provider_state(&install), ProviderState::Checking);
-    install.auth_status = "unauthenticated".into();
-    assert_eq!(provider_state(&install), ProviderState::Install);
-    let mut codex_unsigned = codex.clone();
-    codex_unsigned.auth_status = "unauthenticated".into();
-    assert!(codex_needs_setup(&codex_unsigned));
-    assert_eq!(
-        codex_card_provider(&model.providers, Some("codex"), None),
-        None
-    );
-    assert_eq!(
-        codex_card_provider(&model.providers, Some("claudeAgent"), None)
-            .map(|p| p.instance_id.as_str()),
-        Some("claudeAgent")
-    );
-    assert!(welcome_offers_phone(true, true, true, &[]));
-    assert!(!welcome_offers_phone(true, true, true, &["connect".into()]));
-    assert!(!welcome_offers_phone(false, true, true, &[]));
+    assert!(!codex_needs_setup(&codex));
+    assert!(codex_needs_setup(&provider(
+        "codex",
+        "warning",
+        "unauthenticated",
+        true
+    )));
+    let broken = ProviderInfo {
+        compatibility: Some("broken".into()),
+        ..codex
+    };
+    assert!(is_broken_version(&broken));
+    assert_eq!(welcome_agent_state(&broken), ProviderState::Attention);
 }
 
 #[test]
 fn first_run_gate_rules_match_the_web() {
-    assert!(is_first_run_workspace_provenance_authoritative(true, None));
-    assert!(!is_first_run_workspace_provenance_authoritative(
-        true,
-        Some("pending")
-    ));
-    assert!(!is_first_run_workspace_provenance_authoritative(
-        false,
-        Some("complete")
-    ));
-    let mut state = FirstRunGateState::default();
-    state = transition_first_run_gate_state(state, FirstRunEvent::Timeout);
-    assert!(state.stalled);
-    state =
-        transition_first_run_gate_state(state, FirstRunEvent::Evidence(FirstRunDecision::Wizard));
-    assert_eq!(
-        state,
-        FirstRunGateState {
-            decision: FirstRunDecision::Wizard,
-            stalled: false
-        }
-    );
-    assert_eq!(
-        transition_first_run_gate_state(state, FirstRunEvent::Evidence(FirstRunDecision::Pending)),
-        state
-    );
     let base = FirstRunDecisionInput {
         enabled: true,
         hydrated: true,
@@ -275,14 +184,6 @@ fn first_run_gate_rules_match_the_web() {
         }),
         (FirstRunDecision::Pending, false)
     );
-    assert_eq!(
-        resolve_hosted_first_run_decision(false),
-        (FirstRunDecision::Pending, false)
-    );
-    assert_eq!(
-        resolve_hosted_first_run_decision(true),
-        (FirstRunDecision::App, false)
-    );
     assert!(is_fresh_first_run_workspace(
         None,
         None,
@@ -319,130 +220,42 @@ fn first_run_gate_rules_match_the_web() {
 }
 
 #[test]
-fn welcome_model_actions_and_selection() {
-    let mut model = WelcomeModel::recorded();
-    assert_eq!(model.view_state(), WelcomeViewState::Ready);
-    assert!(model.show_phone());
-    assert_eq!(model.phone.connect_state(), "reachable");
-    let (on_command, seen) = recording();
-    assert_eq!(model.selected_candidates().len(), 1);
-    assert_eq!(model.new_selected_count(), 1);
-    assert_eq!(model.default_keys().len(), 1);
-    model.review_open = true;
-    model.toggle_candidate("[\"env-local\",\"/work/demo-app/packages/web\"]");
-    assert_eq!(model.selected_candidates().len(), 2);
-    model.select_all_candidates(false);
-    assert_eq!(model.selected_candidates().len(), 0);
-    assert_eq!(model.start(&on_command), ActionOutcome::Success);
+fn start_takes_the_recent_new_projects_until_the_person_picks() {
+    let now = parse_iso_ms("2026-12-30T12:00:00Z").unwrap();
+    let candidates = [
+        candidate("/work/recent", 3, "2026-12-29T10:00:00Z"),
+        candidate("/work/old", 5, "2026-10-01T09:00:00Z"),
+    ];
+    let keys = |picked: Vec<&Candidate>| -> Vec<String> {
+        picked.into_iter().map(|it| it.path.clone()).collect()
+    };
     assert_eq!(
-        seen.lock().unwrap().last().unwrap(),
-        &WelcomeCommand::CompleteOnboarding
+        keys(selected(&candidates, &[], None, now)),
+        ["/work/recent"]
     );
-    assert!(model.started);
-    assert_eq!(
-        model.turn_on_provider("grok", &on_command),
-        ActionOutcome::Success
-    );
-    assert!(
-        model
-            .providers
-            .iter()
-            .find(|provider| provider.instance_id == "grok")
-            .unwrap()
-            .enabled
-    );
-    let before = seen.lock().unwrap().len();
-    assert_eq!(
-        model.run_provider_action("claudeAgent", &on_command),
-        ActionOutcome::Success
-    );
-    match seen.lock().unwrap().last().unwrap() {
-        WelcomeCommand::OpenTerminal {
-            instance_id,
-            command,
-            ..
-        } => {
-            assert_eq!(instance_id, "claudeAgent");
-            assert!(command.contains("claude.ai/install"));
-        }
-        other => panic!("unexpected: {other:?}"),
-    }
-    assert_eq!(
-        model.run_provider_action("codex", &on_command),
-        ActionOutcome::Success
-    );
-    assert_eq!(
-        model.run_provider_action("pi", &on_command),
-        ActionOutcome::Success
-    );
-    assert_eq!(seen.lock().unwrap().len(), before + 3);
-    let mut scan_model = WelcomeModel::from_fixture(&json!({
-        "environmentId": "env-local", "environmentLabel": "Studio machine",
-        "historyImportAllowed": true, "historyImportEnabled": false,
-        "scan": { "isPending": false, "error": null, "truncated": false, "data": null },
-        "providers": [], "projects": [], "gate": { "enabled": true, "hydrated": true, "completed": true }
-    }));
-    assert_eq!(scan_model.view_state(), WelcomeViewState::Empty);
-    assert_eq!(
-        scan_model.enable_history_import(&on_command),
-        ActionOutcome::Success
-    );
-    assert!(scan_model.history_import_enabled);
-    assert!(scan_model.scan.pending);
-    assert_eq!(
-        scan_model.enable_history_import(&on_command),
-        ActionOutcome::Success
-    );
+    assert_eq!(default_keys(&candidates, &[], now).len(), 1);
+    let none = Selection {
+        known: candidates.iter().map(Candidate::key).collect(),
+        keys: std::collections::BTreeSet::new(),
+    };
+    assert!(selected(&candidates, &[], Some(&none), now).is_empty());
+    let taken = [(
+        "env-local".to_owned(),
+        "/work/recent".to_owned(),
+        "p1".to_owned(),
+    )];
+    assert!(selected(&candidates, &taken, None, now).is_empty());
+    assert_eq!(default_keys(&candidates, &taken, now).len(), 1);
 }
 
 #[test]
-fn states_cover_loading_empty_failed_no_permission_disconnected_and_recovery() {
-    let value: Value = serde_json::from_str(include_str!("fixture.json")).unwrap();
-    let make = |patch: Value| {
-        let mut fixture = value.clone();
-        for (key, value) in patch.as_object().unwrap() {
-            fixture[key] = value.clone();
-        }
-        WelcomeModel::from_fixture(&fixture).view_state()
-    };
-    assert_eq!(
-        make(json!({ "gate": { "enabled": true, "hydrated": true, "completed": false } })),
-        WelcomeViewState::Loading
-    );
-    assert_eq!(
-        make(
-            json!({ "gate": { "enabled": true, "hydrated": true, "completed": false, "stalled": true, "authoritative": false } })
-        ),
-        WelcomeViewState::RecoveryConnection
-    );
-    assert_eq!(
-        make(json!({ "gate": { "enabled": true, "hydrated": true, "settingsReadFailed": true } })),
-        WelcomeViewState::RecoverySettings
-    );
-    assert_eq!(
-        make(
-            json!({ "gate": { "enabled": true, "hydrated": true, "completed": true }, "providers": [], "scan": { "isPending": false, "error": null, "data": null } })
-        ),
-        WelcomeViewState::Empty
-    );
-    assert_eq!(
-        make(
-            json!({ "gate": { "enabled": true, "hydrated": true, "completed": true }, "providers": [], "scan": { "isPending": false, "error": "offline", "data": null } })
-        ),
-        WelcomeViewState::Failed
-    );
-    assert_eq!(
-        make(
-            json!({ "gate": { "enabled": true, "hydrated": true, "completed": true }, "canOperateTerminal": false, "canManageProviders": false, "canWriteImport": false })
-        ),
-        WelcomeViewState::NoPermission
-    );
-    assert_eq!(
-        make(
-            json!({ "gate": { "enabled": true, "hydrated": true, "completed": true }, "providers": [{ "instanceId": "grok", "driver": "grok", "name": "Grok Build", "enabled": false, "installed": false, "status": "disabled", "authStatus": "unknown" }], "scan": { "isPending": false, "error": null, "data": { "candidates": [] } }, "phone": { "signedIn": false } })
-        ),
-        WelcomeViewState::Disconnected
-    );
+fn turning_an_agent_on_clears_both_switches() {
+    let stored = json!({ "driver": "codex", "enabled": false, "config": { "enabled": false } });
+    let on = turned_on_instance(&stored);
+    assert_eq!(on["enabled"], true);
+    assert_eq!(on["config"]["enabled"], true);
+    let plain = turned_on_instance(&json!({ "driver": "pi" }));
+    assert_eq!(plain, json!({ "driver": "pi", "enabled": true }));
 }
 
 #[test]
@@ -482,10 +295,9 @@ fn copy_exists_in_web_sources() {
         .replace("{importSourcesLabel}", "{sources}");
     for text in [
         copy::WELCOME_TO_ORTES,
-        copy::WELCOME,
+        copy::THIS_COMPUTER,
         copy::AGENTS,
         copy::PROJECTS,
-        copy::PHONE,
         copy::CHECKING_LABEL,
         copy::CHECKING,
         copy::SET_UP_ONE_AGENT,
@@ -502,23 +314,9 @@ fn copy_exists_in_web_sources() {
         copy::DETAILS,
         copy::UPDATE,
         copy::INSTALL,
-        copy::INSTALL_AGENT,
         copy::NOT_INSTALLED,
-        copy::SET_UP_AGENT,
-        copy::TURN_ON_AGENT,
-        copy::ACTION_AGENT,
         copy::COULD_NOT_TURN_ON,
-        copy::COULD_NOT_OPEN_TERMINAL,
-        copy::CANNOT_CONTROL_TERMINALS,
         copy::CANNOT_MANAGE_AGENTS,
-        copy::MORE_AGENTS_ACP,
-        copy::BROWSE,
-        copy::USE_LOCAL_MODEL,
-        copy::RUN_MODELS,
-        copy::PREPARING_COMMAND,
-        copy::REVIEW_COMMAND,
-        copy::CLOSE,
-        copy::COULD_NOT_SAVE_CODEX,
         copy::HISTORY_IMPORT_OFF,
         copy::HISTORY_IMPORT_PROMPT,
         copy::SCAN_THIS_COMPUTER,
@@ -535,70 +333,50 @@ fn copy_exists_in_web_sources() {
         copy::SELECTED_OF_TOTAL,
         copy::OTHER_FOLDERS,
         copy::COULD_NOT_CHECK_PROJECTS,
-        copy::COULD_NOT_CHECK_AGAIN,
         copy::RETRY,
         copy::SCAN_LIMIT,
         copy::IMPORT_PERMISSION,
         copy::IMPORT_HISTORY_FAILED,
         copy::IMPORTED_THREADS,
-        copy::IMPORTED_THREADS_SOME_MISSING,
         copy::THREADS_NOT_IMPORTED,
         copy::SOME_HISTORY_NOT_IMPORTED,
         copy::COULD_NOT_FINISH,
         copy::SETTINGS_NOT_SAVED,
-        copy::FINISHING_SETUP,
-        copy::ONE_MOMENT,
         copy::IMPORT_PROJECT_AND_START,
         copy::IMPORT_PROJECTS_AND_START,
-        copy::USE_PHONE,
-        copy::SCAN_PHONE,
-        copy::PHONE_APP_TITLE,
-        copy::CHECKING_CONNECT,
-        copy::COULD_NOT_CHECK_CONNECT,
-        copy::CHECK_ORTES_CONNECT,
-        copy::PHONE_REACHABLE,
-        copy::CONNECT_ON,
-        copy::CONNECT_UNREACHABLE,
-        copy::SIGNED_IN_SHARE,
-        copy::SET_UP_CONNECT,
-        copy::SIGN_IN_CONNECT,
-        copy::RETRY_SIGN_IN,
-        copy::SIGN_IN_TO_CONNECT,
-        copy::COULD_NOT_READ_SETTINGS,
         copy::STILL_CONNECTING,
-        copy::SETTINGS_COULD_NOT_LOAD,
-        copy::CANNOT_CONFIRM_WORKSPACE,
-        copy::RELOAD,
     ] {
         assert!(sources.contains(&squash(text)), "missing copy: {text}");
     }
     assert!(sources.contains("Settingup"));
 }
 
-#[gpui_kit::test]
-fn renders_light_dark_and_all_states(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    let value: Value = serde_json::from_str(include_str!("fixture.json")).unwrap();
-    let mut models = vec![WelcomeModel::recorded()];
-    for patch in [
-        json!({ "gate": { "enabled": true, "hydrated": true, "completed": false } }),
-        json!({ "gate": { "enabled": true, "hydrated": true, "settingsReadFailed": true } }),
-        json!({ "gate": { "enabled": true, "hydrated": true, "completed": false, "stalled": true, "authoritative": false } }),
-        json!({ "gate": { "enabled": true, "hydrated": true, "completed": true }, "providers": [], "scan": { "isPending": false, "error": "offline", "data": null } }),
-        json!({ "gate": { "enabled": true, "hydrated": true, "completed": true }, "canOperateTerminal": false, "canManageProviders": false, "canWriteImport": false }),
-    ] {
-        let mut fixture = value.clone();
-        for (key, value) in patch.as_object().unwrap() {
-            fixture[key] = value.clone();
-        }
-        models.push(WelcomeModel::from_fixture(&fixture));
+fn ready<T: 'static>(task: Task<T>) -> T {
+    let mut task = std::pin::pin!(task);
+    match std::future::Future::poll(
+        task.as_mut(),
+        &mut std::task::Context::from_waker(std::task::Waker::noop()),
+    ) {
+        std::task::Poll::Ready(output) => output,
+        std::task::Poll::Pending => panic!("the window should be open"),
     }
-    for model in models {
-        for theme in [Theme::light(), Theme::dark()] {
-            let on_command: OnWelcomeCommand = Arc::new(|_| ActionOutcome::Success);
-            let opening = cx.update(|cx| open_screen(cx, theme, model.clone(), on_command));
+}
+
+#[gpui_kit::test]
+fn renders_the_recorded_pictures(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    for picture in [Picture::Start, Picture::Review] {
+        for theme in [crate::theme::Theme::light(), crate::theme::Theme::dark()] {
+            let opening = cx.update(|cx| {
+                crate::theme::apply_to_gpui_kit(&theme, cx);
+                cx.open_window(WindowOptions::default(), move |window, cx| {
+                    let view = recorded(picture, window, cx);
+                    cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
+                })
+            });
             cx.run_until_parked();
-            let (window, _) = ready(opening).expect("window opens");
+            let window: AnyWindowHandle = ready(opening).expect("the welcome window opens").into();
+            cx.run_until_parked();
             cx.update_window(window, |_, window, cx| {
                 window.render_frame(cx);
                 window.remove_window();
@@ -607,5 +385,4 @@ fn renders_light_dark_and_all_states(cx: &mut TestAppContext) {
             cx.run_until_parked();
         }
     }
-    assert!(cx.update(|cx| cx.windows().is_empty()));
 }

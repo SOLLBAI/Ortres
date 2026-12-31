@@ -3,7 +3,7 @@
   "hasEnabledInferenceServer": false,
   "hasLimits": true,
   "limitsKnown": true,
-  "contractVersion": 1,
+  "contractVersion": 6,
   "window": {
     "sinceDay": "2026-12-28",
     "untilDay": "2026-12-30",
@@ -21,7 +21,7 @@
       "isConnected": true,
       "error": null,
       "summary": {
-        "contractVersion": 1,
+        "contractVersion": 6,
         "totalTokens": 1250000,
         "cachedInputTokens": 500000,
         "uncachedInputTokens": 300000,
@@ -42,7 +42,7 @@
       "isConnected": true,
       "error": null,
       "summary": {
-        "contractVersion": 1,
+        "contractVersion": 6,
         "totalTokens": 750000,
         "cachedInputTokens": 200000,
         "uncachedInputTokens": 200000,
