@@ -200,6 +200,14 @@ fn every_source_string_exists_in_the_web_app() {
     }
 }
 
+const CHOICES: [&str; 5] = [
+    "notificationMode",
+    "sidebarProjectSortOrder",
+    "confirmQuit",
+    "language",
+    "timestampFormat",
+];
+
 #[test]
 fn every_choice_shows_words_and_not_the_stored_value() {
     let model = GeneralModel::recorded();
@@ -210,7 +218,12 @@ fn every_choice_shows_words_and_not_the_stored_value() {
             options.iter().any(|(option, _)| option == value),
             "{key} has no option for {value}"
         );
-        assert!(options.iter().all(|(option, label)| option != label));
+        assert!(
+            options
+                .iter()
+                .all(|(_, label)| !label.contains('_') && !label.starts_with(char::is_lowercase)),
+            "{key} shows a stored value: {options:?}"
+        );
     }
 }
 

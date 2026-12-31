@@ -356,14 +356,6 @@ impl GeneralScreen {
     }
 }
 
-const CHOICES: [&str; 5] = [
-    "notificationMode",
-    "sidebarProjectSortOrder",
-    "confirmQuit",
-    "language",
-    "timestampFormat",
-];
-
 fn choice_options(key: &str, locales: &[String]) -> Vec<(String, String)> {
     let known: &[(&str, &str)] = match key {
         "notificationMode" => &[
