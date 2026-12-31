@@ -110,10 +110,6 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_inference,
     },
     ScreenShot {
-        id: "settings-integrations",
-        build: crate::screens::settings_integrations,
-    },
-    ScreenShot {
         id: "settings-keybindings",
         build: crate::screens::settings_keybindings,
     },

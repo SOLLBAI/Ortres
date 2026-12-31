@@ -13,6 +13,7 @@ pub struct Choice {
     id: SharedString,
     value: SharedString,
     options: Vec<(SharedString, SharedString)>,
+    several: Option<(SharedString, Vec<SharedString>)>,
     disabled: bool,
     aria_label: Option<SharedString>,
     on_pick: Option<PickHandler>,
@@ -24,6 +25,7 @@ impl Choice {
             id: id.into(),
             value: value.into(),
             options: Vec::new(),
+            several: None,
             disabled: false,
             aria_label: None,
             on_pick: None,
@@ -48,6 +50,17 @@ impl Choice {
                 .into_iter()
                 .map(|(value, label)| (value.into(), label.into())),
         );
+        self
+    }
+
+    /// Several values at once: the text of the button and the checked values. A pick hands over
+    /// the option to add or to take away.
+    pub fn several(
+        mut self,
+        label: impl Into<SharedString>,
+        checked: impl IntoIterator<Item = impl Into<SharedString>>,
+    ) -> Self {
+        self.several = Some((label.into(), checked.into_iter().map(Into::into).collect()));
         self
     }
 
@@ -80,7 +93,10 @@ impl Choice {
 
 impl RenderOnce for Choice {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let label = self.selected_label();
+        let (label, checked) = match self.several.clone() {
+            Some(several) => several,
+            None => (self.selected_label(), vec![self.value.clone()]),
+        };
         let mut trigger = KitButton::new(ElementId::Name(self.id))
             .secondary()
             .outline()
@@ -92,12 +108,13 @@ impl RenderOnce for Choice {
         if let Some(label) = self.aria_label {
             trigger = trigger.accessibility_label(label);
         }
-        let (value, options, on_pick) = (self.value, self.options, self.on_pick);
+        let (options, on_pick) = (self.options, self.on_pick);
         trigger.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             options
                 .iter()
                 .fold(menu.min_w(px(160.)), |menu, (option, label)| {
-                    let mut item = PopupMenuItem::new(label.clone()).checked(*option == value);
+                    let mut item =
+                        PopupMenuItem::new(label.clone()).checked(checked.contains(option));
                     if let Some(on_pick) = on_pick.clone() {
                         let option = option.clone();
                         item = item.on_click(move |_, window, cx| on_pick(&option, window, cx));
