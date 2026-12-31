@@ -22,7 +22,11 @@ pub enum Pick {
     Unpin,
     Settle,
     Unsettle,
-    Snooze { until_ms: i64 },
+    Snooze {
+        until_ms: i64,
+    },
+    /// Asks for an own wake time.
+    SnoozeCustom,
     Wake,
     Rename,
     RegenerateTitle,
@@ -115,7 +119,7 @@ pub struct ThreadMenu {
 }
 
 fn snooze_entries(presets: &[Preset]) -> Vec<Entry> {
-    presets
+    let mut entries: Vec<Entry> = presets
         .iter()
         .map(|preset| Entry {
             label: preset.label.clone(),
@@ -125,7 +129,14 @@ fn snooze_entries(presets: &[Preset]) -> Vec<Entry> {
             }),
             ..Entry::default()
         })
-        .collect()
+        .collect();
+    entries.push(Entry {
+        label: strings::SNOOZE_CUSTOM.to_owned(),
+        pick: Some(Pick::SnoozeCustom),
+        separator_before: !presets.is_empty(),
+        ..Entry::default()
+    });
+    entries
 }
 
 /// `buildThreadActionMenuItems`.

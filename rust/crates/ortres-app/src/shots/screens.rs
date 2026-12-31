@@ -139,6 +139,24 @@ pub fn updates(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     on_background(theme, theme.colors.sidebar, Some(288.), view.into(), cx)
 }
 
+fn snooze_form(
+    theme: &Theme,
+    mode: screens::snooze::Mode,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let view = cx.new(|cx| screens::snooze::SnoozeForm::recorded(mode, window, cx));
+    on_background(theme, theme.colors.popover, Some(448.), view.into(), cx)
+}
+
+pub fn snooze_date(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    snooze_form(theme, screens::snooze::Mode::Date, window, cx)
+}
+
+pub fn snooze_duration(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    snooze_form(theme, screens::snooze::Mode::Duration, window, cx)
+}
+
 macro_rules! recorded {
     ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
         pub fn $name(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {

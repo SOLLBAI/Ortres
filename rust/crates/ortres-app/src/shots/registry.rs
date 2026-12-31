@@ -62,6 +62,14 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::updates,
     },
     ScreenShot {
+        id: "snooze-date",
+        build: crate::screens::snooze_date,
+    },
+    ScreenShot {
+        id: "snooze-duration",
+        build: crate::screens::snooze_duration,
+    },
+    ScreenShot {
         id: "controls",
         build: crate::foundation::controls,
     },

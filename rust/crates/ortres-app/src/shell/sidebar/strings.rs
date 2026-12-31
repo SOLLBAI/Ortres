@@ -128,3 +128,4 @@ pub const NEEDS_YOU: &str = ", needs you";
 pub const DOT_FAILED: &str = ", failed";
 pub const DOT_DONE: &str = ", done";
 pub const DOT_WORKING: &str = ", working";
+pub const SNOOZE_CUSTOM: &str = "Custom\u{2026}";
