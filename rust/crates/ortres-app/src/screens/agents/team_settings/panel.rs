@@ -22,7 +22,7 @@ use super::strings as s;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, SelectOption, Switch};
 
-const REPLY_DELAYS: [u64; 4] = [0, 15, 60, 120];
+pub const REPLY_DELAYS: [u64; 4] = [0, 15, 60, 120];
 const WAKE_DELAYS: [u64; 4] = [0, 15, 30, 60];
 const HANDOFF_LIMITS: [u64; 3] = [3, 6, 10];
 const RETRIES: [u64; 5] = [0, 1, 2, 3, 5];

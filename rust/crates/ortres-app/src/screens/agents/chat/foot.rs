@@ -55,7 +55,7 @@ fn working(runs: Vec<runs::Run<'_>>) -> Vec<Working<'_>> {
 
 /// `m:ss` until a time.
 fn left_until(at: i64, now: i64) -> String {
-    let seconds = (at - now).max(0).div_ceil(1000);
+    let seconds = ((at - now).max(0) + 999) / 1000;
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
@@ -626,7 +626,7 @@ impl Chat {
             .p(px(6.))
             .child(self.field(label, cx))
             .child(
-                IconButton::new("chat-emoji", IconName::Smile)
+                IconButton::new("chat-emoji", IconName::FaceSlightlySmiling)
                     .label(s::EMOJI)
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::IconSm)

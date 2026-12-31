@@ -52,9 +52,10 @@ fn write(chat: &Entity<Chat>, words: &str, cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-fn log(opened: &Opened, cx: &VisualTestContext) -> Vec<Value> {
-    let workspace = opened.workspace.read(cx);
-    document::messages(workspace.doc(), "team-shop").to_vec()
+fn log(opened: &Opened, cx: &mut VisualTestContext) -> Vec<Value> {
+    opened.workspace.read_with(cx, |workspace, _| {
+        document::messages(workspace.doc(), "team-shop").to_vec()
+    })
 }
 
 #[gpui_kit::test]
@@ -67,7 +68,7 @@ fn a_message_waits_for_the_manager(cx: &mut TestAppContext) {
     assert_eq!(sent["text"], "Ship it");
     assert_eq!(sent["recipientId"], "mia");
     assert_eq!(sent["pending"], true);
-    assert_eq!(opened.chat.read(cx).draft(cx), "");
+    assert_eq!(opened.chat.read_with(cx, |chat, cx| chat.draft(cx)), "");
 }
 
 #[gpui_kit::test]
@@ -97,5 +98,8 @@ fn the_unsent_text_is_there_when_the_chat_opens_again(cx: &mut TestAppContext) {
             )
         })
     });
-    assert_eq!(again.read(cx).draft(cx), "Half a thought");
+    assert_eq!(
+        again.read_with(cx, |chat, cx| chat.draft(cx)),
+        "Half a thought"
+    );
 }

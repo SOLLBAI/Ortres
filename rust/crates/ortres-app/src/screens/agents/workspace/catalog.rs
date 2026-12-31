@@ -138,3 +138,52 @@ pub fn capabilities(available: &[(String, String)], assigned: &[String]) -> Vec<
         }))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn only_items_that_apply_here_are_offered() {
+        let item = |id: &str, installation: Value| json!({ "id": id, "category": "skill", "installation": installation });
+        let items = [
+            item("all", json!({ "enabled": true, "scope": "global" })),
+            item("off", json!({ "enabled": false, "scope": "global" })),
+            item(
+                "here",
+                json!({ "enabled": true, "scope": "project", "projectIds": ["p1"] }),
+            ),
+            item(
+                "there",
+                json!({ "enabled": true, "scope": "project", "projectIds": ["p2"] }),
+            ),
+            item(
+                "leo",
+                json!({ "enabled": true, "scope": "agent", "agentIds": ["leo"] }),
+            ),
+        ];
+        let ids = |agent| -> Vec<&str> {
+            installed(&items, "skill", "p1", agent)
+                .into_iter()
+                .map(|item| text(item, "id"))
+                .collect()
+        };
+        assert_eq!(ids(None), ["all", "here"]);
+        assert_eq!(ids(Some("leo")), ["all", "here", "leo"]);
+    }
+
+    #[test]
+    fn an_assignment_whose_item_is_gone_stays_to_be_removed() {
+        let available = [("a".to_owned(), "Alpha".to_owned())];
+        let rows = capabilities(&available, &["gone".to_owned()]);
+        assert_eq!((rows[0].checked, rows[0].unavailable), (false, false));
+        assert_eq!((rows[1].checked, rows[1].unavailable), (true, true));
+        assert_eq!(parse_tool_key("files/read"), Some(("files", "read")));
+        assert_eq!(parse_tool_key("/read"), None);
+        assert!(!is_tool_of("files-2/read", "files"));
+    }
+}

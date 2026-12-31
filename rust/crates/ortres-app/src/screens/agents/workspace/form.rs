@@ -473,3 +473,35 @@ pub fn create_agent(fields: &Value) -> Value {
     merge(&mut agent, &Value::Object(given));
     agent
 }
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+    use crate::screens::agents::recorded_workspace;
+
+    #[test]
+    fn an_agent_needs_a_name_a_provider_and_a_model() {
+        let workspace = recorded_workspace();
+        let providers = workspace.providers();
+        let mut draft = initial_draft(providers.first());
+        assert_eq!(issues(&draft, providers), [Issue::Name]);
+        draft["name"] = json!("Leo");
+        assert_eq!(issues(&draft, providers), []);
+        draft["providerInstanceId"] = json!("gone");
+        assert_eq!(issues(&draft, providers), [Issue::Provider, Issue::Model]);
+    }
+
+    #[test]
+    fn a_model_does_not_go_along_to_a_provider_without_it() {
+        let workspace = recorded_workspace();
+        let providers = workspace.providers();
+        let draft = initial_draft(providers.first());
+        assert_eq!(provider_switch(&draft, &providers[0].id, providers), None);
+        let patch = provider_switch(&draft, &providers[1].id, providers).unwrap_or_default();
+        assert_eq!(patch["providerInstanceId"], json!(providers[1].id));
+        let model = text(&patch, "model");
+        assert!(model.is_empty() || !is_model_missing(providers, &providers[1].id, model));
+    }
+}

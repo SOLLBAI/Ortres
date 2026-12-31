@@ -482,3 +482,36 @@ fn place_below(start: (f64, f64), cards: &[(f64, f64)]) -> (f64, f64) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    #[test]
+    fn only_a_changed_setting_is_saved() {
+        let defaults = manager_defaults();
+        let mut draft = defaults.clone();
+        draft["handoffLimit"] = json!(3);
+        assert_eq!(
+            changed_settings(&draft, &defaults),
+            json!({ "handoffLimit": 3 })
+        );
+        // A stored value that makes no sense falls back to the default.
+        assert_eq!(
+            manager_settings(&json!({ "handoffLimit": 0 }))["handoffLimit"],
+            6
+        );
+    }
+
+    #[test]
+    fn a_name_is_used_once() {
+        let teams = [json!({ "id": "t1", "name": "Shop" })];
+        let problem = |name, except| team_name_problem(name, &teams, except, 0);
+        assert_eq!(problem(" shop ", None), Some(NameProblem::Duplicate));
+        assert_eq!(problem("shop", Some("t1")), None);
+        assert_eq!(problem(" ", None), Some(NameProblem::Missing));
+        assert_eq!(unique_name("Leo", &["leo".into(), "Leo 2".into()]), "Leo 3");
+    }
+}
