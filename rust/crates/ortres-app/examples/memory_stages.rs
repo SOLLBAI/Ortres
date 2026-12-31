@@ -90,7 +90,7 @@ fn main() {
         if stage == STAGES.len() - 1 {
             ortres_app::open_app_window(cx).detach();
         } else if stage == 0 {
-            cx.open_window(options(), |_, cx| cx.new(|_| Page(stage)))
+            cx.open_window(options(), move |_, cx| cx.new(|_| Page(stage)))
                 .detach();
         } else {
             gpui_kit::open_window(options(), cx, move |_, cx| cx.new(|_| Page(stage))).detach();
