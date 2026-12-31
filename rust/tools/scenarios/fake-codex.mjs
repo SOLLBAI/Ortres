@@ -2,8 +2,8 @@
 // from the words of the message: "run" asks for approval, "wait" stays open until it is stopped,
 // "app" shows an MCP app of a server beside one that needs a sign-in, which ends the turn, "stream"
 // streams output, "tools" calls MCP tools and reports usage, "fail" ends in an error, "crash" exits,
-// and "limit" uses up the plan for a few seconds, or with "hour" for that long. `codex exec` writes
-// the texts that a server wants, such as titles.
+// "limit" uses up the plan for a few seconds, or with "hour" for that long, and "long" answers with
+// a page of text. `codex exec` writes the texts that a server wants, such as titles.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -191,6 +191,23 @@ const answer = (turn, text) => {
   sendMessage(turn, `${text} Turn ${turn.number} of this thread.`);
   finish(turn, "completed");
 };
+
+/** What a long chat is made of: a heading, prose, a list, a table and code. */
+const longAnswer = (number) =>
+  [
+    `## Step ${number}`,
+    "The reader keeps only what the screen shows, and reads the rest again when asked. ".repeat(8),
+    ...Array.from({ length: 6 }, (_, at) => `- Point ${at + 1} of step ${number}, in **bold** and \`code\`.`),
+    "",
+    "| Part | Before | After |",
+    "| --- | --- | --- |",
+    ...Array.from({ length: 4 }, (_, at) => `| part-${at} | ${number * 10 + at} | ${number + at} |`),
+    "",
+    "```ts",
+    ...Array.from({ length: 20 }, (_, at) => `export const value${at} = (input: number) => input + ${number};`),
+    "```",
+    "",
+  ].join("\n");
 
 const commandItem = (turn, id, status, output, command = COMMAND) => ({
   type: "commandExecution",
@@ -533,6 +550,7 @@ const startTurn = (id, { threadId, input }) => {
     });
   } else if (/\blimit\b/i.test(text)) useUp(turn, /\bhour\b/i.test(text) ? 3600 : 12);
   else if (/\bcrash\b/i.test(text)) crash(turn);
+  else if (/\blong\b/i.test(text)) answer(turn, longAnswer(turn.number));
   else answer(turn, "Hello.");
 };
 

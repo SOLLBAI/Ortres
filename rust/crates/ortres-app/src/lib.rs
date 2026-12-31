@@ -80,7 +80,10 @@ pub(crate) fn run(
         // Also for a start without a window.
         shell::notifications::shared(cx);
         if !options.background {
-            app::window::open(cx);
+            match &options.page {
+                Some(page) => app::window::open_at(page.clone(), cx),
+                None => app::window::open(cx),
+            }
         } else if app::tray::is_shown(cx) {
             app::window::rest(cx);
         }
