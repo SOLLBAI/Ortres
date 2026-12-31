@@ -25,6 +25,7 @@ use super::tools::groups::{Group, Scene, Step, entry_key, exact_plural};
 use super::tools::labels::{self as tool_labels, Tool};
 use super::tools::subagents::{Agent, AgentGroup};
 use super::words::{I18n, msg};
+use crate::screens::thread::mcp_view::read::{Page, app_server, page};
 use crate::screens::thread::page::ToolDiff;
 
 /// Names a row across rebuilds: the timeline item and which part of it.
@@ -74,6 +75,10 @@ pub enum RowKind {
     Agent(Box<Agent>),
     /// A request that waits for the user, with the buttons that answer it.
     Approval(Box<PendingApproval>),
+    /// A page the agent rendered.
+    Page(Box<Page>),
+    /// The app of an MCP server that ran a tool, by the server's name.
+    McpApp(String),
     /// How long the agent works on the turn below, from when it started.
     Working(Option<i64>),
     /// What the agent does while no step shows it.
@@ -754,6 +759,9 @@ impl Shown<'_> {
     }
 }
 
+/// Sets the row of an app apart from the rows of its tool call.
+const APP_PART: usize = usize::MAX;
+
 fn build(
     shown: &Shown<'_>,
     workspace: Option<&str>,
@@ -782,7 +790,21 @@ fn build(
     if let Some(agents) = &step.agents {
         out.push(headed(&agents.key, item, RowKind::Agents(agents.clone())));
     }
+    // An app shows whether or not the work around its call does.
+    let app = app_server(item).map(|server| TimelineRow {
+        key: RowKey {
+            item: Arc::clone(&row.source_item_id),
+            part: APP_PART,
+        },
+        item: item.clone(),
+        kind: RowKind::McpApp(server.to_owned()),
+        range: 0..0,
+        first: false,
+        last: false,
+        time: None,
+    });
     if state.hidden || step.hidden {
+        out.extend(app);
         return;
     }
     let start = out.len();
@@ -816,6 +838,11 @@ fn build(
         Some("assistant_message") => {
             for range in split(text) {
                 push(RowKind::Assistant { text: None }, range);
+            }
+        }
+        _ if entry.is_page() && page(item).is_some() => {
+            if let Some(page) = page(item) {
+                push(RowKind::Page(Box::new(page)), 0..0);
             }
         }
         _ if entry.sent_message().is_some() => {
@@ -859,4 +886,5 @@ fn build(
             last.time = entry.time_ms().filter(|_| state.has_time);
         }
     }
+    out.extend(app);
 }

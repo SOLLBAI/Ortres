@@ -66,3 +66,9 @@ pub const ADD_PROJECT: &str = "Add project";
 pub const PROJECT_SETTINGS_PATH: &str = "/settings/projects";
 pub const REPLYING_TO: &str = "Replying to";
 pub const CANCEL_REPLY: &str = "Cancel reply";
+pub const WITHOUT_PROJECT: &str = "or start without a project";
+pub const SCRATCH_FAILED: &str = "Could not start without a project";
+pub const AGENT_PROFILE: &str = "Agent profile";
+pub const NO_PROFILE: &str = "No profile";
+pub const SEVERAL_NEED_GIT: &str =
+    "Multiple models need a new thread in a Git project. Each gets its own worktree.";

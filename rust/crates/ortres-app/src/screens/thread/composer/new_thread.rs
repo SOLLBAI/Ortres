@@ -4,13 +4,16 @@
 use gpui_kit::component::input::{Enter, Escape, Input, MoveDown, MoveUp};
 use gpui_kit::*;
 
+use super::draft::Notice;
 use super::popup::{Choice, Edge, PopupKind, anchored, step};
 use super::state::Composer;
 use super::strings as copy;
+use crate::screens::thread::page::NewThread;
 use crate::theme::Theme;
 use crate::theme::wordmark::wordmark;
 use crate::ui::{Button, ButtonSize, InlineButton, InlineButtonTone};
 use ortres_client::store::Row;
+use serde_json::json;
 
 impl Composer {
     pub(super) fn draw_hero(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -58,9 +61,12 @@ impl Composer {
                 this.toggle_popup(PopupKind::Projects, search, window, cx);
             }));
         let picker = anchored(picker, Edge::Left, popup);
+        let scratch = self.scratch_offer(cx);
         if !has_project {
-            let row = row.gap_2().text_3xl().child(picker);
-            return row.child(copy::TO_START).into_any_element();
+            let row = row.gap_2().text_3xl().child(picker).child(copy::TO_START);
+            return row
+                .children(scratch.map(|offer| div().w_full().flex().justify_center().child(offer)))
+                .into_any_element();
         }
         row.flex_col()
             .child(wordmark(cx))
@@ -77,7 +83,61 @@ impl Composer {
                     .child(picker)
                     .child("?"),
             )
+            .children(scratch)
             .into_any_element()
+    }
+
+    /// "or start without a project": where the environment has a folder for that and the thread
+    /// is about another one.
+    fn scratch_offer(&self, cx: &mut Context<Self>) -> Option<Div> {
+        if !self.is_connected(cx) || !self.can_operate(cx) {
+            return None;
+        }
+        let config = self.config(cx)?;
+        let root = config["scratchWorkspaceRoot"].as_str()?;
+        let project = self.project.as_ref();
+        if project.and_then(|project| project.str("workspaceRoot")) == Some(root) {
+            return None;
+        }
+        let offer = InlineButton::new("new-thread-scratch", copy::WITHOUT_PROJECT)
+            .tone(InlineButtonTone::Muted)
+            .on_click(cx.listener(|this, _, _, cx| this.start_scratch(cx)));
+        Some(div().mt_1().text_sm().child(offer))
+    }
+
+    fn start_scratch(&mut self, cx: &mut Context<Self>) {
+        let asked = self.project.as_ref().map(|project| project.id().to_owned());
+        self.ask(
+            cx,
+            |data| async move {
+                let call = data.call(None, "projects.ensureScratch", json!({}));
+                Ok(call.await?)
+            },
+            move |this, reply, window, cx| {
+                // Another project was picked meanwhile.
+                if this.project.as_ref().map(Row::id) != asked.as_deref() {
+                    return;
+                }
+                let reply = match reply {
+                    Ok(reply) => reply,
+                    Err(error) => {
+                        let notice = Notice::error(copy::SCRATCH_FAILED).detail(error.to_string());
+                        this.report(notice, window, cx);
+                        return;
+                    }
+                };
+                let (Some(context), Some(id)) = (this.context(), reply["projectId"].as_str())
+                else {
+                    return;
+                };
+                let next = NewThread {
+                    project_id: Some(id.to_owned()),
+                    ..NewThread::default()
+                };
+                context.update(cx, |context, cx| context.set_new_thread(next, cx));
+                this.follow_project(cx);
+            },
+        );
     }
 
     /// The projects whose name has what is typed into the list's search.
