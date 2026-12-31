@@ -46,7 +46,7 @@ pub fn start(options: Options, arguments: &[String]) -> Result<ExitCode, Box<dyn
     };
     let plan = match programs {
         Some(programs) => Some(Plan {
-            keeper: program,
+            keeper: program.clone(),
             programs,
             home: Home::of_user(options.home.as_deref())?,
         }),
@@ -83,10 +83,13 @@ pub fn start(options: Options, arguments: &[String]) -> Result<ExitCode, Box<dyn
     crate::run(options, plan, updates.clone(), requests);
     drop(instance);
     // Only now can the new version be the one copy that runs.
-    if update_offer::restart_asked()
-        && let Some(updates) = updates
-    {
-        updates.restart(arguments)?;
+    if update_offer::restart_asked() {
+        match updates {
+            Some(updates) => updates.restart(arguments)?,
+            None => {
+                super::quiet(program).args(arguments).spawn()?;
+            }
+        }
     }
     Ok(ExitCode::SUCCESS)
 }
