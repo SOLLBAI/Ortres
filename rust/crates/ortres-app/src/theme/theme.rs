@@ -818,7 +818,6 @@ fn contrast_line(border: Hsla, foreground: Hsla, contrast: Contrast) -> Hsla {
 fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast) -> Colors {
     let dark = appearance == Appearance::Dark;
     let gray = dark && dark_style == DarkStyle::Gray;
-    let target = if dark { white(1.0) } else { black(1.0) };
 
     let background = if gray {
         c(0x0b0b0b)

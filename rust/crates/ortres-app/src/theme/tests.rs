@@ -2,7 +2,7 @@ use gpui_kit::{hsla, rgb};
 
 use super::*;
 
-fn c(hex: u32) -> Hsla {
+fn c(hex: u32) -> gpui_kit::Hsla {
     rgb(hex).into()
 }
 

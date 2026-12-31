@@ -91,7 +91,7 @@ impl RenderOnce for Tabs {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let mut row = div()
-            .id(ElementId::Name(self.id))
+            .id(ElementId::Name(self.id.clone()))
             .flex()
             .items_stretch()
             .gap_5()
@@ -307,7 +307,7 @@ mod tests {
         assert_eq!(tabs.active(), "issues");
         assert_eq!(tabs.tabs().len(), 2);
         assert_eq!(tabs.tabs()[0].label, "Pull requests");
-        assert_eq!(tabs.tabs()[0].icon, Some(IconName::Search));
+        assert!(matches!(tabs.tabs()[0].icon, Some(IconName::Search)));
         assert_eq!(
             tabs.aria_label_text().map(|s| s.as_ref()),
             Some("Pull requests and issues")

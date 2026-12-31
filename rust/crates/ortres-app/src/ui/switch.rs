@@ -1,8 +1,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::switch::Switch as KitSwitch;
-use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, Size};
-use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::component::{Disableable as _, Sizable as _, Size};
 use gpui_kit::*;
 
 /// Switch size.

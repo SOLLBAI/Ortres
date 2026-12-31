@@ -2,6 +2,8 @@
 //! and narrow, and writes `manifest.json`. Enabled by the crate's `shots` feature (the normal
 //! application does not turn on the gpui-kit driver); see `runner.rs` for the per-OS mechanism.
 
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+
 mod foundation;
 mod manifest;
 mod registry;

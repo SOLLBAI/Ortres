@@ -1,7 +1,6 @@
 use gpui_kit::component::skeleton::Skeleton as KitSkeleton;
 use gpui_kit::component::spinner::Spinner as KitSpinner;
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, Size};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// Spinner size.
@@ -184,7 +183,7 @@ mod tests {
         assert_eq!(spinner.tone, SpinnerTone::Current);
         assert!(spinner.visible);
         assert!(!spinner.visible(false).visible);
-        assert_eq!(spinner.label.as_deref(), Some("Loading"));
+        assert_eq!(spinner.label, "Loading");
     }
 
     #[test]

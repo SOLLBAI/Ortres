@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(row.title_text(), "Git");
         assert!(row.disabled_value());
         assert_eq!(row.description.as_deref(), Some("Available"));
-        assert_eq!(row.icon, Some(IconName::Search));
+        assert!(matches!(row.icon, Some(IconName::Search)));
         assert!(row.on_click.is_some());
 
         let list = List::new("list")

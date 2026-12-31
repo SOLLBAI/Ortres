@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
+use gpui_kit::component::{ActiveTheme as _, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -698,6 +698,5 @@ mod tests {
         assert_eq!(AlertDialog::new("x").confirm_label, "Continue");
         assert!(DialogTitleSize::Default == DialogTitleSize::Default);
         assert!(DialogFooterVariant::Bare != DialogFooterVariant::Default);
-        let _ = Icon::new(IconName::Close);
     }
 }

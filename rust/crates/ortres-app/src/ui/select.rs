@@ -1,7 +1,7 @@
 use gpui_kit::AppContext as _;
 use gpui_kit::component::searchable_list::{SearchableListDelegate, SearchableListItem};
 use gpui_kit::component::select::{Select as KitSelect, SelectState as KitSelectState};
-use gpui_kit::component::{Disableable as _, IconName, IndexPath, Sizable as _, Size};
+use gpui_kit::component::{IconName, IndexPath, Sizable as _, Size};
 use gpui_kit::*;
 
 /// One option in a select.
@@ -187,9 +187,10 @@ impl Select {
 
 impl RenderOnce for Select {
     fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+        let size = self.kit_size();
         let mut select = KitSelect::new(&self.state)
             .id(ElementId::Name(self.id))
-            .with_size(self.kit_size())
+            .with_size(size)
             .disabled(self.disabled);
         if let Some(placeholder) = self.placeholder {
             select = select.placeholder(placeholder);

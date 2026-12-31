@@ -30,7 +30,6 @@ pub mod titlebar;
 pub mod updates;
 
 use gpui_kit::base::{h_flex, v_flex};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::theme::Theme;
@@ -734,7 +733,7 @@ impl Shell {
 
     pub fn render_placeholder_view(
         &mut self,
-        window: &mut Window,
+        _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let route = self.route().clone();

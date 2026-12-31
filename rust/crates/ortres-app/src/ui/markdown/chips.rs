@@ -102,10 +102,10 @@ mod tests {
                 message_id: "msg-1".to_owned(),
                 text: "Where this came from".to_owned(),
                 comment: None,
-                prefix: None,
-                suffix: None,
-                start_offset: None,
-                end_offset: None,
+                prefix: String::new(),
+                suffix: String::new(),
+                start: 0,
+                end: 0,
             },
         )
     }

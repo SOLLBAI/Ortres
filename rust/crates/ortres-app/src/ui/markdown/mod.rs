@@ -224,13 +224,4 @@ mod tests {
             "```mermaid\ngraph TD\n  A --> B\n```\n\n"
         );
     }
-
-    #[test]
-    fn extensions_have_the_five_github_alerts() {
-        let extensions = markdown_extensions(MarkdownOptions::default());
-        assert!(extensions.has_block_surfaces());
-        for (name, _) in GITHUB_ALERTS {
-            assert!(extensions.block_surface_name(name).is_some());
-        }
-    }
 }

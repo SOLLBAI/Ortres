@@ -1,5 +1,4 @@
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 /// A badge tone from the web app's `Badge`.
@@ -114,7 +113,7 @@ mod tests {
         let badge = Badge::new("status", "Running")
             .variant(BadgeVariant::Success)
             .size(BadgeSize::Sm);
-        assert_eq!(badge.label.as_deref(), Some("Running"));
+        assert_eq!(badge.label, "Running");
         assert_eq!(badge.variant, BadgeVariant::Success);
         assert_eq!(badge.size, BadgeSize::Sm);
     }

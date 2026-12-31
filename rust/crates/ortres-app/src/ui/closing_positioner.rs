@@ -1,5 +1,3 @@
-use std::rc::Rc;
-
 /// Where a popup opens relative to its anchor.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum PopupSide {
