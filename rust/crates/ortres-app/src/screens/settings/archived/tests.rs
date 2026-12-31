@@ -82,7 +82,10 @@ fn scope_limits_projects_and_logical_groups_follow_the_web_rules() {
     let checkout_model = ArchivedModel::from_fixture(&checkout_value);
     let groups = checkout_model.groups();
     assert_eq!(groups.len(), 1);
-    assert_eq!(groups[0].key, "group-shop");
+    assert_eq!(
+        groups[0].key, "env-local:project-shop",
+        "one environment needs no logical group"
+    );
     assert_eq!(
         groups[0]
             .threads

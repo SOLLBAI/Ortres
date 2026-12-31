@@ -551,12 +551,11 @@ impl Screen {
         if self.fixture.environments.is_empty() {
             return ViewState::Empty;
         }
-        if let Some(id) = &self.environment {
-            if let Some(env) = self.fixture.environments.iter().find(|e| &e.id == id) {
-                if !env.connected {
-                    return ViewState::Disconnected;
-                }
-            }
+        if let Some(id) = &self.environment
+            && let Some(env) = self.fixture.environments.iter().find(|e| &e.id == id)
+            && !env.connected
+        {
+            return ViewState::Disconnected;
         }
         ViewState::Ready
     }
@@ -848,6 +847,10 @@ impl Screen {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the recorded file is part of the program"
+)]
 pub fn load_fixture() -> Fixture {
     serde_json::from_str(include_str!("fixture.json")).expect("valid command palette fixture")
 }

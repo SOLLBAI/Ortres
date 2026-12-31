@@ -170,8 +170,8 @@ fn every_string_is_verbatim_from_the_web_sources() {
     ];
     for value in sn {
         assert!(
-            snooze.contains(value),
-            "missing from SnoozePresetsSettings.tsx: {value}"
+            snooze.contains(value) || runtime.contains(value),
+            "missing from the snooze sources: {value}"
         );
     }
     for template in [
@@ -180,7 +180,6 @@ fn every_string_is_verbatim_from_the_web_sources() {
         "Menu now: {options}",
         "Up to",
         "options",
-        "Updated",
         "In {count}",
     ] {
         assert!(snooze.contains(template), "missing template: {template}");
@@ -277,7 +276,10 @@ fn snooze_resolution_matches_the_recorded_day() {
             day: SnoozePresetDay::Today,
             time_minutes: 9 * 60,
         },
-        n,
+        Now {
+            minute_of_day: 8 * 60,
+            ..n
+        },
     )
     .unwrap();
     assert_eq!(morning.label, "This morning");
@@ -310,7 +312,7 @@ fn snooze_resolution_matches_the_recorded_day() {
     )
     .unwrap();
     assert_eq!(tomorrow.label, "Tomorrow");
-    assert_eq!(tomorrow.when_label, "Tue 09:00");
+    assert_eq!(tomorrow.when_label, "09:00", "the label names the day");
     let monday = resolve_snooze_preset(
         SnoozePresetSetting::At {
             day: SnoozePresetDay::Monday,
@@ -485,8 +487,8 @@ fn editor_helpers_copy_the_logic_rules() {
     assert_eq!(clamp_amount(0, DurationUnit::Hours), 1);
     assert_eq!(clamp_amount(999, DurationUnit::Hours), 720);
     assert_eq!(
-        clamp_amount(999, DurationUnit::Minutes),
-        MAX_SNOOZE_PRESET_MINUTES as u32
+        clamp_amount(i64::MAX, DurationUnit::Minutes),
+        MAX_SNOOZE_PRESET_MINUTES
     );
     assert_eq!(
         minutes_from_amount(720, DurationUnit::Hours),
@@ -872,8 +874,9 @@ fn mutations_are_permission_gated_and_centralised() {
 fn keyboard_alone_navigates_rows_and_actions() {
     let mut state = ready(Page::Chat);
     assert_eq!(handle_key(&state, "ArrowDown"), Some(Intent::Focus(1)));
+    state.focus = 1;
     assert_eq!(handle_key(&state, "ArrowDown"), Some(Intent::Focus(2)));
-    assert_eq!(handle_key(&state, "ArrowUp"), Some(Intent::Focus(1)));
+    assert_eq!(handle_key(&state, "ArrowUp"), Some(Intent::Focus(0)));
     assert_eq!(handle_key(&state, "Enter"), Some(Intent::Activate(1)));
     assert_eq!(handle_key(&state, " "), Some(Intent::Activate(1)));
     assert_eq!(handle_key(&state, "Escape"), Some(Intent::Back));

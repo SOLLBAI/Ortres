@@ -59,7 +59,7 @@ pub enum CloneProtocol {
 }
 
 impl CloneProtocol {
-    pub fn from_str(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         Some(match value.to_ascii_lowercase().as_str() {
             "https" => Self::Https,
             "ssh" => Self::Ssh,
@@ -119,7 +119,7 @@ pub fn clone_url_protocol(url: &str) -> Option<CloneProtocol> {
         return Some(CloneProtocol::Ssh);
     }
     let (scheme, _) = trimmed.split_once("://")?;
-    CloneProtocol::from_str(scheme)
+    CloneProtocol::parse(scheme)
 }
 
 pub fn clone_url_repository_path(url: &str) -> Option<String> {
@@ -303,7 +303,7 @@ impl AddProjectModel {
             submitting: false,
             form_error: None,
             clone_url: text(&clone, "repositoryUrl").unwrap_or_default(),
-            clone_protocol: CloneProtocol::from_str(
+            clone_protocol: CloneProtocol::parse(
                 &text(&clone, "protocol").unwrap_or_else(|| "https".into()),
             )
             .unwrap_or(CloneProtocol::Https),
@@ -314,7 +314,7 @@ impl AddProjectModel {
                     entries
                         .iter()
                         .filter_map(Value::as_str)
-                        .filter_map(CloneProtocol::from_str)
+                        .filter_map(CloneProtocol::parse)
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -440,10 +440,10 @@ impl AddProjectModel {
     }
     pub fn set_clone_url(&mut self, url: &str) {
         self.clone_url = url.to_owned();
-        if let Some(protocol) = clone_url_protocol(url) {
-            if self.available_protocols.contains(&protocol) {
-                self.clone_protocol = protocol;
-            }
+        if let Some(protocol) = clone_url_protocol(url)
+            && self.available_protocols.contains(&protocol)
+        {
+            self.clone_protocol = protocol;
         }
     }
     pub fn clone_url_is_valid(&self) -> bool {

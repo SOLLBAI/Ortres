@@ -286,7 +286,7 @@ impl SnapShotModel {
                 self.setup_busy = false;
                 self.setup_open = false;
             }
-            _ => return,
+            _ => (),
         }
     }
 }

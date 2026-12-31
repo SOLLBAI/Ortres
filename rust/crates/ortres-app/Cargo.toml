@@ -56,3 +56,7 @@ unsafe_code = "forbid"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+# Views pass their theme, labels and state side by side.
+large_enum_variant = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"

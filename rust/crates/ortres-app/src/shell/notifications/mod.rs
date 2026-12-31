@@ -171,29 +171,17 @@ pub enum OpenTarget {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Gate {
     handled: HashMap<String, i64>,
     releases: HashMap<String, Release>,
     attended: HashMap<String, Vec<String>>,
-    paused: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Release {
     pub at: i64,
     pub due: bool,
-}
-
-impl Default for Gate {
-    fn default() -> Self {
-        Self {
-            handled: HashMap::new(),
-            releases: HashMap::new(),
-            attended: HashMap::new(),
-            paused: false,
-        }
-    }
 }
 
 impl Gate {
@@ -223,7 +211,6 @@ impl Gate {
     }
 
     pub fn pause(&mut self) {
-        self.paused = true;
         for release in self.releases.values_mut() {
             release.due = false;
         }
@@ -252,12 +239,9 @@ impl Gate {
         snoozed: bool,
     ) -> Option<NotificationKind> {
         let silenced = archived || quiet || snoozed;
-        let paused = self.paused;
         if let Some(pending) = self.releases.get_mut(key) {
             if Some(pending.at) == next.completed_at && !silenced {
-                if !paused {
-                    pending.due = true;
-                }
+                pending.due = true;
                 return None;
             }
             self.releases.remove(key);
@@ -272,20 +256,13 @@ impl Gate {
         if fresh {
             return Some(NotificationKind::Input);
         }
-        let Some(at) = next.completed_at else {
-            return None;
-        };
+        let at = next.completed_at?;
         if !next.settled || at <= self.handled.get(key).copied().unwrap_or(i64::MIN) {
             return None;
         }
         if next.background_wake {
-            self.releases.insert(
-                key.to_owned(),
-                Release {
-                    at,
-                    due: !self.paused,
-                },
-            );
+            self.releases
+                .insert(key.to_owned(), Release { at, due: true });
             return None;
         }
         self.handled.insert(key.to_owned(), at);
@@ -294,7 +271,7 @@ impl Gate {
 
     pub fn release_due(&mut self, key: &str, now: i64) -> Option<NotificationKind> {
         let release = self.releases.get(key)?;
-        if self.paused || !release.due || now < release.at + RELEASED_COMPLETION_GRACE_MS {
+        if !release.due || now < release.at + RELEASED_COMPLETION_GRACE_MS {
             return None;
         }
         let at = release.at;
@@ -319,10 +296,10 @@ pub fn is_snoozed_for_notification(thread: &Thread, completed_at: Option<i64>, n
     let Some(completed_at) = completed_at else {
         return false;
     };
-    if let Some(snoozed_at) = thread.snoozed_at {
-        if completed_at < snoozed_at {
-            return false;
-        }
+    if let Some(snoozed_at) = thread.snoozed_at
+        && completed_at < snoozed_at
+    {
+        return false;
     }
     effective_snoozed(thread, completed_at)
 }
@@ -532,13 +509,13 @@ impl Screen {
         } else {
             self.fixture.threads.push(next.clone());
         }
-        if emitted.is_none() || hidden {
+        let Some(kind) = emitted.filter(|_| !hidden) else {
             return;
-        }
-        let kind = emitted.unwrap();
+        };
         let alert = self.alert_for(&next, kind.clone());
         if let Presentation::InAppToast { sound: Some(sound) }
-        | Presentation::Desktop { sound: Some(sound) } = &alert.presentation
+        | Presentation::Desktop { sound: Some(sound) }
+        | Presentation::Silent { sound: Some(sound) } = &alert.presentation
         {
             callbacks.dispatch(Callback::PlaySound(sound.clone()));
         }
@@ -546,7 +523,7 @@ impl Screen {
             callbacks.dispatch(Callback::ShowDesktop(alert.tag.clone()));
         }
         // Tag replaces an earlier notification from the same thread.
-        self.items.retain(|item| item.id != alert.tag);
+        self.drop_replaced(&alert);
         self.items.insert(
             0,
             NotificationItem {
@@ -569,6 +546,14 @@ impl Screen {
         self.visible_items = VISIBLE_ITEMS;
     }
 
+    fn drop_replaced(&mut self, alert: &Alert) {
+        self.items.retain(|item| {
+            item.id != alert.tag
+                && (item.thread_id != alert.thread_id
+                    || item.environment_id != alert.environment_id)
+        });
+    }
+
     pub fn release_due(&mut self, thread_id: &str, now: i64, callbacks: &mut dyn Callbacks) {
         let Some(kind) = self.gate.release_due(thread_id, now) else {
             return;
@@ -587,11 +572,12 @@ impl Screen {
         }
         let alert = self.alert_for(&thread, kind.clone());
         if let Presentation::InAppToast { sound: Some(sound) }
-        | Presentation::Desktop { sound: Some(sound) } = &alert.presentation
+        | Presentation::Desktop { sound: Some(sound) }
+        | Presentation::Silent { sound: Some(sound) } = &alert.presentation
         {
             callbacks.dispatch(Callback::PlaySound(sound.clone()));
         }
-        self.items.retain(|item| item.id != alert.tag);
+        self.drop_replaced(&alert);
         self.items.insert(
             0,
             NotificationItem {
@@ -776,7 +762,7 @@ impl Screen {
         self.gate.retain(&self.fixture.live_threads);
         let live = &self.fixture.live_threads;
         self.items
-            .retain(|item| item.thread_id.as_ref().map_or(true, |id| live.contains(id)));
+            .retain(|item| item.thread_id.as_ref().is_none_or(|id| live.contains(id)));
     }
 
     pub fn request_desktop(&mut self, callbacks: &mut dyn Callbacks) {
@@ -798,6 +784,10 @@ impl Screen {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the recorded file is part of the program"
+)]
 pub fn load_fixture() -> Fixture {
     serde_json::from_str(include_str!("fixture.json")).expect("valid notifications fixture")
 }

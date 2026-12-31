@@ -1,4 +1,4 @@
-﻿{
+{
   "environments": [
     { "environmentId": "env-local", "label": "Studio machine", "phase": "connected", "platform": "linux", "canCreate": true, "canBrowse": true, "projectCount": 2 },
     { "environmentId": "env-office", "label": "Office PC", "phase": "connected", "platform": "windows", "canCreate": true, "canBrowse": true, "projectCount": 1 },
@@ -18,7 +18,7 @@
     "repositoryUrl": "https://example.invalid/demo/app.git",
     "protocol": "https",
     "targetMachine": "Studio machine",
-    "targetDirectory": "/work/app",
+    "targetDirectory": "/work",
     "defaultProtocol": "https",
     "availableProtocols": ["https", "ssh"],
     "canSilenceToasts": true,

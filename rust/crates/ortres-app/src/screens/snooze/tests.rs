@@ -127,10 +127,10 @@ fn modes_edit_and_error_copy_match_dialog() {
     screen.submit_now(&mut calls);
     assert_eq!(screen.error, None);
     assert!(matches!(calls.log.last(), Some(Callback::Submit { .. })));
-    assert_eq!(screen.fixture.saving, true);
+    assert!(screen.fixture.saving);
     assert!(!screen.can_submit());
     screen.finish_submit(true, None);
-    assert_eq!(screen.fixture.saving, false);
+    assert!(!screen.fixture.saving);
     assert!(screen.error_text().is_none());
     screen.finish_submit(false, None);
     assert_eq!(screen.error_text(), Some("Could not snooze this thread"));
@@ -222,6 +222,8 @@ fn keyboard_focus_cycle_activates_controls() {
     screen.focus_next(1);
     assert_eq!(screen.focus, Focus::Time);
     screen.focus_next(-1);
+    screen.focus_next(-1);
+    assert_eq!(screen.focus, Focus::ModeDuration);
     screen.focus_next(-1);
     assert_eq!(screen.focus, Focus::ModeDate);
     screen.key_enter(&mut calls);
