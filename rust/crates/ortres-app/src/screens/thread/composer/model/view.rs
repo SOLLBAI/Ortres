@@ -852,7 +852,7 @@ impl Composer {
         let theme = Theme::installed(cx);
         let (colors, sizes) = (theme.colors, theme.sizes);
         let shown = self.picks.tab.as_deref();
-        let tab = |index: usize, id: Option<String>, name: String, face: AnyElement, is_ready| {
+        let tab = |index: usize, id: Option<String>, name: String, face: AnyElement, is_ready: bool| {
             let is_shown = shown == id.as_deref();
             div()
                 .id(("model-tab", index))

@@ -5286,6 +5286,7 @@ name = "ortres-app"
 version = "0.1.0"
 dependencies = [
  "gpui-kit",
+ "gpui_platform",
  "ortres-client",
  "ortres-paths",
  "ortres-shared",
