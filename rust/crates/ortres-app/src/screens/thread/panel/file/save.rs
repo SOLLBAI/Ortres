@@ -19,6 +19,10 @@ impl Saves {
         self.writing.is_some() || self.unsaved.is_some()
     }
 
+    pub fn is_writing(&self) -> bool {
+        self.writing.is_some()
+    }
+
     /// The text to write now. `None` while another write runs or nothing changed.
     pub fn start(&mut self) -> Option<String> {
         if self.writing.is_some() {

@@ -1351,6 +1351,27 @@ fn window_for_days(current: &UsageWindow, days: u32) -> UsageWindow {
     next
 }
 
+impl UsageModel {
+    /// The dates the numbers are of: `{start} to {end}`, with the hours for the past day.
+    pub fn window_text(&self, twelve_hour: bool) -> String {
+        let window = &self.window;
+        let at = |instant: &str| {
+            let zone = Some(window.time_zone.as_str());
+            let hour12 = Some(twelve_hour);
+            ortres_shared::usage_format::format_date_time_short(instant, zone, hour12, None)
+                .unwrap_or_else(|_| instant.to_owned())
+        };
+        let (start, end) = match (&window.since_time, &window.until_time) {
+            (Some(since), Some(until)) if window.hourly() => (at(since), at(until)),
+            _ => (
+                format_day_short(&window.since_day),
+                format_day_short(&window.until_day),
+            ),
+        };
+        format!("{start} to {end}")
+    }
+}
+
 pub fn is_compatible_usage_contract_version(version: u64, current: u64) -> bool {
     (USAGE_MERGE_COMPATIBLE_SINCE..=current).contains(&version)
 }

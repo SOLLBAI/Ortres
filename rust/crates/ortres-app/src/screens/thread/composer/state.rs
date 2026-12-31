@@ -4,6 +4,7 @@
 //! thread, and every part of the page, or of several pages, gets the same [`Composer`] from
 //! [`for_context`].
 
+use ortres_shared::atomic_write::write_file_string_atomically;
 use ortres_shared::composer_context_legacy::upgrade_legacy_context_message::format_composer_context_reference;
 use ortres_shared::composer_context_references::collect_composer_context_references;
 use std::collections::{HashMap, HashSet};
@@ -197,6 +198,17 @@ struct Typed {
     reply_to: Option<Value>,
 }
 
+/// Holds `composer` as [`for_context`] does, for a test that made one by itself.
+#[cfg(test)]
+pub(super) fn hold(composer: &Entity<Composer>, window: &Window, cx: &mut App) {
+    let id = (
+        window.window_handle().window_id(),
+        composer.read(cx).key.clone(),
+    );
+    let held = &mut cx.default_global::<Composers>().0;
+    held.insert(id, composer.clone());
+}
+
 /// Lets the composers of a closed window go, and keeps what was typed.
 pub fn release(cx: &mut App) {
     let held = std::mem::take(&mut cx.default_global::<Composers>().0);
@@ -221,6 +233,101 @@ pub fn release(cx: &mut App) {
         }
     }
     cx.set_global(Closed(closed));
+    write_drafts(cx);
+}
+
+/// Where the message box's unsent text is kept between runs of the app.
+struct DraftFile(PathBuf);
+
+impl Global for DraftFile {}
+
+/// Reads the drafts of the last run from `path`, and writes them there when the app quits.
+/// Attachments are not kept: they are held in memory only.
+pub fn keep_drafts(path: PathBuf, cx: &mut App) {
+    let stored = match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str::<Vec<Value>>(&text).ok(),
+        Err(error) => (error.kind() == std::io::ErrorKind::NotFound).then(Vec::new),
+    };
+    // A file that cannot be read is left alone rather than written over.
+    let Some(stored) = stored else {
+        return;
+    };
+    let closed = cx.default_global::<Closed>();
+    for draft in stored {
+        let text = |name: &str| draft[name].as_str().map(str::to_owned);
+        let key = (
+            text("environment").unwrap_or_default(),
+            text("thread").unwrap_or_default(),
+        );
+        let typed = Typed {
+            new_thread_id: text("newThreadId"),
+            text: text("text").unwrap_or_default().into(),
+            attachments: Vec::new(),
+            next_attachment: draft["nextAttachment"].as_u64().unwrap_or_default(),
+            contexts: draft["contexts"].as_array().cloned().unwrap_or_default(),
+            fresh_session: draft["freshSession"] == true,
+            reply_to: Some(draft["replyTo"].clone()).filter(|reply| !reply.is_null()),
+        };
+        closed.0.insert((key, BoxId::Thread), typed);
+    }
+    cx.set_global(DraftFile(path));
+    cx.on_app_quit(|cx| {
+        write_drafts(cx);
+        async {}
+    })
+    .detach();
+}
+
+fn stored_draft(key: &Key, typed: &Typed) -> Value {
+    json!({
+        "environment": key.0,
+        "thread": key.1,
+        "newThreadId": typed.new_thread_id,
+        "text": typed.text.as_ref(),
+        "nextAttachment": typed.next_attachment,
+        "contexts": typed.contexts,
+        "freshSession": typed.fresh_session,
+        "replyTo": typed.reply_to,
+    })
+}
+
+fn write_drafts(cx: &mut App) {
+    let Some(path) = cx.try_global::<DraftFile>().map(|file| file.0.clone()) else {
+        return;
+    };
+    let mut drafts: HashMap<Key, Value> = HashMap::new();
+    let closed = cx.try_global::<Closed>().into_iter();
+    for ((key, id), typed) in closed.flat_map(|closed| &closed.0) {
+        if *id == BoxId::Thread {
+            drafts.insert(key.clone(), stored_draft(key, typed));
+        }
+    }
+    let held = cx.try_global::<Composers>().into_iter();
+    for ((_, key), composer) in held.flat_map(|held| &held.0) {
+        let composer = composer.read(cx);
+        let Some(draft) = composer.drafts.get(&BoxId::Thread) else {
+            continue;
+        };
+        let typed = Typed {
+            new_thread_id: composer.new_thread_id.clone(),
+            text: draft.text(cx),
+            attachments: Vec::new(),
+            next_attachment: composer.next_attachment,
+            contexts: draft.contexts.clone(),
+            fresh_session: draft.fresh_session,
+            reply_to: draft.reply_to.clone(),
+        };
+        // An emptied box takes its draft along.
+        if typed.text.is_empty() && typed.reply_to.is_none() {
+            drafts.remove(key);
+        } else {
+            drafts.insert(key.clone(), stored_draft(key, &typed));
+        }
+    }
+    let drafts = Value::Array(drafts.into_values().collect()).to_string();
+    if let Err(error) = write_file_string_atomically(&path, &drafts) {
+        eprintln!("Could not keep the message drafts: {error}");
+    }
 }
 
 /// The text the box shows.

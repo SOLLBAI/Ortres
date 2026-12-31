@@ -61,8 +61,8 @@ pub fn label(cx: &App) -> Option<Label> {
 
 /// Quits to start again.
 pub fn restart(cx: &mut App) {
-    RESTART.store(true, Ordering::Relaxed);
-    cx.quit();
+    let restart = || RESTART.store(true, Ordering::Relaxed);
+    super::quit::request_with(restart, cx);
 }
 
 /// Goes on with the update; once it is installed, the app starts again.

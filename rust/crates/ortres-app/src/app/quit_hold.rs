@@ -200,7 +200,7 @@ fn follow(cx: &mut App, event: impl FnOnce(&mut QuitHold, Instant) -> bool) {
     let now = Instant::now();
     let held = cx.default_global::<Held>();
     if event(&mut held.state, now) {
-        cx.quit();
+        super::quit::request(cx);
         return;
     }
     let before = held.shown;

@@ -29,9 +29,7 @@ fn closed(cx: &mut App) {
     if !cx.windows().is_empty() {
         return;
     }
-    let preferences = crate::live::Live::get(cx).map(|live| live.preferences().values());
-    let chosen = preferences.and_then(|held| held["keepRunningInBackground"].as_bool());
-    if !stays(tray::is_shown(cx), chosen, cfg!(target_os = "macos")) {
+    if !goes_on(cx) {
         cx.quit();
         return;
     }
@@ -40,7 +38,14 @@ fn closed(cx: &mut App) {
 }
 
 /// Whether the app goes on with no window: with an icon to come back by, and unless "Keep running
-/// in the background" is off. macOS keeps an app whose windows are closed, as the web app does.
+/// in the background" is off.
+pub(super) fn goes_on(cx: &App) -> bool {
+    let preferences = crate::live::Live::get(cx).map(|live| live.preferences().values());
+    let chosen = preferences.and_then(|held| held["keepRunningInBackground"].as_bool());
+    stays(tray::is_shown(cx), chosen, cfg!(target_os = "macos"))
+}
+
+/// macOS keeps an app whose windows are closed, as the web app does.
 fn stays(tray_shown: bool, chosen: Option<bool>, is_mac: bool) -> bool {
     tray_shown && (is_mac || chosen.unwrap_or(true))
 }

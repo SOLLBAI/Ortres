@@ -72,6 +72,11 @@ pub(crate) fn run(
         });
         live::report_profiles(cx);
         live::Live::start(&options, cx);
+        let drafts =
+            live::Live::get(cx).and_then(|live| live.preferences().beside("composer-drafts.json"));
+        if let Some(path) = drafts {
+            screens::thread::composer::state::keep_drafts(path, cx);
+        }
         teams::Teams::shared(cx);
         app::window::keep(cx);
         app::menu::start(cx);
