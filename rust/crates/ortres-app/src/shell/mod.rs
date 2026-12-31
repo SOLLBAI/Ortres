@@ -250,6 +250,7 @@ impl Shell {
             _own_server: own_server,
             _notifications: notifications,
             updates,
+            account,
             settings_nav: None,
             sheet_focus: cx.focus_handle(),
             in_sheet: false,
