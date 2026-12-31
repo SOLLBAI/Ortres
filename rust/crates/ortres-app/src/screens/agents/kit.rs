@@ -243,29 +243,7 @@ pub fn pressable<I: Into<ElementId>>(
         .test_support()
 }
 
-/// Lays a dialog over the whole window. Its first focus is `focus`, and Escape closes it.
-pub fn modal(
-    dialog: impl IntoElement,
-    focus: &FocusHandle,
-    window: &Window,
-    on_escape: impl Fn(&mut Window, &mut App) + 'static,
-) -> Deferred {
-    let size = window.viewport_size();
-    let layer = div()
-        .relative()
-        .w(size.width)
-        .h(size.height)
-        .occlude()
-        .track_focus(focus)
-        .on_key_down(move |event, window, cx| {
-            if event.keystroke.key == "escape" {
-                cx.stop_propagation();
-                on_escape(window, cx);
-            }
-        })
-        .child(dialog.into_any_element());
-    deferred(anchored().position(point(px(0.), px(0.))).child(layer)).with_priority(10)
-}
+pub use crate::ui::dialog::over_window as modal;
 
 pub fn hint(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
     let text = text.into();
