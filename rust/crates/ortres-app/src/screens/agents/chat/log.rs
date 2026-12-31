@@ -7,15 +7,20 @@ use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_shared::date_parse::date_parse;
-use serde_json::Value;
+use ortres_shared::file_links::FilePathPosition;
+use serde_json::{Value, json};
 
 use super::super::kit::{self, AvatarSize, pressable};
 use super::super::strings::with;
 use super::super::workspace::document::{self as document, flag, some_text, text};
-use super::super::workspace::{Conversation, PageEvent, rules, workflow};
+use super::super::workspace::{Conversation, PageEvent, Workspace, rules, workflow};
 use super::words::{self, CARD_LINK, MEMBER_LINK};
 use super::{Chat, Line, strings as s};
+use crate::live::{self, Live};
+use crate::screens::thread::composer::state::preference;
+use crate::screens::thread::panel::files::menu::Openers;
 use crate::screens::thread::timeline::clock::Clock;
+use crate::shell::navigate;
 use crate::theme::Theme;
 use crate::ui::markdown::links::MarkdownLinkKind;
 use crate::ui::markdown::{MarkdownOptions, markdown_view};
@@ -149,11 +154,7 @@ impl Chat {
                 .label(s::LOAD_EARLIER)
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let id = this.conversation.id().to_owned();
-                    this.workspace
-                        .update(cx, |workspace, cx| workspace.load_older(&id, cx));
-                }));
+                .on_click(cx.listener(|this, _, _, cx| this.load_older(cx)));
             return row.flex().justify_center().child(load).into_any_element();
         };
         let Some(line) = self.lines.get(index).copied() else {
@@ -501,7 +502,18 @@ impl Chat {
                         cx.open_url(href);
                         return;
                     }
-                    _ => return,
+                    MarkdownLinkKind::Thread(thread) => {
+                        open_thread(thread.environment_id.as_deref(), &thread.thread_id, cx);
+                        return;
+                    }
+                    MarkdownLinkKind::Citation(cited) => {
+                        open_thread(Some(&cited.environment_id), &cited.thread_id, cx);
+                        return;
+                    }
+                    MarkdownLinkKind::File(file) => {
+                        let _ = follow.update(cx, |_, cx| open_file(&file.position, cx));
+                        return;
+                    }
                 };
                 let _ = follow.update(cx, |_, cx| cx.emit(event));
             })),
@@ -629,6 +641,67 @@ impl Chat {
     }
 }
 
+fn open_thread(environment: Option<&str>, id: &str, cx: &mut App) {
+    let open = || Live::get(cx)?.data()?.active_id();
+    if let Some(environment) = environment.map(str::to_owned).or_else(open) {
+        navigate(format!("/{environment}/{id}"), cx);
+    }
+}
+
+/// A path as editors take it, such as `/shop/pay.rs:12:4`.
+fn editor_target(position: &FilePathPosition) -> String {
+    let mut target = position.path.clone();
+    if let Some(line) = position.line {
+        target.push_str(&format!(":{line}"));
+        if let Some(column) = position.column {
+            target.push_str(&format!(":{column}"));
+        }
+    }
+    target
+}
+
+/// Opens a file with the editor that was used last, on the server's computer.
+fn open_file(position: &FilePathPosition, cx: &mut Context<Workspace>) {
+    let openers = Openers::read(cx);
+    let last = preference(cx, "lastEditor").and_then(Value::as_str);
+    let ids = || openers.editors.iter().map(|(id, _)| *id);
+    let editor = ids()
+        .find(|id| Some(*id) == last)
+        .or_else(|| ids().next())
+        .or(openers.file_manager.then_some("file-manager"));
+    let Some(editor) = editor else {
+        let why = String::new();
+        return cx.emit(PageEvent::Failed(s::FILE_NOT_OPENED.to_owned(), why));
+    };
+    let payload = json!({ "cwd": editor_target(position), "editor": editor });
+    live::call(cx, "shell.openInEditor", payload, |_, answer, cx| {
+        if let Err(error) = answer {
+            let title = s::FILE_NOT_OPENED.to_owned();
+            cx.emit(PageEvent::Failed(title, error.to_string()));
+        }
+    });
+}
+
 fn list_rule<'a>(group: &'a Value, id: &str) -> Option<&'a Value> {
     document::by_id(document::list(group, "rules"), id)
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    #[test]
+    fn an_editor_opens_a_file_at_its_line() {
+        let mut position = FilePathPosition {
+            path: "/shop/pay.rs".into(),
+            line: Some(12),
+            column: Some(4),
+            end_line: None,
+        };
+        assert_eq!(editor_target(&position), "/shop/pay.rs:12:4");
+        position.line = None;
+        assert_eq!(editor_target(&position), "/shop/pay.rs");
+    }
 }

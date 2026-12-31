@@ -32,6 +32,27 @@ impl PageToast {
         self.show(toast, Some(Rc::new(act)), cx);
     }
 
+    /// Says why something was not done, with something to do about it.
+    pub fn refuse(
+        &mut self,
+        title: impl Into<SharedString>,
+        action: &'static str,
+        act: impl Fn(&mut App) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let toast = ToastData::new("agents-toast", title)
+            .type_(ToastType::Error)
+            .action(ToastAction::new(action));
+        self.show(toast, Some(Rc::new(act)), cx);
+    }
+
+    pub fn done(&mut self, title: String, detail: String, cx: &mut Context<Self>) {
+        let toast = ToastData::new("agents-toast", title)
+            .type_(ToastType::Success)
+            .description(detail);
+        self.show(toast, None, cx);
+    }
+
     pub fn error(&mut self, title: impl Into<SharedString>, cx: &mut Context<Self>) {
         self.fail(title, None, cx);
     }

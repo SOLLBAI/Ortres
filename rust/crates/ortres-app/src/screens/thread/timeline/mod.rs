@@ -8,6 +8,7 @@ mod files;
 mod images;
 mod lines;
 mod marks;
+mod plan;
 pub mod recorded;
 mod rewind;
 pub mod rows;
