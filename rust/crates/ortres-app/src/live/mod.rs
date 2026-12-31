@@ -487,17 +487,45 @@ pub fn follow<V: 'static>(
     cx: &mut Context<V>,
     method: &'static str,
     payload: Value,
-    mut each: impl FnMut(&mut V, Value, &mut Context<V>) + 'static,
+    each: impl FnMut(&mut V, Value, &mut Context<V>) + 'static,
     ended: impl FnOnce(&mut V, Option<DataError>, &mut Context<V>) + 'static,
 ) -> Task<()> {
     let data = Live::get(cx).and_then(|live| live.data.as_ref());
     let data = data.map(|data| data.pinned());
+    follow_on(cx, data, None, method, payload, each, ended)
+}
+
+/// [`follow`] on the environment `environment_id`, for what every connected one sends.
+pub fn follow_in<V: 'static>(
+    cx: &mut Context<V>,
+    environment_id: String,
+    method: &'static str,
+    payload: Value,
+    each: impl FnMut(&mut V, Value, &mut Context<V>) + 'static,
+    ended: impl FnOnce(&mut V, Option<DataError>, &mut Context<V>) + 'static,
+) -> Task<()> {
+    let data = Live::get(cx).and_then(|live| live.data.as_ref());
+    let data = data.map(|data| Data::clone(data));
+    follow_on(cx, data, Some(environment_id), method, payload, each, ended)
+}
+
+fn follow_on<V: 'static>(
+    cx: &mut Context<V>,
+    data: Option<Data>,
+    environment_id: Option<String>,
+    method: &'static str,
+    payload: Value,
+    mut each: impl FnMut(&mut V, Value, &mut Context<V>) + 'static,
+    ended: impl FnOnce(&mut V, Option<DataError>, &mut Context<V>) + 'static,
+) -> Task<()> {
     cx.spawn(async move |this, cx| {
         let mut wait = STREAM_RETRY;
         let end = loop {
             let end = async {
                 let data = data.as_ref().ok_or(DataError::NoActiveEnvironment)?;
-                let mut stream = data.subscribe(None, method, payload.clone()).await?;
+                let mut stream = data
+                    .subscribe(environment_id.as_deref(), method, payload.clone())
+                    .await?;
                 while let Some(values) = stream.next().await {
                     let values = values?;
                     wait = STREAM_RETRY;
@@ -521,7 +549,7 @@ pub fn follow<V: 'static>(
                 })
             );
             // The connection is still there, so nothing else would start the stream again.
-            if !is_broken || session(data.as_ref()).is_none() {
+            if !is_broken || session(data.as_ref(), environment_id.as_deref()).is_none() {
                 break end;
             }
             cx.background_executor().timer(wait).await;
@@ -541,13 +569,23 @@ pub struct Following {
 
 impl Following {
     pub fn is_due(&self, cx: &App) -> bool {
+        self.is_due_on(None, cx)
+    }
+
+    /// [`Self::is_due`] for a stream of the environment `environment_id`.
+    pub fn is_due_on(&self, environment_id: Option<&str>, cx: &App) -> bool {
         let asked_on = self.asked_on.as_ref();
-        self.task.is_none() && asked_on.is_none_or(|it| !it.ptr_eq(&connection(cx)))
+        let now = connection(environment_id, cx);
+        self.task.is_none() && asked_on.is_none_or(|it| !it.ptr_eq(&now))
     }
 
     pub fn start(&mut self, task: Task<()>, cx: &App) {
+        self.start_on(task, None, cx);
+    }
+
+    pub fn start_on(&mut self, task: Task<()>, environment_id: Option<&str>, cx: &App) {
         self.task = Some(task);
-        self.asked_on = Some(connection(cx));
+        self.asked_on = Some(connection(environment_id, cx));
     }
 
     pub fn end(&mut self) {
@@ -555,13 +593,13 @@ impl Following {
     }
 }
 
-fn session(data: Option<&Data>) -> Option<Arc<Session>> {
-    data?.environment(None).ok()?.session()
+fn session(data: Option<&Data>, environment_id: Option<&str>) -> Option<Arc<Session>> {
+    data?.environment(environment_id).ok()?.session()
 }
 
-fn connection(cx: &App) -> Weak<Session> {
+fn connection(environment_id: Option<&str>, cx: &App) -> Weak<Session> {
     let data = Live::get(cx).and_then(Live::data);
-    let session = session(data.map(Arc::as_ref));
+    let session = session(data.map(Arc::as_ref), environment_id);
     session.as_ref().map(Arc::downgrade).unwrap_or_default()
 }
 
