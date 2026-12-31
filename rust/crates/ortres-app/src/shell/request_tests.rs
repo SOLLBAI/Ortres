@@ -45,7 +45,14 @@ impl EnvironmentTransport for Counting {
     }
     fn subscribe(&self, method: String, _: Value) -> Reply<RpcStream> {
         *self.asked.lock().unwrap().entry(method).or_default() += 1;
-        Box::pin(async { Err(RpcError::Disconnected) })
+        let answers = self.answers;
+        Box::pin(async move {
+            if answers {
+                // A stream that is open and says nothing.
+                std::future::pending::<()>().await;
+            }
+            Err(RpcError::Fail(json!({ "message": "Not now." })))
+        })
     }
 }
 

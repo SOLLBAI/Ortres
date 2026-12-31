@@ -7,7 +7,7 @@ use ortres_client::connection::{DeviceEvent, Orientation, ScreenConfig};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
-use super::view::{Connect, DeviceView, Settings, Wire};
+use super::view::{Connect, DeviceView, Settings, Source, Wire};
 use crate::screens::thread::page::{PanelTab, ThreadContext};
 use crate::screens::thread::panel::PanelView;
 use crate::shell::route::Route;
@@ -68,7 +68,7 @@ impl Wire for Silent {
 }
 
 fn replay(frame: &'static [u8], events: Vec<DeviceEvent>) -> Connect {
-    Box::new(move |_, _| {
+    Box::new(move |_, _, _| {
         let (frames, newest) = watch::channel(Arc::new(frame.to_vec()));
         let (sender, receiver) = mpsc::unbounded_channel();
         for event in events.clone() {
@@ -78,7 +78,7 @@ fn replay(frame: &'static [u8], events: Vec<DeviceEvent>) -> Connect {
             _frames: frames,
             _events: sender,
         };
-        Some((Box::new(wire), newest, receiver))
+        Some((Box::new(wire), Source::Jpeg(newest), receiver))
     })
 }
 

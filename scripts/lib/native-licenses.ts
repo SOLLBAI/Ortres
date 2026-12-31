@@ -53,6 +53,11 @@ export interface Crate {
 
 const LICENSE_NAME = /^(?:licen[cs]e|copying|copyright|notice|unlicense)/i;
 
+/** Licence files of the C or C++ sources that a crate builds in, below its own folder. */
+const VENDORED_LICENSES: Readonly<Record<string, ReadonlyArray<string>>> = {
+  "openh264-sys2": ["upstream/LICENSE"],
+};
+
 /** The crates from crates.io that `name` is linked with, by its normal dependencies. */
 function cratesOf(metadata: CargoMetadata, name: string): ReadonlyArray<Crate> {
   const packages = new Map(metadata.packages.map((entry) => [entry.id, entry]));
@@ -76,6 +81,9 @@ function cratesOf(metadata: CargoMetadata, name: string): ReadonlyArray<Crate> {
         .map((file) => NodePath.join(folder, file.name)),
     );
     if (entry.license_file !== null) files.add(NodePath.resolve(folder, entry.license_file));
+    for (const file of VENDORED_LICENSES[entry.name] ?? []) {
+      files.add(NodePath.join(folder, file));
+    }
     const texts = [...files]
       .toSorted()
       .map((file) => NodeFS.readFileSync(file, "utf8").replaceAll("\r\n", "\n").trim());
