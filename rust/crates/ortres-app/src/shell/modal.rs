@@ -15,9 +15,9 @@ use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 const CLOSE: &str = "Close";
 const CLOSE_ESC: &str = "Close (Esc)";
 
-/// The web's `sm:max-w-[80rem] sm:max-h-[60rem]`, as measured on the running app.
-const MAX_WIDTH: f32 = 1258.0;
-const MAX_HEIGHT: f32 = 944.0;
+/// The web's `sm:max-w-[80rem] sm:max-h-[60rem]`.
+const MAX_WIDTH: f32 = 1280.0;
+const MAX_HEIGHT: f32 = 960.0;
 /// The caption buttons of the window, which are not dimmed.
 const WINDOW_BUTTONS: f32 = 138.0;
 
