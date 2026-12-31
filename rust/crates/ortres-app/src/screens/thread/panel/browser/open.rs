@@ -19,6 +19,11 @@ pub(super) struct Opened {
 
 impl Global for Opened {}
 
+/// Brings the page that `preview.open` answered with to the front of its thread's panel.
+pub fn show_page(thread: String, page: Value, cx: &mut App) {
+    cx.set_global(Opened { thread, page });
+}
+
 /// Holds the call that opens the page until the server has answered.
 struct Opening;
 
@@ -72,7 +77,7 @@ fn go(url: String, thread: Option<String>, modified: bool, cx: &mut App) {
             match result {
                 Ok(page) => {
                     record_visit(&thread, &url, cx);
-                    cx.set_global(Opened { thread, page });
+                    show_page(thread, page, cx);
                 }
                 Err(_) => cx.open_url(&url),
             }

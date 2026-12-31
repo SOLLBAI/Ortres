@@ -24,6 +24,7 @@ use self::editor::Editor;
 use self::rules::{Draft, Save, text};
 use super::git::place::Place;
 use super::page::{PanelTab, ThreadContext, ThreadEvent};
+use super::panel::browser::{open_payload, show_page};
 use super::panel::details::row;
 use crate::data::{DataError, ORCHESTRATION_OPERATE, TERMINAL_OPERATE};
 use crate::live::commands::{holds, new_id, notify, notify_failure};
@@ -279,7 +280,7 @@ impl ScriptsRow {
         let preview = script["previewUrl"]
             .as_str()
             .filter(|_| rules::flag(script, "autoOpenPreview"))
-            .map(|url| json!({ "threadId": thread_id, "url": url }));
+            .map(|url| open_payload(&thread_id, url, cx));
         let failed = strings::RUN_FAILED.replace("{name}", text(script, "name"));
         live::run(
             cx,
@@ -298,14 +299,13 @@ impl ScriptsRow {
                 let Some(preview) = preview else {
                     return;
                 };
+                let thread = preview["threadId"].as_str().unwrap_or_default().to_owned();
                 live::call(
                     cx,
                     "preview.open",
                     preview,
-                    move |this: &mut Self, answer, cx| match answer {
-                        Ok(_) => this.context.update(cx, |_, cx| {
-                            cx.emit(ThreadEvent::OpenPanel(PanelTab::Browser));
-                        }),
+                    move |_: &mut Self, answer, cx| match answer {
+                        Ok(page) => show_page(thread, page, cx),
                         Err(error) => notify_failure(handle, strings::PREVIEW_FAILED, &error, cx),
                     },
                 );

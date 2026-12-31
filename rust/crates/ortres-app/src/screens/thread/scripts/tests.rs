@@ -16,6 +16,44 @@ fn a_new_script_gets_a_free_name_that_a_shortcut_can_hold() {
     assert_eq!(long, "check-every-single-file");
 }
 
+#[gpui_kit::test]
+fn a_script_opens_its_preview_in_a_page_this_app_can_show(cx: &mut gpui_kit::TestAppContext) {
+    let app = crate::screens::thread::panel::tests::open_panel(
+        None,
+        |method, _| match method {
+            "preview.open" => Ok(json!({ "tabId": "c", "runtime": "server" })),
+            _ => Ok(Value::Null),
+        },
+        cx,
+    );
+    let row = cx
+        .update_window(app.window, |_, window, cx| {
+            let row = cx.new(|cx| ScriptsRow::new(app.context.clone(), cx));
+            row.update(cx, |row, cx| {
+                let script = json!({
+                    "id": "dev",
+                    "name": "Dev",
+                    "command": "vp dev",
+                    "previewUrl": "http://localhost:5173",
+                    "autoOpenPreview": true,
+                });
+                row.run(&script, window, cx);
+            });
+            row
+        })
+        .unwrap();
+    app.draw(cx);
+    app.draw(cx);
+    let calls = app.server.calls.lock().unwrap().clone();
+    let opened = calls.iter().find(|call| call.0 == "preview.open").unwrap();
+    assert_eq!(opened.1["threadId"], "t");
+    assert_eq!(opened.1["url"], "http://localhost:5173");
+    assert_eq!(opened.1["runtime"], "server");
+    let tabs = app.panel.read_with(cx, |panel, _| panel.tabs().to_vec());
+    assert_eq!(tabs, [PanelTab::Page { id: "c".to_owned() }]);
+    drop(row);
+}
+
 #[test]
 fn only_one_script_sets_up_a_worktree() {
     let mut draft = Draft::of(&list("scripts")[2], None);
