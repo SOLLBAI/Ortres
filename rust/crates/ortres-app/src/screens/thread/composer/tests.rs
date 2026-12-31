@@ -1,13 +1,23 @@
+use std::pin::Pin;
+use std::sync::Arc;
+
 use core::prelude::v1::test;
 use gpui_kit::component::input::Enter;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
+use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
+use ortres_client::supervisor::reducer::{
+    ConnectionAttemptError, ConnectionTransientReason, NetworkStatus, SupervisorConnectionPhase,
+    SupervisorConnectionState,
+};
 use serde_json::{Value, json};
 
 use super::recorded::{self, composer, config, connect, question, working, write};
 use super::state::{BoxId, Composer, Part};
 use super::submit::length_notice;
 use super::view::enter_sends;
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::live::Live;
 use crate::screens::thread::draft_id;
 use crate::theme::{Theme, apply_to_gpui_kit};
 
@@ -237,4 +247,66 @@ fn a_handover_joins_what_the_box_holds() {
         handed_text(&first, "Explain this pull request.", &records),
         first
     );
+}
+
+type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+/// A server that is gone, with a name and an error far longer than a narrow window.
+struct Gone;
+
+impl EnvironmentTransport for Gone {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Offline {
+            reason: "refused ".repeat(60),
+            retry_at_ms: None,
+        }
+    }
+    fn connection_state(&self) -> Option<SupervisorConnectionState> {
+        Some(SupervisorConnectionState {
+            desired: true,
+            network: NetworkStatus::Offline,
+            phase: SupervisorConnectionPhase::Offline,
+            stage: None,
+            attempt: 3,
+            generation: 0,
+            last_failure: Some(ConnectionAttemptError::Transient {
+                reason: ConnectionTransientReason::Network,
+                detail: "refused ".repeat(60),
+            }),
+            retry_at: None,
+            refused_route_ids: Vec::new(),
+        })
+    }
+    fn label(&self) -> Option<String> {
+        Some("a-very-long-machine-name-".repeat(12))
+    }
+    fn call(&self, _: String, _: Value) -> Reply<Value> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+#[gpui_kit::test]
+fn a_server_that_is_gone_is_a_card_inside_a_narrow_window(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, Arc::new(Gone), None);
+    cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
+    let (_composer, cx) = window(None, cx);
+    cx.simulate_resize(size(px(420.), px(600.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        for id in ["environment-unavailable", "environment-retry"] {
+            let bounds = window.find(id).bounds();
+            assert!(
+                bounds.left() >= px(0.) && bounds.right() <= px(420.),
+                "{bounds:?}"
+            );
+        }
+    });
 }

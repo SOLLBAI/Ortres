@@ -5,19 +5,13 @@ use ortres_client::store::{ThreadState, ThreadStatus};
 
 use super::strings;
 
-/// Why the server cannot be reached, in its own words where it has any.
+/// Why there is nothing to read from, where the user has to do something. A lost connection is
+/// not said here: the card on the message box says it.
 pub fn unreachable(connection: Option<ConnectionStatus>) -> Option<String> {
     match connection {
         Some(ConnectionStatus::Connected) => None,
-        Some(
-            ConnectionStatus::Offline { reason, .. }
-            | ConnectionStatus::AuthenticationNeeded { reason },
-        ) => Some(reason),
-        Some(ConnectionStatus::Connecting {
-            last_failure: Some(reason),
-            ..
-        }) => Some(reason),
-        Some(ConnectionStatus::Connecting { .. }) => None,
+        Some(ConnectionStatus::AuthenticationNeeded { reason }) => Some(reason),
+        Some(ConnectionStatus::Offline { .. } | ConnectionStatus::Connecting { .. }) => None,
         None | Some(ConnectionStatus::Disconnected) => Some(strings::NOT_CONNECTED.to_owned()),
     }
 }
