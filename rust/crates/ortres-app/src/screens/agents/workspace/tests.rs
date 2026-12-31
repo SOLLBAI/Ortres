@@ -2,7 +2,7 @@ use std::pin::Pin;
 use std::sync::Mutex;
 
 use core::prelude::v1::test;
-use ortres_client::connection::RpcStream;
+use ortres_client::connection::{RpcError, RpcStream};
 
 use super::cards::{Stage, board_cards, board_tasks, team_tasks};
 use super::document::{Status, deletion_countdown, shown_status, team_status};

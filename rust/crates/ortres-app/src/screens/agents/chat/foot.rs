@@ -12,7 +12,7 @@ use super::super::kit::{self, AvatarSize, pressable};
 use super::super::menus::{self, Entry, Pick, Place};
 use super::super::strings::with;
 use super::super::team_settings::panel::{REPLY_DELAYS, delay_label};
-use super::super::workspace::document::{self as document, flag, list, number, some_text, text};
+use super::super::workspace::document::{self as document, flag, number, some_text, text};
 use super::super::workspace::messages::deadline;
 use super::super::workspace::{Conversation, PageEvent, cards, runs};
 use super::words::{self, Step};
