@@ -105,6 +105,8 @@ pub struct Teams {
     projects: BTreeMap<String, Project>,
     /// Projects whose document was looked at, so that one without a team costs nothing more.
     looked: HashSet<String>,
+    /// Those that could not be read; looked at again with the next refresh.
+    unread: Vec<String>,
     repeats: Vec<Repeat>,
     client_id: String,
     config: Option<Arc<Value>>,
@@ -136,6 +138,7 @@ impl Teams {
         let mut this = Self {
             projects: BTreeMap::new(),
             looked: HashSet::new(),
+            unread: Vec::new(),
             repeats: Vec::new(),
             client_id: new_id(),
             config: None,
@@ -195,6 +198,9 @@ impl Teams {
     }
 
     fn refresh_all(&mut self, cx: &mut Context<Self>) {
+        for id in std::mem::take(&mut self.unread) {
+            self.looked.remove(&id);
+        }
         let before = now_ms() - REFRESH_MS / 2;
         let due: Vec<String> = self
             .projects
@@ -205,6 +211,7 @@ impl Teams {
         for id in due {
             self.read(&id, cx);
         }
+        self.follow(cx);
     }
 
     fn runtime(&self, project_id: &str) -> Option<&Runtime> {
@@ -550,8 +557,7 @@ impl Teams {
         let payload = json!({ "projectId": project_id, "messagesPerConversation": 1 });
         live::call(cx, "teamWorkspace.get", payload, move |this, answer, cx| {
             let Ok(answer) = answer else {
-                // Asked again with the next change of the server's data.
-                this.looked.remove(&project_id);
+                this.unread.push(project_id);
                 return;
             };
             let raw = text(&answer, "state");
