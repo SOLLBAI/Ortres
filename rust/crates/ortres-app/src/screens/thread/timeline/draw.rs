@@ -329,6 +329,7 @@ impl TimelineView {
             RowKind::Fold { fold, label } => self.fold(row, fold, label, cx),
             RowKind::MoreWork { count } => self.more_work(row, *count, cx),
             RowKind::Working(since) => self.working(*since),
+            RowKind::Plan => self.plan_card(row, cx),
             RowKind::Line(line) => {
                 let item = &row.item;
                 if item.str("type") == Some("error") && item.str("status") == Some("failed") {
@@ -918,7 +919,7 @@ impl TimelineView {
     }
 
     /// Opens or closes a long message of a person, or one that another agent sent.
-    fn toggle_message(&mut self, item: &Arc<str>, cx: &mut Context<Self>) {
+    pub(super) fn toggle_message(&mut self, item: &Arc<str>, cx: &mut Context<Self>) {
         self.list.pause_following_tail();
         if !self.open_messages.remove(item) {
             self.open_messages.insert(Arc::clone(item));

@@ -224,6 +224,10 @@ pub enum PageEvent {
     OpenThread(String),
     /// Say that something went wrong, and why.
     Failed(String, String),
+    /// Say that something is done, and what it is for.
+    Done(String, String),
+    /// Offer to stop this team, which cannot move while its members work.
+    StopBeforeMove(String),
 }
 
 impl EventEmitter<PageEvent> for Workspace {}

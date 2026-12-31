@@ -10,8 +10,8 @@ use ortres_shared::team_runtime::state::iso;
 use super::*;
 use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
 use crate::live::commands::DISPATCH_COMMAND;
-use crate::screens::agents::workspace::Workspace;
 use crate::screens::agents::workspace::queue::Change;
+use crate::screens::agents::workspace::{PageEvent, Workspace, document};
 
 const PROJECT: &str = "p1";
 const LAUNCH: &str = "orchestration.launchThread";
@@ -133,6 +133,10 @@ impl EnvironmentTransport for Server {
                 let request = text(&payload, "requestId").to_owned();
                 let holder = held.leases.entry(request).or_insert_with(|| client.clone());
                 Ok(json!({ "claimed": *holder == client }))
+            }
+            "agentProfiles.create" => {
+                let name = payload["name"].clone();
+                Ok(json!({ "profile": { "id": "p9", "name": name } }))
             }
             "vcs.refreshStatus" => Ok(json!({ "isRepo": held.is_git })),
             LAUNCH | DISPATCH_COMMAND | "vcs.removeWorktree" => {
@@ -399,4 +403,31 @@ fn a_page_adds_and_removes_a_card_and_asks_the_manager(cx: &mut TestAppContext) 
     assert_eq!(launches.len(), 1);
     let asked = text(&launches[0]["initialMessage"], "text");
     assert!(asked.contains("Members: Mia, Leo."));
+}
+
+#[gpui_kit::test]
+fn a_member_saved_as_a_profile_keeps_it(cx: &mut TestAppContext) {
+    let server = Server::start(team(), cx);
+    server.0.lock().unwrap().has_shell = true;
+    let workspace = cx.update(Workspace::shared);
+    cx.run_until_parked();
+    let said = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let heard = said.clone();
+    cx.update(|cx| {
+        cx.subscribe(&workspace, move |_, event: &PageEvent, _| {
+            heard.borrow_mut().push(event.clone());
+        })
+        .detach();
+    });
+    workspace.update(cx, |workspace, cx| workspace.save_as_profile("leo", cx));
+    cx.run_until_parked();
+    workspace.read_with(cx, |workspace, _| {
+        assert!(!workspace.is_saving_profile());
+        let leo = document::agent(workspace.doc(), "leo").unwrap();
+        assert_eq!(leo["profileId"], "p9");
+    });
+    assert!(matches!(
+        said.borrow().as_slice(),
+        [PageEvent::Done(title, _)] if title == "Saved as agent profile Leo"
+    ));
 }

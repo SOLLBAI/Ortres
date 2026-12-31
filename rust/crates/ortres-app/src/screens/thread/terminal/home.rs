@@ -3,7 +3,6 @@
 use gpui_kit::*;
 
 use super::tabs::TerminalTabs;
-use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::Theme;
 
 /// `DEFAULT_THREAD_TERMINAL_HEIGHT`
@@ -54,42 +53,16 @@ impl Render for InPanel {
 pub struct Drawer {
     tabs: Entity<TerminalTabs>,
     height: f32,
-    _subscriptions: [Subscription; 2],
+    _tabs: Subscription,
 }
 
 impl Drawer {
-    pub fn new(tabs: Entity<TerminalTabs>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(tabs: Entity<TerminalTabs>, cx: &mut Context<Self>) -> Self {
         let changed = cx.observe(&tabs, |_, _, cx| cx.notify());
-        let keys = cx.observe_keystrokes(|this, event, _, cx| this.shortcut(&event.keystroke, cx));
         Self {
             tabs,
             height: HEIGHT,
-            _subscriptions: [changed, keys],
-        }
-    }
-
-    fn shortcut(&mut self, keystroke: &Keystroke, cx: &mut Context<Self>) {
-        let held = keystroke.modifiers;
-        let modifiers = ModifierState {
-            control: held.control,
-            alt: held.alt,
-            shift: held.shift,
-            platform: held.platform,
-        };
-        let command = shortcuts::keymap(cx).command_for(
-            &keystroke.key,
-            modifiers,
-            ShortcutContext::default(),
-            cfg!(target_os = "macos"),
-        );
-        if command == Some("terminal.toggle") {
-            self.tabs.update(cx, |tabs, cx| {
-                if tabs.drawer_open {
-                    tabs.close_drawer(cx);
-                } else {
-                    tabs.open_drawer(cx);
-                }
-            });
+            _tabs: changed,
         }
     }
 }

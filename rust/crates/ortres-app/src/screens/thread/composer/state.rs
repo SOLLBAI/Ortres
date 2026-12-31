@@ -28,6 +28,7 @@ use super::thread_info::ThreadInfo;
 use crate::data::{ORCHESTRATION_OPERATE, PermissionStatus};
 use crate::live::Live;
 use crate::screens::thread::banners::state::Banners;
+use crate::screens::thread::git::bar::BranchBar;
 use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
 use crate::screens::thread::queue::stash;
 use crate::screens::thread::queue::state::Queue;
@@ -146,6 +147,8 @@ pub struct Composer {
     pub menu: Menu,
     pub requests: Requests,
     pub queue: Queue,
+    /// Where the thread works, drawn under the box.
+    pub strip: Option<Entity<BranchBar>>,
     pub banners: Banners,
     pub recalled: Option<Recalled>,
     _stash: Subscription,
@@ -182,6 +185,7 @@ impl Composer {
             menu: Menu::default(),
             requests: Requests::default(),
             queue: Queue::default(),
+            strip: None,
             banners: Banners::default(),
             recalled: None,
             _stash: stash_changes(window, cx),

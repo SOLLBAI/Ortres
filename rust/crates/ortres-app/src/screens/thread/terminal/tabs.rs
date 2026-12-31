@@ -16,7 +16,7 @@ use crate::data::TERMINAL_OPERATE;
 use crate::live::commands::{holds, notify_failure, reason};
 use crate::live::{self, Live};
 use crate::screens::thread::git::place::Place;
-use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::page::{Layout, PanelTab, ThreadContext, ThreadEvent};
 use crate::screens::thread::panel::details::items::preferences;
 use crate::shell::shortcuts;
 use crate::theme::Theme;
@@ -49,8 +49,25 @@ impl TerminalTabs {
         });
         let events = cx.subscribe(&context, |this, _, event, cx| {
             // A project action and the like show their terminal in the drawer.
-            if matches!(event, ThreadEvent::OpenPanel(PanelTab::Terminal)) {
-                this.open_drawer(cx);
+            match event {
+                ThreadEvent::OpenPanel(PanelTab::Terminal) => this.open_drawer(cx),
+                ThreadEvent::Command("terminal.toggle") if this.drawer_open => {
+                    this.close_drawer(cx);
+                }
+                ThreadEvent::Command("terminal.toggle") => this.open_drawer(cx),
+                ThreadEvent::Command("terminal.new") => {
+                    this.open_drawer(cx);
+                    this.open(cx);
+                }
+                ThreadEvent::Command("terminal.split") => {
+                    this.open_drawer(cx);
+                    this.split(false, cx);
+                }
+                ThreadEvent::Command("terminal.splitVertical") => {
+                    this.open_drawer(cx);
+                    this.split(true, cx);
+                }
+                _ => {}
             }
         });
         Self {
@@ -96,13 +113,22 @@ impl TerminalTabs {
     pub(super) fn open_drawer(&mut self, cx: &mut Context<Self>) {
         self.drawer_open = true;
         self.wants_first = true;
+        self.tell_layout(cx);
         self.focus_active(cx);
         cx.notify();
     }
 
     pub(super) fn close_drawer(&mut self, cx: &mut Context<Self>) {
         self.drawer_open = false;
+        self.tell_layout(cx);
         cx.notify();
+    }
+
+    /// The title bar's button shows whether the drawer is open.
+    fn tell_layout(&self, cx: &mut Context<Self>) {
+        if let Some(thread) = self.context.read(cx).thread_id().map(str::to_owned) {
+            Layout::set_drawer(&thread, self.drawer_open, cx);
+        }
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
@@ -244,6 +270,7 @@ impl TerminalTabs {
         // The drawer goes with its last terminal.
         if self.groups.is_empty() {
             self.drawer_open = false;
+            self.tell_layout(cx);
         }
         self.focus_active(cx);
         cx.notify();

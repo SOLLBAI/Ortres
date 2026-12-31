@@ -6,9 +6,8 @@ use std::time::Duration;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
-use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Disableable as _, Icon, WindowExt as _};
 use gpui_kit::*;
 
 use super::checkout::{Checkout, OnBranch, Request};
@@ -24,17 +23,9 @@ use crate::screens::thread::panel::details::row;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Spinner, SpinnerSize, Tooltip};
 
-/// Where the button stands: in the header, or as a row of the details panel.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Look {
-    Header,
-    Row,
-}
-
 pub struct GitActions {
     context: Entity<ThreadContext>,
     checkout: Option<Entity<Checkout>>,
-    look: Look,
     /// Recorded data has no connection to ask for permissions.
     recorded: bool,
     _checkout: Option<Subscription>,
@@ -43,12 +34,11 @@ pub struct GitActions {
 }
 
 impl GitActions {
-    pub fn new(context: Entity<ThreadContext>, look: Look, cx: &mut Context<Self>) -> Self {
+    pub fn new(context: Entity<ThreadContext>, cx: &mut Context<Self>) -> Self {
         let changed = cx.observe(&context, |this, _, cx| this.follow(cx));
         let mut this = Self {
             context,
             checkout: None,
-            look,
             recorded: false,
             _checkout: None,
             _context: changed,
@@ -61,10 +51,9 @@ impl GitActions {
     pub fn recorded(
         context: Entity<ThreadContext>,
         checkout: Entity<Checkout>,
-        look: Look,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mut this = Self::new(context, look, cx);
+        let mut this = Self::new(context, cx);
         this.checkout = Some(checkout);
         this.recorded = true;
         this
@@ -495,7 +484,6 @@ impl Render for GitActions {
         }
         let checkout = checkout.read(cx);
         let can_write = self.can_write(cx);
-        let wide = self.look == Look::Row;
         if checkout.local().is_some_and(|local| !local.is_repo) {
             let initializing = checkout.is_initializing();
             return Button::new("git-initialize")
@@ -536,49 +524,6 @@ impl Render for GitActions {
             _ => IconName::GitCommitHorizontal,
         };
         let has_menu = status.is_some() || checkout.error().is_some();
-        if wide {
-            return self.render_row(quick, icon, blocked, has_menu, &theme, cx);
-        }
-        let view = cx.entity();
-        let hint = blocked.clone().unwrap_or_else(|| quick.label.clone());
-        let main = Button::new("git-quick")
-            .icon(icon)
-            .label(quick.label.clone())
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Xs)
-            .disabled(blocked.is_some())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.run_quick(&quick.quick, window, cx);
-            }));
-        h_flex()
-            .id("git-actions")
-            .role(Role::Group)
-            .aria_label("Git actions")
-            .flex_shrink_0()
-            .rounded(theme.sizes.control_radius)
-            // An edit in a terminal publishes no status, so the pointer coming here asks.
-            .on_hover(cx.listener(|this, over: &bool, _, cx| {
-                if *over {
-                    this.refresh(cx);
-                }
-            }))
-            .child(
-                div()
-                    .id("git-quick-hint")
-                    // A disabled button takes no pointer, so its reason stands around it.
-                    .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-                    .child(main),
-            )
-            .child(
-                KitButton::new("git-options")
-                    .icon(IconName::ChevronDown)
-                    .ghost()
-                    .xsmall()
-                    .accessibility_label(strings::OPTIONS)
-                    .tooltip(strings::OPTIONS)
-                    .disabled(!has_menu)
-                    .dropdown_menu(move |menu, _, cx| view.read(cx).menu(&view, menu, cx)),
-            )
-            .into_any_element()
+        self.render_row(quick, icon, blocked, has_menu, &theme, cx)
     }
 }
