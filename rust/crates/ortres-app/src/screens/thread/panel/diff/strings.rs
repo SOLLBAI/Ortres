@@ -71,3 +71,6 @@ pub const SHOW_REST: &str = "Show unmodified lines";
 pub const FILE_CHANGED: &str =
     "This file changed since the diff was loaded. Refresh the diff to expand it.";
 pub const NO_CONTENTS: &str = "Diff file contents are unavailable for this selection.";
+pub const REPOSITORY: &str = "Repository: {name}";
+pub const ALL_REPOSITORIES: &str = "All repositories";
+pub const PROJECT_FOLDER: &str = "Project folder";

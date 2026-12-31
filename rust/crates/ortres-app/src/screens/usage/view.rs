@@ -6,6 +6,7 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_kit::component::popover::{Popover, PopoverState};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -457,24 +458,95 @@ impl UsageScreen {
 
     /// The web app's environment filter: which environments are counted, what each one says,
     /// and the model prices.
+    /// The environments to count. A popover, so that it stays open while they are picked.
     fn environment_menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.weak_entity();
         let limits = self.model.metric() == UsageMetric::Limits;
-        let chosen = self.model.selected_environment_ids.clone();
-        // What each row and the notes below say, taken as the header is drawn.
-        let rows: Vec<(String, String, String, bool)> = self
-            .model
-            .environment_statuses
-            .iter()
-            .map(|environment| {
-                (
-                    environment.environment_id.clone(),
-                    environment.label.clone(),
-                    self.model.provider_status(environment),
-                    environment.error.is_some(),
+        let selected = self.model.selected_environments();
+        let failed = !limits && selected.iter().any(|it| it.error.is_some());
+        let warning = failed.then(|| {
+            Icon::new(IconName::CircleAlert)
+                .size(px(14.))
+                .text_color(self.theme.colors.warning)
+        });
+        let trigger = KitButton::new("usage-environment")
+            .ghost()
+            .small()
+            .px_0()
+            .font_weight(FontWeight::MEDIUM)
+            .dropdown_caret(true)
+            .label(self.model.environment_filter_label());
+        let picker =
+            Popover::new("usage-environments")
+                .trigger(trigger)
+                .content(move |_, _, cx| {
+                    let popover = cx.entity().downgrade();
+                    view.update(cx, |this, cx| this.environment_list(popover, cx))
+                        .unwrap_or_else(|_| Empty.into_any_element())
+                });
+        h_flex().gap_1().child(picker).children(warning)
+    }
+
+    fn environment_list(
+        &self,
+        popover: WeakEntity<PopoverState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let limits = self.model.metric() == UsageMetric::Limits;
+        let chosen = self.model.selected_environment_ids.as_ref();
+        let everything = chosen.is_none();
+        let (quiet, red) = (self.quiet(), self.theme.colors.destructive);
+        let hover = self.theme.colors.accent;
+        let row = |id: SharedString, checked: bool| {
+            h_flex()
+                .id(id)
+                .gap_2()
+                .px_2()
+                .py_1()
+                .rounded_md()
+                .cursor_pointer()
+                .role(Role::MenuItemCheckBox)
+                .tab_index(0)
+                .hover(move |row| row.bg(hover))
+                .child(
+                    div()
+                        .w_4()
+                        .flex_none()
+                        .when(checked, |mark| mark.child(Icon::new(IconName::Check))),
                 )
-            })
-            .collect();
+        };
+        let all = row("usage-environment-all".into(), everything)
+            .aria_label(copy::ALL_ENVIRONMENTS)
+            .child(copy::ALL_ENVIRONMENTS)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.select_environment(None, !everything, cx);
+            }));
+        let environments = self.model.environment_statuses.iter().map(|environment| {
+            let id = environment.environment_id.clone();
+            let checked = chosen.is_none_or(|ids| ids.contains(&id));
+            let status = self.model.provider_status(environment);
+            let color = if environment.error.is_some() {
+                red
+            } else {
+                quiet
+            };
+            row(format!("usage-environment-{id}").into(), checked)
+                .aria_label(environment.label.clone())
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(environment.label.clone()),
+                )
+                .when(!limits, |row| {
+                    row.child(div().text_xs().text_color(color).child(status))
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.select_environment(Some(&id), !checked, cx);
+                }))
+        });
+        let environments: Vec<_> = environments.collect();
         let selected = self.model.selected_environments();
         let mut notes = Vec::new();
         if !limits {
@@ -498,73 +570,38 @@ impl UsageScreen {
                 );
             }
         }
-        let failed = !limits && selected.iter().any(|it| it.error.is_some());
-        let warning = failed.then(|| {
-            Icon::new(IconName::CircleAlert)
-                .size(px(14.))
-                .text_color(self.theme.colors.warning)
-        });
-        let (quiet, red) = (self.quiet(), self.theme.colors.destructive);
-        let trigger = KitButton::new("usage-environment")
-            .ghost()
-            .small()
-            .px_0()
-            .font_weight(FontWeight::MEDIUM)
-            .dropdown_caret(true)
-            .label(self.model.environment_filter_label())
-            .dropdown_menu(move |mut menu, _, _| {
-                let all = view.clone();
-                let everything = chosen.is_none();
-                menu = menu
-                    .item(
-                        PopupMenuItem::new(copy::ALL_ENVIRONMENTS)
-                            .checked(everything)
-                            .on_click(move |_, _, cx| {
-                                let _ = all.update(cx, |this, cx| {
-                                    this.select_environment(None, !everything, cx);
-                                });
-                            }),
-                    )
-                    .separator();
-                for (id, label, status, error) in &rows {
-                    let checked = chosen.as_ref().is_none_or(|ids| ids.contains(id));
-                    let (view, id) = (view.clone(), id.clone());
-                    let (label, status) = (label.clone(), status.clone());
-                    let color = if *error { red } else { quiet };
-                    menu = menu.item(
-                        PopupMenuItem::element(move |_, _| {
-                            h_flex()
-                                .gap_3()
-                                .child(div().flex_1().min_w_0().truncate().child(label.clone()))
-                                .when(!limits, |row| {
-                                    row.child(
-                                        div().text_xs().text_color(color).child(status.clone()),
-                                    )
-                                })
-                        })
-                        .checked(checked)
-                        .on_click(move |_, _, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                this.select_environment(Some(&id), !checked, cx);
-                            });
-                        }),
-                    );
-                }
-                for note in &notes {
-                    menu = menu.label(note.clone());
-                }
-                let view = view.clone();
-                menu.separator()
-                    .item(
-                        PopupMenuItem::new(copy::MODEL_PRICES).on_click(move |_, _, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                let screen = this.limits_screen(cx);
-                                screen.update(cx, LimitsScreen::open_prices);
-                            });
-                        }),
-                    )
-            });
-        h_flex().gap_1().child(trigger).children(warning)
+        let prices = h_flex()
+            .id("usage-model-prices")
+            .px_2()
+            .py_1()
+            .pl_8()
+            .rounded_md()
+            .cursor_pointer()
+            .role(Role::MenuItem)
+            .tab_index(0)
+            .hover(move |row| row.bg(hover))
+            .child(copy::MODEL_PRICES)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let _ = popover.update(cx, |popover, cx| popover.dismiss(window, cx));
+                let screen = this.limits_screen(cx);
+                screen.update(cx, LimitsScreen::open_prices);
+            }));
+        let line = || div().h(px(1.)).my_1().bg(self.theme.colors.border);
+        v_flex()
+            .min_w(px(220.))
+            .max_w(px(320.))
+            .text_sm()
+            .child(all)
+            .child(line())
+            .children(environments)
+            .children(
+                notes
+                    .into_iter()
+                    .map(|note| div().px_2().py_1().child(self.small(note))),
+            )
+            .child(line())
+            .child(prices)
+            .into_any_element()
     }
 
     fn header(&self, narrow: bool, cx: &mut Context<Self>) -> Div {

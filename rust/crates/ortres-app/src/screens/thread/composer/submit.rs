@@ -17,12 +17,14 @@ use ortres_shared::composer_context_references::{
     composer_context_references_to_labels,
 };
 use ortres_shared::js_text::{en_us_integer, js_trim};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::draft::{Notice, Outgoing, used_contexts};
 use super::send::{Launch, Message, SendError, deliver, launch, not_connected};
 use super::state::{BoxId, Composer};
 use super::strings as copy;
+use crate::live::commands::dispatch;
+use crate::screens::pull_requests::detail::model::parse_change_request_url;
 
 /// `PROVIDER_SEND_TURN_MAX_INPUT_CHARS`, in UTF-16 units.
 pub const MAX_INPUT_CHARS: usize = 120_000;
@@ -259,6 +261,15 @@ impl Composer {
         cx.notify();
     }
 
+    /// The checked-out pull request, while the new thread still starts on its branch.
+    fn checkout_to_link(&self, project: &str, cx: &App) -> Option<String> {
+        let mark = self.checked_out.as_ref()?;
+        let context = self.context()?;
+        let branch = context.read(cx).new_thread().branch.clone();
+        (mark.project == project && branch.as_deref() == Some(mark.branch.as_str()))
+            .then(|| mark.url.clone())
+    }
+
     #[expect(clippy::too_many_arguments, reason = "all of it is one message")]
     fn launch(
         &mut self,
@@ -280,6 +291,7 @@ impl Composer {
         let runtime_mode = self.runtime_mode(cx);
         let profile = self.picks.profile.clone();
         let workspace = self.new_workspace(&project, cx);
+        let link = self.checkout_to_link(project.id(), cx);
         let environment_id = self
             .config(cx)
             .and_then(|config| {
@@ -311,6 +323,10 @@ impl Composer {
                 this.sent(result, window, cx);
                 if started && let Ok(thread_id) = opened {
                     this.new_thread_id = None;
+                    this.checked_out = None;
+                    if let Some(url) = link {
+                        link_pull_request(&thread_id, &url, cx);
+                    }
                     if !stay {
                         crate::shell::navigate(format!("/{environment_id}/{thread_id}"), cx);
                     }
@@ -460,4 +476,22 @@ fn replying(record: &Value, prompt: &str) -> String {
         return prompt.to_owned();
     }
     format!("{} {prompt}", format_composer_context_reference(record))
+}
+
+/// Links the thread that just started to the pull request it was checked out for. It is a
+/// convenience: a refusal leaves the thread as it is.
+fn link_pull_request(thread_id: &str, url: &str, cx: &mut Context<Composer>) {
+    let Some((host, repository, number)) = parse_change_request_url(url) else {
+        return;
+    };
+    let command = json!({
+        "type": "thread.pull-request.link",
+        "threadId": thread_id,
+        "host": host,
+        "repository": repository.to_lowercase(),
+        "number": number,
+        "url": url,
+        "source": "manual",
+    });
+    dispatch(cx, command, |_, _, _| {});
 }
