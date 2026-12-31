@@ -969,7 +969,7 @@ impl Render for SearchScreen {
                 }
             })
             .text_color(colors.foreground)
-            .text_size(self.theme.typography.interface_size)
+            .text_size(rems(1.))
             .track_focus(&self.focus)
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
                 this.key(SearchKey::ArrowUp, cx);

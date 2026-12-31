@@ -2,6 +2,9 @@
 //! (F5, #4147). The top bar is 40px high; what the items do is handled by the
 //! shell, which maps each action to a route, a command, or a window action.
 
+use gpui_kit::Action;
+use gpui_kit::component::input;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuId {
     File,
@@ -42,6 +45,18 @@ pub enum EditAction {
 }
 
 impl EditAction {
+    /// What the field with the focus listens to.
+    pub fn action(self) -> Box<dyn Action> {
+        match self {
+            EditAction::Undo => Box::new(input::Undo),
+            EditAction::Redo => Box::new(input::Redo),
+            EditAction::Cut => Box::new(input::Cut),
+            EditAction::Copy => Box::new(input::Copy),
+            EditAction::Paste => Box::new(input::Paste),
+            EditAction::SelectAll => Box::new(input::SelectAll),
+        }
+    }
+
     /// The web `document.execCommand` name.
     pub fn command(self) -> &'static str {
         match self {

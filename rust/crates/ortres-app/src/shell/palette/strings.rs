@@ -47,5 +47,7 @@ pub const OPEN_CHANGES: &str = "Open changes";
 pub const GO_TO_FILE: &str = "Go to file";
 pub const SEARCH_CONTENTS: &str = "Search project contents";
 pub const NEW_PROJECT: &str = "New project";
+pub const ADD_PROJECT: &str = "Add project";
+pub const CLONE_REPOSITORY: &str = "Clone repository";
 pub const IN_MESSAGES: &str = "In messages";
 pub const MANAGE_PLUGINS: &str = "Manage plugins";
