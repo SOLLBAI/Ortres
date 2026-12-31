@@ -21,6 +21,7 @@ use super::{
 use crate::live;
 use crate::screens::thread::panel::shared::failure;
 use crate::theme::Theme;
+use crate::ui::Control as _;
 use crate::ui::{Spinner, SpinnerSize, Tooltip};
 
 /// `PROJECT_PATH_SEARCH_DEBOUNCE_MS` and `PROJECT_CONTENT_SEARCH_DEBOUNCE_MS`.
@@ -651,6 +652,9 @@ impl SearchScreen {
                     highlighted_line_segments(&matched.line_content, &matched.match_ranges);
                 div()
                     .id(("content-row", index))
+                    .role(Role::ListBoxOption)
+                    .aria_label(matched.line_content.clone())
+                    .aria_selected(selected)
                     .h_7()
                     .w_full()
                     .flex()
@@ -741,6 +745,9 @@ impl SearchScreen {
         let hovered = item.path.clone();
         div()
             .id(("file-row", at))
+            .role(Role::ListBoxOption)
+            .aria_label(item.path.clone())
+            .aria_selected(active)
             .h(FILE_ROW)
             .flex()
             .items_center()

@@ -25,6 +25,7 @@ use super::strings;
 use crate::screens::thread::panel::shared::{code_column, code_font};
 use crate::screens::thread::panel::tree::step;
 use crate::theme::{Appearance, Theme};
+use crate::ui::Control as _;
 use crate::ui::input::textarea_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, TextareaField};
 
@@ -735,12 +736,12 @@ impl DiffView {
                     .min_w_0()
                     .truncate()
                     .text_color(theme.colors.code_foreground)
-                    .map(|name| match open {
-                        Some(open) => name
-                            .cursor_pointer()
-                            .hover(|name| name.text_color(theme.colors.primary))
+                    .map(|part| match open {
+                        Some(open) => part
+                            .control(Role::Link, name.clone(), cx)
+                            .hover(|part| part.text_color(theme.colors.primary))
                             .on_click(move |_, window, cx| open(&path, window, cx)),
-                        None => name,
+                        None => part,
                     })
                     .child(name),
             )

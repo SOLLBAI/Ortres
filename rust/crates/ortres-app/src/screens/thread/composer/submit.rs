@@ -168,7 +168,10 @@ impl Composer {
         self.recalled = None;
         self.menu.close();
         let Some(thread_id) = self.thread_id().map(str::to_owned) else {
-            self.launch(text, title_seed, context, model_selection, outgoing, cx);
+            match self.picks.fanout.clone() {
+                Some(models) => self.launch_many(text, title_seed, context, models, outgoing, cx),
+                None => self.launch(text, title_seed, context, model_selection, outgoing, cx),
+            }
             return;
         };
         let fresh_context = outgoing.fresh_session && can_start_fresh;
@@ -191,7 +194,12 @@ impl Composer {
         self.ask(cx, |data| deliver(data, message), Self::sent);
     }
 
-    fn sent(&mut self, result: Result<(), SendError>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn sent(
+        &mut self,
+        result: Result<(), SendError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let draft = self.draft(&BoxId::Thread, window, cx);
         match result {
             Ok(()) => {
@@ -235,6 +243,7 @@ impl Composer {
             None => uuid_v4(),
         };
         let runtime_mode = self.runtime_mode(cx);
+        let profile = self.picks.profile.clone();
         let workspace = self.new_workspace(&project, cx);
         let environment_id = self
             .config(cx)
@@ -258,6 +267,7 @@ impl Composer {
                     runtime_mode,
                     context,
                     workspace,
+                    profile,
                 };
                 launch(data, message).await
             },

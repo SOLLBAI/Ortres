@@ -173,6 +173,7 @@ impl Composer {
             .child(self.model_button(cx))
             .children(self.effort_button(cx))
             .children(self.mode_button(cx))
+            .children(self.profile_button(cx))
             .into_any_element()
     }
 
@@ -192,7 +193,12 @@ impl Composer {
         let popup = is_open.then(|| self.model_list(cx));
         let is_loading = self.is_loading();
         let is_pending = is_loading || self.config(cx).is_none();
-        let label = match self.model_name(cx) {
+        let several = self.picks.fanout.as_ref().map(Vec::len);
+        let several = several.filter(|_| self.thread_id().is_none());
+        let label = match several
+            .map(|count| format!("{count} models"))
+            .or_else(|| self.model_name(cx))
+        {
             Some(name) => name,
             None if is_pending => "…".to_owned(),
             None => copy::NO_MODELS.to_owned(),
@@ -651,9 +657,12 @@ impl Composer {
         let (colors, sizes) = (theme.colors, theme.sizes);
         let selection = self.selection(cx);
         let rows = models.into_iter().enumerate().map(|(index, model)| {
-            let is_selected = selection.as_ref().is_some_and(|held| {
-                text(held, "instanceId") == Some(&model.instance_id)
-                    && text(held, "model") == Some(&model.slug)
+            let fanned = self.is_fanned_out(&model.instance_id, &model.slug);
+            let is_selected = fanned.unwrap_or_else(|| {
+                selection.as_ref().is_some_and(|held| {
+                    text(held, "instanceId") == Some(&model.instance_id)
+                        && text(held, "model") == Some(&model.slug)
+                })
             });
             let provider = &model.searchable.provider_display_name;
             div()
@@ -681,8 +690,12 @@ impl Composer {
                 .when(is_selected, |row| {
                     row.child(Icon::new(IconName::Check).size(px(14.)))
                 })
-                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                     let (instance_id, slug) = (model.instance_id.clone(), model.slug.clone());
+                    if event.modifiers().shift && this.thread_id().is_none() {
+                        this.toggle_model(&instance_id, &slug, window, cx);
+                        return;
+                    }
                     this.pick_model(instance_id, slug, window, cx);
                 }))
         });
@@ -870,10 +883,13 @@ impl Composer {
                 unavailable,
             ),
         };
-        let selection = self.selection(cx);
-        let is_selected = selection.is_some_and(|held| {
-            text(&held, "instanceId") == Some(instance_id) && text(&held, "model") == Some(slug)
+        let fanned = self.is_fanned_out(instance_id, slug);
+        let is_selected = fanned.unwrap_or_else(|| {
+            self.selection(cx).is_some_and(|held| {
+                text(&held, "instanceId") == Some(instance_id) && text(&held, "model") == Some(slug)
+            })
         });
+        let (toggled_instance, toggled_slug) = (instance_id.to_owned(), slug.to_owned());
         let favorite = json!({ "setModelFavorites": [{
             "provider": instance_id, "model": slug, "favorite": !is_favorite,
         }] });
@@ -906,7 +922,11 @@ impl Composer {
             .when(unavailable.is_none(), |row| {
                 row.cursor_pointer()
                     .hover(|row| row.bg(over))
-                    .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if event.modifiers().shift && this.thread_id().is_none() {
+                            this.toggle_model(&toggled_instance, &toggled_slug, window, cx);
+                            return;
+                        }
                         this.pick_line(index, window, cx);
                     }))
             })
