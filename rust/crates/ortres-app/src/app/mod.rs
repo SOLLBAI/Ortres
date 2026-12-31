@@ -10,9 +10,11 @@ pub mod local_server;
 pub mod own_server;
 mod start;
 pub mod tray;
+pub mod update;
+pub mod update_offer;
 pub mod window;
 
-pub use start::start;
+pub use start::{report, start};
 
 use std::ffi::OsStr;
 use std::process::{Command, Stdio};

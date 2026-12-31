@@ -11,6 +11,8 @@ mod icon;
 
 use gpui_kit::*;
 use icon::TrayIcon;
+
+use super::update_offer::Label;
 use tokio::sync::mpsc::unbounded_channel;
 
 // The words of the desktop app's tray menu.
@@ -21,6 +23,8 @@ const QUIT_LABEL: &str = "Quit Ortres";
 #[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub enum TrayCommand {
     Open,
+    /// The entry of the menu about a new version.
+    Update,
     Quit,
 }
 
@@ -54,11 +58,19 @@ pub fn start(cx: &mut App) {
         while let Some(command) = commands.recv().await {
             cx.update(|cx| match command {
                 TrayCommand::Open => super::window::open(cx),
+                TrayCommand::Update => super::update_offer::click(cx),
                 TrayCommand::Quit => cx.quit(),
             });
         }
     })
     .detach();
+}
+
+/// The entry about a new version is in the menu only while there is something to say.
+pub fn set_update(label: Option<Label>, cx: &mut App) {
+    if let Some(tray) = cx.try_global::<Tray>() {
+        tray.0.set_update(label.as_ref());
+    }
 }
 
 /// Whether the user can see the icon.

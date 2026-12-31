@@ -2,7 +2,7 @@
 
 use gpui_kit::*;
 
-use super::tray;
+use super::{tray, update_offer};
 use crate::screens::{add_project, settings, thread};
 use crate::shell::{self, Shell};
 
@@ -97,6 +97,9 @@ fn opened_window(window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App) {
     if let Some(page) = page {
         shell::navigate(page, cx);
     }
-    // The shell starts this on a new connection, which a reopened window does not see.
-    let _ = window.update(cx, |_, window, cx| add_project::clones::watch(window, cx));
+    let _ = window.update(cx, |_, window, cx| {
+        update_offer::drawn(window);
+        // The shell starts this on a new connection, which a reopened window does not see.
+        add_project::clones::watch(window, cx);
+    });
 }
