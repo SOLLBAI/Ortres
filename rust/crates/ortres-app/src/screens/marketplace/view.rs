@@ -3,10 +3,8 @@
 use std::collections::{HashMap, VecDeque};
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::button::Button as KitButton;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -30,8 +28,8 @@ use crate::shell::Kept;
 use crate::theme::Theme;
 use crate::ui::Control as _;
 use crate::ui::{
-    Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog, Empty,
-    EmptyMediaVariant, InputField, Spinner, Switch,
+    Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Dialog, Empty,
+    EmptyMediaVariant, InputField, Spinner, Switch, gitlab_icon, slack_icon,
 };
 
 /// Collects the calls `apply_ui` asks for, to send them afterwards.
