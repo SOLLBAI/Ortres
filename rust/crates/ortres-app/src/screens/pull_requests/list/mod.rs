@@ -1137,6 +1137,7 @@ impl Kept for PullRequestList {
 
 impl Render for PullRequestList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let chips = self.chips(cx);
         let screen = cx.entity().downgrade();
         let chips = parts::filter_chips(chips, move |_, _, cx| {

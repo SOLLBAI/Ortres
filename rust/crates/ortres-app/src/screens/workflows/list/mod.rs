@@ -26,7 +26,7 @@ use crate::screens::workflows::run::model::{self, AgentShell, Detail, ListTab, N
 use crate::screens::workflows::run::{
     self, FeedEvent, PaneChange, PaneState, PaneTab, RunFeed, RunPane, chip, state_word,
 };
-use crate::shell::Shell;
+use crate::shell::{Guarded, Proceed, Shell};
 use crate::theme::Theme;
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, Choice, Empty, EmptyMediaVariant, InlineButton,
@@ -51,7 +51,7 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
     let run = route.query_value("run");
     let file = route.query_value("file");
     let definitions = file.is_some() || route.query_value("definitions").as_deref() == Some("true");
-    shell.view(
+    shell.guarded_view(
         "main",
         format!("workflows {search}"),
         window,
@@ -532,6 +532,21 @@ impl WorkflowsPage {
         cx.notify();
     }
 
+    /// What the page was last drawn with.
+    #[cfg(test)]
+    pub fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
+    #[cfg(test)]
+    pub fn begin_draft(&mut self, cx: &mut Context<Self>) {
+        self.open_definitions(None, cx);
+        if let Some((definitions, ..)) = &self.definitions {
+            definitions.update(cx, |it, _| it.begin_draft());
+        }
+        cx.notify();
+    }
+
     /// The breadcrumb asks the editor first, which asks about a draft.
     fn leave(&mut self, to: Leave, cx: &mut Context<Self>) {
         if let Some((definitions, ..)) = &self.definitions {
@@ -553,6 +568,20 @@ impl WorkflowsPage {
                 cx.notify();
             });
         }));
+    }
+}
+
+/// `useBlocker` of `WorkflowDefinitionEditor`.
+impl Guarded for WorkflowsPage {
+    fn unsaved(&self, cx: &App) -> bool {
+        let definitions = self.definitions.as_ref();
+        definitions.is_some_and(|(it, ..)| it.read(cx).dirty(cx))
+    }
+
+    fn ask_leave(&mut self, go: Proceed, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some((definitions, ..)) = &self.definitions {
+            definitions.update(cx, |it, cx| it.ask_away(go, cx));
+        }
     }
 }
 
@@ -1028,6 +1057,7 @@ fn loading(text: &'static str, theme: &Theme) -> AnyElement {
 
 impl Render for WorkflowsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let width = window.viewport_size().width;
         let theme = self.theme.clone();
         let data = Live::get(cx).and_then(Live::data).is_some();

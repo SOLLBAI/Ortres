@@ -14,6 +14,7 @@ use super::strings;
 use crate::live::{self, Live};
 use crate::screens::thread::panel::shared::failure;
 use crate::screens::workflows::run::pressable;
+use crate::shell::Proceed;
 use crate::theme::Theme;
 use crate::ui::{AlertDialog, Button, ButtonSize, ButtonVariant, InputField, InputSize};
 
@@ -123,6 +124,8 @@ pub struct Definitions {
     deleting: bool,
     confirm_delete: bool,
     leaving: Option<Leave>,
+    /// Where the person was going, away from the page, when it asked about the draft.
+    away: Option<Proceed>,
     revision: u64,
 }
 
@@ -154,6 +157,7 @@ impl Definitions {
             deleting: false,
             confirm_delete: false,
             leaving: None,
+            away: None,
             revision: 0,
         }
     }
@@ -165,6 +169,13 @@ impl Definitions {
             files: serde_json::from_value(files).ok(),
             ..Self::empty(theme, None)
         }
+    }
+
+    /// A new file that is not on disk yet, so its draft counts as changes.
+    #[cfg(test)]
+    pub(super) fn begin_draft(&mut self) {
+        self.files = Some(Files::default());
+        self.open = Some("new.ts".into());
     }
 
     pub fn file(&self) -> Option<&str> {
@@ -198,7 +209,7 @@ impl Definitions {
         );
     }
 
-    fn dirty(&self, cx: &App) -> bool {
+    pub(super) fn dirty(&self, cx: &App) -> bool {
         self.surface
             .as_ref()
             .is_some_and(|it| it.editor.read(cx).value().as_ref() != it.baseline.as_str())
@@ -228,6 +239,11 @@ impl Definitions {
         } else {
             self.go(to, cx);
         }
+    }
+
+    pub(super) fn ask_away(&mut self, go: Proceed, cx: &mut Context<Self>) {
+        self.away = Some(go);
+        cx.notify();
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
@@ -769,6 +785,7 @@ impl Definitions {
             let _ = view.update(cx, |this, cx| {
                 this.confirm_delete = false;
                 this.leaving = None;
+                this.away = None;
                 cx.notify();
             });
         };
@@ -790,7 +807,7 @@ impl Definitions {
                 }
             });
         let leave = AlertDialog::new("workflow-leave")
-            .open(self.leaving.is_some())
+            .open(self.leaving.is_some() || self.away.is_some())
             .title(strings::LEAVE_WITHOUT_SAVING)
             .cancel_label(strings::CANCEL)
             .confirm_label(strings::CONFIRM)
@@ -800,7 +817,10 @@ impl Definitions {
                 let view = cx.weak_entity();
                 move |_, _, cx| {
                     let _ = view.update(cx, |this, cx| {
-                        if let Some(to) = this.leaving {
+                        if let Some(go) = this.away.take() {
+                            this.open(None, cx);
+                            cx.defer(go);
+                        } else if let Some(to) = this.leaving {
                             this.go(to, cx);
                         }
                     });
@@ -812,6 +832,7 @@ impl Definitions {
 
 impl Render for Definitions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         self.follow_file(window, cx);
         let refused = self.refusal.as_ref().filter(|it| it.at == self.open);
         let between = match (refused, &self.files) {

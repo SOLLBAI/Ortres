@@ -344,6 +344,7 @@ impl ThreadPage {
 
 impl Render for ThreadPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let theme = Theme::installed(cx);
         let sizes = theme.sizes;
         let context = self.context.read(cx);

@@ -111,6 +111,7 @@ impl MarkdownEditor {
 
 impl Render for MarkdownEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let colors = &self.theme.colors;
         let value = self.textarea.read(cx).value(cx);
         let body = if self.preview {

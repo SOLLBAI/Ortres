@@ -7,6 +7,16 @@
 
 use super::route::{Route, ThreadRouteTarget};
 
+/// One way of going somewhere. Every change of the route is one of these.
+#[derive(Clone, Debug)]
+pub enum Step {
+    Open(Route),
+    Replace(Route),
+    Back,
+    Forward,
+    CloseModal,
+}
+
 #[derive(Clone, Debug)]
 pub struct Navigator {
     history: Vec<Route>,
@@ -65,6 +75,17 @@ impl Navigator {
 
     pub fn modal_return_thread_target(&self) -> Option<&ThreadRouteTarget> {
         self.modal_return_thread_target.as_ref()
+    }
+
+    /// The route after `step`, or `None` when there is nowhere to go.
+    pub fn step(&mut self, step: &Step) -> Option<Route> {
+        match step {
+            Step::Open(route) => Some(self.navigate(route.clone())),
+            Step::Replace(route) => Some(self.replace(route.clone())),
+            Step::Back => self.back(),
+            Step::Forward => self.forward(),
+            Step::CloseModal => self.close_modal(),
+        }
     }
 
     /// Navigate to a new route, dropping the forward entries of the previous

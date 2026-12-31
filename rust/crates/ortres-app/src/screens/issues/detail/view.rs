@@ -23,6 +23,7 @@ use crate::screens::pull_requests::detail::parts::{
     avatar, edit_button, icon, state_look, text_link,
 };
 use crate::screens::pull_requests::detail::{label_chip, now_ms, section_heading};
+use crate::theme::Theme;
 use crate::ui::markdown::{MarkdownOptions, markdown_view};
 use crate::ui::{
     Alert, AlertVariant, Button, ButtonSize, ButtonVariant, Empty, Failed, IconButton, InputField,
@@ -692,6 +693,7 @@ impl IssueScreen {
 
 impl Render for IssueScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.theme = Theme::installed(cx).clone();
         let Some(detail) = self.detail.value.clone() else {
             return if self.connected && self.detail.pending {
                 self.loading()
