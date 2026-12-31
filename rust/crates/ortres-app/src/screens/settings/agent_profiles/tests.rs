@@ -82,14 +82,17 @@ fn draft_fields_trim_omit_empty_and_keep_the_stored_model_and_accent_color() {
     assert_eq!(fields.instructions, "");
     let stored = AgentProfile {
         accent_color: Some("#fff".to_owned()),
-        model_selection: Some("gpt".to_owned()),
+        model_selection: Some(json!({ "model": "gpt", "instanceId": "codex" })),
         runtime_mode: Some("auto".to_owned()),
         ..profile("Rev", false)
     };
     let mut draft = profile_to_draft(&stored);
     draft.runtime_mode = "auto".to_owned();
     let fields = draft_to_fields(&draft);
-    assert_eq!(fields.model_selection.as_deref(), Some("gpt"));
+    assert_eq!(
+        fields.to_input()["modelSelection"],
+        json!({ "model": "gpt", "instanceId": "codex" })
+    );
     assert_eq!(fields.accent_color.as_deref(), Some("#fff"));
     assert_eq!(fields.runtime_mode.as_deref(), Some("auto"));
     assert_eq!(
@@ -375,7 +378,7 @@ fn the_status_line_names_the_model_and_hidden_instructions() {
             _ => None,
         })
         .unwrap();
-    profile.model_selection = Some("model-a".to_owned());
+    profile.model_selection = Some(json!({ "model": "model-a", "instanceId": "codex" }));
     profile.instructions_visible = false;
     assert_eq!(
         view::status_words(&profile),
@@ -446,4 +449,33 @@ fn renders_loading_empty_failed_no_access_and_editor_states_in_light_and_dark(
         }
     }
     assert!(cx.update(|cx| cx.windows().is_empty()));
+}
+
+#[test]
+fn fields_hold_no_more_than_the_web_allows() {
+    assert!(fits("abcd", 4));
+    assert!(!fits("abcde", 4));
+    assert!(!fits("🤖🤖🤖", 4), "an emoji counts twice");
+}
+
+#[test]
+fn the_server_decides_what_the_page_shows() {
+    let loading = AgentProfilesModel::from_server(&ServerState::Ready, "Box", true, None, None);
+    assert_eq!(loading.environments[0].load, EnvironmentLoad::Loading);
+    let failed = AgentProfilesModel::from_server(
+        &ServerState::Ready,
+        "Box",
+        true,
+        None,
+        Some("no".to_owned()),
+    );
+    assert_eq!(
+        failed.environments[0].load,
+        EnvironmentLoad::Failed("no".to_owned())
+    );
+    let listed = json!({ "profiles": [], "issues": [], "directory": "profiles" });
+    let mut model =
+        AgentProfilesModel::from_server(&ServerState::Ready, "Box", false, Some(&listed), None);
+    assert!(!model.can_create());
+    assert!(!model.follow(model.clone()));
 }

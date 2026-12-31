@@ -253,6 +253,8 @@ impl RenderOnce for Dialog {
             .id(ElementId::Name(backdrop_id.into()))
             .absolute()
             .inset_0()
+            // A click beside the dialog must not reach the page under it.
+            .occlude()
             .flex()
             .items_center()
             .justify_center()
