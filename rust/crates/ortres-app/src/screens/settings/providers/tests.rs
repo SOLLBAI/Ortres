@@ -501,3 +501,17 @@ fn a_setup_waits_for_its_own_installation_and_sign_in_page() {
         "Downloading 1.5 of 3.0 MB."
     );
 }
+
+#[test]
+fn a_generator_shows_the_mark_of_its_service() {
+    use super::generators::{brand, matches_model};
+    let of = |url| brand("openaiCompatible", url);
+    assert_eq!(of("https://openrouter.ai/api/v1"), "openrouter");
+    assert_eq!(of("https://api.llmgateway.io/v1"), "llmgateway");
+    assert_eq!(of("https://api.openai.com/v1"), "openai");
+    assert_eq!(of("http://localhost:11434/v1"), "ollama");
+    assert_eq!(of("https://notopenrouter.ai/v1"), "openaiCompatible");
+    assert_eq!(brand("anthropic", ""), "anthropic");
+    assert!(matches_model("meta/llama-3", "Llama 3", "llama"));
+    assert!(!matches_model("meta/llama-3", "Llama 3", "qwen"));
+}

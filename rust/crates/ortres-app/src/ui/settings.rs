@@ -348,6 +348,7 @@ impl RenderOnce for SettingsUnavailableGroup {
 pub struct SettingsRow {
     id: SharedString,
     title: SharedString,
+    title_prefix: Option<AnyElement>,
     title_suffix: Option<AnyElement>,
     description: Option<SharedString>,
     status: Option<SharedString>,
@@ -367,6 +368,7 @@ impl SettingsRow {
         Self {
             id: id.into(),
             title: title.into(),
+            title_prefix: None,
             title_suffix: None,
             description: None,
             status: None,
@@ -383,6 +385,12 @@ impl SettingsRow {
     }
 
     /// Shown on the title line after the title, such as a version number.
+    /// A mark before the title; the description is indented to line up with the title.
+    pub fn title_prefix(mut self, prefix: impl IntoElement) -> Self {
+        self.title_prefix = Some(prefix.into_any_element());
+        self
+    }
+
     pub fn title_suffix(mut self, suffix: impl IntoElement) -> Self {
         self.title_suffix = Some(suffix.into_any_element());
         self
@@ -460,6 +468,7 @@ impl RenderOnce for SettingsRow {
             .flex_1()
             .flex_basis(px(0.))
             .min_w(px(200.));
+        let indented = self.title_prefix.is_some();
         let mut title = div()
             .flex()
             .items_center()
@@ -469,6 +478,7 @@ impl RenderOnce for SettingsRow {
             .line_height(px(20.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(cx.theme().foreground)
+            .children(self.title_prefix)
             .child(self.title)
             .children(self.title_suffix);
         if shows_marker {
@@ -491,6 +501,7 @@ impl RenderOnce for SettingsRow {
             text = text.child(
                 div()
                     .max_w(px(672.))
+                    .when(indented, |it| it.pl(px(22.)))
                     .text_xs()
                     .line_height(px(18.))
                     .text_color(cx.theme().muted_foreground)
