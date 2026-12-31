@@ -549,10 +549,19 @@ pub struct Theme {
 
 impl gpui_kit::Global for Theme {}
 
+pub fn dialog_backdrop(background: Hsla, dark: bool) -> Hsla {
+    background.opacity(if dark { 0.64 } else { 0.6 })
+}
+
 impl Theme {
     /// The theme that [`apply_to_gpui_kit`] last installed.
     pub fn installed(cx: &gpui_kit::App) -> &Self {
         cx.global::<Self>()
+    }
+
+    /// The shade over the page behind a dialog: `dialog-backdrop` of the web, without its blur.
+    pub fn dialog_backdrop(&self) -> Hsla {
+        dialog_backdrop(self.colors.background, self.appearance == Appearance::Dark)
     }
 
     pub fn resolve(

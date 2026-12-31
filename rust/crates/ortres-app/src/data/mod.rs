@@ -512,6 +512,14 @@ impl Data {
         .await
     }
 
+    /// `workflows.subscribe`: the workflows, their runs and the questions they ask.
+    pub async fn subscribe_workflows(
+        &self,
+        environment_id: Option<&str>,
+    ) -> Result<StreamWatch, DataError> {
+        subscriptions::watch(self, environment_id, "workflows.subscribe", json!({})).await
+    }
+
     /// `subscribeWorktreeSetup`: setup progress for a worktree.
     pub async fn subscribe_worktree_setup(
         &self,
