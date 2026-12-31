@@ -21,16 +21,6 @@ gpui-kit = { version = "=1.2.0", default-features = false, features = [
 ortres-client = { path = "../ortres-client" }
 ortres-paths = { path = "../ortres-paths" }
 ortres-shared = { path = "../ortres-shared" }
-ortres-types = { path = "../ortres-types", features = [
-  "orchestration",
-  "server",
-  "projects",
-  "filesystem",
-  "vcs",
-  "preview",
-  "pull-requests",
-  "peer-links",
-] }
 serde_json = { version = "1", features = ["preserve_order"] }
 tokio = { version = "1", default-features = false, features = ["rt", "sync", "time"] }
 thiserror = "2.0"
@@ -56,7 +46,6 @@ gpui-kit = { version = "=1.2.0", default-features = false, features = [
   "component",
   "test-support",
 ] }
-ortres-protocol = { path = "../ortres-protocol" }
 tokio = { version = "1", default-features = false, features = ["macros", "rt", "sync", "time"] }
 
 [lints.rust]

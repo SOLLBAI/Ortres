@@ -182,8 +182,8 @@ mod tests {
         assert_eq!(spinner.size, SpinnerSize::Md);
         assert_eq!(spinner.tone, SpinnerTone::Current);
         assert!(spinner.visible);
-        assert!(!spinner.visible(false).visible);
         assert_eq!(spinner.label, "Loading");
+        assert!(!spinner.visible(false).visible);
     }
 
     #[test]

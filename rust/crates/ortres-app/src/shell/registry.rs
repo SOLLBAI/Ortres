@@ -81,7 +81,7 @@ const fn title_menu(menu: MenuId, label: &'static str) -> MenuEntry {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug)]
 pub struct ScreenSpec {
     pub id: &'static str,
     /// Folder under `src/screens/` (or `src/shell/` for shell overlays), matching the issue Where path.

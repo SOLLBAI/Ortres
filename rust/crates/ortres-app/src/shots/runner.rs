@@ -18,7 +18,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gpui_kit::assets::AllAssets;
-use gpui_kit::{AnyView, App, Context, IntoElement, Render, Window, div};
+use gpui_kit::{
+    AnyView, AppContext as _, Context, IntoElement, ParentElement as _, Render, Styled as _,
+    TaskExt as _, Window, div,
+};
 use ortres_app::theme::{Theme, apply_to_gpui_kit};
 use serde_json::Value;
 
@@ -197,8 +200,8 @@ fn capture(
 ) -> Result<(u64, u64), String> {
     use std::sync::Arc;
 
+    use gpui_kit::HeadlessAppContext;
     use gpui_kit::driver::Session;
-    use gpui_kit::{AppContext as _, HeadlessAppContext};
 
     let mut cx = HeadlessAppContext::with_platform(
         gpui_kit::platform::current_platform(true).text_system(),

@@ -82,6 +82,10 @@ impl Menu {
         }
     }
 
+    pub fn id(&self) -> &SharedString {
+        &self.id
+    }
+
     pub fn open(mut self, open: bool) -> Self {
         self.open = open;
         self
