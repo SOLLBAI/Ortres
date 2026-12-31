@@ -10,14 +10,13 @@ use serde_json::Value;
 use super::super::composer::state::{Composer, preference};
 use super::mic::{self, Open, OpenError, Recording, Sink};
 use super::pcm::{self, Capture, Fault};
-use super::{DESTINATION, strings as copy};
+use super::{DESTINATION, api, setup, strings as copy};
 use crate::data::DataError;
 use crate::live::{self, Live};
 
 /// How often the meter and the clock are drawn while recording.
 const TICK: Duration = Duration::from_millis(50);
 pub(super) const BARS: usize = 24;
-const STATUS_TIMEOUT: Duration = Duration::from_secs(30);
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// The one microphone: held while any message box records.
@@ -116,25 +115,27 @@ pub(super) fn refusal(status: &Value) -> Option<Failure> {
     })
 }
 
-/// The route of the voice API on the chosen environment.
-async fn voice_route(
+/// Sends one recording to the chosen environment.
+async fn transcribe(
     data: Arc<crate::data::Data>,
     environment: String,
-    route: &'static str,
-    body: Option<Vec<u8>>,
+    body: Vec<u8>,
 ) -> Result<Value, DataError> {
     let session = data.environment(Some(&environment))?.session();
-    let http = session.ok_or(DataError::NotConnected)?;
-    let http = http.http();
-    let route = ["api", "voice", route];
-    let answer = match body {
-        Some(body) => http.post_bytes(&route, body, TRANSCRIBE_TIMEOUT).await,
-        None => http.get(&route, &[], STATUS_TIMEOUT).await,
-    };
-    answer.map_err(|error| DataError::Failed(error.to_string()))
+    let session = session.ok_or(DataError::NotConnected)?;
+    let route = ["api", "voice", "transcribe"];
+    let answer = session.http().post_bytes(&route, body, TRANSCRIBE_TIMEOUT);
+    answer
+        .await
+        .map_err(|error| DataError::Failed(error.to_string()))
 }
 
 impl Composer {
+    /// Whether the page this box belongs to is still there.
+    fn context_is_open(&self) -> bool {
+        self.context().is_some()
+    }
+
     /// Where speech goes, if the person chose it: `None` while nothing was chosen.
     pub(super) fn voice_destination(cx: &App) -> Option<String> {
         preference(cx, DESTINATION)
@@ -167,14 +168,25 @@ impl Composer {
         self.voice.phase = Phase::Starting;
         cx.set_global(Busy);
         cx.notify();
+        let asked = environment.clone();
         live::run(
             cx,
-            move |data| voice_route(data, environment, "status", None),
+            move |data| api::ask(data, asked, &["status"], None, None),
             move |this: &mut Self, answer: Result<Value, DataError>, cx| {
                 if this.voice.attempt != attempt {
                     return;
                 }
                 match answer {
+                    Ok(status)
+                        if status["supported"] == true && status["state"] == "missing-model" =>
+                    {
+                        let selected = status["modelId"].as_str().unwrap_or_default().to_owned();
+                        this.cancel_voice(cx);
+                        this.in_window(cx, move |_, window, cx| {
+                            let composer = cx.weak_entity();
+                            setup::open(composer, environment, selected, window, cx);
+                        });
+                    }
                     Ok(status) => match refusal(&status) {
                         Some(failure) => this.fail_voice(failure, cx),
                         None => this.record_voice(cx),
@@ -317,7 +329,7 @@ impl Composer {
         let sent = body.clone();
         live::run(
             cx,
-            move |data| voice_route(data, environment, "transcribe", Some(sent)),
+            move |data| transcribe(data, environment, sent),
             move |this: &mut Self, answer: Result<Value, DataError>, cx| {
                 if this.voice.attempt != attempt {
                     return;

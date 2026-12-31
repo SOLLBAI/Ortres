@@ -3,6 +3,7 @@ use serde_json::json;
 
 use super::pcm::{self, Capture};
 use super::session::refusal;
+use super::setup::{choose, models};
 
 /// A made-up source: half a second of a tone at 48 kHz on two channels.
 fn tone() -> Vec<f32> {
@@ -62,4 +63,20 @@ fn a_server_that_cannot_transcribe_says_why() {
     );
     assert!(refusal(&json!({ "supported": true, "state": "missing-model" })).is_some());
     assert!(refusal(&json!({ "supported": true, "state": "ready" })).is_none());
+}
+
+#[test]
+fn setup_offers_the_model_the_server_would_use_or_one_for_the_language() {
+    let answer = json!({ "models": [
+        { "id": "en", "name": "English only", "size": 1, "languages": ["en"], "state": "downloadable" },
+        { "id": "many", "name": "Many", "size": 2, "languages": ["de", "en"],
+          "recommended": true, "state": "downloadable" },
+    ] });
+    let found = models(&answer);
+    let chosen = |selected: &str, intent: &str| {
+        choose(&found, selected, intent).map(|(model, recommended)| (model.id, recommended))
+    };
+    assert_eq!(chosen("en", "auto"), Some(("en".to_owned(), false)));
+    assert_eq!(chosen("en", "de"), Some(("many".to_owned(), true)));
+    assert_eq!(chosen("en", "vi"), None);
 }

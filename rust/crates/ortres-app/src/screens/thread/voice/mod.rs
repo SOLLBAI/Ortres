@@ -1,9 +1,11 @@
 //! Screen T4 (Voice input), issue #4221: the microphone in the message box, what it hears and
 //! the text that comes back. Follows `ComposerSpeechButton.tsx` and the voice input controller.
 
+pub mod api;
 mod mic;
 pub mod pcm;
 mod session;
+pub mod setup;
 pub mod strings;
 #[cfg(test)]
 mod tests;

@@ -2,6 +2,7 @@
 //! `VoiceSettingsPanel.tsx`. The microphone test waits for the native voice input and says so.
 //! The running app reads preferences and the server; `fixture.json` is for tests and pictures.
 
+mod catalog;
 mod live;
 pub mod strings;
 mod view;

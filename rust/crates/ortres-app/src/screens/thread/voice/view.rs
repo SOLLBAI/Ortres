@@ -7,6 +7,7 @@ use gpui_kit::*;
 use super::super::composer::state::Composer;
 use super::session::{Action, Failure, Phase};
 use super::strings as copy;
+use crate::live::Live;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, Tooltip};
 
@@ -28,6 +29,21 @@ fn capsule(fill: Hsla, ring: Hsla) -> Div {
 }
 
 impl Composer {
+    /// Before a destination is chosen the button leads to the settings. After that it is there
+    /// while the chosen environment can transcribe.
+    fn voice_is_offered(cx: &App) -> bool {
+        let Some(destination) = Self::voice_destination(cx) else {
+            return true;
+        };
+        let environments = Live::get(cx).map(Live::environments).unwrap_or_default();
+        environments.into_iter().any(|environment| {
+            environment.id == destination
+                && environment.config.is_some_and(|config| {
+                    config["environment"]["capabilities"]["voiceTranscription"] == true
+                })
+        })
+    }
+
     /// The microphone, or the capsule of the state it is in; nothing where voice input is off.
     pub(in crate::screens::thread) fn draw_voice(
         &self,
@@ -56,7 +72,7 @@ impl Composer {
         let normal = || capsule(colors.muted.opacity(0.48), colors.border);
         Some(match &self.voice.phase {
             Phase::Idle => {
-                if Self::voice_destination(cx).as_deref() == Some("off") {
+                if !Self::voice_is_offered(cx) {
                     return None;
                 }
                 IconButton::new("composer-voice", IconName::Mic)

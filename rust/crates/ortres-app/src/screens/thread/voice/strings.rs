@@ -26,3 +26,37 @@ pub const TRANSCRIPTION_DETAIL: &str =
     "Voice transcription failed. Check the destination in Settings → Voice.";
 pub const NO_SPEECH_DETAIL: &str = "No speech was detected.";
 pub const INTERRUPTED_DETAIL: &str = "Voice recording was interrupted.";
+pub const SETUP_TITLE: &str = "Set up voice input";
+pub const READY_TITLE: &str = "Voice input is ready";
+pub const SETUP_DESCRIPTION_ON: &str =
+    "Download a speech model once. Your audio is transcribed on {destination}.";
+pub const SETUP_DESCRIPTION: &str =
+    "Download a speech model once. Your audio is transcribed on your transcription environment.";
+pub const READY_DESCRIPTION: &str = "Pick a microphone, then start talking.";
+pub const SYSTEM_DEFAULT: &str = "System default";
+pub const MEGABYTES: &str = "{size} MB";
+pub const RECOMMENDED_FOR: &str = "Recommended for {language}. Includes a 1.2 MB silence detector.";
+pub const INCLUDES_DETECTOR: &str = "Includes a 1.2 MB silence detector.";
+pub const VERIFYING: &str = "Verifying…";
+pub const STARTING_DOWNLOAD: &str = "Starting download…";
+pub const PERCENT_DOWNLOADED: &str = "{progress}% downloaded";
+pub const LOADING_MODELS: &str = "Loading transcription models…";
+pub const OTHER_MODELS: &str = "Other models";
+pub const CHOOSE_MODEL: &str = "Choose a model";
+pub const RETRY_MODELS: &str = "Retry loading models";
+pub const CANCEL_DOWNLOAD: &str = "Cancel download";
+pub const DOWNLOADING: &str = "Downloading…";
+pub const TRY_AGAIN: &str = "Try again";
+pub const DOWNLOAD_MODEL: &str = "Download model";
+pub const NEEDS_ADMIN: &str = "Needs an admin to download";
+pub const VOICE_SETTINGS: &str = "Voice settings";
+pub const START_DICTATING: &str = "Start dictating";
+pub const NO_MODEL_FOR_LANGUAGE: &str =
+    "No model matches your language. Choose a model or change the language in Voice settings.";
+pub const CATALOG_FAILED: &str =
+    "Could not load transcription models. Check the connection and try again.";
+pub const DOWNLOAD_FAILED: &str =
+    "Could not download the model. Check this environment's connection and try again.";
+pub const NOT_SELECTED: &str =
+    "The model downloaded, but this environment could not select it. Try again.";
+pub const NOT_READY: &str = "The model is not ready. Try downloading it again.";

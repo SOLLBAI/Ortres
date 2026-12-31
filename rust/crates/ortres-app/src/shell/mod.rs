@@ -596,6 +596,7 @@ impl Shell {
             "composer.increaseEffort",
             "composer.decreaseEffort",
             "modelPicker.toggle",
+            "composer.dictation",
             "terminal.toggle",
             "terminal.new",
             "terminal.split",
