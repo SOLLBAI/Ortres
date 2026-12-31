@@ -30,6 +30,7 @@ fn source<'a>(projects: &'a [Row], threads: &'a [Row], open: Option<&'a str>) ->
         thread_find: false,
         can_pin: true,
         now_ms: 1_798_675_200_000,
+        sources: None,
     }
 }
 
