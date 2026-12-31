@@ -231,6 +231,9 @@ fn formatting_matches_the_rust_usage_format() {
     assert_eq!(format_count(1_234.6), "1,235");
     assert_eq!(format_count(0.0), "0");
     assert_eq!(format_usd(1.5), "$1.50");
+    assert_eq!(format_usd(1_234_567.891), "$1,234,567.89");
+    assert_eq!(format_usd(999.999), "$1,000.00");
+    assert_eq!(format_usd(-1_200.0), "-$1,200.00");
     assert_eq!(format_usage_cost(0.0, Some(1.5)), "~$1.50");
     assert_eq!(format_usage_cost(2.0, Some(1.5)), "$2.00 + ~$1.50");
     assert_eq!(format_usage_cost(2.0, None), "$2.00");

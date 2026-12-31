@@ -1604,8 +1604,13 @@ fn group_integer(value: i64) -> String {
     }
 }
 
+/// The web's `formatUsd`: thousands separated, and the sign before the dollar.
 pub fn format_usd(value: f64) -> String {
-    format!("${value:.2}")
+    let text = format!("{:.2}", value.abs());
+    let (whole, cents) = text.split_once('.').unwrap_or((&text, "00"));
+    let sign = if value < 0.0 { "-" } else { "" };
+    let whole = group_integer(whole.parse().unwrap_or_default());
+    format!("{sign}${whole}.{cents}")
 }
 
 pub fn format_usage_cost(cost_usd: f64, estimated_cost_usd: Option<f64>) -> String {
