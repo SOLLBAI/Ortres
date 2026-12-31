@@ -233,6 +233,7 @@ impl Render for BaseBranchPicker {
                 KitButton::new("base-branch-button")
                     .outline()
                     .small()
+                    .h(px(28.))
                     .w_full()
                     .accessibility_label(label.clone())
                     .disabled(self.disabled || self.cwd.is_none())

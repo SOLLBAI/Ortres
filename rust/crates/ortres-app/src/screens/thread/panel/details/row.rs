@@ -75,6 +75,7 @@ pub fn title(
                 .min_w_0()
                 .whitespace_normal()
                 .line_clamp(2)
+                .text_ellipsis()
                 .line_height(px(18.))
                 .child(label.into()),
         );
@@ -96,10 +97,12 @@ pub fn plain(id: impl Into<ElementId>, content: impl IntoElement) -> Stateful<Di
 }
 
 /// The narrow half of a split row, which opens the other choices.
-pub fn more(id: impl Into<ElementId>, name: &'static str) -> KitButton {
+pub fn more(id: impl Into<ElementId>, name: &'static str, theme: &Theme) -> KitButton {
     KitButton::new(id)
-        .icon(IconName::ChevronDown)
+        .child(icon(IconName::ChevronDown, theme))
         .ghost()
+        .w(px(ROW_HEIGHT))
+        .px_0()
         .flex_shrink_0()
         .accessibility_label(name)
         .tooltip(name)

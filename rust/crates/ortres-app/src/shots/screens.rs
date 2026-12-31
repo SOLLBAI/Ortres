@@ -71,6 +71,11 @@ pub fn thread_details(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyVi
     on_background(theme, theme.colors.card, Some(320.), view.into(), cx)
 }
 
+pub fn thread_related(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = screens::thread::panel::related::recorded(window, cx);
+    on_background(theme, theme.colors.card, Some(320.), view, cx)
+}
+
 pub fn worktrees(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     let view = cx.new(|cx| screens::worktrees::Recorded::new(window, cx));
     on_background(theme, theme.colors.popover, Some(576.), view.into(), cx)
@@ -301,6 +306,51 @@ pub fn search(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
         )
     })
     .into()
+}
+
+pub fn thread_new(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::composer::recorded::{Scene, scene};
+    scene(Scene::NewThread, window, cx)
+}
+
+pub fn thread_message(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::composer::recorded::{Scene, scene};
+    scene(Scene::Message, window, cx)
+}
+
+pub fn thread_models(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::composer::recorded::{Scene, scene};
+    scene(Scene::Models, window, cx)
+}
+
+pub fn thread_working(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::composer::recorded::{Scene, scene};
+    scene(Scene::Working, window, cx)
+}
+
+pub fn thread_approval(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::composer::recorded::{Scene, scene};
+    scene(Scene::Approval, window, cx)
+}
+
+pub fn thread_question(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::composer::recorded::{Scene, scene};
+    scene(Scene::Question, window, cx)
+}
+
+pub fn thread_menu(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::composer::recorded::{Scene, scene};
+    scene(Scene::Menu, window, cx)
+}
+
+pub fn thread_stash(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::composer::recorded::{Scene, scene};
+    scene(Scene::Stash, window, cx)
+}
+
+pub fn thread_banners(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::thread::composer::recorded::{Scene, scene};
+    scene(Scene::Banners, window, cx)
 }
 
 struct ThreadShot {

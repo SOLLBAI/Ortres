@@ -176,9 +176,11 @@ impl Render for ParallelWorktrees {
                             .disabled(self.starting),
                     )
                     .child(
-                        div().text_xs().text_color(muted).child(
+                        div().child(
                             Checkbox::new("parallel-agent-splits")
                                 .label(strings::AGENT_SPLITS)
+                                .text_xs()
+                                .text_color(muted)
                                 .checked(self.agent_splits)
                                 .disabled(self.starting)
                                 .on_click(cx.listener(|this, checked: &bool, _, cx| {

@@ -1,13 +1,22 @@
-//! Placeholder for screen C9 (Chat: attachments and the image viewer).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+//! Screen C9 (Chat: attachments and the image viewer). Issue #4159.
+
+pub mod intake;
+mod prepare;
+mod strings;
+#[cfg(test)]
+mod tests;
+mod view;
+
+pub use strings::ATTACH;
 
 pub const SCREEN_ID: &str = "C9";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
+/// The attachments belong to the message box, so their page is the thread's.
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    crate::screens::thread::page::render(shell, window, cx)
 }

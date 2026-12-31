@@ -260,7 +260,7 @@ impl Render for Editor {
         let view = cx.entity();
         let icons = KitButton::new("script-icon")
             .outline()
-            .size(px(36.))
+            .size(px(32.))
             .flex_shrink_0()
             .icon(glyph)
             .accessibility_label(strings::CHOOSE_ICON)

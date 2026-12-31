@@ -301,7 +301,7 @@ impl Header {
         let picker = self.picker.as_ref().map(|(picker, _)| picker.clone());
         let trigger = KitButton::new("header-project")
             .icon(IconName::Folder)
-            .label(name)
+            .child(cut(name))
             .ghost()
             .xsmall()
             .max_w(px(200.))
@@ -344,7 +344,7 @@ impl Header {
                 .into_any_element();
         }
         KitButton::new("header-title")
-            .label(title.clone())
+            .child(cut(title.clone()))
             .ghost()
             .xsmall()
             .min_w(px(40.))
@@ -355,6 +355,11 @@ impl Header {
             .dropdown_menu(self.menu(cx))
             .into_any_element()
     }
+}
+
+/// A name that ends in dots where the bar is too narrow; a button's own label is cut off.
+fn cut(name: String) -> Div {
+    div().min_w_0().truncate().child(name)
 }
 
 impl Render for Header {
@@ -379,7 +384,7 @@ impl Render for Header {
             row = row
                 .child(
                     KitButton::new("header-parent")
-                        .label(title.clone())
+                        .child(cut(title.clone()))
                         .ghost()
                         .xsmall()
                         .max_w(px(160.))

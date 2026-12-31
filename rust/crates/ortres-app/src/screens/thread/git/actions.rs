@@ -367,7 +367,7 @@ impl GitActions {
                     ),
             )
             .child(
-                row::more("git-row-options", strings::OPTIONS)
+                row::more("git-row-options", strings::OPTIONS, theme)
                     .disabled(!has_menu)
                     .dropdown_menu(move |menu, _, cx| view.read(cx).menu(&view, menu, cx)),
             )

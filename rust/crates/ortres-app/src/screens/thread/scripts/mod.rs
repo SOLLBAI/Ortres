@@ -523,7 +523,9 @@ impl Render for ScriptsRow {
                         })),
                 ),
             )
-            .child(row::more("scripts-more", strings::SCRIPT_ACTIONS).dropdown_menu(open_menu))
+            .child(
+                row::more("scripts-more", strings::SCRIPT_ACTIONS, &theme).dropdown_menu(open_menu),
+            )
             .into_any_element()
     }
 }

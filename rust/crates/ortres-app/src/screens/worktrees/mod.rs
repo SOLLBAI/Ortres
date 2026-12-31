@@ -8,7 +8,7 @@ pub mod strings;
 #[cfg(test)]
 mod tests;
 
-use gpui_kit::base::v_flex;
+use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::*;
 use ortres_client::store::Row;
 use serde_json::Value;
@@ -82,7 +82,7 @@ impl Render for Recorded {
         v_flex()
             .gap_6()
             .children(self.parallel.clone())
-            .child(self.repositories.clone())
+            .child(h_flex().child(self.repositories.clone()))
             .child(list)
             .child(self.base_branch.clone())
     }

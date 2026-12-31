@@ -120,7 +120,7 @@ pub fn render(cwd: &str, theme: &Theme, cx: &mut Context<DetailsView>) -> AnyEle
             ),
         )
         .child(
-            row::more("open-in-options", strings::CHOOSE_EDITOR)
+            row::more("open-in-options", strings::CHOOSE_EDITOR, theme)
                 .disabled(!allowed)
                 .dropdown_menu(move |menu, _, _| {
                     if editors.is_empty() {
