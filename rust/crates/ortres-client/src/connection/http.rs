@@ -313,7 +313,7 @@ impl EnvironmentHttp {
             )
             .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
             .body(bytes);
-        Self::exchange(request, shown, timeout).await
+        self.exchange(request, shown, timeout).await
     }
 
     /// An authenticated request to a route that words its own failures, such as the plugins': the
