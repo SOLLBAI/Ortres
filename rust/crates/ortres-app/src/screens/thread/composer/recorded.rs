@@ -350,6 +350,10 @@ pub fn scene(scene: Scene, window: &mut Window, cx: &mut App) -> AnyView {
         }
         Scene::Models => composer.update(cx, |composer, cx| composer.open_models(window, cx)),
         Scene::Menu => write(&composer, "/", window, cx),
+        Scene::Working => {
+            write(&composer, "Look at the colours again later", window, cx);
+            composer.update(cx, |composer, cx| composer.stash(window, cx));
+        }
         Scene::Stash => {
             write(&composer, "Look at the colours again later", window, cx);
             composer.update(cx, |composer, cx| {

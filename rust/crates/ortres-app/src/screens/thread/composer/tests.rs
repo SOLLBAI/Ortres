@@ -153,3 +153,23 @@ fn the_box_draws_while_a_turn_runs(cx: &mut TestAppContext) {
     let (composer, cx) = window(Some(working()), cx);
     composer.read_with(cx, |composer, _| assert!(composer.info.running));
 }
+
+#[gpui_kit::test]
+fn the_keys_pick_a_model_and_then_its_effort(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    composer.update_in(cx, |composer, window, cx| composer.open_models(window, cx));
+    cx.run_until_parked();
+    // The favourite is highlighted; its effort starts at the default, "Medium".
+    cx.simulate_keystrokes("right down enter");
+    composer.update(cx, |composer, _| {
+        assert_eq!(
+            composer.picks.model,
+            Some(json!({ "instanceId": "claudeAgent", "model": "sonnet",
+                "options": [{ "id": "effort", "value": "high" }] }))
+        );
+        assert!(composer.popup.is_some());
+    });
+    cx.simulate_keystrokes("left escape");
+    composer.update(cx, |composer, _| assert!(composer.popup.is_none()));
+}
