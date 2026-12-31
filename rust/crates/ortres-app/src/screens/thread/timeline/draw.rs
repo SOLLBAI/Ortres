@@ -332,6 +332,12 @@ impl TimelineView {
             RowKind::Agents(agents) => self.agents(row, agents, cx),
             RowKind::Agent(agent) => self.agent(row, agent, cx),
             RowKind::Live(label) => self.live(&row.key, label),
+            RowKind::Approval(approval) => match &self.composer {
+                Some(composer) => {
+                    composer.update(cx, |composer, cx| composer.own_approval(approval, cx))
+                }
+                None => return Empty.into_any_element(),
+            },
         };
         // The space that `WorkLogBlock` leaves below a part of the log.
         let is_nested = matches!(&row.kind, RowKind::Step(step) if step.nested);

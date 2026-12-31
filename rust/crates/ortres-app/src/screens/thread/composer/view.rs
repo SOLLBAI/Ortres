@@ -67,8 +67,14 @@ impl Composer {
             banners.push(self.question(&open, cx));
         }
         let badge = self.stash_badge(cx);
-        let dock = banner::dock(banners, badge, cx);
-        let drawer = self.draw_menu(cx).or_else(|| self.draw_stash(cx));
+        let drawer = self.draw_menu(cx);
+        let stash = drawer.is_none().then(|| self.draw_stash(cx)).flatten();
+        // The open stash stands where the cards were and takes its own room, so that it covers
+        // nothing of the queue above.
+        let dock = match stash {
+            Some(stash) => Some(div().mx(banner::INSET).mb(-banner::OVERLAP).child(stash)),
+            None => banner::dock(banners, badge, cx),
+        };
         let attachments = self.draw_attachments(cx);
         let input = self.draw_input(window, cx);
         let has_focus = self.active_draft().is_some_and(|draft| {

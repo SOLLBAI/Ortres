@@ -1,4 +1,7 @@
-//! Draws the cards above the box and the buttons of a question.
+//! Draws the cards above the box, the approval rows of the timeline and the buttons of a
+//! question.
+
+use std::collections::HashSet;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
@@ -24,6 +27,16 @@ use crate::ui::{ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButto
 const CARDS_HEIGHT: Pixels = px(320.);
 const DETAIL_HEIGHT: Pixels = px(160.);
 const QUESTION_HEIGHT: Pixels = px(384.);
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ApprovalsShown {
+    /// Requests that wait until the user stops typing.
+    pub held: HashSet<String>,
+    deciding: HashSet<(String, String)>,
+    /// The open list of rare answers and its highlighted row.
+    more: Option<(PopupKind, usize)>,
+    can_operate: bool,
+}
 
 /// `APPROVAL_PRESENTATION`
 fn presentation(kind: &str) -> (IconName, &'static str) {
@@ -101,15 +114,7 @@ impl Composer {
         for (thread_id, from, approval, error) in children {
             cards.push(self.child_approval(&thread_id, &from, &approval, error, cx));
         }
-        let has_children = !cards.is_empty();
-        let own: Vec<PendingApproval> = self.shown_approvals().cloned().collect();
-        let mut rows = Vec::new();
-        if let Some(thread_id) = self.thread_id().map(str::to_owned) {
-            for approval in own {
-                rows.push(self.own_approval(&thread_id, &approval, cx));
-            }
-        }
-        if cards.is_empty() && rows.is_empty() {
+        if cards.is_empty() {
             return Empty.into_any_element();
         }
         // The list of rare answers hangs over the cards, so they scroll only when it is closed.
@@ -124,26 +129,40 @@ impl Composer {
             .justify_center()
             .child(
                 div()
+                    .id("approvals")
                     .w_full()
                     .max_w(width)
                     .flex()
                     .flex_col()
+                    .gap_2()
                     .pb_2()
-                    .children(rows)
-                    .when(has_children, |column| {
-                        column.child(
-                            div()
-                                .id("approvals")
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .max_h(CARDS_HEIGHT)
-                                .when(!more_is_open, |cards| cards.overflow_y_scroll())
-                                .children(cards),
-                        )
-                    }),
+                    .max_h(CARDS_HEIGHT)
+                    .when(!more_is_open, |cards| cards.overflow_y_scroll())
+                    .children(cards),
             )
             .into_any_element()
+    }
+
+    /// What the rows of this thread's approvals draw from, to tell when they changed.
+    pub fn approvals_shown(&self, cx: &App) -> ApprovalsShown {
+        let approvals = self.info.requests.approvals.iter();
+        let shown: HashSet<&str> = self
+            .shown_approvals()
+            .map(|approval| approval.request_id.as_str())
+            .collect();
+        let held = approvals
+            .map(|approval| approval.request_id.as_str())
+            .filter(|id| !shown.contains(id));
+        let more = self
+            .popup
+            .as_ref()
+            .filter(|popup| matches!(popup.kind, PopupKind::MoreAnswers(_)));
+        ApprovalsShown {
+            held: held.map(str::to_owned).collect(),
+            deciding: self.requests.deciding.clone(),
+            more: more.map(|popup| (popup.kind.clone(), popup.highlighted)),
+            can_operate: self.can_operate(cx),
+        }
     }
 
     /// What is asked for, word for word.
@@ -166,12 +185,12 @@ impl Composer {
     }
 
     /// `TimelinePendingApprovalRow`: a request of this thread, as a line of its work.
-    fn own_approval(
+    pub fn own_approval(
         &mut self,
-        thread_id: &str,
         approval: &PendingApproval,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let thread_id = self.thread_id().unwrap_or_default().to_owned();
         let colors = Theme::installed(cx).colors;
         let request_id = &approval.request_id;
         let (icon, title) = presentation(&approval.kind);
@@ -190,7 +209,7 @@ impl Composer {
                         .child(copy::WAITING),
                 )
                 .child(muted("·".to_owned()))
-                .children(self.approval_actions(thread_id, approval, cx))
+                .children(self.approval_actions(&thread_id, approval, cx))
         } else {
             answers.child(div().text_color(colors.warning).child(copy::GONE))
         };

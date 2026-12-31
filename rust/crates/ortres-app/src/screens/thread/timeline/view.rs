@@ -26,9 +26,11 @@ use super::tools::detail::{Fetch, Fetched};
 use super::words::I18n;
 use super::{status, strings};
 use crate::live::{self, Live};
+use crate::screens::thread::composer::state::Composer;
 use crate::screens::thread::find::FindMatch;
 use crate::screens::thread::find::minimap::Minimap;
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::requests::ApprovalsShown;
 use crate::shell::navigate;
 use crate::theme::Theme;
 use crate::ui::markdown::{MarkdownLinkKind, MarkdownOptions, markdown_extensions};
@@ -85,6 +87,9 @@ pub struct TimelineView {
     revealing: Option<String>,
     pub(super) forking: Option<String>,
     pub(super) problem: Option<String>,
+    /// Answers the approval rows.
+    pub(super) composer: Option<Entity<Composer>>,
+    approvals: ApprovalsShown,
     sync_status: Option<DelayedStatusState<String>>,
     sync_wait: Option<Task<()>>,
     /// Moves the time on the row that says how long the agent works.
@@ -178,12 +183,38 @@ impl TimelineView {
             revealing: None,
             forking: None,
             problem: None,
+            composer: None,
+            approvals: ApprovalsShown::default(),
             sync_status: None,
             sync_wait: None,
             timer: None,
         };
         view.read_links(cx);
         view
+    }
+
+    /// Lets `composer`, which shows the same thread, answer the approvals.
+    pub fn answer_with(&mut self, composer: Entity<Composer>, cx: &mut Context<Self>) {
+        self._subscriptions
+            .push(cx.observe(&composer, |this, _, cx| this.follow_composer(cx)));
+        self.composer = Some(composer);
+        self.follow_composer(cx);
+    }
+
+    /// The composer changes with each typed letter; the rows care about little of it.
+    fn follow_composer(&mut self, cx: &mut Context<Self>) {
+        let Some(composer) = &self.composer else {
+            return;
+        };
+        let shown = composer.read(cx).approvals_shown(cx);
+        if shown == self.approvals {
+            return;
+        }
+        if self.rows.hold(&shown.held) {
+            self.sync(cx);
+        }
+        self.approvals = shown;
+        cx.notify();
     }
 
     /// Links in messages are read from the workspace.
@@ -219,6 +250,15 @@ impl TimelineView {
         let snapshot = shell.as_ref().and_then(|shell| shell.snapshot.as_ref());
         let state = state.unwrap_or_else(|| Arc::clone(&self.shown));
         self.show(state, snapshot, cx);
+    }
+
+    #[cfg(test)]
+    pub(in crate::screens::thread) fn show_recorded(
+        &mut self,
+        state: Arc<ThreadState>,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(state, None, cx);
     }
 
     pub(super) fn show(
