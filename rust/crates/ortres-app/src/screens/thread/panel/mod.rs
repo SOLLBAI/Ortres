@@ -8,6 +8,7 @@ pub mod diff;
 pub mod file;
 pub mod files;
 pub mod linked;
+mod proactive;
 pub mod recorded;
 pub mod related;
 pub mod servers;
@@ -117,6 +118,10 @@ pub struct PanelView {
     save: Option<Task<()>>,
     /// The presses of the title bar's button that were answered.
     pressed: u32,
+    /// How often the user has changed the panel.
+    user_changes: u64,
+    observed: proactive::Observed,
+    _news: Subscription,
     _events: Subscription,
     _keys: Subscription,
     _layout: Subscription,
@@ -167,6 +172,9 @@ impl PanelView {
             }
         });
         let layout = cx.observe_global_in::<Layout>(window, Self::follow_layout);
+        let news = cx.observe_in(&context, window, |this, _, window, cx| {
+            this.look_for_news(window, cx);
+        });
         let mut panel = Self {
             context,
             thread,
@@ -184,6 +192,9 @@ impl PanelView {
             pressed: cx
                 .try_global::<Layout>()
                 .map_or(0, |layout| layout.right_presses),
+            user_changes: 0,
+            observed: proactive::Observed::default(),
+            _news: news,
             _events: events,
             _keys: keys,
             _layout: layout,
@@ -205,6 +216,7 @@ impl PanelView {
             }
         }
         panel.sync_streams(cx);
+        panel.look_for_news(window, cx);
         panel
     }
 
@@ -254,6 +266,7 @@ impl PanelView {
 
     /// Redraws, and saves the layout once nothing changed for a moment.
     fn changed(&mut self, cx: &mut Context<Self>) {
+        self.user_changes += 1;
         self.open_files.retain(|(path, _)| {
             self.tabs
                 .tabs

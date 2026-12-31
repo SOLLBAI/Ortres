@@ -21,7 +21,7 @@ use crate::live::{self, Live};
 use crate::screens::thread::git::checkout::Checkout;
 use crate::screens::thread::git::place::Place;
 use crate::screens::thread::git::rules::Term;
-use crate::screens::thread::page::{ThreadContext, ThreadEvent};
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::screens::thread::panel::tabs::pull_request_tab;
 use crate::theme::{self, Theme};
 use crate::ui::{
@@ -537,24 +537,33 @@ pub(in crate::screens::thread::panel) fn open_request(
     let environment = context.read(cx).environment_id().map(str::to_owned);
     match (project_id, environment) {
         (Some(project), Some(environment)) if in_app => {
-            let encode = crate::shell::sidebar::encode;
-            let mut query = format!(
-                "repository={}&number={}&selectedProjectId={}&selectedEnvironmentId={}",
-                encode(link["repository"].as_str().unwrap_or_default()),
-                link["number"],
-                encode(project),
-                encode(&environment),
-            );
-            if let Some(host) = link["host"].as_str() {
-                query.push_str(&format!("&selectedHost={}", encode(host)));
-            }
             // A thread is beside the list, so the page opens in its right panel.
-            if let Some(tab) = pull_request_tab(&query) {
+            if let Some(tab) = request_tab(project, &environment, link) {
                 context.update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
             }
         }
         _ => cx.open_url(link["url"].as_str().unwrap_or_default()),
     }
+}
+
+/// The right panel's tab for a linked pull request.
+pub(in crate::screens::thread::panel) fn request_tab(
+    project: &str,
+    environment: &str,
+    link: &Value,
+) -> Option<PanelTab> {
+    let encode = crate::shell::sidebar::encode;
+    let mut query = format!(
+        "repository={}&number={}&selectedProjectId={}&selectedEnvironmentId={}",
+        encode(link["repository"].as_str().unwrap_or_default()),
+        link["number"],
+        encode(project),
+        encode(environment),
+    );
+    if let Some(host) = link["host"].as_str() {
+        query.push_str(&format!("&selectedHost={}", encode(host)));
+    }
+    pull_request_tab(&query)
 }
 
 /// `PULL_REQUEST_STATE_PRESENTATION`
