@@ -2,6 +2,7 @@
 
 pub mod banner;
 mod chips;
+mod fanout;
 pub mod control;
 pub mod draft;
 pub mod history;

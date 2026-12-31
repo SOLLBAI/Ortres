@@ -119,6 +119,7 @@ pub async fn deliver(data: Arc<Data>, message: Message) -> Result<(), SendError>
 }
 
 /// Where a new thread works.
+#[derive(Clone)]
 pub enum Workspace {
     /// The project's own folder.
     Local,
