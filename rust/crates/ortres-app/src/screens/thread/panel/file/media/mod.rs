@@ -70,6 +70,10 @@ impl ImageView {
         }
     }
 
+    pub fn bytes(&self) -> &[u8] {
+        self.image.bytes()
+    }
+
     fn zoom_by(&mut self, factor: f32, scale: f32, cx: &mut Context<Self>) {
         self.zoom = Some((scale * factor).clamp(SMALLEST, LARGEST));
         cx.notify();

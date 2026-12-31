@@ -117,6 +117,10 @@ impl DocumentView {
         }
     }
 
+    pub fn shows(&self, media: Media, bytes: Option<&Vec<u8>>) -> bool {
+        self.media == media && self.bytes.as_deref() == bytes
+    }
+
     /// Reads the file if that was not done yet, then hands it to `done`.
     fn with_bytes(
         &mut self,

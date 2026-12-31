@@ -105,6 +105,7 @@ pub struct FileView {
     saved: String,
     saves: Saves,
     save: Option<Task<()>>,
+    could_write: bool,
     copied: Option<Task<()>>,
     explorer: Option<AnyView>,
     show_explorer: bool,
@@ -156,6 +157,7 @@ impl FileView {
             saved: String::new(),
             saves: Saves::default(),
             save: None,
+            could_write: false,
             copied: None,
             explorer: None,
             show_explorer: false,
@@ -234,9 +236,12 @@ impl FileView {
                 editor.set_soft_wrap(wrap, window, cx);
             });
         }
-        if !readonly && self.save.is_none() {
+        // A failed write is not repeated on every change of the thread, only when access returns.
+        let can_write = !readonly && is_connected(cx);
+        if can_write && !self.could_write && self.save.is_none() {
             self.write(cx);
         }
+        self.could_write = can_write;
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -279,6 +284,10 @@ impl FileView {
         let Some(place) = self.place.clone() else {
             return;
         };
+        // Replacing an unchanged view would lose its place, zoom and order.
+        if self.shows(&content, cx) {
+            return;
+        }
         self.body = match content {
             Content::Text(text) => {
                 if let Body::Text(editor) = &self.body {
@@ -313,6 +322,23 @@ impl FileView {
         };
         if let Some(line) = self.line.take() {
             self.reveal(line, window, cx);
+        }
+    }
+
+    fn shows(&self, content: &Content, cx: &App) -> bool {
+        match (&self.body, content) {
+            (Body::Long(view), Content::Long(lines)) => view.read(cx).text() == lines.text(),
+            (Body::Table { source: view, .. }, Content::Table { source, .. }) => {
+                view.read(cx).text() == source
+            }
+            (Body::Notebook(view), Content::Notebook(notebook)) => {
+                view.read(cx).notebook() == notebook.as_ref()
+            }
+            (Body::Image(view), Content::Image { bytes, .. }) => view.read(cx).bytes() == bytes,
+            (Body::Outside(view), Content::Outside(media, bytes)) => {
+                view.read(cx).shows(*media, bytes.as_deref())
+            }
+            _ => false,
         }
     }
 

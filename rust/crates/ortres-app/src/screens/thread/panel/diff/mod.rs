@@ -172,7 +172,7 @@ impl DiffPanel {
         self.diff
             .update(cx, |diff, cx| diff.set_options(options, cx));
         let loaded = Loaded {
-            document: Document::read(vec![section]),
+            document: patch::Document::read(vec![section]),
             base: Some("main".to_owned()),
             ..Loaded::default()
         };

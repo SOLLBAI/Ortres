@@ -159,6 +159,10 @@ impl NotebookView {
         }
     }
 
+    pub fn notebook(&self) -> &Notebook {
+        &self.notebook
+    }
+
     fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let by = match event.keystroke.key.as_str() {
             "down" => 40.,

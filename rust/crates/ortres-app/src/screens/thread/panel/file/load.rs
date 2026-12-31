@@ -62,6 +62,10 @@ impl Kind {
             Some(_) => return Self::Outside(Media::Document),
             None => {}
         }
+        // Java starts this archive when it is opened.
+        if name.ends_with(".jar") {
+            return Self::Outside(Media::Unknown);
+        }
         let other = name.ends_with(".pdf")
             || is_workspace_font_preview_path(path)
             || is_workspace_image_preview_path(path)
@@ -250,6 +254,7 @@ mod tests {
             ("song.mp3", Kind::Outside(Media::Audio)),
             ("paper.pdf", Kind::Outside(Media::Document)),
             ("letter.docx", Kind::Outside(Media::Document)),
+            ("run.jar", Kind::Outside(Media::Unknown)),
             ("all.zip", Kind::Outside(Media::Document)),
             ("face.woff2", Kind::Outside(Media::Document)),
         ] {
