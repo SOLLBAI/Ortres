@@ -70,3 +70,4 @@ pub fn working_for(time: &str) -> String {
 }
 
 pub const FILE: &str = "File";
+pub const OPEN_DIFF: &str = "Open diff";

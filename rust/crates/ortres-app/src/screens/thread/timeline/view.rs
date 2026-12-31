@@ -30,7 +30,7 @@ use crate::live::{self, Live};
 use crate::screens::thread::composer::state::Composer;
 use crate::screens::thread::find::FindMatch;
 use crate::screens::thread::find::minimap::Minimap;
-use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent, ToolDiff};
 use crate::screens::thread::requests::ApprovalsShown;
 use crate::shell::navigate;
 use crate::theme::Theme;
@@ -586,6 +586,12 @@ impl TimelineView {
             format!("/settings/scheduled-tasks?environmentId={environment}&taskId={task}"),
             cx,
         );
+    }
+
+    pub(super) fn open_diff(&mut self, diff: ToolDiff, cx: &mut App) {
+        if let Some(context) = &self.context {
+            context.update(cx, |context, cx| context.show_diff(diff, cx));
+        }
     }
 
     pub(super) fn open_panel(&mut self, tab: PanelTab, cx: &mut App) {

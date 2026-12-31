@@ -8,6 +8,7 @@ mod load;
 pub mod patch;
 mod rows;
 mod strings;
+mod tool_call;
 mod turns;
 pub mod view;
 
@@ -33,7 +34,7 @@ use super::shared::{
     notice, preference, tool_button, toolbar,
 };
 use crate::live::{self, Live};
-use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent, ToolDiff};
 use crate::theme::Theme;
 use crate::ui::{Skeleton, SkeletonShape};
 
@@ -81,6 +82,8 @@ pub struct DiffPanel {
     shown: Option<Target>,
     /// Counts requests, so a late answer cannot replace a newer one.
     request: u64,
+    /// The last step diff of the thread page that was taken up.
+    asked: u64,
     state: State,
     loaded: Loaded,
     diff: Entity<DiffView>,
@@ -148,6 +151,7 @@ impl DiffPanel {
             target: None,
             shown: None,
             request: 0,
+            asked: 0,
             state: State::Idle,
             loaded: Loaded::default(),
             diff,
@@ -207,6 +211,20 @@ impl DiffPanel {
             self.read = rows;
             cx.notify();
         }
+        let asked = self.context.read(cx).asked_diff();
+        if let Some((count, diff)) = asked.filter(|(count, _)| *count != self.asked) {
+            self.asked = *count;
+            self.selection = Selection::Tool(diff.clone());
+            cx.notify();
+        } else if let Selection::Tool(diff) = &self.selection {
+            // A step that still runs changes its patch.
+            let revision = revision(self.context.read(cx), diff);
+            if let Some(revision) = revision
+                && let Selection::Tool(diff) = &mut self.selection
+            {
+                diff.revision = revision;
+            }
+        }
         let options = options(self.hide_tests, cx);
         self.diff
             .update(cx, |diff, cx| diff.set_options(options, cx));
@@ -223,6 +241,13 @@ impl DiffPanel {
     }
 
     fn wanted(&self, cx: &App) -> Option<Target> {
+        if let Selection::Tool(diff) = &self.selection {
+            let root = folder(self.context.read(cx), cx).map(|folder| folder.cwd);
+            return is_connected(cx).then(|| Target::Tool {
+                diff: diff.clone(),
+                root,
+            });
+        }
         if !is_connected(cx) || !may(READ_FILES, cx) {
             return None;
         }
@@ -364,6 +389,7 @@ impl DiffPanel {
             Selection::Turn(run) => {
                 format!("turn:{}", self.turn().map_or(run, |turn| &turn.run))
             }
+            Selection::Tool(diff) => format!("tool-call:{}:{}", diff.thread, diff.item),
         }
     }
 
@@ -380,6 +406,7 @@ impl DiffPanel {
                 Some(turn) => format!("{} {}", strings::TURN, turn.count),
                 None => strings::TURN.to_owned(),
             },
+            Selection::Tool(_) => strings::TOOL_CALL.to_owned(),
         }
     }
 
@@ -644,11 +671,16 @@ impl DiffPanel {
                 Selection::Uncommitted => strings::LOADING_UNCOMMITTED,
                 Selection::Turn(_) => strings::LOADING_TURN,
                 Selection::Commit(_) => strings::LOADING_COMMIT,
+                Selection::Tool(_) => strings::LOADING_TOOL,
             }),
             State::Idle if matches!(self.selection, Selection::Turn(_)) => {
                 message("diff-empty", strings::NO_TURNS, theme)
             }
             State::Idle => message("diff-empty", strings::NO_PATCH, theme),
+            _ if !has_files && !self.loaded.content.is_empty() => self.render_content(theme, cx),
+            _ if !has_files && matches!(self.selection, Selection::Tool(_)) => {
+                message("diff-empty", strings::NO_PATCH, theme)
+            }
             _ if !has_files => message("diff-empty", strings::NO_CHANGES, theme),
             _ => div()
                 .flex()
@@ -668,6 +700,66 @@ impl DiffPanel {
                 .into_any_element(),
         }
     }
+}
+
+impl DiffPanel {
+    /// The file before and after, when the provider recorded no diff of it.
+    fn render_content(&self, theme: &Theme, cx: &App) -> AnyElement {
+        let muted = theme.colors.muted_foreground;
+        let parts = self.loaded.content.iter().map(|(label, text)| {
+            let text = if text.is_empty() {
+                strings::EMPTY_CONTENT
+            } else {
+                text
+            };
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(div().text_color(muted).child(*label))
+                .child(
+                    div()
+                        .font_family(code_font(cx))
+                        .text_size(theme.typography.text_2xs)
+                        .child(text.to_owned()),
+                )
+        });
+        div()
+            .id("diff-content")
+            .size_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .p_3()
+            .text_xs()
+            .child(div().text_color(muted).child(strings::NO_DIFF_RECORDED))
+            .children(parts)
+            .into_any_element()
+    }
+
+    /// Says that the record of a step left files out of its patch.
+    fn omitted(&self, cx: &App) -> Option<String> {
+        let shown = self.diff.read(cx).document().files.len();
+        let omitted = self.loaded.recorded_files.saturating_sub(shown);
+        (shown > 0 && omitted > 0).then(|| {
+            strings::OMITTED_FILES
+                .replace("{recorded}", &self.loaded.recorded_files.to_string())
+                .replace("{omitted}", &omitted.to_string())
+        })
+    }
+}
+
+/// The revision the step of `diff` has now, while the timeline holds it.
+fn revision(context: &ThreadContext, diff: &ToolDiff) -> Option<String> {
+    let state = context.timeline()?.state();
+    let rows = &state.projection.as_ref()?.visible_turn_items;
+    let row = rows
+        .iter()
+        .find(|row| *row.source_thread_id == *diff.thread && *row.source_item_id == *diff.item)?;
+    Some(crate::screens::thread::timeline::tools::detail::revision(
+        &row.item,
+    ))
 }
 
 /// The shape of a diff while it is read (`DiffPanelLoadingState`).
@@ -783,6 +875,9 @@ impl Render for DiffPanel {
             .child(self.render_toolbar(&theme, window, cx))
             .when(truncated, |panel| {
                 panel.child(notice(strings::TRUNCATED, &theme))
+            })
+            .when_some(self.omitted(cx), |panel, text| {
+                panel.child(notice(text, &theme))
             })
             .child(
                 div()
