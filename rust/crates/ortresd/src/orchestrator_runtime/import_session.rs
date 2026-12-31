@@ -174,7 +174,7 @@ async fn import(
 ) -> Result<Value, Failure> {
     let lease = NodeLease::acquire(&node, &DELETE_TAGS, json!({}))
         .await
-        .ok_or_else(|| no_turn(&node, "session_import_failed"))?;
+        .ok_or_else(|| no_turn("session_import_failed"))?;
     let imported = sessions.import_session(input).await;
     lease.release().await;
     let imported = imported.map_err(|error| failure(&error))?;

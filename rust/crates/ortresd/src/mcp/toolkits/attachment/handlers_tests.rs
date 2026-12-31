@@ -13,7 +13,6 @@ use crate::mcp::orchestrator_mcp_service::tests::{World, scope};
 struct Sends {
     threads: Arc<ThreadManagementService>,
     claim_fails: AtomicBool,
-    lacks_text: bool,
 }
 
 impl AttachmentSends for Sends {
@@ -28,10 +27,6 @@ impl AttachmentSends for Sends {
             Ok(self.threads.management().send_to_thread(input).await?)
         }
         .boxed()
-    }
-
-    fn has_texts(&self, _send: &Value) -> bool {
-        !self.lacks_text
     }
 }
 
@@ -74,12 +69,10 @@ impl Fixture {
             intake: Arc::new(Sends {
                 threads: Arc::clone(&self.world.runtime.threads),
                 claim_fails: AtomicBool::new(false),
-                lacks_text: false,
             }),
             teams: Arc::new(Teams(None)),
             state_dir: self.home.path().to_owned(),
             secrets_dir: self.home.path().join("secrets"),
-            node_prepares: true,
         }
     }
 }
@@ -167,15 +160,9 @@ async fn an_upload_is_prepared_and_only_its_caller_discards_it() {
     let discarded = call(fixture.tools(), parent, tool, discard.clone()).await;
     assert_eq!(succeeded(discarded), json!({}));
     assert!(!file.exists());
-    // Unknown now, so Node answers: it may hold the upload itself.
+    // Unknown now.
     let parent = scope(Some("parent"));
-    let again = call(fixture.tools(), parent, tool, discard.clone()).await;
-    assert!(matches!(again, ToolOutcome::ToNode));
-    let alone = AttachmentTools {
-        node_prepares: false,
-        ..fixture.tools()
-    };
-    let again = call(alone, scope(Some("parent")), tool, discard).await;
+    let again = call(fixture.tools(), parent, tool, discard).await;
     assert_eq!(
         refusal(again).1,
         "Only the caller that prepared a pending upload can discard it."
@@ -253,7 +240,6 @@ async fn what_may_not_be_sent_is_refused() {
     gone.intake = Arc::new(Sends {
         threads: Arc::clone(&fixture.world.runtime.threads),
         claim_fails: AtomicBool::new(true),
-        lacks_text: false,
     });
     assert_eq!(
         refusal(call(gone, parent(), tool, send(PENDING)).await),
@@ -278,26 +264,6 @@ async fn what_may_not_be_sent_is_refused() {
 
     let refused = call(fixture.tools(), read_only_client(), tool, send(PENDING)).await;
     assert_eq!(refusal(refused).0, "capability_denied");
-}
-
-#[tokio::test]
-async fn a_document_without_its_text_is_left_to_node_before_it_is_sent() {
-    let fixture = Fixture::new().await;
-    let mut tools = fixture.tools();
-    tools.intake = Arc::new(Sends {
-        threads: Arc::clone(&fixture.world.runtime.threads),
-        claim_fails: AtomicBool::new(false),
-        lacks_text: true,
-    });
-    let tool = "t3_thread_send_attachments";
-    let outcome = call(tools, scope(Some("parent")), tool, send(PENDING)).await;
-    assert!(matches!(outcome, ToolOutcome::ToNode));
-    let fields = [ProjectionRecordField::Messages];
-    let records = (fixture.world.runtime.threads.management())
-        .get_thread_records("other", &fields, ProjectionRecordFilter::default())
-        .await
-        .unwrap();
-    assert!(records.messages.is_empty());
 }
 
 #[tokio::test]

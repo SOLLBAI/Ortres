@@ -338,6 +338,89 @@ impl EnvironmentHttp {
         }
     }
 
+    /// A request on a stream route, which a media ticket opens. Returns the status and at most
+    /// `max_bytes` of the answer; an error names the route without its query.
+    pub(super) async fn media(
+        &self,
+        method: Method,
+        segments: &[&str],
+        query: &[(&str, &str)],
+        body: Option<(String, Vec<u8>)>,
+        max_bytes: usize,
+        timeout: Duration,
+    ) -> Result<(u16, Vec<u8>), HttpError> {
+        let mut url = self.endpoint.url(segments);
+        let shown = url.to_string();
+        let ticket = self.media_ticket().await?;
+        url.query_pairs_mut()
+            .extend_pairs(query)
+            .append_pair("wsTicket", &ticket);
+        let mut request = self.client.request(method, url);
+        if let Some((content_type, bytes)) = body {
+            request = request
+                .header(reqwest::header::CONTENT_TYPE, content_type)
+                .body(bytes);
+        }
+        let failed = |cause: String| HttpError::Fetch {
+            url: shown.clone(),
+            cause,
+        };
+        let exchange = async {
+            let mut response = request.send().await?;
+            let status = response.status().as_u16();
+            let mut body = Vec::new();
+            while let Some(chunk) = response.chunk().await? {
+                if body.len() + chunk.len() > max_bytes {
+                    return Ok((status, None));
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok::<_, reqwest::Error>((status, Some(body)))
+        };
+        let (status, body) = tokio::time::timeout(timeout, exchange)
+            .await
+            .map_err(|_| HttpError::Timeout {
+                url: shown.clone(),
+                timeout_ms: timeout.as_millis(),
+            })?
+            .map_err(|error| failed(root_cause(&error.without_url())))?;
+        let body = body.ok_or_else(|| failed("the file is too large".to_owned()))?;
+        Ok((status, body))
+    }
+
+    /// The answer of a stream route that goes on for as long as it is read. An error names the
+    /// route without its query.
+    pub(super) async fn media_stream(
+        &self,
+        segments: &[&str],
+        query: &[(&str, &str)],
+    ) -> Result<reqwest::Response, HttpError> {
+        let mut url = self.endpoint.url(segments);
+        let shown = url.to_string();
+        let ticket = self.media_ticket().await?;
+        url.query_pairs_mut()
+            .extend_pairs(query)
+            .append_pair("wsTicket", &ticket);
+        let response = tokio::time::timeout(REQUEST_TIMEOUT, self.client.get(url).send())
+            .await
+            .map_err(|_| HttpError::Timeout {
+                url: shown.clone(),
+                timeout_ms: REQUEST_TIMEOUT.as_millis(),
+            })?
+            .map_err(|error| HttpError::Fetch {
+                url: shown.clone(),
+                cause: root_cause(&error.without_url()),
+            })?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        Err(HttpError::UndeclaredStatus {
+            url: shown,
+            status: status.as_u16(),
+        })
+    }
+
     async fn descriptor_within(&self, timeout: Duration) -> Result<Value, HttpError> {
         let url = self.endpoint.url(&[".well-known", "t3", "environment"]);
         self.send(Method::GET, url, None, false, timeout).await
@@ -361,6 +444,29 @@ impl EnvironmentHttp {
             .is_ok_and(|descriptor| {
                 descriptor.get("environmentId").and_then(Value::as_str) == Some(environment_id)
             })
+    }
+
+    /// `mintMediaTicket`: a short-lived ticket for the stream of a browser tab or a device. It is
+    /// a credential, so it must not reach a log or an error.
+    pub(super) async fn media_ticket(&self) -> Result<String, HttpError> {
+        let url = self
+            .endpoint
+            .url(&["api", "auth", "websocket-ticket", "media"]);
+        let shown = url.to_string();
+        let issued = self
+            .send(Method::POST, url, None, true, REQUEST_TIMEOUT)
+            .await?;
+        issued
+            .get("ticket")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|ticket| !ticket.is_empty())
+            .map(str::to_owned)
+            .ok_or(HttpError::InvalidJson { url: shown })
+    }
+
+    pub(super) fn socket_path(&self, segments: &[&str]) -> Url {
+        self.endpoint.socket_path(segments)
     }
 
     /// `resolveRemoteWebSocketConnectionUrl`: trades the bearer token for a short-lived ticket.

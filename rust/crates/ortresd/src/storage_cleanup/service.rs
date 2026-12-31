@@ -377,15 +377,6 @@ impl StorageCleanup {
             .unwrap_or_else(|_| Err(CleanupError::Failed("storage cleanup stopped".to_owned())))
     }
 
-    /// Whether a deleted thread's worktree waits for a session to stop, and those kept.
-    pub fn waiting(&self) -> (bool, Vec<String>) {
-        let waiting = locked(&self.cleanup.waiting);
-        (
-            waiting.deleted_worktree_waits,
-            waiting.kept_deleted_worktrees.clone(),
-        )
-    }
-
     /// `latestReport`.
     pub fn latest_report(&self) -> Option<Report> {
         self.reports.borrow().clone()

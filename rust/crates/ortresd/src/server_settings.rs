@@ -410,9 +410,6 @@ pub fn ask_owner(
     input: &Value,
     client: SettingsClient,
 ) -> Option<BoxFuture<'static, Result<Value, Failure>>> {
-    if !node.answers_here() {
-        return None;
-    }
     let asked = json!({
         "input": input,
         "secretReferences": client.secret_references,

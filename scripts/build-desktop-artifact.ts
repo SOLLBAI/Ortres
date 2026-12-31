@@ -213,9 +213,8 @@ export const ORTRESD_WORKSPACE_DIR = "rust";
 export const ORTRESD_CRATE_DIR = "rust/crates/ortresd";
 
 /**
- * The `version` ortresd prints on its attach line (rust/crates/ortresd/src/attach.rs):
- * `CARGO_PKG_VERSION`, plus `+<sha>` when compiled with a non-blank `ORTRESD_GIT_SHA`.
- * The release workflow leaves it unset.
+ * The `version` of `ortresd/ortresd-version.json` in the Windows package: `CARGO_PKG_VERSION`, plus
+ * `+<sha>` with a non-blank `ORTRESD_GIT_SHA`. The release workflow leaves it unset.
  */
 export function ortresdAttachVersion(crateVersion: string, gitSha: string | undefined): string {
   const sha = gitSha?.trim();

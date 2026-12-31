@@ -16,12 +16,12 @@ use crate::auth::owner;
 use crate::cloud::public_config::HostedApps;
 use crate::direct_endpoints::NetworkInterfacesMap;
 use crate::environment::server_environment::make_identity;
+use crate::listen::Listen;
 use crate::server_ownership::ServerOwnership;
 use crate::server_runtime_state::{
     MakePersistedServerRuntimeStateInput, PersistedServerRuntimeState, RuntimeStateConfig,
     make_persisted_server_runtime_state,
 };
-use crate::sidecar::Listen;
 use crate::startup_access::{format_headless_serve_output, resolve_headless_connection_string};
 
 fn version(listen: &Listen) -> &str {
@@ -171,7 +171,7 @@ mod tests {
     use super::*;
     use crate::auth::environment_auth::http_routes::tests::server as server_with_sign_in;
     use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
-    use crate::sidecar::TlsFiles;
+    use crate::listen::TlsFiles;
 
     const NODE: &str = include_str!("../../../../fixtures/golden/sign_in_without_node/node.json");
 
@@ -197,27 +197,32 @@ mod tests {
     }
 
     fn listen(state_dir: &Path) -> Listen {
-        let line = json!({
-            "host": "127.0.0.1",
-            "port": 3773,
-            "privateNetworkOnly": false,
-            "mtls": false,
-            "homeDir": "/home",
-            "stateDir": state_dir,
-            "secretsDir": state_dir.join("secrets"),
-            "mtlsDir": state_dir.join("mtls"),
-            "dbPath": state_dir.join("statev2.sqlite"),
-            "migrationHead": 1,
-            "gitCommand": null,
-            "collationLocale": "en-US",
-            "managedPolicy": false,
-            "marketplaceLibraryDir": "/base/library",
-            "marketplaceCatalog": null,
-            "cwd": "/work",
-            "serverSelfUpdate": null,
-            "serverFacts": { "version": "1.2.3-nightly.4" },
-        });
-        Listen::parse(&format!("ORTRES_SIDECAR_LISTEN {line}")).unwrap()
+        Listen {
+            host: Some("127.0.0.1".to_owned()),
+            port: 3773,
+            private_network_only: false,
+            mtls: false,
+            tls: None,
+            home_dir: "/home".to_owned(),
+            state_dir: state_dir.to_string_lossy().into_owned(),
+            secrets_dir: state_dir.join("secrets").to_string_lossy().into_owned(),
+            mtls_dir: state_dir.join("mtls").to_string_lossy().into_owned(),
+            db_path: state_dir
+                .join("statev2.sqlite")
+                .to_string_lossy()
+                .into_owned(),
+            migration_head: 1,
+            git_command: None,
+            collation_locale: "en-US".to_owned(),
+            managed_policy: false,
+            marketplace: crate::marketplace::Marketplace {
+                library_dir: "/base/library".into(),
+                catalog: None,
+            },
+            cwd: Some("/work".to_owned()),
+            no_self_update: true,
+            server_facts: Some(json!({ "version": "1.2.3-nightly.4", "serverSelfUpdate": null })),
+        }
     }
 
     #[test]

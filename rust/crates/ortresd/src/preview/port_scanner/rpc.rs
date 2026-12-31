@@ -1,23 +1,17 @@
 //! `preview.stopLocalServer` and `subscribeDiscoveredLocalServers`, as apps/server/src/ws.ts
-//! answers them, and `internal.previewPorts.*`, with which Node's `PortDiscovery` reaches this
-//! scanner (apps/server/src/ortresd/OrtresdPortDiscovery.ts).
-//!
-//! Node must never run a scanner beside this one, so every input the contract takes is answered
-//! here, and Node passes on what reaches it, as from an encrypted client.
+//! answers them.
 
 use std::sync::{Arc, OnceLock};
 
-use futures::{FutureExt as _, StreamExt as _, stream};
+use futures::{StreamExt as _, stream};
+use ortres_protocol::Failure;
 use ortres_protocol::server::ChunkStream;
-use ortres_protocol::{Failure, Router};
 use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::discovery::{NodeRegistrations, PortDiscovery, TerminalProcesses};
-use super::parse::{
-    CONFIGURED_URLS_MAX_ITEMS, MAX_SAFE_INTEGER, PREVIEW_URL_MAX_LENGTH, Server, TerminalOwner,
-};
+use super::discovery::PortDiscovery;
+use super::parse::{CONFIGURED_URLS_MAX_ITEMS, MAX_SAFE_INTEGER, PREVIEW_URL_MAX_LENGTH, Server};
 use crate::methods::{HandBack, hand_back_because};
 use crate::provider::unavailable_provider_snapshot::now_iso;
 
@@ -26,13 +20,7 @@ pub const SUBSCRIBE_LOCAL_SERVERS: &str = "subscribeDiscoveredLocalServers";
 pub const STOP_LOCAL_SERVER_SCOPE: &str = "terminal:operate";
 pub const SUBSCRIBE_LOCAL_SERVERS_SCOPE: &str = "orchestration:read";
 
-const REGISTER: &str = "internal.previewPorts.register";
-const SCAN: &str = "internal.previewPorts.scan";
-const RETAIN: &str = "internal.previewPorts.retain";
-const SUBSCRIBE: &str = "internal.previewPorts.subscribe";
-const STOP: &str = "internal.previewPorts.stop";
-
-/// Set once Node has reported its listener, before a client can connect.
+/// Set before a client can connect.
 pub static PORT_DISCOVERY: OnceLock<Arc<PortDiscovery>> = OnceLock::new();
 
 type Discovery = Result<Arc<PortDiscovery>, Failure>;
@@ -82,7 +70,6 @@ fn configured_urls(payload: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
-/// Node answers what these refuse with its own decoding error.
 pub fn is_valid_stop(payload: &Value) -> bool {
     stop_input(payload).is_some()
 }
@@ -169,109 +156,6 @@ pub fn subscribe_local_servers(payload: &Value) -> ChunkStream {
     subscribe_with(discovery(), payload)
 }
 
-/// `PortDiscovery.subscribe` for Node: the lists that differ from `initialSnapshot` and then from
-/// each other.
-fn node_subscribe(discovery: Discovery, payload: &Value) -> ChunkStream {
-    let discovery = match discovery {
-        Ok(discovery) => discovery,
-        Err(failure) => return failed(failure),
-    };
-    let snapshot = payload.get("initialSnapshot").and_then(Value::as_array);
-    let snapshot: Option<Vec<Server>> =
-        snapshot.and_then(|servers| servers.iter().map(Server::from_json).collect());
-    let (Some(urls), Some(snapshot)) = (configured_urls(payload), snapshot) else {
-        return failed(invalid(SUBSCRIBE));
-    };
-    let (sender, changes) = mpsc::unbounded_channel();
-    let subscription = discovery.subscribe(&urls, snapshot, move |servers| {
-        let _ = sender.send(to_json(&servers));
-    });
-    chunks(changes, subscription).boxed()
-}
-
-/// One value once the scanner is retained, and then none until the stream ends.
-fn node_retain(discovery: Discovery) -> ChunkStream {
-    let discovery = match discovery {
-        Ok(discovery) => discovery,
-        Err(failure) => return failed(failure),
-    };
-    stream::once(async move {
-        let retention = discovery.retain().await;
-        let first = stream::once(async { Ok(vec![Value::Null]) });
-        first.chain(stream::once(async move {
-            let _retention = retention;
-            std::future::pending().await
-        }))
-    })
-    .flatten()
-    .boxed()
-}
-
-/// All that Node registered, by `internal.previewPorts.register`.
-fn registrations(payload: &Value) -> Option<NodeRegistrations> {
-    let text = |value: &Value, key: &str| value.get(key)?.as_str().map(str::to_owned);
-    let terminals = payload.get("terminals")?.as_array()?.iter();
-    let terminals: Option<Vec<TerminalProcesses>> = terminals
-        .map(|terminal| {
-            let process_ids = terminal.get("processIds")?.as_array()?.iter();
-            let process_ids = process_ids.map(|pid| positive_int(pid, MAX_SAFE_INTEGER));
-            Some(TerminalProcesses {
-                owner: TerminalOwner {
-                    thread_id: text(terminal, "threadId")?,
-                    terminal_id: text(terminal, "terminalId")?,
-                },
-                process_ids: process_ids.collect::<Option<_>>()?,
-            })
-        })
-        .collect();
-    Some(NodeRegistrations {
-        terminals: terminals?,
-        running_agents: payload.get("runningAgents")?.as_u64()?,
-        ended_agents: payload.get("endedAgents")?.as_u64()?,
-    })
-}
-
-type GetDiscovery = Arc<dyn Fn() -> Discovery + Send + Sync>;
-
-fn routes_with(router: Router, discovery: GetDiscovery) -> Router {
-    let (scan, retain, subscribe, stop) = (
-        Arc::clone(&discovery),
-        Arc::clone(&discovery),
-        Arc::clone(&discovery),
-        Arc::clone(&discovery),
-    );
-    router
-        .unary(REGISTER, move |payload, _| {
-            let registered = discovery().and_then(|discovery| {
-                let all = registrations(&payload).ok_or_else(|| invalid(REGISTER))?;
-                discovery.set_node_registrations(all);
-                Ok(Value::Null)
-            });
-            std::future::ready(registered).boxed()
-        })
-        .unary(SCAN, move |payload, _| {
-            let discovery = scan();
-            async move {
-                let urls = configured_urls(&payload).ok_or_else(|| invalid(SCAN))?;
-                Ok(to_json(&discovery?.scan(&urls).await))
-            }
-            .boxed()
-        })
-        .stream(RETAIN, move |_, _| node_retain(retain()))
-        .stream(SUBSCRIBE, move |payload, _| {
-            node_subscribe(subscribe(), &payload)
-        })
-        .unary(STOP, move |payload, _| {
-            let discovery = stop();
-            async move { stop_with(discovery, &payload).await }.boxed()
-        })
-}
-
-/// The internal methods of Node's `PortDiscovery`.
-pub fn routes(router: Router) -> Router {
-    routes_with(router, Arc::new(discovery))
-}
-
 #[cfg(test)]
 pub(super) mod for_tests {
     use super::*;
@@ -282,9 +166,5 @@ pub(super) mod for_tests {
 
     pub fn subscribe(discovery: Arc<PortDiscovery>, payload: &Value) -> ChunkStream {
         subscribe_with(Ok(discovery), payload)
-    }
-
-    pub fn routes(discovery: Arc<PortDiscovery>) -> Router {
-        routes_with(Router::new(), Arc::new(move || Ok(Arc::clone(&discovery))))
     }
 }

@@ -6,11 +6,10 @@ use std::path::{MAIN_SEPARATOR_STR, Path};
 use std::time::Duration;
 
 use ortres_orchestration::event_sink::write_effect::WriteWithEffectsInput;
-use ortres_protocol::{Exit, FromServer, Session};
+use ortres_protocol::{Exit, FromServer};
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::methods::{is_local, may_hand_back};
 use crate::project::project_clone_host::tests::{Fixture as Clones, silent_host};
 use crate::project::project_service::test_fixture::{
     Fixture, GatedSink, Icons, Repositories, native_thread_created, until,
@@ -94,33 +93,6 @@ fn payloads() -> [Value; 3] {
         json!({ "type": "project.update", "commandId": "c", "projectId": "p", "pinned": true }),
         json!({ "type": "project.delete", "commandId": "c", "projectId": "p" }),
     ]
-}
-
-#[test]
-fn node_answers_while_it_runs_the_threads() {
-    let router = routes(Router::new(), &Arc::default());
-    let session = Session::new(Arc::new(router), Vec::new());
-    for payload in payloads() {
-        assert!(read(&payload).is_some(), "{payload}");
-        assert!(!is_here(&payload), "{payload}");
-        let request = json!({ "_tag": "Request", "id": "1", "tag": MUTATE, "payload": payload });
-        assert!(!is_local(&request, &session));
-    }
-    assert!(!may_hand_back(MUTATE));
-}
-
-#[tokio::test]
-async fn a_delete_goes_to_the_server_that_has_the_clones() {
-    let elsewhere = Clones::undecided();
-    elsewhere.clones.settle(None);
-    let here = Clones::here().await;
-    let [create, update, delete] = payloads();
-    for payload in [&create, &update] {
-        assert!(is_answerable(payload, elsewhere.clones, false));
-    }
-    assert!(!is_answerable(&delete, elsewhere.clones, false));
-    assert!(is_answerable(&delete, elsewhere.clones, true));
-    assert!(is_answerable(&delete, here.clones, false));
 }
 
 #[test]

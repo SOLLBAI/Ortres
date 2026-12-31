@@ -86,6 +86,77 @@ pub fn script_editor(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyVie
     on_background(theme, theme.colors.popover, Some(512.), view, cx)
 }
 
+fn palette(theme: &Theme, typed: &str, window: &mut Window, cx: &mut App) -> AnyView {
+    let own = theme.clone();
+    let view = cx.new(|cx| ortres_app::shell::palette::Palette::recorded(own, typed, window, cx));
+    on_background(theme, theme.colors.popover, Some(576.), view.into(), cx)
+}
+
+pub fn command_palette(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    palette(theme, "", window, cx)
+}
+
+pub fn command_palette_search(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    palette(theme, "re", window, cx)
+}
+
+struct Toasts(Vec<AnyView>);
+
+impl Render for Toasts {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_3()
+            .p_4()
+            .children(self.0.clone())
+    }
+}
+
+pub fn notifications(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use ortres_app::shell::notifications::{rules::Kind, strings, toast};
+
+    let shown = [
+        (Kind::Completion, false, strings::THREAD_COMPLETED),
+        (Kind::Input, false, strings::APPROVAL_NEEDED),
+        (Kind::Input, true, strings::THREAD_FAILED),
+    ];
+    let toasts = shown
+        .into_iter()
+        .map(|(kind, failed, title)| {
+            let (body, tag) = ("Draw the chat composer".to_owned(), title.to_owned());
+            cx.new(|_| toast(kind, failed, title, body, tag, "/".to_owned()))
+                .into()
+        })
+        .collect();
+    let view = cx.new(|_| Toasts(toasts));
+    part(theme, Some(416.), view.into(), cx)
+}
+
+pub fn updates(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    let view = cx.new(ortres_app::shell::updates::Updates::recorded);
+    on_background(theme, theme.colors.sidebar, Some(288.), view.into(), cx)
+}
+
+fn snooze_form(
+    theme: &Theme,
+    mode: screens::snooze::Mode,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let view = cx.new(|cx| screens::snooze::SnoozeForm::recorded(mode, window, cx));
+    on_background(theme, theme.colors.popover, Some(448.), view.into(), cx)
+}
+
+pub fn snooze_date(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    snooze_form(theme, screens::snooze::Mode::Date, window, cx)
+}
+
+pub fn snooze_duration(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    snooze_form(theme, screens::snooze::Mode::Duration, window, cx)
+}
+
 macro_rules! recorded {
     ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
         pub fn $name(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
@@ -435,6 +506,35 @@ panel!(panel_notebook, Notebook);
 panel!(panel_picture, Picture);
 panel!(panel_document, Document);
 
+macro_rules! browser {
+    ($name:ident, $scene:ident) => {
+        pub fn $name(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+            use screens::thread::panel::browser::recorded::{Scene, panel};
+            panel(Scene::$scene, window, cx)
+        }
+    };
+}
+
+browser!(browser_connected, Connected);
+browser!(browser_connecting, Connecting);
+browser!(browser_failed, Failed);
+browser!(browser_empty, Empty);
+
+macro_rules! device {
+    ($name:ident, $scene:ident) => {
+        pub fn $name(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+            use screens::thread::panel::device::recorded::{Scene, panel};
+            panel(Scene::$scene, window, cx)
+        }
+    };
+}
+
+device!(device_connected, Connected);
+device!(device_connecting, Connecting);
+device!(device_failed, Failed);
+device!(device_list, List);
+device!(device_setup, Setup);
+
 pub fn thread_new(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     use screens::thread::composer::recorded::{Scene, scene};
     scene(Scene::NewThread, window, cx)
@@ -561,4 +661,287 @@ pub fn thread_find(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView 
         find,
     })
     .into()
+}
+
+fn agents_page(
+    team: Option<&str>,
+    tab: &'static str,
+    panel: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    use screens::agents::AgentsPage;
+    use screens::agents::workspace::Conversation;
+    let team = team.map(|id| Conversation::Team(id.to_owned()));
+    cx.new(|cx| {
+        let mut page = AgentsPage::recorded(team, window, cx);
+        page.show(tab, panel, window, cx);
+        page
+    })
+    .into()
+}
+
+pub fn agents(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_page(None, "chat", false, window, cx)
+}
+
+pub fn agents_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_page(Some("team-shop"), "chat", false, window, cx)
+}
+
+pub fn agents_lone(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened("docs", |_, _, _| {}, window, cx)
+}
+
+pub fn agents_tasks(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_page(Some("team-shop"), "tasks", false, window, cx)
+}
+
+fn agents_workspace(cx: &mut App) -> Entity<screens::agents::workspace::Workspace> {
+    cx.new(|_| screens::agents::recorded_workspace())
+}
+
+fn agents_new_at(step: screens::agents::edit::Step, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::agents::edit::{CreateAgent, Request};
+    let workspace = agents_workspace(cx);
+    let request = Request {
+        group: Some("team-shop".into()),
+        ..Request::default()
+    };
+    cx.new(|cx| {
+        let mut page = CreateAgent::new(workspace, request, window, cx);
+        page.show(step);
+        page
+    })
+    .into()
+}
+
+pub fn agents_new(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_at(screens::agents::edit::Step::Basics, window, cx)
+}
+
+pub fn agents_new_skills(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_at(screens::agents::edit::Step::Skills, window, cx)
+}
+
+pub fn agents_new_placement(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_at(screens::agents::edit::Step::Placement, window, cx)
+}
+
+fn agents_settings_at(
+    section: screens::agents::team_settings::panel::Section,
+    cx: &mut App,
+) -> AnyView {
+    use screens::agents::team_settings::TeamSettings;
+    let workspace = agents_workspace(cx);
+    cx.new(|cx| {
+        let mut page = TeamSettings::new(workspace, "team-shop".into(), cx);
+        page.pick(section, cx);
+        page
+    })
+    .into()
+}
+
+pub fn agents_team_settings(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    agents_settings_at(
+        screens::agents::team_settings::panel::Section::Decisions,
+        cx,
+    )
+}
+
+pub fn agents_team_pace(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    agents_settings_at(screens::agents::team_settings::panel::Section::Pace, cx)
+}
+
+fn agents_new_team_with(
+    member: bool,
+    advanced: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    use screens::agents::team_edit::CreateTeam;
+    let workspace = agents_workspace(cx);
+    cx.new(|cx| {
+        let mut page = CreateTeam::new(workspace, None, None, window, cx);
+        page.show(member, advanced, window, cx);
+        page
+    })
+    .into()
+}
+
+pub fn agents_new_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_team_with(false, false, window, cx)
+}
+
+pub fn agents_new_team_advanced(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_team_with(false, true, window, cx)
+}
+
+pub fn agents_new_team_member(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_team_with(true, false, window, cx)
+}
+
+fn agents_opened(
+    conversation: &str,
+    open: impl FnOnce(
+        &mut screens::agents::AgentsPage,
+        &mut Window,
+        &mut Context<screens::agents::AgentsPage>,
+    ),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    use screens::agents::AgentsPage;
+    use screens::agents::workspace::Conversation;
+    let conversation = if conversation.starts_with("team-") {
+        Conversation::Team(conversation.to_owned())
+    } else {
+        Conversation::Agent(conversation.to_owned())
+    };
+    cx.new(|cx| {
+        let mut page = AgentsPage::recorded(Some(conversation), window, cx);
+        open(&mut page, window, cx);
+        page
+    })
+    .into()
+}
+
+pub fn agents_overview(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| page.show("tasks", true, window, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_overview_agent(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "docs",
+        |page, window, cx| page.show("tasks", true, window, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_rules(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| page.show_panel(window, cx, |panel, _, cx| panel.open_rules(cx)),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_rule_line(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| {
+            page.show_panel(window, cx, |panel, window, cx| {
+                panel.edit_rule("rule-2", window, cx);
+            });
+        },
+        window,
+        cx,
+    )
+}
+
+pub fn agents_add_member(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| {
+            page.show_panel(window, cx, |panel, window, cx| panel.open_add(window, cx))
+        },
+        window,
+        cx,
+    )
+}
+
+pub fn agents_edit_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| {
+            page.show_panel(window, cx, |panel, window, cx| panel.edit_team(window, cx))
+        },
+        window,
+        cx,
+    )
+}
+
+pub fn agents_workflow(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| page.show("workflow", false, window, cx),
+        window,
+        cx,
+    )
+}
+
+fn agents_designer_at(mermaid: bool, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| page.show_designer(mermaid, window, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_designer(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_designer_at(false, window, cx)
+}
+
+pub fn agents_mermaid(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_designer_at(true, window, cx)
+}
+
+fn agents_member_at(
+    tab: screens::agents::member::Tab,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| page.show_member("leo", tab, window, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_member(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_member_at(screens::agents::member::Tab::Settings, window, cx)
+}
+
+pub fn agents_member_instructions(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_member_at(screens::agents::member::Tab::Instructions, window, cx)
+}
+
+pub fn agents_member_tasks(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_member_at(screens::agents::member::Tab::Tasks, window, cx)
+}
+
+pub fn agents_session(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, _, cx| page.show_session("leo", None, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_new_session(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "docs",
+        |page, _, cx| page.show_session("docs", None, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_chat(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "docs",
+        |page, _, cx| page.show_session("docs", Some("thread-docs-1"), cx),
+        window,
+        cx,
+    )
 }

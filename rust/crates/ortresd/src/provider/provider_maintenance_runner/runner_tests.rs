@@ -6,7 +6,6 @@
 //! other servers of this machine.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -1553,9 +1552,6 @@ struct FakeAntigravity {
 }
 
 impl AntigravityInstallationService for FakeAntigravity {
-    fn managed_directory(&self) -> &Path {
-        panic!("unused")
-    }
     fn resolve<'a>(
         &'a self,
         _binary_path: Option<&'a str>,

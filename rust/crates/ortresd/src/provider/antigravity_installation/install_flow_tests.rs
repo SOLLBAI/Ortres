@@ -23,6 +23,7 @@ use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
 use crate::provider::codex_installation::{HttpClientError, HttpClientResponse, lock};
 use crate::provider::model_manifest::{BUNDLED_MODEL_MANIFEST, ModelManifestData};
 use crate::provider::provider_compatibility::{ProviderCompatibilityPolicy, RangeEntry};
+use serde_json::Value;
 
 const SERVER_CONTENTS: &str = "antigravity runtime\n";
 const PREVIOUS_VERSION: &str = "1.5.3";
@@ -301,7 +302,6 @@ struct Input {
     before_manifest: Option<Barrier>,
     update_checks_enabled: Option<bool>,
     is_executable: bool,
-    own_browser_helper: bool,
     free_bytes: Option<u64>,
 }
 
@@ -501,7 +501,6 @@ async fn harness(input: Input) -> Harness {
                 is_executable: input.is_executable,
                 ..HostProcess::current()
             },
-            own_browser_helper: input.own_browser_helper,
             files: Arc::new(input.files.clone()),
             free_bytes: Arc::new(move |_| std::future::ready(free_bytes).boxed()),
             session_runtime: input
@@ -875,26 +874,10 @@ async fn rejects_an_unacceptable_native_release_and_preserves_the_previous_one()
     }
 }
 
-// AntigravityInstallation.test.ts:541
-#[tokio::test]
-async fn reports_missing_node_before_downloading_the_standalone_provider_runtime() {
-    let h = harness(Input {
-        is_executable: true,
-        ..Input::default()
-    })
-    .await;
-    let state = h.install().await;
-    assert_eq!(state.phase, ProviderInstallPhase::Failed);
-    assert!(state.message.unwrap().contains("Install Node.js"));
-    assert!(lock(&h.requests).is_empty());
-    assert!(lock(&h.validations).is_empty());
-}
-
 #[tokio::test]
 async fn installs_without_any_node_when_this_executable_stands_in_for_the_browser() {
     let h = harness(Input {
         is_executable: true,
-        own_browser_helper: true,
         ..Input::default()
     })
     .await;

@@ -1,7 +1,7 @@
 //! The device methods against what Node records of its schemas, and over a whole service.
 
 use ortres_protocol::Exit;
-use pretty_assertions::{assert_eq, assert_ne};
+use pretty_assertions::assert_eq;
 
 use super::super::live::tests::{devices_over, pushed};
 use super::super::test_hosts::{Options, device, fixture, in_time, minimal_png};
@@ -246,14 +246,9 @@ async fn says_why_there_is_no_service_and_uses_it_once_there_is() {
         for method in ["locateDevice", "locateSession", "currentReadiness"] {
             assert_eq!(ask(method, json!({})).await, Ok(Value::Null), "{method}");
         }
-        let mut states = follow(Arc::clone(&devices));
-        let first = states.next().await.unwrap().unwrap();
-        assert_eq!(first[0]["hostStatus"], "failed");
 
         drop(owned);
         assert!(ask("list", json!({})).await.is_ok());
-        let next = states.next().await.unwrap().unwrap();
-        assert_ne!(next[0]["hostStatus"], "failed");
         devices.close().await;
     })
     .await;

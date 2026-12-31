@@ -1,5 +1,6 @@
 //! The service's start, settings and end, over a fake Node and no machine.
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use ortres_protocol::{CauseReason, Exit};

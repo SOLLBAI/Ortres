@@ -176,10 +176,10 @@ fn runtime(thread: &Row) -> Option<Runtime<'_>> {
 
 /// `latestRun`, the fields read here.
 pub struct LatestRun<'a> {
-    status: &'a str,
-    requested_at: Option<&'a str>,
-    started_at: Option<&'a str>,
-    completed_at: Option<&'a str>,
+    pub status: &'a str,
+    pub requested_at: Option<&'a str>,
+    pub started_at: Option<&'a str>,
+    pub completed_at: Option<&'a str>,
 }
 
 pub fn latest_run(thread: &Row) -> Option<LatestRun<'_>> {

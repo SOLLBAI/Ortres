@@ -338,10 +338,6 @@ impl ProjectPorts for Fake {
         )
     }
 
-    fn has_texts(&self, _launch: &Value) -> bool {
-        true
-    }
-
     fn launch_thread(
         &self,
         input: Value,

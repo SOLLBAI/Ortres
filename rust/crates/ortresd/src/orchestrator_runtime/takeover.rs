@@ -1,15 +1,12 @@
 #![allow(dead_code)]
 
-//! How ortresd becomes the one writer of the orchestration tables (`ORTRES_RUST_ORCHESTRATOR`).
-//!
-//! The Node server that ortresd started asks for it before it builds its own orchestrator, so its
-//! writers and workers never ran. [`prepare`] takes the lock and makes the backup, and writes
-//! nothing to the database. Only when Node confirms the answer does [`Prepared::begin`] give out
-//! the connection that writes.
+//! How ortresd becomes the one writer of the orchestration tables. [`prepare`] takes the lock and
+//! makes the backup, and writes nothing to the database. [`Prepared::begin`] gives out the
+//! connection that writes.
 //!
 //! The lock is held until this process ends, and the OS releases it even when the process is
-//! killed. A Node server or command looks at it right after it took `server-owner.sqlite`
-//! (serverOwnership.ts), so none can write while an ortresd whose Node is gone still does.
+//! killed. A release with the Node server looks at it right after it took `server-owner.sqlite`
+//! (serverOwnership.ts), so none can write while this one still does.
 
 use std::fmt;
 use std::fs;
@@ -129,8 +126,8 @@ pub fn prepare(
     })
 }
 
-/// One backup lasts until Node owns the tables again: a later one would hold what ortresd wrote,
-/// and a server that keeps restarting would fill the disk.
+/// One backup lasts until a release with the Node server owns the tables again: a later one would
+/// hold what ortresd wrote, and a server that keeps restarting would fill the disk.
 fn ensure_backup(
     database_path: &Path,
     migration_head: i64,
@@ -166,8 +163,7 @@ fn ensure_backup(
     tracing::info!(
         backup = %backup.display(),
         "ortresd backed up the database before it takes over the threads. To go back, stop Ortres, \
-         unset ORTRES_RUST_ORCHESTRATOR, move {} and its -wal and -shm files away, and copy the \
-         backup to that path",
+         move {} and its -wal and -shm files away, and copy the backup to that path",
         database_path.display(),
     );
     Ok(backup)

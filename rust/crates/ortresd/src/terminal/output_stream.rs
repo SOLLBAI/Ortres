@@ -1,9 +1,7 @@
-#![allow(dead_code)]
-
 //! `terminalOutputStream` of apps/server/src/terminal/OutputProtocol.ts: what a terminal sends one
 //! client, in batches, and started over from a fresh snapshot when the client falls too far behind.
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -143,89 +141,6 @@ impl Shared {
         drop(unused);
         Ok(())
     }
-}
-
-type Queued = (VecDeque<(Value, usize)>, usize);
-
-/// Events for a reader that acts on them. Past `maximum` bytes the oldest output is dropped: what
-/// a command printed last stays, and so does how each terminal ended.
-pub struct EventQueue {
-    pending: Mutex<Queued>,
-    ready: Notify,
-    maximum: usize,
-}
-
-impl EventQueue {
-    pub fn new(maximum: usize) -> Self {
-        Self {
-            pending: Mutex::default(),
-            ready: Notify::new(),
-            maximum,
-        }
-    }
-
-    fn pending(&self) -> MutexGuard<'_, Queued> {
-        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    pub fn put(&self, event: &Value) {
-        let mut pending = self.pending();
-        let (events, queued) = &mut *pending;
-        let size = queued_size(event);
-        events.push_back((event.clone(), size));
-        *queued += size;
-        if *queued > self.maximum {
-            // Half, so that a flood does not walk the whole queue for each event.
-            shorten(events, self.maximum / 2);
-            *queued = events.iter().map(|(_, size)| size).sum();
-        }
-        drop(pending);
-        self.ready.notify_one();
-    }
-
-    fn take(&self) -> Vec<Value> {
-        let mut pending = self.pending();
-        let (events, queued) = &mut *pending;
-        let (mut batch, mut bytes) = (Vec::new(), 0);
-        while let Some((event, size)) = events.pop_front() {
-            if !batch.is_empty() && bytes + size > MAX_PENDING_BYTES {
-                events.push_front((event, size));
-                break;
-            }
-            bytes += size;
-            batch.push(event);
-        }
-        *queued -= bytes;
-        batch
-    }
-
-    pub async fn next(&self) -> Vec<Value> {
-        loop {
-            let batch = self.take();
-            if !batch.is_empty() {
-                return batch;
-            }
-            self.ready.notified().await;
-        }
-    }
-}
-
-/// Leaves the newest event of each kind of every terminal, and the newest `target` bytes of output.
-fn shorten(events: &mut VecDeque<(Value, usize)>, target: usize) {
-    let mut seen = HashSet::new();
-    let mut output = 0;
-    let newest_first = events.drain(..).rev().filter(|(event, size)| {
-        if is_output(event) {
-            let is_newest = output == 0;
-            output += size;
-            return is_newest || output <= target;
-        }
-        let field = |key: &str| event[key].as_str().unwrap_or_default().to_owned();
-        seen.insert((field("threadId"), field("terminalId"), field("type")))
-    });
-    let mut kept: Vec<_> = newest_first.collect();
-    kept.reverse();
-    events.extend(kept);
 }
 
 enum Next {

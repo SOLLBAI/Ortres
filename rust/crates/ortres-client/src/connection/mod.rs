@@ -4,22 +4,31 @@
 //! [`Connection`] owns the socket and every retry; the decisions live in
 //! [`crate::supervisor::reducer`]. It speaks to servers over plain `http`/`ws` with a bearer
 //! session, which it trades for a single-use WebSocket ticket on each attempt.
+mod device_stream;
 mod driver;
 mod endpoint;
 mod handle;
 mod http;
 mod monitor;
 mod pairing;
+mod preview_stream;
 mod rpc;
 mod session;
 mod status;
 mod token;
 mod wake;
 
+pub use device_stream::{
+    DeviceEvent, DeviceStream, DeviceStreamTarget, Frames, Orientation, ScreenConfig,
+};
 pub use endpoint::EndpointError;
 pub use handle::{ChangeCallback, Connection, ConnectionOptions};
 pub use http::{EnvironmentHttp, HttpError};
 pub use pairing::{Paired, PairingError, PairingRequest, pair};
+pub use preview_stream::{
+    Controller, HostNeed, PageDialog, PreviewControl, PreviewEvent, PreviewStream,
+    PreviewStreamTarget, UploadError,
+};
 pub use rpc::{RpcClient, RpcError, RpcStream};
 pub use session::Session;
 pub use status::ConnectionStatus;

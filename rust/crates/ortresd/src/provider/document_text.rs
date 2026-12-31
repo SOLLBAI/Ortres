@@ -384,26 +384,6 @@ pub fn layer() -> DocumentText {
     make()
 }
 
-/// It only finds the text that Node extracted: ortresd has no worker, and must not run itself as
-/// one.
-pub fn stored_only() -> DocumentText {
-    make_with(
-        String::new(),
-        true,
-        String::new(),
-        BTreeMap::new(),
-        Box::new(|_| {
-            Box::pin(async {
-                Err(RunError {
-                    code: Some(2),
-                    message: "ortresd extracts no text.".to_owned(),
-                })
-            })
-        }),
-        Box::new(system_now_ms),
-    )
-}
-
 /// What a rejected document ends the worker with: trying it again would give nothing else.
 const REJECTED: i32 = 2;
 

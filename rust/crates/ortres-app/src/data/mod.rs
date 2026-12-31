@@ -530,6 +530,14 @@ impl Data {
     ) -> Result<StreamWatch, DataError> {
         subscriptions::watch(self, environment_id, method, input).await
     }
+
+    /// Every agent profile of the server, again after each change.
+    pub async fn watch_agent_profiles(
+        &self,
+        environment_id: Option<&str>,
+    ) -> Result<StreamWatch, DataError> {
+        subscriptions::watch(self, environment_id, "agentProfiles.subscribe", json!({})).await
+    }
 }
 
 fn map_rpc_error(method: &str, error: RpcError) -> DataError {

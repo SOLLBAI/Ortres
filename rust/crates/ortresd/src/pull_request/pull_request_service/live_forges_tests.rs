@@ -76,13 +76,3 @@ async fn the_files_seen_on_gitlab_are_kept_here_without_node() {
         assert_eq!(now, seen(after));
     }
 }
-
-#[tokio::test]
-async fn a_gitlab_project_stays_with_node_beside_one() {
-    let server = server_with(REMOTE, None).await;
-    let files = json!({ "files": [{ "path": "src/a.ts", "viewed": true }] });
-    for (method, input) in [("detail", json!({})), ("setFilesViewed", files)] {
-        assert_eq!(server.call(method, input).await, Err(hand_back()));
-    }
-    assert!(!within(server.live.serves_project("p1")).await);
-}

@@ -114,9 +114,8 @@ pub async fn make_antigravity(
     let launch = launch
         .and_then(|launch| serde_json::from_value::<LaunchPayload>(launch).ok())
         .ok_or("The server did not say how to start Antigravity. Try again.")?;
-    let mut services = Services::host(acp.session_runtime.clone())
+    let services = Services::host(acp.session_runtime.clone())
         .ok_or("Could not read provider installation settings.")?;
-    services.profile.own_browser_helper = input.node.answers_here();
     let launch = Arc::new(launch_of(launch, services));
     let profile_directory = launch.directories.profile.clone();
     let factory = RuntimeFactory {

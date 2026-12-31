@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use futures::future::FutureExt as _;
-use ortres_protocol::{Failure, Router};
+use ortres_protocol::Failure;
 use ortres_provider::provider_core::server_provider_auth_flow::ProviderSetupError;
 use ortres_provider::provider_core::server_snapshot_probe::ProbeCommands;
 use ortres_shared::host_process;
@@ -34,7 +34,6 @@ use crate::reset_credit_coordinator::{
     ProviderConsumeResetCreditOutcome, ResetCreditCoordinator, make,
 };
 
-const INTERNAL_REDEEM: &str = "internal.providerResetCredit.redeem";
 const PLAN: &str = "providerResetCreditPlan";
 const CONFIRM: &str = "providerResetCreditConfirm";
 const OPERATION: &str = "consume-reset-credit";
@@ -318,21 +317,6 @@ impl ResetCredits {
         })
         .await
     }
-
-    /// Node's own redemption, for a request it answers.
-    async fn answer_node(self: Arc<Self>, payload: &Value) -> Result<Value, Failure> {
-        let invalid = || Failure::Die(json!("Invalid reset credit claim"));
-        let instance_id = payload["instanceId"].as_str().ok_or_else(invalid)?;
-        let instance_id = instance_id.to_owned();
-        let claim = serde_json::from_value::<Claim>(payload["claim"].clone());
-        let claim = claim.map_err(|_| invalid())?;
-        outlive(instance_id.clone(), async move {
-            let outcome = self.redeem(&claim).await;
-            let outcome = outcome.map_err(|detail| refused(&instance_id, &detail))?;
-            Ok(json!({ "outcome": outcome.as_str() }))
-        })
-        .await
-    }
 }
 
 async fn outlive(
@@ -348,17 +332,6 @@ pub async fn consume_here(payload: &Value) -> Result<Value, Failure> {
     let host = HOST.get().cloned();
     let host = host.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
     host.answer(payload).await
-}
-
-pub fn internal_routes(router: Router) -> Router {
-    router.unary(INTERNAL_REDEEM, |payload, _| {
-        async move {
-            let host = HOST.get().cloned();
-            let host = host.ok_or_else(|| Failure::Die(json!("Reset credits are not served")))?;
-            host.answer_node(&payload).await
-        }
-        .boxed()
-    })
 }
 
 #[cfg(test)]

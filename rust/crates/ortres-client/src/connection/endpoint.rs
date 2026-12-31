@@ -79,6 +79,15 @@ impl Endpoint {
         url
     }
 
+    /// A WebSocket route of the environment, without a ticket.
+    pub(super) fn socket_path(&self, segments: &[&str]) -> Url {
+        let mut url = self.ws_base.clone();
+        if let Ok(mut path) = url.path_segments_mut() {
+            path.clear().extend(segments);
+        }
+        url
+    }
+
     /// `rpcSocketUrl`, `appendOrchestrationProtocol` and the session's `frameParts` flag. The
     /// result holds the single-use ticket, so it must not reach a log or an error.
     pub fn socket_url(&self, ticket: &str) -> Url {

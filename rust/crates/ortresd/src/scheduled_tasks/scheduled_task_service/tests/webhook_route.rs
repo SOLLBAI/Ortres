@@ -14,7 +14,6 @@ use rusqlite::types::Value as Column;
 
 use super::*;
 use crate::auth_server_secret_store::ServerSecretStore;
-use crate::net::{SIDECAR_E2EE_HEADER, SIDECAR_HEADER};
 use crate::scheduled_tasks::webhook_route::{Found, WebhookRoute, find};
 use crate::without_node::web_app::{self, WebApp};
 use crate::workflows::workflows::{WorkflowError, WorkflowInputError};
@@ -321,22 +320,6 @@ async fn a_delivery_before_the_tasks_are_here_is_held() {
     server.route.trigger = Arc::new(|_| async { None }.boxed());
     let refused = server.send(request_of(relayed(&recorded))).await;
     assert_eq!(refused.status(), 503);
-}
-
-/// Node lets them through to the stored delivery and the prompt.
-#[tokio::test]
-async fn the_secret_of_this_process_reaches_no_task() {
-    let recorded: Value = serde_json::from_str(NODE).unwrap();
-    let mut server = Server::new(&recorded["tasks"]).await;
-    let step = &recorded["steps"][0];
-    let mut request = request_of(step);
-    for name in [SIDECAR_HEADER, SIDECAR_E2EE_HEADER] {
-        let value = HeaderValue::from_static("made-up");
-        request.headers_mut().insert(name, value);
-    }
-    server.send(request).await;
-    assert_eq!(server.new_launches(), step["launches"]);
-    assert_eq!(server.new_deliveries().await, step["deliveries"]);
 }
 
 #[test]

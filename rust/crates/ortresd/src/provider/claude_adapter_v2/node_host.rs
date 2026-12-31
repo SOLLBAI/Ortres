@@ -1,7 +1,5 @@
-//! The Claude adapter while Node owns the provider instances. Node has the model catalog and what
-//! its status checks learned, takes the usage limits, and runs the Agent SDK's functions, so
-//! ortresd probes nothing and signs in nowhere
-//! (`apps/server/src/ortresd/OrtresdClaudeInstances.ts`).
+//! The Claude adapter of the provider instances: it asks for the model catalog and what the status
+//! checks learned, and hands over the usage limits, so it probes nothing and signs in nowhere.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -9,17 +7,15 @@ use std::sync::{Arc, Mutex as SyncMutex, PoisonError};
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use futures::future::BoxFuture;
 use ortres_orchestration::run_execution_service::RunExecutionServerSettings as _;
 use ortres_provider::claude_model_catalog::{
     ClaudeCatalogModel, ClaudeModelCatalog, ClaudeModelInfo, with_claude_code_model_routes,
 };
 use ortres_provider::claude_process::ProcessOwnership;
 use ortres_provider::claude_query_runner_layer::{
-    ClaudeHistory, ClaudeHistoryWorkerHost, ClaudeQueryRunnerLayerInput, ProtocolLoggerFor,
-    TrackAgent, layer_query_runner, subagent_messages,
+    ClaudeHistory, ClaudeQueryRunnerLayerInput, ProtocolLoggerFor, TrackAgent, layer_query_runner,
+    subagent_messages,
 };
-use ortres_provider::claude_query_runner_session::ClaudeAgentSdkQueryRunnerError;
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
@@ -28,7 +24,7 @@ use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
 use ortres_shared::shell::SpawnExecutableResolution;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, OnceCell};
+use tokio::sync::Mutex;
 
 use super::create::{
     ClaudeAdapterV2DriverEnv, claude_protocol_logger, create_claude_adapter_v2,
@@ -57,8 +53,6 @@ use crate::provider_installation_gate::NodeInstallationGate;
 const ORCHESTRATION_CLAUDE: &str = "orchestrationClaude";
 const ORCHESTRATION_CLAUDE_MODELS: &str = "orchestrationClaudeModels";
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
-/// The history worker has 30 s for the same work.
-const HISTORY_TIMEOUT: Duration = Duration::from_secs(35);
 /// Past the two minutes that Node waits for the first status check of an instance.
 const MODELS_TIMEOUT: Duration = Duration::from_secs(150);
 
@@ -86,17 +80,7 @@ pub fn make_node_claude_adapter(host: NodeClaudeHost) -> MakeAdapter {
 }
 
 fn driver_env(host: NodeClaudeHost) -> ClaudeAdapterV2DriverEnv {
-    let config_dir = host.process.environment.get("CLAUDE_CONFIG_DIR").cloned();
-    let history = history(&host.node, config_dir);
-    driver_env_over(host, history)
-}
-
-fn history(node: &Arc<NodeCalls>, config_dir: Option<String>) -> Arc<dyn ClaudeHistory> {
-    if node.answers_here() {
-        Arc::new(LocalHistory)
-    } else {
-        Arc::new(NodeHistory::new(Arc::clone(node), config_dir))
-    }
+    driver_env_over(host, Arc::new(LocalHistory))
 }
 
 pub(crate) fn driver_env_over(
@@ -314,116 +298,6 @@ async fn tell(node: Arc<NodeCalls>, payload: Value) {
     let told = node.call(ORCHESTRATION_CLAUDE, payload, CALL_TIMEOUT).await;
     if told.is_err() {
         tracing::debug!("Node did not take what a Claude session told it");
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Worker {
-    executable_path: String,
-    is_executable: bool,
-    entry: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-enum HistoryAnswer {
-    Result(Value),
-    Failed(String),
-}
-
-/// The Agent SDK reads `CLAUDE_CONFIG_DIR` from its own process, so Node answers for its own
-/// config folder and the worker for any other. Node also uses the worker to resume a session,
-/// whose history can be large.
-struct NodeHistory {
-    node: Arc<NodeCalls>,
-    host_config_dir: Option<String>,
-    worker: OnceCell<ClaudeHistoryWorkerHost>,
-}
-
-fn config_dir(environment: &[(String, String)]) -> Option<&str> {
-    let mut environment = environment.iter();
-    let config_dir = environment.find(|(name, _)| name == "CLAUDE_CONFIG_DIR");
-    config_dir.map(|(_, value)| value.as_str())
-}
-
-type RunnerResult<T> = Result<T, ClaudeAgentSdkQueryRunnerError>;
-
-impl NodeHistory {
-    fn new(node: Arc<NodeCalls>, host_config_dir: Option<String>) -> Self {
-        Self {
-            node,
-            host_config_dir,
-            worker: OnceCell::new(),
-        }
-    }
-
-    async fn ask(
-        &self,
-        method: &'static str,
-        session_id: &str,
-        options: &Value,
-    ) -> RunnerResult<String> {
-        let failed = |cause: String| ClaudeAgentSdkQueryRunnerError::message(method, cause);
-        let payload = json!({
-            "op": "history",
-            "method": method,
-            "sessionId": session_id,
-            "options": options.to_string(),
-        });
-        let answer = self
-            .node
-            .call(ORCHESTRATION_CLAUDE, payload, HISTORY_TIMEOUT);
-        let answer = answer.await.ok();
-        match answer.and_then(|answer| serde_json::from_value(answer).ok()) {
-            Some(HistoryAnswer::Result(result)) => Ok(result.to_string()),
-            Some(HistoryAnswer::Failed(cause)) => Err(failed(cause)),
-            None => Err(failed("The server did not answer.".to_owned())),
-        }
-    }
-
-    async fn find_worker(&self) -> Option<ClaudeHistoryWorkerHost> {
-        let payload = json!({ "op": "worker" });
-        let answer = self.node.call(ORCHESTRATION_CLAUDE, payload, CALL_TIMEOUT);
-        let worker: Worker = serde_json::from_value(answer.await.ok()?).ok()?;
-        Some(ClaudeHistoryWorkerHost {
-            executable_path: worker.executable_path,
-            is_executable: worker.is_executable,
-            entry: worker.entry,
-        })
-    }
-
-    async fn worker(&self, method: &'static str) -> RunnerResult<&ClaudeHistoryWorkerHost> {
-        self.worker
-            .get_or_try_init(|| async {
-                self.find_worker().await.ok_or_else(|| {
-                    ClaudeAgentSdkQueryRunnerError::message(
-                        method,
-                        "The server did not say how to read Claude's sessions.",
-                    )
-                })
-            })
-            .await
-    }
-}
-
-impl ClaudeHistory for NodeHistory {
-    fn run<'a>(
-        &'a self,
-        method: &'static str,
-        session_id: &'a str,
-        options: &'a Value,
-        environment: &'a [(String, String)],
-    ) -> BoxFuture<'a, RunnerResult<String>> {
-        async move {
-            let is_nodes_own = config_dir(environment) == self.host_config_dir.as_deref();
-            if is_nodes_own && method != "getSessionMessages" {
-                return self.ask(method, session_id, options).await;
-            }
-            let worker = self.worker(method).await?;
-            worker.run(method, session_id, options, environment).await
-        }
-        .boxed()
     }
 }
 

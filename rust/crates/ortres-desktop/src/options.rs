@@ -16,8 +16,6 @@ pub struct Options {
     /// A server that runs already. Without one the app starts its own.
     pub target: Option<ServerTarget>,
     pub home: Option<PathBuf>,
-    /// The app's own server is ortresd alone, not the Node server behind it.
-    pub without_node: bool,
     /// Starts without a window, as after closing it.
     pub background: bool,
     /// Has the running app of the data folder quit, and starts none.
@@ -26,6 +24,7 @@ pub struct Options {
 
 impl Options {
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, Usage> {
+        let mut without_node = false;
         let mut options = Self::default();
         let (mut address, mut token_file) = (None, None);
         let mut args = args.into_iter();
@@ -35,7 +34,8 @@ impl Options {
                 "--server" => address = Some(value()?),
                 "--token-file" => token_file = Some(PathBuf::from(value()?)),
                 "--home" => options.home = Some(PathBuf::from(value()?)),
-                "--without-node" => options.without_node = true,
+                // Every server is ortresd alone; installed shortcuts still say so.
+                "--without-node" => without_node = true,
                 "--background" => options.background = true,
                 "--quit" => options.quit = true,
                 _ => return Err(Usage),
@@ -49,7 +49,7 @@ impl Options {
             }),
             _ => return Err(Usage),
         };
-        let own_server = options.home.is_some() || options.without_node || options.quit;
+        let own_server = options.home.is_some() || without_node || options.quit;
         if options.target.is_some() && own_server {
             return Err(Usage);
         }
@@ -79,7 +79,7 @@ mod tests {
     fn reads_what_its_own_server_is() {
         let options = parse(&["--home", "h", "--without-node", "--background"]).unwrap();
         assert_eq!(options.home, Some(PathBuf::from("h")));
-        assert!(options.without_node && options.background && !options.quit);
+        assert!(options.background && !options.quit);
         assert!(parse(&["--quit"]).unwrap().quit);
     }
 

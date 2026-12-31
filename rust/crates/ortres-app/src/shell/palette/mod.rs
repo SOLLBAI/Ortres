@@ -1,871 +1,709 @@
-//! Command palette state and rules ported from `CommandPalette.logic.ts`.
-//! Drawing will use `crate::theme` and `crate::ui` once the native app base lands.
+//! The command palette (U5), drawn like the web app's `CommandPalette`: a search field over
+//! actions, threads and projects, moved through with the keyboard.
 
+pub mod items;
 pub mod strings;
 
-use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::component::input::{Backspace, Enter, InputEvent, InputState, MoveDown, MoveUp};
+use gpui_kit::component::{Icon, WindowExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ortres_client::store::{Row, ShellState, ShellStatus};
+use serde_json::{Value, json};
+
+use self::items::{Group, Item, Page, Run, Source};
+use crate::data::ORCHESTRATION_OPERATE;
+use crate::live::Live;
+use crate::live::commands::{holds, new_id, notify_failure, now_ms};
+use crate::screens::thread::page::ThreadContext;
+use crate::screens::worktrees::parallel::ParallelWorktrees;
+use crate::shell::route::Route;
+use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
+use crate::theme::Theme;
+use crate::ui::input::input_state;
+use crate::ui::{IconButton, InputField, Spinner};
 
-const VISIBLE_ROWS: usize = 50;
-const RECENT_THREAD_LIMIT: usize = 12;
-const SECONDARY_LIMIT: usize = 8;
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Environment {
-    pub id: String,
-    pub label: String,
-    #[serde(default)]
-    pub connected: bool,
-    #[serde(default)]
-    pub platform: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Project {
-    pub id: String,
-    pub title: String,
-    #[serde(default)]
-    pub workspace_root: String,
-    pub environment_id: String,
-    #[serde(default)]
-    pub scratch: bool,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct ThreadSummary {
-    pub id: String,
-    #[serde(default)]
-    pub title: String,
-    pub project_id: String,
-    pub environment_id: String,
-    #[serde(default)]
-    pub archived_at: Option<String>,
-    #[serde(default)]
-    pub updated_at: String,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Command {
-    pub id: String,
-    pub group: String,
-    #[serde(default)]
-    pub group_label: String,
-    pub title: String,
-    #[serde(default)]
-    pub keywords: Vec<String>,
-    #[serde(default)]
-    pub disabled: bool,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct BrowseEntry {
-    pub name: String,
-    pub kind: String,
-    #[serde(default)]
-    pub hidden: bool,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Browse {
-    pub path: String,
-    #[serde(default)]
-    pub entries: Vec<BrowseEntry>,
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Fixture {
-    pub connection: String,
-    #[serde(default)]
-    pub can_use: bool,
-    #[serde(default)]
-    pub can_browse: bool,
-    #[serde(default)]
-    pub environments: Vec<Environment>,
-    #[serde(default)]
-    pub projects: Vec<Project>,
-    #[serde(default)]
-    pub threads: Vec<ThreadSummary>,
-    #[serde(default)]
-    pub commands: Vec<Command>,
-    #[serde(default)]
-    pub browse: Browse,
-    #[serde(default)]
-    pub themes: Vec<String>,
-    #[serde(default)]
-    pub selected_theme: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ReturnContext {
-    #[serde(default)]
-    pub query: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum OpenIntent {
-    AddProject,
-    NewThreadIn,
-    ChangeTheme,
-    Search { query: String },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Mode {
-    Command,
-    Files,
-    Content,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UiState {
-    pub open: bool,
-    pub mode: Mode,
-    #[serde(default)]
-    pub open_intent: Option<OpenIntent>,
-    pub session: u64,
-    #[serde(default)]
-    pub parent_search: Option<ReturnContext>,
-    #[serde(default)]
-    pub restored_search: Option<ReturnContext>,
-}
-
-impl Default for UiState {
-    fn default() -> Self {
-        Self {
-            open: false,
-            mode: Mode::Command,
-            open_intent: None,
-            session: 0,
-            parent_search: None,
-            restored_search: None,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum UiAction {
-    SetOpen(bool),
-    ToggleMode(Mode),
-    OpenSearch(String),
-    OpenAddProject,
-    OpenNewThreadIn,
-    OpenChangeTheme,
-    OpenChildSearch { mode: Mode, context: ReturnContext },
-    BackToCommand,
-}
-
-pub fn reduce_ui_state(state: &UiState, action: UiAction) -> UiState {
-    let open_with = |intent: OpenIntent| UiState {
-        open: true,
-        mode: Mode::Command,
-        open_intent: Some(intent),
-        session: state.session + 1,
-        parent_search: None,
-        restored_search: None,
-    };
-    match action {
-        UiAction::SetOpen(true) => UiState {
-            open: true,
-            mode: Mode::Command,
-            open_intent: state.open_intent.clone(),
-            session: state.session,
-            parent_search: state.parent_search.clone(),
-            restored_search: state.restored_search.clone(),
-        },
-        UiAction::SetOpen(false) => UiState {
-            open: false,
-            mode: state.mode.clone(),
-            open_intent: None,
-            session: state.session,
-            parent_search: state.parent_search.clone(),
-            restored_search: state.restored_search.clone(),
-        },
-        UiAction::ToggleMode(mode) => {
-            if state.open && state.mode == mode {
-                UiState {
-                    open: false,
-                    mode,
-                    open_intent: None,
-                    session: state.session,
-                    parent_search: None,
-                    restored_search: None,
-                }
-            } else {
-                UiState {
-                    open: true,
-                    mode,
-                    open_intent: None,
-                    session: state.session,
-                    parent_search: None,
-                    restored_search: None,
-                }
-            }
-        }
-        UiAction::OpenChildSearch { mode, context } => UiState {
-            open: true,
-            mode,
-            open_intent: None,
-            session: state.session,
-            parent_search: Some(context),
-            restored_search: state.restored_search.clone(),
-        },
-        UiAction::BackToCommand => {
-            if state.open && state.mode != Mode::Command {
-                UiState {
-                    open: true,
-                    mode: Mode::Command,
-                    open_intent: None,
-                    session: state.session,
-                    parent_search: state.parent_search.clone(),
-                    restored_search: state.parent_search.clone(),
-                }
-            } else {
-                state.clone()
-            }
-        }
-        UiAction::OpenSearch(query) => open_with(OpenIntent::Search { query }),
-        UiAction::OpenAddProject => open_with(OpenIntent::AddProject),
-        UiAction::OpenNewThreadIn => open_with(OpenIntent::NewThreadIn),
-        UiAction::OpenChangeTheme => open_with(OpenIntent::ChangeTheme),
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SearchView {
-    pub initial_query: Option<String>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SearchState {
-    pub query: String,
-    pub views: Vec<SearchStackEntry>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SearchStackEntry {
-    pub view: SearchView,
-    pub parent_query: String,
-}
-
-pub fn reduce_search_query(state: &mut SearchState, query: String) {
-    state.query = query;
-}
-
-pub fn reduce_search_push(state: &mut SearchState, view: SearchView) {
-    let parent_query = std::mem::take(&mut state.query);
-    state.query = view.initial_query.clone().unwrap_or_default();
-    state.views.push(SearchStackEntry { view, parent_query });
-}
-
-pub fn reduce_search_back(state: &mut SearchState) {
-    if let Some(parent) = state.views.pop() {
-        state.query = parent.parent_query;
-    }
-}
-
-pub fn reduce_search_reset(state: &mut SearchState, query: String) {
-    state.query = query;
-    state.views.clear();
-}
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct PaletteItem {
-    pub value: String,
-    pub title: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub group: String,
-    #[serde(default)]
-    pub group_label: String,
-    #[serde(default)]
-    pub disabled: bool,
-    #[serde(default)]
-    pub secondary: bool,
-    #[serde(default)]
-    pub keywords: Vec<String>,
-    #[serde(default)]
-    pub shortcut: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Row {
-    Label {
-        key: String,
-        label: String,
-        first: bool,
-    },
-    Item {
-        key: String,
-        item: PaletteItem,
-        item_index: Option<usize>,
-    },
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Rows {
-    pub rows: Vec<Row>,
-    pub item_values: Vec<String>,
-    pub row_index_by_item_index: Vec<usize>,
-}
-
-pub fn build_rows(groups: &[(String, String, Vec<PaletteItem>)]) -> Rows {
-    let mut rows = Vec::new();
-    let mut item_values = Vec::new();
-    let mut row_index_by_item_index = Vec::new();
-    for (group_value, group_label, items) in groups {
-        if !group_label.is_empty() {
-            rows.push(Row::Label {
-                key: format!("group:{group_value}"),
-                label: group_label.clone(),
-                first: rows.is_empty(),
-            });
-        }
-        for item in items {
-            let item_index = if item.disabled {
-                None
-            } else {
-                item_values.push(item.value.clone());
-                row_index_by_item_index.push(rows.len());
-                Some(item_values.len() - 1)
-            };
-            rows.push(Row::Item {
-                key: format!("{group_value}:{}", item.value),
-                item: item.clone(),
-                item_index,
-            });
-        }
-    }
-    Rows {
-        rows,
-        item_values,
-        row_index_by_item_index,
-    }
-}
-
-pub fn find_highlighted<'a>(
-    groups: &'a [(String, String, Vec<PaletteItem>)],
-    value: Option<&str>,
-) -> Option<&'a PaletteItem> {
-    let value = value?;
-    groups
-        .iter()
-        .flat_map(|(_, _, items)| items)
-        .find(|item| item.value == value && !item.disabled)
-}
-
-pub fn get_mode(root: bool, browse: bool) -> &'static str {
-    match (root, browse) {
-        (true, false) => "root",
-        (true, true) => "root-browse",
-        (false, false) => "submenu",
-        (false, true) => "submenu-browse",
-    }
-}
-
-pub fn add_project_entry(options: &[String], default_environment_id: Option<&str>) -> &'static str {
-    if options.is_empty() {
-        "connect-environment"
-    } else if options.len() > 1 || default_environment_id.is_none() {
-        "choose-environment"
-    } else {
-        "choose-source"
-    }
-}
-
-pub fn placeholder(mode: &Mode) -> &'static str {
-    match mode {
-        Mode::Command => strings::SEARCH_PLACEHOLDER,
-        Mode::Files => strings::SEARCH_FILES_PLACEHOLDER,
-        Mode::Content => strings::SEARCH_CONTENT_PLACEHOLDER,
-    }
-}
-
-pub fn theme_items(selected: &str) -> Vec<PaletteItem> {
-    [
-        ("system", strings::SYSTEM),
-        ("light", strings::LIGHT),
-        ("dark", strings::DARK),
-        ("oled", strings::OLED),
-    ]
-    .into_iter()
-    .map(|(key, label)| PaletteItem {
-        value: format!("theme:{key}"),
-        title: label.to_owned(),
-        description: (key == selected).then(|| strings::CHANGE_THEME.to_owned()),
-        group: "themes".into(),
-        group_label: strings::CHANGE_THEME.into(),
-        keywords: vec!["theme".into(), key.into()],
-        ..PaletteItem::default()
-    })
-    .collect()
-}
-
-pub fn filter_browse(entries: &[BrowseEntry], query: &str, show_hidden: bool) -> Vec<BrowseEntry> {
-    let needle = query.trim().to_lowercase();
-    entries
-        .iter()
-        .filter(|entry| show_hidden || !entry.hidden)
-        .filter(|entry| needle.is_empty() || entry.name.to_lowercase().contains(&needle))
-        .cloned()
-        .collect()
-}
-
-pub fn append_browse_path(path: &str, segment: &str) -> String {
-    if path.is_empty() || path == "/" {
-        format!("{path}{segment}")
-    } else {
-        format!("{}/{}", path.trim_end_matches('/'), segment)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ViewState {
-    Loading,
-    Ready,
-    Failed(String),
-    Disconnected,
-    NoPermission,
-    Empty,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Callback {
-    Run(String),
-    OpenThread(String),
-    SearchHost(String),
-    LoadBrowse(String),
-    ChangeTheme(String),
-    AddProject(String),
-    NewThreadIn(String),
-    OpenSettings(String),
-    Close,
-}
-
-pub trait Callbacks {
-    fn dispatch(&mut self, callback: Callback);
-}
-
-#[derive(Clone, Debug)]
-pub struct Screen {
-    pub fixture: Fixture,
-    pub ui: UiState,
-    pub search: SearchState,
-    pub environment: Option<String>,
-    pub project: Option<String>,
-    pub highlighted: Option<String>,
-    pub show_hidden: bool,
-    pub secondary_expanded: bool,
-    pub visible_rows: usize,
-    pub error: Option<String>,
-    pub loading: bool,
-}
-
-impl Screen {
-    pub fn new(fixture: Fixture) -> Self {
-        let environment = fixture
-            .environments
-            .iter()
-            .find(|e| e.connected)
-            .or_else(|| fixture.environments.first())
-            .map(|e| e.id.clone());
-        let project = fixture.projects.first().map(|p| p.id.clone());
-        Self {
-            fixture,
-            ui: UiState::default(),
-            search: SearchState::default(),
-            environment,
-            project,
-            highlighted: None,
-            show_hidden: false,
-            secondary_expanded: false,
-            visible_rows: VISIBLE_ROWS,
-            error: None,
-            loading: false,
-        }
-    }
-
-    pub fn is_open(&self) -> bool {
-        self.ui.open
-    }
-
-    pub fn apply(&mut self, action: UiAction) {
-        self.ui = reduce_ui_state(&self.ui, action);
-        self.visible_rows = VISIBLE_ROWS;
-    }
-
-    pub fn open_search(&mut self, query: &str) {
-        self.apply(UiAction::OpenSearch(query.to_owned()));
-        self.search = SearchState {
-            query: query.to_owned(),
-            views: Vec::new(),
-        };
-    }
-
-    pub fn set_query(&mut self, query: String) {
-        reduce_search_query(&mut self.search, query);
-        self.highlighted = None;
-        self.visible_rows = VISIBLE_ROWS;
-    }
-
-    pub fn push_view(&mut self, view: SearchView) {
-        reduce_search_push(&mut self.search, view);
-        self.visible_rows = VISIBLE_ROWS;
-    }
-
-    pub fn back(&mut self) {
-        reduce_search_back(&mut self.search);
-    }
-
-    pub fn reset_search(&mut self, query: String) {
-        reduce_search_reset(&mut self.search, query);
-    }
-
-    pub fn view_state(&self) -> ViewState {
-        if self.fixture.connection == "loading" || self.loading {
-            return ViewState::Loading;
-        }
-        if self.fixture.connection == "disconnected" {
-            return ViewState::Disconnected;
-        }
-        if !self.fixture.can_use {
-            return ViewState::NoPermission;
-        }
-        if self.fixture.connection == "failed" {
-            return ViewState::Failed(
-                self.error
-                    .clone()
-                    .unwrap_or_else(|| strings::FAILED.to_owned()),
-            );
-        }
-        if self.fixture.environments.is_empty() {
-            return ViewState::Empty;
-        }
-        if let Some(id) = &self.environment
-            && let Some(env) = self.fixture.environments.iter().find(|e| &e.id == id)
-            && !env.connected
-        {
-            return ViewState::Disconnected;
-        }
-        ViewState::Ready
-    }
-
-    pub fn placeholder(&self) -> &'static str {
-        placeholder(&self.ui.mode)
-    }
-
-    pub fn connected_environments(&self) -> Vec<Environment> {
-        self.fixture
-            .environments
-            .iter()
-            .filter(|e| e.connected)
-            .cloned()
-            .collect()
-    }
-
-    pub fn environment_label(&self, id: &str) -> String {
-        self.fixture
-            .environments
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.label.clone())
-            .unwrap_or_else(|| strings::REMOTE.to_owned())
-    }
-
-    pub fn can_browse(&self) -> bool {
-        self.fixture.can_browse
-            && self
-                .environment
-                .as_deref()
-                .and_then(|id| self.fixture.environments.iter().find(|e| e.id == id))
-                .is_some_and(|e| e.connected)
-    }
-
-    pub fn browse_rows(&self) -> Vec<BrowseEntry> {
-        if !self.can_browse() {
-            return Vec::new();
-        }
-        filter_browse(
-            &self.fixture.browse.entries,
-            &self.search.query,
-            self.show_hidden,
-        )
-    }
-
-    pub fn descend_browse(&mut self, segment: &str, callbacks: &mut dyn Callbacks) {
-        if !self.can_browse() {
-            return;
-        }
-        let path = append_browse_path(&self.fixture.browse.path, segment);
-        self.fixture.browse.path = path.clone();
-        self.search.query.clear();
-        callbacks.dispatch(Callback::LoadBrowse(path));
-    }
-
-    pub fn root_groups(&self) -> Vec<(String, String, Vec<PaletteItem>)> {
-        let mut groups: Vec<(String, String, Vec<PaletteItem>)> = Vec::new();
-        let mut actions = Vec::new();
-        for command in &self.fixture.commands {
-            if command.group == "actions" && !command.disabled {
-                actions.push(PaletteItem {
-                    value: format!("command:{}", command.id),
-                    title: command.title.clone(),
-                    group: "actions".into(),
-                    group_label: command.group_label.clone(),
-                    keywords: command.keywords.clone(),
-                    ..PaletteItem::default()
-                });
-            }
-        }
-        if !actions.is_empty() {
-            groups.push(("actions".into(), strings::ACTIONS.into(), actions));
-        }
-        let projects: Vec<PaletteItem> = self
-            .fixture
-            .projects
-            .iter()
-            .map(|project| PaletteItem {
-                value: format!("project:{}", project.id),
-                title: project.title.clone(),
-                description: Some(self.environment_label(&project.environment_id)),
-                group: "projects".into(),
-                group_label: strings::PROJECTS.into(),
-                keywords: vec![
-                    project.title.clone(),
-                    project.workspace_root.clone(),
-                    self.environment_label(&project.environment_id),
-                ],
-                ..PaletteItem::default()
-            })
-            .collect();
-        if !projects.is_empty() {
-            groups.push(("projects".into(), strings::PROJECTS.into(), projects));
-        }
-        let recent_threads: Vec<&ThreadSummary> = self
-            .recent_threads()
-            .into_iter()
-            .take(RECENT_THREAD_LIMIT)
-            .collect();
-        let threads: Vec<PaletteItem> = recent_threads
-            .into_iter()
-            .map(|thread| PaletteItem {
-                value: format!("thread:{}:{}", thread.environment_id, thread.id),
-                title: if thread.title.is_empty() {
-                    strings::UNTITLED_THREAD.into()
-                } else {
-                    thread.title.clone()
-                },
-                description: Some(
-                    if thread.archived_at.is_some() {
-                        strings::ARCHIVED_THREAD
-                    } else {
-                        strings::LINKED_THREAD
-                    }
-                    .into(),
-                ),
-                group: "threads".into(),
-                group_label: strings::THREADS.into(),
-                keywords: vec![thread.title.clone(), thread.id.clone()],
-                ..PaletteItem::default()
-            })
-            .collect();
-        if !threads.is_empty() {
-            groups.push(("threads".into(), strings::THREADS.into(), threads));
-        }
-        groups
-    }
-
-    fn recent_threads(&self) -> Vec<&ThreadSummary> {
-        let mut threads: Vec<&ThreadSummary> = self
-            .fixture
-            .threads
-            .iter()
-            .filter(|t| {
-                Some(&t.environment_id) == self.environment.as_ref() || self.environment.is_none()
-            })
-            .collect();
-        threads.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        threads
-    }
-
-    pub fn filtered_groups(&self) -> Vec<(String, String, Vec<PaletteItem>)> {
-        let needle = self.search.query.trim().to_lowercase();
-        let mut groups = self.root_groups();
-        if needle.is_empty() {
-            return groups;
-        }
-        let terms: Vec<&str> = needle.split_whitespace().collect();
-        for (_, _, items) in groups.iter_mut() {
-            items.retain(|item| {
-                let haystack = format!(
-                    "{} {} {} {}",
-                    item.title,
-                    item.description.clone().unwrap_or_default(),
-                    item.keywords.join(" "),
-                    item.value
-                )
-                .to_lowercase();
-                terms.iter().all(|term| haystack.contains(term))
-            });
-        }
-        groups.retain(|(_, _, items)| !items.is_empty());
-        groups
-    }
-
-    pub fn rows(&self) -> Rows {
-        build_rows(&self.filtered_groups())
-    }
-
-    pub fn visible_rows(&self) -> Vec<Row> {
-        self.rows()
-            .rows
-            .into_iter()
-            .take(self.visible_rows)
-            .collect()
-    }
-
-    pub fn supermenu_themes(&self) -> Vec<PaletteItem> {
-        theme_items(&self.fixture.selected_theme)
-    }
-
-    pub fn theme_groups(&self) -> Vec<(String, String, Vec<PaletteItem>)> {
-        vec![(
-            "themes".into(),
-            strings::CHANGE_THEME.into(),
-            self.supermenu_themes(),
-        )]
-    }
-
-    pub fn highlight_next(&mut self, delta: isize) {
-        let values = self.rows().item_values;
-        if values.is_empty() {
-            self.highlighted = None;
-            return;
-        }
-        let current = self
-            .highlighted
-            .as_ref()
-            .and_then(|value| values.iter().position(|v| v == value));
-        let next = match (current, delta) {
-            (Some(index), step) if step >= 0 => (index + step as usize) % values.len(),
-            (Some(index), step) => {
-                let back = (-step) as usize % values.len();
-                (index + values.len() - back) % values.len()
-            }
-            (None, step) if step >= 0 => 0,
-            (None, _) => values.len() - 1,
-        };
-        self.highlighted = Some(values[next].clone());
-    }
-
-    pub fn highlighted_item(&self) -> Option<PaletteItem> {
-        find_highlighted(&self.filtered_groups(), self.highlighted.as_deref()).cloned()
-    }
-
-    pub fn activate_highlighted(&mut self, callbacks: &mut dyn Callbacks) {
-        let Some(item) = self.highlighted_item() else {
-            return;
-        };
-        self.activate(&item.value, callbacks);
-    }
-
-    pub fn activate(&mut self, value: &str, callbacks: &mut dyn Callbacks) {
-        if let Some(id) = value.strip_prefix("thread:") {
-            self.apply(UiAction::SetOpen(false));
-            callbacks.dispatch(Callback::OpenThread(id.to_owned()));
-        } else if let Some(id) = value.strip_prefix("command:") {
-            match id {
-                "add-project" => self.apply(UiAction::OpenAddProject),
-                "new-thread-in" => self.apply(UiAction::OpenNewThreadIn),
-                "change-theme" => self.apply(UiAction::OpenChangeTheme),
-                _ => {
-                    self.apply(UiAction::SetOpen(false));
-                    callbacks.dispatch(Callback::Run(id.to_owned()));
-                }
-            }
-        } else if let Some(theme) = value.strip_prefix("theme:") {
-            self.fixture.selected_theme = theme.to_owned();
-            self.apply(UiAction::SetOpen(false));
-            callbacks.dispatch(Callback::ChangeTheme(theme.to_owned()));
-        }
-    }
-
-    pub fn retry(&mut self, callbacks: &mut dyn Callbacks) {
-        self.error = None;
-        self.loading = false;
-        callbacks.dispatch(Callback::SearchHost(self.search.query.clone()));
-    }
-
-    pub fn secondary_items(&self) -> Vec<PaletteItem> {
-        let items = self
-            .root_groups()
-            .into_iter()
-            .flat_map(|(_, _, items)| items)
-            .filter(|item| item.secondary)
-            .collect::<Vec<_>>();
-        if self.secondary_expanded {
-            items
-        } else {
-            items.into_iter().take(SECONDARY_LIMIT).collect()
-        }
-    }
-
-    pub fn empty_copy(&self) -> Option<&'static str> {
-        if self.view_state() != ViewState::Ready {
-            return None;
-        }
-        if self
-            .rows()
-            .rows
-            .iter()
-            .all(|row| matches!(row, Row::Label { .. }))
-        {
-            return Some(match self.ui.mode {
-                Mode::Command => strings::NO_MATCHING_COMMANDS,
-                Mode::Files | Mode::Content => strings::NO_MATCHING_ACTIONS,
-            });
-        }
-        None
-    }
-
-    pub fn can_add_project_label(&self, env_id: &str) -> String {
-        format!(
-            "{} — {}",
-            strings::ADD_PROJECT,
-            self.environment_label(env_id)
-        )
-    }
-}
-
-#[expect(
-    clippy::expect_used,
-    reason = "the recorded file is part of the program"
-)]
-pub fn load_fixture() -> Fixture {
-    serde_json::from_str(include_str!("fixture.json")).expect("valid command palette fixture")
-}
-
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "U5";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
+/// The palette is a dialog over a thread, so its address shows the thread page.
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    crate::screens::thread::page::render(shell, window, cx)
 }
 
-#[cfg(test)]
-mod tests;
+const WIDTH: f32 = 576.0;
+/// The web panel is 420 px tall at most: this much of it is the list.
+const LIST_HEIGHT: f32 = 328.0;
+const LIST_PADDING: f32 = 8.0;
+const LABEL_HEIGHT: f32 = 28.0;
+const ROW_HEIGHT: f32 = 32.0;
+const TALL_ROW_HEIGHT: f32 = 48.0;
+
+/// Opens the palette over the page at `route`.
+pub fn open(theme: &Theme, route: &Route, window: &mut Window, cx: &mut App) {
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    let (theme, route) = (theme.clone(), route.clone());
+    let palette = cx.new(|cx| Palette::new(theme, route, window, cx));
+    let input = palette.read(cx).input.clone();
+    window.open_dialog(cx, move |dialog, window, _| {
+        dialog
+            .w(px(WIDTH))
+            .p_0()
+            .margin_top(window.viewport_size().height / 10.)
+            .close_button(false)
+            .child(palette.clone())
+    });
+    input.update(cx, |input, cx| input.focus(window, cx));
+}
+
+#[derive(Clone, Copy)]
+enum Line {
+    Label(&'static str),
+    /// Group and place in it.
+    Item(usize, usize),
+}
+
+/// What the items are made from, held so a redraw does not read it again.
+#[derive(Default)]
+struct Data {
+    shell: Option<Arc<ShellState>>,
+    config: Option<Arc<Value>>,
+    can_operate: bool,
+    connected: bool,
+}
+
+pub struct Palette {
+    theme: Theme,
+    route: Route,
+    input: Entity<InputState>,
+    data: Data,
+    /// Recorded data keeps its own time and is never replaced by the server's.
+    fixed: Option<(i64, String, Option<String>)>,
+    page: Page,
+    expanded: bool,
+    groups: Vec<Group>,
+    lines: Vec<Line>,
+    /// The chosen item, counted over all groups.
+    highlighted: usize,
+    list: ListState,
+    _subscriptions: Vec<Subscription>,
+}
+
+fn thread_of(route: &Route) -> Option<&str> {
+    let mut segments = route.pathname().split('/').skip(1);
+    match (segments.next(), segments.next(), segments.next()) {
+        (Some(environment), Some(thread), None)
+            if route.is_chat_pathname() && environment != "draft" && !thread.is_empty() =>
+        {
+            Some(thread)
+        }
+        _ => None,
+    }
+}
+
+impl Palette {
+    fn empty(theme: Theme, route: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let input = input_state(window, cx, strings::PLACEHOLDER);
+        let typed = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.highlighted = 0;
+                this.rebuild(cx);
+            }
+        });
+        Self {
+            theme,
+            route,
+            input,
+            data: Data::default(),
+            fixed: None,
+            page: Page::Root,
+            expanded: false,
+            groups: Vec::new(),
+            lines: Vec::new(),
+            highlighted: 0,
+            list: ListState::new(0, ListAlignment::Top, px(200.)),
+            _subscriptions: vec![typed],
+        }
+    }
+
+    pub fn new(theme: Theme, route: Route, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::empty(theme, route, window, cx);
+        let live = cx.observe_global::<Live>(|this, cx| {
+            if this.read_live(cx) {
+                this.rebuild(cx);
+            }
+        });
+        this._subscriptions.push(live);
+        this.read_live(cx);
+        this.rebuild(cx);
+        this
+    }
+
+    /// The recorded palette, for pictures and tests.
+    pub fn recorded(
+        theme: Theme,
+        typed: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let recorded: Value =
+            serde_json::from_str(include_str!("fixture.json")).unwrap_or_default();
+        let rows = |name: &str| -> Arc<Vec<Row>> {
+            let rows = recorded.get(name).and_then(Value::as_array);
+            Arc::new(rows.into_iter().flatten().cloned().map(Row::from).collect())
+        };
+        let text = |name: &str| recorded.get(name).and_then(Value::as_str);
+        let mut this = Self::empty(theme, Route::parse("/"), window, cx);
+        this.data = Data {
+            shell: Some(Arc::new(ShellState {
+                snapshot: Some(ortres_client::store::ShellSnapshot {
+                    projects: rows("projects"),
+                    threads: rows("threads"),
+                    ..Default::default()
+                }),
+                status: ShellStatus::Live,
+                error: None,
+            })),
+            config: Some(Arc::new(json!({
+                "environment": { "capabilities": { "issues": true, "projectOrganization": true } }
+            }))),
+            can_operate: true,
+            connected: true,
+        };
+        this.fixed = Some((
+            recorded
+                .get("nowMs")
+                .and_then(Value::as_i64)
+                .unwrap_or_default(),
+            text("environmentId").unwrap_or_default().to_owned(),
+            text("openThread").map(str::to_owned),
+        ));
+        this.input.update(cx, |input, cx| {
+            input.set_value(typed.to_owned(), window, cx)
+        });
+        this.rebuild(cx);
+        this
+    }
+
+    /// Takes what the server says now. `false` when nothing shown here changed.
+    fn read_live(&mut self, cx: &App) -> bool {
+        let live = Live::get(cx);
+        let data = Data {
+            shell: live.and_then(Live::shell),
+            config: live.and_then(Live::server_config),
+            can_operate: holds(cx, ORCHESTRATION_OPERATE),
+            connected: matches!(
+                live.and_then(Live::connection),
+                Some(ortres_client::connection::ConnectionStatus::Connected)
+            ),
+        };
+        let same = |a: &Option<Arc<Value>>, b: &Option<Arc<Value>>| match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        let unchanged = same(&self.data.config, &data.config)
+            && self.data.can_operate == data.can_operate
+            && self.data.connected == data.connected
+            && match (&self.data.shell, &data.shell) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (a, b) => a.is_none() && b.is_none(),
+            };
+        self.data = data;
+        !unchanged
+    }
+
+    fn build(&self, typed: &str) -> Vec<Group> {
+        let snapshot = self
+            .data
+            .shell
+            .as_ref()
+            .and_then(|shell| shell.snapshot.as_ref());
+        let config = self.data.config.as_deref();
+        let held = |pointer: &str| config.and_then(|config| config.pointer(pointer));
+        let capable = |name: &str| {
+            held(&format!("/environment/capabilities/{name}")) == Some(&Value::Bool(true))
+        };
+        let (now_ms, environment_id, open_thread) = match &self.fixed {
+            Some((now, environment, thread)) => (*now, environment.as_str(), thread.as_deref()),
+            None => (
+                now_ms(),
+                held("/environment/environmentId")
+                    .and_then(Value::as_str)
+                    .unwrap_or("local"),
+                thread_of(&self.route),
+            ),
+        };
+        items::groups(
+            Source {
+                projects: snapshot.map_or(&[], |snapshot| snapshot.projects.as_slice()),
+                threads: snapshot.map_or(&[], |snapshot| snapshot.threads.as_slice()),
+                environment_id,
+                open_thread,
+                scratch_root: held("/scratchWorkspaceRoot").and_then(Value::as_str),
+                issues: capable("issues"),
+                can_pin: capable("projectOrganization") && self.data.can_operate,
+                now_ms,
+            },
+            self.page,
+            typed,
+            self.expanded,
+        )
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).value();
+        self.groups = self.build(&typed);
+        self.lines = self
+            .groups
+            .iter()
+            .enumerate()
+            .flat_map(|(group, held)| {
+                std::iter::once(Line::Label(held.label))
+                    .chain((0..held.items.len()).map(move |item| Line::Item(group, item)))
+            })
+            .collect();
+        self.highlighted = self.highlighted.min(self.count().saturating_sub(1));
+        self.list.reset(self.lines.len());
+        self.reveal();
+        cx.notify();
+    }
+
+    fn count(&self) -> usize {
+        self.groups.iter().map(|group| group.items.len()).sum()
+    }
+
+    fn item(&self, index: usize) -> Option<&Item> {
+        self.groups.iter().flat_map(|group| &group.items).nth(index)
+    }
+
+    /// Where the item `(group, item)` stands among all items.
+    fn index_of(&self, group: usize, item: usize) -> usize {
+        self.groups
+            .iter()
+            .take(group)
+            .map(|group| group.items.len())
+            .sum::<usize>()
+            + item
+    }
+
+    fn reveal(&self) {
+        let line = self.lines.iter().position(|line| match line {
+            Line::Label(_) => false,
+            Line::Item(group, item) => self.index_of(*group, *item) == self.highlighted,
+        });
+        // The first item brings its group's label with it.
+        match line {
+            Some(0 | 1) => self.list.scroll_to_reveal_item(0),
+            Some(line) => self.list.scroll_to_reveal_item(line),
+            None => {}
+        }
+    }
+
+    /// Moves the highlight, around both ends.
+    fn step(&mut self, down: bool, cx: &mut Context<Self>) {
+        let count = self.count();
+        if count == 0 {
+            return;
+        }
+        let step = if down { 1 } else { count - 1 };
+        self.highlighted = (self.highlighted + step) % count;
+        self.reveal();
+        cx.notify();
+    }
+
+    fn show_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
+        self.highlighted = 0;
+        let placeholder = match page {
+            Page::Root => strings::PLACEHOLDER,
+            Page::NewThreadIn => strings::SEARCH,
+        };
+        self.input.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx);
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        self.rebuild(cx);
+    }
+
+    fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(run) = self.item(index).map(|item| item.run.clone()) else {
+            return;
+        };
+        match run {
+            Run::OpenPage(page) => self.show_page(page, window, cx),
+            Run::ToggleActions => {
+                self.expanded = !self.expanded;
+                self.rebuild(cx);
+            }
+            Run::Navigate(path) => {
+                window.close_dialog(cx);
+                crate::shell::navigate(path, cx);
+            }
+            Run::ParallelWorktrees => {
+                let route = self.route.clone();
+                window.close_dialog(cx);
+                // After the palette has given the focus back, or it would take it again.
+                window.defer(cx, move |window, cx| {
+                    let context = cx.new(|cx| ThreadContext::new(&route, cx));
+                    context.update(cx, |context, cx| {
+                        ParallelWorktrees::open(context, window, cx)
+                    });
+                });
+            }
+            Run::Pin { project_id, pinned } => {
+                self.pin(project_id, pinned, window, cx);
+                window.close_dialog(cx);
+            }
+        }
+    }
+
+    fn pin(&self, project_id: String, pinned: bool, window: &Window, cx: &mut Context<Self>) {
+        let handle = window.window_handle();
+        let command = json!({
+            "type": "project.update",
+            "commandId": new_id(),
+            "projectId": project_id,
+            "pinned": pinned,
+        });
+        // The palette closes at once; holding it keeps the answer from being dropped.
+        let palette = cx.entity();
+        crate::live::call(cx, "projects.mutate", command, move |_, answer, cx| {
+            drop(palette);
+            if let Err(error) = answer {
+                let title = if pinned {
+                    strings::FAILED_PIN_PROJECT
+                } else {
+                    strings::FAILED_UNPIN_PROJECT
+                };
+                notify_failure(handle, title, &error, cx);
+            }
+        });
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let held = event.keystroke.modifiers;
+        let modifiers = ModifierState {
+            control: held.control,
+            alt: held.alt,
+            shift: held.shift,
+            platform: held.platform,
+        };
+        let command = shortcuts::command_for(
+            &event.keystroke.key,
+            modifiers,
+            ShortcutContext::default(),
+            cfg!(target_os = "macos"),
+        );
+        if command == Some("commandPalette.toggle") {
+            cx.stop_propagation();
+            window.close_dialog(cx);
+        }
+    }
+
+    fn draw_line(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        match self.lines.get(index) {
+            Some(Line::Label(label)) => div()
+                .w_full()
+                .h(px(LABEL_HEIGHT))
+                .px_2()
+                .flex()
+                .items_center()
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.colors.muted_foreground)
+                .child(*label)
+                .into_any_element(),
+            Some(&Line::Item(group, item)) => {
+                let at = self.index_of(group, item);
+                let Some(entry) = self.groups.get(group).and_then(|held| held.items.get(item))
+                else {
+                    return Empty.into_any_element();
+                };
+                self.draw_item(at, entry, cx)
+            }
+            None => Empty.into_any_element(),
+        }
+    }
+
+    fn draw_item(&self, index: usize, item: &Item, cx: &mut Context<Self>) -> AnyElement {
+        let theme = &self.theme;
+        let highlighted = index == self.highlighted;
+        let height = if item.description.is_some() {
+            TALL_ROW_HEIGHT
+        } else {
+            ROW_HEIGHT
+        };
+        let muted = theme.colors.muted_foreground;
+        let shortcut = item
+            .shortcut
+            .map(|command| shortcuts::label_for_command(command, "", cfg!(target_os = "macos")));
+        h_flex()
+            .id(SharedString::from(item.value.clone()))
+            .w_full()
+            .h(px(height))
+            .px_2()
+            .gap_2()
+            .rounded(theme.sizes.radius_md)
+            .cursor_pointer()
+            .when(highlighted, |row| {
+                row.bg(theme.colors.accent)
+                    .text_color(theme.colors.accent_foreground)
+            })
+            .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                if this.highlighted != index {
+                    this.highlighted = index;
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
+            .child(
+                Icon::new(item.icon)
+                    .size_4()
+                    .flex_shrink_0()
+                    .text_color(theme.colors.icon_muted),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().truncate().child(item.title.clone()))
+                    .children(item.description.clone().map(|description| {
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .truncate()
+                            .child(description)
+                    })),
+            )
+            .children(item.time.clone().map(|time| {
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(time)
+            }))
+            .children(shortcut.filter(|keys| !keys.is_empty()).map(|keys| {
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(theme.colors.secondary_label)
+                    .child(keys)
+            }))
+            .when(matches!(item.run, Run::OpenPage(_)), |row| {
+                row.child(
+                    Icon::new(IconName::ChevronRight)
+                        .size_4()
+                        .flex_shrink_0()
+                        .text_color(theme.colors.icon_muted),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The height of the rows, up to what the panel has room for.
+    fn list_height(&self, window: &Window) -> Pixels {
+        let rows: f32 = self
+            .lines
+            .iter()
+            .map(|line| match line {
+                Line::Label(_) => LABEL_HEIGHT,
+                Line::Item(group, item) => {
+                    let described = self
+                        .groups
+                        .get(*group)
+                        .and_then(|group| group.items.get(*item))
+                        .is_some_and(|item| item.description.is_some());
+                    if described {
+                        TALL_ROW_HEIGHT
+                    } else {
+                        ROW_HEIGHT
+                    }
+                }
+            })
+            .sum();
+        // The field, the footer and the space above the dialog take the rest of the window.
+        let room = window.viewport_size().height * 0.9 - px(120.);
+        px(rows).min(px(LIST_HEIGHT)).min(room.max(px(ROW_HEIGHT)))
+    }
+
+    /// Why there is nothing from the server yet, if so.
+    fn status(&self) -> Option<AnyElement> {
+        let shell = self.data.shell.as_ref();
+        if shell.is_some_and(|shell| shell.snapshot.is_some()) {
+            return None;
+        }
+        let error = shell.and_then(|shell| shell.error.clone());
+        let row = h_flex()
+            .px_4()
+            .py_2()
+            .gap_2()
+            .text_sm()
+            .text_color(self.theme.colors.muted_foreground);
+        Some(match error {
+            Some(error) => row.child(error).into_any_element(),
+            None if self.data.connected => row
+                .child(Spinner::new("palette-loading"))
+                .child(strings::LOADING)
+                .into_any_element(),
+            None => row.child(strings::NOT_CONNECTED).into_any_element(),
+        })
+    }
+
+    fn footer(&self) -> impl IntoElement {
+        let theme = &self.theme;
+        let key = |text: &'static str| {
+            div()
+                .px_1p5()
+                .min_w_5()
+                .h_5()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme.sizes.radius_sm)
+                .bg(theme.colors.muted)
+                .text_xs()
+                .child(text)
+        };
+        let hint = |keys: Vec<AnyElement>, label: &'static str| {
+            h_flex().gap_1p5().children(keys).child(label)
+        };
+        let arrow = |icon| {
+            div()
+                .size_5()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(theme.sizes.radius_sm)
+                .bg(theme.colors.muted)
+                .child(Icon::new(icon).size_3())
+                .into_any_element()
+        };
+        h_flex()
+            .px_4()
+            .py_2p5()
+            .gap_3()
+            .border_t_1()
+            .border_color(theme.colors.border)
+            .bg(theme.colors.foreground.opacity(0.025))
+            .text_sm()
+            .text_color(theme.colors.muted_foreground)
+            .child(hint(
+                vec![arrow(IconName::ArrowUp), arrow(IconName::ArrowDown)],
+                strings::NAVIGATE,
+            ))
+            .when(self.page != Page::Root, |footer| {
+                footer.child(hint(
+                    vec![key(strings::BACKSPACE).into_any_element()],
+                    strings::BACK,
+                ))
+            })
+            .child(hint(
+                vec![key(strings::ESCAPE).into_any_element()],
+                strings::CLOSE,
+            ))
+    }
+}
+
+impl Render for Palette {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = self.theme.clone();
+        let height = self.list_height(window);
+        let actions_only = self.page == Page::Root && self.input.read(cx).value().starts_with('>');
+        let leading = if self.page == Page::Root {
+            div()
+                .size_6()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Icon::new(IconName::Search)
+                        .size_4()
+                        .text_color(theme.colors.icon_muted),
+                )
+                .into_any_element()
+        } else {
+            IconButton::new("palette-back", IconName::ArrowLeft)
+                .label(strings::BACK)
+                .on_click(cx.listener(|this, _, window, cx| this.show_page(Page::Root, window, cx)))
+                .into_any_element()
+        };
+        v_flex()
+            .id("command-palette")
+            .aria_label(strings::COMMAND_PALETTE)
+            .w_full()
+            .text_color(theme.colors.popover_foreground)
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| {
+                cx.stop_propagation();
+                this.step(false, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| {
+                cx.stop_propagation();
+                this.step(true, cx);
+            }))
+            // Taken before the dialog can read it as its own confirmation.
+            .capture_action(cx.listener(|this, _: &Enter, window, cx| {
+                cx.stop_propagation();
+                this.activate(this.highlighted, window, cx);
+            }))
+            .capture_action(cx.listener(|this, _: &Backspace, window, cx| {
+                if this.page != Page::Root && this.input.read(cx).value().is_empty() {
+                    cx.stop_propagation();
+                    this.show_page(Page::Root, window, cx);
+                }
+            }))
+            .on_key_down(cx.listener(Self::key_down))
+            .child(
+                h_flex()
+                    .h_12()
+                    .px_3()
+                    .gap_1()
+                    .border_b_1()
+                    .border_color(theme.colors.border)
+                    .child(leading)
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            InputField::new("command-palette-input", self.input.clone())
+                                .borderless()
+                                .aria_label(strings::COMMAND_PALETTE),
+                        ),
+                    ),
+            )
+            .children(self.status())
+            .child(if self.lines.is_empty() {
+                div()
+                    .py_10()
+                    .px_4()
+                    .text_center()
+                    .text_sm()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(if actions_only {
+                        strings::NO_MATCHING_ACTIONS
+                    } else {
+                        strings::NO_MATCHES
+                    })
+                    .into_any_element()
+            } else {
+                div()
+                    .p(px(LIST_PADDING))
+                    .child(
+                        list(self.list.clone(), cx.processor(Self::draw_line))
+                            .w_full()
+                            .h(height),
+                    )
+                    .into_any_element()
+            })
+            .child(self.footer())
+    }
+}

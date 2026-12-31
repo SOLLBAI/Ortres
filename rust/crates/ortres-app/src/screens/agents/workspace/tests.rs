@@ -1,0 +1,179 @@
+use std::pin::Pin;
+use std::sync::Mutex;
+
+use core::prelude::v1::test;
+use ortres_client::connection::RpcStream;
+
+use super::cards::{Stage, board_cards, board_tasks, team_tasks};
+use super::document::{Status, deletion_countdown, shown_status, team_status};
+use super::*;
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+
+fn doc() -> Value {
+    document::parse(
+        &super::super::recorded()["workspace"].to_string(),
+        "project-app",
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_team_shows_its_most_pressing_status() {
+    let doc = doc();
+    assert_eq!(
+        shown_status(&doc, document::agent(&doc, "kim").unwrap()),
+        Status::Failed
+    );
+    assert_eq!(team_status(&doc, "nobody"), Status::Idle);
+}
+
+#[test]
+fn a_document_that_cannot_be_read_is_never_taken_for_an_empty_one() {
+    assert!(document::parse("not json", "p").is_none());
+    assert!(document::parse("{}", "p").is_none());
+    assert!(document::parse(&document::empty("p").to_string(), "p").is_some());
+}
+
+#[test]
+fn cards_stand_in_the_column_of_their_work() {
+    let doc = doc();
+    let tasks = team_tasks(&doc, "team-shop");
+    assert_eq!(board_tasks(&tasks).len(), 8);
+    let cards = board_cards(&doc, "team-shop");
+    assert_eq!(cards[&1].stage, Stage::Working);
+    assert_eq!(cards[&2].stage, Stage::Todo);
+    assert_eq!(cards[&4].stage, Stage::NeedsYou);
+}
+
+#[test]
+fn deleting_a_team_can_be_undone() {
+    let mut doc = doc();
+    edits::delete_group(&mut doc, "team-shop", false);
+    let group = document::group(&doc, "team-shop").unwrap();
+    assert!(document::is_deleted(group));
+    assert!(!document::is_visible_agent(
+        &doc,
+        document::agent(&doc, "leo").unwrap()
+    ));
+    edits::restore_group(&mut doc, "team-shop");
+    assert!(!document::is_deleted(
+        document::group(&doc, "team-shop").unwrap()
+    ));
+    assert_eq!(deletion_countdown(61_000), "1:01");
+}
+
+#[test]
+fn a_manager_stays_in_its_team_and_others_can_leave() {
+    let mut doc = doc();
+    // Members stay while the team works.
+    assert!(!edits::can_leave_team(&doc, "ada"));
+    for agent in doc["agents"].as_array_mut().unwrap() {
+        agent["status"] = json!("idle");
+    }
+    for task in doc["tasks"].as_array_mut().unwrap() {
+        task["status"] = json!("completed");
+    }
+    assert!(!edits::can_leave_team(&doc, "mia"));
+    assert!(edits::can_leave_team(&doc, "ada"));
+    edits::remove_from_team(&mut doc, "ada");
+    assert!(some_text(document::agent(&doc, "ada").unwrap(), "groupId").is_none());
+    assert!(
+        !list(&doc, "edges")
+            .iter()
+            .any(|edge| text(edge, "source") == "ada" || text(edge, "target") == "ada")
+    );
+}
+
+#[test]
+fn command_ids_are_version_4_uuids() {
+    let id = command_id();
+    assert_eq!(id.len(), 36);
+    assert_eq!(id.as_bytes()[14], b'4');
+    assert!(matches!(id.as_bytes()[19], b'8' | b'9' | b'a' | b'b'));
+    assert_ne!(id, command_id());
+}
+
+type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+/// A server whose document another client changes before the first save arrives.
+struct Server {
+    doc: Mutex<(Value, u64)>,
+    raced: Mutex<bool>,
+}
+
+impl EnvironmentTransport for Server {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
+    }
+    fn server_config(&self) -> Option<Arc<Value>> {
+        None
+    }
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        let mut doc = self.doc.lock().unwrap();
+        let answer = if method == "teamWorkspace.save" {
+            let mut raced = self.raced.lock().unwrap();
+            if !*raced {
+                *raced = true;
+                doc.0["groups"][0]["name"] = json!("Renamed elsewhere");
+                doc.1 += 1;
+            }
+            if payload["revision"] == json!(doc.1) {
+                doc.0 = serde_json::from_str(payload["state"].as_str().unwrap()).unwrap();
+                doc.1 += 1;
+                Ok(json!({ "updatedAt": null, "revision": doc.1 }))
+            } else {
+                Err(RpcError::Fail(
+                    json!({ "message": "The workspace has a newer revision." }),
+                ))
+            }
+        } else {
+            Ok(json!({ "state": doc.0.to_string(), "updatedAt": null, "revision": doc.1 }))
+        };
+        Box::pin(async move { answer })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+#[gpui_kit::test]
+fn an_edit_is_saved_on_top_of_a_newer_document(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Server {
+        doc: Mutex::new((doc(), 1)),
+        raced: Mutex::new(false),
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+    cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
+    let workspace = cx.update(Workspace::shared);
+    workspace.update(cx, |workspace, cx| {
+        workspace.connected = true;
+        workspace.open_project(
+            Some(Project {
+                id: "project-app".into(),
+                title: "Example shop".into(),
+                root: "/work/example-shop".into(),
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    workspace.update(cx, |workspace, cx| {
+        assert_eq!(*workspace.phase(), Phase::Ready);
+        workspace.update_agent("leo", json!({ "role": "API developer" }), cx);
+    });
+    cx.run_until_parked();
+    let saved = server.doc.lock().unwrap().0.clone();
+    assert_eq!(
+        text(document::agent(&saved, "leo").unwrap(), "role"),
+        "API developer"
+    );
+    assert_eq!(text(&saved["groups"][0], "name"), "Renamed elsewhere");
+    workspace.read_with(cx, |workspace, _| {
+        assert!(workspace.save_error().is_none());
+        assert!(workspace.pending.is_empty());
+    });
+}

@@ -1,35 +1,16 @@
-//! Custom snooze dialog: date/time or duration, with the web date rules.
-//! Rendering will use `crate::theme` and `crate::ui` once the native app base lands.
+//! Snoozing at an own time (U9), drawn like the web's `CustomSnoozeDialog`: a date and time or
+//! a duration, opened by "Custom…" in the sidebar's snooze menu. The date rules are the web's.
 
 pub mod strings;
+mod view;
 
-use serde::{Deserialize, Serialize};
+use gpui_kit::{AnyElement, Context, Window};
+
+pub use self::view::SnoozeForm;
 
 const MINUTE_MS: i64 = 60_000;
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 86_400_000;
-
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Fixture {
-    pub connection: String,
-    #[serde(default)]
-    pub can_snooze: bool,
-    pub thread_id: String,
-    #[serde(default)]
-    pub thread_title: String,
-    pub now: i64,
-    #[serde(default)]
-    pub offset_minutes: i64,
-    #[serde(default)]
-    pub week_starts_on: u32,
-    #[serde(default)]
-    pub locale: String,
-    #[serde(default)]
-    pub saving: bool,
-    #[serde(default)]
-    pub error: Option<String>,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -37,7 +18,7 @@ pub enum Mode {
     Duration,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unit {
     Minutes,
     Hours,
@@ -51,342 +32,41 @@ pub enum Input {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ViewState {
-    Loading,
-    Ready,
-    Failed(String),
-    Disconnected,
-    NoPermission,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Focus {
-    ModeDate,
-    ModeDuration,
-    Date,
-    Time,
-    Amount,
-    Unit,
-    EditOptions,
-    Cancel,
-    Submit,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Callback {
-    Submit { snoozed_until: String },
-    Cancel,
-    EditOptions,
-    Close,
-    Retry,
-}
-
-pub trait Callbacks {
-    fn dispatch(&mut self, callback: Callback);
-}
-
-#[derive(Clone, Debug)]
-pub struct Screen {
-    pub fixture: Fixture,
-    pub mode: Mode,
-    pub date: String,
-    pub time: String,
-    pub calendar_open: bool,
-    pub calendar_month: (i32, u32),
-    pub amount: String,
-    pub unit: Unit,
-    pub error: Option<String>,
-    pub focus: Focus,
-    pub saved_until: Option<String>,
-    pub submit_error: Option<String>,
-}
-
-impl Screen {
-    pub fn new(fixture: Fixture) -> Self {
-        let initial = fixture.now + HOUR_MS;
-        let date = local_snooze_date(initial, fixture.offset_minutes);
-        let time = local_snooze_time(initial, fixture.offset_minutes);
-        let (year, month, _) = calendar_parts(fixture.now, fixture.offset_minutes);
-        Self {
-            fixture,
-            mode: Mode::Date,
-            date,
-            time,
-            calendar_open: false,
-            calendar_month: (year, month),
-            amount: "2".into(),
-            unit: Unit::Hours,
-            error: None,
-            focus: Focus::Date,
-            saved_until: None,
-            submit_error: None,
-        }
-    }
-
-    pub fn view_state(&self) -> ViewState {
-        if self.fixture.connection == "loading" {
-            return ViewState::Loading;
-        }
-        if self.fixture.connection == "disconnected" {
-            return ViewState::Disconnected;
-        }
-        if !self.fixture.can_snooze {
-            return ViewState::NoPermission;
-        }
-        if self.fixture.connection == "failed" {
-            return ViewState::Failed(
-                self.fixture
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| strings::FAILED.to_owned()),
-            );
-        }
-        ViewState::Ready
-    }
-
-    pub fn can_submit(&self) -> bool {
-        self.view_state() == ViewState::Ready && !self.fixture.saving && self.saved_until.is_none()
-    }
-
-    pub fn input(&self) -> Input {
-        match self.mode {
-            Mode::Date => Input::Date {
-                date: self.date.clone(),
-                time: self.time.clone(),
-            },
-            Mode::Duration => Input::Duration {
-                amount: self.amount.clone(),
-                unit: self.unit.clone(),
-            },
-        }
-    }
-
-    pub fn set_mode(&mut self, mode: Mode) {
-        self.mode = mode;
-        self.error = None;
-        self.focus = match mode {
-            Mode::Date => Focus::Date,
-            Mode::Duration => Focus::Amount,
-        };
-    }
-
-    pub fn set_date(&mut self, date: String) {
-        if self.day_disabled(&date) {
-            return;
-        }
-        if let Some((year, month, _)) = parse_date(&date) {
-            self.calendar_month = (year, month);
-        }
-        self.date = date;
-        self.calendar_open = false;
-        self.error = None;
-    }
-
-    pub fn set_time(&mut self, time: String) {
-        self.time = time;
-        self.error = None;
-    }
-
-    pub fn set_amount(&mut self, amount: String) {
-        self.amount = amount;
-        self.error = None;
-    }
-
-    pub fn set_unit(&mut self, unit: Unit) {
-        self.unit = unit;
-        self.error = None;
-    }
-
-    pub fn step_amount(&mut self, delta: f64) {
-        let current = self
-            .amount
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .unwrap_or(0.0);
-        let next = (current + delta).max(0.0);
-        self.amount = if next.fract() == 0.0 {
-            format!("{}", next as i64)
-        } else {
-            format!("{next}")
-        };
-        self.error = None;
-    }
-
-    pub fn today(&self) -> String {
-        local_snooze_date(self.fixture.now, self.fixture.offset_minutes)
-    }
-
-    pub fn calendar_days(&self) -> Vec<CalendarDay> {
-        let (year, month) = self.calendar_month;
-        let today = self.today();
-        let first_weekday = weekday_of(year, month, 1);
-        let start = (first_weekday - (self.fixture.week_starts_on as i32)).rem_euclid(7);
-        let total = days_in_month(year, month) as usize;
-        let mut days = Vec::new();
-        for _ in 0..start {
-            days.push(CalendarDay::Blank);
-        }
-        for day in 1..=total {
-            let date = format!("{year:04}-{month:02}-{day:02}");
-            days.push(CalendarDay::Day {
-                day: day as u32,
-                disabled: date < today,
-                selected: date == self.date,
-                date,
-            });
-        }
-        days
-    }
-
-    pub fn day_disabled(&self, date: &str) -> bool {
-        date < self.today().as_str()
-    }
-
-    pub fn move_month(&mut self, delta: i32) {
-        let (mut year, mut month) = self.calendar_month;
-        let total = year * 12 + (month as i32 - 1) + delta;
-        year = total.div_euclid(12);
-        month = (total.rem_euclid(12) + 1) as u32;
-        let (today_year, today_month, _) =
-            calendar_parts(self.fixture.now, self.fixture.offset_minutes);
-        if (year, month) < (today_year, today_month) {
-            return;
-        }
-        self.calendar_month = (year, month);
-    }
-
-    pub fn toggle_calendar(&mut self, open: bool) {
-        self.calendar_open = open;
-        if open {
-            let (year, month, _) = calendar_parts(self.fixture.now, self.fixture.offset_minutes);
-            if self.calendar_month < (year, month) {
-                self.calendar_month = (year, month);
-            }
-        }
-    }
-
-    pub fn submit(&mut self, now: i64, callbacks: &mut dyn Callbacks) {
-        if !self.can_submit() {
-            return;
-        }
-        let input = self.input();
-        let Some(until) = resolve_custom_snooze(&input, now, self.fixture.offset_minutes) else {
-            self.error = Some(match self.mode {
-                Mode::Date => strings::INVALID_DATE.to_owned(),
-                Mode::Duration => strings::INVALID_DURATION.to_owned(),
-            });
-            return;
-        };
-        self.error = None;
-        self.saved_until = Some(until.clone());
-        self.fixture.saving = true;
-        callbacks.dispatch(Callback::Submit {
-            snoozed_until: until,
-        });
-    }
-
-    pub fn submit_now(&mut self, callbacks: &mut dyn Callbacks) {
-        let now = self.fixture.now;
-        self.submit(now, callbacks);
-    }
-
-    pub fn finish_submit(&mut self, ok: bool, error: Option<String>) {
-        self.fixture.saving = false;
-        if ok {
-            self.submit_error = None;
-        } else {
-            self.saved_until = None;
-            self.submit_error = Some(error.unwrap_or_else(|| strings::FAILED.to_owned()));
-        }
-    }
-
-    pub fn cancel(&mut self, callbacks: &mut dyn Callbacks) {
-        callbacks.dispatch(Callback::Cancel);
-    }
-
-    pub fn edit_options(&mut self, callbacks: &mut dyn Callbacks) {
-        callbacks.dispatch(Callback::EditOptions);
-    }
-
-    pub fn close_backdrop(&mut self, callbacks: &mut dyn Callbacks) {
-        callbacks.dispatch(Callback::Close);
-    }
-
-    pub fn retry(&mut self, callbacks: &mut dyn Callbacks) {
-        self.fixture.error = None;
-        callbacks.dispatch(Callback::Retry);
-    }
-
-    pub fn focus_order(&self) -> Vec<Focus> {
-        match self.mode {
-            Mode::Date => vec![
-                Focus::ModeDate,
-                Focus::ModeDuration,
-                Focus::Date,
-                Focus::Time,
-                Focus::EditOptions,
-                Focus::Cancel,
-                Focus::Submit,
-            ],
-            Mode::Duration => vec![
-                Focus::ModeDate,
-                Focus::ModeDuration,
-                Focus::Amount,
-                Focus::Unit,
-                Focus::EditOptions,
-                Focus::Cancel,
-                Focus::Submit,
-            ],
-        }
-    }
-
-    pub fn focus_next(&mut self, delta: i32) {
-        let order = self.focus_order();
-        let Some(index) = order.iter().position(|f| *f == self.focus) else {
-            self.focus = order[0].clone();
-            return;
-        };
-        let next = (index as i32 + delta).rem_euclid(order.len() as i32) as usize;
-        self.focus = order[next].clone();
-    }
-
-    /// Keyboard alone: Enter activates the focused control, Esc closes the dialog.
-    pub fn key_enter(&mut self, callbacks: &mut dyn Callbacks) {
-        match self.focus {
-            Focus::ModeDate => self.set_mode(Mode::Date),
-            Focus::ModeDuration => self.set_mode(Mode::Duration),
-            Focus::EditOptions => self.edit_options(callbacks),
-            Focus::Cancel => self.cancel(callbacks),
-            Focus::Submit => self.submit_now(callbacks),
-            Focus::Date => self.toggle_calendar(!self.calendar_open),
-            _ => {}
-        }
-    }
-
-    pub fn key_escape(&mut self, callbacks: &mut dyn Callbacks) {
-        if self.calendar_open {
-            self.calendar_open = false;
-        } else {
-            self.cancel(callbacks);
-        }
-    }
-
-    pub fn error_text(&self) -> Option<&str> {
-        self.submit_error.as_deref().or(self.error.as_deref())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CalendarDay {
     Blank,
     Day {
         day: u32,
+        /// Before today.
         disabled: bool,
-        selected: bool,
         date: String,
     },
+}
+
+/// The days of a month, in weeks that start on Sunday.
+pub fn calendar_days(year: i32, month: u32, today: &str) -> Vec<CalendarDay> {
+    let blanks = (0..weekday_of(year, month, 1)).map(|_| CalendarDay::Blank);
+    let days = (1..=days_in_month(year, month)).map(|day| {
+        let date = format!("{year:04}-{month:02}-{day:02}");
+        CalendarDay::Day {
+            day,
+            disabled: date.as_str() < today,
+            date,
+        }
+    });
+    blanks.chain(days).collect()
+}
+
+/// The month `delta` months from `(year, month)`.
+pub fn shift_month((year, month): (i32, u32), delta: i32) -> (i32, u32) {
+    let months = year * 12 + month as i32 - 1 + delta;
+    (months.div_euclid(12), months.rem_euclid(12) as u32 + 1)
+}
+
+/// The number field's plus and minus: never below zero.
+pub fn step_amount(amount: &str, delta: f64) -> String {
+    let current = amount.trim().parse::<f64>().ok();
+    let current = current.filter(|value| value.is_finite()).unwrap_or(0.0);
+    format!("{}", (current + delta).max(0.0))
 }
 
 pub fn local_snooze_date(ms: i64, offset_minutes: i64) -> String {
@@ -553,24 +233,16 @@ pub fn iso_from_ms(ms: i64) -> String {
     )
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "the recorded file is part of the program"
-)]
-pub fn load_fixture() -> Fixture {
-    serde_json::from_str(include_str!("fixture.json")).expect("valid snooze fixture")
-}
-
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "U9";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
+/// This is a dialog over the sidebar, so its address shows the thread page.
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    crate::screens::thread::page::render(shell, window, cx)
 }
 
 #[cfg(test)]

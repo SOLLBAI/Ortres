@@ -16,7 +16,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::time::Instant;
 
 use super::*;
-use crate::socket_e2ee::{MAX_RECORD_COUNTER, RECORD_HEADER_LENGTH, asked_for};
+use crate::socket_e2ee::{MAX_RECORD_COUNTER, RECORD_HEADER_LENGTH};
 
 static GOLDEN: LazyLock<Value> = LazyLock::new(|| {
     let path =
@@ -283,28 +283,4 @@ fn every_socket_gets_its_own_key_and_nonce() {
     let public = |key: &EphemeralPrivateKey| key.compute_public_key().unwrap().as_ref().to_vec();
     assert_ne!(public(&first.0), public(&second.0));
     assert_ne!(first.1, second.1);
-}
-
-#[test]
-fn a_query_asks_for_encryption_as_node_reads_it() {
-    for query in [
-        "e2ee=1",
-        "a=b&e2ee=1",
-        "e2ee=1&e2ee=0",
-        "%652ee=1",
-        "e2ee=%31",
-    ] {
-        assert!(asked_for(query), "{query}");
-    }
-    for query in [
-        "",
-        "e2ee",
-        "e2ee=",
-        "e2ee=0",
-        "e2ee=true",
-        "e2ee=0&e2ee=1",
-        "E2EE=1",
-    ] {
-        assert!(!asked_for(query), "{query}");
-    }
 }

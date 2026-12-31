@@ -4,15 +4,14 @@
 //! Only `pending-…` uploads are deleted. An attachment a thread claimed has that thread's
 //! segment in its id and is left alone, with the same empty answer.
 
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use ortres_protocol::Failure;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::assets::attachment_upload::{
     delete_pending_attachment, parse_thread_segment_from_attachment_id,
-    resolve_attachment_cleanup_path, resolve_attachment_path_by_id,
+    resolve_attachment_path_by_id,
 };
 use crate::methods::{HandBack, hand_back_because};
 
@@ -34,56 +33,9 @@ fn is_valid_id(id: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
-/// Executes `attachment.cleanup` on ids already checked for references by the worker.
-pub fn cleanup_effect(attachments_dir: &Path, attachment_ids: &[Value]) -> Result<Value, Failure> {
-    let attachments_dir = attachments_dir
-        .to_str()
-        .ok_or_else(|| hand_back_because(HandBack::Io))?;
-    let ids = attachment_ids
-        .iter()
-        .map(|id| {
-            id.as_str()
-                .filter(|id| is_valid_id(id))
-                .ok_or_else(|| hand_back_because(HandBack::Gate))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    match std::fs::symlink_metadata(attachments_dir) {
-        Ok(metadata) if metadata.is_dir() => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Value::Null),
-        _ => return Err(hand_back_because(HandBack::Io)),
-    }
-    let mut files = Vec::new();
-    for id in ids {
-        let Some(path) = resolve_attachment_cleanup_path(attachments_dir, id) else {
-            continue;
-        };
-        let extracted_text = format!("{path}.txt");
-        for file in [path, extracted_text] {
-            match std::fs::symlink_metadata(&file) {
-                Ok(metadata) if metadata.is_file() && !metadata.permissions().readonly() => {
-                    files.push((id, file))
-                }
-                Err(error) if error.kind() == ErrorKind::NotFound => {}
-                _ => return Err(hand_back_because(HandBack::Io)),
-            }
-        }
-    }
-    for (id, file) in files {
-        if let Err(error) = std::fs::remove_file(file)
-            && error.kind() != ErrorKind::NotFound
-        {
-            return Err(Failure::Fail(
-                json!({"attachmentId": id, "message": error.to_string()}),
-            ));
-        }
-    }
-    Ok(Value::Null)
-}
-
-/// Deletes the upload and its extracted text. Deleting is idempotent, so a file Rust may not
-/// remove the way Node does (a link, or one still there afterwards) goes to Node. `is_alone` is
-/// whether there is no Node.
-pub async fn answer(payload: &Value, state_dir: PathBuf, is_alone: bool) -> Result<Value, Failure> {
+/// Deletes the upload and its extracted text. Deleting is idempotent, and a file that stays is not
+/// told of.
+pub async fn answer(payload: &Value, state_dir: PathBuf) -> Result<Value, Failure> {
     if !is_valid_input(payload) {
         return Err(hand_back_because(HandBack::Gate));
     }
@@ -94,24 +46,8 @@ pub async fn answer(payload: &Value, state_dir: PathBuf, is_alone: bool) -> Resu
     // `attachmentsDir` in apps/server/src/config.ts.
     let attachments_dir = state_dir.join("attachments");
     let attachments_dir = attachments_dir.to_string_lossy();
-    let Some(path) = resolve_attachment_path_by_id(&attachments_dir, attachment_id) else {
-        return Ok(Value::Null);
-    };
-    if is_alone {
-        // Node does not say either when a file stays.
+    if resolve_attachment_path_by_id(&attachments_dir, attachment_id).is_some() {
         delete_pending_attachment(attachment_id, &attachments_dir).await;
-        return Ok(Value::Null);
-    }
-    for path in [path.clone(), format!("{path}.txt")] {
-        match tokio::fs::symlink_metadata(&path).await {
-            Ok(metadata) if metadata.is_file() && !metadata.permissions().readonly() => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            _ => return Err(hand_back_because(HandBack::Io)),
-        }
-    }
-    delete_pending_attachment(attachment_id, &attachments_dir).await;
-    if tokio::fs::symlink_metadata(&path).await.is_ok() {
-        return Err(hand_back_because(HandBack::Io));
     }
     Ok(Value::Null)
 }
@@ -157,12 +93,7 @@ mod tests {
     }
 
     async fn delete(state_dir: &Path, id: &str) -> Result<Value, Failure> {
-        answer(
-            &json!({ "attachmentId": id }),
-            state_dir.to_path_buf(),
-            false,
-        )
-        .await
+        answer(&json!({ "attachmentId": id }), state_dir.to_path_buf()).await
     }
 
     #[test]
@@ -192,7 +123,6 @@ mod tests {
         ] {
             assert!(!is_local(payload.clone()), "{payload}");
         }
-        assert!(crate::methods::may_hand_back("attachments.delete"));
     }
 
     #[tokio::test]
@@ -235,42 +165,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn answers_for_a_file_that_stays_when_there_is_no_node() {
+    async fn answers_for_a_file_that_stays() {
         let (_root, state_dir) = state_with(&[]);
         let id = format!("pending-{UUID}");
         let directory = state_dir.join("attachments").join(format!("{id}.png"));
         std::fs::create_dir_all(&directory).unwrap();
         let payload = json!({ "attachmentId": id });
-        assert_eq!(answer(&payload, state_dir, true).await, Ok(Value::Null));
+        assert_eq!(answer(&payload, state_dir).await, Ok(Value::Null));
         assert!(directory.exists());
-    }
-
-    #[tokio::test]
-    async fn leaves_a_directory_to_node() {
-        let (_root, state_dir) = state_with(&[]);
-        let directory = format!("pending-{UUID}.png");
-        std::fs::create_dir(state_dir.join("attachments").join(&directory)).unwrap();
-        assert_eq!(
-            delete(&state_dir, &format!("pending-{UUID}")).await,
-            Err(hand_back_because(HandBack::Io))
-        );
-        assert_eq!(listing(&state_dir), [directory]);
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn leaves_a_symlink_and_its_target_to_node() {
-        let (_root, state_dir) = state_with(&[]);
-        let target = state_dir.join("outside.png");
-        std::fs::write(&target, b"outside").unwrap();
-        let link = format!("pending-{UUID}.png");
-        std::os::unix::fs::symlink(&target, state_dir.join("attachments").join(&link)).unwrap();
-        assert_eq!(
-            delete(&state_dir, &format!("pending-{UUID}")).await,
-            Err(hand_back_because(HandBack::Io))
-        );
-        assert_eq!(listing(&state_dir), [link]);
-        assert!(target.exists());
     }
 
     /// Node's recorded answers, and the folder it left. `tree.json` is
@@ -300,7 +202,7 @@ mod tests {
             assert_eq!(case["name"], want["name"]);
             assert!(is_local(case["payload"].clone()), "{}", case["name"]);
             assert_eq!(
-                answer(&case["payload"], state_dir.clone(), false).await,
+                answer(&case["payload"], state_dir.clone()).await,
                 Ok(Value::Null),
                 "{}",
                 case["name"]

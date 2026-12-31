@@ -223,7 +223,6 @@ mod tests {
             let payload = with(&file, "name", json!(name));
             assert_eq!(is_local(payload), !cfg!(windows), "{name}");
         }
-        assert!(crate::methods::may_hand_back("attachments.createUploadUrl"));
     }
 
     #[test]

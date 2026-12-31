@@ -18,6 +18,20 @@ use std::collections::BTreeMap;
 
 use gpui_kit::{Hsla, Pixels, Rgba, hsla, px, rgb};
 
+/// The colours a new agent or team can take (`ROLE_COLORS`). They are stored with it.
+pub const AGENT_COLORS: [&str; 8] = [
+    "#5b8cff", "#53d69a", "#f2b84b", "#ff8a65", "#b085ff", "#40c4ff", "#ff6b7a", "#7cd6c8",
+];
+
+/// Reads a stored `#rrggbb` colour.
+pub fn stored_color(color: &str) -> Option<Hsla> {
+    color
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6)
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .map(|hex| rgb(hex).into())
+}
+
 pub const MIN_CONTRAST: u16 = 50;
 pub const DEFAULT_CONTRAST: u16 = 100;
 pub const MAX_CONTRAST: u16 = 200;

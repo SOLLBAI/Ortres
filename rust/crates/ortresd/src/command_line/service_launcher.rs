@@ -579,7 +579,7 @@ impl Launcher {
             self.stop.next().await;
             self.is_asked = true;
         };
-        shutdown::stop_node(&mut child, STOP_GRACE, asked).await;
+        shutdown::stop_child(&mut child, STOP_GRACE, asked).await;
     }
 
     /// Asks twice, as a desktop app that restarts frees the home for a moment.

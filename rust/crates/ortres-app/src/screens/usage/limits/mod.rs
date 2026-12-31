@@ -305,7 +305,7 @@ impl LimitsScreen {
                     .label(copy::CLOSE)
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::IconSm)
-                    .on_click(|_, _, cx| crate::shell::close_page(cx)),
+                    .on_click(|_, _, cx| crate::shell::close_modal(cx)),
             )
     }
 

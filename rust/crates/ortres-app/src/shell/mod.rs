@@ -71,6 +71,9 @@ pub struct Shell {
     config: Option<Arc<Value>>,
     _live: Subscription,
     _appearance: Subscription,
+    _notifications: Entity<notifications::Coordinator>,
+    /// Provider updates, at the foot of the sidebar.
+    updates: Entity<updates::Updates>,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -90,9 +93,9 @@ pub fn navigate(path: impl Into<String>, cx: &mut App) {
     });
 }
 
-/// Leaves a page that lies over the app, such as Usage, after the current update.
-pub fn close_page(cx: &mut App) {
-    cx.defer(move |cx| {
+/// Closes the page that lies over another one and goes back to that one.
+pub fn close_modal(cx: &mut App) {
+    cx.defer(|cx| {
         let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
         if let Some(shell) = shell {
             let _ = shell.update(cx, |shell, cx| shell.close_modal(cx));
@@ -134,6 +137,8 @@ impl Shell {
             }
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
+        let notifications = notifications::start(window, cx);
+        let updates = cx.new(updates::Updates::new);
         Self {
             navigator: Navigator::new(Route::parse("/")),
             sidebar_open: true,
@@ -153,6 +158,8 @@ impl Shell {
             config: Live::get(cx).and_then(Live::server_config),
             _live: live,
             _appearance: appearance,
+            _notifications: notifications,
+            updates,
         }
     }
 
@@ -390,6 +397,11 @@ impl Shell {
             CommandAction::OpenOverlay(screen_id) => {
                 if screen_id == "U7" {
                     self.navigate_to_screen("U7", cx);
+                } else if screen_id == palette::SCREEN_ID {
+                    self.open_menu = None;
+                    let route = self.route().clone();
+                    palette::open(&self.theme, &route, window, cx);
+                    cx.notify();
                 } else {
                     // Panels and overlays share the page they belong to; the web
                     // app opens the same page until that screen is written.
@@ -816,6 +828,7 @@ impl Shell {
                     .child(new_project),
             )
             .child(div().flex_1().min_h_0().w_full().child(threads))
+            .child(self.updates.clone())
             .into_any_element()
     }
 

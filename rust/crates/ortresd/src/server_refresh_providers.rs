@@ -72,9 +72,7 @@ impl UsageLimits for HostLimits {
 /// Hands back only what Node did not begin: a second refresh could open agent sessions again.
 fn failed(error: &NodeCallError, begun: bool) -> Failure {
     match error {
-        NodeCallError::NotConnected | NodeCallError::Busy if !begun => {
-            hand_back_because(HandBack::NodeCall)
-        }
+        NodeCallError::NotConnected if !begun => hand_back_because(HandBack::NodeCall),
         _ => Failure::Die(json!("The providers could not be refreshed")),
     }
 }
