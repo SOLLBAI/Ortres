@@ -758,15 +758,9 @@ impl BranchBar {
         }
         let view = cx.entity();
         let trigger = if self.shows == Shows::WorkspaceRow {
-            let content =
-                row::content(row::icon(icon, theme), label.clone(), theme).child(row::icon(
-                    if has_machine {
-                        folder
-                    } else {
-                        IconName::ChevronDown
-                    },
-                    theme,
-                ));
+            let content = row::content(row::icon(icon, theme), label.clone(), theme)
+                .children(has_machine.then(|| row::icon(folder, theme)))
+                .child(row::icon(IconName::ChevronDown, theme));
             row::button("thread-workspace-row", label, content)
         } else {
             KitButton::new("thread-workspace")

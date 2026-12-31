@@ -122,7 +122,10 @@ impl Composer {
             .w_full()
             .px(sizes.workspace_gutter)
             .map(|lane| {
-                if strip.is_some() {
+                if hero.is_some() {
+                    // The room that the web leaves under the box of a new thread.
+                    lane.pb_5()
+                } else if strip.is_some() {
                     lane.pb_2()
                 } else {
                     lane.pb_4()
@@ -137,7 +140,15 @@ impl Composer {
                     .max_w(sizes.chat_content_max_width)
                     .flex()
                     .flex_col()
-                    .children(hero)
+                    .relative()
+                    .children(hero.map(|hero| {
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(relative(1.))
+                            .child(hero)
+                    }))
                     .children(dock)
                     .child(div().relative().children(drawer).child(surface))
                     .children(strip),
