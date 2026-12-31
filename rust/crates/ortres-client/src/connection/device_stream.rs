@@ -61,6 +61,8 @@ pub enum DeviceEvent {
     LeaseEnded(Option<String>),
     NoVideo,
     VideoFailed,
+    /// The device's picture only goes over WebRTC, which this app cannot receive.
+    WebRtcOnly,
 }
 
 /// The newest frame the viewer has not taken.

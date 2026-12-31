@@ -35,6 +35,8 @@ rustls-native-certs = "0.8"
 vt100 = "0.18.1"
 # The microphone of voice input. On Linux it needs ALSA.
 cpal = "0.18"
+# Decodes the H.264 picture of an Android device. Cisco's C++ source is built with the app.
+openh264 = "=0.9.10"
 # Looks for updates of an installed copy, and checks what it downloaded.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots"] }
 sha2 = "0.10"
