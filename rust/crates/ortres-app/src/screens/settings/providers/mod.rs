@@ -9,6 +9,7 @@ mod editor;
 mod generators;
 mod models;
 mod rules;
+mod setup;
 pub mod strings;
 
 use std::collections::{HashMap, HashSet};
@@ -50,6 +51,7 @@ enum Question {
     RemoveSource(rules::UsageSource),
     SignOut(String),
     RemoveGenerator(String),
+    RemoveRuntime,
 }
 
 pub struct ProvidersScreen {
@@ -70,6 +72,7 @@ pub struct ProvidersScreen {
     adding_variable: bool,
     variable_is_plain: bool,
     auth: Option<AuthPanel>,
+    setup: Option<setup::SetupPanel>,
     add: Option<AddProvider>,
     add_source: Option<AddSource>,
     detected: detected::Detected,
@@ -97,6 +100,7 @@ impl ProvidersScreen {
             adding_variable: false,
             variable_is_plain: false,
             auth: None,
+            setup: None,
             add: None,
             add_source: None,
             detected: detected::Detected::default(),
@@ -116,6 +120,7 @@ impl ProvidersScreen {
         let mut screen = Self::new(theme, ServerState::read(cx), ready_config(cx));
         screen.read_scopes(cx);
         screen.follow_auth(cx);
+        screen.follow_setup(cx);
         screen.live = Some(cx.observe_global::<Live>(|this, cx| {
             let state = ServerState::read(cx);
             let config = ready_config(cx);
@@ -124,7 +129,11 @@ impl ProvidersScreen {
                 (old, new) => old.is_none() && new.is_none(),
             };
             let auth_changed = this.auth.as_mut().is_some_and(AuthPanel::changed);
-            if state == this.state && same && !auth_changed {
+            let setup_changed = this.setup.as_mut().is_some_and(setup::SetupPanel::changed);
+            if auth_changed || setup_changed {
+                this.advance_setup(cx);
+            }
+            if state == this.state && same && !auth_changed && !setup_changed {
                 return;
             }
             // A scan belongs to the machine it ran on.
@@ -144,6 +153,7 @@ impl ProvidersScreen {
             }
             this.read_scopes(cx);
             this.follow_auth(cx);
+            this.follow_setup(cx);
             cx.notify();
         }));
         screen
@@ -196,6 +206,7 @@ impl ProvidersScreen {
             self.form.forget("variable-new-");
             self.form.forget("auth-");
             self.follow_auth(cx);
+            self.follow_setup(cx);
         }
         cx.notify();
     }
@@ -355,6 +366,7 @@ impl ProvidersScreen {
             }
             Some(Question::SignOut(id)) => self.sign_out(id, cx),
             Some(Question::RemoveGenerator(id)) => self.save_generator(&id, Value::Null, cx),
+            Some(Question::RemoveRuntime) => self.remove_runtime(cx),
             None => {}
         }
         cx.notify();
@@ -391,6 +403,7 @@ impl ProvidersScreen {
                     .to_owned(),
                 copy::SIGN_OUT,
             ),
+            Question::RemoveRuntime => self.runtime_removal(),
             Question::RemoveGenerator(id) => (
                 format!("Remove {}?", self.generator_name(id)),
                 format!(
@@ -422,6 +435,7 @@ impl ProvidersScreen {
         self.close_add(cx);
         self.close_source(cx);
         self.close_generator_dialogs(cx);
+        self.close_picker(cx);
     }
 
     /// Whether an update runs, was asked for here, or is queued on the server.
@@ -902,7 +916,8 @@ impl Render for ProvidersScreen {
             .map(IntoElement::into_any_element)
             .or_else(|| self.add_dialog(window, cx))
             .or_else(|| self.source_dialog(window, cx))
-            .or_else(|| self.generator_dialog(window, cx));
+            .or_else(|| self.generator_dialog(window, cx))
+            .or_else(|| self.picker_dialog(cx));
         div()
             .relative()
             .size_full()

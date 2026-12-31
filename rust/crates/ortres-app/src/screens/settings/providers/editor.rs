@@ -470,7 +470,16 @@ impl ProvidersScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<SettingsSection> {
-        let account = self.auth_row(row, window, cx);
+        // Ortres's own Codex has its sign-in; every other provider uses the account row.
+        let managed = super::setup::is_managed_codex(row);
+        let account = (!managed).then(|| self.auth_row(row, window, cx)).flatten();
+        let installs = if managed {
+            self.codex_rows(row, window, cx)
+        } else if row.driver == "antigravity" {
+            self.antigravity_rows(row, cx)
+        } else {
+            Vec::new()
+        };
         let live = rules::live_provider(self.config(), &row.id);
         let uses_key = row.driver == "cursor"
             && live
@@ -480,10 +489,13 @@ impl ProvidersScreen {
         let fields = row
             .definition()
             .map_or(&[][..], |driver| driver.environment);
-        if account.is_none() && !uses_key && fields.is_empty() {
+        if account.is_none() && installs.is_empty() && !uses_key && fields.is_empty() {
             return None;
         }
         let mut section = SettingsSection::new("instance-setup", copy::SETUP);
+        for install in installs {
+            section = section.child(install);
+        }
         if let Some(account) = account {
             section = section.child(account);
         }
@@ -583,11 +595,21 @@ impl ProvidersScreen {
                 ),
             );
         };
-        let fields = config_fields(driver, row.config());
-        if fields.is_empty() {
+        let mut fields = config_fields(driver, row.config());
+        let managed = super::setup::is_managed_codex(row);
+        if managed {
+            fields
+                .retain(|field| !matches!(field.key, "binaryPath" | "homePath" | "shadowHomePath"));
+        }
+        if fields.is_empty() && !managed {
             return None;
         }
         let mut section = SettingsSection::new("instance-runtime", copy::RUNTIME);
+        if managed {
+            for path in self.managed_paths(row) {
+                section = section.child(path);
+            }
+        }
         for field in fields {
             section = section.child(self.config_row(row, field, window, cx));
         }
