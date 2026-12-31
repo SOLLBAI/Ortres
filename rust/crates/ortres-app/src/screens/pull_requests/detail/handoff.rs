@@ -13,9 +13,11 @@ use super::model::{Detail, Term};
 use crate::live;
 use crate::live::commands::{notify, reason};
 use crate::screens::thread::composer::state::{Checkout, Handover, open_new_thread};
+use crate::screens::thread::page::ThreadEvent;
 use crate::ui::ToastType;
 
 pub const ASKED: &str = "Asked in a thread";
+pub const ADDED: &str = "Added to the composer";
 pub const ASK_WAITS: &str = "The {term} is in the composer. Type your question, then send.";
 pub const QUESTION_WAITS: &str = "The question is in the composer. Read it over, then send.";
 pub const TASK_WAITS: &str = "The task is in the composer. Read it over, then send.";
@@ -89,8 +91,9 @@ fn context(detail: &Detail, instructions: &[&str]) -> Value {
     })
 }
 
-/// `buildResolveConflictsPrompt` for the thread on the prepared checkout.
-fn conflicts_prompt(detail: &Detail) -> String {
+/// `buildResolveConflictsPrompt`, for the thread beside the page or for one on the prepared
+/// checkout.
+fn conflicts_prompt(detail: &Detail, in_this_thread: bool) -> String {
     let short = match detail.term() {
         Term::PullRequest => "PR",
         Term::MergeRequest => "MR",
@@ -99,10 +102,15 @@ fn conflicts_prompt(detail: &Detail) -> String {
     let url = bounded_field(&detail.url);
     let head = bounded_field(&detail.head_branch);
     let base = bounded_field(&detail.base_branch);
-    [
+    let checkout = if in_this_thread {
         format!(
-            "{short} #{number} ({url}) conflicts with its base branch `{base}`. Its branch `{head}` is the checkout prepared for this thread."
-        ),
+            "Its branch is `{head}`; switch to it or check it out first if this workspace is not on it."
+        )
+    } else {
+        format!("Its branch `{head}` is the checkout prepared for this thread.")
+    };
+    [
+        format!("{short} #{number} ({url}) conflicts with its base branch `{base}`. {checkout}"),
         format!(
             "Bring the checked-out branch up to date with `{base}` using this repository's convention, resolve every conflict while preserving the intent of both sides, and verify the project still builds before pushing."
         ),
@@ -142,6 +150,9 @@ impl PullRequestScreen {
                 said(ASK_WAITS, term),
             )
         };
+        if self.hand_to_thread(&prompt, vec![record.clone()], &waits, window, cx) {
+            return;
+        }
         let handover = Handover {
             project: detail.project_id.clone(),
             prompt,
@@ -150,6 +161,28 @@ impl PullRequestScreen {
         };
         window.push_notification(Notification::success(waits).title(ASKED), cx);
         open_new_thread(handover, window, cx);
+    }
+
+    /// Puts a task into the box of the thread beside the page; `false` without one.
+    fn hand_to_thread(
+        &self,
+        prompt: &str,
+        contexts: Vec<Value>,
+        waits: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(thread) = self.beside.as_ref().and_then(WeakEntity::upgrade) else {
+            return false;
+        };
+        let event = ThreadEvent::Hand {
+            prompt: prompt.to_owned(),
+            contexts,
+        };
+        thread.update(cx, |_, cx| cx.emit(event));
+        let note = Notification::success(waits.to_owned()).title(ADDED);
+        window.push_notification(note, cx);
+        true
     }
 
     /// Checks the pull request out, then opens New thread on that checkout. `conflicts` puts the
@@ -168,6 +201,13 @@ impl PullRequestScreen {
             return;
         };
         let term = detail.term().lower();
+        // Beside a thread the task goes to that thread, which needs no checkout first.
+        if conflicts {
+            let prompt = conflicts_prompt(&detail, true);
+            if self.hand_to_thread(&prompt, Vec::new(), TASK_WAITS, window, cx) {
+                return;
+            }
+        }
         let thread_id = match uuid_v4() {
             Ok(id) => id,
             Err(error) => {
@@ -202,12 +242,13 @@ impl PullRequestScreen {
                 let handover = Handover {
                     project: detail.project_id.clone(),
                     prompt: if conflicts {
-                        conflicts_prompt(&detail)
+                        conflicts_prompt(&detail, false)
                     } else {
                         String::new()
                     },
                     contexts: Vec::new(),
                     checkout: Some(Checkout {
+                        pull_request: detail.url.clone(),
                         thread_id,
                         branch: prepared["branch"].as_str().unwrap_or_default().to_owned(),
                         worktree_path: prepared["worktreePath"].as_str().map(str::to_owned),
