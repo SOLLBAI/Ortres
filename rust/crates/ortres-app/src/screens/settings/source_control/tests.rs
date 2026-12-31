@@ -126,7 +126,7 @@ fn account_grouping_and_choices_match_the_web_logic() {
         Some("release@example.invalid")
     );
     let removed = next_host_account_choices(&same, "github.com", Some(true), Some(None));
-    assert!(removed.get("github.com").is_none());
+    assert!(!removed.contains_key("github.com"));
     let enabled_default = next_host_account_choices(&BTreeMap::new(), "github.com", None, None);
     assert!(enabled_default.is_empty());
     let disabled = next_host_account_choices(&BTreeMap::new(), "github.com", Some(false), None);

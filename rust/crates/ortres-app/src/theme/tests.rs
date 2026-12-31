@@ -163,6 +163,12 @@ fn blue_orange_diff_uses_blue_additions_and_orange_deletions() {
     );
 }
 
+/// Recorded server data in a screen's tests carries label colours of its own.
+fn names_app_colours(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|ext| ext == "rs")
+        && path.file_name().is_some_and(|name| name != "tests.rs")
+}
+
 #[test]
 fn no_other_crate_file_names_a_colour_or_font() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -177,7 +183,7 @@ fn no_other_crate_file_names_a_colour_or_font() {
             }
             if path.is_dir() {
                 walk(&path, theme_dir, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
+            } else if names_app_colours(&path) {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 // `"#` alone also ends a raw string.
                 if text
@@ -686,7 +692,7 @@ fn theme_files_do_not_name_component_colours_outside_theme() {
             }
             if path.is_dir() {
                 walk(&path, theme_dir, out);
-            } else if path.extension().is_some_and(|ext| ext == "rs") {
+            } else if names_app_colours(&path) {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 for needle in ["oklch(", "hsl(", "rgb(", "color-mix(", "font-family"] {
                     if text.contains(needle) {

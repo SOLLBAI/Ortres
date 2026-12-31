@@ -665,7 +665,7 @@ pub fn split_minutes(minutes: u32) -> (u32, DurationUnit) {
     }
 }
 pub fn unit_for(minutes: u32, chosen: DurationUnit) -> DurationUnit {
-    if minutes % chosen.factor() == 0 {
+    if minutes.is_multiple_of(chosen.factor()) {
         chosen
     } else {
         split_minutes(minutes).1

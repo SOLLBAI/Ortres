@@ -700,7 +700,7 @@ fn install_dialog_state_and_validation_copy_the_logic() {
     dialog.submitting = false;
     let busy =
         set_install_dialog_busy(Some(dialog.clone()), "other/item", true, Some("err".into()));
-    assert_eq!(busy.as_ref().unwrap().submitting, false);
+    assert!(!busy.as_ref().unwrap().submitting);
     let busy = set_install_dialog_busy(
         Some(dialog.clone()),
         &item.id,
@@ -1426,10 +1426,7 @@ fn search_tags_sort_suggestions_and_toasts_copy_page_behaviour() {
         Some(s::CLEAR_TAG)
     );
     assert_eq!(v.total_cards, 1);
-    assert_eq!(
-        v.tags.iter().find(|(tag, _)| tag == "service").unwrap().1,
-        true
-    );
+    assert!(v.tags.iter().find(|(tag, _)| tag == "service").unwrap().1);
     apply_ui(&mut state, UiAction::SetSort(Sort::Name), &mut rec);
     apply_ui(&mut state, UiAction::SetTag(None), &mut rec);
     let v = super::view(&state, &Theme::dark(), 900.0, 0);

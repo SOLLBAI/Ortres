@@ -385,7 +385,10 @@ fn projects_targets_and_scoping_follow_issues_search_logic() {
     assert_eq!(choices.len(), 4, "one choice per project; scratch stays");
     assert_eq!(choices[0].environment_label.as_deref(), Some("Demo"));
     let keys = issue_project_keys(&[("env-demo".into(), "project-demo".into())]);
-    assert!(keys.contains(&"[\"env-demo\",\"project-demo\"]".to_owned()));
+    assert!(
+        keys.iter()
+            .any(|key| key == "[\"env-demo\",\"project-demo\"]")
+    );
     let input = IssueListInput {
         state: IssueListState::Open,
         who: Involvement::All,

@@ -171,7 +171,7 @@ pub enum OpenTarget {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Gate {
     handled: HashMap<String, i64>,
     releases: HashMap<String, Release>,
@@ -182,16 +182,6 @@ pub struct Gate {
 pub struct Release {
     pub at: i64,
     pub due: bool,
-}
-
-impl Default for Gate {
-    fn default() -> Self {
-        Self {
-            handled: HashMap::new(),
-            releases: HashMap::new(),
-            attended: HashMap::new(),
-        }
-    }
 }
 
 impl Gate {
@@ -266,9 +256,7 @@ impl Gate {
         if fresh {
             return Some(NotificationKind::Input);
         }
-        let Some(at) = next.completed_at else {
-            return None;
-        };
+        let at = next.completed_at?;
         if !next.settled || at <= self.handled.get(key).copied().unwrap_or(i64::MIN) {
             return None;
         }
@@ -308,10 +296,10 @@ pub fn is_snoozed_for_notification(thread: &Thread, completed_at: Option<i64>, n
     let Some(completed_at) = completed_at else {
         return false;
     };
-    if let Some(snoozed_at) = thread.snoozed_at {
-        if completed_at < snoozed_at {
-            return false;
-        }
+    if let Some(snoozed_at) = thread.snoozed_at
+        && completed_at < snoozed_at
+    {
+        return false;
     }
     effective_snoozed(thread, completed_at)
 }
@@ -521,10 +509,9 @@ impl Screen {
         } else {
             self.fixture.threads.push(next.clone());
         }
-        if emitted.is_none() || hidden {
+        let Some(kind) = emitted.filter(|_| !hidden) else {
             return;
-        }
-        let kind = emitted.unwrap();
+        };
         let alert = self.alert_for(&next, kind.clone());
         if let Presentation::InAppToast { sound: Some(sound) }
         | Presentation::Desktop { sound: Some(sound) }
@@ -775,7 +762,7 @@ impl Screen {
         self.gate.retain(&self.fixture.live_threads);
         let live = &self.fixture.live_threads;
         self.items
-            .retain(|item| item.thread_id.as_ref().map_or(true, |id| live.contains(id)));
+            .retain(|item| item.thread_id.as_ref().is_none_or(|id| live.contains(id)));
     }
 
     pub fn request_desktop(&mut self, callbacks: &mut dyn Callbacks) {
@@ -797,6 +784,10 @@ impl Screen {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the recorded file is part of the program"
+)]
 pub fn load_fixture() -> Fixture {
     serde_json::from_str(include_str!("fixture.json")).expect("valid notifications fixture")
 }

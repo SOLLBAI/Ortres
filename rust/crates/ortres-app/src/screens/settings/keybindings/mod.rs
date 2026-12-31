@@ -703,10 +703,11 @@ impl KeybindingsModel {
                 "source": "Custom",
             }),
         );
-        if let Some(previous) = &previous {
-            if previous.id != id && previous.command != new_binding.command {
-                patch.insert(previous.command.clone(), Value::Null);
-            }
+        if let Some(previous) = &previous
+            && previous.id != id
+            && previous.command != new_binding.command
+        {
+            patch.insert(previous.command.clone(), Value::Null);
         }
         if let Some(previous) = &previous {
             if let Some(row) = self.rows.iter_mut().find(|row| row.id == previous.id) {

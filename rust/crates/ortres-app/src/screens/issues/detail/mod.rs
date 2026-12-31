@@ -846,6 +846,10 @@ pub fn readable_failure(failure: Option<&str>, hint: &str) -> String {
         .to_owned()
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the recorded file is part of the program"
+)]
 pub fn load_fixture() -> Fixture {
     serde_json::from_str(include_str!("fixture.json")).expect("valid issue detail fixture")
 }

@@ -127,10 +127,10 @@ fn modes_edit_and_error_copy_match_dialog() {
     screen.submit_now(&mut calls);
     assert_eq!(screen.error, None);
     assert!(matches!(calls.log.last(), Some(Callback::Submit { .. })));
-    assert_eq!(screen.fixture.saving, true);
+    assert!(screen.fixture.saving);
     assert!(!screen.can_submit());
     screen.finish_submit(true, None);
-    assert_eq!(screen.fixture.saving, false);
+    assert!(!screen.fixture.saving);
     assert!(screen.error_text().is_none());
     screen.finish_submit(false, None);
     assert_eq!(screen.error_text(), Some("Could not snooze this thread"));

@@ -74,7 +74,7 @@ pub const PROVIDER_ORDER: [UsageProvider; 10] = [
 ];
 
 impl UsageProvider {
-    pub fn from_str(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "codex" => Self::Codex,
             "claude" => Self::Claude,
@@ -129,7 +129,7 @@ pub enum UsageMetric {
 }
 
 impl UsageMetric {
-    pub fn from_str(value: &str) -> Option<Self> {
+    pub fn parse(value: &str) -> Option<Self> {
         Some(match value {
             "cost" => Self::Cost,
             "tokens" => Self::Tokens,
@@ -377,7 +377,7 @@ pub enum InferencePurpose {
 }
 
 impl InferencePurpose {
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse(value: &str) -> Self {
         match value {
             "scheduled" => Self::Scheduled,
             "background" => Self::Background,
@@ -525,7 +525,7 @@ fn parse_map<T: Default>(
     let mut result = BTreeMap::new();
     if let Some(map) = value.get(key).and_then(Value::as_object) {
         for (provider, entry) in map {
-            if let Some(kind) = UsageProvider::from_str(provider) {
+            if let Some(kind) = UsageProvider::parse(provider) {
                 result.insert(kind, read(kind, entry));
             }
         }
@@ -594,7 +594,7 @@ impl UsageModel {
                 return None;
             }
             Some(UsagePreferences {
-                metric: UsageMetric::from_str(&string_or(saved, "metric", "cost"))?,
+                metric: UsageMetric::parse(&string_or(saved, "metric", "cost"))?,
                 window_days: saved.get("windowDays").and_then(Value::as_u64)? as u32,
                 hidden_providers: saved
                     .get("hiddenProviders")
@@ -603,7 +603,7 @@ impl UsageModel {
                         entries
                             .iter()
                             .filter_map(Value::as_str)
-                            .filter_map(UsageProvider::from_str)
+                            .filter_map(UsageProvider::parse)
                             .collect()
                     })
                     .unwrap_or_default(),
@@ -642,7 +642,7 @@ impl UsageModel {
                     .iter()
                     .filter_map(|entry| {
                         Some(ProviderTotals {
-                            provider: UsageProvider::from_str(&text(entry, "provider")?)?,
+                            provider: UsageProvider::parse(&text(entry, "provider")?)?,
                             total_tokens: number(entry, "totalTokens"),
                             cost_usd: number(entry, "costUsd"),
                             estimated_cost_usd: optional_number(entry, "estimatedCostUsd"),
@@ -679,7 +679,7 @@ impl UsageModel {
                         let category = entry.get("categoryCost").cloned().unwrap_or(Value::Null);
                         let speed = entry.get("speedCost").cloned().unwrap_or(Value::Null);
                         Some(ModelTotals {
-                            provider: UsageProvider::from_str(&text(entry, "provider")?)?,
+                            provider: UsageProvider::parse(&text(entry, "provider")?)?,
                             model: text(entry, "model").unwrap_or_default(),
                             total_tokens: number(entry, "totalTokens"),
                             cost_usd: number(entry, "costUsd"),
@@ -706,7 +706,7 @@ impl UsageModel {
                 entries
                     .iter()
                     .filter_map(|entry| {
-                        let provider = UsageProvider::from_str(&text(entry, "provider")?)?;
+                        let provider = UsageProvider::parse(&text(entry, "provider")?)?;
                         let windows = entry
                             .get("windows")
                             .and_then(Value::as_array)
@@ -742,11 +742,11 @@ impl UsageModel {
             .map(|entries| {
                 entries
                     .iter()
-                    .filter_map(|entry| {
-                        Some((
+                    .map(|entry| {
+                        (
                             string_or(entry, "environmentId", "env-local"),
                             string_or(entry, "label", "Environment"),
-                        ))
+                        )
                     })
                     .collect()
             })
@@ -757,40 +757,35 @@ impl UsageModel {
             .map(|entries| {
                 entries
                     .iter()
-                    .filter_map(|entry| {
-                        Some(LocalUsageRow {
-                            environment_id: string_or(entry, "environmentId", "env-local"),
-                            server_id: string_or(entry, "serverId", "server"),
-                            server_name: string_or(entry, "serverName", "Server"),
-                            model: string_or(entry, "model", "model"),
-                            purpose: InferencePurpose::from_str(&string_or(
-                                entry,
-                                "purpose",
-                                "interactive",
-                            )),
-                            requests: entry.get("requests").and_then(Value::as_u64).unwrap_or(0),
-                            failed: entry.get("failed").and_then(Value::as_u64).unwrap_or(0),
-                            prompt_tokens: number(entry, "promptTokens"),
-                            cached_prompt_tokens: number(entry, "cachedPromptTokens"),
-                            prompt_tokens_with_cache_data: number(
-                                entry,
-                                "promptTokensWithCacheData",
-                            ),
-                            completion_tokens: number(entry, "completionTokens"),
-                            ttft_ms: entry
-                                .get("ttftMs")
-                                .map(parse_distribution)
-                                .unwrap_or_default(),
-                            decode_tokens_per_second: entry
-                                .get("decodeTokensPerSecond")
-                                .map(parse_distribution)
-                                .unwrap_or_default(),
-                            queue_wait_ms: entry
-                                .get("queueWaitMs")
-                                .map(parse_distribution)
-                                .unwrap_or_default(),
-                            last_failure_advice: text(entry, "lastFailureAdvice"),
-                        })
+                    .map(|entry| LocalUsageRow {
+                        environment_id: string_or(entry, "environmentId", "env-local"),
+                        server_id: string_or(entry, "serverId", "server"),
+                        server_name: string_or(entry, "serverName", "Server"),
+                        model: string_or(entry, "model", "model"),
+                        purpose: InferencePurpose::parse(&string_or(
+                            entry,
+                            "purpose",
+                            "interactive",
+                        )),
+                        requests: entry.get("requests").and_then(Value::as_u64).unwrap_or(0),
+                        failed: entry.get("failed").and_then(Value::as_u64).unwrap_or(0),
+                        prompt_tokens: number(entry, "promptTokens"),
+                        cached_prompt_tokens: number(entry, "cachedPromptTokens"),
+                        prompt_tokens_with_cache_data: number(entry, "promptTokensWithCacheData"),
+                        completion_tokens: number(entry, "completionTokens"),
+                        ttft_ms: entry
+                            .get("ttftMs")
+                            .map(parse_distribution)
+                            .unwrap_or_default(),
+                        decode_tokens_per_second: entry
+                            .get("decodeTokensPerSecond")
+                            .map(parse_distribution)
+                            .unwrap_or_default(),
+                        queue_wait_ms: entry
+                            .get("queueWaitMs")
+                            .map(parse_distribution)
+                            .unwrap_or_default(),
+                        last_failure_advice: text(entry, "lastFailureAdvice"),
                     })
                     .collect()
             })
@@ -1069,7 +1064,7 @@ impl UsageModel {
             .filter(|row| {
                 self.selected_environment_ids
                     .as_ref()
-                    .map_or(true, |ids| ids.contains(&row.environment_id))
+                    .is_none_or(|ids| ids.contains(&row.environment_id))
             })
             .cloned()
             .collect();
@@ -1498,7 +1493,7 @@ pub fn model_share(model: &ModelTotals, metric: UsageMetric) -> Option<f64> {
 pub fn cache_hit_rate(model: &ModelTotals) -> Option<f64> {
     let input =
         model.uncached_input_tokens + model.cached_input_tokens + model.cache_creation_tokens;
-    (input > 0.0).then(|| model.cached_input_tokens / input)
+    (input > 0.0).then_some(model.cached_input_tokens / input)
 }
 
 pub fn cost_per_million_tokens(model: &ModelTotals) -> Option<f64> {

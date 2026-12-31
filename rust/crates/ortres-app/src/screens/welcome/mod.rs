@@ -407,7 +407,7 @@ pub fn group_welcome_agents(providers: &[ProviderInfo]) -> WelcomeAgents {
             .cmp(&b_state.rank())
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
-    available.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    available.sort_by_key(|a| a.name.to_lowercase());
     WelcomeAgents {
         checking,
         ready_count,
@@ -569,7 +569,7 @@ pub enum FirstRunDecision {
 }
 
 impl FirstRunDecision {
-    pub fn from_str(value: &str) -> Self {
+    pub fn parse(value: &str) -> Self {
         match value {
             "app" => Self::App,
             "wizard" => Self::Wizard,
@@ -698,15 +698,14 @@ pub fn is_fresh_first_run_workspace(
     if projects.len() > 1 || threads.len() > 1 {
         return false;
     }
-    if let Some((env, root, id)) = projects.first() {
-        if !bootstrap_project_created
+    if let Some((env, root, id)) = projects.first()
+        && (!bootstrap_project_created
             || bootstrap_project_id != Some(id.as_str())
             || cwd.is_none()
             || Some(env.as_str()) != primary
-            || normalize_project_path(root) != normalize_project_path(cwd.unwrap_or(""))
-        {
-            return false;
-        }
+            || normalize_project_path(root) != normalize_project_path(cwd.unwrap_or("")))
+    {
+        return false;
     }
     let Some((thread_env, thread_project, thread_id, has_runtime)) = threads.first() else {
         return true;
@@ -963,7 +962,7 @@ impl WelcomeModel {
                 .unwrap_or(0) as usize,
         };
         let gate_state = FirstRunGateState {
-            decision: FirstRunDecision::from_str(
+            decision: FirstRunDecision::parse(
                 &text(&gate_value, "decision").unwrap_or_else(|| "pending".into()),
             ),
             stalled: flag(&gate_value, "stalled", false),
@@ -1121,14 +1120,13 @@ impl WelcomeModel {
             },
             on_command,
         );
-        if outcome == ActionOutcome::Success {
-            if let Some(provider) = self
+        if outcome == ActionOutcome::Success
+            && let Some(provider) = self
                 .providers
                 .iter_mut()
                 .find(|provider| provider.instance_id == instance_id)
-            {
-                *provider = turned_on_instance(provider);
-            }
+        {
+            *provider = turned_on_instance(provider);
         }
         outcome
     }
@@ -1722,28 +1720,28 @@ impl WelcomeScreen {
             );
             return section.into_any_element();
         }
-        if let Some(error) = &self.model.scan.error {
-            if self.model.scan.candidates.is_empty() {
-                section = section.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(self.theme.colors.muted_foreground)
-                                .child(copy::COULD_NOT_CHECK_PROJECTS.replace("{error}", error)),
-                        )
-                        .child(
-                            Button::new("welcome-retry-projects")
-                                .label(copy::RETRY)
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Sm),
-                        ),
-                );
-                return section.into_any_element();
-            }
+        if let Some(error) = &self.model.scan.error
+            && self.model.scan.candidates.is_empty()
+        {
+            section = section.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(self.theme.colors.muted_foreground)
+                            .child(copy::COULD_NOT_CHECK_PROJECTS.replace("{error}", error)),
+                    )
+                    .child(
+                        Button::new("welcome-retry-projects")
+                            .label(copy::RETRY)
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Sm),
+                    ),
+            );
+            return section.into_any_element();
         }
         let candidates = &self.model.scan.candidates;
         if candidates.is_empty() {
@@ -1761,7 +1759,7 @@ impl WelcomeScreen {
         let checked = self.model.can_write_import && !selected.is_empty();
         let default_keys = self.model.default_keys();
         let selected_keys: BTreeSet<String> = selected.iter().map(Candidate::key).collect();
-        let partial = selected.len() > 0
+        let partial = !selected.is_empty()
             && selected.len() < candidates.len()
             && !(selected.len() == default_keys.len()
                 && default_keys.iter().all(|key| selected_keys.contains(key)));

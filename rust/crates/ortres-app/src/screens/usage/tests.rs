@@ -153,11 +153,8 @@ fn providers_and_ranking_match_the_web_rules() {
     let ranked = model.ranked_providers();
     assert_eq!(ranked[0].provider, UsageProvider::Codex);
     assert_eq!(ranked[1].provider, UsageProvider::Claude);
-    assert_eq!(
-        UsageProvider::from_str("claude"),
-        Some(UsageProvider::Claude)
-    );
-    assert_eq!(UsageProvider::from_str("unknown"), None);
+    assert_eq!(UsageProvider::parse("claude"), Some(UsageProvider::Claude));
+    assert_eq!(UsageProvider::parse("unknown"), None);
     assert_eq!(UsageProvider::Kilo.label(), "Kilo Code");
 }
 
