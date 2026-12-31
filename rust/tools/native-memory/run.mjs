@@ -17,6 +17,7 @@ import { measure } from "../scenarios/memory.mjs";
 
 const TURNS = 60;
 const SETTLED_MS = 30_000;
+const IDLE_MS = 60_000;
 const WINDOW = { x: 0, y: 0, width: 1512, height: 811, maximized: false };
 
 const { values } = parseArgs({
@@ -50,6 +51,18 @@ const backend = await startBackend({
     };
   },
 });
+
+/** The requests the server answered from `since` on, by method, the most frequent first. */
+function requestsSince(since) {
+  const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
+  const counts = {};
+  for (const line of NodeFS.readFileSync(log, "utf8").split("\n")) {
+    if (line === "") continue;
+    const { t, m } = JSON.parse(line);
+    if (t >= since) counts[m] = (counts[m] ?? 0) + 1;
+  }
+  return Object.fromEntries(Object.entries(counts).sort(([, a], [, b]) => b - a));
+}
 
 let app;
 try {
@@ -107,6 +120,10 @@ try {
     },
   );
   await sleep(SETTLED_MS);
+  // Nothing is touched for a minute, so what is asked now is asked again and again.
+  const idleFrom = Date.now();
+  await sleep(IDLE_MS);
+  const idle = requestsSince(idleFrom);
   if (app.exitCode !== null) throw new Error(`The app ended with code ${app.exitCode}`);
 
   const shown = JSON.parse(
@@ -134,13 +151,20 @@ try {
     app: mebibytes(shown.privateBytes),
     server: server.total,
     together: Math.round((mebibytes(shown.privateBytes) + server.total) * 10) / 10,
+    requestsInAnIdleMinute: idle,
   };
   NodeFS.writeFileSync(NodePath.join(out, "memory.json"), `${JSON.stringify(report, null, 2)}\n`);
   const line = `App ${report.app} MiB + server ${report.server} MiB = ${report.together} MiB (window ${report.window}, ${TURNS} turns)`;
-  console.log(line);
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    NodeFS.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
-  }
+  const requests = Object.entries(idle).map(([method, count]) => `| ${method} | ${count} |`);
+  const text = [
+    line,
+    "",
+    requests.length === 0 ? "No request in an idle minute." : "| Method, idle minute | Requests |",
+    ...(requests.length === 0 ? [] : ["| --- | --- |", ...requests]),
+    "",
+  ].join("\n");
+  console.log(text);
+  if (process.env.GITHUB_STEP_SUMMARY) NodeFS.appendFileSync(process.env.GITHUB_STEP_SUMMARY, text);
 } finally {
   if (app?.pid !== undefined && app.exitCode === null) killTree(app);
   await backend.stop();
