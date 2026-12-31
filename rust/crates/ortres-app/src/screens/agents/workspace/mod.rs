@@ -4,12 +4,15 @@
 //! page opens, when a thread changes and once a minute. An edit is shown at once and kept until
 //! the server has it: when another client saved first, it runs again on the newer document.
 
+pub mod board_edits;
 pub mod cards;
 pub mod catalog;
 pub mod document;
 pub mod edits;
 pub mod form;
+pub mod lock;
 pub mod providers;
+pub mod queue;
 pub mod team_form;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
@@ -37,6 +40,7 @@ const OLDER_PAGE: u32 = 40;
 const REFRESH: Duration = Duration::from_secs(60);
 const THREAD_CHANGE_DELAY: Duration = Duration::from_secs(2);
 const MAX_SAVE_ATTEMPTS: u32 = 5;
+const CANCEL_REASON: &str = "Cancelled by the team manager";
 const OPERATE: &str = "orchestration:operate";
 
 pub fn now_ms() -> i64 {
@@ -177,6 +181,8 @@ pub struct Workspace {
     /// Rises with every read, so an answer for another project is dropped.
     generation: u64,
     refresh_soon: Option<Task<()>>,
+    /// Names this app to the server among the clients that run team requests.
+    client_id: String,
     _live: Option<Subscription>,
     _timer: Option<Task<()>>,
 }
@@ -250,6 +256,7 @@ impl Workspace {
             connected: false,
             generation: 0,
             refresh_soon: None,
+            client_id: command_id(),
             _live: None,
             _timer: None,
         }
@@ -896,6 +903,79 @@ impl Workspace {
         });
     }
 
+    /// `completeTeamTask`: marks a member's task as done and frees the member.
+    pub fn complete_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.can_edit() {
+            return;
+        }
+        let stops = board_edits::stops_of_completing(&self.doc, id);
+        let (id, at) = (id.to_owned(), iso_now());
+        self.edit(move |doc| board_edits::complete(doc, &id, &at), cx);
+        for request in stops.requests {
+            self.release_request(&request, cx);
+        }
+        for thread in stops.threads {
+            self.stop_thread(&thread, None, cx);
+        }
+    }
+
+    /// `returnTeamCard`: takes a card back to To do.
+    pub fn take_card_back(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.can_edit() {
+            return;
+        }
+        let stops = board_edits::stops_of_returning(&self.doc, id);
+        let (id, at, note) = (id.to_owned(), iso_now(), new_id());
+        self.edit(move |doc| board_edits::take_back(doc, &id, &at, &note), cx);
+        for thread in stops.threads {
+            self.stop_thread(&thread, Some(CANCEL_REASON), cx);
+        }
+    }
+
+    /// Tells the server that a team request is over, so no client waits for it.
+    fn release_request(&self, request_id: &str, cx: &mut Context<Self>) {
+        if self._live.is_none() {
+            return;
+        }
+        let payload = json!({
+            "projectId": self.project_id(),
+            "requestId": request_id,
+            "clientId": self.client_id,
+            "settled": true,
+        });
+        live::call(cx, "teamWorkspace.releaseRequest", payload, |_, _, _| {});
+    }
+
+    fn stop_thread(&self, thread_id: &str, reason: Option<&str>, cx: &mut Context<Self>) {
+        let mut command = json!({
+            "type": "thread.stop",
+            "commandId": command_id(),
+            "threadId": thread_id,
+        });
+        if let Some(reason) = reason {
+            command["reason"] = json!(reason);
+        }
+        self.dispatch(command, cx);
+    }
+
+    /// Sends one command. The page says when the server refused it.
+    pub fn dispatch(&self, command: Value, cx: &mut Context<Self>) {
+        if self._live.is_none() {
+            return;
+        }
+        live::call(
+            cx,
+            "orchestration.dispatchCommand",
+            command,
+            |this, answer, cx| {
+                if let Err(error) = answer {
+                    this.save_error = Some(error.to_string().into());
+                    cx.notify();
+                }
+            },
+        );
+    }
+
     /// Deletes an agent that is in no team, with every thread it leaves.
     pub fn delete_agent(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(agent) = document::agent(&self.doc, id) else {
@@ -907,9 +987,6 @@ impl Workspace {
         let threads = document::owned_thread_ids(&self.doc, agent, self.threads());
         let agent_id = id.to_owned();
         self.edit(move |doc| edits::remove_agent(doc, &agent_id), cx);
-        if self._live.is_none() {
-            return;
-        }
         for thread_id in threads {
             let command = json!({
                 "type": "thread.delete",
@@ -917,17 +994,7 @@ impl Workspace {
                 "threadId": thread_id,
                 "deleteProviderHistory": true,
             });
-            live::call(
-                cx,
-                "orchestration.dispatchCommand",
-                command,
-                |this, answer, cx| {
-                    if let Err(error) = answer {
-                        this.save_error = Some(error.to_string().into());
-                        cx.notify();
-                    }
-                },
-            );
+            self.dispatch(command, cx);
         }
     }
 }

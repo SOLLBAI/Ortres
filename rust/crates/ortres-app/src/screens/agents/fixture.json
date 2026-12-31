@@ -512,7 +512,7 @@
         "replyDelaySeconds": 5,
         "favorite": false,
         "collapsed": false,
-        "cardCount": 6,
+        "cardCount": 8,
         "rules": [
           {
             "id": "rule-1",
@@ -550,7 +550,7 @@
       },
       {
         "id": "t2",
-        "agentId": "ada",
+        "agentId": "mia",
         "title": "Draw the payment form",
         "status": "queued",
         "progress": 0,
@@ -559,7 +559,9 @@
         "card": 2,
         "queue": {
           "groupId": "team-shop",
-          "at": "2026-12-30T09:12:00.000Z"
+          "at": "2026-12-30T09:12:00.000Z",
+          "key": "draw-the-payment-form",
+          "manual": true
         }
       },
       {
@@ -571,7 +573,8 @@
         "startedAt": "2026-12-30T09:10:00.000Z",
         "assignedBy": "mia",
         "card": 3,
-        "finishedAt": "2026-12-30T09:20:00.000Z"
+        "finishedAt": "2026-12-30T09:20:00.000Z",
+        "result": "Each field now shows its own error under it, and the form keeps what was typed.\nThe messages come from the server when it refuses a value.\nChecked with an empty card number, a past date and a wrong code.\nThe old alert over the form is gone."
       },
       {
         "id": "t4",
@@ -610,6 +613,44 @@
         "status": "completed",
         "progress": 100,
         "startedAt": "2026-12-30T09:10:00.000Z"
+      },
+      {
+        "id": "t8",
+        "agentId": "mia",
+        "title": "Let people pay with a saved card #412",
+        "status": "queued",
+        "progress": 0,
+        "startedAt": "2026-12-30T09:14:00.000Z",
+        "assignedBy": "mia",
+        "card": 7,
+        "cardParent": 2,
+        "queue": {
+          "groupId": "team-shop",
+          "key": "saved-card",
+          "urgent": true,
+          "after": [
+            "draw-the-payment-form"
+          ],
+          "afterIds": [
+            "t2"
+          ]
+        }
+      },
+      {
+        "id": "t9",
+        "agentId": "ada",
+        "title": "Pick the icons for the card brands",
+        "status": "stopped",
+        "progress": 0,
+        "startedAt": "2026-12-30T09:14:00.000Z",
+        "assignedBy": "mia",
+        "card": 8,
+        "finishedAt": "2026-12-30T09:18:00.000Z",
+        "unfinished": {
+          "kind": "blocked",
+          "note": "The brand files are not in the repository."
+        },
+        "workSoFar": "Listed the brands that the payment provider supports."
       }
     ],
     "messages": {
@@ -685,7 +726,88 @@
       "y": 0,
       "zoom": 1
     },
-    "updatedAt": "2026-12-30T09:22:00.000Z"
+    "updatedAt": "2026-12-30T09:22:00.000Z",
+    "proposals": [
+      {
+        "id": "proposal-1",
+        "kind": "workflow",
+        "createdBy": "mia",
+        "at": "2026-12-30T09:15:00.000Z",
+        "summary": "Kim reviews Ada's screens before they go live.",
+        "tasks": [],
+        "agents": [
+          {
+            "id": "mia",
+            "parentId": null,
+            "x": 80,
+            "y": 60
+          },
+          {
+            "id": "leo",
+            "parentId": "mia",
+            "x": 380,
+            "y": 60
+          },
+          {
+            "id": "ada",
+            "parentId": "mia",
+            "x": 380,
+            "y": 240
+          },
+          {
+            "id": "kim",
+            "parentId": "mia",
+            "x": 380,
+            "y": 420,
+            "instructions": "Review the code and the screens."
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "mia",
+            "target": "leo",
+            "kind": "delegation",
+            "condition": "always"
+          },
+          {
+            "id": "e2",
+            "source": "mia",
+            "target": "ada",
+            "kind": "delegation",
+            "condition": "always"
+          },
+          {
+            "id": "e3",
+            "source": "leo",
+            "target": "kim",
+            "kind": "dependency",
+            "condition": "on-success"
+          },
+          {
+            "id": "e4",
+            "source": "ada",
+            "target": "kim",
+            "kind": "dependency",
+            "condition": "on-success"
+          },
+          {
+            "id": "e5",
+            "source": "kim",
+            "target": "mia",
+            "kind": "result",
+            "condition": "always"
+          },
+          {
+            "id": "edge-new",
+            "source": "ada",
+            "target": "kim",
+            "kind": "review",
+            "condition": "success"
+          }
+        ]
+      }
+    ]
   },
   "marketplace": {
     "items": [

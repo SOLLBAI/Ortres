@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use ortres_shared::team_work::{CardTask, card_reference, card_work};
+use ortres_shared::team_work::{CardTask, card_reference};
 use serde_json::{Value, json};
 
 use super::document::{agent, flag, list, list_mut, some_text, text};
@@ -38,6 +38,24 @@ impl CardTask for Work<'_> {
     fn takeover(&self) -> bool {
         flag(self.0, "takeover")
     }
+}
+
+/// `cardWork`: the tasks that decide where a card stands.
+fn card_work<'a>(tasks: &[&'a Value]) -> Vec<&'a Value> {
+    let work: Vec<Work> = tasks.iter().map(|task| Work(task)).collect();
+    ortres_shared::team_work::card_work(&work.iter().collect::<Vec<_>>())
+        .into_iter()
+        .map(|work| work.0)
+        .collect()
+}
+
+/// `cardHolders`: the tasks that say who has a card.
+pub fn card_holders<'a>(tasks: &[&'a Value], manager: Option<&str>) -> Vec<&'a Value> {
+    let work: Vec<Work> = tasks.iter().map(|task| Work(task)).collect();
+    ortres_shared::team_work::card_holders(&work.iter().collect::<Vec<_>>(), manager)
+        .into_iter()
+        .map(|work| work.0)
+        .collect()
 }
 
 /// `cardText`: a card's own words, without the `card #N:` it was handed with.
@@ -354,12 +372,7 @@ pub fn board_cards<'a>(doc: &'a Value, group_id: &str) -> BTreeMap<u64, BoardCar
         }
     };
     for (number, tasks) in &mut on_card {
-        let work: Vec<Work> = tasks.iter().map(|task| Work(task)).collect();
-        let kept = card_work(&work.iter().collect::<Vec<_>>())
-            .into_iter()
-            .map(|work| work.0)
-            .collect();
-        *tasks = kept;
+        *tasks = card_work(tasks);
         add_child(
             tasks
                 .first()

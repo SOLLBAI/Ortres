@@ -10,7 +10,10 @@ fn open(cx: &mut TestAppContext) -> (Entity<TeamSettings>, &mut VisualTestContex
         crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
     });
     let workspace = cx.new(|_| super::super::recorded_workspace());
-    cx.add_window_view(|_, cx| TeamSettings::new(workspace, "team-shop".into(), cx))
+    let (page, cx) =
+        cx.add_window_view(|_, cx| TeamSettings::new(workspace, "team-shop".into(), cx));
+    cx.simulate_resize(size(px(1200.), px(1400.)));
+    (page, cx)
 }
 
 #[test]

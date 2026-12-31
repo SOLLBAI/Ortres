@@ -31,7 +31,7 @@ fn apply(target: &mut Value, patch: &Map<String, Value>) {
     }
 }
 
-fn item_mut<'a>(doc: &'a mut Value, key: &str, id: &str) -> Option<&'a mut Value> {
+pub fn item_mut<'a>(doc: &'a mut Value, key: &str, id: &str) -> Option<&'a mut Value> {
     list_mut(doc, key)?
         .iter_mut()
         .find(|item| text(item, "id") == id)

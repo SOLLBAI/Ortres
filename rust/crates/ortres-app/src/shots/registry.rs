@@ -150,6 +150,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::agents_team,
     },
     ScreenShot {
+        id: "agents-tasks",
+        build: crate::screens::agents_tasks,
+    },
+    ScreenShot {
         id: "agents-new",
         build: crate::screens::agents_new,
     },

@@ -327,6 +327,10 @@ pub fn agents_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     agents_page(Some("team-shop"), "chat", false, window, cx)
 }
 
+pub fn agents_tasks(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_page(Some("team-shop"), "tasks", false, window, cx)
+}
+
 fn agents_workspace(cx: &mut App) -> Entity<screens::agents::workspace::Workspace> {
     cx.new(|_| screens::agents::recorded_workspace())
 }

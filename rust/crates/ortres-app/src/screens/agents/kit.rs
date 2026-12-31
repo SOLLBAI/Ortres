@@ -11,7 +11,7 @@ use super::workspace::document::{Status, text};
 use super::workspace::providers::{Provider, find, harness_label, model_label};
 use super::workspace::{Activity, Phase, Workspace};
 use crate::live::Live;
-use crate::theme::{Theme, mix_srgb};
+use crate::theme::{Theme, mix_srgb as blend};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Spinner, Tooltip};
 
 /// A stored `#rrggbb` colour; the primary colour when it is something else.
@@ -56,7 +56,7 @@ pub fn avatar(
         } else {
             px(side / 2.)
         })
-        .bg(mix_srgb(color, 0.26, theme.colors.card))
+        .bg(blend(color, 0.26, theme.colors.card))
         .border_1()
         .border_color(color.opacity(0.4))
         .text_color(theme.colors.foreground)
@@ -407,5 +407,42 @@ pub fn provider_model(providers: &[Provider], agent: &Value) -> String {
     match find(providers, id) {
         Some(provider) if provider.label != model => format!("{} · {model}", provider.label),
         _ => model,
+    }
+}
+
+/// A list that draws only the rows in sight and keeps its place when rows come and go.
+pub struct Rows {
+    pub state: ListState,
+    ids: Vec<String>,
+}
+
+impl Rows {
+    pub fn new(alignment: ListAlignment) -> Self {
+        Self {
+            state: ListState::new(0, alignment, px(200.)),
+            ids: Vec::new(),
+        }
+    }
+
+    /// Takes the ids of the rows as they are now. The heights are measured again.
+    pub fn follow(&mut self, ids: Vec<String>) {
+        let same = |pair: &(&String, &String)| pair.0 == pair.1;
+        let start = self.ids.iter().zip(&ids).take_while(same).count();
+        let most = self.ids.len().min(ids.len()) - start;
+        let end = self
+            .ids
+            .iter()
+            .rev()
+            .zip(ids.iter().rev())
+            .take(most)
+            .take_while(same)
+            .count();
+        let old = start..self.ids.len() - end;
+        let new = ids.len() - end - start;
+        if !old.is_empty() || new > 0 {
+            self.state.splice(old, new);
+        }
+        self.state.remeasure();
+        self.ids = ids;
     }
 }
