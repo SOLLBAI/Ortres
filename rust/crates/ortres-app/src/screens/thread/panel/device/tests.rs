@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use core::prelude::v1::test;
-use gpui_kit::TestAppContext;
+use gpui_kit::{AppContext as _, TestAppContext};
 use ortres_client::connection::{DeviceEvent, Orientation};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
