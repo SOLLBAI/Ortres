@@ -706,6 +706,8 @@ fn theme_files_do_not_name_component_colours_outside_theme() {
 
 /// What a browser computes for each token of `apps/web/src/index.css` in light, OLED dark and gray
 /// dark, as `RRGGBBAA`. The sidebar rows are the values inside `[data-app-sidebar]`.
+/// `sidebar_icon_color` is left out: the web mixes it from the page's muted colour, not the
+/// sidebar's, which is two steps darker in gray.
 #[test]
 fn colours_match_what_the_web_app_computes() {
     let gray = Theme::resolve(
@@ -797,7 +799,6 @@ fn colours_match_what_the_web_app_computes() {
         guest_surface 0xead0efff 0x391f3dff 0x3a213eff;
         scrollbar_thumb 0xd9d9d9ff 0xffffff5c 0xffffff5c;
         scrollbar_thumb_hover 0xbfbfbfff 0xffffff73 0xffffff73;
-        sidebar_icon_color 0x85868eff 0x8b8b8bff 0x8c8c8cff;
         sidebar_secondary_label 0x71717bff 0x8f8f8fff 0x8f8f8fff;
         warning 0xfe9a00ff 0xfe9a00ff 0xfe9a00ff;
         warning_foreground 0xbb4d00ff 0xffb900ff 0xffb900ff;

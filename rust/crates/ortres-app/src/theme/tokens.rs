@@ -735,6 +735,9 @@ pub fn mix_srgb(a: Hsla, weight_a: f32, b: Hsla) -> Hsla {
     if weight_a >= 1.0 {
         return a;
     }
+    if weight_a <= 0.0 {
+        return b;
+    }
     let a: Rgba = a.into();
     let b: Rgba = b.into();
     let weight_b = 1.0 - weight_a;
@@ -800,6 +803,9 @@ fn oklab_to_rgb(lab: [f32; 3], a: f32) -> Rgba {
 fn mix_oklab(a: Hsla, weight_a: f32, b: Hsla) -> Hsla {
     if weight_a >= 1.0 {
         return a;
+    }
+    if weight_a <= 0.0 {
+        return b;
     }
     let a: Rgba = a.into();
     let b: Rgba = b.into();
