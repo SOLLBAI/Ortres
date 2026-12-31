@@ -306,27 +306,33 @@ impl DetailsView {
                 .text_color(if count > 0 { tone } else { muted })
                 .child(format!("{sign}{}", usage_rules::grouped(count as f64)))
         };
-        let content = row::content(
-            row::icon(IconName::FileDiff, theme),
-            strings::CHANGES,
-            theme,
-        )
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .font_weight(FontWeight::NORMAL)
-                .text_color(muted)
-                .child(base.clone()),
-        )
-        .child(
-            h_flex()
-                .flex_shrink_0()
-                .gap_2()
-                .font_family(theme.typography.code_font_family.clone())
-                .child(number("+", totals.added, theme.diff.addition_foreground))
-                .child(number("-", totals.removed, theme.diff.deletion_foreground)),
-        );
+        // The base takes the room between the label and the counts, and is cut where it ends.
+        let content = h_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2p5()
+            .text_size(rems(row::ROW_TEXT))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.colors.foreground.opacity(0.8))
+            .child(row::icon(IconName::FileDiff, theme))
+            .child(div().flex_shrink_0().child(strings::CHANGES))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(muted)
+                    .child(base.clone()),
+            )
+            .child(
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_2()
+                    .font_family(theme.typography.code_font_family.clone())
+                    .child(number("+", totals.added, theme.diff.addition_foreground))
+                    .child(number("-", totals.removed, theme.diff.deletion_foreground)),
+            );
         let name = format!(
             "{} {base} +{} -{}",
             strings::CHANGES,

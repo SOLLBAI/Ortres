@@ -199,6 +199,7 @@ fn turn_sections(mut reply: Value) -> Option<Vec<Section>> {
 pub struct Commit {
     pub sha: String,
     pub subject: String,
+    pub committed_at: String,
 }
 
 /// The commits, and whether older ones were left out.
@@ -209,6 +210,10 @@ pub fn read_commits(reply: &Value) -> (Vec<Commit>, bool) {
             Some(Commit {
                 sha: commit["sha"].as_str()?.to_owned(),
                 subject: commit["subject"].as_str()?.to_owned(),
+                committed_at: commit["committedAt"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
             })
         })
         .collect();
@@ -341,7 +346,8 @@ mod tests {
             (
                 vec![Commit {
                     sha: "abc".into(),
-                    subject: "fix: a".into()
+                    subject: "fix: a".into(),
+                    committed_at: "x".into(),
                 }],
                 true
             )

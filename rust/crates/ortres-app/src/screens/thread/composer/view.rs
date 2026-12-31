@@ -12,6 +12,7 @@ use ortres_client::composer_dispatch::{ActiveTurnComposerAction, ComposerDispatc
 use ortres_client::composer_list_continuation::{
     ComposerListEdit, list_continuation_for_enter, list_indent_for_tab, list_outdent_for_tab,
 };
+use ortres_shared::composer_trigger::serialize_composer_file_link;
 use serde_json::Value;
 
 use super::banner::{self, Banner, NoticeCard, Tone};
@@ -21,6 +22,7 @@ use super::popup::PopupKind;
 use super::state::{BoxId, Composer, preference};
 use super::strings as copy;
 use crate::screens::thread::attachments::ATTACH;
+use crate::screens::thread::panel::files::DraggedFile;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::{Appearance, Theme};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, Tooltip};
@@ -98,6 +100,12 @@ impl Composer {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_files(paths.paths(), window, cx);
             }))
+            .drag_over::<DraggedFile>(move |style, _, _, _| style.border_color(colors.ring))
+            .on_drop(cx.listener(|this, file: &DraggedFile, window, cx| {
+                let mention = serialize_composer_file_link(&file.path);
+                this.insert(&format!("{mention} "), window, cx);
+                this.focus(window, cx);
+            }))
             .child(
                 // The field has a padding of its own, 10 px wide and 8 px high.
                 div()
@@ -126,7 +134,7 @@ impl Composer {
                     // The room that the web leaves under the box of a new thread.
                     lane.pb_5()
                 } else if strip.is_some() {
-                    lane.pb_2()
+                    lane.pb_3()
                 } else {
                     lane.pb_4()
                 }
@@ -169,7 +177,8 @@ impl Composer {
             .gap_1()
             .min_h_8()
             .pt_2()
-            .pr_2();
+            // A sent thread has one centred line there.
+            .when(is_new, |row| row.pr_2());
         let row = row
             .child(div().flex_1().min_w_0().child(bar))
             .children(mode);

@@ -229,6 +229,39 @@ impl TimelineView {
             .into_any_element()
     }
 
+    /// What the server or a provider says in passing: a row of the log, in the colour of a
+    /// warning unless it only informs.
+    pub(in super::super) fn notice(&self, key: &RowKey, line: &Line, is_info: bool) -> AnyElement {
+        let colors = &self.theme.colors;
+        let (icon, color) = if is_info {
+            (Icon::Zap, colors.secondary_label)
+        } else {
+            (Icon::Alert, colors.warning_foreground)
+        };
+        div()
+            .id(id(key, "notice"))
+            .w_full()
+            .min_w_0()
+            .min_h_6()
+            .mb_2()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .text_sm()
+            .text_color(color)
+            .child(
+                div()
+                    .size_6()
+                    .flex_shrink_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Glyph::new(icon.name()).size_4().text_color(color)),
+            )
+            .child(div().flex_1().min_w_0().child(line.label.clone()))
+            .into_any_element()
+    }
+
     /// What the agent does while no step shows it.
     pub(in super::super) fn live(&self, key: &RowKey, label: &str) -> AnyElement {
         let line = ToolLine {

@@ -66,3 +66,4 @@ pub const COMMENT_PLACEHOLDER: &str = "Add a comment…";
 pub const COMMENT_HINT: &str = "⌘/Ctrl Enter to send";
 pub const CANCEL: &str = "Cancel";
 pub const COMMENT: &str = "Comment";
+pub const OPEN_COMMIT: &str = "Open commit {sha}";

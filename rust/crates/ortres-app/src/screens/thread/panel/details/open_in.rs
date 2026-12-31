@@ -1,5 +1,7 @@
 //! Opens the thread's folder in an editor of the server's computer (`OpenInPicker.tsx`).
 
+use std::sync::Arc;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::base::h_flex;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -38,6 +40,47 @@ const EDITORS: [(&str, &str); 20] = [
     ("rustrover", "RustRover"),
     ("webstorm", "WebStorm"),
 ];
+
+/// The editor's own mark, in its colours; the parts without one take `color`.
+fn mark(id: &str, color: Hsla) -> Option<Img> {
+    let svg = match id {
+        "cursor" => include_str!("../../../../../assets/editors/cursor.svg"),
+        "trae" => include_str!("../../../../../assets/editors/trae.svg"),
+        "kiro" => include_str!("../../../../../assets/editors/kiro.svg"),
+        "vscode" => include_str!("../../../../../assets/editors/vscode.svg"),
+        "vscode-insiders" => include_str!("../../../../../assets/editors/vscode-insiders.svg"),
+        "vscodium" => include_str!("../../../../../assets/editors/vscodium.svg"),
+        "zed" => include_str!("../../../../../assets/editors/zed.svg"),
+        "antigravity" => include_str!("../../../../../assets/editors/antigravity.svg"),
+        "idea" => include_str!("../../../../../assets/editors/idea.svg"),
+        "aqua" => include_str!("../../../../../assets/editors/aqua.svg"),
+        "clion" => include_str!("../../../../../assets/editors/clion.svg"),
+        "datagrip" => include_str!("../../../../../assets/editors/datagrip.svg"),
+        "dataspell" => include_str!("../../../../../assets/editors/dataspell.svg"),
+        "goland" => include_str!("../../../../../assets/editors/goland.svg"),
+        "phpstorm" => include_str!("../../../../../assets/editors/phpstorm.svg"),
+        "pycharm" => include_str!("../../../../../assets/editors/pycharm.svg"),
+        "rider" => include_str!("../../../../../assets/editors/rider.svg"),
+        "rubymine" => include_str!("../../../../../assets/editors/rubymine.svg"),
+        "rustrover" => include_str!("../../../../../assets/editors/rustrover.svg"),
+        "webstorm" => include_str!("../../../../../assets/editors/webstorm.svg"),
+        FILE_MANAGER if cfg!(target_os = "windows") => {
+            include_str!("../../../../../assets/editors/file-explorer.svg")
+        }
+        _ => return None,
+    };
+    let color = Rgba::from(color);
+    let part = |value: f32| (value * 255.).round() as u8;
+    let painted = format!(
+        "<svg color=\"#{:02x}{:02x}{:02x}\"",
+        part(color.r),
+        part(color.g),
+        part(color.b)
+    );
+    let svg = svg.replacen("<svg", &painted, 1).into_bytes();
+    let image = Image::from_bytes(ImageFormat::Svg, svg);
+    Some(img(Arc::new(image)).size(px(16.)).flex_shrink_0())
+}
 
 /// The editors the server found, in the web app's order, and the one to use without asking.
 pub fn editors(
@@ -103,13 +146,19 @@ pub fn render(cwd: &str, theme: &Theme, cx: &mut Context<DetailsView>) -> AnyEle
         strings::OPEN_IN.replace("{editor}", name)
     });
     let allowed = holds(cx, ORCHESTRATION_OPERATE);
-    let icon = if chosen == Some(FILE_MANAGER) {
-        IconName::Folder
-    } else if chosen.is_some() {
-        IconName::CodeXml
-    } else {
-        IconName::SquareArrowOutUpRight
-    };
+    let icon = chosen
+        .and_then(|editor| mark(editor, theme.colors.foreground))
+        .map(IntoElement::into_any_element);
+    let icon = icon.unwrap_or_else(|| {
+        let name = if chosen == Some(FILE_MANAGER) {
+            IconName::Folder
+        } else if chosen.is_some() {
+            IconName::CodeXml
+        } else {
+            IconName::SquareArrowOutUpRight
+        };
+        row::icon(name, theme).into_any_element()
+    });
     let (folder, picked_folder) = (cwd.to_owned(), cwd.to_owned());
     let view = cx.weak_entity();
     h_flex()
@@ -122,7 +171,7 @@ pub fn render(cwd: &str, theme: &Theme, cx: &mut Context<DetailsView>) -> AnyEle
                 row::button(
                     "open-in-editor",
                     label.clone(),
-                    row::content(row::icon(icon, theme), label.clone(), theme),
+                    row::content(icon, label.clone(), theme),
                 )
                 .tooltip(label)
                 .disabled(chosen.is_none() || !allowed)
