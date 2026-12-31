@@ -65,7 +65,7 @@ fn recorded_usage_loads_from_fixture() {
     assert_eq!(model.provider_filter_label(), copy::ALL_PROVIDERS);
     assert_eq!(model.metric(), UsageMetric::Limits);
     assert_eq!(model.window_days(), 30);
-    assert_eq!(model.chart_title(), copy::HOURLY_COST);
+    assert_eq!(model.chart_title(), copy::DAILY_COST);
     assert_eq!(
         model.provider_status(&model.environment_statuses[0]),
         copy::READY
@@ -77,7 +77,7 @@ fn recorded_usage_loads_from_fixture() {
     assert!(model.is_partial());
     assert_eq!(
         model.pull_request_summary_for_test(),
-        "Studio machine read and act Ã‚Â· Office PC read PRs"
+        "Studio machine read and act · Office PC read PRs"
     );
 }
 
@@ -192,7 +192,7 @@ fn chart_columns_and_scales_follow_the_web_math() {
     let (zero, zero_ticks) = nice_scale(0.0, 4);
     assert_eq!(zero, 0.0);
     assert_eq!(zero_ticks, vec![0.0]);
-    assert_eq!(chart_peak(&columns), 8.75);
+    assert_eq!(chart_peak(&columns), 6.75);
     assert_eq!(model.chart_columns().len(), 3);
     assert_eq!(
         model.chart_accessibility_caption(),
@@ -422,7 +422,10 @@ fn every_state_has_its_view() {
         for (key, patch_value) in patch.as_object().unwrap() {
             fixture[key] = patch_value.clone();
         }
-        UsageModel::from_fixture(&fixture).view_state()
+        let mut model = UsageModel::from_fixture(&fixture);
+        let (on_command, _, _) = recording();
+        model.select_metric(UsageMetric::Cost, &on_command);
+        model.view_state()
     };
     assert_eq!(
         state(json!({ "environments": [] })),

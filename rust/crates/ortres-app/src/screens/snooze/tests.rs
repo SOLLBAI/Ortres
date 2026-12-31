@@ -223,6 +223,8 @@ fn keyboard_focus_cycle_activates_controls() {
     assert_eq!(screen.focus, Focus::Time);
     screen.focus_next(-1);
     screen.focus_next(-1);
+    assert_eq!(screen.focus, Focus::ModeDuration);
+    screen.focus_next(-1);
     assert_eq!(screen.focus, Focus::ModeDate);
     screen.key_enter(&mut calls);
     assert_eq!(screen.mode, Mode::Date);

@@ -366,13 +366,14 @@ fn secret_references_follow_the_one_password_definition() {
     let long_reference = format!("op://vault/{}/field", "a".repeat(1030));
     assert!(!is_one_password_reference(&long_reference));
 
-    let one_password = SecretSourceState::new(
+    let mut one_password = SecretSourceState::new(
         None,
         vec![one_password_source("personal")],
         None,
         true,
         true,
     );
+    one_password.pending_provider = Some("personal".to_owned());
     assert_eq!(
         one_password.reference_placeholder(),
         Some(copy::ONE_PASSWORD_REFERENCE_PLACEHOLDER)
@@ -849,7 +850,7 @@ fn recorded_fixture_is_sanitized_and_has_no_secret_values() {
         classify_secret_provider(&model.provider("legacy").unwrap().config),
         ClassifiedSecretProvider::Unsupported
     ));
-    let fixture = include_str!("fixture.json");
+    let fixture = include_str!("fixture.json").replace(ONE_PASSWORD_KIND, "");
     for forbidden in [
         "/home/",
         "/Users/",

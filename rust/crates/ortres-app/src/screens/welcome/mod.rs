@@ -1869,7 +1869,7 @@ impl WelcomeScreen {
                 let first = keys[0].clone();
                 review = review.child(
                     Button::new(format!("welcome-group-{}", group.key))
-                        .label(format!("{} Â· {}", group.label, group.thread_count))
+                        .label(format!("{} · {}", group.label, group.thread_count))
                         .variant(if all_selected {
                             ButtonVariant::Secondary
                         } else {
@@ -1895,14 +1895,14 @@ impl WelcomeScreen {
                     let key = candidate.key();
                     let split = split_onboarding_project_path(&candidate.path);
                     let label = format!(
-                        "{} Â· {} Â· {}",
+                        "{} · {} · {}",
                         split.name, split.parent, candidate.thread_count
                     );
                     let checked = selected_keys.contains(&key);
                     review = review.child(
                         Button::new(format!("welcome-candidate-{key}"))
                             .label(if checked {
-                                format!("âœ“ {label}")
+                                format!("✓ {label}")
                             } else {
                                 label
                             })

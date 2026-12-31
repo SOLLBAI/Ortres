@@ -537,10 +537,6 @@ impl Screen {
     }
 
     pub fn label_choices(&self) -> Vec<Label> {
-        let applied: Vec<String> = self
-            .issue()
-            .map(|i| i.labels.iter().map(|l| l.name.to_lowercase()).collect())
-            .unwrap_or_default();
         let needle = self.label_query.trim().to_lowercase();
         self.fixture
             .tracker_labels
@@ -549,11 +545,7 @@ impl Screen {
                 name: label.name.clone(),
                 color: pull_request_label_color(label.color.as_deref()),
             })
-            .filter(|label| {
-                needle.is_empty()
-                    || label.name.to_lowercase().contains(&needle)
-                    || applied.contains(&label.name.to_lowercase())
-            })
+            .filter(|label| needle.is_empty() || label.name.to_lowercase().contains(&needle))
             .collect()
     }
 

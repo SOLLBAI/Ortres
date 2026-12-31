@@ -1,4 +1,4 @@
-﻿pub const ADD_PROJECT: &str = "Add project";
+pub const ADD_PROJECT: &str = "Add project";
 pub const WHERE_IS_PROJECT: &str = "Where is the project?";
 pub const ADD_PROJECT_ON: &str = "Add project on {label}";
 pub const PICK_FOLDER_CREATED: &str = "Pick a folder. A missing folder is created.";

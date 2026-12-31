@@ -1025,7 +1025,7 @@ impl RenderOnce for MenuSubTrigger {
                 div()
                     .ml_auto()
                     .text_color(theme.muted_foreground)
-                    .child("â€º"),
+                    .child("›"),
             );
         if let Some(handler) = self.on_click.filter(|_| !self.disabled) {
             row = row.on_click(move |event, window, cx| handler(event, window, cx));
@@ -1127,7 +1127,7 @@ mod tests {
             .inset(true)
             .density(MenuDensity::Touch)
             .disabled(true)
-            .shortcut("âŒ˜âŒ«")
+            .shortcut("⌘⌫")
             .detail("Now")
             .on_click(|_, _, _| {});
         assert_eq!(item.label_text(), "Delete");
@@ -1135,7 +1135,7 @@ mod tests {
         assert!(item.inset);
         assert_eq!(item.density, MenuDensity::Touch);
         assert!(item.disabled);
-        assert_eq!(item.shortcut.as_deref(), Some("âŒ˜âŒ«"));
+        assert_eq!(item.shortcut.as_deref(), Some("⌘⌫"));
         assert_eq!(item.detail.as_deref(), Some("Now"));
         assert!(item.on_click.is_some());
 
@@ -1154,7 +1154,7 @@ mod tests {
 
     #[test]
     fn shortcut_detail_and_subtrigger_keep_copy() {
-        assert_eq!(MenuShortcut::new("âŒ˜K").label_text(), "âŒ˜K");
+        assert_eq!(MenuShortcut::new("⌘K").label_text(), "⌘K");
         assert_eq!(MenuItemDetail::new("09:30").label_text(), "09:30");
         let trigger = MenuSubTrigger::new("more", "More")
             .inset(true)

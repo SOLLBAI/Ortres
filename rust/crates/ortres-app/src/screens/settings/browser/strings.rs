@@ -43,5 +43,5 @@ pub const CLOSE: &str = "Close";
 pub const TRY_AGAIN: &str = "Try again";
 pub const CANCEL: &str = "Cancel";
 pub const CONTINUE: &str = "Continue";
-pub const QUIT_BROWSER: &str = "I've quit it";
+pub const QUIT_BROWSER: &str = "I’ve quit it";
 pub const IMPORT_COOKIES: &str = "Import cookies";

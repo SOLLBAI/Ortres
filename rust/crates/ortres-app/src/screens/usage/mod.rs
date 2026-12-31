@@ -27,7 +27,7 @@ pub use strings as copy;
 pub const ESTIMATED_MODEL_ROW_PX: f32 = 52.0;
 pub const MODEL_OVERSCAN_PX: f32 = 900.0;
 pub const USAGE_CONTRACT_VERSION: u64 = 1;
-pub const MISSING_MEASUREMENT: &str = "â€“";
+pub const MISSING_MEASUREMENT: &str = "–";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum ActionOutcome {
@@ -1719,10 +1719,9 @@ pub fn format_measured_seconds(ms: Option<f64>) -> String {
 pub fn format_tokens_per_second(rate: Option<f64>) -> String {
     match rate {
         None => MISSING_MEASUREMENT.to_owned(),
-        Some(rate) => format!(
-            "{rate:.digits$} tok/s",
-            digits = if rate < 10.0 { 1 } else { 0 }
-        ),
+        // Rust rounds a half to even; the web's `toFixed` rounds it up.
+        Some(rate) if rate >= 10.0 => format!("{:.0} tok/s", rate.round()),
+        Some(rate) => format!("{rate:.1} tok/s"),
     }
 }
 
@@ -2015,7 +2014,7 @@ impl UsageScreen {
                         .text_xs()
                         .text_color(self.theme.colors.muted_foreground)
                         .child(format!(
-                            "{} Â· {}",
+                            "{} · {}",
                             if totals.sessions == 1 {
                                 copy::SESSIONS_ONE
                                     .replace("{formatted}", &format_count(totals.sessions as f64))
@@ -2615,7 +2614,7 @@ impl UsageScreen {
                                 .flex()
                                 .justify_between()
                                 .child(div().child(format!(
-                                    "{} Â· {}",
+                                    "{} · {}",
                                     window.label,
                                     copy::REMAINING_LEFT.replace(
                                         "{remaining}",
@@ -2729,7 +2728,7 @@ impl UsageScreen {
                     .child(
                         div()
                             .w(px(180.))
-                            .child(format!("{} Â· {}", group.server_name, group.model)),
+                            .child(format!("{} · {}", group.server_name, group.model)),
                     )
                     .child(div().w(px(90.)).text_right().child(copy::REQUESTS_FAILED))
                     .child(div().w(px(80.)).text_right().child(copy::PROMPT))
@@ -2745,7 +2744,7 @@ impl UsageScreen {
                     .child(
                         div()
                             .w(px(180.))
-                            .child(format!("{} Â· {}", group.server_name, group.model)),
+                            .child(format!("{} · {}", group.server_name, group.model)),
                     )
                     .child(div().w(px(90.)).text_right().child(format!(
                         "{} ({})",
@@ -2993,7 +2992,7 @@ impl Render for UsageScreen {
                 let status = self.model.provider_status(environment);
                 filters = filters.child(
                     Button::new(format!("usage-env-{id}"))
-                        .label(format!("{} Â· {}", environment.label, status))
+                        .label(format!("{} · {}", environment.label, status))
                         .variant(if selected {
                             ButtonVariant::Secondary
                         } else {
@@ -3068,7 +3067,7 @@ impl Render for UsageScreen {
                 filters = filters.child(
                     Button::new(format!("usage-provider-{provider:?}"))
                         .label(if hidden {
-                            format!("â€¢ {}", provider.label())
+                            format!("• {}", provider.label())
                         } else {
                             provider.label().to_owned()
                         })

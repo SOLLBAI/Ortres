@@ -698,18 +698,14 @@ pub fn filter_marketplace_items(
         Sort::Recent => {
             let mut rows = filtered;
             rows.sort_by(|a, b| {
-                let at = a.updated_at.as_deref().map(parse_ts).unwrap_or(-1);
-                let bt = b.updated_at.as_deref().map(parse_ts).unwrap_or(-1);
-                bt.cmp(&at)
+                // UTC timestamps sort as text, and one without a date sorts last.
+                b.updated_at
+                    .cmp(&a.updated_at)
                     .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             });
             rows
         }
     }
-}
-fn parse_ts(value: &str) -> i64 {
-    // ISO-8601 UTC timestamps sort lexicographically; numeric mapping keeps None (null) below all.
-    value.bytes().fold(0i64, |acc, b| acc * 128 + b as i64)
 }
 pub fn search_suggestions<'a>(
     items: &'a [MarketplaceItem],

@@ -135,6 +135,7 @@ pub struct SavedView {
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
 pub struct Fixture {
     pub connection: String,
     #[serde(default)]

@@ -65,7 +65,7 @@ fn recorded_settings_discovery_load_from_fixture() {
             .provider_summary(github)
             .starts_with("Authenticated as ")
     );
-    assert!(model.provider_summary(github).ends_with(" Ã‚Â· github.com"));
+    assert!(model.provider_summary(github).ends_with(" · github.com"));
 
     let gitlab = model.provider("gitlab").unwrap();
     assert_eq!(gitlab.auth.status, AuthStatus::Unauthenticated);
@@ -404,7 +404,7 @@ fn pull_request_routing_summary_and_writes() {
     let mut model = SourceControlModel::recorded();
     assert_eq!(
         model.pull_request_routing_summary().as_deref(),
-        Some("Studio machine read and act Ã‚Â· Office PC read PRs")
+        Some("Studio machine read and act · Office PC read PRs")
     );
     let (on_command, seen, on_refresh, _) = recording();
     assert_eq!(

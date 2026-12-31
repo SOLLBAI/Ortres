@@ -1285,6 +1285,13 @@ pub fn filter_count(search: &Search) -> usize {
         + usize::from(!search.hide_projects.is_empty())
         + search.labels.len()
 }
+/// Whether the page shows a filter chip: the menu's count plus the filters with their own button.
+pub fn has_active_filters(search: &Search) -> bool {
+    filter_count(search) > 0
+        || search.who == Involvement::Assigned
+        || search.assignee.is_some()
+        || search.host.is_some()
+}
 
 // ---- Grouped view ----
 
@@ -1483,8 +1490,10 @@ pub fn build_items(state: &ScreenState) -> Vec<ListItem> {
                     .is_some_and(|q| !q.trim().is_empty())
                 {
                     s::NOTHING_MATCHES
+                } else if has_active_filters(&state.search) {
+                    s::NO_ISSUES_MATCH_FILTERS
                 } else {
-                    s::NO_ISSUES_UNDER_FILTERS
+                    s::NO_OPEN_ISSUES
                 },
             });
         }
@@ -1563,7 +1572,8 @@ fn toolbar(state: &ScreenState) -> ToolbarView {
             s::ALL.to_owned()
         }
     });
-    let has_host_filter = state.host_options().len() > 1;
+    // "All" and the only tracker leave nothing to choose.
+    let has_host_filter = state.host_options().len() > 2;
     let data = state.data();
     let candidate_labels = data.map(|d| d.candidates.labels.as_slice()).unwrap_or(&[]);
     let label_choices = visible_choices(&state.search.labels, candidate_labels, &state.label_query)

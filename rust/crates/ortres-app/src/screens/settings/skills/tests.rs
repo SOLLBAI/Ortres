@@ -154,7 +154,7 @@ fn recorded_fixture_has_no_secrets_or_real_names_or_paths() {
     assert!(raw.contains("\"libraryPath\": \"/app/library\""));
     assert_eq!(fixture_result().skills.len(), 2);
     assert_eq!(fixture_result().mcp_servers.len(), 2);
-    assert_eq!(fixture_marketplace().len(), 2);
+    assert_eq!(fixture_marketplace().len(), 3);
 }
 
 #[test]

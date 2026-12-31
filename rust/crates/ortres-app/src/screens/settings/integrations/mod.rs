@@ -1,4 +1,4 @@
-//! Settings â†’ Integrations, following `IntegrationsSettings.tsx`, `IssueTrackerSettings.tsx`
+//! Settings → Integrations, following `IntegrationsSettings.tsx`, `IssueTrackerSettings.tsx`
 //! and the issue tracker helpers in `packages/client-runtime/src/state/issueTrackers.ts`.
 //!
 //! The screen reads recorded data from `fixture.json`, routes every mutation through
@@ -1927,7 +1927,7 @@ impl Render for IntegrationsScreen {
     }
 }
 
-/// Opens a window showing the recorded Settings â†’ Integrations screen.
+/// Opens a window showing the recorded Settings → Integrations screen.
 pub fn open_screen(
     cx: &mut App,
     theme: Theme,
