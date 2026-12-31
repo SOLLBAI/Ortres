@@ -639,3 +639,42 @@ fn an_image_check_is_offered_again_after_a_day() {
     assert_eq!(image_check(&model, day + 1), Some("Check images again"));
     assert_eq!(image_check(&json!({}), 0), Some("Check images"));
 }
+
+#[test]
+fn a_server_row_says_when_it_was_checked_and_that_a_check_is_overdue() {
+    let held = json!({ "checkedAt": "1970-01-01T00:00:00.000Z" });
+    let snapshot = ServerSnapshot {
+        id: "rtx".to_owned(),
+        status: "unreachable".to_owned(),
+        message: None,
+        checked_at: None,
+        models: Vec::new(),
+    };
+    let minute = 60_000;
+    let status = |interval, now| {
+        let freshness = super::health::freshness(&held, interval, now);
+        super::view::server_status(Some(&snapshot), Some(&held), None, "rtx", freshness)
+    };
+    assert_eq!(status(60_000.0, minute), "Checked 1m ago");
+    assert_eq!(status(60_000.0, 5 * minute), "Checked 5m ago, overdue");
+    assert_eq!(status(0.0, 5 * minute), "Checked 5m ago");
+}
+
+#[test]
+fn the_check_interval_follows_the_background_activity_profile() {
+    let interval = |settings| super::health::probe_interval(&settings);
+    assert_eq!(
+        interval(json!({ "providerHealthRefreshInterval": 1000 })),
+        1000.0
+    );
+    assert_eq!(
+        interval(json!({ "backgroundActivity": { "profile": "performance" } })),
+        60_000.0
+    );
+    let custom = json!({ "backgroundActivity": {
+        "profile": "custom",
+        "baseProfile": "battery-saver",
+        "overrides": { "providerHealthRefreshInterval": 5000 },
+    }});
+    assert_eq!(interval(custom), 5000.0);
+}
