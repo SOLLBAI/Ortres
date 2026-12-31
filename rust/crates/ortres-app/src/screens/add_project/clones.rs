@@ -47,6 +47,13 @@ pub fn watch(window: &mut Window, cx: &mut App) {
     cx.set_global(Clones(watcher));
 }
 
+/// Lets the watcher of a closed window go.
+pub fn release(cx: &mut App) {
+    if cx.has_global::<Clones>() {
+        cx.remove_global::<Clones>();
+    }
+}
+
 /// `projectCloneDisplayName`
 pub fn name(clone: &Value) -> &str {
     let repository = clone.pointer("/repository/nameWithOwner");
