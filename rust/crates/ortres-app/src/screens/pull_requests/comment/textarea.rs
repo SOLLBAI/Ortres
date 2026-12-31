@@ -142,6 +142,13 @@ impl MarkdownTextarea {
     }
 
     /// Escape and the arrows belong to the list of suggestions while it is open.
+    /// As tall as its lines, from two to twelve of them (`min-h-[2lh] max-h-64`).
+    pub fn fit_lines(&mut self, cx: &mut Context<Self>) {
+        let lines = self.value(cx).split('\n').count().clamp(2, 12);
+        self.height = px(20. * lines as f32 + 16.);
+        cx.notify();
+    }
+
     pub fn is_completing(&self) -> bool {
         self.trigger
             .as_ref()

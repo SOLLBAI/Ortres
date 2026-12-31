@@ -126,12 +126,16 @@ impl IssueScreen {
         let text_theme = theme.clone();
         let composer =
             cx.new(|cx| MarkdownTextarea::new(text_theme, "issue-comment", start, window, cx));
+        composer.update(cx, |text, cx| text.fit_lines(cx));
         let composing = cx.subscribe_in(
             &composer,
             window,
             |this, _, event, window, cx| match event {
                 TextareaChange::Submit => this.post_comment(window, cx),
-                TextareaChange::Edited => cx.notify(),
+                TextareaChange::Edited => {
+                    this.composer.update(cx, |text, cx| text.fit_lines(cx));
+                    cx.notify();
+                }
             },
         );
         Self {
@@ -474,7 +478,10 @@ impl IssueScreen {
                 // Clearing the field needs the window, which is free once this update is over.
                 cx.spawn(async move |_, cx| {
                     let _ = handle.update(cx, |_, window, cx| {
-                        composer.update(cx, |text, cx| text.set_value("", window, cx));
+                        composer.update(cx, |text, cx| {
+                            text.set_value("", window, cx);
+                            text.fit_lines(cx);
+                        });
                     });
                 })
                 .detach();

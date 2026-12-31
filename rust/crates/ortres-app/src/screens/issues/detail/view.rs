@@ -664,7 +664,7 @@ impl IssueScreen {
                     div().flex().justify_end().child(
                         IconButton::new("issue-post-comment", Icon::new(AssetIcon::ArrowUp))
                             .label(label)
-                            .size(ButtonSize::IconSm)
+                            .size(ButtonSize::Icon)
                             .variant(ButtonVariant::Default)
                             .loading(self.posting)
                             .disabled(empty || self.posting)

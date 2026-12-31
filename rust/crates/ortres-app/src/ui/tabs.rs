@@ -114,7 +114,6 @@ impl RenderOnce for Tabs {
                 .items_center()
                 .gap_2()
                 .px_1()
-                .pb_1()
                 .border_b_2()
                 .cursor_pointer()
                 .text_sm()

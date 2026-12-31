@@ -28,7 +28,7 @@ use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{
     Alert, AlertVariant, Button, ButtonSize, ButtonVariant, Empty, EmptyMediaVariant, Failed,
-    IconButton, InputField,
+    IconButton, InputField, InputSize,
 };
 use model::{Answer, Entry, MAX_PAGE, PAGE, Role as GroupRole, Search, Sort};
 use parts::{Chip, Choice, Filter, Pick, Project, RowLines};
@@ -709,7 +709,9 @@ impl PullRequestList {
         let field = div()
             .on_action(cx.listener(|this, _: &Escape, window, cx| this.clear_query(window, cx)))
             .child(
-                InputField::new("list-search", self.input.clone()).aria_label(copy::SEARCH_LABEL),
+                InputField::new("list-search", self.input.clone())
+                    .size(InputSize::Compact)
+                    .aria_label(copy::SEARCH_LABEL),
             );
         parts::toolbar(field, buttons)
     }

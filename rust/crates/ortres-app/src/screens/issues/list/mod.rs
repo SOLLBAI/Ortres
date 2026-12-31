@@ -33,7 +33,7 @@ use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{
     Alert, AlertVariant, Button, ButtonSize, ButtonVariant, Empty, EmptyMediaVariant, Failed,
-    IconButton, InputField,
+    IconButton, InputField, InputSize,
 };
 use strings as copy;
 
@@ -787,7 +787,9 @@ impl IssueList {
                 this.submit_query(cx);
             }))
             .child(
-                InputField::new("list-search", self.input.clone()).aria_label(copy::SEARCH_ISSUES),
+                InputField::new("list-search", self.input.clone())
+                    .size(InputSize::Compact)
+                    .aria_label(copy::SEARCH_ISSUES),
             );
         parts::toolbar(field, buttons)
     }
