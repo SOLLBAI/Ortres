@@ -205,7 +205,7 @@ impl TimelineView {
             sync_wait: None,
             timer: None,
         };
-        view.read_links(cx);
+        view.read_links(None, cx);
         view
     }
 
@@ -234,10 +234,11 @@ impl TimelineView {
     }
 
     /// Links in messages are read from the workspace.
-    fn read_links(&mut self, cx: &mut Context<Self>) {
+    fn read_links(&mut self, thread_id: Option<String>, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
         let options = MarkdownOptions {
             cwd: self.workspace.clone(),
+            thread_id,
             on_link_click: Some(Arc::new(move |link, _, cx| {
                 let _ = view.update(cx, |this, cx| this.open_link(link, cx));
             })),
@@ -286,9 +287,10 @@ impl TimelineView {
     ) {
         let thread = state.projection.as_ref().map(|shown| &shown.thread);
         let workspace = workspace(thread, shell);
-        if workspace != self.workspace {
+        let id = thread.and_then(|thread| thread.str("id"));
+        if workspace != self.workspace || id != self.markdown.1.thread_id.as_deref() {
             self.workspace = workspace;
-            self.read_links(cx);
+            self.read_links(id.map(str::to_owned), cx);
         }
         self.threads = shell.map(|shell| Arc::clone(&shell.threads));
         if !Arc::ptr_eq(&state, &self.shown) {

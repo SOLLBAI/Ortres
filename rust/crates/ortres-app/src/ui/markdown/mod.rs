@@ -1,21 +1,22 @@
 //! Chat Markdown for `ortres-app`, built on gpui-base's `TextView::markdown` (markdown-rs GFM
 //! tables, task lists, footnotes and streaming). GitHub alerts use `block_surface`; links and
-//! citation chips reuse the shared link helpers; fenced code stays plain until syntax highlighting
-//! is approved.
+//! citation chips reuse the shared link helpers; [`syntax`] colours fenced code.
 
 pub mod chips;
 pub mod code_block;
+pub mod images;
 pub mod links;
+pub mod syntax;
 
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::base::Theme;
 use gpui_kit::base::markdown_ast::Node as MdastNode;
 use gpui_kit::base::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView,
     TextViewDefaults, TextViewStyle,
 };
+use gpui_kit::base::{Theme, ThemeAppearance};
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
 
@@ -42,6 +43,8 @@ pub type MarkdownActionHandler = Arc<dyn Fn(MarkdownLinkKind, &mut Window, &mut 
 pub struct MarkdownOptions {
     pub cwd: Option<String>,
     pub base_dir: Option<String>,
+    /// The thread whose files a message's pictures are.
+    pub thread_id: Option<String>,
     pub local_hostname: Option<String>,
     /// Called when a link is chosen. Without it external links open in the system browser.
     pub on_link_click: Option<MarkdownActionHandler>,
@@ -210,13 +213,24 @@ pub fn install_defaults(cx: &mut App) {
             background_color: Some(colors.foreground.opacity(0.1)),
             ..Default::default()
         });
-    TextViewDefaults::new()
+    // In place of the kit's own highlighter, whose colours are not the web's.
+    let dark = theme.appearance == ThemeAppearance::Dark;
+    let colours = syntax::Syntax::installed(cx, |cx| {
+        // The views keep their colours until the highlighter is a new one.
+        install_defaults(cx);
+        cx.refresh_windows();
+    });
+    TextViewDefaults::global(cx)
         .with_style(style)
+        .with_code_block_highlighter(move |block| {
+            let language = block.lang().unwrap_or_default();
+            colours.spans(&language, &block.code(), dark).to_vec()
+        })
         .with_inherit_text_color(true)
         .install(cx);
 }
 
-/// A chat Markdown view with plain fenced code blocks (Mermaid shows its source).
+/// A chat Markdown view. Mermaid shows its source.
 pub fn markdown_view(
     id: impl Into<ElementId>,
     source: impl Into<SharedString>,
@@ -233,7 +247,10 @@ pub fn chat_markdown(
     extensions: MarkdownExtensions,
     link_options: MarkdownOptions,
 ) -> TextView {
+    let thread = link_options.thread_id.clone();
+    let workspace = link_options.cwd.clone();
     view.markdown_extensions(extensions)
+        .image_source(move |url| images::source(url, thread.as_deref(), workspace.as_deref()))
         .code_block_actions(|block, _window, cx| {
             let colors = Theme::global(cx).tokens.colors;
             let language = block.lang();

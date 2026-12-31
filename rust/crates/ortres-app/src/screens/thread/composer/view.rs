@@ -122,7 +122,10 @@ impl Composer {
             .w_full()
             .px(sizes.workspace_gutter)
             .map(|lane| {
-                if strip.is_some() {
+                if hero.is_some() {
+                    // The room that the web leaves under the box of a new thread.
+                    lane.pb_5()
+                } else if strip.is_some() {
                     lane.pb_2()
                 } else {
                     lane.pb_4()
@@ -137,7 +140,15 @@ impl Composer {
                     .max_w(sizes.chat_content_max_width)
                     .flex()
                     .flex_col()
-                    .children(hero)
+                    .relative()
+                    .children(hero.map(|hero| {
+                        div()
+                            .absolute()
+                            .left_0()
+                            .right_0()
+                            .bottom(relative(1.))
+                            .child(hero)
+                    }))
                     .children(dock)
                     .child(div().relative().children(drawer).child(surface))
                     .children(strip),
@@ -151,7 +162,14 @@ impl Composer {
         let bar = self.strip.clone()?;
         let is_new = self.thread_id().is_none();
         let mode = is_new.then(|| self.mode_button(true, cx)).flatten();
-        let row = div().w_full().flex().items_center().gap_1().pt_2().pr_2();
+        let row = div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_1()
+            .min_h_8()
+            .pt_2()
+            .pr_2();
         let row = row
             .child(div().flex_1().min_w_0().child(bar))
             .children(mode);

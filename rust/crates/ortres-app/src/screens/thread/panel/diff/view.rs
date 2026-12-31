@@ -27,6 +27,7 @@ use crate::screens::thread::panel::tree::step;
 use crate::theme::{Appearance, Theme};
 use crate::ui::Control as _;
 use crate::ui::input::textarea_state;
+use crate::ui::markdown::syntax::Syntax;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, TextareaField};
 
 const LINE_HEIGHT: f32 = 20.;
@@ -476,7 +477,7 @@ impl DiffView {
                 }
                 self.code_row(index, marked, look)
                     .child(self.gutter(index, line, shown, false, look, cx))
-                    .child(self.code(held, shown, look))
+                    .child(self.code(held, shown, look, cx))
                     .into_any_element()
             }
             Row::Pair { file, old, new } => {
@@ -489,7 +490,7 @@ impl DiffView {
                     };
                     let id = index * 2 + usize::from(!before);
                     half.child(self.gutter(id, line, shown, before, look, cx))
-                        .child(self.code(held, shown, look))
+                        .child(self.code(held, shown, look, cx))
                 };
                 self.code_row(index, marked, look)
                     .child(
@@ -632,8 +633,16 @@ impl DiffView {
             .into_any_element()
     }
 
-    fn code(&self, file: &File, line: &Line, look: &Look) -> AnyElement {
+    fn code(&self, file: &File, line: &Line, look: &Look, cx: &App) -> AnyElement {
         let text = shown_text(self.document.text(file, line));
+        // The web colours a diff with the theme of its code blocks.
+        let dark = look.theme.appearance == Appearance::Dark;
+        let ending = file.path.rsplit(['.', '/']).next().unwrap_or_default();
+        let spans = cx
+            .try_global::<Syntax>()
+            .map(|syntax| syntax.spans(ending, &text, dark))
+            .unwrap_or_default();
+        let text = StyledText::new(text).with_highlights(spans.iter().cloned());
         div()
             .flex_1()
             .min_w_0()

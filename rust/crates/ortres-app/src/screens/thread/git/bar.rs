@@ -949,10 +949,21 @@ impl BranchBar {
         } else {
             IconName::Folder
         };
-        if self.place.thread.is_some() {
+        // In the details the row names the machine, with the folder's mark at its end.
+        let machine = (self.shows == Shows::WorkspaceRow)
+            .then(|| machine_name(cx))
+            .flatten();
+        let folder = icon;
+        let has_machine = machine.is_some();
+        let (icon, label) = machine.map_or((icon, label), |name| (IconName::Server, name));
+        // Without a repository there is nothing to choose, only what to say.
+        let says_only =
+            has_machine && !is_repo(self.checkout.as_ref(), cx) && !self.has_repositories(cx);
+        if self.place.thread.is_some() || says_only {
             let full = self.place.cwd().unwrap_or_default().to_owned();
             if self.shows == Shows::WorkspaceRow {
-                let content = row::content(row::icon(icon, theme), label, theme);
+                let content = row::content(row::icon(icon, theme), label, theme)
+                    .children(has_machine.then(|| row::icon(folder, theme)));
                 return row::plain("thread-workspace-row", content)
                     .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
                     .into_any_element();
@@ -972,6 +983,7 @@ impl BranchBar {
         }
         let trigger = if self.shows == Shows::WorkspaceRow {
             let content = row::content(row::icon(icon, theme), label.clone(), theme)
+                .children(has_machine.then(|| row::icon(folder, theme)))
                 .child(row::icon(IconName::ChevronDown, theme));
             row::button("thread-workspace-row", label, content)
         } else {
@@ -1217,6 +1229,13 @@ pub fn base_label(branch: &str, from_remote: bool) -> String {
     text.replace("{branch}", branch)
 }
 
+/// What the server calls the machine it runs on.
+fn machine_name(cx: &App) -> Option<String> {
+    let config = Live::get(cx).and_then(Live::server_config)?;
+    let name = config.pointer("/environment/label")?.as_str()?;
+    Some(name.to_owned())
+}
+
 fn is_repo(checkout: Option<&Entity<Checkout>>, cx: &App) -> bool {
     let local = checkout.and_then(|checkout| checkout.read(cx).local());
     local.is_some_and(|local| local.is_repo)
@@ -1265,6 +1284,10 @@ impl Render for BranchBar {
         }
         if strip && !shown && machine.is_none() {
             return Empty.into_any_element();
+        }
+        // The details say which machine a plain folder is on, too.
+        if !shown && self.shows == Shows::WorkspaceRow && machine_name(cx).is_some() {
+            return self.render_workspace(&theme, cx);
         }
         let bar = h_flex()
             .min_w_0()

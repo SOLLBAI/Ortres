@@ -237,9 +237,6 @@ pub(crate) fn thread_of(route: &Route) -> (Option<String>, Option<String>) {
     }
 }
 
-/// How much taller the headline above the message box makes the space under it.
-const HERO_HEIGHT: f32 = 150.;
-
 pub struct ThreadPage {
     theme: Theme,
     context: Entity<ThreadContext>,
@@ -338,14 +335,13 @@ impl Render for ThreadPage {
                         .children(self.find.clone()),
                 )
             })
-            // A new thread has no messages: its message box stands in the middle of the page.
+            // A new thread has no messages: its message box stands in the middle of the page,
+            // and the headline above it takes no room of its own.
             .when(is_new, |chat| chat.child(div().flex_1().min_h_0()))
             .children(self.requests.clone())
             .children(self.queue.clone())
             .children(self.composer.clone())
-            .when(is_new, |chat| {
-                chat.child(div().flex_1().flex_basis(px(HERO_HEIGHT)).min_h_0())
-            });
+            .when(is_new, |chat| chat.child(div().flex_1().min_h_0()));
         let chat = div()
             .relative()
             .flex()

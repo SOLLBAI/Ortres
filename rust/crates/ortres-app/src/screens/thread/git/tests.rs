@@ -262,3 +262,110 @@ fn the_recorded_bar_draws(cx: &mut TestAppContext) {
     let (_, cx) = cx.add_window_view(GitBar::recorded);
     cx.run_until_parked();
 }
+
+/// A server with one Git project and no thread.
+mod new_thread {
+    use std::pin::Pin;
+    use std::sync::Arc;
+
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{AppContext as _, TestAppContext, px, size};
+    use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
+    use ortres_client::store::{Row, ShellSnapshot, ShellState};
+    use serde_json::{Value, json};
+
+    use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+    use crate::live::Live;
+    use crate::screens::thread::git::checkout::Checkout;
+    use crate::screens::thread::page::ThreadPage;
+    use crate::shell::route::Route;
+    use crate::theme::{Theme, apply_to_gpui_kit};
+
+    type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+    struct Server;
+
+    impl EnvironmentTransport for Server {
+        fn status(&self) -> ConnectionStatus {
+            ConnectionStatus::Connected
+        }
+        fn server_config(&self) -> Option<Arc<Value>> {
+            Some(Arc::new(json!({
+                "environment": {"label": "Work laptop"},
+                "availableEditors": ["vscode"],
+                "settings": {},
+            })))
+        }
+        fn shell(&self) -> Option<Arc<ShellState>> {
+            let project = json!({"id": "p", "title": "Shop", "workspaceRoot": "/work"});
+            Some(Arc::new(ShellState {
+                snapshot: Some(ShellSnapshot {
+                    sequence: 1,
+                    projects: Arc::new(vec![Row::from(project)]),
+                    threads: Arc::new(Vec::new()),
+                    older_settled: None,
+                    removals: 0,
+                }),
+                ..ShellState::default()
+            }))
+        }
+        fn call(&self, method: String, _: Value) -> Reply<Value> {
+            Box::pin(async move { Err(RpcError::Fail(json!({ "message": method }))) })
+        }
+        fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_details_of_a_new_thread_in_a_git_project_have_every_row(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let data = Data::new(runtime.handle(), || {});
+        data.add_transport(LOCAL_ENVIRONMENT, Arc::new(Server), None);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_to_gpui_kit(&Theme::dark(), cx);
+            cx.set_global(Live::with_data(Arc::new(data)));
+        });
+        let window = cx.add_window(|window, cx| {
+            let route = Route::parse("/new?project=p");
+            ThreadPage::new(&route, Theme::dark(), window, cx)
+        });
+        cx.simulate_window_resize(window.into(), size(px(1512.), px(811.)));
+        let checkout = cx.update(|cx| Checkout::of("/work", cx));
+        checkout.update(cx, |checkout, cx| {
+            checkout.take_in(json!({
+                "_tag": "snapshot",
+                "local": {
+                    "isRepo": true,
+                    "sourceControlProvider": {"kind": "github"},
+                    "hasPrimaryRemote": true,
+                    "isDefaultRef": false,
+                    "refName": "feature/wind",
+                    "hasWorkingTreeChanges": true,
+                    "workingTree": {"files": [], "insertions": 3, "deletions": 1},
+                },
+                "remote": {"hasUpstream": true, "aheadCount": 0, "behindCount": 0},
+            }));
+            cx.notify();
+        });
+        // The first frame measures the width, the next ones draw the card.
+        for _ in 0..3 {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+                .unwrap();
+        }
+        cx.update_window(window.into(), |_, window, _| {
+            let label = |id: &'static str| window.find(id).label().unwrap_or_default().to_owned();
+            assert_eq!(label("thread-workspace-row"), "Work laptop");
+            assert_eq!(label("open-in-editor"), "Open in VS Code");
+            assert!(window.try_find("script-add").is_some());
+            assert_eq!(label("thread-branch-row"), "feature/wind");
+            assert_eq!(label("git-row"), "Commit, push & PR");
+            assert_eq!(label("details-changes"), "Changes Uncommitted +3 -1");
+        })
+        .unwrap();
+    }
+}
