@@ -1,6 +1,7 @@
 //! What the pages ask the server: a page asks when it opens, not when it is drawn again or when
 //! something else of the server changes.
 
+use core::prelude::v1::test;
 use std::collections::BTreeMap;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
