@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_shared::project_scripts::project_script_runtime_env;
@@ -484,18 +484,21 @@ impl TerminalTabs {
                     )),
                 )
             })
-            .child(
-                Self::action(
-                    "terminal-close-all",
-                    IconName::X,
-                    strings::CLOSE_ALL,
-                    !operates,
+            // The panel's own tab closes it, so only the drawer offers to close them all.
+            .when(self.drawer_open, |actions| {
+                actions.child(
+                    Self::action(
+                        "terminal-close-all",
+                        IconName::X,
+                        strings::CLOSE_ALL,
+                        !operates,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let ids = this.groups.ids().map(str::to_owned).collect();
+                        this.ask_close(ids, window, cx);
+                    })),
                 )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    let ids = this.groups.ids().map(str::to_owned).collect();
-                    this.ask_close(ids, window, cx);
-                })),
-            );
+            });
         div()
             .flex()
             .flex_none()
@@ -580,27 +583,65 @@ impl TerminalTabs {
                     close
                 };
                 let (selected, closed) = (id.clone(), id.clone());
+                let row = SharedString::from(format!("terminal-entry-{id}"));
                 list = list.child(
                     div()
                         .flex()
                         .items_center()
                         .h_6()
                         .gap_0p5()
+                        .pl_1p5()
+                        .pr_2()
                         .rounded_md()
+                        .group(row.clone())
                         .when(*id == active, |row| row.bg(theme.colors.accent))
                         .when(*id != active, |row| {
                             row.text_color(theme.colors.muted_foreground)
                         })
+                        // The terminal's icon gives way to the close button under the pointer.
                         .child(
-                            IconButton::new(format!("terminal-close-{id}"), IconName::X)
-                                .label(close.clone())
-                                .tooltip(close)
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::IconXs)
-                                .disabled(!operates)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.ask_close(vec![closed.clone()], window, cx);
-                                })),
+                            div()
+                                .relative()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .justify_center()
+                                .size_5()
+                                .child(
+                                    div()
+                                        .when(operates, |icon| {
+                                            icon.group_hover(row.clone(), |icon| icon.opacity(0.))
+                                        })
+                                        .child(Icon::new(IconName::SquareTerminal).size(px(12.))),
+                                )
+                                .when(operates, |slot| {
+                                    slot.child(
+                                        div()
+                                            .absolute()
+                                            .inset_0()
+                                            .opacity(0.)
+                                            .group_hover(row, |close| close.opacity(1.))
+                                            .child(
+                                                IconButton::new(
+                                                    format!("terminal-close-{id}"),
+                                                    IconName::X,
+                                                )
+                                                .label(close.clone())
+                                                .tooltip(close)
+                                                .variant(ButtonVariant::Ghost)
+                                                .size(ButtonSize::IconMicro)
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.ask_close(
+                                                            vec![closed.clone()],
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    },
+                                                )),
+                                            ),
+                                    )
+                                }),
                         )
                         .child(
                             Button::new(format!("terminal-row-{id}"))
@@ -722,7 +763,7 @@ impl Render for TerminalTabs {
                     .w_full()
                     .child(self.render_group(&theme, cx))
                     .when(self.groups.len() > 1, |row| {
-                        row.child(self.render_list(&theme, cx))
+                        row.gap_1p5().child(self.render_list(&theme, cx))
                     }),
             )
             .into_any_element()
