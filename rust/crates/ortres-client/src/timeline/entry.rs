@@ -278,6 +278,11 @@ impl Entry {
         }
     }
 
+    /// Whether the item is a page the agent rendered.
+    pub fn is_page(&self) -> bool {
+        matches!(self.kind, Kind::Card(Card::Page))
+    }
+
     /// The text of a message the agent sent with a tool, which shows as its own words.
     pub fn sent_message(&self) -> Option<&Arc<str>> {
         match &self.kind {

@@ -48,13 +48,30 @@ fn is_run_live(thread: &Row) -> bool {
     }
 }
 
-/// `childThreadInputsAtom`, narrowed to approvals: the descendants of `parent` whose approval
-/// the user answers from it, as (id, title).
+/// The descendants of `parent` whose approval the user answers from it, as (id, title).
 pub fn asking<'a>(
     threads: &'a [Row],
     environment_id: &str,
     parent: &str,
 ) -> Vec<(&'a str, &'a str)> {
+    let waiting = waiting(threads, environment_id, parent).into_iter();
+    waiting
+        .filter(|child| child.approval)
+        .map(|child| (child.id, child.title))
+        .collect()
+}
+
+/// A child that waits on the user.
+pub struct Waiting<'a> {
+    pub id: &'a str,
+    pub title: &'a str,
+    /// Otherwise it asks a question.
+    pub approval: bool,
+    pub side_chat: bool,
+}
+
+/// `childThreadInputsAtom`
+pub fn waiting<'a>(threads: &'a [Row], environment_id: &str, parent: &str) -> Vec<Waiting<'a>> {
     let mut children: HashMap<&str, Vec<&'a Row>> = HashMap::new();
     for thread in threads {
         let by_lineage = lineage(thread, "parentThreadId")
@@ -81,18 +98,25 @@ pub fn asking<'a>(
                 continue;
             }
             pending.push(child.id());
-            let approval = child
+            let kind = child
                 .get("pendingRuntimeRequest")
                 .and_then(|request| request.get("kind")?.as_str())
-                .is_some_and(|kind| !matches!(kind, "user_input" | "auth_refresh"));
+                .filter(|kind| *kind != "auth_refresh");
             let is_delegated = child
                 .get("delegatedFrom")
                 .is_some_and(|from| !from.is_null());
             let from_subagent = (is_subagent(child) || is_delegated)
                 && child.str("creationSource") != Some("provider")
                 && is_run_live(child);
-            if approval && (is_side_chat(child) || from_subagent) {
-                asking.push((child.id(), child.str("title").unwrap_or_default()));
+            if let Some(kind) = kind
+                && (is_side_chat(child) || from_subagent)
+            {
+                asking.push(Waiting {
+                    id: child.id(),
+                    title: child.str("title").unwrap_or_default(),
+                    approval: kind != "user_input",
+                    side_chat: is_side_chat(child),
+                });
             }
         }
     }

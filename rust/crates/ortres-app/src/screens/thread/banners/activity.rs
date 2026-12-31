@@ -21,6 +21,7 @@ use crate::screens::thread::composer::draft::Notice;
 use crate::screens::thread::composer::state::Composer;
 use crate::screens::thread::composer::submit::capability;
 use crate::screens::thread::git::checkout::Checkout;
+use crate::screens::thread::requests::children::{Waiting, waiting};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InlineButton};
 
 /// How long "Stopping..." stands before the button can be pressed again.
@@ -117,6 +118,32 @@ pub(super) fn present(tasks: &[Value]) -> Option<Work> {
     })
 }
 
+/// `childThreadInputsTitle`
+fn child_title(children: &[Waiting<'_>]) -> String {
+    let count = children.len();
+    let approvals = children.iter().filter(|child| child.approval).count();
+    let need = match approvals {
+        0 => "input",
+        all if all == count => "approval",
+        _ => "you",
+    };
+    let side_chats = children.iter().filter(|child| child.side_chat).count();
+    if count == 1 {
+        let kind = if side_chats == 1 {
+            "Side chat"
+        } else {
+            "Subagent"
+        };
+        return format!("{kind} needs {need}");
+    }
+    let kind = match side_chats {
+        0 => "subagents",
+        all if all == count => "side chats",
+        _ => "threads",
+    };
+    format!("{count} {kind} need {need}")
+}
+
 /// The branch the thread last ran on and the one that is checked out now, when they differ and
 /// the thread works in the project's own folder.
 pub(super) fn mismatch(thread: &Row, current: Option<&str>) -> Option<(String, String)> {
@@ -150,24 +177,59 @@ impl Composer {
         });
     }
 
+    /// Subagents and side chats that wait on the user, unless this thread itself does
+    /// (`childInputNowItem`).
+    pub(super) fn child_row(&self, cx: &mut Context<Self>) -> Option<NoticeCard> {
+        let shell = self.thread_shell()?;
+        let own = shell.get("pendingRuntimeRequest");
+        if own.is_some_and(|request| !request.is_null()) {
+            return None;
+        }
+        let snapshot = self.shell.as_ref()?.snapshot.as_ref()?;
+        let children = waiting(&snapshot.threads, self.environment_id(), self.thread_id()?);
+        let first = children.first()?;
+        let child = first.id.to_owned();
+        let label = if first.approval {
+            copy::OPEN_APPROVAL
+        } else {
+            copy::OPEN_QUESTION
+        };
+        let open = InlineButton::new("child-open", label)
+            .on_click(cx.listener(move |this, _, _, cx| this.open_child(&child, cx)));
+        let titles: Vec<&str> = children.iter().map(|child| child.title).collect();
+        Some(NoticeCard {
+            id: "child-input",
+            icon: if first.approval {
+                IconName::ShieldQuestionMark
+            } else {
+                IconName::MessageCircle
+            },
+            tone: Tone::Neutral,
+            title: child_title(&children).into(),
+            description: Some(titles.join(", ").into()),
+            actions: vec![open.into_any_element()],
+        })
+    }
+
+    fn open_child(&self, child: &str, cx: &mut Context<Self>) {
+        let context = self.context();
+        let own = context.as_ref().map(|context| context.read(cx));
+        let environment = own.and_then(|context| context.environment_id());
+        let environment = environment.map(str::to_owned);
+        let active = || Live::get(cx)?.data()?.active_id();
+        if let Some(environment) = environment.or_else(active) {
+            crate::shell::navigate(format!("/{environment}/{child}"), cx);
+        }
+    }
+
     pub(super) fn background_row(&self, cx: &mut Context<Self>) -> Option<NoticeCard> {
         let thread = self.thread_shell()?;
         let tasks = thread.get("pendingBackgroundTasks")?.as_array()?;
         let work = present(tasks)?;
         let mut actions = Vec::new();
         if let Some(child) = work.child {
-            let open = InlineButton::new("background-open", copy::OPEN_THREAD).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    let context = this.context();
-                    let own = context.as_ref().map(|context| context.read(cx));
-                    let environment = own.and_then(|context| context.environment_id());
-                    let environment = environment.map(str::to_owned);
-                    let active = || Live::get(cx)?.data()?.active_id();
-                    if let Some(environment) = environment.or_else(active) {
-                        crate::shell::navigate(format!("/{environment}/{child}"), cx);
-                    }
-                }),
-            );
+            let open = InlineButton::new("background-open", copy::OPEN_THREAD)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_child(&child, cx)));
             actions.push(open.into_any_element());
         }
         let is_stopping = self.banners.stopping_background.is_some();

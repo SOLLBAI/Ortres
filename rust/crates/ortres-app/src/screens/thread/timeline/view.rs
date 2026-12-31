@@ -33,6 +33,8 @@ use crate::screens::thread::composer::reply;
 use crate::screens::thread::composer::state::Composer;
 use crate::screens::thread::find::FindMatch;
 use crate::screens::thread::find::minimap::Minimap;
+use crate::screens::thread::mcp_view::read::Page;
+use crate::screens::thread::mcp_view::{cards, strings as mcp_strings};
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent, ToolDiff};
 use crate::screens::thread::requests::ApprovalsShown;
 use crate::shell::navigate;
@@ -620,6 +622,18 @@ impl TimelineView {
         if let Some(record) = record {
             composer.update(cx, |composer, cx| composer.reply(record, window, cx));
         }
+    }
+
+    pub(super) fn open_page(&mut self, page: &Page, cx: &mut Context<Self>) {
+        self.problem = None;
+        cards::open_in_browser(
+            page,
+            |this: &mut Self, cx| {
+                this.problem = Some(mcp_strings::PAGE_UNAVAILABLE.to_owned());
+                cx.notify();
+            },
+            cx,
+        );
     }
 
     pub(super) fn open_diff(&mut self, diff: ToolDiff, cx: &mut App) {

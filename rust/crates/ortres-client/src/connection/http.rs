@@ -247,6 +247,15 @@ impl EnvironmentHttp {
             .ok_or(HttpError::InvalidJson { url: shown })
     }
 
+    /// The whole address of a `relativeUrl` the server signed; `None` for anything else.
+    pub fn asset_address(&self, relative_url: &str) -> Option<reqwest::Url> {
+        let assets = self.endpoint.url(&["api", "assets"]).to_string();
+        let url = self.endpoint.url(&[]).join(relative_url).ok()?;
+        url.as_str()
+            .starts_with(&format!("{assets}/"))
+            .then_some(url)
+    }
+
     /// Reads a file behind the signed `relativeUrl` of `assets.createUrl`. That URL is the
     /// credential, so no token goes with it and no error names it.
     pub async fn asset(
@@ -261,11 +270,7 @@ impl EnvironmentHttp {
             cause,
         };
         let url = self
-            .endpoint
-            .url(&[])
-            .join(relative_url)
-            .ok()
-            .filter(|url| url.as_str().starts_with(&format!("{shown}/")))
+            .asset_address(relative_url)
             .ok_or_else(|| failed("not an asset URL".to_owned()))?;
         let read = async {
             let mut response = self.client.get(url).send().await?;
