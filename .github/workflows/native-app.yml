@@ -89,11 +89,13 @@ jobs:
 
       - name: Clippy
         working-directory: rust/crates/ortres-app
-        run: cargo clippy --locked -p ortres-app --all-targets --features shots -- -D warnings
+        run: cargo clippy --locked -p ortres-app --all-targets --features shots --keep-going -- -D warnings
 
+      # Runs after a Clippy failure too, so one run shows both.
       - name: Test
+        if: ${{ !cancelled() }}
         working-directory: rust/crates/ortres-app
-        run: cargo test --locked -p ortres-app --features shots
+        run: cargo test --locked -p ortres-app --features shots --no-fail-fast
 
       - name: Build
         working-directory: rust/crates/ortres-app

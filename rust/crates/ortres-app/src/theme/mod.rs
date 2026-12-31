@@ -1,8 +1,8 @@
 //! Web-app theme tokens and the GPUI Kit adapter (#4144).
 
-mod theme;
+mod tokens;
 
-pub use theme::*;
+pub use tokens::*;
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]

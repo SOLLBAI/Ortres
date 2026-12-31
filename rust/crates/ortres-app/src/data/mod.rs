@@ -264,7 +264,7 @@ impl Data {
             &self.runtime,
             ConnectionOptions {
                 address: address.to_owned(),
-                token: AccessToken::new(token.to_owned()),
+                token: AccessToken::new(token),
                 environment_id: Some(environment_id.to_owned()),
                 on_change: Arc::clone(&self.on_change),
             },
@@ -603,9 +603,11 @@ mod tests {
     #[tokio::test]
     async fn exposes_offline_cached_and_authorization_states() {
         let data = Data::new(&tokio::runtime::Handle::current(), || {});
-        let mut shell = ShellState::default();
-        shell.status = ShellStatus::Cached;
-        shell.snapshot = Some(Default::default());
+        let shell = ShellState {
+            status: ShellStatus::Cached,
+            snapshot: Some(Default::default()),
+            ..Default::default()
+        };
         let offline_env = Arc::new(FakeTransport {
             shell: Some(Arc::new(shell)),
             config: Some(Arc::new(json!({ "environment": { "label": "laptop" } }))),

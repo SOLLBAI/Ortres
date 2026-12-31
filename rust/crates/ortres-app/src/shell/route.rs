@@ -116,14 +116,15 @@ impl Route {
                 return self.with_pathname(format!("/{}/{}", segments[0], segments[1]));
             }
         }
-        if let Some(key) = path.strip_prefix("/projects/") {
-            if !key.is_empty() && !key.contains('/') {
-                return Self {
-                    pathname: "/settings/projects".to_string(),
-                    search: format!("project={}", encode_query_component(key)),
-                    hash: String::new(),
-                };
-            }
+        if let Some(key) = path.strip_prefix("/projects/")
+            && !key.is_empty()
+            && !key.contains('/')
+        {
+            return Self {
+                pathname: "/settings/projects".to_string(),
+                search: format!("project={}", encode_query_component(key)),
+                hash: String::new(),
+            };
         }
         let renamed = match path {
             "/settings/integrations" => Some("/settings/browser"),

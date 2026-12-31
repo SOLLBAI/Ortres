@@ -4,8 +4,10 @@ use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+type ChangeHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
 fn tab_click(
-    handler: &Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
+    handler: &Option<ChangeHandler>,
     id: &str,
     event: &ClickEvent,
     window: &mut Window,
@@ -24,7 +26,7 @@ pub struct Tabs {
     tabs: Vec<TabItem>,
     active: SharedString,
     aria_label: Option<SharedString>,
-    on_change: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
+    on_change: Option<ChangeHandler>,
 }
 
 #[derive(Clone)]
@@ -152,7 +154,7 @@ pub struct SegmentedTabs {
     value: SharedString,
     fit: bool,
     aria_label: Option<SharedString>,
-    on_change: Option<Rc<dyn Fn(&str, &mut Window, &mut App)>>,
+    on_change: Option<ChangeHandler>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

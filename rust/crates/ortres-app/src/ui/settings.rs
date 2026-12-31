@@ -7,6 +7,8 @@ use gpui_kit::*;
 
 use super::button::{Button, ButtonSize, ButtonVariant};
 
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 /// Where a settings value currently comes from.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum InheritanceState {
@@ -402,10 +404,8 @@ impl RenderOnce for SettingsRow {
         if let Some(control) = self.control {
             right = right.child(control);
         }
-        if shows_reset {
-            if let Some(reset) = self.reset_action {
-                right = right.child(reset);
-            }
+        if shows_reset && let Some(reset) = self.reset_action {
+            right = right.child(reset);
         }
         if managed {
             let mut lock = Button::new(format!("{}-managed", self.id))
@@ -441,7 +441,7 @@ pub struct SettingResetButton {
     aria_label: SharedString,
     disabled: bool,
     tooltip: Option<SharedString>,
-    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_click: Option<ClickHandler>,
 }
 
 impl SettingResetButton {

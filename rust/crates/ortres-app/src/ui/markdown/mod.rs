@@ -184,7 +184,7 @@ pub fn markdown_view(
     options: MarkdownOptions,
 ) -> TextView {
     let link_options = options.clone();
-    let view = TextView::markdown(id, source)
+    TextView::markdown(id, source)
         .markdown_extensions(markdown_extensions(options))
         .code_block_actions(|block, _window, cx| {
             let colors = Theme::global(cx).tokens.colors;
@@ -226,8 +226,7 @@ pub fn markdown_view(
             } else if let Some(href) = external {
                 cx.open_url(&href);
             }
-        });
-    view
+        })
 }
 
 #[cfg(test)]

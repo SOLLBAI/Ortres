@@ -765,6 +765,8 @@ fn linear_to_srgb(c: f32) -> f32 {
     }
 }
 
+// The published Oklab matrices, digit for digit.
+#[allow(clippy::excessive_precision)]
 fn rgb_to_oklab(rgb: Rgba) -> [f32; 3] {
     let r = srgb_to_linear(rgb.r);
     let g = srgb_to_linear(rgb.g);
@@ -779,6 +781,7 @@ fn rgb_to_oklab(rgb: Rgba) -> [f32; 3] {
     ]
 }
 
+#[allow(clippy::excessive_precision)]
 fn oklab_to_rgb(lab: [f32; 3], a: f32) -> Rgba {
     let l = (lab[0] + 0.3963377774 * lab[1] + 0.2158037573 * lab[2]).powi(3);
     let m = (lab[0] - 0.1055613458 * lab[1] - 0.0638541728 * lab[2]).powi(3);

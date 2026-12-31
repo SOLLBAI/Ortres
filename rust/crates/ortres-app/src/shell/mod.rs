@@ -192,10 +192,10 @@ impl Shell {
     }
 
     pub fn open_web_at_current(&self, cx: &mut App) {
-        if let Some(screen) = registry::screen_for_route(self.route()) {
-            if !screen.implemented {
-                self.open_current_in_browser(cx);
-            }
+        if let Some(screen) = registry::screen_for_route(self.route())
+            && !screen.implemented
+        {
+            self.open_current_in_browser(cx);
         }
     }
 

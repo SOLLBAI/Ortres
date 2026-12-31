@@ -363,10 +363,10 @@ impl RenderOnce for InlineButton {
                 this.hover(|style| style.text_color(cx.theme().foreground))
             })
             .child(self.label);
-        if let Some(handler) = self.on_click {
-            if !self.disabled {
-                element = element.on_click(move |event, window, cx| handler(event, window, cx));
-            }
+        if let Some(handler) = self.on_click
+            && !self.disabled
+        {
+            element = element.on_click(move |event, window, cx| handler(event, window, cx));
         }
         element.into_any_element()
     }

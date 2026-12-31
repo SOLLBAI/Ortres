@@ -203,34 +203,37 @@ const HELP_ROWS: &[MenuRow] = &[
     item("Keyboard Shortcuts", MenuAction::NavigatePath("/settings")),
 ];
 
-pub const MENUS: &[MenuSpec] = &[
-    MenuSpec {
-        id: MenuId::File,
-        rows: FILE_ROWS,
-    },
-    MenuSpec {
-        id: MenuId::Edit,
-        rows: EDIT_ROWS,
-    },
-    MenuSpec {
-        id: MenuId::View,
-        rows: VIEW_ROWS,
-    },
-    MenuSpec {
-        id: MenuId::Terminal,
-        rows: TERMINAL_ROWS,
-    },
-    MenuSpec {
-        id: MenuId::Help,
-        rows: HELP_ROWS,
-    },
-];
+const FILE_MENU: MenuSpec = MenuSpec {
+    id: MenuId::File,
+    rows: FILE_ROWS,
+};
+const EDIT_MENU: MenuSpec = MenuSpec {
+    id: MenuId::Edit,
+    rows: EDIT_ROWS,
+};
+const VIEW_MENU: MenuSpec = MenuSpec {
+    id: MenuId::View,
+    rows: VIEW_ROWS,
+};
+const TERMINAL_MENU: MenuSpec = MenuSpec {
+    id: MenuId::Terminal,
+    rows: TERMINAL_ROWS,
+};
+const HELP_MENU: MenuSpec = MenuSpec {
+    id: MenuId::Help,
+    rows: HELP_ROWS,
+};
+
+pub const MENUS: &[MenuSpec] = &[FILE_MENU, EDIT_MENU, VIEW_MENU, TERMINAL_MENU, HELP_MENU];
 
 pub fn menu(id: MenuId) -> &'static MenuSpec {
-    MENUS
-        .iter()
-        .find(|spec| spec.id == id)
-        .expect("every MenuId has a menu spec")
+    match id {
+        MenuId::File => &FILE_MENU,
+        MenuId::Edit => &EDIT_MENU,
+        MenuId::View => &VIEW_MENU,
+        MenuId::Terminal => &TERMINAL_MENU,
+        MenuId::Help => &HELP_MENU,
+    }
 }
 
 /// Zoom limits from `AppMenubar.tsx`.

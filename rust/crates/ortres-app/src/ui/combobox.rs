@@ -7,6 +7,8 @@ use gpui_kit::*;
 
 use super::closing_positioner::{ClosingPositioner, PopupAlign, PopupPlacement, PopupSide};
 
+type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum ComboboxSize {
     Sm,
@@ -392,7 +394,7 @@ impl RenderOnce for ComboboxPopup {
 pub struct ComboboxTrigger {
     id: SharedString,
     disabled: bool,
-    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_click: Option<ClickHandler>,
 }
 
 impl ComboboxTrigger {
@@ -445,7 +447,7 @@ pub struct ComboboxItem {
     disabled: bool,
     selected_fill: bool,
     hide_indicator: bool,
-    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_click: Option<ClickHandler>,
 }
 
 impl ComboboxItem {
@@ -585,7 +587,7 @@ impl RenderOnce for ComboboxList {
 #[derive(IntoElement)]
 pub struct ComboboxClear {
     id: SharedString,
-    on_click: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_click: Option<ClickHandler>,
 }
 
 impl ComboboxClear {

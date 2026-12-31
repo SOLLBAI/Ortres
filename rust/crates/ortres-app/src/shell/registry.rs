@@ -1319,16 +1319,12 @@ pub fn screen_for_route(route: &Route) -> Option<&'static ScreenSpec> {
             return Some(screen);
         }
     }
-    for screen in SCREENS {
-        if screen
+    SCREENS.iter().find(|screen| {
+        screen
             .extra_routes
             .iter()
             .any(|pattern| route_matches(pattern, pathname))
-        {
-            return Some(screen);
-        }
-    }
-    None
+    })
 }
 
 /// Match a route pattern segment by segment. A `<name>` segment matches any
