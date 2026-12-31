@@ -7,6 +7,7 @@ pub mod device;
 pub mod diff;
 pub mod file;
 pub mod files;
+pub mod linked;
 pub mod recorded;
 pub mod related;
 pub mod servers;
@@ -129,7 +130,7 @@ impl PanelView {
             (PanelTab::Terminal, super::terminal::part),
             (PanelTab::Device, device::part),
             (PanelTab::Servers, servers::part),
-            (PanelTab::Related, related::part),
+            (PanelTab::Related, linked::part),
             (PanelTab::Details, details::part),
         ];
         let others: Vec<(PanelTab, AnyView)> = parts
@@ -464,6 +465,9 @@ impl PanelView {
             .filter(|surface| is_known(&surface.tab, &self.others))
             .filter(|surface| !matches!(surface.tab, PanelTab::SideChat { .. }) || side.offered)
             .map(|mut surface| {
+                if surface.tab == PanelTab::Related && !linked::available(&self.context, cx) {
+                    surface.off = Some(linked::NONE_AVAILABLE);
+                }
                 if matches!(surface.tab, PanelTab::SideChat { .. }) && side.reason.is_some() {
                     surface.off = if started {
                         side.reason

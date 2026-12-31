@@ -18,6 +18,8 @@ pub struct Issues {
     links: Vec<Value>,
     details: HashMap<String, Option<Value>>,
     expanded: bool,
+    /// A list of its own shows every issue; the details card starts with one.
+    all: bool,
     recorded: bool,
 }
 
@@ -44,7 +46,16 @@ impl Issues {
             links: Vec::new(),
             details: HashMap::new(),
             expanded: false,
+            all: false,
             recorded: false,
+        }
+    }
+
+    pub fn listing_all() -> Self {
+        Self {
+            all: true,
+            expanded: true,
+            ..Self::new()
         }
     }
 
@@ -183,7 +194,7 @@ impl Render for Issues {
         v_flex()
             .w_full()
             .children(rows)
-            .when(remaining > 0, |list| {
+            .when(remaining > 0 && !self.all, |list| {
                 list.child(
                     row::show_more("issues-more", expanded, remaining, &theme).on_click(
                         cx.listener(|this, _, _, cx| {

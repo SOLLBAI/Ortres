@@ -19,6 +19,8 @@ pub struct PairingForm {
     code: Entity<InputState>,
     error: Option<SharedString>,
     is_adding: bool,
+    /// The environment this address is a further route to.
+    route_for: Option<String>,
     _events: [Subscription; 2],
 }
 
@@ -46,6 +48,7 @@ impl PairingForm {
             code,
             error: None,
             is_adding: false,
+            route_for: None,
             _events: events,
         }
     }
@@ -54,6 +57,11 @@ impl PairingForm {
         let host = host.to_owned();
         self.host
             .update(cx, |state, cx| state.set_value(host, window, cx));
+        self
+    }
+
+    pub fn for_route(mut self, environment_id: String) -> Self {
+        self.route_for = Some(environment_id);
         self
     }
 
@@ -93,8 +101,9 @@ impl PairingForm {
         };
         self.error = None;
         self.is_adding = true;
-        live::pair(
+        live::pair_route(
             cx,
+            self.route_for.clone(),
             address(&fields.host),
             fields.code,
             |this: &mut Self, result, cx| {
@@ -153,10 +162,10 @@ impl Render for PairingForm {
             .child(
                 Button::new("pairing-add")
                     .icon(IconName::Plus)
-                    .label(if self.is_adding {
-                        copy::ADDING
-                    } else {
-                        copy::ADD
+                    .label(match (self.is_adding, &self.route_for) {
+                        (true, _) => copy::ADDING,
+                        (false, Some(_)) => copy::ADD_ROUTE,
+                        (false, None) => copy::ADD,
                     })
                     .variant(ButtonVariant::Outline)
                     .disabled(self.is_adding)

@@ -7,12 +7,14 @@ use std::time::{Duration, Instant};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 use ortres_client::connection::{SpeechEvent, SpeechInput};
-use serde_json::{Value, json};
+use ortres_shared::project_settings::resolve_project_settings;
+use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
 
 use super::super::composer::state::{Composer, preference};
 use super::destination::{self, Destination, Provider};
 use super::mic::{self, Open, OpenError, Recording, Sink};
+use super::owner::{self, Voiced};
 use super::pcm::{self, Capture, Fault};
 use super::{api, cleanup, order, setup, strings as copy};
 use crate::data::{Data, DataError};
@@ -24,11 +26,6 @@ pub(super) const BARS: usize = 24;
 const TRANSCRIBE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const CLOUD_TIMEOUT: Duration = Duration::from_secs(130);
 const CLEANUP_TIMEOUT: Duration = Duration::from_secs(30 * 60);
-
-/// The one microphone: held while any message box records.
-struct Busy;
-
-impl Global for Busy {}
 
 /// What the pill says when something failed, and what its button does.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +59,13 @@ pub struct Streaming {
     input: mpsc::UnboundedSender<SpeechInput>,
     /// How many samples were handed over.
     sent: usize,
+}
+
+#[derive(Clone, Copy)]
+struct SendAfter {
+    /// The other way of sending.
+    alternate: bool,
+    then_new: bool,
 }
 
 #[derive(Default)]
@@ -103,8 +107,14 @@ pub struct Voice {
     pub(super) stream: Option<Streaming>,
     /// What the live transcription has heard: the settled words and the rest.
     pub(super) preview: (String, String),
-    /// Send was pressed while the words were on their way; whether the other way of sending.
-    send_after: Option<bool>,
+    /// Send was pressed while the words were on their way.
+    send_after: Option<SendAfter>,
+    /// The shortcut was let go before the microphone was open.
+    finish_when_open: bool,
+    /// Set by the box each time it draws the capsule, taken by the window's indicator.
+    pub(in crate::screens::thread) drawn: bool,
+    /// A sheet lies over the page.
+    pub(super) covered: bool,
     pub(super) open: Open,
 }
 
@@ -118,6 +128,9 @@ impl Default for Voice {
             stream: None,
             preview: Default::default(),
             send_after: None,
+            finish_when_open: false,
+            drawn: false,
+            covered: false,
             open: mic::open,
         }
     }
@@ -129,6 +142,10 @@ impl Voice {
             self.phase,
             Phase::Starting | Phase::Recording { .. } | Phase::Transcribing | Phase::Cleaning(_)
         )
+    }
+
+    pub fn is_idle(&self) -> bool {
+        matches!(self.phase, Phase::Idle)
     }
 
     /// Whether Send can be pressed now, to send once the words are there.
@@ -199,11 +216,6 @@ async fn transcribe(
 }
 
 impl Composer {
-    /// Whether the page this box belongs to is still there.
-    fn context_is_open(&self) -> bool {
-        self.context().is_some()
-    }
-
     /// The microphone was pressed.
     pub(crate) fn start_voice(&mut self, cx: &mut Context<Self>) {
         if self.voice.is_busy() {
@@ -216,21 +228,19 @@ impl Composer {
         let Some(environment) = destination.environment().map(str::to_owned) else {
             return;
         };
-        if cx.has_global::<Busy>() {
-            self.fail_voice(
-                Failure::new(copy::ALREADY_RECORDING, copy::ALREADY_DETAIL, Action::Again),
-                cx,
-            );
-            return;
+        if !self.hold_voice(cx) {
+            let failure =
+                Failure::new(copy::ALREADY_RECORDING, copy::ALREADY_DETAIL, Action::Again);
+            return self.fail_voice(failure, cx);
         }
         self.voice.attempt += 1;
         let attempt = self.voice.attempt;
         self.voice.kept = None;
         self.voice.send_after = None;
+        self.voice.finish_when_open = false;
         self.voice.preview = Default::default();
         self.voice.plan = Some(self.plan_voice(destination.clone(), cx));
         self.voice.phase = Phase::Starting;
-        cx.set_global(Busy);
         cx.notify();
         let route: &'static [&'static str] = match destination {
             Destination::Cloud { .. } => &["cloud", "keys"],
@@ -308,9 +318,7 @@ impl Composer {
         if !cleans && let Some(preferences) = preferences.as_object_mut() {
             preferences.remove("speechCorrectionWord");
         }
-        let settings = crate::screens::settings::connected::ready_config(cx)
-            .map(|config| config["settings"].clone())
-            .unwrap_or_default();
+        let settings = self.project_words(cx);
         let project = self.project.as_ref().and_then(|row| row.str("title"));
         let options = pcm::options(&preferences, &settings, project);
         let cleanup = cleans.then(|| cleanup::options(&preferences, &options["speechCustomWords"]));
@@ -320,6 +328,20 @@ impl Composer {
             cleanup,
             stream: false,
         }
+    }
+
+    /// The dictionary of the draft's project, as its own environment has it.
+    fn project_words(&self, cx: &App) -> Value {
+        let id = self.environment_id();
+        let config = Live::get(cx).and_then(|live| {
+            if id.is_empty() {
+                return live.server_config();
+            }
+            let mut environments = live.environments().into_iter();
+            environments.find(|it| it.id == id).and_then(|it| it.config)
+        });
+        let project = self.project.as_ref().map(|row| row.id());
+        config.map_or(Value::Null, |config| project_words(&config, project))
     }
 
     fn can_clean_up(&self, cx: &App) -> bool {
@@ -350,8 +372,10 @@ impl Composer {
                 return self.fail_voice(failure, cx);
             }
         };
-        if !cx.has_global::<Busy>() {
-            cx.set_global(Busy);
+        if !self.hold_voice(cx) {
+            let failure =
+                Failure::new(copy::ALREADY_RECORDING, copy::ALREADY_DETAIL, Action::Again);
+            return self.fail_voice(failure, cx);
         }
         self.voice.phase = Phase::Recording {
             since: Instant::now(),
@@ -362,17 +386,11 @@ impl Composer {
         self.stream_voice(cx);
         cx.notify();
         let attempt = self.voice.attempt;
-        // A recording does not go on behind a page that was left.
-        let had_page = self.context_is_open();
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(TICK).await;
                 let goes_on = this.update(cx, |this, cx| {
                     if this.voice.attempt != attempt {
-                        return false;
-                    }
-                    if had_page && !this.context_is_open() {
-                        this.cancel_voice(cx);
                         return false;
                     }
                     this.tick_voice(cx)
@@ -383,6 +401,9 @@ impl Composer {
             }
         })
         .detach();
+        if std::mem::take(&mut self.voice.finish_when_open) {
+            self.finish_voice(cx);
+        }
     }
 
     /// Opens the live transcription beside the recording, if this one has it.
@@ -683,9 +704,10 @@ impl Composer {
                 language.unwrap_or("auto").to_owned()
             },
         );
-        self.release_busy(cx);
         cx.notify();
         self.in_window(cx, move |this, window, cx| {
+            // Held until here, so that the box and its page are still there for the words.
+            this.release_voiced(cx);
             let Some(draft) = this.active_draft() else {
                 return;
             };
@@ -695,8 +717,12 @@ impl Composer {
             let after = value.get(range.end..).unwrap_or_default();
             let text = pcm::spaced(before, after, &text, &language);
             this.insert(&text, window, cx);
-            if let Some(alternate) = send {
-                this.submit(alternate, window, cx);
+            if let Some(send) = send {
+                if send.then_new {
+                    this.send_and_start_new(window, cx);
+                } else {
+                    this.submit(send.alternate, window, cx);
+                }
             }
         });
     }
@@ -704,14 +730,34 @@ impl Composer {
     /// Send pressed while voice input runs: ends the recording and sends once the words are in.
     /// `true` when the message has to wait.
     pub(crate) fn send_after_voice(&mut self, alternate: bool, cx: &mut Context<Self>) -> bool {
+        self.wait_for_words(alternate, false, cx)
+    }
+
+    /// The same for Send and start new, which opens the new thread once the words are sent.
+    pub(crate) fn send_and_new_after_voice(&mut self, cx: &mut Context<Self>) -> bool {
+        self.wait_for_words(false, true, cx)
+    }
+
+    fn wait_for_words(&mut self, alternate: bool, then_new: bool, cx: &mut Context<Self>) -> bool {
         if !self.voice.is_busy() {
             return false;
         }
         if self.voice.takes_send() {
-            self.voice.send_after = Some(alternate);
+            self.voice.send_after = Some(SendAfter {
+                alternate,
+                then_new,
+            });
             self.finish_voice(cx);
         }
         true
+    }
+
+    /// The held shortcut was let go.
+    pub(super) fn release_voice(&mut self, cx: &mut Context<Self>) {
+        match self.voice.phase {
+            Phase::Starting => self.voice.finish_when_open = true,
+            _ => self.finish_voice(cx),
+        }
     }
 
     fn fail_voice(&mut self, failure: Failure, cx: &mut Context<Self>) {
@@ -721,28 +767,41 @@ impl Composer {
         self.voice.preview = Default::default();
         // Replacing the phase drops an open microphone.
         self.voice.phase = Phase::Failed(failure);
-        self.release_busy(cx);
         cx.notify();
     }
 
-    fn release_busy(&self, cx: &mut Context<Self>) {
-        if cx.has_global::<Busy>() {
-            cx.remove_global::<Busy>();
+    /// Makes this box the one whose voice input runs; `false` while another's does.
+    fn hold_voice(&mut self, cx: &mut Context<Self>) -> bool {
+        let this = cx.entity();
+        let other = owner::owner(cx).filter(|owner| *owner != this);
+        if other.is_some_and(|owner| owner.read(cx).voice.is_busy()) {
+            return false;
+        }
+        cx.set_global(Voiced {
+            owner: this,
+            _page: self.context(),
+        });
+        true
+    }
+
+    /// Lets go of the box once it is idle.
+    fn release_voiced(&mut self, cx: &mut Context<Self>) {
+        let own = owner::owner(cx).is_some_and(|owner| owner == cx.entity());
+        if own && self.voice.is_idle() {
+            cx.remove_global::<Voiced>();
         }
     }
 
     /// Stops whatever voice input does and releases the microphone.
     pub(crate) fn cancel_voice(&mut self, cx: &mut Context<Self>) {
-        let was_busy = self.voice.is_busy();
         self.voice.attempt += 1;
         self.voice.kept = None;
         self.voice.send_after = None;
         self.voice.stream = None;
         self.voice.preview = Default::default();
         self.voice.phase = Phase::Idle;
-        if was_busy {
-            self.release_busy(cx);
-        }
+        owner::forget_press(cx);
+        self.release_voiced(cx);
         cx.notify();
     }
 
@@ -754,7 +813,11 @@ impl Composer {
                 crate::shell::navigate("/settings/voice", cx);
             }
             Action::Retry if self.voice.kept.is_some() => {
-                cx.set_global(Busy);
+                if !self.hold_voice(cx) {
+                    let detail = copy::ALREADY_DETAIL;
+                    let failure = Failure::new(copy::ALREADY_RECORDING, detail, Action::Retry);
+                    return self.fail_voice(failure, cx);
+                }
                 self.send_voice(cx);
             }
             _ => {
@@ -772,6 +835,13 @@ impl Composer {
             self.start_voice(cx);
         }
     }
+}
+
+pub(super) fn project_words(config: &Value, project: Option<&str>) -> Value {
+    let none = Map::new();
+    let settings = config["settings"].as_object().unwrap_or(&none);
+    let resolved = resolve_project_settings(settings, project, None, None).settings;
+    json!({ "speechProjectCustomWords": resolved.get("speechProjectCustomWords") })
 }
 
 fn preferences(cx: &App) -> Value {

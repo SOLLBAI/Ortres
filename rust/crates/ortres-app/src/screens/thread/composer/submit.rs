@@ -100,6 +100,9 @@ impl Composer {
         if !matches!(self.active_box(), BoxId::Thread) {
             return;
         }
+        if self.send_and_new_after_voice(cx) {
+            return;
+        }
         self.then_new = true;
         self.submit(false, window, cx);
         // Nothing left to wait for when the message was refused or kept back.
@@ -229,6 +232,11 @@ impl Composer {
             return;
         };
         let fresh_context = outgoing.fresh_session && can_start_fresh;
+        let queued = self.info.running && (mode == ComposerDispatchMode::Queue || fresh_context);
+        let draft = self.drafts.get_mut(&BoxId::Thread);
+        if let Some(sending) = draft.and_then(|draft| draft.sending.as_mut()) {
+            sending.queued = queued;
+        }
         let message = Message {
             thread_id,
             text,

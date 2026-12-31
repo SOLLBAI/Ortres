@@ -25,6 +25,7 @@ pub fn keep(cx: &mut App) {
 
 /// Without an icon nothing could bring the window back, so closing it quits.
 fn closed(cx: &mut App) {
+    thread::voice::window_closed(cx);
     if !cx.windows().is_empty() {
         return;
     }

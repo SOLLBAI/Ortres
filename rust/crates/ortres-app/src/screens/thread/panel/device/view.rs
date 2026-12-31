@@ -1067,7 +1067,14 @@ impl DeviceView {
                         .flex()
                         .flex_col()
                         .gap_3()
-                        .child(div().font_weight(FontWeight::MEDIUM).child(title))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(Icon::new(AssetIcon::Smartphone).size(px(16.)))
+                                .child(div().font_weight(FontWeight::MEDIUM).child(title)),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -1148,7 +1155,18 @@ impl DeviceView {
             .gap_3()
             .px_3()
             .py_3()
-            .child(Icon::new(AssetIcon::Smartphone).size(px(16.)))
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size_8()
+                    .rounded(theme.sizes.radius_md)
+                    .border_1()
+                    .border_color(theme.colors.border.opacity(0.6))
+                    .child(Icon::new(AssetIcon::Smartphone).size(px(16.))),
+            )
             .child(
                 div()
                     .flex()
@@ -1491,6 +1509,13 @@ impl DeviceView {
                     .id("device-error")
                     .role(Role::Alert)
                     .text_color(theme.colors.destructive)
+                    .bg(theme.colors.destructive.opacity(0.05))
+                    .child(
+                        Icon::new(AssetIcon::CircleAlert)
+                            .size(px(14.))
+                            .flex_none()
+                            .mt_1(),
+                    )
                     .child(div().flex_1().min_w_0().child(error.clone()))
                     .child(
                         tool_button(
@@ -1517,40 +1542,88 @@ fn now_ms() -> u128 {
         .map_or(0, |time| time.as_millis())
 }
 
-/// `DeviceLoadingView`
+/// `DeviceLoadingView`: opening the device is the first step, its video the second.
 fn loading(name: &str, description: &str, words: &str, theme: &Theme) -> AnyElement {
+    let muted = theme.colors.muted_foreground;
+    let step = |done: bool| {
+        div().flex_1().h_1().rounded_full().bg(if done {
+            theme.colors.foreground.opacity(0.6)
+        } else {
+            theme.colors.muted
+        })
+    };
     div()
         .size_full()
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
-        .gap_2()
         .px_6()
-        .text_center()
+        .py_10()
+        .bg(theme.colors.background)
         .child(
             div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
                 .w_full()
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .child(name.to_owned()),
-        )
-        .when(!description.is_empty(), |view| {
-            view.child(
-                div()
-                    .w_full()
-                    .text_xs()
-                    .text_color(theme.colors.muted_foreground)
-                    .child(description.to_owned()),
-            )
-        })
-        .child(Spinner::new("device-loading"))
-        .child(
-            div()
-                .w_full()
-                .text_xs()
-                .text_color(theme.colors.muted_foreground)
-                .child(words.to_owned()),
+                .max_w(px(384.))
+                .text_center()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .size_12()
+                        .rounded(theme.sizes.radius_xl)
+                        .border_1()
+                        .border_color(theme.colors.border)
+                        .bg(theme.colors.muted.opacity(0.3))
+                        .child(
+                            Icon::new(AssetIcon::Smartphone)
+                                .size(px(24.))
+                                .text_color(muted),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .w_full()
+                        .gap_1()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(name.to_owned()),
+                        )
+                        .when(!description.is_empty(), |names| {
+                            names.child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(description.to_owned()),
+                            )
+                        }),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .text_xs()
+                        .text_color(muted)
+                        .child(Spinner::new("device-loading"))
+                        .child(words.to_owned()),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .w(px(96.))
+                        .child(step(true))
+                        .child(step(words == strings::CONNECTING_VIDEO)),
+                ),
         )
         .into_any_element()
 }

@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::super::connected::{Form, Notice, ready_config};
 use super::super::fields::Page;
 use super::super::model_choice::{ModelChoice, offered};
+use super::browser;
 use super::catalog::Catalog;
 use super::cloud;
 use super::mic_test::MicrophoneTest;
@@ -24,6 +25,7 @@ use crate::ui::{
     InputSize, SettingsPageContainer, SettingsRow, SettingsSection, Switch,
 };
 
+const SEARCH: &str = "voice-model-search";
 const SHARED: &str = "voice-words";
 const PROJECT: &str = "voice-project-words";
 const CUE: &str = "voice-correction";
@@ -59,6 +61,8 @@ pub struct VoiceScreen {
     /// The cleanup model the server holds, so another device's pick is drawn.
     pub(super) cleanup_selection: Value,
     pub(super) catalog: Catalog,
+    /// The order of the model list.
+    model_sort: String,
     /// The connected microphones, as `(id, name)`.
     pub(super) devices: Vec<(String, String)>,
     test: Option<Entity<MicrophoneTest>>,
@@ -77,6 +81,7 @@ impl VoiceScreen {
             alert: None,
             cleanup_selection: Value::Null,
             catalog: Catalog::default(),
+            model_sort: "recommended".to_owned(),
             devices: Vec::new(),
             test: None,
             form: Form::default(),
@@ -129,6 +134,7 @@ impl VoiceScreen {
         let input = input.clone();
         let text = input.read(cx).value().trim().to_owned();
         match id {
+            SEARCH => {}
             CUE => {
                 if text != self.model.correction_word {
                     self.dispatch(
@@ -630,18 +636,58 @@ impl VoiceScreen {
     }
 
     fn models_row(&self, cx: &mut Context<Self>) -> SettingsRow {
+        let colors = &self.theme.colors;
+        let search = self.inputs.get(SEARCH).map(|(input, _)| input.clone());
+        let query = search
+            .as_ref()
+            .map(|input| input.read(cx).value().to_string())
+            .unwrap_or_default();
+        let found = browser::browse(&self.model.models, &query, &self.model_sort);
+        // The one in use stays in the list when the search leaves it out.
+        let in_use = self.model.models.iter().find(|it| it.state == "selected");
+        let pinned = in_use.filter(|it| !found.contains(it));
         let mut list = div()
-            .mt_3()
+            .id("voice-models-list")
+            .mt_2()
             .mb_2()
+            .max_h(px(384.))
+            .overflow_y_scroll()
             .rounded(self.theme.sizes.radius_lg)
             .border_1()
-            .border_color(self.theme.colors.border)
-            .flex()
-            .flex_col();
-        for (index, model) in self.model.visible_models().iter().enumerate() {
+            .border_color(colors.border);
+        if found.is_empty() {
+            let none = div().px_3().py_3().text_sm();
+            list = list.child(
+                none.text_color(colors.muted_foreground)
+                    .child(copy::NO_MODELS_MATCH),
+            );
+        }
+        for (index, model) in pinned.into_iter().chain(found).enumerate() {
             list = list.child(self.model_card(model, index == 0, cx));
         }
-        SettingsRow::new("voice-models-row", copy::MODELS).child(list)
+        let sorts = browser::sorts();
+        let label = sorts.iter().find(|(value, _)| *value == self.model_sort);
+        let label = label.map_or("", |(_, label)| label.as_str());
+        let sort = Choice::new("voice-model-sort", self.model_sort.clone())
+            .aria_label(copy::SORT_AND_FILTER.replace("{sort}", label))
+            .options(sorts.clone())
+            .tall()
+            .on_pick(
+                cx.listener(|this, value: &SharedString, _: &mut Window, cx| {
+                    this.model_sort = value.to_string();
+                    cx.notify();
+                }),
+            );
+        let field = search.map(|input| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(InputField::new(SEARCH, input).aria_label(copy::SEARCH_TRANSCRIPTION_MODELS))
+        });
+        let tools = div().mt_3().flex().gap_2().children(field).child(sort);
+        SettingsRow::new("voice-models-row", copy::MODELS)
+            .child(tools)
+            .child(list)
     }
 
     fn advanced_rows(&self, section: SettingsSection, cx: &mut Context<Self>) -> SettingsSection {
@@ -1026,6 +1072,8 @@ impl Render for VoiceScreen {
                     cx,
                 );
                 let cleanup = self.cleanup_section(window, cx);
+                // Before the transcription section, whose model list reads it.
+                self.input(SEARCH, copy::SEARCH_MODELS, String::new(), window, cx);
                 let mut dictionary =
                     SettingsSection::new("voice-dictionary", copy::DICTIONARY).child(shared);
                 if self.server_ready {

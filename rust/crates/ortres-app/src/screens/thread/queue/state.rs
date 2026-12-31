@@ -1,7 +1,7 @@
 //! The messages that wait for their turn: sending one now, removing it, and rewriting it in the
 //! box, from `QueuedRunsControl.tsx` and `useQueuedRunEdit.ts`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -23,6 +23,7 @@ use crate::screens::thread::composer::history::is_mention;
 use crate::screens::thread::composer::send::{SendError, upload_all};
 use crate::screens::thread::composer::state::{BoxId, Composer};
 use crate::screens::thread::composer::submit::length_notice;
+use crate::screens::thread::timeline::images::Picture;
 
 #[derive(Default)]
 pub struct Queue {
@@ -32,6 +33,8 @@ pub struct Queue {
     pub(super) show_all: bool,
     /// The messages of agents and automations that are open, by run.
     pub(super) open: HashSet<String>,
+    /// The pictures of queued messages, by attachment.
+    pub(super) pictures: HashMap<String, Picture>,
 }
 
 /// A queued message open in the box. Its text is a draft of its own, so the thread's stays.

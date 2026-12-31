@@ -2,6 +2,7 @@
 //! `VoiceSettingsPanel.tsx`.
 //! The running app reads preferences and the server; `fixture.json` is for tests and pictures.
 
+mod browser;
 mod catalog;
 mod cloud;
 mod live;
@@ -103,6 +104,10 @@ pub struct SpeechModel {
     pub streaming: bool,
     pub translation: bool,
     pub downloaded: Option<u64>,
+    pub description: String,
+    /// Words wrong in a hundred of English, where it was measured.
+    pub error_percent: Option<f64>,
+    pub seconds_per_30s: Option<f64>,
 }
 
 /// One entry of a dictionary, as `SpeechCustomWords` stores it.
@@ -145,7 +150,6 @@ pub struct VoiceModel {
     pub correction_word: String,
     pub cleanup_separate_model: bool,
     pub advanced_open: bool,
-    pub visible_rows: usize,
 }
 
 impl Default for VoiceModel {
@@ -175,7 +179,6 @@ impl Default for VoiceModel {
             correction_word: String::new(),
             cleanup_separate_model: false,
             advanced_open: false,
-            visible_rows: 8,
         }
     }
 }
@@ -266,6 +269,9 @@ impl VoiceModel {
                     streaming: flag(item, "streaming", false),
                     translation: flag(item, "translation", false),
                     downloaded: item.get("downloaded").and_then(Value::as_u64),
+                    description: text(item, "description", ""),
+                    error_percent: item.get("errorPercent").and_then(Value::as_f64),
+                    seconds_per_30s: item.get("secondsPer30s").and_then(Value::as_f64),
                 })
                 .collect(),
             streaming: flag(settings, "speechStreaming", true),
@@ -316,11 +322,6 @@ impl VoiceModel {
 
     pub fn selected_model(&self) -> Option<&SpeechModel> {
         self.models.iter().find(|model| model.state == "selected")
-    }
-
-    pub fn visible_models(&self) -> &[SpeechModel] {
-        let end = self.models.len().min(self.visible_rows);
-        &self.models[..end]
     }
 
     pub fn download_percent(model: &SpeechModel) -> u64 {

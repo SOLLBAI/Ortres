@@ -289,7 +289,9 @@ impl Composer {
     }
 
     fn escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.is_open() {
+        if self.voice.is_busy() {
+            self.cancel_voice(cx);
+        } else if self.menu.is_open() {
             self.menu.dismiss();
             cx.notify();
         } else if self.queue.editing.is_some() {
@@ -479,7 +481,10 @@ impl Composer {
                     .justify_end()
                     .children(pickers),
             )
-            .children(self.draw_voice(cx))
+            .children({
+                self.voice.drawn = true;
+                self.draw_voice(cx)
+            })
             .child(actions)
             .into_any_element()
     }

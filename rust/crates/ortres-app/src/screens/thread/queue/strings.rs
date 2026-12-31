@@ -13,6 +13,7 @@ pub const EDIT_TIP: &str = "Edit in the composer";
 pub const REMOVE: &str = "Remove queued message";
 pub const REMOVE_TIP: &str = "Remove from queue";
 pub const MOVE_TO_FRONT: &str = "Move this command to the front of the queue";
+pub const SAVING: &str = "Saving";
 pub const SHOW_LESS: &str = "Show fewer";
 
 pub const REMOVE_FAILED: &str = "An error occurred.";

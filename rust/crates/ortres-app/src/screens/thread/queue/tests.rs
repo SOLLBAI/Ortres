@@ -29,6 +29,33 @@ impl Render for Shown {
 }
 
 #[gpui_kit::test]
+fn a_message_sent_behind_a_turn_is_shown_while_it_is_saved(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+        connect(config(), cx).unwrap();
+    });
+    let window = cx.add_window(|window, cx| {
+        let made = composer(Some(&json!({})), window, cx);
+        write(&made, "and then this", window, cx);
+        made.update(cx, |composer, cx| {
+            let draft = composer.draft(&BoxId::Thread, window, cx);
+            draft.start_sending(window, cx);
+            if let Some(sending) = &mut draft.sending {
+                sending.queued = true;
+            }
+        });
+        Shown(Part::of(made, Composer::draw_queue, cx))
+    });
+    cx.run_until_parked();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("queued-saving").is_some());
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn a_queued_message_of_an_agent_is_folded_behind_its_sender(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);

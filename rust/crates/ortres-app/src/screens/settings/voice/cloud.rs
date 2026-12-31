@@ -4,9 +4,12 @@
 
 use std::time::Duration;
 
+use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::component::Icon;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -17,7 +20,7 @@ use crate::screens::thread::voice::destination::{self, Destination, Provider};
 use crate::screens::thread::voice::{DESTINATION, api};
 use crate::theme::Theme;
 use crate::ui::input::input_state;
-use crate::ui::{Button, ButtonSize, ButtonVariant, Choice, InputField};
+use crate::ui::{Button, ButtonSize, ButtonVariant, InputField};
 
 struct Setup {
     environment: String,
@@ -34,6 +37,9 @@ struct Setup {
     models_failed: bool,
     model: String,
     key: Entity<InputState>,
+    /// The words typed to find an OpenRouter model.
+    search: Entity<InputState>,
+    _searched: Subscription,
     remove: bool,
     busy: bool,
     error: bool,
@@ -56,8 +62,14 @@ pub fn open(environment: String, provider: Provider, window: &mut Window, cx: &m
     };
     let key = input_state(window, cx, copy::ENTER_KEY);
     key.update(cx, |state, cx| state.set_masked(true, window, cx));
+    let search = input_state(window, cx, copy::SEARCH_TRANSCRIPTION_MODELS);
     let body = cx.new(|cx| {
         let typed = cx.subscribe(&key, |_, _, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                cx.notify();
+            }
+        });
+        let searched = cx.subscribe(&search, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
             }
@@ -78,6 +90,8 @@ pub fn open(environment: String, provider: Provider, window: &mut Window, cx: &m
             busy: false,
             error: false,
             _typed: typed,
+            search,
+            _searched: searched,
         };
         setup.load_key(cx);
         setup.load_models(cx);
@@ -126,6 +140,56 @@ impl Setup {
                 Err(_) => this.key_failed = true,
             },
         );
+    }
+
+    /// The web's combobox: the models whose name or id has the typed words.
+    fn model_picker(&self, models: &[(String, String)], cx: &mut Context<Self>) -> Div {
+        let theme = Theme::installed(cx);
+        let (colors, sizes) = (theme.colors, theme.sizes);
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        let mut list = div()
+            .id("voice-cloud-models")
+            .max_h(px(200.))
+            .overflow_y_scroll()
+            .p_1()
+            .rounded(sizes.radius_lg)
+            .border_1()
+            .border_color(colors.border);
+        let mut none = true;
+        for (id, name) in models.iter().filter(|model| matches(model, &query)) {
+            none = false;
+            let picked = id.clone();
+            list = list.child(
+                h_flex()
+                    .id(SharedString::from(format!("voice-cloud-model-{id}")))
+                    .justify_between()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded(sizes.radius_md)
+                    .text_sm()
+                    .cursor_pointer()
+                    .hover(move |row| row.bg(colors.accent))
+                    .child(div().min_w_0().truncate().child(name.clone()))
+                    .when(*id == self.model, |row| {
+                        row.child(Icon::new(IconName::Check).size(px(14.)).flex_none())
+                    })
+                    .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                        this.model.clone_from(&picked);
+                        cx.notify();
+                    })),
+            );
+        }
+        if none {
+            let row = div().px_2().py_1().text_sm();
+            list = list.child(
+                row.text_color(colors.muted_foreground)
+                    .child(copy::NO_CLOUD_MODELS_MATCH),
+            );
+        }
+        let field = InputField::new("voice-cloud-model-search", self.search.clone())
+            .aria_label(copy::OPENROUTER_MODEL);
+        v_flex().gap_1().child(field).child(list)
     }
 
     fn load_models(&mut self, cx: &mut Context<Self>) {
@@ -272,19 +336,7 @@ impl Render for Setup {
                 if routed {
                     panel = panel.child(div().child(copy::MODEL));
                     panel = match &self.models {
-                        Some(models) => {
-                            let choice = Choice::new("voice-cloud-model", self.model.clone())
-                                .options(models.clone())
-                                .width(400.)
-                                .aria_label(copy::OPENROUTER_MODEL)
-                                .on_pick(cx.listener(
-                                    |this, value: &SharedString, _: &mut Window, cx| {
-                                        this.model = value.to_string();
-                                        cx.notify();
-                                    },
-                                ));
-                            panel.child(choice)
-                        }
+                        Some(models) => panel.child(self.model_picker(models, cx)),
                         None if self.models_failed => panel.child(
                             footer_button(
                                 "voice-models-retry",
@@ -438,4 +490,9 @@ impl Render for Setup {
             }))
             .child(h_flex().justify_between().child(left).child(actions))
     }
+}
+
+/// Whether a model's name or id has the words, which are in lower case.
+fn matches((id, name): &(String, String), query: &str) -> bool {
+    name.to_lowercase().contains(query) || id.to_lowercase().contains(query)
 }

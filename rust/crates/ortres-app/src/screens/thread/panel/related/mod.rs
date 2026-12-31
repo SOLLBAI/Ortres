@@ -48,12 +48,7 @@ pub fn render(
     crate::screens::thread::page::render(shell, window, cx)
 }
 
-/// This part of the thread page (`thread/page.rs`), as a tab of its own.
-pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
-    Some(section(context, window, cx))
-}
-
-/// The same lists as sections of the thread details.
+/// The related threads and automations, as sections of the thread details.
 pub fn section(context: &Entity<ThreadContext>, _: &mut Window, cx: &mut App) -> AnyView {
     let context = context.clone();
     cx.new(|cx| RelatedView::new(context, cx)).into()

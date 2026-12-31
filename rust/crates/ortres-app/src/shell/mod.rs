@@ -50,14 +50,15 @@ use ortres_client::connection::ConnectionStatus;
 use serde_json::Value;
 
 use crate::app::own_server::{self, OwnServer, Waiting};
+use crate::app::quit_hold;
 use crate::live::Live;
 use crate::screens::plugins;
 use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::pull_requests::list::PullRequestList;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
-use crate::screens::thread::draft_id;
 use crate::screens::thread::page::{Layout, ThreadEvent, ThreadPage, thread_of};
+use crate::screens::thread::{draft_id, voice};
 use crate::screens::usage::UsageScreen;
 use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
@@ -103,6 +104,9 @@ pub struct Shell {
     account: Entity<account::Account>,
     plugins: Entity<plugins::Plugins>,
     _plugins: Subscription,
+    /// The capsule of a recording whose box is off screen, by the box it belongs to.
+    voice_indicator: Option<(EntityId, AnyView)>,
+    _voice: [Subscription; 2],
     /// The settings sidebar, made when Settings first opens.
     settings_nav: Option<Entity<settings_nav::SettingsNav>>,
     /// Holds the keyboard inside the sheet.
@@ -229,6 +233,13 @@ impl Shell {
             }
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
+        let voice_owner = voice::watch(cx, |_, cx| cx.notify());
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                voice::blurred(cx);
+            }
+        });
+        let _voice = [voice_owner, activation];
         // The title bar's layout buttons show what is open.
         cx.observe_global::<Layout>(|_, cx| cx.notify()).detach();
         let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
@@ -267,6 +278,8 @@ impl Shell {
             plugins,
             _plugins,
             settings_nav: None,
+            voice_indicator: None,
+            _voice,
             sheet_focus: cx.focus_handle(),
             in_sheet: false,
             under: None,
@@ -543,6 +556,10 @@ impl Shell {
         }
     }
 
+    fn on_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        voice::key_released(&event.keystroke.key, cx);
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.route().pathname().starts_with("/settings/")
             && self.settings_shortcut(event, window, cx)
@@ -550,6 +567,10 @@ impl Shell {
             return;
         }
         if event.keystroke.key == "escape" {
+            if let Some(owner) = voice::owner(cx).filter(|owner| owner.read(cx).voice.is_busy()) {
+                owner.update(cx, |composer, cx| composer.cancel_voice(cx));
+                return;
+            }
             if self.open_menu.is_some() {
                 self.open_menu = None;
                 cx.notify();
@@ -573,6 +594,14 @@ impl Shell {
             self.shortcut_context(window.has_focused_input(cx)),
             self.is_mac,
         ) {
+            if command == "composer.dictation" {
+                // A held key repeats, and a repeat must not end what the press started.
+                let taken = event.is_held
+                    || voice::pressed(&event.keystroke.key, event.keystroke.modifiers, cx);
+                if taken {
+                    return;
+                }
+            }
             match search::mode_of(command) {
                 Some(mode) => self.toggle_search(mode, window, cx),
                 None if self.run_page_command(command, window, cx) => {}
@@ -1558,6 +1587,10 @@ impl Render for Shell {
             let show_thread_sidebar = show_sidebar && shown.shows_thread_sidebar();
             let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, window, cx));
             let main = match registry::screen_for_route(&shown) {
+                // The home screen has nothing to work with while no computer is connected.
+                _ if shown.pathname() == "/" && own_server::is_off_and_alone(cx) => {
+                    render_off(&theme)
+                }
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_not_found(&theme, cx),
             };
@@ -1583,7 +1616,15 @@ impl Render for Shell {
             .id("shell-root")
             .relative()
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down));
+            .capture_key_down(quit_hold::key_down)
+            .capture_key_up(quit_hold::key_up)
+            .on_modifiers_changed(quit_hold::modifiers_changed)
+            .on_key_down(cx.listener(Self::on_key_down))
+            // Before the field with the keyboard, which may keep the release to itself.
+            .capture_key_up(cx.listener(Self::on_key_up))
+            .on_modifiers_changed(cx.listener(|_, event: &ModifiersChangedEvent, _, cx| {
+                voice::modifiers_changed(event.modifiers, cx);
+            }));
         if let Some(recovery) = crate::screens::welcome::recovery(&theme, cx) {
             return root.child(self.window_bar(&theme)).child(recovery);
         }
@@ -1600,7 +1641,25 @@ impl Render for Shell {
                 .children(sheet)
                 .children(search)
         };
-        root.children(themes::overlay(cx))
+        // Drawn after the page, which says whether it shows the recording itself.
+        voice::cover(on_sheet, cx);
+        let indicator = voice::owner(cx).map(|owner| {
+            let id = owner.entity_id();
+            match &self.voice_indicator {
+                Some((held, view)) if *held == id => view.clone(),
+                _ => {
+                    let view = voice::indicator(owner, cx);
+                    self.voice_indicator = Some((id, view.clone()));
+                    view
+                }
+            }
+        });
+        if indicator.is_none() {
+            self.voice_indicator = None;
+        }
+        root.children(indicator)
+            .children(themes::overlay(cx))
+            .children(quit_hold::overlay(&theme, cx))
     }
 }
 
@@ -1637,6 +1696,28 @@ fn render_waiting(waiting: Waiting, theme: &Theme) -> AnyElement {
                     .on_click(|_, _, cx| own_server::retry(cx)),
             ),
     };
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .bg(theme.colors.background)
+        .child(empty)
+        .into_any_element()
+}
+
+/// The user turned this computer's server off and has no other one.
+fn render_off(theme: &Theme) -> AnyElement {
+    let empty = Empty::new("own-server-off")
+        .title(own_server::OFF_TITLE)
+        .description(own_server::OFF_NOTE)
+        .action(
+            Button::new("own-server-off-open")
+                .label(own_server::OFF_ACTION)
+                .size(ButtonSize::Sm)
+                .on_click(|_, _, cx| navigate("/settings/connections", cx)),
+        );
     v_flex()
         .flex_1()
         .min_h_0()

@@ -5,9 +5,11 @@
 //! [`local_server::KEEP_ARGUMENT`], so a version's folder needs `ortresd` beside the app and no
 //! second program.
 
+pub mod activation;
 pub mod instance;
 pub mod local_server;
 pub mod own_server;
+pub mod quit_hold;
 mod start;
 pub mod tray;
 pub mod update;
