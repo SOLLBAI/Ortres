@@ -82,6 +82,13 @@ impl Session {
         }
     }
 
+    /// `shortModelLabel`: a routed model id such as "router/vendor/model" reads as its
+    /// last part.
+    pub fn short_model(&self) -> &str {
+        let model = self.model.trim();
+        model.rsplit('/').next().unwrap_or(model)
+    }
+
     /// The line under the member's name.
     pub fn detail(&self, state: SessionState, team: &str, thread: Option<&Value>) -> String {
         match state {
@@ -95,7 +102,7 @@ impl Session {
                 let title = thread.map(|thread| text(thread, "title").trim());
                 match title.filter(|title| !title.is_empty() && *title != given) {
                     Some(title) => title.to_owned(),
-                    None if !self.model.trim().is_empty() => self.model.trim().to_owned(),
+                    None if !self.model.trim().is_empty() => self.short_model().to_owned(),
                     None if !self.runtime.is_empty() => self.runtime.clone(),
                     None => s::IDLE.to_owned(),
                 }

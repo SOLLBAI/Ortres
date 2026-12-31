@@ -237,11 +237,17 @@ impl TeamTasks {
             .flex()
             .flex_col()
             .gap_1()
-            .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(with(
-                &with(s::DONE_OF, "done", &done.to_string()),
-                "count",
-                &count.to_string(),
-            )))
+            .child(
+                div()
+                    .text_xs()
+                    .line_height(px(16.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(with(
+                        &with(s::DONE_OF, "done", &done.to_string()),
+                        "count",
+                        &count.to_string(),
+                    )),
+            )
             .child(
                 div()
                     .h(px(4.))
@@ -320,6 +326,7 @@ impl TeamTasks {
             .pl(px(2.))
             .pr_2()
             .text_size(theme.typography.text_3xs)
+            .line_height(px(14.))
             .map(|this| {
                 if selected {
                     this.border_color(colors.primary.opacity(0.5))
@@ -475,6 +482,7 @@ impl TeamTasks {
                     .pt_2()
                     .pb(px(6.))
                     .text_size(theme.typography.text_4xs)
+                    .line_height(px(8.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(colors.muted_foreground)
                     .child(s::column(stage))

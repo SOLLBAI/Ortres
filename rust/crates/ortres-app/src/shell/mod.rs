@@ -48,6 +48,7 @@ use serde_json::Value;
 use crate::app::own_server::{self, OwnServer, Waiting};
 use crate::live::Live;
 use crate::screens::pull_requests::detail::PullRequestScreen;
+use crate::screens::pull_requests::list::PullRequestList;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
 use crate::screens::thread::page::{Layout, ThreadEvent, ThreadPage, thread_of};
@@ -558,6 +559,14 @@ impl Shell {
             if let Some(page) = page.filter(|_| !window.has_focused_input(cx)) {
                 page.update(cx, |page, cx| page.run_command(command, cx));
             }
+            return true;
+        }
+        if (command == "pullRequest.copyNumber" || command.starts_with("rightPanel."))
+            && let Some(page) = main
+                .clone()
+                .and_then(|page| page.downcast::<PullRequestList>().ok())
+        {
+            page.update(cx, |page, cx| page.run_command(command, cx));
             return true;
         }
         if command == "pullRequest.copyNumber" {
@@ -1113,6 +1122,21 @@ impl Shell {
         true
     }
 
+    /// Screens read the environment of the thread or project shown, and otherwise the app's own.
+    fn focus_environment(&self, cx: &App) {
+        let Some(live) = Live::get(cx) else {
+            return;
+        };
+        // A sheet shows the own server's settings, whatever lies under it.
+        let route = Some(self.route()).filter(|route| !route.is_app_modal_page());
+        let thread = route.and_then(Route::thread_target);
+        let named = match thread {
+            Some(ThreadRouteTarget::Server { environment_id, .. }) => Some(environment_id),
+            _ => route.and_then(|route| route.query("environment")),
+        };
+        live.focus(named.as_deref());
+    }
+
     /// The modal route on its sheet.
     fn render_sheet(
         &mut self,
@@ -1396,6 +1420,7 @@ impl Render for Shell {
         let theme = self.theme.clone();
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
+        self.focus_environment(cx);
         // Settings and Usage lie on a sheet over the page that opened them.
         let on_sheet = route.pathname().starts_with("/settings/") || route.pathname() == "/usage";
         if on_sheet != self.in_sheet {

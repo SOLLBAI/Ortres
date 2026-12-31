@@ -327,6 +327,7 @@ impl TeamTasks {
                         .flex_col()
                         .gap(px(2.))
                         .text_size(small)
+                        .line_height(px(14.))
                         .text_color(colors.muted_foreground)
                         .children(details),
                 )
@@ -370,6 +371,7 @@ impl TeamTasks {
             .items_center()
             .gap(px(6.))
             .text_size(theme.typography.text_3xs)
+            .line_height(px(14.))
             .text_color(theme.colors.muted_foreground)
             .children(card.place.map(|place| {
                 div()

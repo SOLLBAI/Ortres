@@ -1,8 +1,10 @@
 //! Settings → Environments (S2, #4166): the list view of `ConnectionsSettings.tsx`,
 //! `SavedEnvironmentRows.tsx`, `LinkedEnvironmentsSettings.tsx` and `LoadBalancingSettings.tsx`.
-//! Ortres Connect and SSH need transports that `ortres-client` does not have.
+//! Ortres Connect is left out because the web app of this fork has no sign-in for it, and SSH
+//! because `ortres-client` has no such transport.
 
 mod add;
+mod diagnosis;
 mod link;
 mod rules;
 pub mod strings;
@@ -18,6 +20,10 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::connection::ConnectionStatus;
+use ortres_client::supervisor::reducer::{
+    ConnectionAttemptError, ConnectionTransientReason, NetworkStatus, SupervisorConnectionPhase,
+    SupervisorConnectionState,
+};
 use serde_json::{Value, json};
 
 use super::connected::Notice;
@@ -30,6 +36,7 @@ use crate::ui::{
 };
 
 pub use add::{Added, PairingForm};
+use diagnosis::{Diagnosis, Hop, diagnose, is_unsupported, retrying, security};
 use link::{LinkDialog, Linked, Machine};
 use rules::{
     Health, KINDS, Link, Scopes, detected_kind, link_urls, load_preference, machine_kind, mcp_url,
@@ -53,6 +60,7 @@ struct Place {
     is_saved: bool,
     /// `None` is switched off.
     status: Option<ConnectionStatus>,
+    state: Option<SupervisorConnectionState>,
     config: Option<Arc<Value>>,
     permission: PermissionStatus,
 }
@@ -68,6 +76,12 @@ impl Place {
             PermissionStatus::Unknown => true,
             PermissionStatus::Granted(scopes) => scopes.iter().any(|held| held == scope),
         }
+    }
+
+    fn diagnosis(&self) -> Option<Diagnosis> {
+        let config = self.config.as_deref().unwrap_or(&Value::Null);
+        let version = config["environment"]["serverVersion"].as_str();
+        diagnose(&self.label, self.state.as_ref()?, version)
     }
 
     fn shows_links(&self) -> bool {
@@ -95,6 +109,7 @@ fn places(cx: &App) -> Vec<Place> {
             address,
             is_saved,
             status: environment.as_ref().map(|it| it.status()),
+            state: environment.as_ref().and_then(|it| it.connection_state()),
             permission: environment.map_or(PermissionStatus::Unknown, |it| it.permission_status()),
             config: config.clone(),
         }
@@ -164,6 +179,8 @@ pub struct ConnectionsScreen {
     notice: Option<Notice>,
     routes_open: HashSet<String>,
     permissions_open: HashSet<String>,
+    diagnosis_open: HashSet<String>,
+    countdown: Option<Task<()>>,
     permissions: HashMap<String, Permissions>,
     links: HashMap<String, Links>,
     /// Links being forgotten: the connection and the other machine.
@@ -183,6 +200,8 @@ impl ConnectionsScreen {
             notice: None,
             routes_open: HashSet::new(),
             permissions_open: HashSet::new(),
+            diagnosis_open: HashSet::new(),
+            countdown: None,
             permissions: HashMap::new(),
             links: HashMap::new(),
             forgetting: HashSet::new(),
@@ -211,6 +230,7 @@ impl ConnectionsScreen {
         }
         self.now = now();
         let places = places(cx);
+        self.count_down(&places, cx);
         let connected = |key: &String| {
             let place = places.iter().find(|it| it.key == *key);
             place.is_some_and(Place::is_connected)
@@ -228,6 +248,39 @@ impl ConnectionsScreen {
                 self.load_permissions(place.key.clone(), cx);
             }
         }
+    }
+
+    /// Draws the seconds to the next attempt while one is waited for.
+    fn count_down(&mut self, places: &[Place], cx: &mut Context<Self>) {
+        let retries = places.iter().filter_map(|it| it.state.as_ref()?.retry_at);
+        let last = retries.max().and_then(|at| i64::try_from(at).ok());
+        self.countdown = last.filter(|at| *at > self.now).map(|at| {
+            cx.spawn(async move |this, cx| {
+                while now() < at {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    let drawn = this.update(cx, |this, cx| {
+                        this.now = now();
+                        cx.notify();
+                    });
+                    if drawn.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
+    fn retry(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(data) = Live::get(cx).and_then(Live::data) {
+            data.retry(Some(key));
+        }
+    }
+
+    fn toggle_diagnosis(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.diagnosis_open.remove(key) {
+            self.diagnosis_open.insert(key.to_owned());
+        }
+        cx.notify();
     }
 
     fn load_links(&mut self, key: String, cx: &mut Context<Self>) {
@@ -486,8 +539,22 @@ impl ConnectionsScreen {
     fn environment(&self, place: &Place, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let (key, label) = (&place.key, &place.label);
         let is_on = place.status.is_some();
-        let (state, is_fault) = status(place.status.as_ref());
+        let unsupported = place.state.as_ref().is_some_and(is_unsupported);
+        let (state, is_fault) = if unsupported {
+            (copy::UNSUPPORTED.to_owned(), false)
+        } else {
+            status(place.status.as_ref())
+        };
         let address = place.address.clone().unwrap_or_default();
+        let diagnosis = place.diagnosis();
+        // The headline below names the failure in full.
+        let state = diagnosis.is_none().then_some(state);
+        let secured = place.is_connected().then(|| security(&address)).flatten();
+        let said: Vec<&str> = [Some(address.as_str()), state.as_deref(), secured]
+            .into_iter()
+            .flatten()
+            .collect();
+        let said = said.join(" · ");
         let (routes, permissions) = (
             self.routes_open.contains(key),
             self.permissions_open.contains(key),
@@ -501,8 +568,10 @@ impl ConnectionsScreen {
                 div()
                     .min_w_0()
                     .truncate()
-                    .when(is_fault, |it| it.text_color(theme.colors.destructive))
-                    .child(format!("{address} · {state}")),
+                    .when(is_fault && diagnosis.is_none(), |it| {
+                        it.text_color(theme.colors.destructive)
+                    })
+                    .child(said),
             )
             .child("·")
             .child(fold_button(
@@ -554,6 +623,7 @@ impl ConnectionsScreen {
         let kind = machine_kind(place.config.as_deref());
         row(&kind, label, !is_on, subtitle, theme)
             .child(controls)
+            .children(diagnosis.map(|it| self.diagnosis(place, it, theme, cx)))
             .when(routes || permissions, |it| {
                 it.child(
                     div()
@@ -569,6 +639,155 @@ impl ConnectionsScreen {
                         }),
                 )
             })
+    }
+
+    /// `ConnectionDiagnosisSummary` and, opened, `ConnectionDiagnosisPanel`.
+    fn diagnosis(
+        &self,
+        place: &Place,
+        diagnosis: Diagnosis,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let key = &place.key;
+        let is_open = self.diagnosis_open.contains(key);
+        let (retry_at, attempt) = place
+            .state
+            .as_ref()
+            .map_or((None, 0), |state| (state.retry_at, state.attempt));
+        let progress = [
+            retry_at.map(|at| retrying(at, self.now)),
+            (attempt > 0).then(|| copy::attempt(attempt)),
+        ];
+        let progress = progress.into_iter().flatten();
+        let toggled = key.clone();
+        div()
+            .w_full()
+            .pl(px(28.))
+            .text_xs()
+            .child(
+                div()
+                    .text_color(theme.colors.destructive)
+                    .child(diagnosis.headline.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .text_color(theme.colors.muted_foreground)
+                    .children(progress.map(|it| format!("{it} ·")))
+                    .child(fold_button(
+                        format!("diagnosis-{key}"),
+                        copy::DETAILS,
+                        is_open,
+                        theme,
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.toggle_diagnosis(&toggled, cx);
+                        }),
+                    )),
+            )
+            .when(is_open, |it| {
+                it.child(self.diagnosis_panel(place, diagnosis, theme, cx))
+            })
+    }
+
+    fn diagnosis_panel(
+        &self,
+        place: &Place,
+        diagnosis: Diagnosis,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let (foreground, muted) = (theme.colors.foreground, theme.colors.muted_foreground);
+        let failed = theme.colors.destructive;
+        let hops = diagnosis.hops.iter().map(|(label, hop)| {
+            let (mark, note, color) = match hop {
+                Hop::Failed => ("✕", copy::FAILED, failed),
+                Hop::Unchecked => ("–", copy::NOT_CHECKED, muted),
+            };
+            div()
+                .flex()
+                .gap_2()
+                .text_color(color)
+                .child(div().w_3().text_center().child(mark))
+                .child(label.clone())
+                .child(note)
+        });
+        let steps = diagnosis
+            .steps
+            .iter()
+            .enumerate()
+            .map(|(at, step)| div().pl_1().child(format!("{}. {step}", at + 1)));
+        let facts = diagnosis.facts.iter().map(|(label, value)| {
+            div()
+                .flex()
+                .gap_3()
+                .child(div().flex_none().w(px(96.)).child(*label))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .text_color(foreground)
+                        .child(value.clone()),
+                )
+        });
+        let (key, text) = (place.key.clone(), diagnosis.text(&place.label));
+        let action = |id: String, label: &'static str| {
+            Button::new(id)
+                .label(label)
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .mt_2()
+            .pt_2()
+            .border_t_1()
+            .border_color(theme.colors.border.opacity(0.5))
+            .child(div().flex().flex_col().gap_0p5().children(hops))
+            .child(
+                div()
+                    .text_color(muted)
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(foreground)
+                            .child(copy::WHAT_TO_TRY),
+                    )
+                    .children(steps),
+            )
+            .child(
+                div()
+                    .font_family(theme.typography.code_font_family.clone())
+                    .text_color(muted)
+                    .children(facts),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        action(format!("retry-{key}"), copy::RETRY_NOW).on_click(cx.listener(
+                            move |this, _: &ClickEvent, _, cx| {
+                                this.retry(&key, cx);
+                            },
+                        )),
+                    )
+                    .child(
+                        action(
+                            format!("copy-diagnosis-{}", place.key),
+                            copy::COPY_DIAGNOSTICS,
+                        )
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                        }),
+                    ),
+            )
     }
 
     fn menu(&self, place: &Place, cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -1181,10 +1400,11 @@ impl ConnectionsScreen {
             address: Some(address.to_owned()),
             is_saved: key != LOCAL_ENVIRONMENT,
             status,
+            state: None,
             config: (!config.is_null()).then(|| Arc::new(config.clone())),
             permission: PermissionStatus::Unknown,
         };
-        this.recorded = Some(vec![
+        let mut places = vec![
             place(
                 LOCAL_ENVIRONMENT,
                 "http://127.0.0.1:3773",
@@ -1216,7 +1436,23 @@ impl ConnectionsScreen {
                 &Value::Null,
                 "Old desktop",
             ),
-        ]);
+        ];
+        places[2].state = Some(SupervisorConnectionState {
+            desired: true,
+            network: NetworkStatus::Unknown,
+            phase: SupervisorConnectionPhase::Backoff,
+            stage: None,
+            attempt: 3,
+            generation: 0,
+            last_failure: Some(ConnectionAttemptError::Transient {
+                reason: ConnectionTransientReason::Network,
+                detail: "Connection refused".to_owned(),
+            }),
+            retry_at: None,
+            refused_route_ids: Vec::new(),
+        });
+        this.recorded = Some(places);
+        this.diagnosis_open.insert("laptop".to_owned());
         this.now =
             ortres_shared::date_parse::date_parse("2026-09-03T12:00:00.000Z").unwrap_or_default();
         let links = serde_json::from_value(recorded["links"].clone()).unwrap_or_default();

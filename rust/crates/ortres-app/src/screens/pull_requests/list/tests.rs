@@ -263,3 +263,24 @@ fn a_number_outranks_a_title_and_a_hidden_match_says_so() {
     assert_eq!(model::match_score(&entries[0], "rain barrel"), 80);
     assert!(model::matched_elsewhere(&entries[0], "tomatoes"));
 }
+
+#[test]
+fn a_saved_view_keeps_the_search_and_its_name_is_single() {
+    let search = Search {
+        involvement: "reviewing".to_owned(),
+        labels: vec!["b".to_owned(), "a".to_owned()],
+        query: "fix".to_owned(),
+        ..Search::default()
+    };
+    let kept = Search::from_preferences(&search.preferences());
+    assert_eq!(kept.preferences(), search.preferences());
+    assert_eq!(kept.labels, ["a", "b"]);
+    let views = [super::views::SavedView {
+        id: "one".to_owned(),
+        name: "Mine".to_owned(),
+        preferences: search.preferences(),
+    }];
+    assert!(super::views::name_error(" mine ", &views, None).is_some());
+    assert_eq!(super::views::name_error("mine", &views, Some("one")), None);
+    assert!(super::views::name_error("  ", &views, None).is_some());
+}

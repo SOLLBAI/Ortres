@@ -194,3 +194,51 @@ fn saved_environments_are_replaced_in_place_and_a_broken_file_is_kept() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
     std::fs::remove_dir_all(&folder).unwrap();
 }
+
+fn server(id: &str) -> Arc<Named> {
+    Arc::new(Named(id.to_owned()))
+}
+
+/// A server that only says who it is.
+struct Named(String);
+
+impl EnvironmentTransport for Named {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
+    }
+    fn server_config(&self) -> Option<Arc<Value>> {
+        Some(Arc::new(
+            json!({ "environment": { "environmentId": self.0 } }),
+        ))
+    }
+    fn call(&self, _: String, _: Value) -> Reply<Value> {
+        let id = self.0.clone();
+        Box::pin(async move { Ok(json!(id)) })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+#[test]
+fn the_page_shown_picks_the_environment_and_a_request_keeps_it() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server("own"), None);
+    data.add_transport("other", server("other"), None);
+
+    data.focus(Some("other"));
+    let held = data.pinned();
+    data.focus(Some("own"));
+
+    assert_eq!(data.active_id().as_deref(), Some(LOCAL_ENVIRONMENT));
+    assert_eq!(held.active_id().as_deref(), Some("other"));
+    assert_eq!(
+        data.environment(Some("own")).unwrap().id(),
+        LOCAL_ENVIRONMENT
+    );
+    data.focus(None);
+    assert_eq!(data.active_id().as_deref(), Some(LOCAL_ENVIRONMENT));
+}
