@@ -1104,7 +1104,7 @@ fn reads_the_servers_settings_and_keeps_only_references() {
     });
     let model = SecretsModel::from_config(&config, true);
     let labels: Vec<String> = model
-        .uses("work")
+        .uses_for("work")
         .into_iter()
         .map(|found| found.label)
         .collect();
@@ -1121,9 +1121,9 @@ fn reads_the_servers_settings_and_keeps_only_references() {
         );
     }
     assert!(!format!("{model:?}").contains("typed-value"));
-    assert!(!model.environment.needs_update());
-    assert!(!model.read_only());
-    assert!(SecretsModel::from_config(&config, false).read_only());
+    assert!(matches!(model.state(), SecretsScreenState::Loaded { .. }));
+    assert!(model.can_edit());
+    assert!(!SecretsModel::from_config(&config, false).can_edit());
 }
 
 #[test]
