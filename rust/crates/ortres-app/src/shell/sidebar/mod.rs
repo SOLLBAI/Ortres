@@ -8,6 +8,7 @@ pub(crate) mod commands;
 mod groups;
 mod list;
 pub(crate) mod menu;
+mod merge;
 pub(crate) mod model;
 mod older;
 pub(crate) mod picker;
@@ -113,7 +114,10 @@ pub struct SidebarView {
     config: Option<Arc<Value>>,
     preferences: Value,
     connection: Option<ConnectionStatus>,
+    /// The app's own environment.
     environment_id: String,
+    /// The environments the rows come from.
+    sources: merge::Sources,
     can_read: bool,
     settings: Settings,
     list: List,
@@ -140,14 +144,6 @@ pub struct SidebarView {
     _tick: Option<Task<()>>,
 }
 
-fn same<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
-    match (a, b) {
-        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-        (None, None) => true,
-        _ => false,
-    }
-}
-
 impl SidebarView {
     fn empty(theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = input_state(window, cx, strings::SEARCH);
@@ -170,6 +166,7 @@ impl SidebarView {
             preferences: Value::Null,
             connection: None,
             environment_id: LOCAL_ENVIRONMENT.to_owned(),
+            sources: merge::Sources::default(),
             can_read: true,
             settings: Settings::default(),
             list: List::default(),
@@ -271,23 +268,20 @@ impl SidebarView {
         let Some(live) = Live::get(cx) else {
             return;
         };
-        let (shell, config) = (live.shell(), live.server_config());
+        let views = live.environments();
         let connection = live.connection();
         let preferences = live.preferences().values();
         let new_preferences = (*preferences != self.preferences).then(|| preferences.clone());
         let can_read = self.connection.is_none() || holds(cx, ORCHESTRATION_READ);
-        let changed = !same(&shell, &self.shell)
-            || (config.is_some() && !same(&config, &self.config))
-            || new_preferences.is_some();
+        let changed = self.sources.update(views) || new_preferences.is_some();
         if !changed && connection == self.connection && can_read == self.can_read {
             return;
         }
         self.connection = connection;
         self.can_read = can_read;
         if changed {
-            self.shell = shell;
-            // Settings stay while the connection is away, as the rows do.
-            self.config = config.or_else(|| self.config.take());
+            self.shell = self.sources.shell();
+            self.config = self.sources.own_config();
             if let Some(preferences) = new_preferences {
                 self.preferences = preferences;
             }
@@ -335,6 +329,7 @@ impl SidebarView {
                     snoozed_expanded: self.snoozed_expanded,
                     query: &self.query(cx),
                     open_thread: self.open_thread.as_deref(),
+                    machines: &self.sources.ids(),
                 },
                 self.now_ms,
                 strings::NO_PROJECT,
@@ -364,6 +359,17 @@ impl SidebarView {
         self.snapshot()?.projects.iter().find(|row| row.id() == id)
     }
 
+    /// The environment of a project or thread; recorded rows are the own one's.
+    fn environment_of(&self, id: &str) -> String {
+        let owner = self.sources.environment_of(id);
+        owner.unwrap_or(&self.environment_id).to_owned()
+    }
+
+    /// The server settings and capabilities that hold for a project or thread.
+    fn config_of(&self, id: &str) -> Option<&Value> {
+        self.sources.config_of(id).or(self.config.as_deref())
+    }
+
     /// Which thread the page beside the sidebar shows.
     pub fn set_open_thread(&mut self, thread_id: Option<&str>, cx: &mut Context<Self>) {
         if self.open_thread.as_deref() != thread_id {
@@ -383,7 +389,10 @@ impl SidebarView {
     fn open(&mut self, thread_id: &str, cx: &mut Context<Self>) {
         self.selected.clear();
         self.anchor = Some(thread_id.to_owned());
-        navigate(format!("/{}/{thread_id}", self.environment_id), cx);
+        navigate(
+            format!("/{}/{thread_id}", self.environment_of(thread_id)),
+            cx,
+        );
         cx.notify();
     }
 

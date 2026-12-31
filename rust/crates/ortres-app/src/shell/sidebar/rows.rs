@@ -17,6 +17,7 @@ use super::menu::{OnPick, Pick, fill, project_entries};
 use super::model::{Section, Status};
 use super::{MINUTE_MS, SidebarView, strings};
 use crate::theme::Theme;
+use crate::ui::Tooltip;
 use crate::ui::{
     ButtonSize, ButtonVariant, IconButton, InlineButton, InputField, InputSize, Tooltip,
 };
@@ -336,6 +337,19 @@ impl SidebarView {
             .into_any_element()
     }
 
+    /// The mark of a thread that runs on another machine, named on hover.
+    fn machine_mark(&self, id: &str) -> Option<impl IntoElement + use<>> {
+        let machine = SharedString::from(self.sources.machine_of(id)?.to_owned());
+        let color = self.theme.colors.sidebar_muted_foreground;
+        Some(
+            div()
+                .id(SharedString::from(format!("sidebar-machine-{id}")))
+                .aria_label(machine.clone())
+                .child(Icon::new(IconName::Server).size_3().text_color(color))
+                .tooltip(move |window, cx| Tooltip::new(machine.clone()).build(window, cx)),
+        )
+    }
+
     fn render_thread(
         &self,
         row: Stateful<Div>,
@@ -437,6 +451,7 @@ impl SidebarView {
                     .gap_1()
                     .justify_end()
                     .when(!is_woke, |end| end.min_w(px(ACTIONS_WIDTH)))
+                    .children(self.machine_mark(&thread.id))
                     .child(self.render_status(thread, label, tone, cx))
                     .child(
                         h_flex()

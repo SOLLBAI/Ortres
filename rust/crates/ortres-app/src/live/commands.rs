@@ -12,7 +12,7 @@ use ortres_client::connection::RpcError;
 use ortres_shared::date_parse::date_parse;
 use serde_json::{Value, json};
 
-use super::{Live, call};
+use super::{Live, call, call_in};
 use crate::data::{DataError, PermissionStatus};
 use crate::screens::snooze::iso_from_ms;
 
@@ -50,11 +50,21 @@ pub fn new_id() -> String {
 /// Sends one orchestration command; `command` has everything but its `commandId`.
 pub fn dispatch<V: 'static>(
     cx: &mut Context<V>,
+    command: Value,
+    done: impl FnOnce(&mut V, Result<Value, DataError>, &mut Context<V>) + 'static,
+) {
+    dispatch_in(cx, None, command, done);
+}
+
+/// [`dispatch`] to the environment `environment_id`.
+pub fn dispatch_in<V: 'static>(
+    cx: &mut Context<V>,
+    environment_id: Option<String>,
     mut command: Value,
     done: impl FnOnce(&mut V, Result<Value, DataError>, &mut Context<V>) + 'static,
 ) {
     command["commandId"] = new_id().into();
-    call(cx, DISPATCH_COMMAND, command, done);
+    call_in(cx, environment_id, DISPATCH_COMMAND, command, done);
 }
 
 /// Lets go of a thread's running agent, then goes on; a failure there does not hold `then` up
@@ -64,9 +74,20 @@ pub fn detach_sessions<V: 'static>(
     thread_id: String,
     then: impl FnOnce(&mut V, &mut Context<V>) + 'static,
 ) {
+    detach_sessions_in(cx, None, thread_id, then);
+}
+
+/// [`detach_sessions`] on the environment `environment_id`.
+pub fn detach_sessions_in<V: 'static>(
+    cx: &mut Context<V>,
+    environment_id: Option<String>,
+    thread_id: String,
+    then: impl FnOnce(&mut V, &mut Context<V>) + 'static,
+) {
     let request = json!({ "threadId": thread_id });
-    call(
+    call_in(
         cx,
+        environment_id.clone(),
         "orchestration.getThreadProjection",
         request,
         move |this, answer, cx| {
@@ -79,7 +100,7 @@ pub fn detach_sessions<V: 'static>(
                     "providerSessionId": session.get("id"),
                     "reason": "client-requested",
                 });
-                dispatch(cx, command, |_, _, _| {});
+                dispatch_in(cx, environment_id.clone(), command, |_, _, _| {});
             }
             then(this, cx);
         },

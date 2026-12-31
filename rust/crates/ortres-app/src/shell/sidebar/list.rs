@@ -142,6 +142,8 @@ pub struct View<'a> {
     pub snoozed_expanded: bool,
     pub query: &'a str,
     pub open_thread: Option<&'a str>,
+    /// Every connected environment, when there are several.
+    pub machines: &'a [String],
 }
 
 #[derive(Default)]
@@ -249,6 +251,7 @@ fn hidden_by_tags(threads: &[Row], hidden_tags: &[String]) -> HashSet<String> {
 fn visible_threads<'a>(
     threads: &'a [Row],
     environment_id: &str,
+    machines: &[String],
     settings: &Settings,
 ) -> Vec<&'a Row> {
     let hidden = settings
@@ -266,7 +269,8 @@ fn visible_threads<'a>(
         .filter(|thread| {
             // A task delegated here from a thread the list shows sits under that thread.
             let under_parent = thread.get("delegatedFrom").is_some_and(|from| {
-                field(from, "environmentId") == Some(environment_id)
+                field(from, "environmentId")
+                    .is_some_and(|id| id == environment_id || machines.iter().any(|it| it == id))
                     && field(from, "threadId").is_some_and(|id| live.contains(id))
             });
             model::is_listed(thread)
@@ -350,7 +354,7 @@ pub fn build(
         requests: model::subagent_requests(&snapshot.threads),
         now_ms,
     };
-    let all = visible_threads(&snapshot.threads, environment_id, settings);
+    let all = visible_threads(&snapshot.threads, environment_id, view.machines, settings);
     let (mut groups, group_of) = groups(
         &snapshot.projects,
         &all,

@@ -20,10 +20,10 @@ use super::menu::{BulkMenu, Entry, Pick, ThreadMenu, bulk_entries, thread_entrie
 use super::model::{self, field};
 use super::{Rename, SidebarView, Undo, groups, snooze, strings};
 use crate::data::{DataError, ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
-use crate::live::call;
+use crate::live::call_in;
 use crate::live::commands::{
-    Question, ask, ask_either, detach_sessions, dispatch, holds, notify, notify_failure, reason,
-    twelve_hour,
+    Question, ask, ask_either, detach_sessions_in, dispatch_in, holds, notify, notify_failure,
+    reason, twelve_hour,
 };
 use crate::screens::snooze::{SnoozeForm, iso_from_ms};
 use crate::shell::navigate;
@@ -152,7 +152,7 @@ impl SidebarView {
             return Vec::new();
         };
         let presets = snooze::presets(
-            self.config.as_deref(),
+            self.config_of(id),
             self.now_ms,
             twelve_hour(&self.preferences),
         );
@@ -182,7 +182,7 @@ impl SidebarView {
     /// The menu in the header of the thread's own page, which can search it.
     pub fn header_menu(&self, id: &str, cx: &App) -> Vec<Entry> {
         let presets = snooze::presets(
-            self.config.as_deref(),
+            self.config_of(id),
             self.now_ms,
             twelve_hour(&self.preferences),
         );
@@ -359,8 +359,9 @@ impl SidebarView {
             Pick::ProjectSettings => project_settings(thread.str("projectId"), cx),
             Pick::TurnIntoProject => {
                 let payload = json!({ "threadId": id });
-                call(
+                call_in(
                     cx,
+                    Some(self.environment_of(id)),
                     "projects.createFromThread",
                     payload,
                     move |_, answer, cx| match answer {
@@ -388,7 +389,7 @@ impl SidebarView {
             Pick::CopyThreadId => copy(Some(id), cx),
             Pick::CopyThread => {
                 let reference = ScopedThreadRef {
-                    environment_id: self.environment_id.clone(),
+                    environment_id: self.environment_of(id),
                     thread_id: id.to_owned(),
                 };
                 if let Ok(link) = hosted_thread_link(&reference, None) {
@@ -476,6 +477,10 @@ impl SidebarView {
         let project = beside.and_then(|thread| thread.str("projectId"));
         if let Some(project) = project {
             path.push_str(&format!("?project={}", encode(project)));
+            path.push_str(&format!(
+                "&environment={}",
+                encode(&self.environment_of(project))
+            ));
             for (name, key) in [("branch", "branch"), ("worktreePath", "worktreePath")] {
                 if let Some(value) = beside.and_then(|thread| thread.str(key)) {
                     path.push_str(&format!("&{name}={}", encode(value)));
@@ -495,7 +500,14 @@ impl SidebarView {
     ) {
         match pick {
             Pick::NewThread => match project_ids.first() {
-                Some(id) => navigate(format!("/new?project={}", encode(id)), cx),
+                Some(id) => {
+                    let environment = encode(&self.environment_of(id));
+                    let project = encode(id);
+                    navigate(
+                        format!("/new?project={project}&environment={environment}"),
+                        cx,
+                    );
+                }
                 None => navigate("/new", cx),
             },
             Pick::CopyPath => cx.write_to_clipboard(ClipboardItem::new_string(root.to_owned())),
@@ -511,16 +523,23 @@ impl SidebarView {
                         "projectId": id,
                         "pinned": pinned,
                     });
-                    call(cx, "projects.mutate", command, move |_, answer, cx| {
-                        if let Err(error) = answer {
-                            let title = if pinned {
-                                strings::FAILED_PIN_PROJECT
-                            } else {
-                                strings::FAILED_UNPIN_PROJECT
-                            };
-                            notify_failure(handle, title, &error, cx);
-                        }
-                    });
+                    let owner = Some(self.environment_of(id));
+                    call_in(
+                        cx,
+                        owner,
+                        "projects.mutate",
+                        command,
+                        move |_, answer, cx| {
+                            if let Err(error) = answer {
+                                let title = if pinned {
+                                    strings::FAILED_PIN_PROJECT
+                                } else {
+                                    strings::FAILED_UNPIN_PROJECT
+                                };
+                                notify_failure(handle, title, &error, cx);
+                            }
+                        },
+                    );
                 }
             }
             _ => {}
@@ -546,17 +565,23 @@ impl SidebarView {
     pub fn send(&mut self, id: &str, op: Op, window: AnyWindowHandle, cx: &mut Context<Self>) {
         let undo = self.thread(id).and_then(|thread| op.undo(thread));
         let id = id.to_owned();
-        dispatch(cx, op.payload(&id), move |this, answer, cx| match answer {
-            Ok(_) => {
-                if op == Op::Archive && this.open_thread.as_deref() == Some(id.as_str()) {
-                    navigate("/new", cx);
+        let owner = Some(self.environment_of(&id));
+        dispatch_in(
+            cx,
+            owner,
+            op.payload(&id),
+            move |this, answer, cx| match answer {
+                Ok(_) => {
+                    if op == Op::Archive && this.open_thread.as_deref() == Some(id.as_str()) {
+                        navigate("/new", cx);
+                    }
+                    if let Some((word, step)) = undo {
+                        this.offer_undo(word, id, step, cx);
+                    }
                 }
-                if let Some((word, step)) = undo {
-                    this.offer_undo(word, id, step, cx);
-                }
-            }
-            Err(error) => notify_failure(window, op.failure(), &error, cx),
-        });
+                Err(error) => notify_failure(window, op.failure(), &error, cx),
+            },
+        );
     }
 
     fn offer_undo(&mut self, word: &'static str, id: String, step: Op, cx: &mut Context<Self>) {
@@ -681,7 +706,7 @@ impl SidebarView {
         let path = orphaned_worktree(threads, id, deleted)?;
         let project_id = self.thread(id)?.str("projectId")?;
         let project = self.project(project_id)?;
-        let settings = self.config.as_ref()?.get("settings")?.as_object()?;
+        let settings = self.config_of(id)?.get("settings")?.as_object()?;
         let automatic = resolve_worktree_cleanup(settings, Some(project_id)).worktree_on_delete;
         if self.is_scratch(project) || automatic || !holds(cx, SOURCE_CONTROL_WRITE) {
             return None;
@@ -702,8 +727,7 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) {
         let families = self
-            .config
-            .as_ref()
+            .config_of(id)
             .and_then(|config| config.get("shellThreadFamilies").cloned());
         if families != Some(Value::Bool(true)) {
             self.ask_worktree(id, worktree, window, cx);
@@ -716,8 +740,9 @@ impl SidebarView {
         }
         let (id, handle) = (id.to_owned(), window.window_handle());
         let request = json!({ "worktreePath": worktree.path });
-        call(
+        call_in(
             cx,
+            Some(self.environment_of(&id)),
             "orchestration.getWorktreeThreadIds",
             request,
             move |this, answer, cx| {
@@ -790,7 +815,8 @@ impl SidebarView {
             self.delete_now(id, worktree, window, cx);
             return;
         }
-        detach_sessions(cx, id.clone(), move |this, cx| {
+        let owner = Some(self.environment_of(&id));
+        detach_sessions_in(cx, owner, id.clone(), move |this, cx| {
             this.delete_now(id, worktree, window, cx);
         });
     }
@@ -826,25 +852,33 @@ impl SidebarView {
         cx: &mut Context<Self>,
     ) {
         let next = self.fallback(&id);
-        dispatch(cx, Op::Delete.payload(&id), move |this, answer, cx| {
-            if let Err(error) = answer {
-                notify_failure(window, strings::FAILED_DELETE, &error, cx);
-                return;
-            }
-            if this.open_thread.as_deref() == Some(id.as_str()) {
-                match next {
-                    Some(next) => this.open(&next, cx),
-                    None => navigate("/", cx),
+        let environment = self.environment_of(&id);
+        let owner = Some(environment.clone());
+        dispatch_in(
+            cx,
+            owner,
+            Op::Delete.payload(&id),
+            move |this, answer, cx| {
+                if let Err(error) = answer {
+                    notify_failure(window, strings::FAILED_DELETE, &error, cx);
+                    return;
                 }
-            }
-            if let Some(worktree) = worktree {
-                this.remove_worktree(worktree, false, window, cx);
-            }
-        });
+                if this.open_thread.as_deref() == Some(id.as_str()) {
+                    match next {
+                        Some(next) => this.open(&next, cx),
+                        None => navigate("/", cx),
+                    }
+                }
+                if let Some(worktree) = worktree {
+                    this.remove_worktree(environment, worktree, false, window, cx);
+                }
+            },
+        );
     }
 
     fn remove_worktree(
         &mut self,
+        environment: String,
         worktree: Worktree,
         force: bool,
         window: AnyWindowHandle,
@@ -855,38 +889,46 @@ impl SidebarView {
             "path": worktree.path,
             "force": force,
         });
-        call(cx, "vcs.removeWorktree", request, move |_, answer, cx| {
-            let Err(error) = answer else {
-                return;
-            };
-            let message = reason(&error);
-            if force || !has_local_changes(&message) {
-                failed_worktree(&worktree, &error, window, cx);
-                return;
-            }
-            let question = Question {
-                title: strings::ASK_DIRTY_WORKTREE.into(),
-                description: format!(
-                    "{}\n{}",
-                    worktree_name(&worktree.path),
-                    strings::ASK_DIRTY_WORKTREE_DETAIL
-                )
-                .into(),
-                confirm: strings::DELETE.into(),
-                destructive: true,
-            };
-            let view = cx.weak_entity();
-            cx.defer(move |cx| {
-                let _ = window.update(cx, |_, window, cx| {
-                    ask(window, cx, question, move |window, cx| {
-                        let (worktree, handle) = (worktree.clone(), window.window_handle());
-                        let _ = view.update(cx, |this, cx| {
-                            this.remove_worktree(worktree, true, handle, cx);
+        let owner = Some(environment.clone());
+        call_in(
+            cx,
+            owner,
+            "vcs.removeWorktree",
+            request,
+            move |_, answer, cx| {
+                let Err(error) = answer else {
+                    return;
+                };
+                let message = reason(&error);
+                if force || !has_local_changes(&message) {
+                    failed_worktree(&worktree, &error, window, cx);
+                    return;
+                }
+                let question = Question {
+                    title: strings::ASK_DIRTY_WORKTREE.into(),
+                    description: format!(
+                        "{}\n{}",
+                        worktree_name(&worktree.path),
+                        strings::ASK_DIRTY_WORKTREE_DETAIL
+                    )
+                    .into(),
+                    confirm: strings::DELETE.into(),
+                    destructive: true,
+                };
+                let view = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = window.update(cx, |_, window, cx| {
+                        ask(window, cx, question, move |window, cx| {
+                            let (worktree, handle) = (worktree.clone(), window.window_handle());
+                            let environment = environment.clone();
+                            let _ = view.update(cx, |this, cx| {
+                                this.remove_worktree(environment, worktree, true, handle, cx);
+                            });
                         });
                     });
                 });
-            });
-        });
+            },
+        );
     }
 }
 
