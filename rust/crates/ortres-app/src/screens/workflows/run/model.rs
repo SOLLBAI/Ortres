@@ -129,7 +129,9 @@ pub struct AgentShell {
 impl AgentShell {
     /// From an `OrchestrationV2ThreadShell` record.
     pub fn read(row: &Value) -> Self {
-        let text = |value: Option<&Value>| value.and_then(Value::as_str).unwrap_or_default();
+        fn text(value: Option<&Value>) -> &str {
+            value.and_then(Value::as_str).unwrap_or_default()
+        }
         let flag = |key: &str| row.get(key).and_then(Value::as_bool) == Some(true);
         let status = text(row.get("runtime").and_then(|it| it.get("status")));
         Self {

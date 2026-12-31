@@ -858,7 +858,7 @@ impl Render for Definitions {
             .flex_col()
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 let keys = &event.keystroke;
-                if keys.key == "s" && keys.modifiers.secondary() {
+                if keys.key == "s" && keys.modifiers.secondary(cx) {
                     cx.stop_propagation();
                     this.save(cx);
                 }

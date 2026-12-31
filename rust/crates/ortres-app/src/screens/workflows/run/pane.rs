@@ -215,7 +215,7 @@ impl RunPane {
                 (None, label.unwrap_or_else(|| kind.clone()))
             }
         };
-        let close = IconButton::new(("workflow-pane-close", at), IconName::X)
+        let close = IconButton::new(format!("workflow-pane-close-{at}"), IconName::X)
             .label(copy::CLOSE_TAB)
             .variant(ButtonVariant::GhostMuted)
             .size(ButtonSize::IconXs)

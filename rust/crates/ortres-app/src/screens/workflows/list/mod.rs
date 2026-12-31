@@ -575,7 +575,7 @@ impl WorkflowsPage {
             .into_any_element()
     }
 
-    fn header(&mut self, can_open_files: bool, cx: &mut Context<Self>) -> Div {
+    fn header(&mut self, can_open_files: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let colors = self.theme.colors;
         let file = self
             .definitions
