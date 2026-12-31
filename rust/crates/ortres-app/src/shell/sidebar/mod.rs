@@ -37,7 +37,7 @@ use crate::data::{LOCAL_ENVIRONMENT, ORCHESTRATION_READ};
 use crate::live::commands::{holds, now_ms};
 use crate::live::{Live, save_preferences};
 use crate::screens::add_project;
-use crate::shell::navigate;
+use crate::shell::{navigate, shortcuts};
 use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, Spinner};
@@ -560,7 +560,7 @@ impl SidebarView {
             .child(
                 IconButton::new("sidebar-new-thread-icon", IconName::SquarePen)
                     .label(strings::NEW_THREAD)
-                    .tooltip(strings::NEW_THREAD)
+                    .tooltip(shortcuts::hint(strings::NEW_THREAD, "chat.new", cx))
                     .variant(ButtonVariant::GhostMuted)
                     .size(ButtonSize::IconXs)
                     .disabled(self.list.projects.is_empty())

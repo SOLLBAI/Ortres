@@ -177,6 +177,9 @@ impl Picker {
         let muted = theme.colors.muted_foreground;
         let row = h_flex()
             .id(("picker-row", position))
+            .role(Role::ListBoxOption)
+            .aria_label(item.label.clone())
+            .aria_selected(item.selected)
             .h(px(ROW_HEIGHT))
             .w_full()
             .gap_2()

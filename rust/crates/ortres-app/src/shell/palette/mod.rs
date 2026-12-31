@@ -489,7 +489,8 @@ impl Palette {
             shift: held.shift,
             platform: held.platform,
         };
-        let command = shortcuts::command_for(
+        let keymap = shortcuts::keymap(cx);
+        let command = keymap.command_for(
             &event.keystroke.key,
             modifiers,
             ShortcutContext::default(),
@@ -538,9 +539,12 @@ impl Palette {
         let muted = theme.colors.muted_foreground;
         let shortcut = item
             .shortcut
-            .map(|command| shortcuts::label_for_command(command, "", cfg!(target_os = "macos")));
+            .and_then(|command| shortcuts::label(command, cx));
         h_flex()
             .id(SharedString::from(item.value.clone()))
+            .role(Role::ListBoxOption)
+            .aria_label(item.title.clone())
+            .aria_selected(highlighted)
             .w_full()
             .h(px(height))
             .px_2()
