@@ -1,0 +1,271 @@
+use std::pin::Pin;
+use std::sync::Mutex;
+
+use core::prelude::v1::test;
+use ortres_client::connection::RpcStream;
+use ortres_client::store::{ShellSnapshot, ShellState, ShellStatus};
+
+use super::*;
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::live::commands::DISPATCH_COMMAND;
+
+const PROJECT: &str = "p1";
+const LAUNCH: &str = "orchestration.launchThread";
+
+type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+fn agent(id: &str, name: &str) -> Value {
+    json!({
+        "id": id, "name": name, "role": "Developer", "specialization": "", "instructions": "",
+        "status": "idle", "progress": 0, "currentTask": "No active task",
+        "providerInstanceId": "codex", "providerLabel": "Codex", "model": "gpt-5.5",
+        "harness": "Codex", "skills": [], "executionMode": "supervised", "parentId": null,
+        "groupId": "shop", "x": 0, "y": 0,
+    })
+}
+
+fn team() -> Value {
+    json!({
+        "version": 1, "projectId": PROJECT, "stopAllPausesCleared": true,
+        "agents": [agent("mia", "Mia"), agent("leo", "Leo")],
+        "groups": [{ "id": "shop", "name": "Shop", "deputyId": "mia" }],
+        "edges": [], "tasks": [], "messages": {}, "groupRequests": [], "events": [],
+        "updatedAt": "2026-12-30T10:00:00.000Z",
+    })
+}
+
+struct Held {
+    status: ConnectionStatus,
+    doc: Value,
+    revision: u64,
+    /// The client that runs each request.
+    leases: HashMap<String, String>,
+    /// The commands that arrived, also those whose answer got lost.
+    commands: Vec<(String, Value)>,
+    loses_answers: bool,
+    has_shell: bool,
+}
+
+struct Server(Mutex<Held>);
+
+impl Server {
+    fn start(doc: Value, cx: &mut TestAppContext) -> Arc<Self> {
+        let server = Arc::new(Self(Mutex::new(Held {
+            status: ConnectionStatus::Connected,
+            doc,
+            revision: 1,
+            leases: HashMap::new(),
+            commands: Vec::new(),
+            loses_answers: false,
+            has_shell: false,
+        })));
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let data = Data::new(runtime.handle(), || {});
+        data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+        cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
+        server
+    }
+
+    fn launches(&self) -> Vec<Value> {
+        let held = self.0.lock().unwrap();
+        let launches = held.commands.iter().filter(|(method, _)| method == LAUNCH);
+        launches.map(|(_, payload)| payload.clone()).collect()
+    }
+
+    fn requests(&self) -> Vec<Value> {
+        list(&self.0.lock().unwrap().doc, "groupRequests").to_vec()
+    }
+
+    fn set_status(&self, status: ConnectionStatus, cx: &mut TestAppContext) {
+        self.0.lock().unwrap().status = status;
+        cx.update(|cx| cx.update_global(|_: &mut Live, _| {}));
+        cx.run_until_parked();
+    }
+}
+
+impl EnvironmentTransport for Server {
+    fn status(&self) -> ConnectionStatus {
+        self.0.lock().unwrap().status.clone()
+    }
+    fn shell(&self) -> Option<Arc<ShellState>> {
+        let project = json!({ "id": PROJECT, "title": "Shop", "workspaceRoot": "/shop" });
+        self.0.lock().unwrap().has_shell.then(|| {
+            Arc::new(ShellState {
+                snapshot: Some(ShellSnapshot {
+                    projects: Arc::new(vec![Row::from(project)]),
+                    ..ShellSnapshot::default()
+                }),
+                status: ShellStatus::Live,
+                error: None,
+            })
+        })
+    }
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        let mut held = self.0.lock().unwrap();
+        let revision = held.revision.to_string();
+        let answer = match method.as_str() {
+            "teamWorkspace.get" => {
+                Ok(json!({ "state": held.doc.to_string(), "revision": revision }))
+            }
+            "teamWorkspace.save" if payload["revision"] == revision.as_str() => {
+                held.doc = serde_json::from_str(text(&payload, "state")).unwrap();
+                held.revision += 1;
+                Ok(json!({ "revision": held.revision.to_string() }))
+            }
+            "teamWorkspace.save" => Err(RpcError::Fail(
+                json!({ "message": "The team workspace has a newer revision." }),
+            )),
+            "teamWorkspace.claimRequest" => {
+                let client = text(&payload, "clientId").to_owned();
+                let request = text(&payload, "requestId").to_owned();
+                let holder = held.leases.entry(request).or_insert_with(|| client.clone());
+                Ok(json!({ "claimed": *holder == client }))
+            }
+            "vcs.refreshStatus" => Ok(json!({ "isRepo": false })),
+            LAUNCH | DISPATCH_COMMAND => {
+                let lost = held.loses_answers;
+                held.commands.push((method, payload));
+                if lost {
+                    Err(RpcError::Disconnected)
+                } else {
+                    Ok(json!({}))
+                }
+            }
+            _ => Ok(json!({})),
+        };
+        Box::pin(async move { answer })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+fn open(cx: &mut TestAppContext) -> Entity<Teams> {
+    let teams = cx.update(|cx| cx.new(Teams::new));
+    teams.update(cx, |teams, cx| teams.open(PROJECT, "/shop", cx));
+    cx.run_until_parked();
+    assert!(teams.read_with(cx, |teams, _| teams.runs(PROJECT)));
+    teams
+}
+
+fn say(teams: &Entity<Teams>, words: &str, cx: &mut TestAppContext) {
+    teams.update(cx, |teams, cx| {
+        teams.act(
+            PROJECT,
+            |runtime, now| runtime.say("shop", "mia", words, now),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn two_apps_on_one_server_start_a_message_once(cx: &mut TestAppContext) {
+    let server = Server::start(team(), cx);
+    let first = open(cx);
+    say(&first, "Fix the login", cx);
+    let launches = server.launches();
+    assert_eq!(launches.len(), 1);
+    assert!(text(&launches[0]["initialMessage"], "text").contains("Fix the login"));
+    assert_eq!(text(&launches[0], "projectId"), PROJECT);
+
+    let second = open(cx);
+    for _ in 0..5 {
+        cx.executor().advance_clock(REFRESH);
+        cx.run_until_parked();
+    }
+    assert_eq!(server.launches().len(), 1);
+    let requests = server.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(text(&requests[0], "status"), "running");
+    second.read_with(cx, |teams, _| {
+        let doc = teams.document(PROJECT).unwrap();
+        assert_eq!(list(&doc, "groupRequests").len(), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn a_command_whose_answer_got_lost_goes_again_as_the_same_command(cx: &mut TestAppContext) {
+    let server = Server::start(team(), cx);
+    let teams = open(cx);
+    server.0.lock().unwrap().loses_answers = true;
+    say(&teams, "Fix the login", cx);
+    assert_eq!(server.launches().len(), 1);
+    server.set_status(ConnectionStatus::Disconnected, cx);
+    server.0.lock().unwrap().loses_answers = false;
+    server.set_status(ConnectionStatus::Connected, cx);
+    let launches = server.launches();
+    assert_eq!(launches.len(), 2);
+    assert!(!text(&launches[0], "commandId").is_empty());
+    assert_eq!(launches[0], launches[1]);
+    assert_eq!(text(&server.requests()[0], "status"), "running");
+}
+
+#[gpui_kit::test]
+fn a_project_with_a_team_runs_without_a_page(cx: &mut TestAppContext) {
+    let server = Server::start(team(), cx);
+    server.0.lock().unwrap().has_shell = true;
+    let teams = cx.update(|cx| cx.new(Teams::new));
+    cx.run_until_parked();
+    assert!(teams.read_with(cx, |teams, _| teams.runs(PROJECT)));
+}
+
+#[gpui_kit::test]
+fn a_project_without_agents_is_left_alone(cx: &mut TestAppContext) {
+    let server = Server::start(document::empty(PROJECT), cx);
+    server.0.lock().unwrap().has_shell = true;
+    let teams = cx.update(|cx| cx.new(Teams::new));
+    cx.run_until_parked();
+    assert!(!teams.read_with(cx, |teams, _| teams.runs(PROJECT)));
+    assert_eq!(server.0.lock().unwrap().revision, 1);
+}
+
+#[gpui_kit::test]
+fn a_document_that_cannot_be_read_is_never_saved_over(cx: &mut TestAppContext) {
+    let server = Server::start(json!({ "version": 1 }), cx);
+    let teams = cx.update(|cx| cx.new(Teams::new));
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let told = Arc::clone(&heard);
+    let _hears = cx.update(|cx| {
+        cx.subscribe(&teams, move |_, event: &TeamEvent, _| {
+            told.lock().unwrap().push(event.clone());
+        })
+    });
+    teams.update(cx, |teams, cx| {
+        teams.open(PROJECT, "/shop", cx);
+        assert!(!teams.edit(PROJECT, |doc| doc["agents"] = json!([]), cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *heard.lock().unwrap(),
+        [TeamEvent::Unread {
+            project_id: PROJECT.into(),
+            error: None,
+        }]
+    );
+    assert_eq!(server.0.lock().unwrap().revision, 1);
+}
+
+#[gpui_kit::test]
+fn an_edit_of_a_page_keeps_what_the_app_does_not_know(cx: &mut TestAppContext) {
+    let mut doc = team();
+    doc["future"] = json!({ "kept": true });
+    let server = Server::start(doc, cx);
+    let teams = open(cx);
+    teams.update(cx, |teams, cx| {
+        assert!(teams.edit(
+            PROJECT,
+            |doc| doc["agents"][1]["role"] = json!("Tester"),
+            cx
+        ));
+        assert!(teams.has_unsaved(PROJECT));
+        teams.act(PROJECT, Runtime::flush, cx);
+    });
+    cx.run_until_parked();
+    let held = server.0.lock().unwrap();
+    assert_eq!(held.doc["agents"][1]["role"], "Tester");
+    assert_eq!(held.doc["future"]["kept"], true);
+    assert!(!teams.read_with(cx, |teams, _| teams.has_unsaved(PROJECT)));
+}

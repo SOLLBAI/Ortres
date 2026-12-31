@@ -167,6 +167,8 @@ impl TeamTasks {
                 },
                 cx,
             );
+            // At once, so that no later merge shows it as waiting again.
+            workspace.save_now(cx);
         });
     }
 }

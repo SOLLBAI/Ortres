@@ -1,6 +1,7 @@
 use core::prelude::v1::test;
 
 use gpui_kit::test::TestWindowExt as _;
+use ortres_shared::team_runtime::turn::QueueOp;
 use serde_json::{Value, json};
 
 use super::board::{Card, board, split_issue};
@@ -8,7 +9,7 @@ use super::proposals::changes;
 use super::*;
 use crate::screens::agents::workspace::board_edits;
 use crate::screens::agents::workspace::document::{by_id, list, text};
-use crate::screens::agents::workspace::queue::{Wait, waits};
+use crate::screens::agents::workspace::queue::{Wait, op, waits};
 use crate::screens::agents::{recorded, recorded_workspace};
 
 const TEAM: &str = "team-shop";
@@ -39,16 +40,6 @@ fn card(doc: &Value, id: &str) -> Card {
 
 fn task<'a>(doc: &'a Value, id: &str) -> &'a Value {
     by_id(list(doc, "tasks"), id).unwrap()
-}
-
-fn add(id: &str, title: &str, urgent: bool) -> Change {
-    Change::Add {
-        id: id.into(),
-        at: "2026-12-30T10:00:00.000Z".into(),
-        task: title.into(),
-        member: None,
-        urgent,
-    }
 }
 
 #[test]
@@ -105,121 +96,58 @@ fn a_run_the_user_stopped_needs_the_user() {
 }
 
 #[test]
-fn the_queue_keeps_its_order_and_takes_each_work_once() {
-    let mut doc = doc();
-    queue::change(&mut doc, TEAM, &add("n1", "Write the help page", false));
-    queue::change(&mut doc, TEAM, &add("n2", "Fix the total", true));
-    queue::change(&mut doc, TEAM, &add("n3", "Write the help page", false));
+fn the_rules_know_a_card_by_its_key() {
+    let doc = doc();
+    let key = text(&task(&doc, "t2")["queue"], "key").to_owned();
     assert_eq!(
-        titles(&read(&doc), Stage::Todo),
-        [
-            "Fix the total",
-            "Draw the payment form",
-            "Let people pay with a saved card",
-            "Write the help page"
-        ]
-    );
-    assert_eq!(task(&doc, "n1")["card"], 10);
-    let reorder = Change::Reorder {
-        task: "n1".into(),
-        position: 2,
-    };
-    queue::change(&mut doc, TEAM, &reorder);
-    assert_eq!(card(&doc, "n1").place, Some(2));
-}
-
-#[test]
-fn a_card_sent_to_a_member_waits_for_that_member() {
-    let mut doc = doc();
-    let send = Change::Send {
-        task: "t2".into(),
-        member: "leo".into(),
-    };
-    queue::change(&mut doc, TEAM, &send);
-    let queue = &task(&doc, "t2")["queue"];
-    assert_eq!(queue["pool"], json!(["leo"]));
-    assert_eq!(queue["sentByUser"], true);
-    assert!(queue.get("manual").is_none());
-    assert_eq!(
-        waits(&doc, TEAM).get("t2"),
-        Some(&Wait::Busy(vec!["Leo".into()]))
+        op(
+            &doc,
+            &Change::Send {
+                task: "t2".into(),
+                member: "leo".into(),
+            }
+        ),
+        Some(QueueOp::Send {
+            key: key.clone(),
+            to: "Leo".into(),
+        })
     );
     let nobody = Change::Assign {
         task: "t2".into(),
         member: None,
     };
-    queue::change(&mut doc, TEAM, &nobody);
-    assert_eq!(card(&doc, "t2").holder, strings::MANAGER_ASSIGNS);
-    assert!(!waits(&doc, TEAM).contains_key("t2"));
+    let Some(QueueOp::Edit(edit)) = op(&doc, &nobody) else {
+        panic!("no edit");
+    };
+    assert_eq!((edit.key, edit.to), (key, Some(Vec::new())));
+    let gone = Change::Remove {
+        task: "gone".into(),
+    };
+    assert_eq!(op(&doc, &gone), None);
+    let add = Change::Add {
+        task: "Write the help page!".into(),
+        member: None,
+        urgent: false,
+    };
+    let Some(QueueOp::Add(card)) = op(&doc, &add) else {
+        panic!("no card");
+    };
+    assert_eq!((card.key.as_str(), card.to), ("write-the-help-page", None));
 }
 
 #[test]
-fn removing_leaves_the_work_a_member_is_on() {
+fn a_card_sent_to_a_member_waits_for_that_member() {
     let mut doc = doc();
-    let before = doc.clone();
-    queue::change(&mut doc, TEAM, &Change::RemoveCard(1));
-    assert_eq!(doc, before);
-    queue::change(&mut doc, TEAM, &Change::RemoveCard(3));
-    assert_eq!(read(&doc).count, 7);
-    queue::change(&mut doc, TEAM, &Change::Remove { task: "t2".into() });
-    assert_eq!(titles(&read(&doc), Stage::Todo).len(), 1);
-}
-
-#[test]
-fn a_card_taken_back_waits_in_to_do_again() {
-    let mut doc = doc();
-    let at = "2026-12-30T10:00:00.000Z";
-    assert!(
-        board_edits::stops_of_returning(&doc, "t9")
-            .threads
-            .is_empty()
-    );
-    board_edits::take_back(&mut doc, "t9", at, "note");
-    let board = read(&doc);
+    for item in doc["tasks"].as_array_mut().unwrap() {
+        if text(item, "id") == "t2" {
+            item["queue"]["pool"] = json!(["leo"]);
+            item["queue"]["sentByUser"] = json!(true);
+        }
+    }
     assert_eq!(
-        titles(&board, Stage::Todo).last(),
-        Some(&"Pick the icons for the card brands")
+        waits(&doc, TEAM).get("t2"),
+        Some(&Wait::Busy(vec!["Leo".into()]))
     );
-    assert_eq!(board.count, 8);
-    let messages = list(&doc["messages"], TEAM);
-    assert_eq!(
-        text(messages.last().unwrap(), "text"),
-        "You took card #8 back from @Ada; it waits in To do."
-    );
-}
-
-#[test]
-fn a_running_card_goes_back_once_its_run_stops() {
-    let mut doc = doc();
-    doc["groupRequests"] = json!([{
-        "id": "r1", "agentId": "leo", "groupId": TEAM, "status": "running",
-        "handoffTaskId": "t1", "threadId": "thread-leo",
-    }]);
-    let stops = board_edits::stops_of_returning(&doc, "t1");
-    assert_eq!(stops.threads, ["thread-leo"]);
-    board_edits::take_back(&mut doc, "t1", "2026-12-30T10:00:00.000Z", "note");
-    assert_eq!(doc["groupRequests"][0]["stopRequested"], true);
-    assert_eq!(card(&doc, "t1").lines[0].0, strings::GOES_TO_TODO);
-    assert!(!card(&doc, "t1").can_return);
-}
-
-#[test]
-fn a_done_task_frees_its_member() {
-    let mut doc = doc();
-    doc["groupRequests"] = json!([{
-        "id": "r1", "agentId": "leo", "groupId": TEAM, "status": "running",
-        "handoffTaskId": "t1", "threadId": "thread-leo",
-    }]);
-    let stops = board_edits::stops_of_completing(&doc, "t1");
-    assert_eq!(
-        (stops.requests, stops.threads),
-        (vec!["r1".to_owned()], vec!["thread-leo".to_owned()])
-    );
-    board_edits::complete(&mut doc, "t1", "2026-12-30T10:00:00.000Z");
-    assert_eq!(doc["groupRequests"][0]["status"], "done");
-    assert_eq!(task(&doc, "t1")["status"], "completed");
-    let leo = by_id(list(&doc, "agents"), "leo").unwrap();
-    assert_eq!(leo["status"], "idle");
 }
 
 #[test]

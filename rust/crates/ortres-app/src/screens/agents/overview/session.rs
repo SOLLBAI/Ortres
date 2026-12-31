@@ -327,6 +327,9 @@ impl MemberSession {
                 )
             })
             .flatten();
+        let retry = (status == Status::Failed && workspace.can_edit())
+            .then(|| super::retry_button("session-retry".into(), &self.workspace, agent, cx))
+            .flatten();
         let backup = runs::backup(doc, agent).map(|(backup, original)| {
             let detail = with(
                 &with(s::BACKUP_DETAIL, "backup", &backup),
@@ -354,6 +357,7 @@ impl MemberSession {
             .gap_2()
             .min_w_0()
             .child(kit::status_pill(status, 0, false, theme))
+            .children(retry)
             .children(change)
             .children(backup)
             .when(locked, |this| {

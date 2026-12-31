@@ -164,6 +164,7 @@ fn an_edit_is_saved_on_top_of_a_newer_document(cx: &mut TestAppContext) {
     workspace.update(cx, |workspace, cx| {
         assert_eq!(*workspace.phase(), Phase::Ready);
         workspace.update_agent("leo", json!({ "role": "API developer" }), cx);
+        workspace.save_now(cx);
     });
     cx.run_until_parked();
     let saved = server.doc.lock().unwrap().0.clone();
@@ -172,8 +173,8 @@ fn an_edit_is_saved_on_top_of_a_newer_document(cx: &mut TestAppContext) {
         "API developer"
     );
     assert_eq!(text(&saved["groups"][0], "name"), "Renamed elsewhere");
-    workspace.read_with(cx, |workspace, _| {
+    workspace.read_with(cx, |workspace, cx| {
         assert!(workspace.save_error().is_none());
-        assert!(workspace.pending.is_empty());
+        assert!(!workspace.is_saving(cx));
     });
 }

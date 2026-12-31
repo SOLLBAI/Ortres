@@ -33,6 +33,7 @@ pub mod data;
 pub mod live;
 pub mod screens;
 pub mod shell;
+pub mod teams;
 pub mod theme;
 pub mod ui;
 
@@ -59,6 +60,7 @@ pub fn run(options: live::Options) {
                 rustls_native_certs::load_native_certs().certs
             });
             live::Live::start(&options, cx);
+            teams::Teams::shared(cx);
             cx.activate(true);
             open_app_window(cx).detach_and_log_err(cx);
         });
