@@ -196,3 +196,17 @@ pub const PUSH: &str = "Push notification";
 pub const ALERT_HINT: &str = "Alert text";
 pub const SEND: &str = "Send";
 pub const OPEN_APP_FIRST: &str = "Open an app first.";
+pub const INSTALLING_TOOLS: &str = "Installing device tools…";
+pub const STARTING_TOOLS: &str = "Starting device tools…";
+pub const HOST_FAILED: &str = "Device support could not start.";
+pub const HOST_FAILED_HELP: &str =
+    "Check the host connection and network access, then retry. Your device settings are saved.";
+pub const HOST_DIAGNOSTICS: &str = "Host diagnostics";
+pub const ACCESSIBILITY: &str = "Accessibility";
+pub const OVERLAY: &str = "Overlay element frames";
+pub const EVENT_LOG: &str = "Event log";
+pub const NO_EVENTS: &str = "No events yet.";
+pub const FOLD: &str = "Fold device";
+pub const UNFOLD: &str = "Unfold device";
+pub const FOLD_FAILED: &str = "Could not change fold posture.";
+pub const FOLD_STATUS: &str = "Fold command failed ({status}).";

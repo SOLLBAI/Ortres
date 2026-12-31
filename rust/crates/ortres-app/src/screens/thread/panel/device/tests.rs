@@ -204,3 +204,39 @@ fn a_location_is_on_the_globe() {
     assert_eq!(coordinates("", "0"), None);
     assert_eq!(coordinates("NaN", "0"), None);
 }
+
+#[test]
+fn a_tree_becomes_frames_without_those_of_the_whole_screen() {
+    let tree = json!([{
+        "frame": { "x": 0, "y": 0, "width": 200, "height": 400 },
+        "children": [
+            { "AXLabel": "Done", "frame": { "x": 20, "y": 40, "width": 100, "height": 40 } },
+            { "frame": { "x": 0, "y": 0, "width": 0, "height": 10 } },
+        ],
+    }]);
+    let held = model::ax_elements(&tree).expect("a tree");
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].label, "Done");
+    assert_eq!(
+        (held[0].x, held[0].y, held[0].width, held[0].height),
+        (0.1, 0.1, 0.5, 0.1)
+    );
+    assert_eq!(model::ax_elements(&json!({ "error": "off" })), None);
+}
+
+#[test]
+fn a_fold_answer_is_read_or_says_why_not() {
+    let body = json!({ "ok": true, "fold": { "supported": true, "posture": "closed" } });
+    let closed = model::Fold {
+        supported: true,
+        closed: true,
+        opened: false,
+    };
+    assert_eq!(model::Fold::read(200, &body), Ok(closed));
+    let refused = json!({ "error": "Busy." });
+    assert_eq!(model::Fold::read(409, &refused), Err("Busy.".to_owned()));
+    assert_eq!(
+        model::Fold::read(500, &json!(null)),
+        Err("Fold command failed (500).".to_owned())
+    );
+}

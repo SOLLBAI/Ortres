@@ -4,6 +4,7 @@
 //! [`Connection`] owns the socket and every retry; the decisions live in
 //! [`crate::supervisor::reducer`]. It speaks to servers over `http` or `https` with a bearer
 //! session, which it trades for a single-use WebSocket ticket on each attempt.
+mod device_hub;
 mod device_stream;
 mod driver;
 mod endpoint;
@@ -19,6 +20,7 @@ mod tls;
 mod token;
 mod wake;
 
+pub use device_hub::{DeviceEventLog, LogBatch, LogEntry};
 pub use device_stream::{
     DeviceEvent, DeviceStream, DeviceStreamTarget, Frames, Orientation, ScreenConfig,
 };

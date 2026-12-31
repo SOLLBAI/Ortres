@@ -22,6 +22,7 @@ use super::super::browser::keys::DomKey;
 use super::super::browser::wire;
 use super::super::file::document::save_as;
 use super::super::shared::{failure, is_connected, may, menu_button, message, tool_button};
+use super::extras::Extras;
 use super::model::{self, Device, State};
 use super::strings;
 use super::tools::Tools;
@@ -70,8 +71,8 @@ struct Running {
 
 /// What the running stream has said.
 #[derive(Default)]
-struct Screen {
-    picture: Picture,
+pub(super) struct Screen {
+    pub(super) picture: Picture,
     /// The frame on screen, to draw again when the device turns.
     frame: Arc<Vec<u8>>,
     config: Option<ScreenConfig>,
@@ -132,7 +133,7 @@ pub struct DeviceView {
     thread_id: String,
     /// Whether the panel holds the tab.
     present: bool,
-    shown: bool,
+    pub(super) shown: bool,
     /// Shows a recorded state and asks no server.
     pub(super) recorded: bool,
     pub(super) state: Option<State>,
@@ -142,7 +143,7 @@ pub struct DeviceView {
     listing: bool,
     connect: Connect,
     running: Option<Running>,
-    screen: Screen,
+    pub(super) screen: Screen,
     pub(super) chosen: Option<(String, String)>,
     /// Whether a device that the thread opens is shown without being picked.
     follows: bool,
@@ -152,6 +153,9 @@ pub struct DeviceView {
     pub(super) acting: bool,
     /// The panel of device tools, while it is open.
     pub(super) tools: Option<Tools>,
+    pub(super) extras: Extras,
+    /// The width of the device's part of the tab, which decides where the tools go.
+    body_width: Pixels,
     capturing: bool,
     pub(super) error: Option<String>,
     /// The setup step.
@@ -186,6 +190,8 @@ impl DeviceView {
             settings: Settings::default(),
             acting: false,
             tools: None,
+            extras: Extras::default(),
+            body_width: Pixels::default(),
             capturing: false,
             error: None,
             step: 0,
@@ -229,6 +235,7 @@ impl DeviceView {
             self.state_events = None;
             self.probed = false;
             self.stop(cx);
+            self.sync_extras(cx);
             return;
         }
         if !self.recorded {
@@ -248,12 +255,13 @@ impl DeviceView {
             }
         }
         self.sync_stream(cx);
+        self.sync_extras(cx);
         self.read_settings(cx);
         cx.notify();
     }
 
     /// Whether the server can run commands on the device's host.
-    fn runs_commands(&self, device: &Device) -> bool {
+    pub(super) fn runs_commands(&self, device: &Device) -> bool {
         let host = self.state.as_ref().and_then(|it| it.host(&device.host_id));
         host.is_some_and(|host| matches!(host.kind.as_str(), "local" | "ssh"))
     }
@@ -382,7 +390,7 @@ impl DeviceView {
     }
 
     /// The device this thread has open and the tab shows.
-    fn active(&self) -> Option<Device> {
+    pub(super) fn active(&self) -> Option<Device> {
         let state = self.state.as_ref()?;
         let (host_id, id) = self.chosen.clone().or_else(|| {
             self.follows
@@ -394,7 +402,7 @@ impl DeviceView {
     }
 
     /// Why the app cannot show the picture of `device`.
-    fn undecodable(&self, device: &Device) -> Option<&'static str> {
+    pub(super) fn undecodable(&self, device: &Device) -> Option<&'static str> {
         let simlock = self
             .state
             .as_ref()
@@ -810,6 +818,7 @@ impl DeviceView {
             }))
             .child(measure)
             .children(picture)
+            .children(self.element_frames(theme))
             .when(waiting, |stage| {
                 stage.child(div().absolute().inset_0().child(loading(
                     &device.name,
@@ -897,6 +906,40 @@ impl DeviceView {
                             .on_click(cx.listener(|this, _, _, _| this.rotate())),
                         )
                     })
+                    .when_some(
+                        self.extras.fold.as_ref().and_then(|fold| {
+                            let state = fold.state.filter(|state| state.supported)?;
+                            Some((state, fold.pending))
+                        }),
+                        |rail, (state, pending)| {
+                            let fold =
+                                |id: &'static str,
+                                 icon: AssetIcon,
+                                 label: &'static str,
+                                 pressed: bool,
+                                 posture: &'static str| {
+                                    tool_button(id, icon, label, pressed)
+                                        .disabled(pending)
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.send_fold(Some(posture), cx);
+                                        }))
+                                };
+                            rail.child(fold(
+                                "device-fold",
+                                AssetIcon::FoldVertical,
+                                strings::FOLD,
+                                state.closed,
+                                "closed",
+                            ))
+                            .child(fold(
+                                "device-unfold",
+                                AssetIcon::UnfoldVertical,
+                                strings::UNFOLD,
+                                state.opened,
+                                "opened",
+                            ))
+                        },
+                    )
                     .when(self.runs_commands(device), |rail| {
                         rail.child(self.render_appearance(cx))
                             .child(self.render_text_size(cx))
@@ -1297,6 +1340,7 @@ impl DeviceView {
             }
             body = body.child(div().text_xs().text_color(muted).child(strings::LEAVE_OFF));
         }
+        let updates = self.host_updates(state, theme, cx);
         if state.status == "failed"
             && let Some(detail) = &state.detail
         {
@@ -1366,6 +1410,7 @@ impl DeviceView {
                             .child(div().text_color(muted).child(strings::SET_UP_TEXT)),
                     )
                     .child(steps)
+                    .children(updates)
                     .child(body)
                     .child(div().flex().justify_end().gap_2().child(back).child(next)),
             )
@@ -1380,7 +1425,7 @@ impl DeviceView {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let mut notices = Vec::new();
+        let mut notices = self.host_updates(state, theme, cx);
         let line = || {
             div()
                 .flex()
@@ -1544,13 +1589,36 @@ impl Render for DeviceView {
         let body = if let Some(device) = active {
             let tools = self
                 .runs_commands(&device)
-                .then(|| self.render_tools(&device, &theme, cx))
+                .then(|| {
+                    let beside = self.body_width >= px(700.);
+                    self.render_tools(&device, &theme, beside, cx)
+                })
                 .flatten();
+            let view = cx.entity().downgrade();
+            let drawn = self.body_width;
+            let measure = canvas(
+                move |bounds, _, cx| {
+                    let width = bounds.size.width;
+                    if width != drawn {
+                        let view = view.clone();
+                        cx.defer(move |cx| {
+                            let _ = view.update(cx, |this, cx| {
+                                this.body_width = width;
+                                cx.notify();
+                            });
+                        });
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full();
             div()
                 .relative()
                 .flex()
                 .flex_1()
                 .min_h_0()
+                .child(measure)
                 .child(self.render_stage(&device, &theme, cx))
                 .child(self.render_rail(&device, &theme, cx))
                 .children(tools)

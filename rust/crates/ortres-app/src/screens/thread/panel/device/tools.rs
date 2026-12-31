@@ -2,6 +2,7 @@
 
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -130,6 +131,7 @@ impl DeviceView {
             Some(_) => None,
             None => Some(Tools::new(window, cx)),
         };
+        self.sync_extras(cx);
         cx.notify();
     }
 
@@ -411,6 +413,7 @@ impl DeviceView {
         &self,
         device: &Device,
         theme: &Theme,
+        beside: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let tools = self.tools.as_ref()?;
@@ -454,6 +457,31 @@ impl DeviceView {
             });
             div().flex().gap(px(6.)).children(buttons)
         });
+        let diagnostics = self
+            .state
+            .as_ref()
+            .and_then(|state| state.diagnostics(&device.host_id))
+            .map(|detail| {
+                section(strings::HOST_DIAGNOSTICS, theme)
+                    .child(div().text_xs().text_color(muted).child(detail.to_owned()))
+            });
+        // The frames lie over the picture, which only a simulator has here.
+        let accessibility = ios.then(|| {
+            let view = cx.entity();
+            let overlay = Switch::new("device-overlay")
+                .checked(self.extras.overlay)
+                .aria_label(strings::OVERLAY)
+                .on_change(move |on, _, cx| {
+                    let on = *on;
+                    view.update(cx, |this, cx| {
+                        this.extras.overlay = on;
+                        this.sync_extras(cx);
+                        cx.notify();
+                    });
+                });
+            section(strings::ACCESSIBILITY, theme).child(row(strings::OVERLAY, overlay, theme))
+        });
+
         let app = section(strings::APP, theme)
             .child(row(
                 strings::FOREGROUND,
@@ -589,10 +617,13 @@ impl DeviceView {
                 .role(Role::Group)
                 .aria_label(strings::TOOLS)
                 .occlude()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .right_0()
+                .map(|panel| {
+                    if beside {
+                        panel.flex_none()
+                    } else {
+                        panel.absolute().top_0().bottom_0().right_0().shadow_lg()
+                    }
+                })
                 .w(px(288.))
                 .max_w_full()
                 .flex()
@@ -609,11 +640,14 @@ impl DeviceView {
                         .min_h_0()
                         .overflow_y_scroll()
                         .children(reading)
+                        .children(diagnostics)
                         .child(app)
                         .child(simulator)
+                        .children(accessibility)
                         .child(self.location(ios, disabled, theme, cx))
                         .child(self.permissions(ios, disabled, theme, cx))
-                        .children(push),
+                        .children(push)
+                        .children(ios.then(|| self.event_log(theme, cx))),
                 )
                 .into_any_element(),
         )

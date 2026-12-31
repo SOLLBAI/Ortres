@@ -1,5 +1,6 @@
 //! The device tab of the right panel.
 
+mod extras;
 mod model;
 #[cfg(any(test, feature = "shots"))]
 pub mod recorded;
