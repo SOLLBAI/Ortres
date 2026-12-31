@@ -1,0 +1,538 @@
+//! One terminal: its stream from the server, what is typed into it and how it is painted.
+//! GPUI draws at most once a frame and never a view that is not on the window, so output is
+//! only fed to the screen as it comes.
+
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use super::grid::{self, Cells, Frame};
+use super::screen::{At, Screen, Status};
+use super::{keys, strings};
+use crate::data::TERMINAL_OPERATE;
+use crate::live::commands::{holds, reason};
+use crate::live::{self, Live};
+use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
+use crate::theme::Theme;
+
+/// The key context in which `Tab` is the shell's, not the window's.
+const CONTEXT: &str = "Terminal";
+const PADDING: f32 = 8.;
+/// The most that one `terminal.write` takes.
+const WRITE_LIMIT: usize = 65_536;
+
+/// Where and how the server starts the shell.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Launch {
+    pub thread_id: String,
+    pub terminal_id: String,
+    pub cwd: String,
+    pub worktree_path: Option<String>,
+    pub env: Value,
+}
+
+/// A shortcut of the terminal, for the tabs around it.
+pub struct TerminalCommand(pub &'static str);
+
+pub struct TerminalView {
+    launch: Launch,
+    screen: Screen,
+    focus: FocusHandle,
+    /// Takes the keyboard at the next frame.
+    wants_focus: bool,
+    cells: Cells,
+    /// The first and the last cell selected, and whether the mouse is still down.
+    selection: Option<(At, At)>,
+    dragging: bool,
+    /// Typed and not yet sent: one write is under way at a time, so their order holds.
+    pending: String,
+    writing: bool,
+    scrolled: f32,
+    stream: Option<Task<()>>,
+    /// The stream ended; a change of the connection asks again.
+    failed: bool,
+    _live: Subscription,
+}
+
+impl EventEmitter<TerminalCommand> for TerminalView {}
+
+/// Takes `Tab` from the window's focus order while a terminal has the keyboard.
+fn bind_keys(cx: &mut App) {
+    struct Bound;
+    impl Global for Bound {}
+    if !cx.has_global::<Bound>() {
+        cx.set_global(Bound);
+        cx.bind_keys(
+            ["tab", "shift-tab"].map(|keys| KeyBinding::new(keys, NoAction {}, Some(CONTEXT))),
+        );
+    }
+}
+
+impl TerminalView {
+    pub fn new(launch: Launch, cx: &mut Context<Self>) -> Self {
+        bind_keys(cx);
+        let live = cx.observe_global::<Live>(|this, cx| {
+            if this.failed {
+                this.failed = false;
+                cx.notify();
+            }
+        });
+        Self {
+            launch,
+            screen: Screen::default(),
+            focus: cx.focus_handle(),
+            wants_focus: true,
+            cells: Cells::default(),
+            selection: None,
+            dragging: false,
+            pending: String::new(),
+            writing: false,
+            scrolled: 0.,
+            stream: None,
+            failed: false,
+            _live: live,
+        }
+    }
+
+    /// A screen of recorded output, for pictures and tests. It asks no server.
+    pub fn show_recorded(&mut self, output: &str, cx: &mut Context<Self>) {
+        self.stream = Some(Task::ready(()));
+        self.screen
+            .apply(&json!({ "type": "output", "data": output }));
+        cx.notify();
+    }
+
+    pub fn take_focus(&mut self, cx: &mut Context<Self>) {
+        self.wants_focus = true;
+        cx.notify();
+    }
+
+    fn attach(&mut self, cx: &mut Context<Self>) {
+        let connected = Live::get(cx).is_some_and(|live| live.data().is_some());
+        if self.stream.is_some() || self.failed || !connected || !holds(cx, TERMINAL_OPERATE) {
+            return;
+        }
+        let (rows, cols) = self.screen.size();
+        let request = json!({
+            "threadId": self.launch.thread_id,
+            "terminalId": self.launch.terminal_id,
+            "cwd": self.launch.cwd,
+            "worktreePath": self.launch.worktree_path,
+            "env": self.launch.env,
+            "cols": cols,
+            "rows": rows,
+        });
+        self.stream = Some(live::follow(
+            cx,
+            "terminal.attach",
+            request,
+            |this: &mut Self, event, cx| {
+                if let Some(reply) = this.screen.apply(&event) {
+                    this.write(reply, cx);
+                }
+                cx.notify();
+            },
+            |this, error, cx| {
+                this.stream = None;
+                this.failed = true;
+                if let Some(error) = error {
+                    let event = json!({ "type": "error", "message": reason(&error) });
+                    this.screen.apply(&event);
+                }
+                cx.notify();
+            },
+        ));
+    }
+
+    /// Sends bytes to the shell, after what is already on its way.
+    fn write(&mut self, data: String, cx: &mut Context<Self>) {
+        self.pending.push_str(&data);
+        if self.writing || self.pending.is_empty() {
+            return;
+        }
+        let mut end = self.pending.len().min(WRITE_LIMIT);
+        while !self.pending.is_char_boundary(end) {
+            end -= 1;
+        }
+        let rest = self.pending.split_off(end);
+        let data = std::mem::replace(&mut self.pending, rest);
+        self.writing = true;
+        let request = json!({
+            "threadId": self.launch.thread_id,
+            "terminalId": self.launch.terminal_id,
+            "data": data,
+        });
+        live::call(
+            cx,
+            "terminal.write",
+            request,
+            |this: &mut Self, answer, cx| {
+                this.writing = false;
+                if let Err(error) = answer {
+                    this.pending.clear();
+                    let message = format!("{}: {}", strings::WRITE_FAILED, reason(&error));
+                    this.screen
+                        .apply(&json!({ "type": "error", "message": message }));
+                    cx.notify();
+                    return;
+                }
+                this.write(String::new(), cx);
+            },
+        );
+    }
+
+    /// What a person typed or pasted.
+    fn send(&mut self, data: String, cx: &mut Context<Self>) {
+        if matches!(self.screen.status, Status::Exited | Status::Closed) {
+            return;
+        }
+        self.screen.scroll_to_end();
+        self.selection = None;
+        self.write(data, cx);
+        cx.notify();
+    }
+
+    fn resize(&mut self, rows: u16, cols: u16, cx: &mut Context<Self>) {
+        if !self.screen.resize(rows, cols) {
+            return;
+        }
+        self.selection = None;
+        if self.stream.is_none() {
+            return;
+        }
+        let request = json!({
+            "threadId": self.launch.thread_id,
+            "terminalId": self.launch.terminal_id,
+            "cols": cols,
+            "rows": rows,
+        });
+        // A size the server did not take is sent again with the next one.
+        live::call(cx, "terminal.resize", request, |_: &mut Self, _, _| {});
+    }
+
+    /// Fits the screen to the space and shapes it.
+    fn prepare(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Frame {
+        let theme = Theme::installed(cx).clone();
+        let font_size = theme.typography.terminal_size;
+        let text = window.text_system();
+        let id = text.resolve_font(&font(theme.typography.code_font_family.clone()));
+        let width = text.ch_advance(id, font_size).unwrap_or(font_size * 0.6);
+        let height = (font_size * 1.35).round();
+        let inner = bounds.size - size(px(2. * PADDING), px(2. * PADDING));
+        // The casts saturate; a space too small for one cell keeps the smallest screen.
+        let cols = ((f32::from(inner.width) / f32::from(width)) as u16).clamp(2, 1000);
+        let rows = ((f32::from(inner.height) / f32::from(height)) as u16).clamp(1, 500);
+        self.cells = Cells {
+            origin: bounds.origin + point(px(PADDING), px(PADDING)),
+            width,
+            height,
+        };
+        self.resize(rows, cols, cx);
+        let focused = self.focus.is_focused(window);
+        grid::frame(
+            &self.screen,
+            self.cells,
+            self.selection,
+            focused,
+            &theme,
+            window,
+        )
+    }
+
+    fn cell_at(&self, position: Point<Pixels>) -> At {
+        let (rows, cols) = self.screen.size();
+        self.cells.at(position, rows, cols)
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((start, end)) = self.selection.take() else {
+            return false;
+        };
+        let text = self.screen.text_between(start, end);
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        cx.notify();
+        true
+    }
+
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
+            return;
+        };
+        let text = text.replace("\r\n", "\r").replace('\n', "\r");
+        if self.screen.vt().bracketed_paste() {
+            // The text cannot close the bracket around itself.
+            let text = text.replace('\x1b', "");
+            self.send(format!("\x1b[200~{text}\x1b[201~"), cx);
+        } else {
+            self.send(text, cx);
+        }
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        let held = key.modifiers;
+        let modifiers = ModifierState {
+            control: held.control,
+            alt: held.alt,
+            shift: held.shift,
+            platform: held.platform,
+        };
+        let context = ShortcutContext {
+            terminal_focus: true,
+            ..ShortcutContext::default()
+        };
+        let keymap = shortcuts::keymap(cx);
+        let is_mac = cfg!(target_os = "macos");
+        let command = keymap.command_for(&key.key, modifiers, context, is_mac);
+        let own = [
+            "terminal.new",
+            "terminal.close",
+            "terminal.split",
+            "terminal.splitVertical",
+        ];
+        if let Some(command) = command {
+            if let Some(command) = own.into_iter().find(|own| *own == command) {
+                cx.stop_propagation();
+                cx.emit(TerminalCommand(command));
+            }
+            // Every other shortcut of the app goes on to it.
+            return;
+        }
+        let secondary = if is_mac { held.platform } else { held.control };
+        let copies = key.key == "c" && secondary;
+        if copies && self.copy(cx) {
+            cx.stop_propagation();
+            return;
+        }
+        let pastes = (key.key == "v" && secondary) || (key.key == "insert" && held.shift);
+        if pastes {
+            cx.stop_propagation();
+            self.paste(cx);
+            return;
+        }
+        if held.shift && matches!(key.key.as_str(), "pageup" | "pagedown") {
+            let (rows, _) = self.screen.size();
+            let page = i32::from(rows.saturating_sub(1).max(1));
+            self.screen
+                .scroll(if key.key == "pageup" { page } else { -page });
+            self.selection = None;
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if let Some(bytes) = keys::bytes(key, self.screen.vt().application_cursor()) {
+            window.prevent_default();
+            cx.stop_propagation();
+            self.send(bytes, cx);
+        }
+    }
+
+    fn on_scroll(&mut self, event: &ScrollWheelEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let height = self.cells.height;
+        if height <= px(0.) {
+            return;
+        }
+        self.scrolled += f32::from(event.delta.pixel_delta(height).y) / f32::from(height);
+        let lines = self.scrolled.trunc();
+        self.scrolled -= lines;
+        // The cast saturates; a wheel cannot turn that far.
+        let lines = lines as i32;
+        if lines == 0 {
+            return;
+        }
+        cx.stop_propagation();
+        if self.screen.vt().alternate_screen() {
+            // A full-screen program keeps no history: the wheel moves in it.
+            let key = if lines > 0 { "up" } else { "down" };
+            let Ok(key) = Keystroke::parse(key) else {
+                return;
+            };
+            if let Some(bytes) = keys::bytes(&key, self.screen.vt().application_cursor()) {
+                self.write(bytes.repeat(lines.unsigned_abs().min(20) as usize), cx);
+            }
+            return;
+        }
+        self.screen.scroll(lines);
+        self.selection = None;
+        cx.notify();
+    }
+
+    fn on_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        let at = self.cell_at(event.position);
+        if event.modifiers.secondary()
+            && let Some(link) = self.screen.link_at(at)
+        {
+            cx.open_url(&link);
+            return;
+        }
+        self.selection = Some((at, at));
+        self.dragging = true;
+        cx.notify();
+    }
+
+    fn on_mouse_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.dragging || event.pressed_button != Some(MouseButton::Left) {
+            return;
+        }
+        let at = self.cell_at(event.position);
+        if let Some((_, end)) = &mut self.selection
+            && *end != at
+        {
+            *end = at;
+            cx.notify();
+        }
+    }
+
+    fn on_mouse_up(&mut self, _: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.dragging = false;
+        // A click selects nothing.
+        if self.selection.is_some_and(|(start, end)| start == end) {
+            self.selection = None;
+        }
+        cx.notify();
+    }
+}
+
+/// Typed text and input methods.
+impl EntityInputHandler for TerminalView {
+    fn text_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        _: &mut Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        None
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: 0..0,
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        None
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+
+    fn replace_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        text: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !text.is_empty() {
+            self.send(text.to_owned(), cx);
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        _: Option<std::ops::Range<usize>>,
+        _: &str,
+        _: Option<std::ops::Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) {
+        // Text that an input method is still composing is not the shell's yet.
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: std::ops::Range<usize>,
+        _: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        // Where an input method puts its list of choices.
+        let (row, col) = self.screen.vt().cursor_position();
+        let origin = point(
+            self.cells.origin.x + self.cells.width * f32::from(col),
+            self.cells.origin.y + self.cells.height * f32::from(row),
+        );
+        Some(Bounds::new(
+            origin,
+            size(self.cells.width, self.cells.height),
+        ))
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _: Point<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        None
+    }
+}
+
+impl Render for TerminalView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let (view, painted, focus) = (cx.entity(), cx.entity(), self.focus.clone());
+        let surface = canvas(
+            move |bounds, window, cx| {
+                view.update(cx, |this, cx| {
+                    let frame = this.prepare(bounds, window, cx);
+                    // The first frame tells the size that the shell starts with.
+                    cx.defer_in(window, |this, window, cx| {
+                        this.attach(cx);
+                        if std::mem::take(&mut this.wants_focus) {
+                            window.focus(&this.focus, cx);
+                        }
+                    });
+                    frame
+                })
+            },
+            move |bounds, frame: Frame, window, cx| {
+                window.handle_input(&focus, ElementInputHandler::new(bounds, painted), cx);
+                frame.paint(window, cx);
+            },
+        )
+        .size_full();
+        div()
+            .id(SharedString::from(format!(
+                "terminal-{}",
+                self.launch.terminal_id
+            )))
+            .role(Role::Terminal)
+            .aria_label(super::screen::label(&self.launch.terminal_id))
+            .key_context(CONTEXT)
+            .track_focus(&self.focus)
+            .tab_index(0)
+            .size_full()
+            .overflow_hidden()
+            .cursor_text()
+            .bg(theme.colors.terminal_background)
+            .on_key_down(cx.listener(Self::on_key))
+            .on_scroll_wheel(cx.listener(Self::on_scroll))
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_move(cx.listener(Self::on_mouse_move))
+            .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
+            .child(surface)
+    }
+}

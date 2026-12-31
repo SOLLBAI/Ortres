@@ -105,8 +105,7 @@ impl Screen {
 
     fn say(&mut self, message: &str) {
         let line = strings::MESSAGE.replace("{message}", message);
-        self.parser
-            .process(format!("\r\n{line}\r\n").as_bytes());
+        self.parser.process(format!("\r\n{line}\r\n").as_bytes());
     }
 
     fn restart(&mut self, snapshot: &Value) {
@@ -194,7 +193,10 @@ fn link_around(line: &[char], at: usize) -> Option<String> {
     if line.get(at).is_none_or(|c| ends(*c)) {
         return None;
     }
-    let start = line[..at].iter().rposition(|c| ends(*c)).map_or(0, |i| i + 1);
+    let start = line[..at]
+        .iter()
+        .rposition(|c| ends(*c))
+        .map_or(0, |i| i + 1);
     let end = line[at..]
         .iter()
         .position(|c| ends(*c))
@@ -251,7 +253,10 @@ mod tests {
             "snapshot": { "history": "ready\x1b[6n", "status": "running" },
         });
         assert_eq!(screen.apply(&history), None);
-        assert_eq!(screen.apply(&output("\x1b[6n")).as_deref(), Some("\x1b[1;6R"));
+        assert_eq!(
+            screen.apply(&output("\x1b[6n")).as_deref(),
+            Some("\x1b[1;6R")
+        );
     }
 
     #[test]
