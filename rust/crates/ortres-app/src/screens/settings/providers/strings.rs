@@ -301,3 +301,6 @@ pub const LAYER_PROJECT: &str = "Project";
 pub const LAYER_DEVICE: &str = "Device";
 pub const STATE_ON: &str = "On";
 pub const STATE_OFF: &str = "Off";
+pub const KEY_VALUE: &str = "Value";
+pub const KEY_SOURCE: &str = "API key source";
+pub const SEARCH_MODELS: &str = "Search models";

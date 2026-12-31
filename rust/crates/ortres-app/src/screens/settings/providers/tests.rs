@@ -518,3 +518,17 @@ fn a_project_keeps_only_what_differs_from_the_machine() {
         } })
     );
 }
+
+#[test]
+fn a_generator_shows_the_mark_of_its_service() {
+    use super::generators::{brand, matches_model};
+    let of = |url| brand("openaiCompatible", url);
+    assert_eq!(of("https://openrouter.ai/api/v1"), "openrouter");
+    assert_eq!(of("https://api.llmgateway.io/v1"), "llmgateway");
+    assert_eq!(of("https://api.openai.com/v1"), "openai");
+    assert_eq!(of("http://localhost:11434/v1"), "ollama");
+    assert_eq!(of("https://notopenrouter.ai/v1"), "openaiCompatible");
+    assert_eq!(brand("anthropic", ""), "anthropic");
+    assert!(matches_model("meta/llama-3", "Llama 3", "llama"));
+    assert!(!matches_model("meta/llama-3", "Llama 3", "qwen"));
+}
