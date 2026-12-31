@@ -6,7 +6,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::button::{Button, ButtonSize, ButtonVariant};
-use crate::theme::Theme;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -121,7 +120,7 @@ fn grouped(children: Vec<AnyElement>, divided: bool, cx: &App) -> Div {
         .rounded(px(12.))
         .border_1()
         .border_color(cx.theme().border.opacity(0.6))
-        .bg(Theme::installed(cx).colors.card.opacity(0.4))
+        .bg(cx.theme().popover.opacity(0.4))
         .children(children.into_iter().enumerate().map(move |(index, child)| {
             div()
                 .w_full()
