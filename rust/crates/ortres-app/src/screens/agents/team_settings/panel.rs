@@ -674,6 +674,7 @@ fn field(label: &'static str, hint: Option<&'static str>, control: Div, theme: &
 fn muted(words: &'static str, theme: &Theme) -> Div {
     div()
         .text_xs()
+        .line_height(relative(1.625))
         .text_color(theme.colors.muted_foreground)
         .child(words)
 }
