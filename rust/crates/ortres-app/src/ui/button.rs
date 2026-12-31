@@ -6,7 +6,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::theme::Theme;
+use crate::theme::{Appearance, Theme};
 
 /// A button style from the web app's `Button`.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -66,6 +66,21 @@ impl ButtonSize {
         )
     }
 
+    /// The web's heights and side paddings where the kit's own sizes differ.
+    fn measured(self, button: KitButton) -> KitButton {
+        match self {
+            Self::Xs => button.h(px(24.)).px(px(7.)),
+            Self::Sm => button.h(px(28.)).px(px(9.)),
+            Self::Default => button.px(px(11.)),
+            Self::Lg => button.h(px(36.)).px(px(13.)),
+            Self::IconXs => button.size(px(24.)),
+            Self::IconSm | Self::IconSmPill => button.size(px(28.)),
+            Self::IconTiny => button.size(px(16.)),
+            Self::IconLg => button.size(px(36.)),
+            _ => button,
+        }
+    }
+
     fn kit_size(self) -> Size {
         match self {
             Self::Xs | Self::Micro | Self::IconXs | Self::IconMicro | Self::IconTiny => {
@@ -79,6 +94,19 @@ impl ButtonSize {
             _ => Size::Medium,
         }
     }
+}
+
+/// The fill and the edge of the web's outlined buttons and select triggers: `bg-popover` with
+/// `border-input`, and in the dark a veil of the input colour.
+pub(super) fn outlined(button: KitButton, cx: &App) -> KitButton {
+    let theme = Theme::installed(cx);
+    let colors = theme.colors;
+    let fill = if theme.appearance == Appearance::Dark {
+        colors.input.opacity(0.32)
+    } else {
+        colors.popover
+    };
+    button.border_1().border_color(colors.input).bg(fill)
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -181,7 +209,8 @@ impl Button {
         match variant {
             ButtonVariant::Default => button.primary(),
             ButtonVariant::Destructive => button.danger(),
-            ButtonVariant::DestructiveOutline => button.danger().outline(),
+            ButtonVariant::DestructiveOutline => outlined(button.danger().outline(), cx)
+                .text_color(Theme::installed(cx).colors.destructive),
             ButtonVariant::Ghost => button.ghost(),
             ButtonVariant::GhostMuted | ButtonVariant::GhostDestructive => {
                 button.custom(Self::muted_ghost(variant, cx))
@@ -189,7 +218,7 @@ impl Button {
             ButtonVariant::Glass | ButtonVariant::Overlay => button.secondary(),
             ButtonVariant::Link => button.link(),
             ButtonVariant::MediaClose | ButtonVariant::MediaNavigation => button.secondary(),
-            ButtonVariant::Outline => button.secondary().outline(),
+            ButtonVariant::Outline => outlined(button.ghost(), cx),
             ButtonVariant::Secondary => button.secondary(),
             ButtonVariant::WarningOutline => button.warning().outline(),
         }
@@ -199,7 +228,9 @@ impl Button {
 impl RenderOnce for Button {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut button = KitButton::new(ElementId::Name(self.id));
-        button = Self::apply_variant(button, self.variant, cx)
+        button = self
+            .size
+            .measured(Self::apply_variant(button, self.variant, cx))
             .with_size(self.size.kit_size())
             .disabled(self.disabled)
             .loading(self.loading);

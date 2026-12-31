@@ -6,6 +6,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::button::{Button, ButtonSize, ButtonVariant};
+use crate::theme::Theme;
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
@@ -120,7 +121,7 @@ fn grouped(children: Vec<AnyElement>, divided: bool, cx: &App) -> Div {
         .rounded(px(12.))
         .border_1()
         .border_color(cx.theme().border.opacity(0.6))
-        .bg(cx.theme().popover.opacity(0.4))
+        .bg(Theme::installed(cx).colors.card.opacity(0.4))
         .children(children.into_iter().enumerate().map(move |(index, child)| {
             div()
                 .w_full()
@@ -199,6 +200,7 @@ impl RenderOnce for SettingsSection {
             heading = heading.child(
                 div()
                     .text_base()
+                    .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(cx.theme().foreground)
                     .child(self.title),
@@ -442,13 +444,21 @@ impl RenderOnce for SettingsRow {
         let shows_marker = self.inheritance.shows_marker() || self.mixed;
         let managed = self.managed;
         // Below this width the control moves under the text.
-        let mut text = div().flex().flex_col().gap_1().flex_1().min_w(px(200.));
+        // No basis of its own, or a long description would push the control under the text.
+        let mut text = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .flex_1()
+            .flex_basis(px(0.))
+            .min_w(px(200.));
         let mut title = div()
             .flex()
             .items_center()
             .gap(px(6.))
             .min_h_5()
             .text_sm()
+            .line_height(px(20.))
             .font_weight(FontWeight::MEDIUM)
             .text_color(cx.theme().foreground)
             .child(self.title)
@@ -474,6 +484,7 @@ impl RenderOnce for SettingsRow {
                 div()
                     .max_w(px(672.))
                     .text_xs()
+                    .line_height(px(18.))
                     .text_color(cx.theme().muted_foreground)
                     .child(description),
             );
@@ -482,6 +493,7 @@ impl RenderOnce for SettingsRow {
             text = text.child(
                 div()
                     .text_xs()
+                    .line_height(px(18.))
                     .text_color(cx.theme().muted_foreground)
                     .child(status),
             );

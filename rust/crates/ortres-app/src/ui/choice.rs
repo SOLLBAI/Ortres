@@ -1,9 +1,14 @@
 use std::rc::Rc;
 
+use gpui_kit::base::h_flex;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{Disableable as _, Icon, IconName, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use super::button::outlined;
+use crate::theme::Theme;
 
 type PickHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
 
@@ -100,24 +105,35 @@ impl Choice {
 }
 
 impl RenderOnce for Choice {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let (label, checked) = match self.several.clone() {
             Some(several) => several,
             None => (self.selected_label(), vec![self.value.clone()]),
         };
-        let mut trigger = KitButton::new(ElementId::Name(self.id))
-            .secondary()
-            .outline()
-            .label(label)
-            .dropdown_caret(true)
+        let colors = Theme::installed(cx).colors;
+        // The value at the left and the arrow at the right, as the web's select has them.
+        let content = h_flex()
+            .w_full()
+            .justify_between()
+            .gap(px(6.))
+            .text_sm()
+            .child(div().min_w_0().truncate().child(label.clone()))
+            .child(
+                Icon::new(IconName::ChevronDown)
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(colors.muted_foreground),
+            );
+        let trigger = KitButton::new(ElementId::Name(self.id))
+            .ghost()
+            .accessibility_label(self.aria_label.unwrap_or(label))
             .disabled(self.disabled)
-            .min_w(px(160.));
-        if !self.tall {
-            trigger = trigger.small();
-        }
-        if let Some(label) = self.aria_label {
-            trigger = trigger.accessibility_label(label);
-        }
+            .h(px(if self.tall { 32. } else { 28. }))
+            .min_w(px(160.))
+            .px(px(9.))
+            .rounded(px(8.))
+            .child(content);
+        let trigger = outlined(trigger, cx).when(self.disabled, |it| it.opacity(0.64));
         let (options, on_pick) = (self.options, self.on_pick);
         trigger.dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
             options
