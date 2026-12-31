@@ -20,7 +20,7 @@ use ortres_shared::palette_search::{
 use serde_json::Value;
 
 use super::flat::{self, Inbox};
-use super::groups::{SCRATCH, group_order, groups};
+use super::groups::{ProjectSort, SCRATCH, group_order, groups};
 use super::icon::ProjectIcon;
 use super::model::{self, Section, Status, field};
 use super::search::{opens, pull_requests};
@@ -94,6 +94,8 @@ pub struct Settings {
     pub models: HashMap<(String, String), String>,
     /// `sidebarProjectGroupingMode` is "separate".
     pub separate_projects: bool,
+    /// `sidebarProjectSortOrder`.
+    pub project_sort: ProjectSort,
     /// `boringSidebarEnabled` is off: no project folders.
     pub flat: bool,
     /// `boringSidebarMultilineRows`: folder rows carry the card's second line.
@@ -153,6 +155,7 @@ impl Settings {
                 .get("sidebarProjectGroupingMode")
                 .and_then(Value::as_str)
                 == Some("separate"),
+            project_sort: ProjectSort::read(preferences),
             // The web turns folders on once for settings saved before they were the default.
             flat: preferences.get("boringSidebarEnabled") == Some(&Value::Bool(false))
                 && preferences.get("projectFoldersDefaultApplied") != Some(&Value::Bool(false)),
@@ -592,6 +595,7 @@ pub fn build(
         &all,
         no_project,
         settings.separate_projects,
+        settings.project_sort,
     );
     let in_scope = |key: &str| view.scope.is_empty() || view.scope.iter().any(|it| it == key);
     let visible: Vec<&Row> = all

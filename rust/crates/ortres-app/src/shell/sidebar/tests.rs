@@ -168,6 +168,42 @@ fn orders_pins_projects_and_the_snoozed_shelf() {
 }
 
 #[test]
+fn projects_follow_the_chosen_order() {
+    let at = |day: u8| format!("2026-12-{day:02}T00:00:00.000Z");
+    let talked = |id: &str, project: &str, made: u8, said: u8| {
+        let changes = json!({ "createdAt": at(made), "latestUserMessageAt": at(said) });
+        thread(id, project, changes)
+    };
+    let snapshot = snapshot(
+        vec![
+            project("a", "A", json!({})),
+            project("b", "B", json!({})),
+            project("c", "C", json!({})),
+        ],
+        vec![
+            talked("one", "a", 10, 11),
+            talked("two", "b", 9, 20),
+            talked("three", "c", 12, 13),
+        ],
+    );
+    let order = |value: &str| {
+        let preferences = json!({ "sidebarProjectSortOrder": value });
+        let settings = Settings {
+            loaded: true,
+            ..Settings::read(None, &preferences)
+        };
+        let lines = outline(&snapshot, &settings, &View::default());
+        lines
+            .into_iter()
+            .filter(|line| line.starts_with('#'))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(order("updated_at"), ["# B", "# C", "# A"]);
+    assert_eq!(order("created_at"), ["# C", "# A", "# B"]);
+    assert_eq!(order("manual"), ["# A", "# B", "# C"]);
+}
+
+#[test]
 fn leaves_out_the_threads_the_web_app_leaves_out() {
     let lineage = |key: &str, value: Value| {
         let mut lineage = json!({ "parentThreadId": "chat", "relationshipToParent": null });
