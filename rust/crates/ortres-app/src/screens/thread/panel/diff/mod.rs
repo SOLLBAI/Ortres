@@ -6,6 +6,8 @@ pub mod comment;
 pub mod expand;
 pub mod files;
 mod links;
+#[cfg(test)]
+mod listed_tests;
 mod load;
 pub mod patch;
 mod repositories;
@@ -34,7 +36,7 @@ use serde_json::{Value, json};
 use self::expand::Wanted;
 use self::files::ChangedFiles;
 use self::links::commit_url;
-use self::load::{Commit, Loaded, Selection, Target, read_commits, read_refs};
+use self::load::{Commit, Loaded, Selection, Target, read_commits, read_patch, read_refs};
 use self::repositories::{Reached, Repository};
 use self::turns::{Turn, turns};
 use self::view::{DiffOptions, DiffView, stat};
@@ -190,6 +192,7 @@ impl DiffPanel {
         let reads = panel.clone();
         let files_of = panel.clone();
         let opens = context.clone();
+        let patches = cx.weak_entity();
         let diff = cx.new(|cx| {
             DiffView::new(options(false, cx), cx)
                 .on_comment(Rc::new(move |comment, _, cx| {
@@ -202,6 +205,9 @@ impl DiffPanel {
                         this.context
                             .update(cx, |_, cx| cx.emit(ThreadEvent::InsertText(text)));
                     });
+                }))
+                .on_patch(Rc::new(move |key, path, _, cx| {
+                    let _ = patches.update(cx, |this, cx| this.read_patch(key, &path, cx));
                 }))
                 .on_expand(Rc::new(move |wanted, window, cx| {
                     let handle = window.window_handle();
@@ -587,6 +593,34 @@ impl DiffPanel {
         );
     }
 
+    /// Reads the patch of one file of a list.
+    fn read_patch(&mut self, key: String, path: &str, cx: &mut Context<Self>) {
+        let deferred = self.loaded.deferred.as_ref();
+        let Some(payload) = deferred.and_then(|deferred| deferred.request(path)) else {
+            return;
+        };
+        let request = self.request;
+        live::run(
+            cx,
+            move |data| async move {
+                let reply = data
+                    .call(None, "review.getDiffPreview", payload.clone())
+                    .await?;
+                Ok(read_patch(reply, &payload))
+            },
+            move |this: &mut Self, answer, cx| {
+                // An answer for a list that was asked for again is of no use.
+                if this.request != request {
+                    return;
+                }
+                let patch = answer.ok().flatten();
+                this.diff
+                    .update(cx, |diff, cx| diff.give_patch(&key, patch, cx));
+                cx.notify();
+            },
+        );
+    }
+
     /// Reads a file of the diff before and after, to show the lines the patch left out.
     fn read_file(&mut self, wanted: Wanted, window: AnyWindowHandle, cx: &mut Context<Self>) {
         // Only Git can name both sides; a turn or a tool call has its patch alone.
@@ -634,14 +668,26 @@ impl DiffPanel {
     }
 
     fn show(&mut self, mut loaded: Loaded, cx: &mut Context<Self>) {
-        let document = Arc::new(std::mem::take(&mut loaded.document));
+        let listed = std::mem::take(&mut loaded.document);
+        let is_listed = loaded.deferred.is_some();
         self.loaded = loaded;
+        let same = self.shown.is_some() && self.shown == self.target;
+        self.shown.clone_from(&self.target);
+        if is_listed {
+            self.diff
+                .update(cx, |diff, cx| diff.set_listed(listed, same, cx));
+            let document = self.diff.read(cx).document().clone();
+            let hide_tests = self.hide_tests;
+            self.files.update(cx, |files, cx| {
+                files.set_document(document, hide_tests, cx);
+            });
+            return;
+        }
+        let document = Arc::new(listed);
         let hide_tests = self.hide_tests;
         self.files.update(cx, |files, cx| {
             files.set_document(document.clone(), hide_tests, cx);
         });
-        let same = self.shown.is_some() && self.shown == self.target;
-        self.shown.clone_from(&self.target);
         self.diff.update(cx, |diff, cx| {
             if same {
                 diff.refresh_document(document, cx);

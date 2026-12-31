@@ -115,3 +115,109 @@ fn a_shortcut_is_replaced_and_goes_away_with_its_last_script() {
     let other = [("project-2".to_owned(), scripts.clone())];
     assert_eq!(requests(&config, kept, Some(""), &other).len(), 1);
 }
+
+/// A thread of a project with one script, on a server that keeps what it was asked.
+mod shortcut {
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+
+    use core::prelude::v1::test;
+    use gpui_kit::TestAppContext;
+    use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
+    use ortres_client::store::{Row, ShellSnapshot, ShellState};
+    use serde_json::{Value, json};
+
+    use super::super::*;
+    use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+    use crate::live::Live;
+    use crate::shell::route::Route;
+    use crate::theme::{Theme, apply_to_gpui_kit};
+
+    type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+    #[derive(Default)]
+    struct Server(Mutex<Vec<(String, Value)>>);
+
+    impl EnvironmentTransport for Server {
+        fn status(&self) -> ConnectionStatus {
+            ConnectionStatus::Connected
+        }
+        fn server_config(&self) -> Option<Arc<Value>> {
+            let shortcut = json!({"key": "u", "modKey": true, "shiftKey": true});
+            let binding = json!({"command": "script.test.run", "shortcut": shortcut});
+            Some(Arc::new(json!({"settings": {}, "keybindings": [binding]})))
+        }
+        fn shell(&self) -> Option<Arc<ShellState>> {
+            let script = json!({"id": "test", "name": "Test", "command": "npm test"});
+            let project = json!({"id": "p", "workspaceRoot": "/work", "scripts": [script]});
+            let thread = json!({"id": "t", "projectId": "p"});
+            Some(Arc::new(ShellState {
+                snapshot: Some(ShellSnapshot {
+                    sequence: 1,
+                    projects: Arc::new(vec![Row::from(project)]),
+                    threads: Arc::new(vec![Row::from(thread)]),
+                    older_settled: None,
+                    removals: 0,
+                }),
+                ..ShellState::default()
+            }))
+        }
+        fn call(&self, method: String, payload: Value) -> Reply<Value> {
+            self.0.lock().unwrap().push((method, payload));
+            Box::pin(async { Ok(Value::Null) })
+        }
+        fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    struct Empty;
+
+    impl Render for Empty {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn runs_the_script_in_the_open_thread(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let server = Arc::new(Server::default());
+        let data = Data::new(runtime.handle(), || {});
+        data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_to_gpui_kit(&Theme::light(), cx);
+            cx.set_global(Live::with_data(Arc::new(data)));
+        });
+        let tabs = cx.update(|cx| {
+            let context = cx.new(|cx| ThreadContext::new(&Route::parse("/env/t"), cx));
+            crate::screens::thread::terminal::shared(&context, cx)
+        });
+        let window = cx.add_window(|_, _| Empty);
+        let keys = if cfg!(target_os = "macos") {
+            "cmd-shift-u"
+        } else {
+            "ctrl-shift-u"
+        };
+        cx.simulate_keystrokes(window.into(), keys);
+        for _ in 0..20 {
+            cx.run_until_parked();
+            runtime.block_on(tokio::task::yield_now());
+        }
+        let asked = server.0.lock().unwrap();
+        let of = |method: &str| asked.iter().find(|call| call.0 == method);
+        let open = &of("terminal.open").expect("no terminal was opened").1;
+        let terminal = open["terminalId"].as_str().unwrap();
+        assert!(terminal.starts_with("term-1-"), "{terminal}");
+        assert_eq!(open["threadId"], "t");
+        let write = &of("terminal.write").expect("nothing was typed").1;
+        assert!(
+            write["data"].as_str().unwrap().contains("npm test"),
+            "{write}"
+        );
+        drop(tabs);
+    }
+}

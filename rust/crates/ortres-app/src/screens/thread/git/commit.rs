@@ -17,8 +17,9 @@ use super::checkout::Checkout;
 use super::rules::{Action, ChangedFile, Local};
 use super::strings;
 use crate::data::ORCHESTRATION_OPERATE;
+use crate::live;
 use crate::live::commands::{holds, notify_failure};
-use crate::live::{self, Live};
+use crate::screens::thread::panel::details::preferred_editor;
 use crate::theme::Theme;
 use crate::ui::input::textarea_state;
 use crate::ui::{Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, TextareaField};
@@ -99,12 +100,8 @@ impl CommitDialog {
         });
     }
 
-    fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let config = Live::get(cx).and_then(Live::server_config);
-        let editor = config.as_ref().and_then(|config| {
-            let editors = config.get("availableEditors")?.as_array()?;
-            editors.first()?.as_str()
-        });
+    pub(super) fn open_file(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = preferred_editor(cx);
         let root = self.checkout.read(cx).local();
         let root = root.and_then(|local| local.working_tree.root_path.as_deref());
         let (Some(editor), Some(root)) = (editor, root) else {

@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 use std::fs::{self, File, FileTimes};
-use std::io;
+use std::io::{self, Read};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -51,6 +51,14 @@ pub(super) fn names(directory: &Path) -> io::Result<Vec<String>> {
     fs::read_dir(directory)?
         .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
         .collect()
+}
+
+/// How many entries the header of a Git index names.
+pub(super) fn index_entry_count(index: &Path) -> Option<usize> {
+    let mut header = [0; 12];
+    File::open(index).ok()?.read_exact(&mut header).ok()?;
+    let [.., a, b, c, d] = header;
+    usize::try_from(u32::from_be_bytes([a, b, c, d])).ok()
 }
 
 pub(super) fn modified(path: &Path) -> Option<SystemTime> {

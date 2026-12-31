@@ -16,6 +16,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ortres_client::store::ThreadProjection;
 use serde_json::json;
 
 use self::menu::{ShowsError, file_menu};
@@ -84,10 +85,31 @@ struct Search {
     _wait: Task<()>,
 }
 
+/// The last step that could write files and has ended, and the last checkpoint
+/// (`deriveWorkspaceMutationId`).
+type Written = (Option<String>, Option<String>);
+
+fn written(projection: &ThreadProjection) -> Option<Written> {
+    let rows = projection.visible_turn_items.iter().rev();
+    let step = rows
+        .map(|row| &row.item)
+        .find(|item| {
+            matches!(
+                item.str("type"),
+                Some("command_execution" | "file_change" | "dynamic_tool" | "subagent")
+            ) && !matches!(item.str("status"), Some("pending" | "running" | "waiting"))
+        })
+        .map(|item| item.id().to_owned());
+    let checkpoint = projection.checkpoints.iter().last();
+    let checkpoint = checkpoint.map(|row| row.id().to_owned());
+    (step.is_some() || checkpoint.is_some()).then_some((step, checkpoint))
+}
+
 pub struct FileExplorer {
     context: Entity<ThreadContext>,
     folder: Option<Folder>,
     tree: Tree,
+    written: Option<Written>,
     waiting: VecDeque<String>,
     reading: usize,
     expand_all: bool,
@@ -126,6 +148,7 @@ impl FileExplorer {
             context,
             folder: None,
             tree: Tree::default(),
+            written: None,
             waiting: VecDeque::new(),
             reading: 0,
             expand_all: false,
@@ -161,7 +184,20 @@ impl FileExplorer {
         self.lay_out(cx);
     }
 
+    /// Reads the folders again once the agent has written since they were read.
+    fn note_written(&mut self, mark: Option<Written>, cx: &mut Context<Self>) {
+        if mark.is_none() || mark == self.written {
+            return;
+        }
+        self.written = mark;
+        if self.tree.is_read("") {
+            self.refresh(cx);
+        }
+    }
+
     fn follow(&mut self, cx: &mut Context<Self>) {
+        let timeline = self.context.read(cx).timeline();
+        let mark = timeline.and_then(|it| written(it.state().projection.as_ref()?));
         let folder = folder(self.context.read(cx), cx);
         if folder != self.folder {
             self.folder = folder;
@@ -170,6 +206,7 @@ impl FileExplorer {
             self.error = None;
             self.lay_out(cx);
         }
+        self.note_written(mark, cx);
         let waits = self.tree.is_read("") || self.tree.loading.contains("");
         if !waits && self.error.is_none() && self.folder.is_some() {
             self.read(String::new(), cx);
@@ -580,5 +617,48 @@ impl Render for FileExplorer {
                 )
             })
             .child(div().flex_1().min_h_0().w_full().child(body))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use gpui_kit::TestAppContext;
+    use ortres_client::connection::RpcError;
+    use serde_json::{Value, json};
+
+    use super::*;
+    use crate::screens::thread::panel::tests::open_panel;
+
+    fn accept(_: &str, _: &Value) -> Result<Value, RpcError> {
+        Ok(json!({"entries": [], "truncated": false}))
+    }
+
+    #[gpui_kit::test]
+    fn reads_the_tree_again_after_the_agent_writes(cx: &mut TestAppContext) {
+        let opened = open_panel(None, accept, cx);
+        let context = opened.context.clone();
+        let explorer = cx
+            .update_window(opened.window, |_, window, cx| {
+                cx.new(|cx| FileExplorer::new(context, window, cx))
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let reads = |opened: &crate::screens::thread::panel::tests::Opened| {
+            let calls = opened.server.calls.lock().unwrap();
+            let reads = calls.iter().filter(|call| call.0 == "projects.listEntries");
+            reads.count()
+        };
+        let step = |id: &str| Some((Some(id.to_owned()), None));
+        explorer.update(cx, |explorer, cx| {
+            explorer.show_recorded(&[("", json!({"entries": []}))], cx);
+        });
+        let before = reads(&opened);
+        for (mark, expected) in [("a", 1), ("a", 1), ("b", 2)] {
+            explorer.update(cx, |explorer, cx| explorer.note_written(step(mark), cx));
+            cx.run_until_parked();
+            assert_eq!(reads(&opened) - before, expected, "after {mark}");
+        }
     }
 }

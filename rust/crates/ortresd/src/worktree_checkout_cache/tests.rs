@@ -284,6 +284,35 @@ async fn moves_an_older_cached_checkout_to_the_requested_commit() {
 }
 
 #[tokio::test]
+async fn checks_out_with_git_when_moving_the_cached_checkout_would_rewrite_too_much() {
+    let fixture = Fixture::new();
+    let many = fixture.repo.join("many");
+    std::fs::create_dir(&many).unwrap();
+    for number in 0..4000 {
+        write(&many.join(format!("{number}")), "old");
+    }
+    commit_all(&fixture.repo, "many files");
+    fixture.cache_main("cached").await;
+    let rewrite = |count: usize, contents: &str| {
+        for number in 0..count {
+            write(&many.join(format!("{number}")), contents);
+        }
+        commit_all(&fixture.repo, contents);
+    };
+
+    rewrite(1100, "a quarter");
+    let quarter = fixture.create("quarter", true).await;
+    assert!(fixture.cloned(&quarter));
+
+    // The quarter move cached its own checkout, so this is measured against that one.
+    rewrite(3000, "most");
+    let most = fixture.create("most", true).await;
+    assert!(!fixture.cloned(&most));
+    assert_eq!(sh(&most, &["status", "--porcelain"]), "");
+    assert_eq!(std::fs::read(most.join("many/2999")).unwrap(), b"most");
+}
+
+#[tokio::test]
 async fn caches_a_far_newer_commit_by_moving_the_older_cached_checkout() {
     let fixture = Fixture::new();
     fixture.cache_main("base").await;
