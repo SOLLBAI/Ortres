@@ -146,6 +146,7 @@ impl InferenceScreen {
         cx: &mut Context<Self>,
     ) {
         let draft = server.as_ref().map(draft_of).unwrap_or_default();
+        let api_key = cx.new(|cx| InputState::new(window, cx).masked(true));
         let mut field = |value: String, placeholder: &'static str, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 InputState::new(window, cx)
@@ -153,7 +154,6 @@ impl InferenceScreen {
                     .default_value(value)
             })
         };
-        let api_key = cx.new(|cx| InputState::new(window, cx).masked(true));
         let form = ServerForm {
             api_key,
             base_url: field(draft.base_url.clone(), copy::URL_PLACEHOLDER, cx),
