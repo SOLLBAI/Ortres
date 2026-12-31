@@ -222,7 +222,7 @@ mod tests {
                 DiffColorScheme::Default,
                 &FontPreferences::default(),
             );
-            let color = fill(&theme).to_rgb();
+            let color = Rgba::from(fill(&theme));
             for part in [color.r, color.g, color.b] {
                 assert_eq!((part * 255.).round() as u32, expected);
             }
