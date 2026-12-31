@@ -1,7 +1,7 @@
 //! The device tab's rules without drawing: what the server's `DeviceServiceState` means and how a
 //! touch reaches the simulator.
 
-use ortres_client::connection::Orientation;
+use ortres_client::connection::{LogBatch, LogEntry, Orientation};
 use serde_json::Value;
 
 use super::strings;
@@ -85,6 +85,7 @@ pub struct State {
     pub booting: Vec<(String, String)>,
     pub onboarded: bool,
     pub agent_access: bool,
+    pub retries_hosts: bool,
 }
 
 impl State {
@@ -157,6 +158,7 @@ impl State {
                 .collect(),
             onboarded: flag(value, "onboardingCompleted"),
             agent_access: flag(value, "agentAccessEnabled"),
+            retries_hosts: flag(value, "supportsHostRetry"),
         }
     }
 
@@ -188,6 +190,38 @@ impl State {
         let ready = all.clone().any(|status| status == "ready");
         let busy = !ready && all.any(|status| matches!(status, "installing" | "starting"));
         (ready, busy)
+    }
+
+    /// What a ready host still has to say about itself.
+    pub fn diagnostics(&self, host_id: &str) -> Option<&str> {
+        let status = self.status_of(host_id);
+        let local = self.host(host_id).is_some_and(|host| host.kind == "local");
+        let ready = status.map_or(self.status.as_str(), |it| it.status.as_str()) == "ready";
+        status
+            .and_then(|it| it.detail.as_deref())
+            .or_else(|| self.detail.as_deref().filter(|_| local))
+            .filter(|_| ready && self.host(host_id).is_some())
+    }
+
+    /// The hosts whose tools are on their way or failed, with what each says.
+    pub fn host_updates(&self) -> Vec<(&Host, bool, &str)> {
+        if !self.is_enabled() {
+            return Vec::new();
+        }
+        self.hosts
+            .iter()
+            .filter_map(|host| {
+                let status = self.status_of(&host.id)?;
+                let words = match status.status.as_str() {
+                    "installing" => strings::INSTALLING_TOOLS,
+                    "starting" => strings::STARTING_TOOLS,
+                    "failed" => strings::HOST_FAILED,
+                    _ => return None,
+                };
+                let words = status.detail.as_deref().unwrap_or(words);
+                Some((host, status.status == "failed", words))
+            })
+            .collect()
     }
 
     pub fn is_android_uncertain(&self) -> bool {
@@ -303,6 +337,114 @@ impl State {
             None => strings::ANDROID_HERE.to_owned(),
         };
         (true, words)
+    }
+}
+
+/// A frame of the accessibility tree, from 0 to 1 across the screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AxElement {
+    pub label: String,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+const AX_ELEMENT_LIMIT: usize = 500;
+
+/// `flattenIosAxTree`: serve-sim's tree as frames, without those that cover the whole screen.
+/// `None` for an answer that is no tree.
+pub fn ax_elements(tree: &Value) -> Option<Vec<AxElement>> {
+    let roots = tree.as_array()?;
+    let size = |key: &str| {
+        let frame = roots.first().and_then(|root| root.get("frame"));
+        number(frame, key).max(1.)
+    };
+    let screen = (size("width"), size("height"));
+    let mut held = Vec::new();
+    for root in roots {
+        visit(root, screen, &mut held);
+    }
+    Some(held)
+}
+
+fn number(value: Option<&Value>, key: &str) -> f64 {
+    value
+        .and_then(|value| value.get(key))
+        .and_then(Value::as_f64)
+        .unwrap_or(0.)
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn visit(node: &Value, screen: (f64, f64), held: &mut Vec<AxElement>) {
+    let Some(frame) = node.get("frame") else {
+        return;
+    };
+    if held.len() >= AX_ELEMENT_LIMIT {
+        return;
+    }
+    let of = |key: &str| number(Some(frame), key);
+    let (width, height) = (of("width"), of("height"));
+    let covers = (width - screen.0).abs() < 0.5 && (height - screen.1).abs() < 0.5;
+    if !covers && width > 0. && height > 0. {
+        held.push(AxElement {
+            label: text(node, "AXLabel"),
+            x: (of("x") / screen.0) as f32,
+            y: (of("y") / screen.1) as f32,
+            width: (width / screen.0) as f32,
+            height: (height / screen.1) as f32,
+        });
+    }
+    for child in list(node, "children") {
+        visit(child, screen, held);
+    }
+}
+
+const LOG_LIMIT: usize = 100;
+
+/// `appendDeviceEventLog`: a reset batch replaces the log, which keeps the newest entries.
+pub fn append_log(log: &mut Vec<LogEntry>, batch: LogBatch) {
+    if batch.reset {
+        log.clear();
+    }
+    log.extend(batch.entries);
+    let extra = log.len().saturating_sub(LOG_LIMIT);
+    log.drain(..extra);
+}
+
+/// The time of day of an ISO timestamp.
+pub fn clock(timestamp: &str) -> &str {
+    timestamp.get(11..19).unwrap_or_default()
+}
+
+/// How an Android device is folded (`AndroidFoldState`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fold {
+    pub supported: bool,
+    pub closed: bool,
+    pub opened: bool,
+}
+
+impl Fold {
+    /// Reads the hub's answer; the error says why in the web's words.
+    pub fn read(status: u16, body: &Value) -> Result<Self, String> {
+        let fold = body.get("fold").filter(|_| (200..300).contains(&status));
+        let supported = fold
+            .and_then(|fold| fold.get("supported"))
+            .and_then(Value::as_bool);
+        let (Some(fold), Some(supported)) = (fold, supported) else {
+            let why = body.get("error").and_then(Value::as_str);
+            return Err(why.map_or_else(
+                || strings::FOLD_STATUS.replace("{status}", &status.to_string()),
+                str::to_owned,
+            ));
+        };
+        let posture = text(fold, "posture");
+        Ok(Self {
+            supported,
+            closed: posture == "closed",
+            opened: posture == "opened",
+        })
     }
 }
 

@@ -3,6 +3,7 @@
 //! is recorded fixture data and mutations go through one callback.
 
 pub mod strings;
+mod versions;
 mod view;
 
 use std::sync::Arc;
