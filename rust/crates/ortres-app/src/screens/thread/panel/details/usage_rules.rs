@@ -2,11 +2,11 @@
 //! `contextWindow.ts`, `inferencePresentation.ts`).
 
 use ortres_client::store::{Row, VisibleRow};
+use ortres_shared::date_parse::date_parse;
 use serde_json::Value;
 
 use super::strings;
 use crate::live::commands::offset_minutes;
-use crate::screens::settings::archived::parse_iso_millis;
 use crate::screens::snooze::iso_from_ms;
 
 const MINUTE_MS: i64 = 60_000;
@@ -37,7 +37,7 @@ pub struct UsageRow {
 }
 
 pub fn ms(text: Option<&str>) -> Option<i64> {
-    parse_iso_millis(text?).and_then(|ms| i64::try_from(ms).ok())
+    date_parse(text?)
 }
 
 /// `formatDuration`

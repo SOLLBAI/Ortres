@@ -1,3 +1,5 @@
+use core::prelude::v1::test;
+
 use super::*;
 
 fn open(cx: &mut TestAppContext, panel: Panel) -> (Entity<DiffsScreen>, &mut VisualTestContext) {

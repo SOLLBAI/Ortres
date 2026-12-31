@@ -3,7 +3,9 @@
 use serde_json::{Value, json};
 
 use super::{OnMutation, copy};
-use crate::screens::settings::archived::relative_label;
+use ortres_shared::date_parse::date_parse;
+
+use crate::screens::settings::archived::ago;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LoadState {
@@ -424,7 +426,9 @@ impl StorageModel {
             Some(report) => copy::LAST_RUN_AT
                 .replace(
                     "{when}",
-                    &relative_label(&report.finished_at, now_ms).unwrap_or_default(),
+                    &date_parse(&report.finished_at)
+                        .map(|finished| ago(now_ms as i64 - finished))
+                        .unwrap_or_default(),
                 )
                 .replace("{bytes}", &format_bytes(report.bytes_freed)),
             None if self.report_failed => copy::COULD_NOT_LOAD_LAST_RUN.to_owned(),

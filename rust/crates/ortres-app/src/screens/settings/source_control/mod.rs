@@ -380,7 +380,7 @@ impl SourceControlScreen {
         let is_open = self.revealed.contains(&id);
         Button::new(id.clone())
             .label(login(account, is_open))
-            .variant(ButtonVariant::Link)
+            .variant(ButtonVariant::GhostMuted)
             .size(ButtonSize::Micro)
             .aria_label(if is_open {
                 copy::HIDE_ACCOUNT
