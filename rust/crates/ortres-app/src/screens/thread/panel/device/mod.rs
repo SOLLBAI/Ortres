@@ -7,6 +7,7 @@ pub mod recorded;
 mod strings;
 mod tools;
 mod turn;
+mod video;
 mod view;
 
 #[cfg(test)]
