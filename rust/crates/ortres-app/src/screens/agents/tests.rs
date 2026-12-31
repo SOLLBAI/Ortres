@@ -1,7 +1,7 @@
 use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt as _;
 
-use super::workspace::document;
+use super::workspace::{Phase, document};
 use super::*;
 use crate::theme::apply_to_gpui_kit;
 

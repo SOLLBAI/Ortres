@@ -138,7 +138,7 @@ impl Choice {
                 .searchable(searchable)
         });
         let changes = cx.subscribe_in(&state, window, move |view, _, event, window, cx| {
-            let SelectEvent::Confirm(picked) = event;
+            let SelectEvent::Confirm(picked): &SelectEvent<Options> = event;
             if let Some(value) = picked {
                 on_pick(view, value, window, cx);
             }

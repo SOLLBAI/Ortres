@@ -169,7 +169,7 @@ pub fn body(id: &'static str, content: impl IntoElement, window: &Window) -> Sta
 
 pub fn footer(theme: &Theme) -> Div {
     div()
-        .h_14()
+        .h(px(56.))
         .flex_none()
         .flex()
         .items_center()
