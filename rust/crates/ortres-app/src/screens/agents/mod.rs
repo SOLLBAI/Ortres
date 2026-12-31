@@ -641,6 +641,7 @@ impl AgentsPage {
         .child(
             div()
                 .mt_3()
+                .max_w(px(384.))
                 .flex()
                 .flex_wrap()
                 .justify_center()
@@ -773,6 +774,7 @@ impl AgentsPage {
                                     div()
                                         .truncate()
                                         .text_sm()
+                                        .line_height(px(20.))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(name),
                                 )
@@ -800,6 +802,7 @@ impl AgentsPage {
                             div()
                                 .truncate()
                                 .text_size(theme.typography.text_3xs)
+                                .line_height(px(14.))
                                 .text_color(theme.colors.muted_foreground)
                                 .child(detail),
                         ),
@@ -858,6 +861,7 @@ impl AgentsPage {
                     self.tab.id(),
                 )
                 .fit(true)
+                .compact()
                 .on_change(move |id, _, cx| {
                     let tab = Tab::parse(id);
                     let _ = page.update(cx, |page, cx| {

@@ -66,6 +66,15 @@ impl ButtonSize {
         )
     }
 
+    /// The web's height where the kit's own for this size is 4 px less.
+    fn web_height(self) -> Option<Pixels> {
+        match self {
+            Self::Xs | Self::IconXs => Some(px(24.)),
+            Self::Sm | Self::IconSm | Self::IconSmPill => Some(px(28.)),
+            _ => None,
+        }
+    }
+
     fn kit_size(self) -> Size {
         match self {
             Self::Xs | Self::Micro | Self::IconXs | Self::IconMicro | Self::IconTiny => {
@@ -203,6 +212,13 @@ impl RenderOnce for Button {
             .with_size(self.size.kit_size())
             .disabled(self.disabled)
             .loading(self.loading);
+        if let Some(height) = self.size.web_height() {
+            button = if self.size.is_icon() {
+                button.size(height)
+            } else {
+                button.h(height)
+            };
+        }
         let mut label = self.label;
         let mut icon = self.icon;
         if self.size == ButtonSize::Compact && !self.loading && label.is_some() {

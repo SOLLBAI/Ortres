@@ -1,8 +1,10 @@
 use gpui_kit::AppContext as _;
+use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
     Input as KitInput, InputState, Textarea as KitTextarea, TextareaState,
 };
+use gpui_kit::component::{Icon, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -67,6 +69,7 @@ pub struct InputField {
     readonly: bool,
     invalid: bool,
     borderless: bool,
+    icon: Option<AssetIcon>,
     aria_label: Option<SharedString>,
 }
 
@@ -81,6 +84,7 @@ impl InputField {
             readonly: false,
             invalid: false,
             borderless: false,
+            icon: None,
             aria_label: None,
         }
     }
@@ -88,6 +92,12 @@ impl InputField {
     /// Without the box around it, for a field inside another surface.
     pub fn borderless(mut self) -> Self {
         self.borderless = true;
+        self
+    }
+
+    /// A glyph inside the box, before the text.
+    pub fn icon(mut self, icon: AssetIcon) -> Self {
+        self.icon = Some(icon);
         self
     }
 
@@ -132,6 +142,13 @@ impl RenderOnce for InputField {
         }
         if let Some(label) = self.aria_label {
             input = input.aria_label(label);
+        }
+        if self.size == InputSize::Sm {
+            input = input.with_size(Size::Small);
+        }
+        if let Some(icon) = self.icon {
+            let color = cx.theme().muted_foreground;
+            input = input.prefix(Icon::new(icon).size(px(14.)).text_color(color));
         }
         div()
             .id(ElementId::Name(self.id))
