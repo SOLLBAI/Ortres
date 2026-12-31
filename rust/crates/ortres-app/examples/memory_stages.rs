@@ -38,6 +38,7 @@ fn parse(syntaxes: &SyntaxSet, language: &str, code: &str) {
 }
 
 fn hold_syntaxes(stage: &str) {
+    let started = std::time::Instant::now();
     let syntaxes = two_face::syntax::extra_newlines();
     if matches!(stage, "rust" | "dropped") {
         parse(&syntaxes, "rust", RUST);
@@ -45,6 +46,8 @@ fn hold_syntaxes(stage: &str) {
     if matches!(stage, "ts" | "dropped") {
         parse(&syntaxes, "ts", TS);
     }
+    // What colouring costs again after the set was let go.
+    eprintln!("{stage}: {} ms", started.elapsed().as_millis());
     if stage != "dropped" {
         Box::leak(Box::new(syntaxes));
     }
