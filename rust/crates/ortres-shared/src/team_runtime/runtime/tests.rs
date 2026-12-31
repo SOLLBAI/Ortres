@@ -1,1 +1,643 @@
+//! Whole runs of a team against a server that only lives in memory. No provider is started: a
+//! test writes itself what each session answers.
 
+use std::cell::Cell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+
+use serde_json::{Value, json};
+
+use super::super::state::{State, iso, millis, parse};
+use super::super::turn::{Item, Run, Said, View};
+use super::{Call, CallError, Effect, Facts, Notice, Place, Runtime, Session, StartTurn};
+
+const START: i64 = 1_800_000_000_000;
+const LEASE_MS: i64 = 60_000;
+
+fn agent(id: &str, name: &str) -> Value {
+    json!({
+        "id": id, "name": name, "role": "Developer", "specialization": "", "instructions": "",
+        "status": "idle", "progress": 0, "currentTask": "No active task",
+        "providerInstanceId": "codex", "providerLabel": "Codex", "model": "gpt-5.5",
+        "harness": "Codex", "skills": [], "executionMode": "supervised", "parentId": null,
+        "groupId": "shop", "x": 0, "y": 0,
+    })
+}
+
+/// Mia manages Leo and Ana.
+fn team() -> Value {
+    json!({
+        "version": 1, "projectId": "p1", "stopAllPausesCleared": true,
+        "agents": [agent("mia", "Mia"), agent("leo", "Leo"), agent("ana", "Ana")],
+        "groups": [{ "id": "shop", "name": "Shop", "deputyId": "mia" }],
+        "edges": [], "tasks": [], "messages": {}, "groupRequests": [], "events": [],
+        "updatedAt": iso(START),
+    })
+}
+
+struct Lease {
+    client: usize,
+    until: i64,
+    settled: bool,
+}
+
+/// What `team_workspace_service` does with a document and its leases, and a log of the turns.
+struct Server {
+    now: i64,
+    state: Value,
+    revision: u64,
+    leases: HashMap<String, Lease>,
+    turns: Vec<StartTurn>,
+    threads: HashMap<String, View>,
+    interrupted: Vec<String>,
+    removed_folders: HashSet<String>,
+    is_git: bool,
+    refuses_turns: bool,
+    offline: bool,
+    clients: Vec<Runtime>,
+    calls: Vec<Call>,
+    notices: Vec<Notice>,
+    ids: Rc<Cell<u32>>,
+}
+
+impl Server {
+    fn new(state: Value) -> Self {
+        Self {
+            now: START,
+            state,
+            revision: 1,
+            leases: HashMap::new(),
+            turns: Vec::new(),
+            threads: HashMap::new(),
+            interrupted: Vec::new(),
+            removed_folders: HashSet::new(),
+            is_git: false,
+            refuses_turns: false,
+            offline: false,
+            clients: Vec::new(),
+            calls: Vec::new(),
+            notices: Vec::new(),
+            ids: Rc::default(),
+        }
+    }
+
+    /// Opens one more app on the project.
+    fn open(&mut self) -> Runtime {
+        let ids = Rc::clone(&self.ids);
+        let runtime = Runtime::new("p1", "/shop", self.now, move || {
+            ids.set(ids.get() + 1);
+            format!("{:08x}", ids.get())
+        });
+        self.clients.push(runtime.clone());
+        runtime.open(self.now);
+        self.run();
+        assert!(runtime.is_ready());
+        runtime
+    }
+
+    fn answer(&mut self, client: usize, call: Call) -> Result<Value, CallError> {
+        self.calls.push(call.clone());
+        let refused = |message: &str| {
+            Err(CallError {
+                message: message.into(),
+                workflow_locked: false,
+            })
+        };
+        if self.offline {
+            return refused("The connection closed.");
+        }
+        match call {
+            Call::Load => Ok(
+                json!({ "state": self.state.to_string(), "revision": self.revision.to_string() }),
+            ),
+            Call::Save { state, revision } => {
+                if revision != Some(json!(self.revision.to_string())) {
+                    return refused("The team workspace has a newer revision.");
+                }
+                self.keep(&state);
+                Ok(json!({ "revision": self.revision.to_string() }))
+            }
+            Call::Claim { request_id } => {
+                let free = self.leases.get(&request_id).is_none_or(|lease| {
+                    !lease.settled && (lease.client == client || lease.until <= self.now)
+                });
+                if free {
+                    let lease = Lease {
+                        client,
+                        until: self.now + LEASE_MS,
+                        settled: false,
+                    };
+                    self.leases.insert(request_id, lease);
+                }
+                Ok(json!({ "claimed": free }))
+            }
+            Call::Release {
+                request_id,
+                settled,
+            } => {
+                if let Some(lease) = self.leases.get_mut(&request_id)
+                    && lease.client == client
+                {
+                    lease.settled = settled;
+                }
+                Ok(Value::Null)
+            }
+            Call::StartTurn(turn) => {
+                if self.refuses_turns {
+                    return refused("No such model.");
+                }
+                let view = self.threads.entry(turn.thread_id.clone()).or_default();
+                view.runs.push(Run {
+                    id: format!("run-{}", turn.message_id),
+                    user_message_id: turn.message_id.clone(),
+                    status: "running".into(),
+                    started: true,
+                    queue_held: false,
+                });
+                self.turns.push(*turn);
+                Ok(Value::Null)
+            }
+            Call::Interrupt { thread_id, .. } => {
+                self.interrupted.push(thread_id);
+                Ok(Value::Null)
+            }
+            Call::GitStatus { folder } => Ok(json!({
+                "isRepo": self.is_git && !self.removed_folders.contains(&folder),
+                "refName": "main",
+                "hasWorkingTreeChanges": false,
+            })),
+            Call::NewWorktree { branch } => Ok(json!({
+                "worktree": { "path": format!("/trees/{branch}"), "refName": branch },
+            })),
+            _ => Ok(Value::Null),
+        }
+    }
+
+    /// Saves a document as the server does: conversations it leaves out stay, and messages join.
+    fn keep(&mut self, state: &str) {
+        let mut saved: Value = serde_json::from_str(state).unwrap();
+        let mut logs = self.state["messages"].clone();
+        for (id, log) in saved["messages"].as_object().unwrap() {
+            let held = logs[id].as_array().cloned().unwrap_or_default();
+            let new = log.as_array().unwrap();
+            let is_new = |message: &Value| new.iter().any(|it| it["id"] == message["id"]);
+            let mut joined: Vec<Value> = held.into_iter().filter(|it| !is_new(it)).collect();
+            joined.extend(new.iter().cloned());
+            joined.sort_by_key(|message| millis(message["at"].as_str().unwrap()));
+            logs[id] = json!(joined);
+        }
+        saved["messages"] = logs;
+        self.state = saved;
+        self.revision += 1;
+    }
+
+    /// Carries out what the apps ask for until none asks for more.
+    fn run(&mut self) {
+        loop {
+            let mut asked = Vec::new();
+            for (client, runtime) in self.clients.iter().enumerate() {
+                for effect in runtime.take_effects() {
+                    asked.push((client, effect));
+                }
+            }
+            if asked.is_empty() {
+                return;
+            }
+            for (client, effect) in asked {
+                match effect {
+                    Effect::Tell(notice) => self.notices.push(notice),
+                    Effect::Call(id, call) => {
+                        let answer = self.answer(client, call);
+                        self.clients[client].answer(id, answer, self.now);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Lets time pass, with every timer at its own moment.
+    fn wait(&mut self, ms: i64) {
+        let end = self.now + ms;
+        loop {
+            let due = self.clients.iter().filter_map(Runtime::next_due).min();
+            let Some(due) = due.filter(|due| *due <= end) else {
+                break;
+            };
+            self.now = self.now.max(due);
+            for client in &self.clients {
+                client.tick(self.now);
+            }
+            self.run();
+        }
+        self.now = end;
+    }
+
+    fn show(&mut self, thread_id: &str) {
+        for client in &self.clients {
+            let session = Session {
+                view: self.threads[thread_id].clone(),
+                ..Session::default()
+            };
+            client.session(thread_id, session, self.now);
+        }
+        self.run();
+    }
+
+    /// The turn of the newest run of this agent's session.
+    fn turn_of(&self, client: usize, agent: &str) -> StartTurn {
+        let thread = self.clients[client]
+            .read(|state| state.agent(agent).unwrap().thread_id.clone())
+            .unwrap();
+        let mut turns = self.turns.iter();
+        turns
+            .rfind(|turn| turn.thread_id == thread)
+            .unwrap()
+            .clone()
+    }
+
+    /// Ends the newest run of an agent, with its answer and its `team_send` messages.
+    fn end(&mut self, agent: &str, status: &str, text: &str, sends: &[&str]) {
+        let turn = self.turn_of(0, agent);
+        let view = self.threads.get_mut(&turn.thread_id).unwrap();
+        let run = view.runs.last_mut().unwrap();
+        run.status = status.into();
+        let run_id = Some(run.id.clone());
+        for message in sends {
+            view.turn_items.push(Item {
+                run_id: run_id.clone(),
+                kind: "dynamic_tool".into(),
+                status: "completed".into(),
+                tool_name: "team_send".into(),
+                input: json!({ "message": message }),
+                ..Item::default()
+            });
+        }
+        view.messages.push(Said {
+            run_id,
+            role: "assistant".into(),
+            text: text.into(),
+            streaming: false,
+        });
+        self.now += 1_000;
+        self.show(&turn.thread_id);
+    }
+
+    fn saved(&self) -> State {
+        parse(&self.state.to_string(), "p1").unwrap()
+    }
+}
+
+fn told(state: &State) -> Vec<String> {
+    state
+        .log("shop")
+        .iter()
+        .map(|message| super::super::words::shown(&message.text).to_owned())
+        .collect()
+}
+
+#[test]
+fn a_message_is_handed_on_done_and_reported_to_the_manager() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    assert_eq!(server.turns.len(), 1);
+    let first = &server.turns[0];
+    assert!(first.text.contains("Fix the login"));
+    assert_eq!(first.execution_mode, "supervised");
+    let new = first.creates.as_ref().unwrap();
+    assert_eq!(
+        (new.title.as_str(), &new.place),
+        ("Shop · Mia", &Place::ProjectFolder)
+    );
+    // The server gives a session its team tools only once the saved team names its thread.
+    let started = server
+        .calls
+        .iter()
+        .position(|call| matches!(call, Call::StartTurn(_)));
+    let saved = server.calls.iter().position(
+        |call| matches!(call, Call::Save { state, .. } if state.contains(&first.thread_id)),
+    );
+    assert!(saved.unwrap() < started.unwrap());
+
+    server.end(
+        "mia",
+        "completed",
+        "Leo is on it.",
+        &["@Leo: Fix the login form"],
+    );
+    assert_eq!(server.turns.len(), 2);
+    let handed = server.turn_of(0, "leo");
+    assert!(handed.text.contains("Fix the login form"));
+    let working = server.clients[0].read(|state| state.is_busy("leo") && !state.is_busy("mia"));
+    assert!(working);
+
+    server.end("leo", "completed", "Fixed and tested.", &[]);
+    assert_eq!(server.turns.len(), 3);
+    let report = server.turn_of(0, "mia");
+    assert!(report.text.contains("Fixed and tested."));
+    assert_eq!(report.creates, None);
+
+    server.end("mia", "completed", "The login works again.", &[]);
+    assert_eq!(server.turns.len(), 3);
+    let done = server.saved();
+    assert!(done.tasks.iter().all(|task| task.status == "completed"));
+    assert!(
+        done.group_requests
+            .iter()
+            .all(|request| request.status == "done")
+    );
+    let chat = told(&done);
+    assert!(chat.iter().any(|text| text == "Fixed and tested."));
+    assert!(chat.iter().any(|text| text == "The login works again."));
+    assert!(server.interrupted.is_empty());
+}
+
+#[test]
+fn two_apps_send_one_waiting_message_once() {
+    let mut state = team();
+    state["groups"][0]["replyDelaySeconds"] = json!(5);
+    let mut server = Server::new(state);
+    let (one, two) = (server.open(), server.open());
+    one.say("shop", "mia", "Fix the login", server.now);
+    one.say("shop", "mia", "And the logout", server.now);
+    server.wait(2_000);
+    assert!(server.turns.is_empty());
+    two.refresh(server.now);
+    server.run();
+    assert_eq!(two.read(|state| state.log("shop").len()), 2);
+
+    // Both let the message go in the same moment.
+    one.send_now("shop", server.now);
+    two.send_now("shop", server.now);
+    server.run();
+    server.wait(30_000);
+    assert_eq!(server.turns.len(), 1);
+    assert!(server.turns[0].text.contains("And the logout"));
+    assert_eq!(server.saved().group_requests.len(), 1);
+}
+
+#[test]
+fn two_apps_that_watch_one_run_post_one_answer_and_hand_its_work_on_once() {
+    let mut server = Server::new(team());
+    let (one, two) = (server.open(), server.open());
+    one.say("shop", "mia", "Fix the login", server.now);
+    server.wait(6_000);
+    two.refresh(server.now);
+    server.run();
+    assert!(two.read(|state| state.is_busy("mia")));
+    // The second app works with the team as well.
+    two.send_now("shop", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Leo is on it.",
+        &["@Leo: Fix the login form"],
+    );
+    server.wait(6_000);
+    two.refresh(server.now);
+    server.run();
+    let of_leo = |turns: &[StartTurn]| {
+        let texts = turns.iter().map(|turn| &turn.text);
+        texts
+            .filter(|text| text.contains("Fix the login form"))
+            .count()
+    };
+    assert_eq!(of_leo(&server.turns), 1);
+    assert_eq!(server.turns.len(), 2);
+    server.end("leo", "completed", "Fixed and tested.", &[]);
+    server.wait(120_000);
+    assert_eq!(server.turns.len(), 3);
+    let chat = told(&server.saved());
+    assert_eq!(
+        chat.iter()
+            .filter(|text| *text == "Fixed and tested.")
+            .count(),
+        1
+    );
+    one.refresh(server.now);
+    two.refresh(server.now);
+    server.run();
+    let view =
+        |app: &Runtime| app.read(|state| (state.tasks.clone(), state.group_requests.clone()));
+    assert_eq!(view(&one), view(&two));
+}
+
+#[test]
+fn another_app_settles_a_run_whose_app_was_closed() {
+    let mut server = Server::new(team());
+    let one = server.open();
+    one.say("shop", "mia", "Fix the login", server.now);
+    server.wait(6_000);
+    let turn = server.turn_of(0, "mia");
+    server.clients.clear();
+    let two = server.open();
+    server.end("mia", "completed", "All good.", &[]);
+    // The lease of the closed app still runs.
+    assert!(two.read(|state| state.is_busy("mia")));
+    server.wait(LEASE_MS + 21_000);
+    assert!(!two.read(|state| state.is_busy("mia")));
+    assert!(told(&server.saved()).contains(&"All good.".to_owned()));
+    assert_eq!(server.turns, [turn]);
+}
+
+#[test]
+fn an_older_copy_saved_over_the_document_brings_no_ended_turn_back() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.wait(6_000);
+    let old = server.state.to_string();
+    server.end("mia", "completed", "All good.", &[]);
+    server.wait(6_000);
+    // The web app saves every request and task as it knows them.
+    server.keep(&old);
+    app.refresh(server.now);
+    server.wait(6_000);
+    assert!(!app.read(|state| state.is_busy("mia")));
+    assert_eq!(server.saved().group_requests[0].status, "done");
+    assert_eq!(server.turns.len(), 1);
+}
+
+#[test]
+fn a_run_here_outlives_an_older_copy_that_does_not_know_it() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    let old = server.state.to_string();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.wait(6_000);
+    server.keep(&old);
+    app.refresh(server.now);
+    server.wait(6_000);
+    assert!(server.saved().is_busy("mia"));
+    server.end("mia", "completed", "All good.", &[]);
+    server.wait(6_000);
+    assert!(told(&server.saved()).contains(&"All good.".to_owned()));
+}
+
+#[test]
+fn a_change_made_elsewhere_stays_when_this_app_saves() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    let mut theirs = server.state.clone();
+    theirs["groups"][0]["name"] = json!("Store");
+    theirs["agents"][1]["role"] = json!("Designer");
+    server.keep(&theirs.to_string());
+    app.edit(server.now, |state| {
+        state.agent_mut("ana").unwrap().role = "Tester".into();
+    });
+    server.wait(6_000);
+    let saved = server.saved();
+    let role = |id: &str| saved.agent(id).unwrap().role.clone();
+    assert_eq!(saved.groups[0].name, "Store");
+    assert_eq!(
+        (role("leo").as_str(), role("ana").as_str()),
+        ("Designer", "Tester")
+    );
+}
+
+#[test]
+fn a_team_waits_for_the_user_after_the_app_starts() {
+    let mut state = team();
+    state["tasks"] = json!([{
+        "id": "card", "agentId": "mia", "title": "Fix the login", "status": "queued",
+        "progress": 0, "startedAt": iso(START), "finishedAt": null, "result": "",
+        "assignedBy": "mia", "queue": { "groupId": "shop", "key": "login" },
+    }]);
+    let mut server = Server::new(state);
+    let app = server.open();
+    server.wait(120_000);
+    assert!(server.turns.is_empty());
+    assert!(app.is_held("shop"));
+    app.send_now("shop", server.now);
+    server.run();
+    assert!(!app.is_held("shop"));
+    assert_eq!(server.turns.len(), 1);
+    assert!(server.turns[0].text.contains("Fix the login"));
+}
+
+#[test]
+fn stop_all_holds_a_run_until_the_user_continues_it() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    app.stop_team("shop", server.now);
+    server.run();
+    assert_eq!(server.interrupted.len(), 1);
+    server.end("mia", "interrupted", "Half done", &[]);
+    let id = app.read(|state| state.group_requests[0].id.clone());
+    assert!(app.read(|state| state.group_requests[0].interrupted.is_some()));
+    assert!(app.is_held("shop"));
+    server.wait(60_000);
+    assert_eq!(server.turns.len(), 1);
+
+    app.go_on(&[id], server.now);
+    server.run();
+    assert_eq!(server.turns.len(), 2);
+    assert_eq!(server.turns[1].thread_id, server.turns[0].thread_id);
+    server.end("mia", "completed", "Done now.", &[]);
+    assert!(app.read(|state| state.group_requests[0].status == "done"));
+}
+
+#[test]
+fn a_held_run_that_is_dismissed_ends_as_stopped() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    app.stop_team("shop", server.now);
+    server.run();
+    server.end("mia", "interrupted", "Half done", &[]);
+    let id = app.read(|state| state.group_requests[0].id.clone());
+    app.dismiss(&id, server.now);
+    server.wait(60_000);
+    assert_eq!(
+        app.read(|state| state.group_requests[0].status.clone()),
+        "stopped"
+    );
+    assert_eq!(server.turns.len(), 1);
+}
+
+#[test]
+fn a_second_stop_ends_a_run_that_never_reported_its_end() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    let id = app.read(|state| state.group_requests[0].id.clone());
+    app.stop(&id, server.now);
+    server.run();
+    assert!(app.read(|state| state.is_busy("mia")));
+    app.stop(&id, server.now);
+    server.run();
+    assert!(!app.read(|state| state.is_busy("mia")));
+}
+
+#[test]
+fn a_session_that_does_not_start_fails_its_request_and_retry_runs_it_again() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    server.refuses_turns = true;
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    let failed = app.read(|state| state.group_requests[0].clone());
+    assert_eq!(failed.status, "failed");
+    assert!(app.read(|state| state.agent("mia").unwrap().thread_id.is_none()));
+    server.refuses_turns = false;
+    app.retry(&failed.id, server.now);
+    server.run();
+    assert_eq!(server.turns.len(), 1);
+    assert!(server.turns[0].text.contains("Fix the login"));
+}
+
+#[test]
+fn a_member_works_in_a_worktree_of_its_own_in_a_git_project() {
+    let mut server = Server::new(team());
+    server.is_git = true;
+    let app = server.open();
+    app.set_facts(Facts::default());
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end("mia", "completed", "", &["@Leo: Fix the login form"]);
+    let place = |turn: &StartTurn| turn.creates.as_ref().unwrap().place.clone();
+    assert_eq!(place(&server.turn_of(0, "mia")), Place::ProjectFolder);
+    assert_eq!(place(&server.turn_of(0, "leo")), Place::NewWorktree);
+}
+
+#[test]
+fn what_could_not_be_saved_is_saved_once_the_server_is_back() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    server.offline = true;
+    app.edit(server.now, |state| state.groups[0].name = "Store".into());
+    server.wait(10_000);
+    assert_eq!(
+        server.notices,
+        [Notice::SaveFailed("The connection closed.".into())]
+    );
+    server.offline = false;
+    server.wait(30_000);
+    assert_eq!(server.saved().groups[0].name, "Store");
+    assert!(!app.has_unsaved());
+}
+
+#[test]
+fn a_deleted_team_is_cleared_with_its_sessions_when_its_hour_is_over() {
+    let mut state = team();
+    state["groups"][0]["deletedAt"] = json!(iso(START));
+    state["groups"][0]["deleteSessions"] = json!(true);
+    state["agents"][1]["threadId"] = json!("leo-thread");
+    state["agents"][1]["sessionTagged"] = json!(true);
+    let mut server = Server::new(state);
+    server.open();
+    server.wait(59 * 60_000);
+    assert_eq!(server.saved().groups.len(), 1);
+    server.wait(2 * 60_000);
+    assert!(server.saved().groups.is_empty() && server.saved().agents.is_empty());
+    let deleted = Call::DeleteThread {
+        thread_id: "leo-thread".into(),
+    };
+    assert!(server.calls.contains(&deleted));
+}

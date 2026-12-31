@@ -204,11 +204,12 @@ impl Runtime {
                 revision,
             }) = self.read_server().await
         {
-            let mut inner = self.0.borrow_mut();
-            rollback_workflow(&mut inner.state, &remote);
-            inner.revision = revision;
-            inner.version += 1;
-            drop(inner);
+            {
+                let mut inner = self.0.borrow_mut();
+                rollback_workflow(&mut inner.state, &remote);
+                inner.revision = revision;
+                inner.version += 1;
+            }
             self.tell(Notice::WorkflowUndone(error.message.clone()));
             result = self.try_save().await;
         }

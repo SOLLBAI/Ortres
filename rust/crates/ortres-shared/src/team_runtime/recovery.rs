@@ -595,3 +595,9 @@ pub fn nudges_cut_off(group: &Group, request: &Request) -> bool {
 pub fn nudges_unfinished(group: &Group, request: &Request) -> bool {
     request.handoff_task_id.is_some() && nudges_cut_off(group, request)
 }
+
+#[cfg(test)]
+#[test]
+fn every_pattern_can_be_read() {
+    assert!(PATTERNS.iter().all(|pattern| pattern.is_some()));
+}

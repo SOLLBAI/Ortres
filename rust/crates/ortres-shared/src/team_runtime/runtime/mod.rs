@@ -10,6 +10,7 @@ mod exec;
 mod saving;
 mod settling;
 #[cfg(test)]
+#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
 mod waking;
 
