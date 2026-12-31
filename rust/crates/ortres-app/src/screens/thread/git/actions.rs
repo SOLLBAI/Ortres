@@ -425,7 +425,7 @@ impl GitActions {
 /// An entry that cannot be used, with the reason below its name.
 fn two_lines(label: String, reason: String) -> PopupMenuItem {
     let name = format!("{label}, {reason}");
-    PopupMenuItem::element(move |_, cx| {
+    PopupMenuItem::element(move |_, _| {
         v_flex()
             .max_w(px(300.))
             .child(label.clone())

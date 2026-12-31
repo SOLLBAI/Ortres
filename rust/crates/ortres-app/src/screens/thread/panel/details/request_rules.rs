@@ -146,7 +146,7 @@ pub fn ordered(links: &[Value]) -> Vec<Value> {
                     .clone()
                     .map(|link| ms(link["linkedAt"].as_str()))
                     .max()?;
-                Some((newest, *layers.last()?))
+                Some((newest, *layers.next_back()?))
             })
             .rev()
             .max_by_key(|(newest, _)| *newest)
@@ -417,7 +417,7 @@ pub fn fix_prompt(detail: &Value, term: Term) -> String {
 }
 
 /// The state of a request as the web app names it, `draft` included.
-pub fn state<'a>(state: Option<&'a str>, is_draft: bool) -> &'a str {
+pub fn state(state: Option<&str>, is_draft: bool) -> &str {
     match state.unwrap_or("open") {
         "open" if is_draft => "draft",
         state => state,

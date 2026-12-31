@@ -280,7 +280,7 @@ pub fn context_row(usage: ContextUse) -> UsageRow {
         },
         tick: max
             .zip(threshold)
-            .and_then(|(max, at)| (at < max).then(|| at / max * 100.)),
+            .and_then(|(max, at)| (at < max).then_some(at / max * 100.)),
         value: match max {
             Some(max) => format!("{short} / {}", context_tokens(max)),
             None => short,

@@ -72,4 +72,3 @@ pub const CONTEXT_TOKENS: &str = "Context: {used} tokens used";
 pub const TOKENS_OF: &str = "{used} of {max} tokens";
 pub const COMPACTS_AT: &str = "Compacts automatically at about {tokens} tokens.";
 pub const MEASURED: &str = "Measured by T3's gateway";
-pub const LOADING: &str = "Loading…";

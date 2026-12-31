@@ -65,9 +65,16 @@ pub fn editors(
     (all, chosen)
 }
 
-fn remember(editor: &str, cx: &mut App) {
+fn open(folder: &str, editor: &str, window: &mut Window, cx: &mut Context<DetailsView>) {
     // Forgetting which editor was last is no reason to not open it.
     let _ = live::save_preferences(cx, &[(LAST_EDITOR, json!(editor))]);
+    let request = json!({ "cwd": folder, "editor": editor });
+    let handle = window.window_handle();
+    live::call(cx, "shell.openInEditor", request, move |_, answer, cx| {
+        if let Err(error) = answer {
+            notify_failure(handle, strings::OPEN_FAILED, &error, cx);
+        }
+    });
 }
 
 pub fn render(cwd: &str, theme: &Theme, cx: &mut Context<DetailsView>) -> AnyElement {
@@ -89,7 +96,8 @@ pub fn render(cwd: &str, theme: &Theme, cx: &mut Context<DetailsView>) -> AnyEle
     } else {
         IconName::SquareArrowOutUpRight
     };
-    let folder = cwd.to_owned();
+    let (folder, picked_folder) = (cwd.to_owned(), cwd.to_owned());
+    let view = cx.weak_entity();
     h_flex()
         .id("open-in")
         .role(Role::Group)
@@ -105,17 +113,9 @@ pub fn render(cwd: &str, theme: &Theme, cx: &mut Context<DetailsView>) -> AnyEle
                 .tooltip(label)
                 .disabled(chosen.is_none() || !allowed)
                 .on_click(cx.listener(move |_, _, window, cx| {
-                    let Some(editor) = chosen else {
-                        return;
-                    };
-                    remember(editor, cx);
-                    let request = json!({ "cwd": folder, "editor": editor });
-                    let handle = window.window_handle();
-                    live::call(cx, "shell.openInEditor", request, move |_, answer, cx| {
-                        if let Err(error) = answer {
-                            notify_failure(handle, strings::OPEN_FAILED, &error, cx);
-                        }
-                    });
+                    if let Some(editor) = chosen {
+                        open(&folder, editor, window, cx);
+                    }
                 })),
             ),
         )
@@ -128,6 +128,7 @@ pub fn render(cwd: &str, theme: &Theme, cx: &mut Context<DetailsView>) -> AnyEle
                     }
                     editors.iter().fold(menu, |menu, (id, name)| {
                         let id = *id;
+                        let (view, folder) = (view.clone(), picked_folder.clone());
                         let icon = if id == FILE_MANAGER {
                             IconName::Folder
                         } else {
@@ -137,7 +138,11 @@ pub fn render(cwd: &str, theme: &Theme, cx: &mut Context<DetailsView>) -> AnyEle
                             PopupMenuItem::new(*name)
                                 .icon(Icon::new(icon))
                                 .checked(Some(id) == chosen)
-                                .on_click(move |_, _, cx| remember(id, cx)),
+                                .on_click(move |_, window, cx| {
+                                    let _ = view.update(cx, |_, cx| {
+                                        open(&folder, id, window, cx);
+                                    });
+                                }),
                         )
                     })
                 }),
