@@ -290,3 +290,14 @@ pub const PASTE_FINAL_URL: &str =
 pub const REMOVE_CONNECTION: &str = "Remove connection";
 pub const RECONNECT_CHATGPT: &str = "Reconnect ChatGPT";
 pub const RECONNECT_DESCRIPTION: &str = "On OpenAI, sign in with the account you choose here.";
+
+pub const APPLYING_SETTINGS_FOR: &str = "Applying settings for";
+pub const ALL_PROJECTS: &str = "All projects";
+pub const ON: &str = "on";
+pub const OVERRIDDEN: &str = "Overridden for this project";
+pub const OVERRIDDEN_WHERE: &str = "Overridden for this project. Show where this value comes from";
+pub const RESET_TO_DEVICE: &str = "Reset to the device setting";
+pub const LAYER_PROJECT: &str = "Project";
+pub const LAYER_DEVICE: &str = "Device";
+pub const STATE_ON: &str = "On";
+pub const STATE_OFF: &str = "Off";
