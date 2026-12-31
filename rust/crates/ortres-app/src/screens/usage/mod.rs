@@ -21,6 +21,7 @@ use gpui_kit::*;
 use serde_json::Value;
 
 use crate::theme::Theme;
+use crate::theme::usage as palette;
 use crate::ui::{ToastData, ToastType};
 
 pub use strings as copy;
@@ -110,18 +111,17 @@ impl UsageProvider {
     /// `PROVIDER_PRESENTATION`
     pub fn color(self, theme: &Theme) -> Hsla {
         let ink = theme.colors.foreground;
-        let hex = |value: u32| Hsla::from(gpui_kit::rgb(value));
         match self {
             Self::Codex => ink,
-            Self::Claude => hex(0x00d9_7757),
+            Self::Claude => palette::claude(),
             Self::Grok => ink.opacity(0.72),
-            Self::Cursor => hex(0x008b_8b8b),
-            Self::OpenCode => hex(0x005b_9bbd),
-            Self::Antigravity => hex(0x008c_7bd1),
-            Self::Pi => hex(0x004d_9f8a),
-            Self::Omp => hex(0x002e_a8a0),
-            Self::Muse => hex(0x0008_66ff),
-            Self::Kilo => hex(0x00fa_cc15),
+            Self::Cursor => palette::cursor(),
+            Self::OpenCode => palette::opencode(),
+            Self::Antigravity => palette::antigravity(),
+            Self::Pi => palette::pi(),
+            Self::Omp => palette::omp(),
+            Self::Muse => palette::muse(),
+            Self::Kilo => palette::kilo(),
         }
     }
 }

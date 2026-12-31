@@ -48,6 +48,8 @@ pub struct UsageScreen {
     limits: Option<(Entity<LimitsScreen>, Subscription)>,
     /// The chart under the pointer and the period of it.
     hovered: Option<(&'static str, usize)>,
+    /// Where the pointer is over that chart; the card beside it follows.
+    pointer: Point<Pixels>,
 }
 
 impl UsageScreen {
@@ -61,6 +63,7 @@ impl UsageScreen {
             server: None,
             limits: None,
             hovered: None,
+            pointer: Point::default(),
         }
     }
 
@@ -744,6 +747,10 @@ impl UsageScreen {
             strip.style().flex_basis = Some(relative(0.).into());
             strip
                 .id((id, at))
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    this.pointer = event.position;
+                    cx.notify();
+                }))
                 .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                     if *over {
                         this.hovered = Some((id, at));
@@ -789,8 +796,6 @@ impl UsageScreen {
                 row(name, format(band.map_or(0.0, |band| band.value)))
             });
             let card = v_flex()
-                .absolute()
-                .top_2()
                 .min_w(px(144.))
                 .px_2p5()
                 .py_2()
@@ -805,12 +810,14 @@ impl UsageScreen {
                 )
                 .children(rows)
                 .children(total);
-            // The card stays inside the plot: left of the line in its right half.
-            let card = if share > 0.5 {
-                card.right(relative(1.0 - share)).mr_2()
-            } else {
-                card.left(relative(share)).ml_2()
-            };
+            // Beside the pointer, on its other side at the edge of the window.
+            let card = deferred(
+                anchored()
+                    .position(self.pointer)
+                    .offset(point(px(12.), px(12.)))
+                    .child(card),
+            )
+            .with_priority(10);
             let rule = div()
                 .absolute()
                 .top(px(PLOT_TOP))
@@ -818,7 +825,7 @@ impl UsageScreen {
                 .left(relative(share))
                 .w(px(1.))
                 .bg(self.quiet().opacity(0.5));
-            [rule, card]
+            [rule.into_any_element(), card.into_any_element()]
         });
         let plot = div()
             .relative()
