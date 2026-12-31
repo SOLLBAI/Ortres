@@ -127,6 +127,10 @@ impl Clock {
     }
 
     /// `02:05 PM`, as the Agents page times a message.
+    pub fn is_twelve_hour(self) -> bool {
+        self.twelve_hour
+    }
+
     pub fn clock_time(self, ms: i64) -> String {
         let time = self.time(self.at(ms));
         if time.find(':') == Some(1) {

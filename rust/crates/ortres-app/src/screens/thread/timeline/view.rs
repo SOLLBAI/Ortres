@@ -19,6 +19,7 @@ use ortres_client::timeline::ToolCallVisibility;
 use serde_json::{Value, json};
 
 use super::clock::{Clock, now_ms};
+use super::failure::Recoveries;
 use super::images::Images;
 use super::rewind::{Rewinding, Targets};
 use super::rows::{Edit, RowKind, Rows, TimelineRow};
@@ -92,6 +93,7 @@ pub struct TimelineView {
     pub(super) forking: Option<String>,
     pub(super) targets: Targets,
     pub(super) rewinding: Option<Rewinding>,
+    pub(super) recoveries: Recoveries,
     pub(super) problem: Option<String>,
     /// Answers the approval rows.
     pub(super) composer: Option<Entity<Composer>>,
@@ -191,6 +193,7 @@ impl TimelineView {
             problem: None,
             targets: Targets::default(),
             rewinding: None,
+            recoveries: Recoveries::default(),
             composer: None,
             approvals: ApprovalsShown::default(),
             visits: Visits::default(),

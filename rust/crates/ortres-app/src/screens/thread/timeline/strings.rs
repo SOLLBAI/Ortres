@@ -107,3 +107,18 @@ pub fn unrestored(repositories: &[&str]) -> String {
         repositories.join(", ")
     )
 }
+pub const RETRY: &str = "Retry";
+pub const CHOOSE_FOLDER: &str = "Choose folder…";
+pub const CREATE_FOLDER: &str = "Create empty folder";
+pub const FOLDER_FAILED: &str = "Could not restore the project folder";
+
+pub fn project_uses(folder: &str) -> String {
+    format!("The project now uses {folder}. Send your message again.")
+}
+
+pub fn usage_limit(reset: Option<&str>) -> String {
+    match reset {
+        Some(reset) => format!("Usage limit reached. Retry after {reset}."),
+        None => "Usage limit reached.".to_owned(),
+    }
+}

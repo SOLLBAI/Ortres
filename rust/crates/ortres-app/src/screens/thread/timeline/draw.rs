@@ -327,7 +327,14 @@ impl TimelineView {
             RowKind::Fold { fold, label } => self.fold(row, fold, label, cx),
             RowKind::MoreWork { count } => self.more_work(row, *count, cx),
             RowKind::Working(since) => self.working(*since),
-            RowKind::Line(line) => return self.line(&row.key, line),
+            RowKind::Line(line) => {
+                let item = &row.item;
+                if item.str("type") == Some("error") && item.str("status") == Some("failed") {
+                    self.failure(row, cx)
+                } else {
+                    return self.line(&row.key, line);
+                }
+            }
             RowKind::Group(group) => self.group(row, group, cx),
             RowKind::Step(step) => self.step(row, step, cx),
             RowKind::Agents(agents) => self.agents(row, agents, cx),
@@ -492,7 +499,7 @@ impl TimelineView {
         )
     }
 
-    fn time(&self, row: &TimelineRow, time: i64, name: &str) -> Stateful<Div> {
+    pub(super) fn time(&self, row: &TimelineRow, time: i64, name: &str) -> Stateful<Div> {
         let full: SharedString = self.clock.full(time).into();
         div()
             .id(id(&row.key, name))

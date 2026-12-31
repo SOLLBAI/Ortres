@@ -3,6 +3,7 @@
 
 pub(in crate::screens) mod clock;
 mod draw;
+mod failure;
 mod files;
 mod images;
 mod lines;
