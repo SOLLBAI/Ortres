@@ -70,10 +70,17 @@ pub fn rail_header(
                     div()
                         .truncate()
                         .text_sm()
+                        .line_height(px(20.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title.into()),
                 )
-                .child(small().mt(px(2.)).line_clamp(2).child(hint.into())),
+                .child(
+                    small()
+                        .mt(px(2.))
+                        .line_height(relative(1.625))
+                        .line_clamp(2)
+                        .child(hint.into()),
+                ),
         )
 }
 
@@ -134,6 +141,7 @@ pub fn header(
                     div()
                         .truncate()
                         .text_sm()
+                        .line_height(px(20.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title.into()),
                 )
@@ -142,6 +150,7 @@ pub fn header(
                         div()
                             .truncate()
                             .text_size(theme.typography.text_3xs)
+                            .line_height(px(14.))
                             .text_color(theme.colors.muted_foreground)
                             .child(hint),
                     )
