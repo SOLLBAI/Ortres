@@ -34,6 +34,7 @@ pub use kept::Kept;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 
 use std::sync::Arc;
