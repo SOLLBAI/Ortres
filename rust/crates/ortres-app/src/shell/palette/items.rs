@@ -58,9 +58,22 @@ pub enum Run {
     OpenPage(Page),
     ParallelWorktrees,
     ToggleActions,
-    Pin { project_id: String, pinned: bool },
-    Copy { text: String, done: &'static str },
+    Pin {
+        project_id: String,
+        pinned: bool,
+    },
+    Copy {
+        text: String,
+        done: &'static str,
+    },
     FindInThread,
+    /// Opens a thread with its search on the matched message.
+    FindMessage {
+        path: String,
+        thread: String,
+        query: String,
+        entry: Option<String>,
+    },
     OpenChanges,
     Search(SearchMode),
     NewProject,
@@ -89,13 +102,30 @@ pub struct Group {
 /// `PALETTE_MESSAGE_LIMIT`.
 const MESSAGE_LIMIT: usize = 10;
 
+/// What to search the thread for: the query where the message has it as typed, else its longest
+/// word.
+fn matched_text(query: &str, snippet: &str) -> String {
+    if snippet.to_lowercase().contains(&query.to_lowercase()) {
+        return query.to_owned();
+    }
+    let longest = query
+        .split_whitespace()
+        .max_by_key(|word| word.chars().count());
+    longest.unwrap_or(query).to_owned()
+}
+
 fn written_at(found: &Value) -> Option<&str> {
     found.get("messageCreatedAt").and_then(Value::as_str)
 }
 
 /// The threads whose messages the server matched, without those already listed: the best match
 /// first, then the newest.
-pub fn message_group(source: Source<'_>, matches: &[Value], listed: &[Group]) -> Option<Group> {
+pub fn message_group(
+    source: Source<'_>,
+    query: &str,
+    matches: &[Value],
+    listed: &[Group],
+) -> Option<Group> {
     let mut matches: Vec<&Value> = matches.iter().collect();
     let quality = |found: &Value| found.get("quality").and_then(Value::as_f64);
     matches.sort_by(|a, b| {
@@ -127,6 +157,18 @@ pub fn message_group(source: Source<'_>, matches: &[Value], listed: &[Group]) ->
             .get("snippet")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        if let Run::Navigate(path) = &entry.run {
+            let snippet = found.get("snippet").and_then(Value::as_str);
+            entry.run = Run::FindMessage {
+                path: path.clone(),
+                thread: id.to_owned(),
+                query: matched_text(query, snippet.unwrap_or_default()),
+                entry: found
+                    .get("messageId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+            };
+        }
         if let Some(at) = written_at(found) {
             entry.time = Some(relative_time(at, source.now_ms));
         }
