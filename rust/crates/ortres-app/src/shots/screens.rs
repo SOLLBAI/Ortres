@@ -135,14 +135,6 @@ recorded!(
     Arc::new(|_| {})
 );
 recorded!(
-    settings_archived,
-    settings::archived,
-    ArchivedScreen,
-    ArchivedModel,
-    Arc::new(|_, _| screens::settings::archived::ActionOutcome::Success),
-    Arc::new(|| {})
-);
-recorded!(
     settings_inference,
     settings::inference,
     InferenceScreen,
@@ -236,6 +228,11 @@ pub fn settings_providers(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyVie
 
 pub fn pair(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| screens::connect::PairScreen::recorded(window, cx))
+        .into()
+}
+
+pub fn settings_archived(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::archived::ArchivedScreen::recorded)
         .into()
 }
 
