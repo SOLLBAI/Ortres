@@ -66,7 +66,6 @@ pub fn branch_detail(branch: &str, current: &str) -> String {
 pub const OPEN_APPROVAL: &str = "Open approval";
 pub const OPEN_QUESTION: &str = "Open question";
 pub const DISMISS_FALLBACK: &str = "Dismiss fallback model notice";
-pub const DETAILS: &str = "Details";
 pub const BACKGROUND_WORK: &str = "Background work";
 pub const COMMAND: &str = "Command";
 pub const WAITING: &str = "Waiting";
