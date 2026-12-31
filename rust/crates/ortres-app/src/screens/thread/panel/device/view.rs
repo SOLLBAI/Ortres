@@ -649,7 +649,8 @@ impl DeviceView {
             .children(lost.map(|words| {
                 div()
                     .absolute()
-                    .inset_x_0()
+                    .left_0()
+                    .right_0()
                     .bottom_0()
                     .flex()
                     .justify_center()

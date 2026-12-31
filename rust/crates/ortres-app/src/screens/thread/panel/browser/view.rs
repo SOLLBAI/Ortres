@@ -1317,7 +1317,7 @@ impl BrowserView {
             .overflow_hidden()
             .on_any_mouse_down(cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
-            .on_scroll_wheel(cx.listener(Self::wheel))
+            .on_scroll(cx.listener(Self::wheel))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.key("down", &event.keystroke, window, cx);
             }))

@@ -20,12 +20,6 @@ type Held = (
     mpsc::UnboundedSender<DeviceEvent>,
 );
 
-/// The sending ends of one stream.
-type Held = (
-    watch::Sender<Arc<Vec<u8>>>,
-    mpsc::UnboundedSender<DeviceEvent>,
-);
-
 #[derive(Clone, Default)]
 struct Server {
     opened: Rc<Cell<usize>>,
