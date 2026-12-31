@@ -135,7 +135,17 @@ impl PanelView {
         };
         let tabs = Tabs::read(stored(cx).as_ref(), &thread, |tab| is_known(tab, &others));
         let events = cx.subscribe_in(&context, window, |this, _, event, window, cx| {
-            if let ThreadEvent::OpenPanel(tab) = event {
+            // The terminal's drawer takes the terminals over when a command opens it.
+            if let ThreadEvent::Command(command) = event
+                && command.starts_with("terminal.")
+                && let Some(index) = this.tabs.tabs.iter().position(|t| *t == PanelTab::Terminal)
+            {
+                this.edit(|tabs| tabs.close(index), cx);
+            }
+            // The terminal's drawer answers for terminals that something opens.
+            if let ThreadEvent::OpenPanel(tab) = event
+                && *tab != PanelTab::Terminal
+            {
                 this.show(tab.clone(), window, cx);
             }
         });
@@ -339,25 +349,16 @@ impl PanelView {
                     });
                 }
             }
-            Some(command @ ("terminal.toggle" | "preview.toggle" | "threadPanel.toggle")) => {
-                let tab = match command {
-                    "terminal.toggle" => PanelTab::Terminal,
-                    "preview.toggle" => PanelTab::Browser,
-                    _ => PanelTab::Details,
+            Some(command @ ("preview.toggle" | "threadPanel.toggle")) => {
+                let tab = if command == "preview.toggle" {
+                    PanelTab::Browser
+                } else {
+                    PanelTab::Details
                 };
                 if self.tabs.open && self.tabs.current() == Some(&tab) {
                     self.edit(|tabs| tabs.open = false, cx);
                 } else {
                     self.show(tab, window, cx);
-                }
-            }
-            Some("rightPanel.toggleMaximized") if self.tabs.open => {
-                self.edit(|tabs| tabs.maximized = !tabs.maximized, cx);
-            }
-            Some("view.reopenClosed") => self.reopen(window, cx),
-            Some("editor.openFavorite") => {
-                if let Some(folder) = shared::folder(self.context.read(cx), cx) {
-                    details::open_favorite(&folder.cwd, window, cx);
                 }
             }
             Some("diff.toggle") => {

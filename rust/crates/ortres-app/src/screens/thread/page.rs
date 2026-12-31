@@ -12,7 +12,7 @@ use ortres_client::store::OpenThread;
 
 use super::find::{self, FindMatch};
 use super::panel::details::DetailsView;
-use super::{banners, composer, git, panel, queue, requests, timeline};
+use super::{banners, composer, git, panel, queue, requests, terminal, timeline};
 use crate::live::Live;
 use crate::shell::Shell;
 use crate::shell::route::Route;
@@ -24,6 +24,8 @@ pub struct Layout {
     pub details: bool,
     /// The threads whose right panel is open.
     pub open_panels: HashSet<String>,
+    /// The threads whose terminal drawer is open.
+    pub open_drawers: HashSet<String>,
     /// How often the right panel button was pressed, and for which thread.
     pub right_presses: u32,
     pub right_for: String,
@@ -34,6 +36,7 @@ impl Default for Layout {
         Self {
             details: true,
             open_panels: HashSet::new(),
+            open_drawers: HashSet::new(),
             right_presses: 0,
             right_for: String::new(),
         }
@@ -50,6 +53,20 @@ impl Layout {
     pub fn panel_open(thread: &str, cx: &App) -> bool {
         let layout = cx.try_global::<Self>();
         layout.is_some_and(|layout| layout.open_panels.contains(thread))
+    }
+
+    pub fn drawer_open(thread: &str, cx: &App) -> bool {
+        let layout = cx.try_global::<Self>();
+        layout.is_some_and(|layout| layout.open_drawers.contains(thread))
+    }
+
+    pub fn set_drawer(thread: &str, open: bool, cx: &mut App) {
+        let drawers = &mut cx.default_global::<Self>().open_drawers;
+        if open {
+            drawers.insert(thread.to_owned());
+        } else {
+            drawers.remove(thread);
+        }
     }
 
     pub fn toggle_details(cx: &mut App) {
@@ -233,6 +250,7 @@ pub struct ThreadPage {
     requests: Option<AnyView>,
     queue: Option<AnyView>,
     composer: Option<AnyView>,
+    terminal: Option<AnyView>,
     panel: Option<AnyView>,
     card: Entity<DetailsView>,
     /// The width of the chat column as last laid out.
@@ -252,6 +270,7 @@ impl ThreadPage {
             requests: requests::part(&context, window, cx),
             queue: queue::part(&context, window, cx),
             composer: composer::part(&context, window, cx),
+            terminal: terminal::drawer(&context, cx),
             panel: panel::part(&context, window, cx),
             card: cx.new(|cx| DetailsView::new(context.clone(), window, cx).as_card()),
             chat_width: px(0.),
@@ -337,6 +356,7 @@ impl Render for ThreadPage {
             .child(measure.absolute().inset_0())
             .children(self.git.clone())
             .child(lane)
+            .children(self.terminal.clone())
             .when(card, |chat| {
                 chat.child(
                     div()

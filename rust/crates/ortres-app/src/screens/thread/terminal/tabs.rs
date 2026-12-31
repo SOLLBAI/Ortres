@@ -3,76 +3,41 @@
 use std::collections::HashMap;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::{Disableable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_shared::project_scripts::project_script_runtime_env;
 use serde_json::{Map, Value, json};
 
+use super::groups::{Groups, MAX_PER_GROUP};
 use super::view::{Launch, TerminalCommand, TerminalView};
 use super::{screen, strings};
 use crate::data::TERMINAL_OPERATE;
 use crate::live::commands::{holds, notify_failure, reason};
 use crate::live::{self, Live};
 use crate::screens::thread::git::place::Place;
-use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::page::{Layout, PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::panel::details::items::preferences;
+use crate::shell::shortcuts;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner};
 
 pub struct TerminalTabs {
     context: Entity<ThreadContext>,
-    ids: Vec<String>,
-    active: usize,
+    groups: Groups,
+    /// Whether the drawer holds the terminals, rather than the panel: never both.
+    pub(super) drawer_open: bool,
+    pub(super) maximized: bool,
     views: HashMap<String, (Entity<TerminalView>, Subscription)>,
     following: Option<Task<()>>,
     /// The server has listed its terminals.
     listed: bool,
     error: Option<String>,
-    /// The first terminal is opened once; after the last is closed, none comes by itself.
-    opened_first: bool,
+    /// A terminal whose shortcut asked to close it, until there is a window to ask in.
+    closing: Option<String>,
+    /// Whoever shows the terminals gets one if there is none, once per showing.
+    wants_first: bool,
     _subscriptions: [Subscription; 3],
-}
-
-/// What a change of the list asks of the tabs.
-fn apply(ids: &mut Vec<String>, active: &mut usize, thread_id: &str, event: &Value, listed: bool) {
-    let own = |terminal: &Value| {
-        let id = terminal["terminalId"].as_str()?;
-        (terminal["threadId"] == thread_id).then(|| id.to_owned())
-    };
-    match event["type"].as_str().unwrap_or_default() {
-        "snapshot" => {
-            let terminals = event["terminals"].as_array().into_iter().flatten();
-            for id in terminals.filter_map(own) {
-                if !ids.contains(&id) {
-                    ids.push(id);
-                }
-            }
-        }
-        "upsert" => {
-            if let Some(id) = own(&event["terminal"])
-                && !ids.contains(&id)
-            {
-                ids.push(id);
-                // One that something else opens, such as a project action, comes to the front.
-                if listed {
-                    *active = ids.len() - 1;
-                }
-            }
-        }
-        "remove" if event["threadId"] == thread_id => {
-            let id = event["terminalId"].as_str().unwrap_or_default();
-            remove(ids, active, id);
-        }
-        _ => {}
-    }
-}
-
-fn remove(ids: &mut Vec<String>, active: &mut usize, id: &str) {
-    if let Some(index) = ids.iter().position(|held| held == id) {
-        ids.remove(index);
-        if *active > index || *active >= ids.len() {
-            *active = active.saturating_sub(1);
-        }
-    }
 }
 
 impl TerminalTabs {
@@ -83,41 +48,87 @@ impl TerminalTabs {
             cx.notify();
         });
         let events = cx.subscribe(&context, |this, _, event, cx| {
-            if matches!(event, ThreadEvent::OpenPanel(PanelTab::Terminal)) {
-                this.focus_active(cx);
+            // A project action and the like show their terminal in the drawer.
+            match event {
+                ThreadEvent::OpenPanel(PanelTab::Terminal) => this.open_drawer(cx),
+                ThreadEvent::Command("terminal.toggle") if this.drawer_open => {
+                    this.close_drawer(cx);
+                }
+                ThreadEvent::Command("terminal.toggle") => this.open_drawer(cx),
+                ThreadEvent::Command("terminal.new") => {
+                    this.open_drawer(cx);
+                    this.open(cx);
+                }
+                ThreadEvent::Command("terminal.split") => {
+                    this.open_drawer(cx);
+                    this.split(false, cx);
+                }
+                ThreadEvent::Command("terminal.splitVertical") => {
+                    this.open_drawer(cx);
+                    this.split(true, cx);
+                }
+                _ => {}
             }
         });
         Self {
             context,
-            ids: Vec::new(),
-            active: 0,
+            groups: Groups::default(),
+            drawer_open: false,
+            maximized: false,
             views: HashMap::new(),
             following: None,
             listed: false,
             error: None,
-            opened_first: false,
+            closing: None,
+            wants_first: true,
             _subscriptions: [changed, live, events],
         }
     }
 
     /// A list and a screen of recorded data, for pictures and tests.
     pub fn show_recorded(&mut self, ids: &[&str], output: &str, cx: &mut Context<Self>) {
-        self.ids = ids.iter().map(|id| (*id).to_owned()).collect();
+        for id in ids {
+            self.groups.open((*id).to_owned());
+        }
+        if let Some(first) = ids.first() {
+            self.groups.activate(first);
+        }
         self.listed = true;
-        self.opened_first = true;
+        self.wants_first = false;
         self.following = Some(Task::ready(()));
-        if let Some(id) = self.ids.first().cloned() {
+        if let Some(id) = self.groups.active.clone() {
             let launch = Launch {
                 thread_id: String::new(),
-                terminal_id: id.clone(),
+                terminal_id: id,
                 cwd: String::new(),
                 worktree_path: None,
                 env: Value::Null,
             };
-            let view = self.build(launch, cx);
+            let view = self.build(launch, false, cx);
             view.update(cx, |view, cx| view.show_recorded(output, cx));
         }
         cx.notify();
+    }
+
+    pub(super) fn open_drawer(&mut self, cx: &mut Context<Self>) {
+        self.drawer_open = true;
+        self.wants_first = true;
+        self.tell_layout(cx);
+        self.focus_active(cx);
+        cx.notify();
+    }
+
+    pub(super) fn close_drawer(&mut self, cx: &mut Context<Self>) {
+        self.drawer_open = false;
+        self.tell_layout(cx);
+        cx.notify();
+    }
+
+    /// The title bar's button shows whether the drawer is open.
+    fn tell_layout(&self, cx: &mut Context<Self>) {
+        if let Some(thread) = self.context.read(cx).thread_id().map(str::to_owned) {
+            Layout::set_drawer(&thread, self.drawer_open, cx);
+        }
     }
 
     fn follow(&mut self, cx: &mut Context<Self>) {
@@ -134,21 +145,9 @@ impl TerminalTabs {
             "subscribeTerminalMetadata",
             json!({}),
             move |this: &mut Self, event, cx| {
-                apply(
-                    &mut this.ids,
-                    &mut this.active,
-                    &thread,
-                    &event,
-                    this.listed,
-                );
-                this.views.retain(|id, _| this.ids.contains(id));
-                if event["type"] == "snapshot" {
-                    this.listed = true;
-                    if this.ids.is_empty() && !this.opened_first {
-                        this.open(cx);
-                    }
-                    this.opened_first = true;
-                }
+                this.groups.apply(&thread, &event, this.listed);
+                this.views.retain(|id, _| this.groups.contains(id));
+                this.listed |= event["type"] == "snapshot";
                 cx.notify();
             },
             |this, error, cx| {
@@ -172,36 +171,43 @@ impl TerminalTabs {
         Some((thread_id, cwd, worktree, Value::Object(env)))
     }
 
-    fn build(&mut self, launch: Launch, cx: &mut Context<Self>) -> Entity<TerminalView> {
+    fn build(
+        &mut self,
+        launch: Launch,
+        takes_focus: bool,
+        cx: &mut Context<Self>,
+    ) -> Entity<TerminalView> {
         let id = launch.terminal_id.clone();
-        let view = cx.new(|cx| TerminalView::new(launch, cx));
-        let commands = cx.subscribe(&view, |this, _, command: &TerminalCommand, cx| {
-            this.run(command.0, cx);
+        let view = cx.new(|cx| TerminalView::new(launch, takes_focus, cx));
+        let own = id.clone();
+        let commands = cx.subscribe(&view, move |this, _, command: &TerminalCommand, cx| {
+            this.run(&own, command.0, cx);
         });
         self.views.insert(id, (view.clone(), commands));
         view
     }
 
-    fn active_view(&mut self, cx: &mut Context<Self>) -> Option<Entity<TerminalView>> {
-        let id = self.ids.get(self.active)?.clone();
-        if let Some((view, _)) = self.views.get(&id) {
+    fn view(&mut self, id: &str, cx: &mut Context<Self>) -> Option<Entity<TerminalView>> {
+        if let Some((view, _)) = self.views.get(id) {
             return Some(view.clone());
         }
         let (thread_id, cwd, worktree_path, env) = self.place(cx)?;
         let launch = Launch {
             thread_id,
-            terminal_id: id,
+            terminal_id: id.to_owned(),
             cwd,
             worktree_path,
             env,
         };
-        Some(self.build(launch, cx))
+        let active = self.groups.active.as_deref() == Some(id);
+        Some(self.build(launch, active, cx))
     }
 
     fn focus_active(&mut self, cx: &mut Context<Self>) {
         let view = self
-            .ids
-            .get(self.active)
+            .groups
+            .active
+            .as_ref()
             .and_then(|id| self.views.get(id))
             .map(|(view, _)| view.clone());
         if let Some(view) = view {
@@ -209,24 +215,38 @@ impl TerminalTabs {
         }
     }
 
+    fn next_id(&self) -> Option<String> {
+        Some(screen::next_id(self.groups.ids()))
+    }
+
     /// A new terminal; the server starts its shell when the view attaches.
-    fn open(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open(&mut self, cx: &mut Context<Self>) {
         if !holds(cx, TERMINAL_OPERATE) || self.place(cx).is_none() {
             return;
         }
-        let id = screen::next_id(self.ids.iter().map(String::as_str));
-        self.ids.push(id);
-        self.active = self.ids.len() - 1;
-        cx.notify();
+        if let Some(id) = self.next_id() {
+            self.groups.open(id);
+            cx.notify();
+        }
     }
 
-    fn select(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.active = index;
+    fn split(&mut self, vertical: bool, cx: &mut Context<Self>) {
+        if !holds(cx, TERMINAL_OPERATE) || !self.groups.can_split() {
+            return;
+        }
+        if let Some(id) = self.next_id() {
+            self.groups.split(id, vertical);
+            cx.notify();
+        }
+    }
+
+    fn select(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.groups.activate(id);
         self.focus_active(cx);
         cx.notify();
     }
 
-    fn close(&mut self, id: &str, window: Option<AnyWindowHandle>, cx: &mut Context<Self>) {
+    fn close(&mut self, id: &str, window: AnyWindowHandle, cx: &mut Context<Self>) {
         let Some(thread_id) = self.context.read(cx).thread_id() else {
             return;
         };
@@ -240,64 +260,212 @@ impl TerminalTabs {
             "terminal.close",
             request,
             move |_: &mut Self, answer, cx| {
-                if let (Err(error), Some(window)) = (answer, window) {
-                    let title = strings::CLOSE_FAILED.to_owned();
-                    notify_failure(window, title, &error, cx);
+                if let Err(error) = answer {
+                    notify_failure(window, strings::CLOSE_FAILED, &error, cx);
                 }
             },
         );
-        remove(&mut self.ids, &mut self.active, id);
+        self.groups.remove(id);
         self.views.remove(id);
+        // The drawer goes with its last terminal.
+        if self.groups.is_empty() {
+            self.drawer_open = false;
+            self.tell_layout(cx);
+        }
         self.focus_active(cx);
         cx.notify();
     }
 
-    fn run(&mut self, command: &str, cx: &mut Context<Self>) {
+    /// Closes after asking, unless the settings say not to ask.
+    fn ask_close(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if !holds(cx, TERMINAL_OPERATE) || ids.is_empty() {
+            return;
+        }
+        let handle = window.window_handle();
+        if preferences(cx)["confirmTerminalClose"] == false {
+            for id in ids {
+                self.close(&id, handle, cx);
+            }
+            return;
+        }
+        let labels: Vec<String> = ids.iter().map(|id| screen::label(id)).collect();
+        let (title, description) = strings::confirm(&labels);
+        let tabs = cx.entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let theme = Theme::installed(cx);
+            let (tabs, ids) = (tabs.clone(), ids.clone());
+            dialog
+                .title(title.clone())
+                .w(px(440.))
+                .child(
+                    div()
+                        .text_color(theme.colors.muted_foreground)
+                        .child(description.clone()),
+                )
+                .footer(
+                    div()
+                        .flex()
+                        .w_full()
+                        .gap_2()
+                        .justify_end()
+                        .child(
+                            Button::new("terminal-keep")
+                                .label(strings::CANCEL)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Sm)
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("terminal-stop")
+                                .label(strings::CONFIRM)
+                                .variant(ButtonVariant::Destructive)
+                                .size(ButtonSize::Sm)
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    let handle = window.window_handle();
+                                    tabs.update(cx, |tabs, cx| {
+                                        for id in &ids {
+                                            tabs.close(id, handle, cx);
+                                        }
+                                    });
+                                }),
+                        ),
+                )
+        });
+    }
+
+    /// A shortcut pressed in the terminal `id`.
+    fn run(&mut self, id: &str, command: &'static str, cx: &mut Context<Self>) {
+        self.groups.activate(id);
         match command {
             "terminal.new" => self.open(cx),
+            "terminal.split" => self.split(false, cx),
+            "terminal.splitVertical" => self.split(true, cx),
+            // Asking takes a window, which the view's event does not carry.
             "terminal.close" => {
-                if let Some(id) = self.ids.get(self.active).cloned() {
-                    self.close(&id, None, cx);
-                }
+                self.closing = Some(id.to_owned());
+                cx.notify();
             }
             _ => {}
         }
     }
 
-    fn render_tabs(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let tabs = self.ids.iter().enumerate().map(|(index, id)| {
-            let label = screen::label(id);
-            let close = strings::CLOSE_TERMINAL.replace("{terminal}", &label);
-            let id = id.clone();
-            let shown = index == self.active;
+    fn action(
+        id: &'static str,
+        icon: IconName,
+        label: impl Into<SharedString>,
+        disabled: bool,
+    ) -> IconButton {
+        let label = label.into();
+        IconButton::new(id, icon)
+            .label(label.clone())
+            .tooltip(label)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconXs)
+            .disabled(disabled)
+    }
+
+    fn render_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let active = self.groups.active.clone().unwrap_or_default();
+        let tabs = self.groups.groups.iter().map(|group| {
+            let shown = group.ids.contains(&active);
+            let id = if shown {
+                active.clone()
+            } else {
+                group.ids.first().cloned().unwrap_or_default()
+            };
             div()
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap_1()
-                .pr_1()
+                .px_1()
                 .border_r_1()
                 .border_color(theme.colors.border)
+                .when(!shown, |tab| tab.text_color(theme.colors.muted_foreground))
                 .child(
                     Button::new(format!("terminal-tab-{id}"))
                         .icon(IconName::SquareTerminal)
-                        .label(label)
+                        .label(screen::label(&id))
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Xs)
-                        .on_click(cx.listener(move |this, _, _, cx| this.select(index, cx))),
+                        .on_click(cx.listener(move |this, _, _, cx| this.select(&id, cx))),
                 )
-                .child(
-                    IconButton::new(format!("terminal-close-{id}"), IconName::X)
-                        .label(close.clone())
-                        .tooltip(close)
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::IconXs)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.close(&id, Some(window.window_handle()), cx);
-                        })),
-                )
-                .when(!shown, |tab| tab.text_color(theme.colors.muted_foreground))
         });
+        let tabs: Vec<_> = tabs.collect();
+        let operates = holds(cx, TERMINAL_OPERATE);
+        let full = !self.groups.can_split();
+        let split = |words: &str, full_words: &str, command: &str, cx: &mut App| {
+            if full {
+                full_words.replace("{max}", &MAX_PER_GROUP.to_string())
+            } else {
+                shortcuts::hint(words, command, cx)
+            }
+        };
+        let beside = split(strings::SPLIT, strings::SPLIT_FULL, "terminal.split", cx);
+        let under = split(
+            strings::SPLIT_VERTICAL,
+            strings::SPLIT_VERTICAL_FULL,
+            "terminal.splitVertical",
+            cx,
+        );
+        let new = shortcuts::hint(strings::NEW_TERMINAL, "terminal.new", cx);
+        let actions = div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_0p5()
+            .px_1()
+            .border_l_1()
+            .border_color(theme.colors.border)
+            .child(
+                Self::action(
+                    "terminal-split",
+                    IconName::SquareSplitHorizontal,
+                    beside,
+                    !operates || full,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.split(false, cx))),
+            )
+            .child(
+                Self::action(
+                    "terminal-split-vertical",
+                    IconName::SquareSplitVertical,
+                    under,
+                    !operates || full,
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.split(true, cx))),
+            )
+            .child(
+                Self::action("terminal-new", IconName::Plus, new, !operates)
+                    .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
+            )
+            .when(self.drawer_open, |actions| {
+                let (icon, words) = if self.maximized {
+                    (IconName::Minimize2, strings::RESTORE_SIZE)
+                } else {
+                    (IconName::Maximize2, strings::MAXIMIZE)
+                };
+                actions.child(
+                    Self::action("terminal-maximize", icon, words, false).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.maximized = !this.maximized;
+                            cx.notify();
+                        },
+                    )),
+                )
+            })
+            .child(
+                Self::action(
+                    "terminal-close-all",
+                    IconName::X,
+                    strings::CLOSE_ALL,
+                    !operates,
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    let ids = this.groups.ids().map(str::to_owned).collect();
+                    this.ask_close(ids, window, cx);
+                })),
+            );
         div()
             .flex()
             .flex_none()
@@ -305,6 +473,7 @@ impl TerminalTabs {
             .h_7()
             .border_b_1()
             .border_color(theme.colors.border)
+            .bg(theme.colors.terminal_frame_background)
             .child(
                 div()
                     .id("terminal-tabs")
@@ -314,24 +483,160 @@ impl TerminalTabs {
                     .overflow_x_scroll()
                     .children(tabs),
             )
-            .child(
-                div().flex().flex_none().items_center().px_1().child(
-                    IconButton::new("terminal-new", IconName::Plus)
-                        .label(strings::NEW_TERMINAL)
-                        .tooltip(strings::NEW_TERMINAL)
-                        .variant(ButtonVariant::Ghost)
-                        .size(ButtonSize::IconXs)
-                        .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
-                ),
-            )
+            .child(actions)
+    }
+
+    /// The list at the side, there from the second terminal on.
+    fn render_list(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let active = self.groups.active.clone().unwrap_or_default();
+        let headed = self.groups.groups.len() > 1
+            || self.groups.groups.iter().any(|group| group.ids.len() > 1);
+        let operates = holds(cx, TERMINAL_OPERATE);
+        let mut list = div()
+            .id("terminal-list")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .w(px(144.))
+            .p_1()
+            .gap_0p5()
+            .overflow_y_scroll()
+            .border_l_1()
+            .border_color(theme.colors.border)
+            .bg(theme.colors.terminal_frame_background);
+        for group in &self.groups.groups {
+            let here = group.ids.contains(&active);
+            if headed {
+                let (icon, words) = match (group.ids.len(), group.vertical) {
+                    (1, _) => (IconName::Square, strings::SINGLE),
+                    (_, true) => (IconName::SquareSplitVertical, strings::STACKED),
+                    (_, false) => (IconName::SquareSplitHorizontal, strings::SIDE_BY_SIDE),
+                };
+                let first = if here {
+                    active.clone()
+                } else {
+                    group.ids.first().cloned().unwrap_or_default()
+                };
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .text_color(theme.colors.muted_foreground)
+                        .child(
+                            Button::new(format!("terminal-group-{first}"))
+                                .icon(icon)
+                                .label(words)
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select(&first, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .pr_1()
+                                .text_size(theme.typography.text_3xs)
+                                .child(group.ids.len().to_string()),
+                        ),
+                );
+            }
+            for id in &group.ids {
+                let label = screen::label(id);
+                let close = strings::CLOSE_TERMINAL.replace("{terminal}", &label);
+                let close = if *id == active {
+                    shortcuts::hint(&close, "terminal.close", cx)
+                } else {
+                    close
+                };
+                let (selected, closed) = (id.clone(), id.clone());
+                list = list.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .h_6()
+                        .gap_0p5()
+                        .rounded_md()
+                        .when(*id == active, |row| row.bg(theme.colors.accent))
+                        .when(*id != active, |row| {
+                            row.text_color(theme.colors.muted_foreground)
+                        })
+                        .child(
+                            IconButton::new(format!("terminal-close-{id}"), IconName::X)
+                                .label(close.clone())
+                                .tooltip(close)
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::IconXs)
+                                .disabled(!operates)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.ask_close(vec![closed.clone()], window, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new(format!("terminal-row-{id}"))
+                                .label(label)
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Xs)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.select(&selected, cx);
+                                })),
+                        ),
+                );
+            }
+        }
+        list
+    }
+
+    /// The terminals of the group in front, side by side or stacked.
+    fn render_group(&mut self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let group = self.groups.shown().cloned().unwrap_or_default();
+        let active = self.groups.active.clone();
+        let mut panes = Vec::new();
+        for (index, id) in group.ids.iter().enumerate() {
+            let view = self.view(id, cx);
+            let clicked = id.clone();
+            let pane = div()
+                .flex_1()
+                .min_w_0()
+                .min_h_0()
+                .when(index > 0, |pane| {
+                    if group.vertical {
+                        pane.border_t_1()
+                    } else {
+                        pane.border_l_1()
+                    }
+                })
+                .border_color(theme.colors.border)
+                .when(group.ids.len() > 1 && active.as_ref() == Some(id), |pane| {
+                    pane.border_color(theme.colors.ring)
+                })
+                .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+                    this.groups.activate(&clicked);
+                    cx.notify();
+                }))
+                .children(view);
+            panes.push(pane);
+        }
+        div()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .when(group.vertical, |group| group.flex_col())
+            .children(panes)
     }
 }
 
 impl Render for TerminalTabs {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         self.follow(cx);
-        let note = |text: String| {
+        if let Some(id) = self.closing.take() {
+            cx.defer_in(window, move |this, window, cx| {
+                this.ask_close(vec![id], window, cx);
+            });
+        }
+        let note = |text: &str| {
             div()
                 .size_full()
                 .flex()
@@ -342,66 +647,54 @@ impl Render for TerminalTabs {
                 .px_4()
                 .text_sm()
                 .text_color(theme.colors.muted_foreground)
-                .child(text)
+                .child(text.to_owned())
         };
-        if !self.listed && !holds(cx, TERMINAL_OPERATE) {
-            return note(strings::NO_PERMISSION.to_owned()).into_any_element();
-        }
         if !self.listed {
+            if !holds(cx, TERMINAL_OPERATE) {
+                return note(strings::NO_PERMISSION).into_any_element();
+            }
             if let Some(error) = &self.error {
-                return note(error.clone()).into_any_element();
+                return note(error).into_any_element();
             }
             if Live::get(cx).is_none_or(|live| live.data().is_none()) {
-                return note(strings::DISCONNECTED.to_owned()).into_any_element();
+                return note(strings::DISCONNECTED).into_any_element();
             }
-            return note(String::new())
+            return note("")
                 .child(Spinner::new("terminal-loading").label(strings::LOADING))
                 .into_any_element();
         }
-        if self.ids.is_empty() {
-            return note(strings::NO_SESSIONS.to_owned())
+        if std::mem::take(&mut self.wants_first) && self.groups.is_empty() {
+            self.open(cx);
+        }
+        if self.groups.is_empty() {
+            return note(strings::NO_SESSIONS)
                 .child(
                     Button::new("terminal-first")
                         .label(strings::NEW_TERMINAL)
                         .variant(ButtonVariant::Outline)
                         .size(ButtonSize::Xs)
+                        .disabled(!holds(cx, TERMINAL_OPERATE))
                         .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
                 )
                 .into_any_element();
         }
-        let view = self.active_view(cx);
         div()
             .size_full()
             .flex()
             .flex_col()
             .bg(theme.colors.terminal_background)
-            .child(self.render_tabs(&theme, cx))
-            .child(div().flex_1().min_h_0().w_full().children(view))
+            .child(self.render_bar(&theme, cx))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(self.render_group(&theme, cx))
+                    .when(self.groups.len() > 1, |row| {
+                        row.child(self.render_list(&theme, cx))
+                    }),
+            )
             .into_any_element()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use core::prelude::v1::test;
-
-    use super::*;
-
-    #[test]
-    fn follows_the_servers_list_of_this_thread() {
-        let terminal = |thread: &str, id: &str| json!({ "threadId": thread, "terminalId": id });
-        let (mut ids, mut active) = (Vec::new(), 0);
-        let snapshot = json!({
-            "type": "snapshot",
-            "terminals": [terminal("thread-1", "term-1"), terminal("thread-2", "term-1")],
-        });
-        apply(&mut ids, &mut active, "thread-1", &snapshot, false);
-        assert_eq!(ids, ["term-1"]);
-        let upsert = json!({ "type": "upsert", "terminal": terminal("thread-1", "term-2") });
-        apply(&mut ids, &mut active, "thread-1", &upsert, true);
-        assert_eq!((ids.len(), active), (2, 1));
-        let gone = json!({ "type": "remove", "threadId": "thread-1", "terminalId": "term-1" });
-        apply(&mut ids, &mut active, "thread-1", &gone, true);
-        assert_eq!((ids, active), (vec!["term-2".to_owned()], 0));
     }
 }

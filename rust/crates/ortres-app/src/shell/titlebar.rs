@@ -177,21 +177,24 @@ const VIEW_ROWS: &[MenuRow] = &[
 const TERMINAL_ROWS: &[MenuRow] = &[
     MenuRow::Item(TitleMenuItem {
         label: "New Terminal",
-        action: MenuAction::OpenOverlay("T1"),
+        action: MenuAction::Command("terminal.new"),
         command: Some("terminal.new"),
         chord: None,
         requires_thread: true,
     }),
     MenuRow::Item(TitleMenuItem {
         label: "Toggle Terminal",
-        action: MenuAction::OpenOverlay("T1"),
+        action: MenuAction::Command("terminal.toggle"),
         command: Some("terminal.toggle"),
         chord: None,
         requires_thread: true,
     }),
     MenuRow::Separator,
-    terminal_item("Split Terminal", MenuAction::OpenOverlay("T1")),
-    terminal_item("Split Terminal Vertically", MenuAction::OpenOverlay("T1")),
+    terminal_item("Split Terminal", MenuAction::Command("terminal.split")),
+    terminal_item(
+        "Split Terminal Vertically",
+        MenuAction::Command("terminal.splitVertical"),
+    ),
 ];
 
 const HELP_ROWS: &[MenuRow] = &[

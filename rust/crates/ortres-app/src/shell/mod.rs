@@ -583,6 +583,10 @@ impl Shell {
             "composer.increaseEffort",
             "composer.decreaseEffort",
             "modelPicker.toggle",
+            "terminal.toggle",
+            "terminal.new",
+            "terminal.split",
+            "terminal.splitVertical",
             // The panel and the branch bar watch the keys themselves.
             "threadPanel.toggle",
             "workspace.focusNext",
@@ -726,8 +730,10 @@ impl Shell {
                 self.perform_action(CommandAction::OpenOverlay(screen_id), window, cx)
             }
             MenuAction::Command(command) => {
-                let action = shortcuts::command_action(command);
-                self.perform_action(action, window, cx)
+                if !self.run_page_command(command, window, cx) {
+                    let action = shortcuts::command_action(command);
+                    self.perform_action(action, window, cx)
+                }
             }
             MenuAction::Edit(_edit) => {
                 // Text controls (F3/chat issues) own their edit actions; the
@@ -890,15 +896,21 @@ impl Shell {
             Layout::toggle_details(cx);
             cx.notify();
         }));
-        // The terminal drawer is not built yet.
+        let drawer_on = thread
+            .as_deref()
+            .is_some_and(|thread| Layout::drawer_open(thread, cx));
+        let is_new = thread.is_none();
         let terminal = button(
             "titlebar-terminal",
             IconName::PanelBottom,
             "Toggle terminal drawer",
-            false,
+            drawer_on,
         )
-        .disabled(true);
-        let is_new = thread.is_none();
+        .disabled(is_new)
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.run_page_command("terminal.toggle", window, cx);
+            cx.notify();
+        }));
         let panel = button(
             "titlebar-panel",
             IconName::PanelRight,

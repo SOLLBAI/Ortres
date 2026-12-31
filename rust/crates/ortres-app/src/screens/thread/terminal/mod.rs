@@ -1,6 +1,8 @@
 //! The terminals of a thread (`ThreadTerminalDrawer.tsx`), as a tab of the right panel.
 
 mod grid;
+mod groups;
+mod home;
 mod keys;
 mod screen;
 mod strings;
@@ -9,6 +11,7 @@ mod view;
 
 use gpui_kit::*;
 
+use self::home::{Drawer, InPanel};
 pub use self::tabs::TerminalTabs;
 use crate::screens::thread::page::ThreadContext;
 
@@ -34,19 +37,49 @@ pub fn render(
     crate::screens::thread::page::render(shell, window, cx)
 }
 
-/// This part of the thread page (`thread/page.rs`), as a tab of its own.
-pub fn part(context: &Entity<ThreadContext>, _: &mut Window, cx: &mut App) -> Option<AnyView> {
+/// The terminals of one thread page, which its drawer and its panel both show.
+#[derive(Default)]
+struct Shared(Vec<(WeakEntity<ThreadContext>, WeakEntity<TerminalTabs>)>);
+
+impl Global for Shared {}
+
+fn shared(context: &Entity<ThreadContext>, cx: &mut App) -> Entity<TerminalTabs> {
+    let held = &mut cx.default_global::<Shared>().0;
+    held.retain(|(context, tabs)| context.upgrade().is_some() && tabs.upgrade().is_some());
+    let found = held
+        .iter()
+        .find(|(held, _)| held.entity_id() == context.entity_id())
+        .and_then(|(_, tabs)| tabs.upgrade());
+    if let Some(tabs) = found {
+        return tabs;
+    }
+    let owner = context.downgrade();
     let context = context.clone();
-    Some(cx.new(|cx| TerminalTabs::new(context, cx)).into())
+    let tabs = cx.new(|cx| TerminalTabs::new(context, cx));
+    cx.default_global::<Shared>()
+        .0
+        .push((owner, tabs.downgrade()));
+    tabs
 }
 
-/// The tabs with a recorded screen, for pictures.
+/// The terminals as a tab of the right panel.
+pub fn part(context: &Entity<ThreadContext>, _: &mut Window, cx: &mut App) -> Option<AnyView> {
+    let tabs = shared(context, cx);
+    Some(cx.new(|cx| InPanel::new(tabs, cx)).into())
+}
+
+/// The terminals as the drawer under the chat (`thread/page.rs`).
+pub fn drawer(context: &Entity<ThreadContext>, cx: &mut App) -> Option<AnyView> {
+    context.read(cx).thread_id()?;
+    let tabs = shared(context, cx);
+    Some(cx.new(|cx| Drawer::new(tabs, cx)).into())
+}
+
+/// The panel's tab with a recorded screen, for pictures.
 pub fn recorded(context: &Entity<ThreadContext>, cx: &mut App) -> AnyView {
-    let context = context.clone();
-    cx.new(|cx| {
-        let mut tabs = TerminalTabs::new(context, cx);
+    let tabs = shared(context, cx);
+    tabs.update(cx, |tabs, cx| {
         tabs.show_recorded(&["term-1", "term-2"], RECORDED, cx);
-        tabs
-    })
-    .into()
+    });
+    cx.new(|cx| InPanel::new(tabs, cx)).into()
 }
