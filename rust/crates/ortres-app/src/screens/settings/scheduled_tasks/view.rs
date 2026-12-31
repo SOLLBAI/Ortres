@@ -349,6 +349,37 @@ impl ScheduledTasksScreen {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn require_signature(&mut self, cx: &mut Context<Self>) {
+        self.change(cx, |draft| draft.signature_enabled = true);
+    }
+
+    /// Types into the open dialog's fields and reads them back as a save does.
+    #[cfg(test)]
+    pub(super) fn typed_draft(
+        &mut self,
+        typed: &[(&str, &str)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Draft> {
+        for (key, value) in typed {
+            if !self.form.has(key) {
+                return None;
+            }
+            let field = TextField::new("", "");
+            let state = self
+                .form
+                .draft(*key, field, window, cx, |_: &mut Self, _, _| {});
+            let value = value.to_string();
+            state.update(cx, |state, cx| state.set_value(value, window, cx));
+        }
+        self.collect(cx);
+        match &self.open {
+            Some(Open::Editor { draft, .. }) => Some((**draft).clone()),
+            _ => None,
+        }
+    }
+
     /// Takes over the text of the fields.
     fn collect(&mut self, cx: &App) {
         let Some(Open::Editor { draft, removed, .. }) = &mut self.open else {
@@ -368,6 +399,13 @@ impl ScheduledTasksScreen {
         read("task-time", &mut draft.time);
         read("task-run-at", &mut draft.run_at);
         read("task-checkout", &mut draft.checkout);
+        read("task-max-age", &mut draft.max_age);
+        read("task-replay-key", &mut draft.replay_key);
+        read("task-coalesce-key", &mut draft.coalesce_key);
+        read("task-coalesce-window", &mut draft.coalesce_window);
+        read("task-signature-header", &mut draft.signature_header);
+        read("task-signature-prefix", &mut draft.signature_prefix);
+        read("task-signature-secret", &mut draft.signature_secret);
         for (index, filter) in draft.filters.iter_mut().enumerate() {
             read(&format!("task-path-{removed}-{index}"), &mut filter.path);
             read(&format!("task-value-{removed}-{index}"), &mut filter.value);

@@ -101,6 +101,8 @@ pub struct InferenceScreen {
     /// The servers' last checks as the server sent them.
     pub(super) snapshots_raw: Vec<Value>,
     pub(super) usage: Option<Value>,
+    /// How often the server checks its model servers, in milliseconds.
+    pub(super) probe_interval: f64,
     /// The models being sent test images, by server and model.
     pub(super) checking_images: HashSet<(String, String)>,
     /// Why the last check of a model could not finish.
@@ -131,6 +133,7 @@ impl InferenceScreen {
             alert: None,
             snapshots_raw: Vec::new(),
             usage: None,
+            probe_interval: 0.0,
             checking_images: HashSet::new(),
             image_notes: HashMap::new(),
             key_override: None,
@@ -527,7 +530,12 @@ impl InferenceScreen {
         row = row.description(details.join(" · "));
         if server.enabled {
             let usage = self.usage.as_ref();
-            row = row.status(server_status(snapshot, checked, usage, &server.id));
+            let now = crate::screens::agents::workspace::now_ms();
+            let freshness =
+                checked.and_then(|held| health::freshness(held, self.probe_interval, now));
+            row = row.status(server_status(
+                snapshot, checked, usage, &server.id, freshness,
+            ));
         }
         if self.model.read_only() {
             return row;
@@ -1433,16 +1441,18 @@ pub(super) fn sorted_engines(engines: &[LocalEngine]) -> Vec<&LocalEngine> {
     sorted
 }
 
-fn server_status(
+pub(super) fn server_status(
     snapshot: Option<&super::ServerSnapshot>,
     checked: Option<&Value>,
     usage: Option<&Value>,
     id: &str,
+    freshness: Option<String>,
 ) -> String {
     let Some(snapshot) = snapshot else {
         return copy::NOT_CHECKED.to_owned();
     };
     let mut lines: Vec<String> = snapshot.message.iter().cloned().collect();
+    lines.extend(freshness);
     lines.extend(
         usage
             .into_iter()

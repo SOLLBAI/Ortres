@@ -1,13 +1,14 @@
 //! The page on the active server: the settings' model servers and `localEngines.*`.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
 use super::super::connected::{Notice, ServerState, holds_scope, ready_config, update_settings};
 use super::view::{Found, InferenceScreen, Open};
-use super::{InferenceModel, OnMutation, copy};
+use super::{InferenceModel, OnMutation, copy, health};
 use crate::data::required_scopes;
 use crate::live::{self, Live};
 use crate::theme::Theme;
@@ -110,6 +111,18 @@ impl InferenceScreen {
         let model = InferenceModel::from_fixture(&json!({ "loading": true }));
         let mut screen = Self::new(theme, model, Arc::new(|_| {}), Arc::new(|_, _| {}));
         screen.live = Some(cx.observe_global::<Live>(Self::follow));
+        // "Checked 2m ago" grows older while the server sends nothing.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(60))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         screen.follow(cx);
         screen
     }
@@ -125,6 +138,7 @@ impl InferenceScreen {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        self.probe_interval = health::probe_interval(&config["settings"]);
         let mut model = server_model(&config);
         model.can_write = can("server.updateSettings", cx) || holds_scope("providers:manage", cx);
         model.can_refresh = can("server.refreshInferenceServers", cx);

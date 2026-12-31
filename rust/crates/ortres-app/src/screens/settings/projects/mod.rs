@@ -3,6 +3,7 @@
 //! sibling panels). The project comes from the shell, what overrides the server's defaults from
 //! the settings.
 
+mod layout;
 pub mod strings;
 mod view;
 

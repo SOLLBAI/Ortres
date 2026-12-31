@@ -70,6 +70,7 @@ pub(crate) fn run(
         ortres_client::connection::trust_certificates(|| {
             rustls_native_certs::load_native_certs().certs
         });
+        live::report_profiles(cx);
         live::Live::start(&options, cx);
         teams::Teams::shared(cx);
         app::window::keep(cx);

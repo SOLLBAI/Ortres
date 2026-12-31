@@ -4,6 +4,12 @@ use gpui_kit::test::TestWindowExt as _;
 use serde_json::json;
 
 use super::*;
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::live::Live;
+use gpui_kit::{SharedString, VisualTestContext, px, size};
+use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
+use serde_json::Value;
+use std::sync::{Arc, Mutex};
 
 fn recorded() -> Value {
     serde_json::from_str(include_str!("fixture.json")).unwrap()
@@ -89,4 +95,76 @@ fn the_recorded_page_draws_light_and_dark(cx: &mut TestAppContext) {
         window.run_until_parked();
         window.update(|window, cx| window.render_frame(cx));
     }
+}
+
+struct Recorded {
+    calls: Mutex<Vec<(String, Value)>>,
+}
+
+type Reply<T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, RpcError>> + Send>>;
+
+impl EnvironmentTransport for Recorded {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
+    }
+    fn server_config(&self) -> Option<Arc<Value>> {
+        None
+    }
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        self.calls.lock().unwrap().push((method, payload));
+        Box::pin(async {
+            Ok(json!({ "commands": [
+                { "kind": "create", "command": "make setup", "approved": false },
+                { "kind": "remove", "command": "make clean", "approved": true },
+            ]}))
+        })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+#[gpui_kit::test]
+fn a_projects_worktree_commands_are_approved_and_revoked(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Recorded {
+        calls: Mutex::new(Vec::new()),
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&crate::theme::Theme::light(), cx);
+        cx.set_global(Live::with_data(Arc::new(data)));
+    });
+    let (_screen, window) = cx.add_window_view(|_, cx| ProjectsScreen::recorded(cx));
+    window.simulate_resize(size(px(900.), px(3000.)));
+    let press = |id: &str, window: &mut VisualTestContext| {
+        window.run_until_parked();
+        window.update(|window, cx| {
+            window.render_frame(cx);
+            window.click(SharedString::from(id.to_owned()), cx);
+        });
+        window.run_until_parked();
+    };
+    press("projects-layout-create", window);
+    press("projects-layout-remove", window);
+    let project = first().id;
+    let approvals: Vec<Value> = server
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(method, _)| method == "workspace.approveLayoutCommands")
+        .map(|(_, payload)| payload.clone())
+        .collect();
+    assert_eq!(
+        approvals,
+        [
+            json!({ "projectId": project, "approvals": [{ "kind": "create", "command": "make setup" }] }),
+            json!({ "projectId": project, "approvals": [{ "kind": "remove", "command": null }] }),
+        ]
+    );
 }

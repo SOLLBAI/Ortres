@@ -79,3 +79,20 @@ pub const FAILED_ADD_FOLDER: &str = "Failed to add folder";
 pub const FAILED_REMOVE_FOLDER: &str = "Failed to remove folder";
 pub const FAILED_REMOVE: &str = "Failed to remove project";
 pub const NOT_SAVED: &str = "Could not save the settings";
+pub const WORKTREE_LAYOUT: &str = "Worktree layout";
+pub const LAYOUT_ABOUT: &str = "This project's t3.json sets up worktree threads with its own commands. They run on this environment's machine with your permissions, and only as approved here: a command whose text changes needs approval again.";
+pub const LAYOUT_FAILED: &str = "Could not load the worktree layout commands";
+pub const RETRY: &str = "Retry";
+pub const CREATE_COMMAND: &str = "Create command";
+pub const REMOVE_COMMAND: &str = "Remove command";
+pub const CREATE_COMMAND_ABOUT: &str =
+    "Runs when a worktree thread starts, and when its folder is restored";
+pub const REMOVE_COMMAND_ABOUT: &str = "Runs when a thread's worktree is removed";
+pub const APPROVED: &str = "Approved";
+pub const NEEDS_APPROVAL: &str = "Needs approval";
+pub const APPROVE: &str = "Approve";
+pub const REVOKE: &str = "Revoke";
+pub const APPROVE_FAILED: &str = "Could not approve the command";
+pub const REVOKE_FAILED: &str = "Could not revoke the approval";
+pub const CANNOT_APPROVE: &str =
+    "This connection cannot approve commands. Use a client that can use the terminal.";
