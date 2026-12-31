@@ -1,7 +1,8 @@
 use core::prelude::v1::test;
 use gpui_kit::*;
 
-use super::state::{plain_words, without_file_references};
+use super::stash::Stash;
+use super::state::{before_after_move, plain_words, without_file_references};
 use crate::screens::thread::composer::recorded::{composer, config, connect, working, write};
 use crate::screens::thread::composer::state::{BoxId, Composer};
 use crate::theme::{Theme, apply_to_gpui_kit};
@@ -44,8 +45,9 @@ fn a_stashed_prompt_changes_places_with_the_one_in_the_box(cx: &mut TestAppConte
         composer.update(cx, |composer, cx| {
             composer.restore_stashed(0, window, cx);
             assert_eq!(composer.active_draft().unwrap().text(cx), "first");
-            assert_eq!(composer.queue.stash.len(), 1);
-            assert_eq!(composer.queue.stash[0].text, "second");
+            let entries = &cx.global::<Stash>().entries;
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].text, "second");
         });
     });
 }
@@ -56,9 +58,20 @@ fn an_empty_box_cannot_be_stashed(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         composer.update(cx, |composer, cx| {
             composer.stash(window, cx);
-            assert!(composer.queue.stash.is_empty());
+            assert!(cx.global::<Stash>().entries.is_empty());
         });
     });
+}
+
+#[test]
+fn a_moved_message_goes_before_the_one_after_its_new_place() {
+    let ids = ["a", "b", "c"];
+    assert_eq!(before_after_move(&ids, "c", 0), Some(Some("a")));
+    assert_eq!(before_after_move(&ids, "a", 1), Some(Some("c")));
+    assert_eq!(before_after_move(&ids, "a", 2), Some(None));
+    assert_eq!(before_after_move(&ids, "a", 0), None);
+    assert_eq!(before_after_move(&ids, "a", 3), None);
+    assert_eq!(before_after_move(&ids, "gone", 0), None);
 }
 
 #[test]
