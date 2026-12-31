@@ -25,7 +25,7 @@ fn assert_tab_limit(error: &PreviewAutomationError) {
     assert_eq!(error.reason.as_deref(), Some("tabLimit"));
 }
 
-async fn opened(events: &mut broadcast::Receiver<PreviewEvent>) -> String {
+async fn opened(events: &mut PreviewEvents) -> String {
     event_where(events, |event| match event {
         PreviewEvent::Opened { tab_id, .. } => Some(tab_id),
         _ => None,

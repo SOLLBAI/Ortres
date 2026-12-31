@@ -313,7 +313,8 @@ impl ServerBrowser {
                 });
         // Subscribe before spawning: a tab opened right after startup would otherwise publish its
         // `opened` event to no one and never load.
-        let mut manager_events = unbounded(&inner, inner.manager.subscribe_events());
+        let mut manager_events =
+            unbounded(&inner, inner.manager.subscribe_events().into_receiver());
         let mut agent_turns = unbounded(&inner, agent_turns);
         let mut detached = inner.desktop_channel.detached();
         let mut attached = inner.desktop_channel.attached();
@@ -324,7 +325,9 @@ impl ServerBrowser {
         let mirroring = Arc::clone(&inner);
         run(async move {
             while let Some(event) = manager_events.recv().await {
-                mirroring.mirror_manager_event(event).await;
+                mirroring
+                    .mirror_manager_event(Arc::unwrap_or_clone(event))
+                    .await;
             }
         }
         .boxed());

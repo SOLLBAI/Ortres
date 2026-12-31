@@ -344,8 +344,9 @@ struct Shared<Settings> {
     refresh_semaphore: tokio::sync::Mutex<()>,
     /// The claim of the usage refresh waiting for the semaphore, and the last claim made.
     usage_refresh_queued: Mutex<(Option<u64>, u64)>,
-    /// `None` once the provider is closed.
-    changes: Mutex<Option<Vec<mpsc::UnboundedSender<ServerProvider>>>>,
+    /// `None` once the provider is closed. Boxed: a channel holds room for 32 items before the
+    /// first one is sent, and a `ServerProvider` is a few kilobytes.
+    changes: Mutex<Option<Vec<mpsc::UnboundedSender<Box<ServerProvider>>>>>,
     state: Mutex<ProviderSnapshotState>,
     settings: Mutex<Settings>,
     recheck_pending: Mutex<bool>,
@@ -400,7 +401,7 @@ impl<Settings: Clone + Send + Sync + 'static> Shared<Settings> {
 
     fn publish(&self, snapshot: &ServerProvider) {
         if let Some(subscribers) = lock(&self.changes).as_mut() {
-            subscribers.retain(|subscriber| subscriber.send(snapshot.clone()).is_ok());
+            subscribers.retain(|subscriber| subscriber.send(Box::new(snapshot.clone())).is_ok());
         }
     }
 
@@ -845,7 +846,7 @@ impl<Settings> MadeManagedServerProvider<Settings> {
             subscribers.push(sender);
         }
         futures::stream::unfold(receiver, |mut receiver| async move {
-            receiver.recv().await.map(|snapshot| (snapshot, receiver))
+            receiver.recv().await.map(|snapshot| (*snapshot, receiver))
         })
         .boxed()
     }
