@@ -17,7 +17,7 @@ use strings as s;
 // Temporary private stand-ins until F2 (`crate::theme`) and F3 (`crate::ui`) merge. Replace
 // these modules with those crate-level items; no other change is needed.
 pub(crate) mod theme {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Theme {
         pub foreground: u32,
         pub muted_foreground: u32,
@@ -711,11 +711,11 @@ fn parse_ts(value: &str) -> i64 {
     // ISO-8601 UTC timestamps sort lexicographically; numeric mapping keeps None (null) below all.
     value.bytes().fold(0i64, |acc, b| acc * 128 + b as i64)
 }
-pub fn search_suggestions(
-    items: &[MarketplaceItem],
+pub fn search_suggestions<'a>(
+    items: &'a [MarketplaceItem],
     query: &str,
     limit: usize,
-) -> Vec<&MarketplaceItem> {
+) -> Vec<&'a MarketplaceItem> {
     let normalized = query.trim().to_lowercase();
     if normalized.chars().count() < 2 {
         return Vec::new();
@@ -1904,7 +1904,7 @@ fn detail_model(state: &ScreenState, item: &MarketplaceItem, can: bool) -> Detai
             disabled: !can || busy,
             busy,
         }),
-        toggle_enabled: installed
+        toggle_enabled: installation
             .filter(|_| marketplace_scope_applies(item))
             .map(|inst| Button {
                 label: if inst.enabled { s::DISABLE } else { s::ENABLE }.into(),

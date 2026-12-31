@@ -3,7 +3,7 @@
 //! preview theme is resolved with F2's `Theme`, never colours of its own. Controls are private
 //! according to the F3 `src/ui` contract (#4145) until F3 lands.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -366,7 +366,7 @@ impl Render for AppearanceScreen {
             };
             let next = options
                 .iter()
-                .position(|option| *option == current)
+                .position(|option| **option == *current)
                 .map(|index| options[(index + 1) % options.len()])
                 .unwrap_or(options[0]);
             let value = json!(next);

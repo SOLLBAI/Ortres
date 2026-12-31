@@ -4,7 +4,7 @@
 //! one central mutation callback (F4 `authEnvironment` commands), and colours/sizes come from
 //! F2 `Theme`. Controls are private according to F3 #4145 until F3 lands.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 

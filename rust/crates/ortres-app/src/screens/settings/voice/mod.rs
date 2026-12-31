@@ -4,7 +4,7 @@
 //! voice input issue and shows its notice until then. Recorded fixture state, one mutation callback
 //! (F4 client settings/voice commands), F2 theme tokens, private controls per F3 #4145 until F3.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -618,7 +618,7 @@ impl Render for VoiceScreen {
                 for model in self.model.visible_models() {
                     let detail = format!(
                         "{} · {} MB",
-                        Self::model_badge_label(&model.badge),
+                        VoiceModel::model_badge_label(&model.badge),
                         model.size / 1024 / 1024
                     );
                     let control = match model.state.as_str() {

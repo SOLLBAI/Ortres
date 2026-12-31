@@ -8,6 +8,7 @@ mod foundation;
 mod manifest;
 mod registry;
 mod runner;
+mod screens;
 mod sha256;
 
 fn main() {

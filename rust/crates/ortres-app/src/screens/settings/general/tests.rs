@@ -117,7 +117,7 @@ fn a_read_only_connection_never_sends_a_patch() {
 #[test]
 fn the_desktop_fixture_adds_the_quit_shortcut_row() {
     let model = GeneralModel::from_fixture(&json!({
-        "settings": GeneralSettings::default(),
+        "settings": {},
         "desktop": true,
         "managedOrganization": "Example"
     }));

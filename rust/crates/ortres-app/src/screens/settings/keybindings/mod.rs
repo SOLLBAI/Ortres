@@ -3,7 +3,7 @@
 //! come from `crate::theme::Theme` (F2). Controls are private to this screen until the F3
 //! `crate::ui` controls land, matching the F8 General screen.
 
-mod strings;
+pub mod strings;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -1093,7 +1093,7 @@ impl Render for KeybindingsScreen {
                     .child(if self.model.new_row_open {
                         copy::NEW_KEYBINDING
                     } else {
-                        copy::EDIT_NAME
+                        copy::EDIT_SHORTCUT
                     })
                     .child(
                         div()

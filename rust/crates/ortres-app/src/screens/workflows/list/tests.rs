@@ -194,7 +194,7 @@ fn long_run_list_only_draws_visible_window() {
     let mut screen = screen;
     screen.load_more_runs(&mut calls);
     assert_eq!(calls.log.len(), 1);
-    assert_eq!(screen.visible_runs.len(), VISIBLE_RUNS * 2);
+    assert_eq!(screen.visible_runs, VISIBLE_RUNS * 2);
 }
 
 #[test]

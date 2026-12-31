@@ -2,7 +2,7 @@
 //! files `projectImport.logic.ts`, `providerReadiness.logic.ts`, `welcomePage.logic.ts`,
 //! `firstRun.logic.ts` and `CodexSetupSection.logic.ts`.
 
-mod strings;
+pub mod strings;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -1396,8 +1396,8 @@ impl WelcomeModel {
             self.finish_after_import(None, on_command)
         } else {
             self.importing = false;
+            outcome
         }
-        outcome
     }
 
     fn finish_after_import(
@@ -2192,7 +2192,7 @@ impl Render for WelcomeScreen {
                 right = right.child(
                     Button::new("welcome-start")
                         .label(start_label)
-                        .variant(ButtonVariant::Primary)
+                        .variant(ButtonVariant::Default)
                         .size(ButtonSize::Sm)
                         .disabled(
                             (!agent_ready

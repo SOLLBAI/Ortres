@@ -132,7 +132,7 @@ pub struct SavedView {
     pub filters: Filters,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 pub struct Fixture {
     pub connection: String,
     #[serde(default)]
@@ -809,7 +809,7 @@ pub fn repository_access_required(errors: &[ProjectError], filters: &Filters) ->
         })
 }
 
-pub fn scoped_error(errors: &[ProjectError], filters: &Filters) -> Option<&ProjectError> {
+pub fn scoped_error<'a>(errors: &'a [ProjectError], filters: &Filters) -> Option<&'a ProjectError> {
     if filters.project.is_empty() {
         return None;
     }

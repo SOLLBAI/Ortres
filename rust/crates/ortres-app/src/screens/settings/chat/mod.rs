@@ -20,7 +20,7 @@ use strings as s;
 // Temporary private stand-ins until F2 (`crate::theme`) and F3 (`crate::ui`) merge. Replace
 // these modules with those crate-level items; no other change is needed.
 pub(crate) mod theme {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Theme {
         pub foreground: u32,
         pub muted_foreground: u32,
@@ -517,7 +517,7 @@ pub fn resolve_snooze_preset(setting: SnoozePresetSetting, now: Now) -> Option<R
     let same_day = date == (now.year, now.month, now.day);
     let weekday_short = short_weekday(date);
     let when_label = if label_names_day || same_day {
-        time
+        time.clone()
     } else {
         format!("{weekday_short} {time}")
     };
@@ -762,7 +762,7 @@ pub fn sort_snooze_rows<K: Clone>(
         })
         .collect();
     order.sort_by(|a, b| match (a.1, b.1) {
-        (x, y) if x == y => std::cmp::Ordering::Equal,
+        (None, None) => std::cmp::Ordering::Equal,
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (Some(_), None) => std::cmp::Ordering::Less,
         (Some(x), Some(y)) => x.cmp(&y),

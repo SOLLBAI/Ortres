@@ -1,7 +1,7 @@
 //! Add project screen, following `AddProjectDialog.tsx`, `AddProjectToMachineDialog.tsx`,
 //! `CommandPaletteAddProject.tsx`, `ProjectCloneToastCoordinator.tsx` and `clone_url.rs`.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -786,7 +786,7 @@ impl AddProjectScreen {
                         } else {
                             copy::ADD_PROJECT
                         })
-                        .variant(ButtonVariant::Primary)
+                        .variant(ButtonVariant::Default)
                         .size(ButtonSize::Sm)
                         .disabled(
                             self.model.submitting
@@ -964,7 +964,7 @@ impl AddProjectScreen {
                         } else {
                             copy::CLONE
                         })
-                        .variant(ButtonVariant::Primary)
+                        .variant(ButtonVariant::Default)
                         .size(ButtonSize::Sm)
                         .disabled(self.model.cloning || !self.model.clone_url_is_valid())
                         .on_click(cx.listener(

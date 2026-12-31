@@ -129,9 +129,10 @@ fn update_button_states_follow_the_desktop_update_state() {
 #[test]
 fn licences_filter_counts_search_and_entry_keys_follow_the_shared_logic() {
     let mut model = AboutModel::recorded();
-    let LicensesState::Loaded(entries) = &model.licenses else {
+    let LicensesState::Loaded(entries) = model.licenses.clone() else {
         panic!("loaded");
     };
+    let entries = &entries;
     assert_eq!(filter_license_entries(entries, "").len(), 2);
     assert_eq!(filter_license_entries(entries, "  example  ").len(), 2);
     assert_eq!(filter_license_entries(entries, "example mit").len(), 1);

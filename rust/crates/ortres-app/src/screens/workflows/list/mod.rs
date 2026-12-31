@@ -287,7 +287,7 @@ pub fn read_workflow_pane(
     }
     let requested = raw_tab
         .as_u64()
-        .or_else(|| raw_tab.as_str().and_then(|s| s.parse::<usize>().ok()))
+        .or_else(|| raw_tab.as_str().and_then(|s| s.parse::<u64>().ok()))
         .map(|v| v as usize);
     match requested {
         Some(index) if index + 1 < tabs.len() => PaneState {
@@ -310,7 +310,8 @@ pub fn open_pane_tab(state: &PaneState, tab: PaneTab) -> PaneState {
     if next.len() > MOST_TABS {
         next.remove(0);
     }
-    with_active(next, next.len() - 1)
+    let last = next.len() - 1;
+    with_active(next, last)
 }
 
 pub fn close_pane_tab(state: &PaneState, index: usize) -> PaneState {

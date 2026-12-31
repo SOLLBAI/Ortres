@@ -374,7 +374,7 @@ impl Screen {
     }
 
     pub fn merge_comments(&mut self, older: Vec<Comment>) {
-        self.fixture.comments = merge_comments(&self.fixture.comments, older);
+        self.fixture.comments = merge_comments(&self.fixture.comments, &older);
         self.loading_older = false;
     }
 
@@ -431,7 +431,7 @@ impl Screen {
             return;
         };
         let trimmed = draft.trim().to_owned();
-        if trimmed.is_empty() || Some(&trimmed) == self.issue().map(|i| &i.title).as_ref() {
+        if trimmed.is_empty() || Some(&trimmed) == self.issue().map(|i| &i.title) {
             self.editing_title = None;
             return;
         }
@@ -475,7 +475,7 @@ impl Screen {
         let Some(draft) = self.editing_body.clone() else {
             return;
         };
-        if Some(&draft) == self.issue().map(|i| &i.body).as_ref() {
+        if Some(&draft) == self.issue().map(|i| &i.body) {
             self.editing_body = None;
             return;
         }

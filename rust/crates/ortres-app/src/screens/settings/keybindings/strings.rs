@@ -15,6 +15,7 @@ pub const REMOVE: &str = "Remove";
 pub const RESET_TO_DEFAULT: &str = "Reset to default";
 pub const ADD_KEYBINDING: &str = "Add keybinding";
 pub const NEW_KEYBINDING: &str = "New keybinding";
+pub const EDIT_SHORTCUT: &str = "Edit shortcut";
 pub const UNASSIGN: &str = "Unassign";
 pub const CUSTOM: &str = "Custom";
 pub const PROJECT: &str = "Project";

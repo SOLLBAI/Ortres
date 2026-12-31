@@ -4,7 +4,7 @@
 //! Recorded fixture state, one mutation callback (F4 server settings/filesystem commands), F2
 //! theme tokens, private controls per F3 #4145 until F3 lands.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -557,9 +557,9 @@ impl Render for DiffsScreen {
                                 copy::BRANCH_PREFIX_DESCRIPTION.to_owned(),
                                 div()
                                     .child(if self.model.branch_name_prefix.is_empty() {
-                                        copy::NO_PREFIX
+                                        copy::NO_PREFIX.to_owned()
                                     } else {
-                                        self.model.branch_name_prefix.as_str()
+                                        self.model.branch_name_prefix.clone()
                                     })
                                     .into_any_element(),
                             )]))

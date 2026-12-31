@@ -4,7 +4,7 @@
 //! callback (F4 `server.updateSettings` / deviceEnvironment), and colours come from F2 `Theme`.
 //! Controls are private per F3 #4145 until F3 lands.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -418,7 +418,7 @@ pub fn group_device_hosts(environments: &[HostEnvironment]) -> Option<Vec<Device
                 return None;
             }
             destinations.push(destination.clone());
-            identities.push((host.id.clone(), configuration));
+            identities.push((host.id.clone(), configuration.clone()));
             configurations.push((host.target.clone(), configuration));
             let member = (
                 environment.id.clone(),

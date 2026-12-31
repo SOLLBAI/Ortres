@@ -608,7 +608,7 @@ fn suggestions_reach_and_dependencies_follow_the_logic_rules() {
     summary.summary = "Has demo inside".into();
     all.push(summary);
     assert!(
-        search_suggestions(&all, "d").is_empty(),
+        search_suggestions(&all, "d", 7).is_empty(),
         "fewer than two characters"
     );
     let suggestions = search_suggestions(&all, "dem", 7);

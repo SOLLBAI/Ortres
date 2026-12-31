@@ -5,7 +5,7 @@
 //! the rows near the current scroll position. Colours, type sizes and radii come from `Theme`
 //! (F2) and controls from `crate::ui` (F3).
 
-mod strings;
+pub mod strings;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
@@ -552,7 +552,7 @@ impl ArchivedModel {
             .project_groups
             .iter()
             .flat_map(|group| {
-                group.member_project_refs.iter().map(|member| {
+                group.member_project_refs.iter().map(move |member| {
                     (
                         format!("{}:{}", member.environment_id, member.project_id),
                         group,

@@ -555,7 +555,7 @@ fn file_picker_model_follows_query_highlight_and_execution() {
             "useTabActivity.ts"
         ]
     );
-    assert!(model.files_has_matched_query());
+    assert!(model.files.has_matched_query());
     assert_eq!(model.files_highlighted_index(), Some(0));
     assert_eq!(
         model.files_highlighted_path().as_deref(),
@@ -792,7 +792,7 @@ fn palette_ui_search_state_and_rows_follow_web_cases() {
         let child = reduce_palette_ui_state(
             root.clone(),
             PaletteUiAction::OpenChildSearch {
-                mode,
+                mode: mode.clone(),
                 context: context.clone(),
             },
         );

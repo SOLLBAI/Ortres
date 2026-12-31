@@ -5,7 +5,7 @@
 //! text sizes and radii come from `crate::theme::Theme` (F2). Controls follow the F3 `crate::ui`
 //! contract; until F3 lands they are private here so the screen stays testable, like F8.
 
-mod strings;
+pub mod strings;
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -1020,7 +1020,7 @@ impl DiagnosticsScreen {
         &self.model
     }
 
-    fn act(&self, action: DiagnosticsAction, cx: &mut Context<Self>) {
+    fn act(&mut self, action: DiagnosticsAction, cx: &mut Context<Self>) {
         match action {
             DiagnosticsAction::RefreshProcesses
             | DiagnosticsAction::RefreshResources
@@ -1423,7 +1423,7 @@ impl DiagnosticsScreen {
         let mut rows: Vec<AnyElement> = Vec::new();
         rows.push(
             div()
-                .pt_2
+                .pt_2()
                 .text_size(theme.typography.text_2xs)
                 .text_color(theme.colors.muted_foreground)
                 .child(copy::HOST_COLLECTION)
@@ -1520,7 +1520,7 @@ impl DiagnosticsScreen {
         } else {
             rows.push(
                 div()
-                    .py_2
+                    .py_2()
                     .text_size(theme.typography.text_2xs)
                     .text_color(theme.colors.muted_foreground)
                     .child(copy::HOST_SIGNALS_MISSING)
@@ -1580,7 +1580,7 @@ impl DiagnosticsScreen {
             div()
                 .flex()
                 .gap_2()
-                .py_2
+                .py_2()
                 .border_b_1()
                 .border_color(theme.colors.border)
                 .text_size(theme.typography.text_2xs)
@@ -1602,7 +1602,7 @@ impl DiagnosticsScreen {
             };
             rows.push(
                 div()
-                    .py_3
+                    .py_3()
                     .text_size(theme.typography.text_2xs)
                     .text_color(theme.colors.muted_foreground)
                     .child(label)
@@ -1622,7 +1622,7 @@ impl DiagnosticsScreen {
                 .flex()
                 .items_center()
                 .gap_2()
-                .py_2
+                .py_2()
                 .border_b_1()
                 .border_color(theme.colors.border)
                 .child(
@@ -1687,7 +1687,7 @@ impl DiagnosticsScreen {
     fn resource_history_section(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let mut rows: Vec<AnyElement> = Vec::new();
         let history = self.model.history.as_ref();
-        rows.push(div().flex().flex_wrap().gap_1().py_2.into_any_element());
+        rows.push(div().flex().flex_wrap().gap_1().py_2().into_any_element());
         let mut stats = div().flex().flex_wrap();
         stats = stats
             .child(self.stat(
@@ -1748,7 +1748,7 @@ impl DiagnosticsScreen {
             .flex()
             .items_end()
             .gap_1()
-            .py_2
+            .py_2()
             .children(buckets.iter().map(|bucket| {
                 let height = ((bucket.max_cpu_percent / max_cpu) * 100.0).max(2.0);
                 div()
@@ -1762,7 +1762,7 @@ impl DiagnosticsScreen {
         rows.push(
             div()
                 .flex()
-                .gap_2
+                .gap_2()
                 .py_2
                 .text_size(theme.typography.text_2xs)
                 .text_color(theme.colors.muted_foreground)
@@ -1790,7 +1790,7 @@ impl DiagnosticsScreen {
             };
             rows.push(
                 div()
-                    .py_3
+                    .py_3()
                     .text_size(theme.typography.text_2xs)
                     .text_color(theme.colors.muted_foreground)
                     .child(label)
@@ -1807,7 +1807,7 @@ impl DiagnosticsScreen {
             rows.push(
                 div()
                     .flex()
-                    .gap_2
+                    .gap_2()
                     .py_2
                     .border_b_1()
                     .border_color(theme.colors.border)
@@ -1866,7 +1866,7 @@ impl DiagnosticsScreen {
         let mut rows: Vec<AnyElement> = Vec::new();
         rows.push(
             div()
-                .py_2
+                .py_2()
                 .text_size(theme.typography.text_2xs)
                 .text_color(theme.colors.muted_foreground)
                 .child(copy::WARM_DATA_DESCRIPTION)
@@ -1879,7 +1879,7 @@ impl DiagnosticsScreen {
         rows.push(
             div()
                 .flex()
-                .gap_2
+                .gap_2()
                 .py_2
                 .text_size(theme.typography.text_2xs)
                 .text_color(theme.colors.muted_foreground)
@@ -1892,7 +1892,7 @@ impl DiagnosticsScreen {
         if self.model.warm.groups.is_empty() {
             rows.push(
                 div()
-                    .py_3
+                    .py_3()
                     .text_size(theme.typography.text_2xs)
                     .text_color(theme.colors.muted_foreground)
                     .child(copy::NO_WARM_DATA)
@@ -1904,7 +1904,7 @@ impl DiagnosticsScreen {
                 div()
                     .flex()
                     .gap_2()
-                    .py_2
+                    .py_2()
                     .border_b_1()
                     .border_color(theme.colors.border)
                     .child(group.kind.clone())
@@ -1950,7 +1950,7 @@ impl DiagnosticsScreen {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .py_3
+                .py_3()
                 .child(copy::BACKGROUND_ACTIVITY_SETTING)
                 .child(
                     div()
@@ -2016,7 +2016,7 @@ impl DiagnosticsScreen {
                         div()
                             .id("reset-background")
                             .px_2()
-                            .py_1
+                            .py_1()
                             .rounded(theme.sizes.radius_sm)
                             .border_1()
                             .border_color(theme.colors.border)
@@ -2084,7 +2084,7 @@ impl DiagnosticsScreen {
                     .justify_between()
                     .items_center()
                     .gap_2()
-                    .py_2
+                    .py_2()
                     .border_b_1()
                     .border_color(theme.colors.border)
                     .child(

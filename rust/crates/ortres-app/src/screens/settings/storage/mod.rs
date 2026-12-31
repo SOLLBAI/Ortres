@@ -4,7 +4,7 @@
 //! Recorded fixture data, one mutation callback (F4 server commands), F2 theme tokens and private
 //! controls per F3 #4145 until F3 lands.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 

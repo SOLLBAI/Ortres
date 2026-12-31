@@ -16,7 +16,7 @@ use strings as s;
 // Temporary private stand-ins until the F2 (`crate::theme`) and F3 (`crate::ui`) foundations
 // merge. Replace these two modules with those crate-level items; no other change is needed.
 pub(crate) mod theme {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Theme {
         pub foreground: u32,
         pub muted_foreground: u32,
@@ -695,7 +695,7 @@ pub fn view(
                 viewport_height / 2.0,
                 theme.row_height,
             );
-            for index in range {
+            for index in range.clone() {
                 let server = &state.mcp_servers()[index];
                 let can_change = state.can_change() && is_library_mcp(server);
                 elements.push(SectionRow::Mcp {

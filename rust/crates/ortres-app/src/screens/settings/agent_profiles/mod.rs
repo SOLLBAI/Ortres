@@ -9,7 +9,7 @@
 //! contract; they are private here until F3 lands so the screen stays testable, like F8.
 //! Every server mutation and navigation goes through one `AgentProfileAction` callback (F4).
 
-mod strings;
+pub mod strings;
 
 use std::collections::HashSet;
 use std::sync::Arc;

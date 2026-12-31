@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 const VISIBLE_ROWS: usize = 50;
 const SLOW_AFTER_MS: i64 = 180_000;
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Desktop {
     #[serde(default)]
@@ -133,7 +133,7 @@ pub struct Run {
     pub machines: Vec<RunMachine>,
 }
 
-#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Fixture {
     pub connection: String,
@@ -650,6 +650,7 @@ impl Screen {
             });
         }
         let provider_count = self
+            .fixture
             .provider_machines
             .iter()
             .map(|m| m.providers.len())

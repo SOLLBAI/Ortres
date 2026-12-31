@@ -19,7 +19,7 @@ use strings as s;
 // Temporary private stand-ins until F2 (`crate::theme`) and F3 (`crate::ui`) merge. Replace
 // these modules with those crate-level items; no other change is needed.
 pub(crate) mod theme {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Theme {
         pub foreground: u32,
         pub muted_foreground: u32,
@@ -795,7 +795,7 @@ pub fn visible_people(
         known.iter().cloned().for_each(&mut add);
     }
     let needle = query.trim().to_lowercase();
-    let rows: Vec<Actor> = people
+    let mut rows: Vec<Actor> = people
         .into_values()
         .filter(|actor| {
             matches_choice(
@@ -1345,7 +1345,7 @@ pub struct Range {
     pub start: usize,
     pub end: usize,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VisibleItem {
     pub index: usize,
     pub top: f32,

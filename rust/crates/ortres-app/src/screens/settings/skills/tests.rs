@@ -471,7 +471,7 @@ fn long_lists_draw_only_the_visible_window() {
     assert_eq!(visible.first(), Some(&0));
     assert!(visible.len() <= 12, "drew {} rows", visible.len());
     assert_eq!(view.rows.len(), view.elements.len());
-    let scrolled = view(&state, &Theme::dark(), 900.0, 150);
+    let scrolled = super::view(&state, &Theme::dark(), 900.0, 150);
     assert!(matches!(
         scrolled.elements.first(),
         Some(SectionRow::Skill { index: 150, .. })

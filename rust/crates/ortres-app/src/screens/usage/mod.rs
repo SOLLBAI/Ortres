@@ -6,7 +6,8 @@
 //! colours and sizes come from `crate::theme::Theme` (F2), controls from `crate::ui` (F3), and
 //! long model tables only draw rows near the viewport.
 
-mod strings;
+pub mod limits;
+pub mod strings;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -1905,7 +1906,12 @@ impl UsageScreen {
         let mut plot = div().flex().items_end().gap_1().h(px(200.));
         for (index, column) in columns.iter().enumerate() {
             let height = ((column.total / peak).clamp(0.0, 1.0) * 180.0).max(1.0);
-            let mut bar = div().flex().flex_col().justify_end().h(px(height)).flex_1();
+            let mut bar = div()
+                .flex()
+                .flex_col()
+                .justify_end()
+                .h(px(height as f32))
+                .flex_1();
             for provider in &active {
                 if let Some(band) = column.bands.iter().find(|band| band.provider == *provider)
                     && band.value > 0.0
@@ -1914,7 +1920,7 @@ impl UsageScreen {
                     bar = bar.child(
                         div()
                             .w_full()
-                            .h(px(segment_height))
+                            .h(px(segment_height as f32))
                             .bg(provider.color(&self.theme)),
                     );
                 }

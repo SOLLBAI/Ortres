@@ -85,7 +85,10 @@ fn offset_local_date_and_time_round_trip() {
         time: "09:00".into(),
     };
     let wake = resolve_custom_snooze(&input, now, 330).unwrap();
-    assert_eq!(local_snooze_date(parse_iso(wake), 330), "2026-09-15");
+    assert_eq!(
+        local_snooze_date(parse_iso(wake.clone()), 330),
+        "2026-09-15"
+    );
     assert_eq!(local_snooze_time(parse_iso(wake), 330), "09:00");
 }
 

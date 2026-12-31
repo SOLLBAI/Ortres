@@ -3,7 +3,7 @@
 //! fixture state, one mutation callback (F4 serverEnvironment/orchestration commands), F2 theme
 //! tokens and private controls per F3 #4145 until F3 lands. Long lists draw only `visible_rows`.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -661,9 +661,9 @@ impl Render for ScheduledTasksScreen {
                                 .flex_col()
                                 .gap_2()
                                 .child(if self.model.draft_title.is_empty() {
-                                    copy::NEW_TASK
+                                    copy::NEW_TASK.to_owned()
                                 } else {
-                                    self.model.draft_title.as_str()
+                                    self.model.draft_title.clone()
                                 })
                                 .child(self.model.draft_prompt.clone())
                                 .child(

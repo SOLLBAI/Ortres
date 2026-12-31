@@ -669,7 +669,7 @@ fn pages_have_the_web_section_rows_order_and_controls() {
         ]
     );
     let threads = ready(Page::Threads);
-    let sections = sections(&threads);
+    let sections = super::sections(&threads);
     assert_eq!(
         sections.iter().map(|s| s.title).collect::<Vec<_>>(),
         vec![

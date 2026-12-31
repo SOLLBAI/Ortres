@@ -8,7 +8,7 @@
 //! draws its controls with `crate::ui` (F3). Long provider lists draw only the rows near the
 //! viewport.
 
-mod strings;
+pub mod strings;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -271,7 +271,7 @@ impl ProviderDiscoveryItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct HostAccountGroup {
     pub host: String,
     pub active_account: Option<String>,
@@ -1681,7 +1681,8 @@ impl SourceControlScreen {
                 .checked(self.model.is_provider_offered(&kind))
                 .disabled(!self.model.can_update_settings)
                 .aria_label(copy::OFFER_PROVIDER_LABEL.replace("{label}", &label_for_offered))
-                .on_change(cx.listener(move |this: &mut Self, checked, _, cx| {
+                .on_change(cx.listener(move |this: &mut Self, checked: &bool, _, cx| {
+                    let checked = *checked;
                     let _ = this.model.set_provider_offered(
                         &kind_for_offered,
                         checked,
@@ -1951,7 +1952,8 @@ impl SourceControlScreen {
                             .replace("{label}", &provider.label)
                             .replace("{host}", &host),
                     )
-                    .on_change(cx.listener(move |this: &mut Self, checked, _, cx| {
+                    .on_change(cx.listener(move |this: &mut Self, checked: &bool, _, cx| {
+                        let checked = *checked;
                         let _ = this.model.save_host_choice(
                             &kind_for_switch,
                             &host_for_switch,
@@ -2245,7 +2247,8 @@ impl SourceControlScreen {
                     .checked(self.model.review_guides_enabled)
                     .disabled(!self.model.can_update_settings)
                     .aria_label(copy::REVIEW_GUIDES)
-                    .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                    .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                        let checked = *checked;
                         let _ = this.model.set_review_guides_enabled(
                             checked,
                             &this.on_command.clone(),
@@ -2310,14 +2313,17 @@ impl SourceControlScreen {
                                         !uses && self.model.text_generation_providers.is_empty(),
                                     )
                                     .aria_label(copy::USE_SEPARATE_REVIEW_GUIDE_MODEL)
-                                    .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
-                                        let _ = this.model.toggle_review_guide_model(
-                                            checked,
-                                            &this.on_command.clone(),
-                                            &this.on_refresh.clone(),
-                                        );
-                                        cx.notify();
-                                    })),
+                                    .on_change(cx.listener(
+                                        |this: &mut Self, checked: &bool, _, cx| {
+                                            let checked = *checked;
+                                            let _ = this.model.toggle_review_guide_model(
+                                                checked,
+                                                &this.on_command.clone(),
+                                                &this.on_refresh.clone(),
+                                            );
+                                            cx.notify();
+                                        },
+                                    )),
                             )
                             .into_any_element()
                     });
@@ -2391,7 +2397,8 @@ impl SourceControlScreen {
                         .mixed(self.model.writing_mixed.follow_change_request_templates)
                         .disabled(!self.model.can_update_settings)
                         .aria_label(copy::FOLLOW_TEMPLATES_LABEL)
-                        .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                        .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                            let checked = *checked;
                             let _ = this.model.set_follow_templates(
                                 checked,
                                 &this.on_command.clone(),
@@ -2477,14 +2484,17 @@ impl SourceControlScreen {
                                     !uses_writer && self.model.text_generation_providers.is_empty(),
                                 )
                                 .aria_label(copy::USE_SEPARATE_WRITER_MODEL)
-                                .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
-                                    let _ = this.model.toggle_source_control_writer_model(
-                                        checked,
-                                        &this.on_command.clone(),
-                                        &this.on_refresh.clone(),
-                                    );
-                                    cx.notify();
-                                })),
+                                .on_change(cx.listener(
+                                    |this: &mut Self, checked: &bool, _, cx| {
+                                        let checked = *checked;
+                                        let _ = this.model.toggle_source_control_writer_model(
+                                            checked,
+                                            &this.on_command.clone(),
+                                            &this.on_refresh.clone(),
+                                        );
+                                        cx.notify();
+                                    },
+                                )),
                         )
                         .into_any_element()
                 });

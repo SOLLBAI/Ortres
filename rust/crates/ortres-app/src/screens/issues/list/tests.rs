@@ -144,7 +144,7 @@ fn every_string_is_verbatim_from_the_web_sources() {
         "../../../../../../../apps/web/src/components/issue/IssueListFilterPickers.tsx"
     );
     let assigned =
-        include_str!("../../../../../../../apps/web/src/components/issue/AssignedToSelect.tsx");
+        include_str!("../../../../../../../apps/web/src/components/issue/AssignedToFilter.tsx");
     let detail =
         include_str!("../../../../../../../apps/web/src/components/issue/IssueDetailPanel.tsx");
     let page_vox = [
@@ -217,7 +217,7 @@ fn every_string_is_verbatim_from_the_web_sources() {
     for value in assigned_vox {
         assert!(
             assigned.contains(value),
-            "missing from AssignedToSelect.tsx: {value}"
+            "missing from AssignedToFilter.tsx: {value}"
         );
     }
     assert!(detail.contains(s::START_THREAD), "missing START_THREAD");
@@ -320,6 +320,7 @@ fn url_search_parsing_and_bounds_match_issues_search_logic() {
             (Some("env".into()), Some("p".into())),
             (Some("env".into()), None),
         ],
+        ..RawSearch::default()
     });
     assert_eq!(assigned.status, IssueListState::All);
     assert_eq!(assigned.who, Involvement::Assigned);

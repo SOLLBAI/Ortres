@@ -6,7 +6,7 @@
 //! draws its controls with `crate::ui` (F3). Long tracker lists draw only the rows near the
 //! viewport.
 
-mod strings;
+pub mod strings;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::ops::Range;
@@ -89,7 +89,7 @@ pub enum IntegrationCommand {
         project_id: String,
         tracker: String,
         account_id: Option<String>,
-        binding: Option<IssueTrackerBinding>,
+        binding: Option<IssueTrackerProjectBinding>,
     },
 }
 
@@ -620,7 +620,7 @@ impl IssueTrackerConnection {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct IssueTrackerState {
     pub can_edit: bool,
     pub can_add_accounts: bool,
@@ -1512,15 +1512,18 @@ impl Render for IntegrationsScreen {
                             .size(SwitchSize::Default)
                             .checked(self.model.browser.enable_agent_browser_access)
                             .aria_label(copy::AGENT_BROWSER_ACCESS)
-                            .on_change(cx.listener(move |this: &mut Self, checked, _, cx| {
-                                let _ = this.model.update_browser(
-                                    "enableAgentBrowserAccess",
-                                    Value::Bool(checked),
-                                    &this.on_command.clone(),
-                                    &this.on_refresh.clone(),
-                                );
-                                cx.notify();
-                            })),
+                            .on_change(cx.listener(
+                                move |this: &mut Self, checked: &bool, _, cx| {
+                                    let checked = *checked;
+                                    let _ = this.model.update_browser(
+                                        "enableAgentBrowserAccess",
+                                        Value::Bool(checked),
+                                        &this.on_command.clone(),
+                                        &this.on_refresh.clone(),
+                                    );
+                                    cx.notify();
+                                },
+                            )),
                     ),
             );
             page = page.child(agent_section);
@@ -1612,7 +1615,8 @@ impl Render for IntegrationsScreen {
                         .checked(browser.auto_show_floating_preview)
                         .disabled(!self.model.desktop)
                         .aria_label(copy::AUTO_SHOW_PREVIEW)
-                        .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                        .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                            let checked = *checked;
                             let _ = this.model.update_browser(
                                 "browserAutoShowFloatingPreview",
                                 Value::Bool(checked),
@@ -1638,7 +1642,8 @@ impl Render for IntegrationsScreen {
                     Switch::new("pull-request-links-switch")
                         .checked(browser.pull_request_links_open_in_app)
                         .aria_label(copy::OPEN_PR_LINKS)
-                        .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                        .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                            let checked = *checked;
                             let _ = this.model.update_browser(
                                 "pullRequestLinksOpenInApp",
                                 Value::Bool(checked),
@@ -1666,7 +1671,8 @@ impl Render for IntegrationsScreen {
                             .checked(browser.recording_show_key_presses)
                             .size(SwitchSize::Sm)
                             .aria_label(copy::SHOW_KEY_PRESSES)
-                            .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                            .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                                let checked = *checked;
                                 let _ = this.model.update_browser(
                                     "browserRecordingShowKeyPresses",
                                     Value::Bool(checked),
@@ -1685,15 +1691,18 @@ impl Render for IntegrationsScreen {
                                 .checked(browser.recording_show_mouse_presses)
                                 .size(SwitchSize::Sm)
                                 .aria_label(copy::SHOW_MOUSE_PRESSES)
-                                .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
-                                    let _ = this.model.update_browser(
-                                        "browserRecordingShowMousePresses",
-                                        Value::Bool(checked),
-                                        &this.on_command.clone(),
-                                        &this.on_refresh.clone(),
-                                    );
-                                    cx.notify();
-                                })),
+                                .on_change(cx.listener(
+                                    |this: &mut Self, checked: &bool, _, cx| {
+                                        let checked = *checked;
+                                        let _ = this.model.update_browser(
+                                            "browserRecordingShowMousePresses",
+                                            Value::Bool(checked),
+                                            &this.on_command.clone(),
+                                            &this.on_refresh.clone(),
+                                        );
+                                        cx.notify();
+                                    },
+                                )),
                         ),
                 );
             page = page.child(recordings);
@@ -1705,7 +1714,8 @@ impl Render for IntegrationsScreen {
                         .checked(self.model.device.enable_device_support)
                         .disabled(!self.model.device.can_configure)
                         .aria_label(copy::DEVICE_HUB)
-                        .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                        .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                            let checked = *checked;
                             let _ = this.model.update_device(
                                 "enableDeviceSupport",
                                 checked,
@@ -1725,7 +1735,8 @@ impl Render for IntegrationsScreen {
                                 || !self.model.device.enable_device_support,
                         )
                         .aria_label(copy::AGENT_DEVICE_ACCESS)
-                        .on_change(cx.listener(|this: &mut Self, checked, _, cx| {
+                        .on_change(cx.listener(|this: &mut Self, checked: &bool, _, cx| {
+                            let checked = *checked;
                             let _ = this.model.update_device(
                                 "enableAgentDeviceAccess",
                                 checked,

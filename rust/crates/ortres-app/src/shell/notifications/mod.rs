@@ -759,17 +759,13 @@ impl Screen {
                     .map(|t| t.id.clone()),
             )
             .collect();
+        let active = self.fixture.active_thread_id.clone();
+        let closed = |id: &String| hidden.contains(id) || active.as_ref() == Some(id);
         let before = self.items.len();
-        self.items.retain(|item| {
-            item.thread_id.as_ref().map_or(true, |id| {
-                !hidden.contains(id) && !self.is_thread_active(id)
-            })
-        });
-        self.active_alerts.retain(|alert| {
-            alert.thread_id.as_ref().map_or(true, |id| {
-                !hidden.contains(id) && !self.is_thread_active(id)
-            })
-        });
+        self.items
+            .retain(|item| !item.thread_id.as_ref().is_some_and(closed));
+        self.active_alerts
+            .retain(|alert| !alert.thread_id.as_ref().is_some_and(closed));
         before - self.items.len()
     }
 

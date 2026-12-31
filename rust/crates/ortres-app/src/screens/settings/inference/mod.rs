@@ -3,7 +3,7 @@
 //! files. Colours, sizes and fonts come from `crate::theme::Theme` (F2). Controls are private to
 //! this screen until the F3 `crate::ui` controls land, matching the F8 General screen.
 
-mod strings;
+pub mod strings;
 
 use std::ops::Range;
 use std::sync::Arc;

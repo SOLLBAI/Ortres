@@ -5,7 +5,7 @@
 //! `Theme` (F2). Controls below follow the F3 `src/ui/` contract (#4145); until F3 lands they are
 //! private to this screen so the screen stays testable.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 

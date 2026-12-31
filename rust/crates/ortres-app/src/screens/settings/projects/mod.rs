@@ -3,7 +3,7 @@
 //! one mutation callback (F4 orchestration commands / server settings), F2 theme tokens, and
 //! private controls following F3 #4145 until F3 lands. Lists are capped to the visible window.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 
@@ -294,7 +294,7 @@ impl ProjectsModel {
                 for member in &mut self.members {
                     if !member.folders.iter().any(|folder| folder.path == path) {
                         member.folders.push(ProjectFolder {
-                            name,
+                            name: name.clone(),
                             path: path.to_owned(),
                             state: "git".to_owned(),
                         });
@@ -573,7 +573,7 @@ impl Render for ProjectsScreen {
                         )],
                     ),
                 ];
-                let checkout_rows = self
+                let checkout_rows: Vec<AnyElement> = self
                     .model
                     .members
                     .iter()
@@ -822,6 +822,7 @@ impl Render for ProjectsScreen {
                     })
                     .child(content),
             )
+            .into_any_element()
     }
 }
 

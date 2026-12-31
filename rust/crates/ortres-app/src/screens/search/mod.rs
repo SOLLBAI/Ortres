@@ -6,7 +6,7 @@
 //! logic files. Colours, sizes and fonts come from `crate::theme::Theme` (F2); controls are private
 //! until F3 lands; every server call and navigation goes through one `SearchAction` callback (F4).
 
-mod strings;
+pub mod strings;
 
 use std::collections::HashSet;
 use std::sync::Arc;

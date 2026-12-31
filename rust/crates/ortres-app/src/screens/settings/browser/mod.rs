@@ -5,7 +5,7 @@
 //! (F4 `server.updateSettings`), and colours come from F2 `Theme`. Controls are private per F3
 //! #4145 until F3 lands.
 
-mod strings;
+pub mod strings;
 
 use std::sync::Arc;
 

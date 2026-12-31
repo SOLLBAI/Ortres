@@ -3,7 +3,7 @@
 //! from `crate::theme::Theme` (F2). Controls are private to this screen until the F3 `crate::ui`
 //! controls land, matching the F8 General screen.
 
-mod strings;
+pub mod strings;
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -534,7 +534,7 @@ impl Render for LabsScreen {
                         read_only,
                     ),
                 };
-                let control = if key == "guestSharingEnabled" && self.model.guest_links_sign_in() {
+                let control = if *key == "guestSharingEnabled" && self.model.guest_links_sign_in() {
                     let on_navigate = Arc::clone(&self.on_navigate);
                     div()
                         .id("labs-sign-in")
