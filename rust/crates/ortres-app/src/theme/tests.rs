@@ -179,9 +179,16 @@ fn no_other_crate_file_names_a_colour_or_font() {
                 walk(&path, theme_dir, out);
             } else if path.extension().is_some_and(|ext| ext == "rs") {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
+                // `"#` alone also ends a raw string.
+                if text
+                    .split("\"#")
+                    .skip(1)
+                    .any(|rest| rest.starts_with(|c: char| c.is_ascii_hexdigit()))
+                {
+                    out.push(format!("{} names a hex colour", path.display()));
+                }
                 for needle in [
                     "rgb(0x",
-                    "parse_hex(",
                     "hsla(",
                     "rgba(",
                     "Inter Variable",
