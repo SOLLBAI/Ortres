@@ -115,7 +115,6 @@ jobs:
       - name: Test the layout of the package
         run: vp test run scripts/native-installer.test.ts
 
-
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
