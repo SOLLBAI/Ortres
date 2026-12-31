@@ -291,7 +291,6 @@ pub const REMOVE_CONNECTION: &str = "Remove connection";
 pub const RECONNECT_CHATGPT: &str = "Reconnect ChatGPT";
 pub const RECONNECT_DESCRIPTION: &str = "On OpenAI, sign in with the account you choose here.";
 
-pub const VALUE: &str = "Value";
+pub const KEY_VALUE: &str = "Value";
 pub const KEY_SOURCE: &str = "API key source";
 pub const SEARCH_MODELS: &str = "Search models";
-pub const NO_MODELS_MATCH: &str = "No models match.";

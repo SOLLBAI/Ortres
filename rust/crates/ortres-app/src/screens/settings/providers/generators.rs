@@ -644,7 +644,7 @@ impl ProvidersScreen {
                 let unknown = (!known).then(|| (held.clone(), held.clone()));
                 Choice::new("generator-key-source", held.clone())
                     .options(
-                        std::iter::once((String::new(), copy::VALUE.to_owned()))
+                        std::iter::once((String::new(), copy::KEY_VALUE.to_owned()))
                             .chain(sources.clone())
                             .chain(unknown),
                     )
