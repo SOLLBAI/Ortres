@@ -17,7 +17,7 @@ mod tests;
 use gpui_kit::*;
 
 pub use open::{open_link, open_terminal_link};
-pub use view::BrowserView;
+pub use view::{BrowserView, PagesChanged};
 
 use crate::screens::thread::page::ThreadContext;
 

@@ -8,6 +8,7 @@ pub mod diff;
 pub mod file;
 pub mod files;
 pub mod linked;
+mod pages;
 pub mod recorded;
 pub mod related;
 pub mod servers;
@@ -189,6 +190,7 @@ impl PanelView {
             _layout: layout,
         };
         panel.publish(cx);
+        panel.watch_pages(cx);
         for (_, view) in &panel.others {
             if let Ok(device) = view.clone().downcast::<device::DeviceView>() {
                 cx.subscribe(&device, |this: &mut Self, _, _: &device::CloseTab, cx| {
@@ -214,7 +216,7 @@ impl PanelView {
             let present = self.tabs.tabs.iter().any(|held| same_tab(held, tab));
             let shown = self.tabs.open && self.tabs.current() == Some(tab);
             if let Ok(browser) = view.clone().downcast::<browser::BrowserView>() {
-                browser.update(cx, |browser, cx| browser.set_panel(present, shown, cx));
+                self.sync_page(&browser, cx);
             } else if let Ok(device) = view.clone().downcast::<device::DeviceView>() {
                 device.update(cx, |device, cx| device.set_panel(present, shown, cx));
             }
@@ -297,6 +299,7 @@ impl PanelView {
                 delete_unused(thread, cx);
             }
         }
+        self.close_pages(&gone, cx);
         self.closed.extend(gone);
         self.changed(cx);
     }
@@ -402,7 +405,10 @@ impl PanelView {
                 } else {
                     PanelTab::Details
                 };
-                if self.tabs.open && self.tabs.current() == Some(&tab) {
+                let in_front = self.tabs.current().is_some_and(|current| {
+                    *current == tab || (tab == PanelTab::Browser && tabs::is_browser(current))
+                });
+                if self.tabs.open && in_front {
                     self.edit(|tabs| tabs.open = false, cx);
                 } else {
                     self.show(tab, window, cx);
@@ -430,6 +436,10 @@ impl PanelView {
 
     fn reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         while let Some(tab) = self.closed.pop() {
+            if let PanelTab::Page { id } = &tab {
+                self.reopen_page(id, window, cx);
+                return;
+            }
             if !self.tabs.tabs.iter().any(|held| same_tab(held, &tab)) {
                 self.show(tab, window, cx);
                 return;
@@ -494,7 +504,7 @@ impl PanelView {
             "up" => self.chosen = (self.chosen + surfaces.len() - 1) % surfaces.len(),
             "enter" => {
                 if let Some(surface) = surfaces.into_iter().nth(self.chosen) {
-                    self.show(surface.tab, window, cx);
+                    self.add(surface.tab, window, cx);
                 }
             }
             _ => {
@@ -504,7 +514,7 @@ impl PanelView {
                 else {
                     return;
                 };
-                self.show(surface.tab, window, cx);
+                self.add(surface.tab, window, cx);
             }
         }
         cx.stop_propagation();
@@ -559,6 +569,7 @@ impl PanelView {
                 self.open_requests.push((query.clone(), view.clone()));
                 Some(view.into())
             }
+            PanelTab::Page { .. } => self.browser().map(Into::into),
             other => self
                 .others
                 .iter()
@@ -570,7 +581,7 @@ impl PanelView {
     fn render_tab(&self, index: usize, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let tab = &self.tabs.tabs[index];
         let active = index == self.tabs.active;
-        let label = SharedString::from(title(tab).to_owned());
+        let label = SharedString::from(self.tab_title(tab, cx));
         let path = match tab {
             PanelTab::File { path, .. } => Some(path.clone()),
             _ => None,
@@ -795,7 +806,7 @@ impl PanelView {
                     .when(chosen, |row| row.bg(theme.colors.accent.opacity(0.6)))
                     .hover(|row| row.bg(theme.colors.accent.opacity(0.6)))
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.show(tab.clone(), window, cx);
+                        this.add(tab.clone(), window, cx);
                     }))
                     .child(
                         tab_icon(&surface.tab)
@@ -906,7 +917,7 @@ fn add_menu(menu: PopupMenu, surfaces: &[Surface], panel: &Entity<PanelView>) ->
                 .icon(tab_icon(&surface.tab))
                 .disabled(surface.off.is_some())
                 .on_click(move |_, window, cx| {
-                    panel.update(cx, |this, cx| this.show(tab.clone(), window, cx));
+                    panel.update(cx, |this, cx| this.add(tab.clone(), window, cx));
                 }),
         )
     })
@@ -947,7 +958,10 @@ fn is_known(tab: &PanelTab, others: &[(PanelTab, AnyView)]) -> bool {
             | PanelTab::File { .. }
             | PanelTab::SideChat { .. }
             | PanelTab::PullRequest { .. }
-    ) || others.iter().any(|(held, _)| same_tab(held, tab))
+    ) || others.iter().any(|(held, _)| match tab {
+        PanelTab::Page { .. } => *held == PanelTab::Browser,
+        tab => same_tab(held, tab),
+    })
 }
 
 fn tab_icon(tab: &PanelTab) -> Icon {
@@ -957,7 +971,7 @@ fn tab_icon(tab: &PanelTab) -> Icon {
         PanelTab::Files => AssetIcon::Files,
         PanelTab::File { .. } => AssetIcon::FileText,
         PanelTab::Terminal => AssetIcon::SquareTerminal,
-        PanelTab::Browser => AssetIcon::Globe,
+        PanelTab::Browser | PanelTab::Page { .. } => AssetIcon::Globe,
         PanelTab::Device => AssetIcon::Smartphone,
         PanelTab::Servers => AssetIcon::Server,
         PanelTab::Related => AssetIcon::Link,

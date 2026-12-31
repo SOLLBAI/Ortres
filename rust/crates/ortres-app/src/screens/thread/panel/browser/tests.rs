@@ -81,7 +81,7 @@ fn open(
             Some((Box::new(Recorded(streams.clone())), receiver))
         }));
         view.sessions.put(&loaded());
-        view.set_panel(true, true, cx);
+        view.set_shown(true, cx);
     });
     cx.run_until_parked();
     (server, view, window.into())
@@ -92,10 +92,10 @@ fn a_hidden_tab_has_no_stream(cx: &mut TestAppContext) {
     let (server, view, _) = open(cx);
     assert_eq!(server.opened.borrow().len(), 1);
     assert_eq!(server.closed.get(), 0);
-    view.update(cx, |view, cx| view.set_panel(true, false, cx));
+    view.update(cx, |view, cx| view.set_shown(false, cx));
     cx.run_until_parked();
     assert_eq!(server.closed.get(), 1);
-    view.update(cx, |view, cx| view.set_panel(true, true, cx));
+    view.update(cx, |view, cx| view.set_shown(true, cx));
     cx.run_until_parked();
     assert_eq!(server.opened.borrow().len(), 2);
 }
@@ -615,4 +615,107 @@ fn escape_in_the_field_of_a_prompt_dismisses_it(cx: &mut TestAppContext) {
         *server.sent.borrow(),
         [json!({ "type": "dialog", "accept": false })]
     );
+}
+
+/// One page of `preview.list` or `preview.open`.
+fn page(tab: &str, profile: &str) -> Value {
+    json!({
+        "threadId": "t",
+        "tabId": tab,
+        "navStatus": { "_tag": "Success", "url": format!("http://{tab}.test/"), "title": tab },
+        "profileId": profile,
+        "runtime": "server",
+        "updatedAt": tab,
+    })
+}
+
+/// The thread's panel with the pages `a` and `b` of the given profile listed.
+fn paged(
+    profile: &str,
+    cx: &mut TestAppContext,
+) -> (crate::screens::thread::panel::tests::Opened, Server) {
+    let app = crate::screens::thread::panel::tests::open_panel(
+        None,
+        |method, _| match method {
+            "preview.open" => Ok(page("c", "default")),
+            _ => Ok(Value::Null),
+        },
+        cx,
+    );
+    app.show(PanelTab::Browser, cx);
+    let server = Server::default();
+    let streams = server.clone();
+    let view = app.panel.read_with(cx, |panel, _| panel.browser()).unwrap();
+    view.update(cx, |view, cx| {
+        view.recorded = true;
+        view.set_connect(Box::new(move |_, _| {
+            let (sender, receiver) = mpsc::unbounded_channel();
+            streams.opened.borrow_mut().push(sender);
+            Some((Box::new(Recorded(streams.clone())), receiver))
+        }));
+        view.sessions.list(&json!({
+            "sessions": [page("a", profile), page("b", profile)],
+            "serverEpoch": "one",
+            "revision": 1,
+        }));
+        view.sync(cx);
+    });
+    app.draw(cx);
+    app.draw(cx);
+    (app, server)
+}
+
+fn page_tab(id: &str) -> PanelTab {
+    PanelTab::Page { id: id.to_owned() }
+}
+
+fn asked(app: &crate::screens::thread::panel::tests::Opened, method: &str) -> Vec<Value> {
+    let calls = app.server.calls.lock().unwrap();
+    let calls = calls.iter().filter(|(asked, _)| asked == method);
+    calls.map(|(_, payload)| payload.clone()).collect()
+}
+
+#[gpui_kit::test]
+fn every_page_has_a_tab_and_only_the_one_in_front_streams(cx: &mut TestAppContext) {
+    let (app, server) = paged("default", cx);
+    let tabs = |cx: &mut TestAppContext| app.panel.read_with(cx, |panel, _| panel.tabs().to_vec());
+    assert_eq!(tabs(cx), [page_tab("a"), page_tab("b")]);
+    let title = app
+        .panel
+        .read_with(cx, |panel, cx| panel.tab_title(&page_tab("a"), cx));
+    assert_eq!(title, "a");
+    let (opened, closed) = (server.opened.borrow().len(), server.closed.get());
+    assert_eq!(opened - closed, 1);
+    app.panel.update(cx, |panel, cx| {
+        panel.edit(|tabs| tabs.active = 0, cx);
+    });
+    app.draw(cx);
+    assert_eq!(server.closed.get(), closed + 1);
+    assert_eq!(server.opened.borrow().len(), opened + 1);
+    // Closing a tab closes its page, and only that one.
+    app.panel.update(cx, |panel, cx| {
+        panel.edit(|tabs| tabs.close(1), cx);
+    });
+    app.draw(cx);
+    let closed_pages = asked(&app, "preview.close");
+    assert_eq!(closed_pages, [json!({ "threadId": "t", "tabId": "b" })]);
+    assert_eq!(tabs(cx), [page_tab("a")]);
+}
+
+#[gpui_kit::test]
+fn the_panels_list_opens_a_new_page_each_time(cx: &mut TestAppContext) {
+    let (app, _) = paged("default", cx);
+    cx.update_window(app.window, |_, window, cx| {
+        app.panel
+            .update(cx, |panel, cx| panel.add(PanelTab::Browser, window, cx));
+    })
+    .unwrap();
+    app.draw(cx);
+    let opened = asked(&app, "preview.open");
+    assert_eq!(opened.len(), 1);
+    assert_eq!(opened[0]["runtime"], "server");
+    assert_eq!(opened[0].get("url"), None);
+    app.panel.read_with(cx, |panel, _| {
+        assert_eq!(panel.tabs.current(), Some(&page_tab("c")));
+    });
 }

@@ -100,7 +100,12 @@ pub enum PanelTab {
         line: Option<u32>,
     },
     Terminal,
+    /// The browser before it has a page.
     Browser,
+    /// A page of the thread's browser, by its tab id on the server.
+    Page {
+        id: String,
+    },
     Device,
     Servers,
     Related,

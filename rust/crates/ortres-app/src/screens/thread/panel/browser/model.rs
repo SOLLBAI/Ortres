@@ -90,6 +90,8 @@ pub struct Session {
     pub profile_id: String,
     /// The server draws it, so this app can show it.
     pub on_server: bool,
+    /// The server opened it for its own use and asks for no tab.
+    pub hidden: bool,
     /// The last request to show the tab.
     reveal_request: Option<String>,
     updated_at: String,
@@ -99,6 +101,7 @@ impl Session {
     pub fn read(value: &Value) -> Option<Self> {
         let tab_id = value.get("tabId")?.as_str()?.to_owned();
         let flag = |key: &str| value.get(key).and_then(Value::as_bool).unwrap_or(false);
+        let on_server = value.get("runtime").and_then(Value::as_str) == Some("server");
         Some(Self {
             tab_id,
             nav: value.get("navStatus").map(Nav::read).unwrap_or_default(),
@@ -126,13 +129,23 @@ impl Session {
                 .and_then(Value::as_str)
                 .unwrap_or("default")
                 .to_owned(),
-            on_server: value.get("runtime").and_then(Value::as_str) == Some("server"),
+            on_server,
+            hidden: on_server && value.get("reveal").and_then(Value::as_bool) == Some(false),
             reveal_request: value
                 .get("revealRequest")
                 .and_then(|request| request.get("id")?.as_str())
                 .map(str::to_owned),
             updated_at: text(value, "updatedAt"),
         })
+    }
+
+    /// What the page's tab is called, `surfaceTitle`; empty leaves it the browser's name.
+    pub fn label(&self) -> &str {
+        match self.title.trim() {
+            _ if self.nav == Nav::Idle => "",
+            "" => host_of(self.nav.url()),
+            title => title,
+        }
     }
 
     pub fn fills(&self) -> bool {
@@ -168,11 +181,25 @@ pub struct Sessions {
     active: Option<String>,
     epoch: Value,
     revision: u64,
+    /// The server has listed them; before that, a missing page is not a closed one.
+    loaded: bool,
 }
 
 impl Sessions {
     pub fn active(&self) -> Option<&Session> {
         self.sessions.get(self.active.as_deref()?)
+    }
+
+    pub fn get(&self, tab_id: &str) -> Option<&Session> {
+        self.sessions.get(tab_id)
+    }
+
+    pub fn all(&self) -> impl Iterator<Item = &Session> {
+        self.sessions.values()
+    }
+
+    pub fn loaded(&self) -> bool {
+        self.loaded
     }
 
     pub fn show(&mut self, tab_id: &str) {
@@ -256,6 +283,7 @@ impl Sessions {
         }
         self.epoch = epoch;
         self.revision = revision;
+        self.loaded = true;
     }
 
     /// One event of `subscribePreviewEvents`, when it belongs to `thread_id`.
