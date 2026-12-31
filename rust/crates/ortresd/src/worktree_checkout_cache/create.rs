@@ -14,6 +14,8 @@ use crate::git_execute::{GitFailure, execute_git};
 use crate::project::project_service::blocking;
 
 const NULL_OID: &str = "0000000000000000000000000000000000000000";
+/// Under this many changed files either way takes about as long.
+const ALWAYS_MOVE_CHANGED_FILES: usize = 1000;
 
 /// What one worktree is made from.
 pub struct CacheCreate<'a> {
@@ -61,6 +63,14 @@ impl Drop for RemoveIfDropped {
             let _ = run(&["worktree", "remove", "--force", "--", &path]);
         });
     }
+}
+
+/// `read-tree -m -u` takes about twice as long to replace a file as a checkout takes to write one,
+/// so from a third of the cached files on, `git worktree add` is faster than clone and move.
+fn faster_to_check_out(changed: usize, entry: &CacheEntry) -> bool {
+    changed > ALWAYS_MOVE_CHANGED_FILES
+        && files::index_entry_count(&entry.directory.join("index"))
+            .is_some_and(|cached| changed > cached / 3)
 }
 
 /// The names in `worktree_path` come with the cached tree, and `added` would land on one of them,
@@ -234,7 +244,9 @@ impl WorktreeCheckoutCache {
                 let found = self
                     .changed_paths(git, worktree_path, &entry.tree, &target.tree)
                     .await;
-                if let Some(found) = found.filter(|changes| !changes.attributes) {
+                if let Some(found) = found.filter(|changes| {
+                    !changes.attributes && !faster_to_check_out(changes.count, entry)
+                }) {
                     (base, changes) = (Some(entry), Some(found));
                     break;
                 }
