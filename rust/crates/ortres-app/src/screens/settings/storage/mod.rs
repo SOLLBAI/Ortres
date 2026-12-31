@@ -1,7 +1,7 @@
 //! Settings → Storage / Maintenance (S18, #4182), following `MaintenanceSettingsPanel` with
 //! `StorageSettings.tsx` and `DatabaseStorageNotice.tsx`. The worktree location and the rules that
 //! delete worktrees are on the web's Worktrees page, which this app has no page for.
-//! Recorded fixture data and one mutation callback.
+//! The running app reads the server; recorded data is for tests and pictures.
 
 mod model;
 pub mod strings;
@@ -37,16 +37,17 @@ pub fn open_screen(
     })
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "S18";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        StorageScreen::connected(cx)
+    })
 }
 
 #[cfg(test)]

@@ -1,175 +1,313 @@
 //! The Projects page, built from the shared settings controls.
 
+use std::sync::Arc;
+
 use gpui_kit::component::IconName;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::{
-    LoadState, OnMutation, ProjectMember, ProjectsModel, SCRATCH_PROJECT_TITLE, copy,
-    has_default_project_icon, tracked_folder_display_path,
+use super::{Project, copy};
+use crate::data::{ORCHESTRATION_OPERATE, SETTINGS_WRITE};
+use crate::live::commands::{Question, ask, reason};
+use crate::live::{self, Live};
+use crate::screens::settings::connected::{
+    Form, Notice, ServerState, TextField, holds_scope, list, ready_config, reset_button, row_input,
+    text,
 };
+use crate::screens::settings::fields::Page;
+use crate::screens::settings::model_choice::ModelChoice;
+use crate::screens::thread::scripts::{self, Listed, ScriptsRow};
 use crate::theme::Theme;
 use crate::ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Dialog, InputField, InputSize,
-    SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection,
-    SettingsSectionVariant, Switch,
+    Button, ButtonSize, ButtonVariant, Choice, Dialog, InputField, InputSize, Select, SelectOption,
+    SettingsPageContainer, SettingsRow, SettingsSection, SettingsSectionVariant, Switch,
 };
 
-/// The dialog over the page, with its text field.
+/// What one render reads.
 #[derive(Clone)]
+struct Data {
+    projects: Vec<Value>,
+    threads: Vec<Value>,
+    config: Arc<Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IconKind {
+    Emoji,
+    Monogram,
+}
+
+/// The dialog over the page.
+#[derive(Clone, Debug, PartialEq)]
 enum Open {
-    Icon(Entity<InputState>),
-    Folder(Entity<InputState>),
+    Icon { kind: IconKind, color: String },
+    Folder,
 }
 
 pub struct ProjectsScreen {
-    theme: Theme,
-    model: ProjectsModel,
-    on_mutation: OnMutation,
-    name: Option<(Entity<InputState>, Subscription)>,
+    /// The data of the pictures; the running app reads the server.
+    recorded: Option<Data>,
+    selected: Option<String>,
+    form: Form,
+    notice: Option<Notice>,
     open: Option<Open>,
+    scripts: Option<(String, Entity<ScriptsRow>, Subscription)>,
+    _live: Subscription,
+}
+
+impl Page for ProjectsScreen {
+    fn form(&mut self) -> &mut Form {
+        &mut self.form
+    }
+
+    fn tell(&mut self, notice: Notice) {
+        self.notice = Some(notice);
+    }
 }
 
 impl ProjectsScreen {
-    pub fn new(theme: Theme, model: ProjectsModel, on_mutation: OnMutation) -> Self {
+    pub fn new(selected: Option<String>, cx: &mut Context<Self>) -> Self {
         Self {
-            theme,
-            model,
-            on_mutation,
-            name: None,
+            recorded: None,
+            selected,
+            form: Form::default(),
+            notice: None,
             open: None,
+            scripts: None,
+            _live: cx.observe_global::<Live>(|_, cx| cx.notify()),
         }
     }
 
-    pub fn model(&self) -> &ProjectsModel {
-        &self.model
-    }
-
-    fn dispatch(&mut self, action: Value, cx: &mut Context<Self>) {
-        self.model.mutate(action, &self.on_mutation);
-        cx.notify();
-    }
-
-    fn button(
-        &self,
-        id: impl Into<SharedString>,
-        label: &'static str,
-        variant: ButtonVariant,
-        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        Button::new(id)
-            .label(label)
-            .variant(variant)
-            .size(ButtonSize::Sm)
-            .disabled(!self.model.can_mutate())
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                on_click(this, window, cx);
-                cx.notify();
-            }))
-    }
-
-    fn name_input(
-        &mut self,
-        title: String,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<InputState> {
-        if let Some((input, _)) = &self.name {
-            return input.clone();
-        }
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(title));
-        let subscription = cx.subscribe(&input, |this, input, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                let title = input.read(cx).value().trim().to_owned();
-                let current = this.model.project().map(|project| project.title.clone());
-                if current.is_some_and(|current| current != title) {
-                    this.dispatch(json!({ "type": "renameProject", "title": title }), cx);
-                }
-            }
+    pub fn recorded(cx: &mut Context<Self>) -> Self {
+        let recorded: Value =
+            serde_json::from_str(include_str!("fixture.json")).unwrap_or_default();
+        let mut screen = Self::new(None, cx);
+        screen.recorded = Some(Data {
+            projects: list(&recorded, "projects").to_vec(),
+            threads: list(&recorded, "threads").to_vec(),
+            config: Arc::new(recorded["config"].clone()),
         });
-        self.name = Some((input.clone(), subscription));
-        input
+        screen
     }
 
-    fn open_dialog(
+    fn data(&self, cx: &App) -> Option<Data> {
+        if let Some(recorded) = &self.recorded {
+            return Some(recorded.clone());
+        }
+        let config = ready_config(cx)?;
+        let shell = Live::get(cx).and_then(Live::shell)?;
+        let snapshot = shell.snapshot.as_ref()?;
+        let values = |rows: &[ortres_client::store::Row]| {
+            rows.iter().map(|row| row.value().clone()).collect()
+        };
+        Some(Data {
+            projects: values(&snapshot.projects),
+            threads: values(&snapshot.threads),
+            config,
+        })
+    }
+
+    /// The chosen project, or the first one.
+    fn chosen(&self, data: &Data) -> Option<Project> {
+        let wanted = self.selected.as_deref();
+        let row = data
+            .projects
+            .iter()
+            .find(|row| text(row, "id") == wanted)
+            .or_else(|| data.projects.first())?;
+        Some(super::project(row, &data.config["settings"]))
+    }
+
+    fn can_change(&self, cx: &App) -> bool {
+        self.recorded.is_some() || holds_scope(ORCHESTRATION_OPERATE, cx)
+    }
+
+    fn send(
         &mut self,
-        dialog: fn(Entity<InputState>) -> Open,
-        placeholder: &'static str,
-        window: &mut Window,
+        request: (&'static str, Value),
+        failed: &'static str,
         cx: &mut Context<Self>,
     ) {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder));
-        self.open = Some(dialog(input));
+        let (method, payload) = request;
+        live::call(cx, method, payload, move |this: &mut Self, answer, cx| {
+            if let Err(error) = answer {
+                this.form.forget("project-");
+                this.notice = Some(Notice::error(failed, reason(&error)));
+                cx.notify();
+            }
+        });
+    }
+
+    /// `project.update` of the shown project.
+    fn update(&mut self, id: &str, fields: Value, failed: &'static str, cx: &mut Context<Self>) {
+        self.send(super::update_request(id, fields), failed, cx);
+    }
+
+    fn keep_default(&mut self, key: &'static str, value: Value, cx: &mut Context<Self>) {
+        let Some(data) = self.data(cx) else {
+            return;
+        };
+        let Some(project) = self.chosen(&data) else {
+            return;
+        };
+        let request = super::default_request(&data.config, &project.id, key, value);
+        self.send(request, copy::NOT_SAVED, cx);
+    }
+
+    fn picker(
+        &mut self,
+        data: &Data,
+        project: &Project,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> SettingsSection {
+        let options = data
+            .projects
+            .iter()
+            .filter_map(|row| {
+                let id = text(row, "id")?.to_owned();
+                let title = text(row, "title").unwrap_or(copy::NO_PROJECT).to_owned();
+                Some(SelectOption::new(id, title))
+            })
+            .collect();
+        let state = self.form.select(
+            "shown",
+            options,
+            &project.id,
+            window,
+            cx,
+            |this: &mut Self, id, _, cx| {
+                this.selected = Some(id);
+                this.notice = None;
+                this.open = None;
+                this.form.forget("project-");
+                cx.notify();
+            },
+        );
+        SettingsSection::new("projects-picker", copy::PROJECT)
+            .hide_title(true)
+            .child(
+                SettingsRow::new("projects-picker-row", copy::PROJECT)
+                    .description(copy::CHOOSE_PROJECT)
+                    .control(
+                        div()
+                            .w(px(240.))
+                            .child(Select::new("projects-shown", state).aria_label(copy::PROJECT)),
+                    ),
+            )
     }
 
     fn overview(
         &mut self,
-        project: &ProjectMember,
+        project: &Project,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> SettingsSection {
-        let disabled = !self.model.can_mutate();
-        let title = if project.title.is_empty() {
-            SCRATCH_PROJECT_TITLE.to_owned()
-        } else {
-            project.title.clone()
-        };
-        let input = self.name_input(title, window, cx);
-        let name = SettingsRow::new("projects-name-row", copy::NAME)
-            .description(copy::NAME_DESCRIPTION)
-            .control(
-                div().w(rems(16.0)).child(
-                    InputField::new("projects-name", input)
-                        .size(InputSize::Sm)
-                        .disabled(disabled)
-                        .aria_label(copy::PROJECT_NAME),
-                ),
-            );
-        let choose = self.button(
-            "projects-icon",
-            copy::CHOOSE_ICON,
-            ButtonVariant::Outline,
-            |this, window, cx| this.open_dialog(Open::Icon, copy::EMOJI_PLACEHOLDER, window, cx),
+        let disabled = !self.can_change(cx);
+        let id = project.id.clone();
+        let field = TextField::new(project.title.clone(), "");
+        let title = project.title.clone();
+        let input = self.form.text(
+            format!("project-name-{id}"),
+            field,
+            window,
             cx,
+            move |this: &mut Self, typed, _, cx| {
+                let typed = typed.trim().to_owned();
+                if typed.is_empty() {
+                    this.form.forget("project-name-");
+                    this.notice = Some(Notice::error(copy::EMPTY_TITLE, ""));
+                    cx.notify();
+                } else if typed != title {
+                    this.update(&id, json!({ "title": typed }), copy::FAILED_RENAME, cx);
+                }
+            },
         );
-        let mut icon = SettingsRow::new("projects-icon-row", copy::PROJECT_ICON)
-            .description(icon_words(project))
-            .control(choose);
-        let default_icon = has_default_project_icon(
-            project.is_scratch,
-            project.favicon_path.as_deref(),
-            project.project_icon.as_ref(),
-        );
-        if !default_icon && !disabled {
-            let listener = cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
-                this.dispatch(json!({ "type": "resetIcon" }), cx);
-            });
-            icon = icon.reset_action(
-                SettingResetButton::new("projects-reset-icon", copy::RESET_ICON).on_click(listener),
-            );
+        let mut name = SettingsRow::new("projects-name-row", copy::NAME)
+            .description(copy::NAME_DESCRIPTION)
+            .control(row_input(
+                "projects-name",
+                input,
+                copy::PROJECT_NAME,
+                disabled,
+            ));
+        if project.is_scratch && project.title != copy::NO_PROJECT && !disabled {
+            let id = project.id.clone();
+            name = name.reset_action(reset_button(
+                "projects-reset-name",
+                copy::RESET_NAME,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let fields = json!({ "title": copy::NO_PROJECT });
+                    this.update(&id, fields, copy::FAILED_RENAME, cx);
+                }),
+            ));
         }
+        let choose = Button::new("projects-icon")
+            .label(copy::CHOOSE_ICON)
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .disabled(disabled)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.form.forget("icon-");
+                this.open = Some(Open::Icon {
+                    kind: IconKind::Emoji,
+                    color: "gray".to_owned(),
+                });
+                cx.notify();
+            }));
+        let mut icon = SettingsRow::new("projects-icon-row", copy::PROJECT_ICON)
+            .description(super::icon_words(project))
+            .control(choose);
+        if !super::has_default_icon(project) && !disabled {
+            let (id, is_scratch) = (project.id.clone(), project.is_scratch);
+            icon = icon.reset_action(reset_button(
+                "projects-reset-icon",
+                copy::RESET_ICON,
+                cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let fields = json!({
+                        "faviconPath": null,
+                        "projectIcon": super::default_icon(is_scratch),
+                    });
+                    this.update(&id, fields, copy::FAILED_ICON, cx);
+                }),
+            ));
+        }
+        let (id, pinned) = (project.id.clone(), project.pinned);
         let pin = Switch::new("projects-pin")
-            .checked(project.pinned)
+            .checked(pinned)
             .disabled(disabled)
             .aria_label(copy::PIN_PROJECT)
-            .on_change(cx.listener(|this, _: &bool, _: &mut Window, cx| {
-                this.dispatch(json!({ "type": "togglePin" }), cx);
+            .on_change(cx.listener(move |this, pin: &bool, _: &mut Window, cx| {
+                let failed = if *pin {
+                    copy::FAILED_PIN
+                } else {
+                    copy::FAILED_UNPIN
+                };
+                this.update(&id, json!({ "pinned": pin }), failed, cx);
             }));
-        let archive = self.button(
-            "projects-archive",
-            if project.archived {
+        let (id, archived) = (project.id.clone(), project.archived);
+        let archive = Button::new("projects-archive")
+            .label(if archived {
                 copy::UNARCHIVE
             } else {
                 copy::ARCHIVE
-            },
-            ButtonVariant::Outline,
-            |this, _, cx| this.dispatch(json!({ "type": "toggleArchive" }), cx),
-            cx,
-        );
-        SettingsSection::new("projects-overview", copy::PROJECT)
-            .hide_title(true)
+            })
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .disabled(disabled)
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                let failed = if archived {
+                    copy::FAILED_UNARCHIVE
+                } else {
+                    copy::FAILED_ARCHIVE
+                };
+                this.update(&id, json!({ "archived": !archived }), failed, cx);
+            }));
+        let mut section = SettingsSection::new("projects-overview", copy::PROJECT).hide_title(true);
+        if disabled {
+            section = section.child(SettingsRow::new("projects-limited", copy::CANNOT_CHANGE));
+        }
+        section
             .child(name)
             .child(icon)
             .child(
@@ -179,7 +317,7 @@ impl ProjectsScreen {
             )
             .child(
                 SettingsRow::new("projects-archive-row", copy::ARCHIVE)
-                    .description(if project.archived {
+                    .description(if archived {
                         copy::ARCHIVED_DESCRIPTION
                     } else {
                         copy::ARCHIVE_DESCRIPTION
@@ -188,32 +326,54 @@ impl ProjectsScreen {
             )
     }
 
-    fn new_threads(&self, project: &ProjectMember, cx: &mut Context<Self>) -> SettingsSection {
-        let model = project
-            .model
-            .clone()
-            .unwrap_or_else(|| copy::AUTOMATIC.to_owned());
+    fn new_threads(
+        &mut self,
+        data: &Data,
+        project: &Project,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> SettingsSection {
+        let can_write = self.recorded.is_some() || holds_scope(SETTINGS_WRITE, cx);
+        let is_locked = !(can_write && self.can_change(cx));
+        let picker = ModelChoice {
+            key: "project-model",
+            label: copy::MODEL,
+            config: &data.config,
+            selection: project.model.clone(),
+            none: Some(copy::AUTOMATIC),
+            writes_text: false,
+            is_locked,
+            commit: |this: &mut Self, value, cx| {
+                this.keep_default("defaultModelSelection", value, cx);
+            },
+        }
+        .draw(self, window, cx);
+        let mut model = SettingsRow::new("projects-model-row", copy::MODEL)
+            .description(copy::MODEL_DESCRIPTION)
+            .control(picker);
+        if project.model.is_some() && !is_locked {
+            model = model.reset_action(reset_button(
+                "projects-reset-model",
+                copy::RESET_MODEL,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.keep_default("defaultModelSelection", Value::Null, cx);
+                }),
+            ));
+        }
         let workspace = Choice::new("projects-workspace", project.workspace.clone())
             .options([
                 ("local", copy::CURRENT_CHECKOUT),
                 ("worktree", copy::NEW_WORKTREE),
             ])
-            .disabled(!self.model.can_mutate())
+            .disabled(is_locked)
             .aria_label(copy::DEFAULT_WORKSPACE)
             .on_pick(
                 cx.listener(|this, value: &SharedString, _: &mut Window, cx| {
-                    this.dispatch(
-                        json!({ "type": "setWorkspace", "workspace": value.as_ref() }),
-                        cx,
-                    );
+                    this.keep_default("defaultThreadEnvMode", json!(value.as_ref()), cx);
                 }),
             );
         SettingsSection::new("projects-new-threads", copy::NEW_THREADS)
-            .child(
-                SettingsRow::new("projects-model-row", copy::MODEL)
-                    .description(copy::MODEL_DESCRIPTION)
-                    .control(div().text_sm().child(model)),
-            )
+            .child(model)
             .child(
                 SettingsRow::new("projects-workspace-row", copy::WORKSPACE)
                     .description(copy::WORKSPACE_DESCRIPTION)
@@ -221,36 +381,93 @@ impl ProjectsScreen {
             )
     }
 
-    fn actions(&self) -> SettingsSection {
+    /// The actions of the shown project; the part of the thread page keeps them.
+    fn actions_of(&mut self, id: &str, cx: &mut Context<Self>) -> Entity<ScriptsRow> {
+        if let Some((shown, row, _)) = &self.scripts
+            && shown == id
+        {
+            return row.clone();
+        }
+        let row = scripts::for_project(id, cx);
+        let changed = cx.observe(&row, |_, _, cx| cx.notify());
+        self.scripts = Some((id.to_owned(), row.clone(), changed));
+        row
+    }
+
+    fn actions(&mut self, project: &Project, cx: &mut Context<Self>) -> SettingsSection {
+        let row = self.actions_of(&project.id, cx);
+        let can_write = self.recorded.is_some() || holds_scope(SETTINGS_WRITE, cx);
+        let (listed, offered): (Vec<Listed>, Vec<String>) = {
+            let row = row.read(cx);
+            (row.listed(cx), row.offered_names())
+        };
+        let button = |id: SharedString, label: &'static str| {
+            Button::new(id)
+                .label(label)
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
+                .disabled(!can_write)
+        };
+        let owner = row.clone();
+        let add = button("projects-add-action".into(), copy::ADD_ACTION)
+            .icon(IconName::Plus)
+            .on_click(move |_, window, cx| {
+                owner.update(cx, |row, cx| row.open_editor(None, window, cx));
+            });
         let mut section = SettingsSection::new("projects-actions", copy::ACTIONS).child(
             SettingsRow::new("projects-actions-row", copy::ACTIONS)
-                .description(copy::ACTIONS_DESCRIPTION),
+                .description(copy::ACTIONS_DESCRIPTION)
+                .control(add),
         );
-        for (index, action) in self.model.visible_actions().iter().enumerate() {
-            section = section.child(
-                SettingsRow::new(format!("projects-action-{index}"), action.name.clone())
-                    .description(action.script.clone()),
+        for action in listed {
+            let (owner, id) = (row.clone(), action.id.clone());
+            let edit = button(format!("projects-edit-{}", action.id).into(), copy::EDIT).on_click(
+                move |_, window, cx| {
+                    owner.update(cx, |row, cx| row.open_editor(Some(&id), window, cx));
+                },
             );
+            let mut shown = SettingsRow::new(format!("projects-action-{}", action.id), action.name)
+                .description(action.command)
+                .control(edit);
+            if let Some(shortcut) = action.shortcut {
+                shown = shown.status(shortcut);
+            }
+            section = section.child(shown);
+        }
+        for name in offered {
+            let (owner, wanted) = (row.clone(), name.clone());
+            let import = button(format!("projects-import-{name}").into(), copy::IMPORT_FROM)
+                .on_click(move |_, window, cx| {
+                    owner.update(cx, |row, cx| row.import_offered(&wanted, window, cx));
+                });
+            section = section
+                .child(SettingsRow::new(format!("projects-offered-{name}"), name).control(import));
         }
         section
     }
 
-    fn repositories(&self, project: &ProjectMember, cx: &mut Context<Self>) -> SettingsSection {
-        let add = self
-            .button(
-                "projects-add-folder",
-                copy::ADD_FOLDER,
-                ButtonVariant::Outline,
-                |this, window, cx| {
-                    this.open_dialog(Open::Folder, copy::FOLDER_PLACEHOLDER, window, cx)
-                },
-                cx,
-            )
+    fn repositories(
+        &self,
+        data: &Data,
+        project: &Project,
+        cx: &mut Context<Self>,
+    ) -> SettingsSection {
+        let disabled = !self.can_change(cx);
+        let add = Button::new("projects-add-folder")
+            .label(copy::ADD_FOLDER)
+            .icon(IconName::Plus)
+            .variant(ButtonVariant::Outline)
             .size(ButtonSize::Xs)
-            .icon(IconName::Plus);
+            .disabled(disabled)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.form.forget("folder-");
+                this.open = Some(Open::Folder);
+                cx.notify();
+            }));
+        let machine = text(&data.config["environment"], "label").unwrap_or(copy::PROJECT);
         let mut section = SettingsSection::new("projects-repositories", copy::REPOSITORIES).child(
-            SettingsRow::new("projects-root-row", project.environment_label.clone())
-                .description(project.workspace_root.clone())
+            SettingsRow::new("projects-root-row", machine.to_owned())
+                .description(project.root.clone())
                 .control(add),
         );
         if project.folders.is_empty() {
@@ -259,192 +476,271 @@ impl ProjectsScreen {
                     .px_4()
                     .py_2()
                     .text_sm()
-                    .text_color(self.theme.colors.muted_foreground)
+                    .text_color(Theme::installed(cx).colors.muted_foreground)
                     .child(copy::NO_FOLDERS),
             );
         }
-        for folder in self.model.visible_folders() {
-            let (words, variant) = match folder.state.as_str() {
-                "git" => (copy::GIT_REPOSITORY, BadgeVariant::Outline),
-                "missing" => (copy::MISSING, BadgeVariant::Warning),
-                _ => (copy::FOLDER, BadgeVariant::Outline),
-            };
-            let path = folder.path.clone();
-            let remove = self
-                .button(
-                    SharedString::from(format!("projects-remove-folder-{path}")),
-                    copy::REMOVE,
-                    ButtonVariant::Ghost,
-                    move |this, _, cx| {
-                        this.dispatch(json!({ "type": "removeFolder", "path": path }), cx)
-                    },
-                    cx,
-                )
+        for (name, path) in &project.folders {
+            let (id, untrack) = (project.id.clone(), path.clone());
+            let remove = Button::new(format!("projects-remove-folder-{path}"))
+                .label(copy::REMOVE)
+                .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Xs)
-                .aria_label(copy::REMOVE_FROM_PROJECT.replace("{name}", &folder.name));
+                .disabled(disabled)
+                .aria_label(copy::REMOVE_FROM_PROJECT.replace("{name}", name))
+                .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                    let fields = json!({ "untrackFolders": [untrack] });
+                    this.update(&id, fields, copy::FAILED_REMOVE_FOLDER, cx);
+                }));
             section = section.child(
-                SettingsRow::new(
-                    format!("projects-folder-{}", folder.path),
-                    folder.name.clone(),
-                )
-                .title_suffix(
-                    Badge::new(
-                        SharedString::from(format!("projects-kind-{}", folder.path)),
-                        words,
-                    )
-                    .variant(variant),
-                )
-                .description(tracked_folder_display_path(
-                    &folder.path,
-                    &project.workspace_root,
-                ))
+                SettingsRow::new(format!("projects-folder-{path}"), name.clone())
+                    .description(super::tracked_folder_display_path(path, &project.root))
+                    .control(remove),
+            );
+        }
+        section
+    }
+
+    fn danger(&self, data: &Data, project: &Project, cx: &mut Context<Self>) -> SettingsSection {
+        let threads = super::thread_count(data.threads.iter(), &project.id);
+        let environment = text(&data.config["environment"], "label").unwrap_or_default();
+        let (title, description) = super::removal_question(project, environment, threads);
+        let question = Question {
+            title: title.into(),
+            description: description.into(),
+            confirm: copy::REMOVE_PROJECT.into(),
+            destructive: true,
+        };
+        let id = project.id.clone();
+        let screen = cx.weak_entity();
+        let remove = Button::new("projects-remove")
+            .label(copy::REMOVE_PROJECT)
+            .variant(ButtonVariant::DestructiveOutline)
+            .size(ButtonSize::Sm)
+            .disabled(!self.can_change(cx))
+            .on_click(move |_, window, cx| {
+                let (screen, id) = (screen.clone(), id.clone());
+                ask(window, cx, question.clone(), move |_, cx| {
+                    let _ = screen.update(cx, |this, cx| {
+                        this.selected = None;
+                        this.send(super::delete_request(&id), copy::FAILED_REMOVE, cx);
+                    });
+                });
+            });
+        SettingsSection::new("projects-danger", copy::DANGER).child(
+            SettingsRow::new("projects-remove-row", copy::REMOVE_PROJECT)
+                .description(copy::REMOVE_DESCRIPTION)
                 .control(remove),
-            );
-        }
-        section
+        )
     }
 
-    fn checkouts(&self) -> SettingsSection {
-        let mut section = SettingsSection::new("projects-checkouts", copy::CHECKOUTS);
-        for member in self.model.members.iter().take(self.model.visible_rows) {
-            section = section.child(
-                SettingsRow::new(
-                    format!("projects-checkout-{}", member.id),
-                    member.environment_label.clone(),
-                )
-                .description(member.workspace_root.clone()),
-            );
+    /// Takes over what the dialog holds; `false` while it cannot be used.
+    fn confirm(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(data) = self.data(cx) else {
+            return false;
+        };
+        let (Some(project), Some(open)) = (self.chosen(&data), self.open.clone()) else {
+            return false;
+        };
+        match open {
+            Open::Folder => {
+                let path = self.form.value("folder-path", cx).trim().to_owned();
+                if path.is_empty() {
+                    return false;
+                }
+                let name = path.trim_end_matches(['/', '\\']);
+                let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
+                let fields = json!({ "trackFolders": [{ "name": name, "path": path }] });
+                self.update(&project.id, fields, copy::FAILED_ADD_FOLDER, cx);
+            }
+            Open::Icon { kind, color } => {
+                let icon = match kind {
+                    IconKind::Emoji => {
+                        let emoji = self.form.value("icon-emoji", cx).trim().to_owned();
+                        if emoji.is_empty() {
+                            return false;
+                        }
+                        json!({ "kind": "emoji", "emoji": emoji })
+                    }
+                    IconKind::Monogram => {
+                        let letters = self.form.value("icon-letters", cx).trim().to_owned();
+                        if !super::is_monogram(&letters) {
+                            return false;
+                        }
+                        json!({ "kind": "monogram", "text": letters, "color": color })
+                    }
+                };
+                let fields = json!({ "faviconPath": null, "projectIcon": icon });
+                self.update(&project.id, fields, copy::FAILED_ICON, cx);
+            }
         }
-        section
+        self.open = None;
+        cx.notify();
+        true
     }
 
-    fn dialog(&self, open: Open, cx: &mut Context<Self>) -> Dialog {
+    fn dialog(&mut self, open: Open, window: &mut Window, cx: &mut Context<Self>) -> Dialog {
         let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
             if !*open {
                 this.open = None;
                 cx.notify();
             }
         });
-        let (title, description, label, confirm, input) = match &open {
-            Open::Icon(input) => (
-                copy::CHOOSE_PROJECT_ICON,
-                None,
-                copy::CUSTOM_EMOJI,
-                copy::SAVE_ICON,
-                input.clone(),
-            ),
-            Open::Folder(input) => (
-                copy::ADD_FOLDER,
-                Some(copy::TRACK_DESCRIPTION),
-                copy::FOLDER_PATH,
-                copy::ADD_FOLDER,
-                input.clone(),
-            ),
+        let submit = |this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
+            this.confirm(cx);
         };
-        let body = div()
-            .px_6()
-            .pb_4()
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .child(div().text_xs().child(label))
-            .child(
-                InputField::new("projects-dialog-input", input)
-                    .size(InputSize::Sm)
-                    .aria_label(label),
-            );
-        let cancel = self.button(
-            "projects-dialog-cancel",
-            copy::CANCEL,
-            ButtonVariant::Outline,
-            |this, _, _| this.open = None,
-            cx,
-        );
-        let confirm = self.button(
-            "projects-dialog-confirm",
-            confirm,
-            ButtonVariant::Default,
-            move |this, _, cx| {
-                let (input, icon) = match &open {
-                    Open::Icon(input) => (input, true),
-                    Open::Folder(input) => (input, false),
-                };
-                let text = input.read(cx).value().trim().to_owned();
-                if text.is_empty() {
-                    return;
-                }
-                let action = if icon {
-                    json!({ "type": "setIcon", "icon": { "kind": "emoji", "name": text } })
+        let mut body = div().px_6().pb_4().flex().flex_col().gap_3();
+        let (title, description, confirm) = match &open {
+            Open::Folder => {
+                let field = TextField::new("", copy::FOLDER_PLACEHOLDER);
+                let input = self.form.draft("folder-path", field, window, cx, submit);
+                body = body.child(labelled(copy::FOLDER_PATH, "projects-folder", input));
+                (copy::ADD_FOLDER, copy::TRACK_DESCRIPTION, copy::ADD_FOLDER)
+            }
+            Open::Icon { kind, color } => {
+                let kinds = Choice::new(
+                    "projects-icon-kind",
+                    if *kind == IconKind::Emoji {
+                        "emoji"
+                    } else {
+                        "monogram"
+                    },
+                )
+                .options([("emoji", copy::EMOJI), ("monogram", copy::MONOGRAM)])
+                .aria_label(copy::ICON_TYPE)
+                .on_pick(cx.listener(|this, value: &SharedString, _, cx| {
+                    if let Some(Open::Icon { kind, .. }) = &mut this.open {
+                        *kind = if value.as_ref() == "emoji" {
+                            IconKind::Emoji
+                        } else {
+                            IconKind::Monogram
+                        };
+                        cx.notify();
+                    }
+                }));
+                body = body.child(div().flex().child(kinds));
+                if *kind == IconKind::Emoji {
+                    let field = TextField::new("", copy::EMOJI_PLACEHOLDER);
+                    let input = self.form.draft("icon-emoji", field, window, cx, submit);
+                    body = body.child(labelled(copy::CUSTOM_EMOJI, "projects-emoji", input));
                 } else {
-                    json!({ "type": "addFolder", "path": text })
-                };
-                this.dispatch(action, cx);
+                    let field = TextField::new("", "");
+                    let input = self.form.draft("icon-letters", field, window, cx, submit);
+                    let colors = Choice::new("projects-icon-color", color.clone())
+                        .options(super::ICON_COLORS.map(|color| (color, color)))
+                        .aria_label(copy::COLOR)
+                        .on_pick(cx.listener(|this, value: &SharedString, _, cx| {
+                            if let Some(Open::Icon { color, .. }) = &mut this.open {
+                                *color = value.to_string();
+                                cx.notify();
+                            }
+                        }));
+                    body = body
+                        .child(labelled(copy::LETTERS, "projects-letters", input))
+                        .child(div().text_xs().child(copy::LETTERS_HELP))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .text_xs()
+                                .child(copy::COLOR)
+                                .child(colors),
+                        );
+                }
+                (copy::CHOOSE_PROJECT_ICON, copy::ICON_KINDS, copy::SAVE_ICON)
+            }
+        };
+        let cancel = Button::new("projects-dialog-cancel")
+            .label(copy::CANCEL)
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
                 this.open = None;
-            },
-            cx,
-        );
-        let mut dialog = Dialog::new("projects-dialog")
+                cx.notify();
+            }));
+        let confirm = Button::new("projects-dialog-confirm")
+            .label(confirm)
+            .size(ButtonSize::Sm)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.confirm(cx);
+            }));
+        Dialog::new("projects-dialog")
             .open(true)
             .title(title)
-            .on_open_change(move |open, window, cx| close(&open, window, cx));
-        if let Some(description) = description {
-            dialog = dialog.description(description);
-        }
-        dialog.child(body).footer(
-            div()
-                .flex()
-                .justify_end()
-                .gap_2()
-                .child(cancel)
-                .child(confirm),
-        )
+            .description(description)
+            .on_open_change(move |open, window, cx| close(&open, window, cx))
+            .child(body)
+            .footer(
+                div()
+                    .flex()
+                    .justify_end()
+                    .gap_2()
+                    .child(cancel)
+                    .child(confirm),
+            )
     }
 }
 
-/// What the icon row says about the icon in use.
-pub(super) fn icon_words(project: &ProjectMember) -> String {
-    match &project.project_icon {
-        Some(icon) if icon.kind == "lucide" => format!("{} · {}", icon.name, icon.color),
-        Some(icon) => icon.name.clone(),
-        None => project
-            .favicon_path
-            .clone()
-            .unwrap_or_else(|| copy::AUTOMATIC.to_owned()),
-    }
+fn labelled(
+    label: &'static str,
+    id: &'static str,
+    input: Entity<gpui_kit::component::input::InputState>,
+) -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap_1p5()
+        .child(div().text_xs().child(label))
+        .child(
+            InputField::new(id, input)
+                .size(InputSize::Sm)
+                .aria_label(label),
+        )
 }
 
 impl Render for ProjectsScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let notice = match self.model.state {
-            LoadState::Loading => Some(copy::LOADING),
-            LoadState::Failed => Some(copy::FAILED),
-            LoadState::Disconnected => Some(copy::PROJECT_UNAVAILABLE),
-            LoadState::NoPermission => Some(copy::SHARED_PERMISSION),
-            LoadState::Ready if self.model.project().is_none() => Some(copy::ADD_PROJECT),
-            LoadState::Ready => None,
-        };
+        let theme = Theme::installed(cx).clone();
         let mut page = SettingsPageContainer::new("settings-projects-page");
-        match (notice, self.model.project().cloned()) {
-            (None, Some(project)) => {
+        if let Some(notice) = &self.notice {
+            page = page.child(notice.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.notice = None;
+                cx.notify();
+            })));
+        }
+        let data = self.data(cx);
+        let shown = data.as_ref().and_then(|data| self.chosen(data));
+        match (data, shown) {
+            (Some(data), Some(project)) => {
                 page = page
+                    .child(self.picker(&data, &project, window, cx))
                     .child(self.overview(&project, window, cx))
-                    .child(self.new_threads(&project, cx))
-                    .child(self.actions())
-                    .child(self.repositories(&project, cx))
-                    .child(self.checkouts());
+                    .child(self.new_threads(&data, &project, window, cx))
+                    .child(self.actions(&project, cx))
+                    .child(self.repositories(&data, &project, cx))
+                    .child(self.danger(&data, &project, cx));
             }
-            (notice, _) => {
-                page = page.child(
-                    SettingsSection::new("projects-notice", copy::PROJECT)
-                        .variant(SettingsSectionVariant::Plain)
-                        .hide_title(true)
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(self.theme.colors.muted_foreground)
-                                .child(notice.unwrap_or(copy::ADD_PROJECT)),
-                        ),
-                );
+            (data, _) => {
+                let state = ServerState::read(cx);
+                page = match (data, state.notice()) {
+                    (None, Some(notice)) => page.child(notice),
+                    (data, _) => page.child(
+                        SettingsSection::new("projects-notice", copy::PROJECT)
+                            .variant(SettingsSectionVariant::Plain)
+                            .hide_title(true)
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(theme.colors.muted_foreground)
+                                    .child(if data.is_some() {
+                                        copy::ADD_PROJECT
+                                    } else {
+                                        "Loading…"
+                                    }),
+                            ),
+                    ),
+                };
             }
         }
         let mut root = div().relative().size_full().child(
@@ -452,12 +748,12 @@ impl Render for ProjectsScreen {
                 .id("settings-projects")
                 .size_full()
                 .overflow_y_scroll()
-                .bg(self.theme.colors.background)
-                .text_color(self.theme.colors.foreground)
+                .bg(theme.colors.background)
+                .text_color(theme.colors.foreground)
                 .child(page),
         );
         if let Some(open) = self.open.clone() {
-            root = root.child(self.dialog(open, cx));
+            root = root.child(self.dialog(open, window, cx));
         }
         root
     }

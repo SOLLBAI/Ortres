@@ -215,13 +215,6 @@ recorded!(
     Arc::new(|_| {})
 );
 recorded!(
-    settings_access,
-    settings::access,
-    AccessScreen,
-    AccessModel,
-    Arc::new(|_| {})
-);
-recorded!(
     settings_agent_profiles,
     settings::agent_profiles,
     AgentProfilesScreen,
@@ -275,20 +268,6 @@ recorded!(
     settings::keybindings,
     KeybindingsScreen,
     KeybindingsModel,
-    Arc::new(|_| {})
-);
-recorded!(
-    settings_projects,
-    settings::projects,
-    ProjectsScreen,
-    ProjectsModel,
-    Arc::new(|_| {})
-);
-recorded!(
-    settings_scheduled_tasks,
-    settings::scheduled_tasks,
-    ScheduledTasksScreen,
-    ScheduledTasksModel,
     Arc::new(|_| {})
 );
 recorded!(
@@ -635,6 +614,21 @@ pub fn thread_find(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView 
         find,
     })
     .into()
+}
+
+pub fn settings_projects(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::projects::ProjectsScreen::recorded)
+        .into()
+}
+
+pub fn settings_scheduled_tasks(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::scheduled_tasks::ScheduledTasksScreen::recorded)
+        .into()
+}
+
+pub fn settings_access(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    cx.new(screens::settings::access::AccessScreen::recorded)
+        .into()
 }
 
 fn agents_page(
