@@ -496,6 +496,8 @@ impl Composer {
             return;
         }
         self.context = context.downgrade();
+        // The one under the box still chose the branch and folder of the page before.
+        self.strip = None;
         self.attached = vec![
             cx.observe_in(context, window, |this, _, window, cx| {
                 this.follow(window, cx);

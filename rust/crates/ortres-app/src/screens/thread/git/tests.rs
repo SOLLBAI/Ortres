@@ -276,6 +276,7 @@ mod new_thread {
 
     use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
     use crate::live::Live;
+    use crate::screens::thread::composer;
     use crate::screens::thread::git::bar::{BranchBar, Shows};
     use crate::screens::thread::git::checkout::Checkout;
     use crate::screens::thread::git::commit::CommitDialog;
@@ -346,6 +347,32 @@ mod new_thread {
             let asked = context.read_with(cx, |it, _| it.new_thread().project_id.clone());
             assert_eq!(asked.as_deref(), Some(shown), "{added:?}");
         }
+    }
+
+    #[gpui_kit::test]
+    fn the_row_under_a_kept_message_box_is_that_of_the_open_page(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let data = Data::new(runtime.handle(), || {});
+        data.add_transport(LOCAL_ENVIRONMENT, Arc::new(Server::default()), None);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(Live::with_data(Arc::new(data)));
+        });
+        let route = Route::parse("/new?project=p");
+        let pages = [(); 2].map(|()| cx.update(|cx| cx.new(|cx| ThreadContext::new(&route, cx))));
+        let window = cx.add_window(|_, _| gpui_kit::Empty);
+        let strips = [&pages[0], &pages[0], &pages[1]].map(|page| {
+            cx.update_window(window.into(), |_, window, cx| {
+                composer::part(page, window, cx);
+                let held = composer::state::for_context(page, window, cx);
+                held.read(cx).strip.as_ref().unwrap().entity_id()
+            })
+            .unwrap()
+        });
+        assert_eq!(strips[0], strips[1]);
+        assert_ne!(strips[1], strips[2]);
     }
 
     #[gpui_kit::test]
