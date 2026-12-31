@@ -1,8 +1,8 @@
 //! Settings → Local models (inference): model servers, local engines, and using a local model.
 //! Follows `InferenceSettings.tsx`, `LocalEnginesSection.tsx`, the server dialogs and their logic
-//! files. Colours, sizes and fonts come from `crate::theme::Theme` (F2). Controls are private to
-//! this screen until the F3 `crate::ui` controls land, matching the F8 General screen.
+//! files. The running app reads the server; `fixture.json` is for tests and pictures.
 
+mod live;
 pub mod strings;
 mod view;
 
@@ -55,6 +55,8 @@ pub struct InferenceServerDraft {
     pub max_concurrency: String,
     pub fallback_server_id: String,
     pub thinking_levels: Vec<String>,
+    /// Empty keeps the stored key.
+    pub api_key: String,
 }
 
 impl Default for InferenceServerDraft {
@@ -66,6 +68,7 @@ impl Default for InferenceServerDraft {
             max_concurrency: String::new(),
             fallback_server_id: String::new(),
             thinking_levels: Vec::new(),
+            api_key: String::new(),
         }
     }
 }
@@ -106,6 +109,8 @@ pub struct ServerSnapshot {
 pub struct EngineModel {
     pub id: String,
     pub loaded: bool,
+    pub size_bytes: Option<u64>,
+    pub quantization: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,6 +125,10 @@ pub struct LocalEngine {
     pub models: Vec<EngineModel>,
     pub recent_logs: Vec<String>,
     pub last_error: Option<String>,
+    pub can_load: bool,
+    pub can_delete: bool,
+    pub can_pull: bool,
+    pub launch_config: Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -333,6 +342,8 @@ impl InferenceModel {
                                         .map(|model| EngineModel {
                                             id: string(model, "id"),
                                             loaded: flag(model, "loaded"),
+                                            size_bytes: model["sizeBytes"].as_u64(),
+                                            quantization: optional_string(model, "quantization"),
                                         })
                                         .collect()
                                 })
@@ -348,6 +359,10 @@ impl InferenceModel {
                                 })
                                 .unwrap_or_default(),
                             last_error: optional_string(item, "lastError"),
+                            can_load: item["capabilities"]["canLoadUnload"] == true,
+                            can_delete: item["capabilities"]["canDeleteModels"] == true,
+                            can_pull: item["capabilities"]["canPullModels"] == true,
+                            launch_config: item["launchConfig"].clone(),
                         })
                         .collect()
                 })
@@ -741,7 +756,7 @@ pub fn inference_server_from_draft(
     let id = id.unwrap_or_default();
     let mut config = json!({
         "baseUrl": base_url.unwrap_or_default(),
-        "apiKey": "",
+        "apiKey": draft.api_key.trim(),
         "enabled": draft.enabled,
     });
     if !name.is_empty() {
@@ -931,16 +946,18 @@ pub fn open_screen(
     })
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "S14";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    let theme = shell.theme().clone();
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        InferenceScreen::live(theme, cx)
+    })
 }
 
 #[cfg(test)]
