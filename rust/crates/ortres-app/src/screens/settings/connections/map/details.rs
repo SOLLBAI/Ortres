@@ -268,7 +268,7 @@ impl ConnectionsScreen {
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Xs)
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.show_add(host.clone(), window, cx);
+                        this.show_add(host.clone(), None, window, cx);
                     }));
                 let detail = Some(s::KNOWN_BY_LINK.to_owned());
                 let links = incoming

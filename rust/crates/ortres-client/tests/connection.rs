@@ -5,7 +5,7 @@ mod support;
 
 use ortres_client::connection::{
     AccessToken, Connection, ConnectionOptions, ConnectionStatus, PairingError, PairingRequest,
-    RpcError, StandbyRoute, pair,
+    RpcError, StandbyRoute, pair, pair_new,
 };
 use ortres_client::supervisor::reducer::{ConnectionWakeup, NetworkStatus};
 use serde_json::json;
@@ -462,4 +462,16 @@ async fn a_route_to_another_machine_never_gets_the_token() {
             .iter()
             .all(|request| request.authorization.is_none())
     );
+}
+
+#[tokio::test]
+async fn a_new_address_of_a_saved_machine_keeps_its_code() {
+    let server = FakeServer::start(|_| None).await;
+    let saved = vec![ENVIRONMENT.to_owned()];
+    assert_eq!(
+        pair_new(pairing(&server.address, None), saved).await,
+        Err(PairingError::AlreadySaved("Test host".to_owned()))
+    );
+    assert_eq!(server.requests(DESCRIPTOR).len(), 1);
+    assert!(server.requests("/oauth/token").is_empty());
 }

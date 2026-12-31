@@ -29,7 +29,7 @@ pub use endpoint::EndpointError;
 pub use endpoint::route_kind;
 pub use handle::{ChangeCallback, Connection, ConnectionOptions, StandbyRoute};
 pub use http::{EnvironmentHttp, HttpError};
-pub use pairing::{Paired, PairingError, PairingRequest, pair};
+pub use pairing::{Paired, PairingError, PairingRequest, pair, pair_new};
 pub use preview_stream::{
     Controller, HostNeed, PageDialog, PreviewControl, PreviewEvent, PreviewStream,
     PreviewStreamTarget, UploadError,

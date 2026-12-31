@@ -413,3 +413,26 @@ pub const TURN_ON_NOTE: &str =
 pub const TURN_OFF: &str = "Restart and turn off";
 pub const TURN_ON: &str = "Restart and turn on";
 pub const LOCAL_FAILED: &str = "Couldn't change this setting.";
+pub const THIS_DEVICE: &str = "This device";
+pub const LAN: &str = "LAN";
+pub const TAILSCALE_HTTPS: &str = "Tailscale HTTPS";
+pub const TAILSCALE: &str = "Tailscale";
+pub const VPN: &str = "VPN";
+pub const SIGN_IN_REFUSED: &str = "Sign-in refused";
+pub const SIGN_IN_REFUSED_NOTE: &str =
+    "The host refused this device's sign-in. Pair this address again with Add route.";
+pub const ADD_ROUTE: &str = "Add route";
+pub const REMOVE_ROUTE: &str = "Remove route";
+pub const ROUTE_ADDED: &str = "Route added";
+
+pub fn remove_route_label(route: &str) -> String {
+    format!("Remove {route} route")
+}
+
+pub fn remove_route_question(route: &str) -> String {
+    format!("Remove {route} route?")
+}
+
+pub fn route_added_note(environment: &str) -> String {
+    format!("{environment} now has another way to connect.")
+}

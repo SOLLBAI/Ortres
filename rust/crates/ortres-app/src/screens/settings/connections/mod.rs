@@ -8,6 +8,7 @@ mod diagnosis;
 mod link;
 mod linking;
 mod map;
+mod routes;
 mod rules;
 mod several;
 pub mod strings;
@@ -40,7 +41,7 @@ use crate::ui::{
     Switch, SwitchSize,
 };
 
-pub use add::{Added, PairingForm};
+use add::{Added, PairingForm};
 use diagnosis::{
     Diagnosis, Hop, diagnose, is_unsupported, retrying, route_label, security, waits_for_approval,
 };
@@ -48,6 +49,7 @@ use link::{LinkDialog, Linked};
 use linking::{Back, Machine};
 use map::graph::{self, Outgoing, Phase};
 use map::{FleetMap, listed};
+pub use routes::routes_label;
 use rules::{
     Health, KINDS, Link, LinkState, Scopes, detected_kind, link_urls, load_preference,
     machine_kind, mcp_url, offers_links, session_scopes, status,
@@ -67,6 +69,12 @@ struct Place {
     environment_id: String,
     label: String,
     address: Option<String>,
+    /// Every address it was paired with, the preferred one first.
+    routes: Vec<String>,
+    /// The address in use, or being tried.
+    active: Option<String>,
+    /// Addresses whose token the host refused.
+    refused: Vec<String>,
     /// Paired by this app, so it can be switched off and removed.
     is_saved: bool,
     /// `None` is switched off.
@@ -107,7 +115,7 @@ fn places(cx: &App) -> Vec<Place> {
     let Some(live) = Live::get(cx) else {
         return Vec::new();
     };
-    let read = |key: &str, label: &str, address: Option<String>, is_saved: bool| {
+    let read = |key: &str, label: &str, routes: Vec<String>, is_saved: bool| {
         let environment = live
             .data()
             .and_then(|data| data.environment(Some(key)).ok());
@@ -117,7 +125,14 @@ fn places(cx: &App) -> Vec<Place> {
             key: key.to_owned(),
             environment_id: text("environmentId").unwrap_or(key).to_owned(),
             label: text("label").unwrap_or(label).to_owned(),
-            address,
+            address: routes.first().cloned(),
+            routes,
+            active: environment.as_ref().and_then(|it| it.address()),
+            refused: environment
+                .as_ref()
+                .and_then(|it| it.connection_state())
+                .map(|state| state.refused_route_ids)
+                .unwrap_or_default(),
             is_saved,
             status: environment.as_ref().map(|it| it.status()),
             state: environment.as_ref().and_then(|it| it.connection_state()),
@@ -130,12 +145,13 @@ fn places(cx: &App) -> Vec<Place> {
         .filter(|data| data.environment(Some(LOCAL_ENVIRONMENT)).is_ok())
         .map(|_| {
             let address = live.web_base_url().map(|it| it.to_string());
-            read(LOCAL_ENVIRONMENT, copy::THIS_MACHINE, address, false)
+            let routes = address.into_iter().collect();
+            read(LOCAL_ENVIRONMENT, copy::THIS_MACHINE, routes, false)
         });
-    let saved = live
-        .saved()
-        .iter()
-        .map(|it| read(&it.id, &it.label, Some(it.address.clone()), true));
+    let saved = live.saved().iter().map(|it| {
+        let routes = it.addresses().map(str::to_owned).collect();
+        read(&it.id, &it.label, routes, true)
+    });
     own.into_iter().chain(saved).collect()
 }
 
@@ -261,6 +277,11 @@ enum Question {
     Remove {
         key: String,
         label: String,
+    },
+    RemoveRoute {
+        key: String,
+        label: String,
+        address: String,
     },
     Forget {
         key: String,
@@ -511,6 +532,11 @@ impl ConnectionsScreen {
                     self.notice = Some(Notice::error(copy::LOCAL_FAILED, error));
                 }
             }
+            Some(Question::RemoveRoute { key, address, .. }) => {
+                if let Err(error) = live::remove_route(cx, &key, &address) {
+                    self.notice = Some(Notice::error(copy::REMOVE_FAILED, error));
+                }
+            }
             Some(Question::Remove { key, .. }) => {
                 if let Err(error) = live::remove_environment(cx, &key) {
                     self.notice = Some(Notice::error(copy::REMOVE_FAILED, error));
@@ -563,17 +589,34 @@ impl ConnectionsScreen {
         );
     }
 
-    fn show_add(&mut self, host: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    /// `route_for` is the key of the environment the address is a further route to.
+    fn show_add(
+        &mut self,
+        host: Option<String>,
+        route_for: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = route_for.as_ref().and_then(|key| {
+            let place = self.places(cx).into_iter().find(|it| it.key == *key)?;
+            Some(place.label)
+        });
         let form = cx.new(|cx| {
-            let form = PairingForm::new(window, cx);
+            let mut form = PairingForm::new(window, cx);
+            if let Some(key) = route_for {
+                form = form.for_route(key);
+            }
             match host {
                 Some(host) => form.with_host(&host, window, cx),
                 None => form,
             }
         });
-        let added = cx.subscribe(&form, |this, _, _: &Added, cx| {
+        let added = cx.subscribe(&form, move |this, _, _: &Added, cx| {
             this.adding = None;
-            this.notice = Some(Notice::success(copy::ADDED, copy::ADDED_NOTE));
+            this.notice = Some(match &name {
+                Some(name) => Notice::success(copy::ROUTE_ADDED, copy::route_added_note(name)),
+                None => Notice::success(copy::ADDED, copy::ADDED_NOTE),
+            });
             cx.notify();
         });
         self.adding = Some((form, added));
@@ -836,7 +879,7 @@ impl ConnectionsScreen {
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Xs)
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.show_add(None, window, cx);
+                    this.show_add(None, None, window, cx);
                 })),
         );
         if has_room {
@@ -887,7 +930,9 @@ impl ConnectionsScreen {
         } else {
             status(place.status.as_ref())
         };
-        let address = place.address.clone().unwrap_or_default();
+        // The route in use is the one the row talks about.
+        let active = place.active.clone().filter(|_| place.is_connected());
+        let address = active.or_else(|| place.address.clone()).unwrap_or_default();
         let diagnosis = place.diagnosis();
         // The headline below names the failure in full.
         let state = diagnosis.is_none().then_some(state);
@@ -915,7 +960,7 @@ impl ConnectionsScreen {
             .child("·")
             .child(fold_button(
                 format!("routes-{key}"),
-                copy::ROUTES,
+                routes_label(place.routes.len()),
                 routes,
                 theme,
                 cx.listener({
@@ -926,7 +971,7 @@ impl ConnectionsScreen {
             .child("·")
             .child(fold_button(
                 format!("permissions-{key}"),
-                copy::PERMISSIONS,
+                copy::PERMISSIONS.into(),
                 permissions,
                 theme,
                 cx.listener({
@@ -968,7 +1013,7 @@ impl ConnectionsScreen {
                     div()
                         .w_full()
                         .pl(px(28.))
-                        .when(routes, |it| it.child(route(&address, is_on, theme)))
+                        .when(routes, |it| it.child(self.routes(place, theme, cx)))
                         .when(permissions, |it| {
                             it.child(permission_list(
                                 place.is_connected(),
@@ -1444,21 +1489,27 @@ impl ConnectionsScreen {
     fn question(&self, question: &Question, cx: &mut Context<Self>) -> AlertDialog {
         let this = cx.weak_entity();
         let (title, note, confirm, is_destructive) = match question {
+            Question::RemoveRoute { label, address, .. } => (
+                copy::remove_route_question(label),
+                Some(address.clone()),
+                copy::CONFIRM,
+                true,
+            ),
             Question::LocalEnvironment { turns_on: false } => (
                 copy::TURN_OFF_QUESTION.to_owned(),
-                Some(copy::TURN_OFF_NOTE),
+                Some(copy::TURN_OFF_NOTE.to_owned()),
                 copy::TURN_OFF,
                 true,
             ),
             Question::LocalEnvironment { turns_on: true } => (
                 copy::TURN_ON_QUESTION.to_owned(),
-                Some(copy::TURN_ON_NOTE),
+                Some(copy::TURN_ON_NOTE.to_owned()),
                 copy::TURN_ON,
                 false,
             ),
             Question::Remove { label, .. } => (
                 copy::remove_question(label),
-                Some(copy::REMOVE_NOTE),
+                Some(copy::REMOVE_NOTE.to_owned()),
                 copy::CONFIRM,
                 true,
             ),
@@ -1562,7 +1613,7 @@ fn row(kind: &str, label: &str, is_dimmed: bool, subtitle: Div, theme: &Theme) -
 
 fn fold_button(
     id: String,
-    label: &'static str,
+    label: SharedString,
     is_open: bool,
     theme: &Theme,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
@@ -1571,7 +1622,7 @@ fn fold_button(
     div()
         .id(ElementId::Name(id.into()))
         .role(Role::Button)
-        .aria_label(label)
+        .aria_label(label.clone())
         .aria_expanded(is_open)
         .flex()
         .flex_none()
@@ -1592,26 +1643,6 @@ fn fold_button(
             .size_3(),
         )
         .on_click(on_click)
-}
-
-fn route(address: &str, is_used: bool, theme: &Theme) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_2()
-        .mt_2()
-        .pt_2()
-        .border_t_1()
-        .border_color(theme.colors.border.opacity(0.5))
-        .text_xs()
-        .child(div().min_w_0().truncate().child(address.to_owned()))
-        .when(is_used, |it| {
-            it.child(
-                Badge::new("route-in-use", copy::IN_USE)
-                    .variant(BadgeVariant::Secondary)
-                    .size(BadgeSize::Sm),
-            )
-        })
 }
 
 fn permission_list(is_connected: bool, state: Option<&Permissions>, theme: &Theme) -> Div {
@@ -1772,6 +1803,9 @@ impl ConnectionsScreen {
             environment_id: format!("environment-{key}"),
             label: label.to_owned(),
             address: Some(address.to_owned()),
+            routes: vec![address.to_owned()],
+            active: Some(address.to_owned()),
+            refused: Vec::new(),
             is_saved: key != LOCAL_ENVIRONMENT,
             status,
             state: None,
@@ -1841,7 +1875,7 @@ impl ConnectionsScreen {
     }
 
     pub fn with_add(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        self.show_add(None, window, cx);
+        self.show_add(None, None, window, cx);
         self
     }
 

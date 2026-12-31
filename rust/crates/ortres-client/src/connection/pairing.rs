@@ -33,11 +33,21 @@ pub enum PairingError {
         "That address reaches {0}, a different machine. Add it as its own environment instead."
     )]
     DifferentMachine(String),
+    #[error(
+        "That address claims to be {0}, which is already saved. Add it as a route from that environment's settings instead."
+    )]
+    AlreadySaved(String),
     #[error(transparent)]
     Request(#[from] HttpError),
 }
 
 pub async fn pair(request: PairingRequest) -> Result<Paired, PairingError> {
+    pair_new(request, Vec::new()).await
+}
+
+/// Like [`pair`], for an address that must not turn out to be one of `saved`: an address
+/// nobody vouched for gets no code when it claims to be a machine this app already knows.
+pub async fn pair_new(request: PairingRequest, saved: Vec<String>) -> Result<Paired, PairingError> {
     let endpoint = Endpoint::parse(&request.address)?;
     let client = http_client(&endpoint)?;
     let shown = endpoint.url(&[]).to_string();
@@ -55,6 +65,9 @@ pub async fn pair(request: PairingRequest) -> Result<Paired, PairingError> {
         .is_some_and(|expected| expected != environment_id)
     {
         return Err(PairingError::DifferentMachine(label));
+    }
+    if saved.contains(&environment_id) {
+        return Err(PairingError::AlreadySaved(label));
     }
     let token = http
         .redeem(request.code.trim(), &request.client_label)

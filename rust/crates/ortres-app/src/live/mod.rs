@@ -157,10 +157,11 @@ impl Live {
         environment: &SavedEnvironment,
         cx: &mut App,
     ) -> Result<(), LiveError> {
-        self.data_for_connecting(cx)?.connect(
+        self.data_for_connecting(cx)?.connect_with_standby(
             &environment.id,
             &environment.address,
             environment.token(),
+            environment.standby(),
         )?;
         Ok(())
     }
@@ -182,12 +183,24 @@ impl Live {
         if self.own_environment_id().as_ref() == Some(&paired.environment_id) {
             return Err(LiveError::OwnServer);
         }
-        let environment = SavedEnvironment::new(
-            paired.environment_id,
-            paired.label,
-            address.to_owned(),
-            &paired.token,
-        );
+        let known = self
+            .saved
+            .list
+            .iter()
+            .find(|it| it.id == paired.environment_id);
+        let environment = match known.cloned() {
+            Some(mut known) => {
+                known.add_route(address, &paired.token);
+                (known.label, known.enabled) = (paired.label, true);
+                known
+            }
+            None => SavedEnvironment::new(
+                paired.environment_id,
+                paired.label,
+                address.to_owned(),
+                &paired.token,
+            ),
+        };
         self.open_saved(&environment, cx)?;
         self.saved.put(environment);
         Ok(self.saved.save()?)
@@ -347,14 +360,36 @@ pub fn pair<V: 'static>(
     code: String,
     done: impl FnOnce(&mut V, Result<String, LiveError>, &mut Context<V>) + 'static,
 ) {
+    pair_route(cx, None, address, code, done);
+}
+
+/// Like [`pair`]. With the id of a saved environment the address becomes a route to it, and
+/// only that environment gets the code.
+pub fn pair_route<V: 'static>(
+    cx: &mut Context<V>,
+    environment_id: Option<String>,
+    address: String,
+    code: String,
+    done: impl FnOnce(&mut V, Result<String, LiveError>, &mut Context<V>) + 'static,
+) {
     if !cx.has_global::<Live>() {
         cx.set_global(Live::offline());
     }
     let request = PairingRequest {
         address: address.clone(),
         code,
-        environment_id: None,
+        environment_id: environment_id.clone(),
         client_label: CLIENT_LABEL.to_owned(),
+    };
+    // Saved machines that a new address may not claim to be.
+    let saved = match (environment_id, Live::get(cx)) {
+        (None, Some(live)) => live
+            .saved()
+            .iter()
+            .filter(|it| it.addresses().all(|known| known != address))
+            .map(|it| it.id.clone())
+            .collect(),
+        _ => Vec::new(),
     };
     let data = cx.update_global::<Live, _>(|live, cx| live.data_for_connecting(cx));
     cx.spawn(async move |this, cx| {
@@ -362,7 +397,7 @@ pub fn pair<V: 'static>(
             Err(error) => Err(error),
             Ok(data) => match data
                 .runtime()
-                .spawn(ortres_client::connection::pair(request))
+                .spawn(ortres_client::connection::pair_new(request, saved))
                 .await
             {
                 Err(_) => Err(LiveError::Interrupted),
@@ -395,6 +430,21 @@ pub fn set_environment_enabled(cx: &mut App, id: &str, enabled: bool) -> Result<
             data.remove(id);
         }
         live.saved.list[at].enabled = enabled;
+        Ok(live.saved.save()?)
+    })
+}
+
+/// Forgets one address of a saved environment with its token, and connects anew.
+pub fn remove_route(cx: &mut App, id: &str, address: &str) -> Result<(), LiveError> {
+    cx.update_global::<Live, _>(|live, cx| {
+        let Some(at) = live.saved.list.iter().position(|it| it.id == id) else {
+            return Ok(());
+        };
+        live.saved.list[at].remove_route(address);
+        let environment = live.saved.list[at].clone();
+        if environment.enabled {
+            live.open_saved(&environment, cx)?;
+        }
         Ok(live.saved.save()?)
     })
 }

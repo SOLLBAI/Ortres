@@ -274,7 +274,7 @@ fn both_dialogs_draw(cx: &mut TestAppContext) {
     let (screen, window) = cx.add_window_view(|_, cx| ConnectionsScreen::recorded(cx));
     window.run_until_parked();
     screen.update_in(window, |screen, window, cx| {
-        screen.show_add(None, window, cx)
+        screen.show_add(None, None, window, cx)
     });
     window.run_until_parked();
     screen.update_in(window, |screen, window, cx| {

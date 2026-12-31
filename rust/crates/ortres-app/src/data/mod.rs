@@ -41,7 +41,7 @@ use std::sync::{Arc, Mutex};
 
 use ortres_client::connection::{
     AccessToken, ChangeCallback, Connection, ConnectionOptions, ConnectionStatus, RpcError,
-    RpcStream, Session,
+    RpcStream, Session, StandbyRoute,
 };
 use ortres_client::store::{ClientStore, OpenThread, ShellState, ShellStatus};
 use ortres_client::supervisor::reducer::SupervisorConnectionState;
@@ -68,6 +68,10 @@ pub trait EnvironmentTransport: Send + Sync {
         None
     }
     fn open_thread(&self, _thread_id: &str) -> Option<OpenThread> {
+        None
+    }
+    /// The address in use, or being tried.
+    fn address(&self) -> Option<String> {
         None
     }
     /// The session, for requests over HTTP such as attachments. `None` while not connected.
@@ -195,6 +199,10 @@ impl Environment {
         }
     }
 
+    pub fn address(&self) -> Option<String> {
+        self.transport.address()
+    }
+
     pub fn server_config(&self) -> Option<Arc<Value>> {
         self.transport.server_config()
     }
@@ -237,6 +245,10 @@ impl EnvironmentTransport for ConnectedEnvironment {
 
     fn status(&self) -> ConnectionStatus {
         self.connection.status()
+    }
+
+    fn address(&self) -> Option<String> {
+        Some(self.connection.address().to_owned())
     }
 
     fn connection_state(&self) -> Option<SupervisorConnectionState> {
@@ -375,7 +387,18 @@ impl Data {
         address: &str,
         token: &str,
     ) -> Result<Arc<Environment>, DataError> {
-        let connection = Connection::open(
+        self.connect_with_standby(environment_id, address, token, Vec::new())
+    }
+
+    /// Like [`Self::connect`], with further addresses of a saved environment.
+    pub fn connect_with_standby(
+        &self,
+        environment_id: &str,
+        address: &str,
+        token: &str,
+        standby: Vec<StandbyRoute>,
+    ) -> Result<Arc<Environment>, DataError> {
+        let connection = Connection::open_with_standby(
             &self.runtime,
             ConnectionOptions {
                 address: address.to_owned(),
@@ -384,6 +407,7 @@ impl Data {
                     .then(|| environment_id.to_owned()),
                 on_change: Arc::clone(&self.on_change),
             },
+            standby,
         )
         .map_err(|error| DataError::Connect(error.to_string()))?;
         let store = ClientStore::new(&self.runtime, &connection, Arc::clone(&self.on_change));

@@ -256,3 +256,52 @@ fn the_page_shown_picks_the_environment_and_a_request_keeps_it() {
     data.focus(None);
     assert_eq!(data.active_id().as_deref(), Some(LOCAL_ENVIRONMENT));
 }
+
+#[test]
+fn routes_are_kept_in_the_order_they_are_tried() {
+    use ortres_client::connection::AccessToken;
+
+    let token = AccessToken::new("token");
+    let public = "https://ortres.example.com".to_owned();
+    let mut saved = SavedEnvironment::new("id".to_owned(), "Box".to_owned(), public, &token);
+    let lan = "http://192.168.1.20:3773";
+    saved.add_route(lan, &token);
+    saved.add_route(lan, &AccessToken::new("newer"));
+    assert_eq!(
+        saved.addresses().collect::<Vec<_>>(),
+        [lan, "https://ortres.example.com"]
+    );
+    let text = serde_json::to_string(&saved).unwrap();
+    assert!(serde_json::from_str::<SavedEnvironment>(&text).is_ok_and(|read| read == saved));
+    saved.remove_route(lan);
+    saved.remove_route("https://ortres.example.com");
+    assert_eq!(
+        saved.addresses().collect::<Vec<_>>(),
+        ["https://ortres.example.com"]
+    );
+}
+
+#[gpui_kit::test]
+fn a_route_is_removed_and_the_last_one_stays(cx: &mut TestAppContext) {
+    use ortres_client::connection::AccessToken;
+
+    let token = AccessToken::new("token");
+    let first = "http://192.168.1.20:3773";
+    let second = "https://ortres.example.com";
+    let mut saved = SavedEnvironment::new("id".into(), "Box".into(), first.into(), &token);
+    saved.add_route(second, &token);
+    saved.enabled = false;
+    cx.update(|cx| {
+        let mut live = Live::offline();
+        live.saved.put(saved);
+        cx.set_global(live);
+        let addresses = |cx: &App| {
+            let saved = &Live::get(cx).unwrap().saved()[0];
+            saved.addresses().map(str::to_owned).collect::<Vec<_>>()
+        };
+        remove_route(cx, "id", first).unwrap();
+        assert_eq!(addresses(cx), [second]);
+        remove_route(cx, "id", second).unwrap();
+        assert_eq!(addresses(cx), [second]);
+    });
+}
