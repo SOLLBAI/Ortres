@@ -127,6 +127,22 @@ fn update_button_states_follow_the_desktop_update_state() {
 }
 
 #[test]
+fn uninstall_needs_the_exact_phrase_and_runs_once() {
+    let mut model = AboutModel::recorded();
+    let (actions, on_action) = sink();
+    model.set_uninstall_open(true);
+    model.uninstall_text = "uninstall".to_owned();
+    model.confirm_uninstall(&on_action);
+    assert!(actions.lock().unwrap().is_empty());
+    model.uninstall_text = format!(" {UNINSTALL_PHRASE} ");
+    model.confirm_uninstall(&on_action);
+    model.confirm_uninstall(&on_action);
+    model.set_uninstall_open(false);
+    assert!(model.uninstall_open);
+    assert_eq!(*actions.lock().unwrap(), [AboutAction::Uninstall]);
+}
+
+#[test]
 fn licences_filter_counts_search_and_entry_keys_follow_the_shared_logic() {
     let mut model = AboutModel::recorded();
     let LicensesState::Loaded(entries) = model.licenses.clone() else {
@@ -217,6 +233,8 @@ fn every_used_string_exists_in_the_web_sources() {
         "apps/web/src/components/settings/AboutVersionTitle.tsx",
         "apps/web/src/components/settings/SettingsPanels.tsx",
         "apps/web/src/components/settings/SettingsSidebarNav.tsx",
+        "apps/web/src/components/settings/MobileAppSettingsRow.tsx",
+        "apps/web/src/components/settings/UninstallSettingsSection.tsx",
         "apps/web/src/components/settings/settingsSearch.ts",
         "apps/web/src/components/settings/SettingsScopeSentence.tsx",
         "apps/web/src/components/settings/ConnectionsSettings.tsx",
@@ -286,6 +304,24 @@ fn every_used_string_exists_in_the_web_sources() {
         copy::BUNDLE_WEB,
         copy::CONNECT_DISCONNECTED,
         copy::CHECKING_ACCESS,
+        copy::MOBILE_APP,
+        copy::MOBILE_APP_DESCRIPTION,
+        copy::IPHONE_AND_IPAD,
+        copy::ANDROID,
+        copy::DANGER,
+        copy::UNINSTALL,
+        copy::UNINSTALL_DESCRIPTION,
+        copy::UNINSTALL_TITLE,
+        copy::UNINSTALL_BODY,
+        copy::SCANNING_FILES,
+        copy::ITEMS_TO_REMOVE,
+        copy::BACKGROUND_SERVICE,
+        copy::CLI_COMMAND,
+        copy::DEVELOPMENT_MODE,
+        copy::TYPE_TO_CONFIRM,
+        copy::CANCEL,
+        copy::UNINSTALL_COMPLETELY,
+        copy::UNINSTALLING,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -325,6 +361,7 @@ fn renders_the_recorded_about_and_licence_states_in_light_and_dark(cx: &mut Test
         ),
     ];
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         for (_, model) in &models {
             let opening =
                 cx.update(|cx| open_screen(cx, theme.clone(), model.clone(), Arc::new(|_| {})));

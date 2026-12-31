@@ -319,6 +319,7 @@ impl RenderOnce for SettingsUnavailableGroup {
 pub struct SettingsRow {
     id: SharedString,
     title: SharedString,
+    title_suffix: Option<AnyElement>,
     description: Option<SharedString>,
     status: Option<SharedString>,
     control: Option<AnyElement>,
@@ -336,6 +337,7 @@ impl SettingsRow {
         Self {
             id: id.into(),
             title: title.into(),
+            title_suffix: None,
             description: None,
             status: None,
             control: None,
@@ -347,6 +349,12 @@ impl SettingsRow {
             unavailable: false,
             nested: Vec::new(),
         }
+    }
+
+    /// Shown on the title line after the title, such as a version number.
+    pub fn title_suffix(mut self, suffix: impl IntoElement) -> Self {
+        self.title_suffix = Some(suffix.into_any_element());
+        self
     }
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -416,7 +424,8 @@ impl RenderOnce for SettingsRow {
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(cx.theme().foreground)
-            .child(self.title);
+            .child(self.title)
+            .children(self.title_suffix);
         if shows_marker {
             title = title.child(
                 div()
