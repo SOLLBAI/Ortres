@@ -1,0 +1,17 @@
+pub const TITLE: &str = "Ortres Plugins";
+pub const PLUGINS: &str = "Plugins";
+pub const LOADED_FROM: &str = "User-space plugins loaded from {dir}";
+pub const RELOAD: &str = "Reload";
+pub const SOURCE: &str = "Local path, git URL, or github:owner/repo";
+pub const SYMLINK: &str = "Symlink";
+pub const INSTALL: &str = "Install";
+pub const RETRY: &str = "Retry";
+pub const EMPTY: &str = "Drop a folder with plugin.json into {dir} or install one above.";
+pub const SLOTS: &str = "Slots: {slots}";
+pub const EVENTS: &str = "Events: {events}";
+pub const ENABLE: &str = "Enable";
+pub const DISABLE: &str = "Disable";
+pub const REMOVE: &str = "Remove";
+pub const INSTALL_FAILED: &str = "Install failed";
+pub const ACTION_FAILED: &str = "Action failed";
+pub const RELOADED: &str = "Plugins reloaded";

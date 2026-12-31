@@ -445,6 +445,10 @@ impl Palette {
                 window.close_dialog(cx);
                 crate::shell::open_search(mode, window, cx);
             }
+            Run::Plugins => {
+                window.close_dialog(cx);
+                window.defer(cx, crate::screens::plugins::open);
+            }
             Run::NewProject => {
                 window.close_dialog(cx);
                 window.defer(cx, |window, cx| {
