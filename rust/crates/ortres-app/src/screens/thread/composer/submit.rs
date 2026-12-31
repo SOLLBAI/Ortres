@@ -264,7 +264,7 @@ impl Composer {
     /// The checked-out pull request, while the new thread still starts on its branch.
     fn checkout_to_link(&self, project: &str, cx: &App) -> Option<String> {
         let mark = self.checked_out.as_ref()?;
-        let context = self.context.upgrade()?;
+        let context = self.context()?;
         let branch = context.read(cx).new_thread().branch.clone();
         (mark.project == project && branch.as_deref() == Some(mark.branch.as_str()))
             .then(|| mark.url.clone())
