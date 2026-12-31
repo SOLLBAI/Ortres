@@ -12,6 +12,7 @@ use ortres_client::composer_dispatch::{ActiveTurnComposerAction, ComposerDispatc
 use ortres_client::composer_list_continuation::{
     ComposerListEdit, list_continuation_for_enter, list_indent_for_tab, list_outdent_for_tab,
 };
+use ortres_shared::composer_trigger::serialize_composer_file_link;
 use serde_json::Value;
 
 use super::banner::{self, Banner, NoticeCard, Tone};
@@ -21,6 +22,7 @@ use super::popup::PopupKind;
 use super::state::{BoxId, Composer, preference};
 use super::strings as copy;
 use crate::screens::thread::attachments::ATTACH;
+use crate::screens::thread::panel::files::DraggedFile;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::{Appearance, Theme};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, Tooltip};
@@ -97,6 +99,12 @@ impl Composer {
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(colors.ring))
             .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
                 this.drop_files(paths.paths(), window, cx);
+            }))
+            .drag_over::<DraggedFile>(move |style, _, _, _| style.border_color(colors.ring))
+            .on_drop(cx.listener(|this, file: &DraggedFile, window, cx| {
+                let mention = serialize_composer_file_link(&file.path);
+                this.insert(&format!("{mention} "), window, cx);
+                this.focus(window, cx);
             }))
             .child(
                 // The field has a padding of its own, 10 px wide and 8 px high.
