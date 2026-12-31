@@ -420,6 +420,7 @@ impl Composer {
                             .flex_shrink_0()
                             .text_color(colors.muted_foreground),
                         )
+                        .test_support()
                 });
                 let body = is_open.then(|| {
                     div()
@@ -672,7 +673,8 @@ impl Composer {
                     )
                     .child(disabled("queue-saving-edit", IconName::Pencil, copy::EDIT))
                     .child(disabled("queue-saving-remove", IconName::X, copy::REMOVE)),
-            );
+            )
+            .test_support();
         Some(row.into_any_element())
     }
 
