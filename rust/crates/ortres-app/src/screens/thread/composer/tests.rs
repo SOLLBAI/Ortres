@@ -173,3 +173,21 @@ fn the_keys_pick_a_model_and_then_its_effort(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("left escape");
     composer.update(cx, |composer, _| assert!(composer.popup.is_none()));
 }
+
+#[test]
+fn a_handover_joins_what_the_box_holds() {
+    use super::state::handed_text;
+    let record = json!({"kind": "review-comment", "contextId": "review-comment_a", "label": "#7"});
+    let link = "[#7](t3-context://v1/review-comment/review-comment_a)";
+    let records = [record];
+    assert_eq!(handed_text("", "", &records), format!("{link} "));
+    let first = handed_text("Typed", "Explain this pull request.", &records);
+    assert_eq!(
+        first,
+        format!("Typed\n\nExplain this pull request. {link} ")
+    );
+    assert_eq!(
+        handed_text(&first, "Explain this pull request.", &records),
+        first
+    );
+}

@@ -1,6 +1,7 @@
 //! Updates (U8), at the foot of the sidebar: the providers the server can update, and how the
-//! latest update went. The server does the updating, and only after the user confirms. The
-//! native app has no updater of its own, so there is nothing here to download or install.
+//! latest update went. The server does the updating, and only after the user confirms. Above
+//! them stands a new version of the app itself, which `app::update_offer` downloads and installs
+//! on a click.
 
 pub mod rules;
 pub mod strings;
@@ -19,6 +20,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use self::rules::{Candidate, Pill, Tone};
+use crate::app::update_offer::{self, Label, Offer};
 use crate::data::PROVIDERS_MANAGE;
 use crate::live::Live;
 use crate::live::commands::{Question, ask, holds, reason};
@@ -53,7 +55,10 @@ pub struct Updates {
     /// Recorded data is never replaced by the server's.
     fixed: bool,
     hide: Option<(Vec<String>, Task<()>)>,
+    /// The providers are being asked for their versions.
+    checking: bool,
     _live: Option<Subscription>,
+    _app_update: Option<Subscription>,
 }
 
 fn providers(config: Option<&Value>) -> &[Value] {
@@ -74,13 +79,16 @@ impl Updates {
             runs: Vec::new(),
             fixed: false,
             hide: None,
+            checking: false,
             _live: None,
+            _app_update: None,
         }
     }
 
     pub fn new(cx: &mut Context<Self>) -> Self {
         let mut this = Self::empty();
         this._live = Some(cx.observe_global::<Live>(Self::read));
+        this._app_update = Some(cx.observe_global::<Offer>(|_, cx| cx.notify()));
         this.read(cx);
         this
     }
@@ -289,6 +297,64 @@ impl Updates {
             .into_any_element()
     }
 
+    /// `checkProviderUpdates`: the providers' versions are read again.
+    fn check(&mut self, cx: &mut Context<Self>) {
+        self.checking = true;
+        crate::live::call(
+            cx,
+            "server.refreshProviders",
+            json!({}),
+            |this: &mut Self, _, cx| {
+                this.checking = false;
+                cx.notify();
+            },
+        );
+        cx.notify();
+    }
+
+    fn draw_check(&self, cx: &mut Context<Self>) -> IconButton {
+        let label = if self.checking {
+            strings::CHECKING
+        } else {
+            strings::CHECK_FOR_UPDATES
+        };
+        IconButton::new("check-for-updates", IconName::RefreshCw)
+            .label(label)
+            .tooltip(label)
+            .variant(crate::ui::ButtonVariant::GhostMuted)
+            .size(crate::ui::ButtonSize::Icon)
+            .disabled(self.checking || !self.can_manage)
+            .on_click(cx.listener(|this, _, _, cx| this.check(cx)))
+    }
+
+    fn draw_app_update(&self, label: Label, cx: &mut Context<Self>) -> AnyElement {
+        let colors = Theme::installed(cx).colors;
+        let icon = if label.enabled {
+            Icon::new(IconName::Download).size_3p5().into_any_element()
+        } else {
+            Spinner::new("app-update-running").into_any_element()
+        };
+        let row = h_flex()
+            .id("app-update")
+            .w_full()
+            .min_h_7()
+            .gap_2()
+            .px_2()
+            .rounded_lg()
+            .bg(colors.sidebar_control_surface)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .child(icon)
+            .child(label.text.clone());
+        if !label.enabled {
+            return row.into_any_element();
+        }
+        row.control(Role::Button, label.text, cx)
+            .hover(move |row| row.bg(colors.sidebar_row_hover))
+            .on_click(|_, _, cx| update_offer::click(cx))
+            .into_any_element()
+    }
+
     fn draw_offer(&self, candidates: Vec<Candidate>, cx: &mut Context<Self>) -> AnyElement {
         let colors = Theme::installed(cx).colors;
         let label = if candidates.len() == 1 {
@@ -327,17 +393,17 @@ impl Render for Updates {
         } else {
             Vec::new()
         };
-        if pill.is_none() && offered.is_empty() {
-            return div().into_any_element();
-        }
+        let app_update = update_offer::label(cx);
         v_flex()
             .px_2()
             .py_2()
             .gap_1()
+            .children(app_update.map(|label| self.draw_app_update(label, cx)))
             .children(pill.map(|pill| self.draw_pill(pill, cx)))
             .when(!offered.is_empty(), |column| {
                 column.child(self.draw_offer(offered, cx))
             })
+            .child(h_flex().justify_end().child(self.draw_check(cx)))
             .into_any_element()
     }
 }

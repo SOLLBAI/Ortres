@@ -117,6 +117,7 @@ pub struct BranchBar {
     repositories: Option<Entity<Repositories>>,
     /// The workspace menu while it is open.
     workspaces: Option<(Entity<PopupMenu>, Subscription)>,
+    hosts: Option<(Entity<PopupMenu>, Subscription)>,
     _checkout: Option<Subscription>,
     _context: Subscription,
     _keys: Subscription,
@@ -145,6 +146,7 @@ impl BranchBar {
             repositories: None,
             _checkout: None,
             workspaces: None,
+            hosts: None,
             _context: changed,
             _keys: keys,
         };
@@ -666,7 +668,7 @@ impl BranchBar {
         )
     }
 
-    /// The keys that open the two menus of the bar (`BranchToolbar.tsx`).
+    /// The keys that open the menus of the bar (`BranchToolbar.tsx`).
     fn shortcut(&mut self, keystroke: &Keystroke, window: &mut Window, cx: &mut Context<Self>) {
         let held = &keystroke.modifiers;
         let pressed = ModifierState {
@@ -684,6 +686,15 @@ impl BranchBar {
         );
         let is_new = self.place.thread.is_none();
         match command {
+            Some("composer.host") if self.picks_machine() && !self.busy => {
+                let open = self.hosts.is_none();
+                self.open_hosts(open, window, cx);
+            }
+            Some("composer.cycleHost") if self.picks_machine() => {
+                if let Some(next) = self.machines.next().cloned() {
+                    self.choose_machine(next, window, cx);
+                }
+            }
             Some("composer.branch") if !self.busy && self.checkout.is_some() => {
                 let open = self.picker.is_none();
                 self.open_picker(open, window, cx);
@@ -717,6 +728,24 @@ impl BranchBar {
         });
         menu.focus_handle(cx).focus(window, cx);
         self.workspaces = Some((menu, dismissed));
+    }
+
+    fn open_hosts(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if !open {
+            self.hosts = None;
+            return;
+        }
+        let (view, machines) = (cx.entity(), self.machines.clone());
+        let menu = PopupMenu::build(window, cx, move |menu, _, _| {
+            Self::machine_items(menu, &machines, &view)
+        });
+        let dismissed = cx.subscribe(&menu, |this, _, _: &DismissEvent, cx| {
+            this.hosts = None;
+            cx.notify();
+        });
+        menu.focus_handle(cx).focus(window, cx);
+        self.hosts = Some((menu, dismissed));
     }
 
     /// `resolveLockedWorkspaceLabel` for a thread, the choice itself for a new one.
@@ -831,16 +860,28 @@ impl BranchBar {
                 .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx));
             return Some(locked.into_any_element());
         }
-        let (view, machines) = (cx.entity(), self.machines.clone());
-        let picker = KitButton::new("thread-machine-button")
+        let trigger = KitButton::new("thread-machine-button")
             .icon(icon)
             .label(label.clone())
             .tooltip(label)
             .ghost()
             .xsmall()
             .max_w(px(180.))
-            .disabled(self.busy)
-            .dropdown_menu(move |menu, _, _| Self::machine_items(menu, &machines, &view));
+            .disabled(self.busy);
+        let menu = self.hosts.as_ref().map(|(menu, _)| menu.clone());
+        // As the menu button of the kit does it: the menu takes the keys and closes itself.
+        let picker = Popover::new("thread-machine-menu")
+            .appearance(false)
+            .overlay_closable(false)
+            .trigger(trigger)
+            .open(menu.is_some())
+            .on_open_change(cx.listener(|this, open: &bool, window, cx| {
+                this.open_hosts(*open, window, cx);
+            }))
+            .when_some(menu.as_ref(), |popover, menu| {
+                popover.track_focus(&menu.focus_handle(cx))
+            })
+            .content(move |_, _, _| div().children(menu.clone()));
         Some(picker.into_any_element())
     }
 

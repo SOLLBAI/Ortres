@@ -50,6 +50,7 @@ pub fn rail_header(
     let small = || {
         div()
             .text_size(theme.typography.text_3xs)
+            .line_height(px(14.))
             .text_color(theme.colors.muted_foreground)
     };
     div()
@@ -103,8 +104,9 @@ pub fn rail_item<I: Into<ElementId>>(
         .gap_2()
         .rounded(theme.sizes.radius_lg)
         .px_2()
-        .py(px(5.))
+        .py(px(6.))
         .text_xs()
+        .line_height(px(16.))
         .map(|this| {
             if active {
                 this.bg(theme.colors.accent).text_color(words)

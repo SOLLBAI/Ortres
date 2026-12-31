@@ -6,6 +6,8 @@ use gpui_kit::component::empty::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::theme::Theme;
+
 /// Empty state size.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 pub enum EmptySize {
@@ -73,25 +75,55 @@ impl Empty {
 }
 
 impl RenderOnce for Empty {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let (padding, gap) = match self.size {
             EmptySize::Compact => (16., 6.),
             EmptySize::Hero => (48., 16.),
             EmptySize::Default => (28., 10.),
         };
-        let mut header = EmptyHeader::new();
+        let theme = Theme::installed(cx);
+        // The title and description of the web's `Empty` at each size.
+        let (title_size, title_line, words_size, words_line) = match self.size {
+            EmptySize::Compact => (17., 24., 13., 18.),
+            EmptySize::Hero => (30., 36., 14., 20.),
+            EmptySize::Default => (20., 28., 14., 20.),
+        };
+        let mut header = EmptyHeader::new().gap(px(4.));
         if let Some((icon, variant)) = self.media {
             let media_variant = match variant {
                 EmptyMediaVariant::Default => KitEmptyMediaVariant::Default,
                 EmptyMediaVariant::Icon => KitEmptyMediaVariant::Icon,
             };
-            header = header.media(EmptyMedia::new().with_variant(media_variant).child(icon));
+            let below = if self.size == EmptySize::Compact {
+                0.
+            } else {
+                20.
+            };
+            let mut media = EmptyMedia::new().with_variant(media_variant).mb(px(below));
+            if variant == EmptyMediaVariant::Icon {
+                media = media
+                    .size(px(36.))
+                    .rounded(theme.sizes.radius_md)
+                    .border_1()
+                    .border_color(theme.colors.border)
+                    .bg(theme.colors.card);
+            }
+            header = header.media(media.child(icon));
         }
         if let Some(title) = self.title {
-            header = header.title(EmptyTitle::new().child(title));
+            let title = EmptyTitle::new()
+                .text_size(px(title_size))
+                .line_height(px(title_line))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title);
+            header = header.title(title);
         }
         if let Some(description) = self.description {
-            header = header.description(EmptyDescription::new().child(description));
+            let description = EmptyDescription::new()
+                .text_size(px(words_size))
+                .line_height(px(words_line))
+                .child(description);
+            header = header.description(description);
         }
         let empty = KitEmpty::new()
             .header(header)

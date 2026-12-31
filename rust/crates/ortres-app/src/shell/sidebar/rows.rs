@@ -11,11 +11,13 @@ use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::card;
 use super::commands::Op;
 use super::list::{Dot, Entry, ThreadRow};
 use super::menu::{OnPick, Pick, fill, project_entries};
 use super::model::{Section, Status};
 use super::{MINUTE_MS, SidebarView, strings};
+use crate::screens::thread::composer;
 use crate::theme::Theme;
 use crate::ui::{
     BrandIcon, ButtonSize, ButtonVariant, IconButton, InlineButton, InputField, InputSize, Tooltip,
@@ -251,7 +253,7 @@ impl SidebarView {
     }
 
     fn render_folder(
-        &self,
+        &mut self,
         row: Stateful<Div>,
         entry: Entry,
         cx: &mut Context<Self>,
@@ -266,10 +268,13 @@ impl SidebarView {
             root,
             hidden,
             dot,
+            icon,
         } = entry
         else {
             return row.into_any_element();
         };
+        let environment = project_ids.first().map(|id| self.environment_of(id));
+        let icon = self.project_icon(environment.unwrap_or_default(), &icon, cx);
         let theme = &self.theme;
         let name = match dot {
             Some(dot) => format!("{title}{}", dot_label(dot)),
@@ -292,11 +297,7 @@ impl SidebarView {
             .aria_label(name)
             .aria_expanded(!collapsed)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(&key, cx)))
-            .child(
-                Icon::new(IconName::Folder)
-                    .size(px(16.))
-                    .text_color(theme.colors.sidebar_icon_color),
-            )
+            .child(icon)
             .child(
                 div()
                     .flex_1()
@@ -413,9 +414,18 @@ impl SidebarView {
         };
         let click = id.clone();
         let is_woke = thread.woke && thread.status == Status::Ready;
+        let hover = thread.clone();
+        let target = id.clone();
+        let selected = theme.colors.sidebar_row_selected;
         row.role(Role::Button)
+            .tooltip(move |window, cx| card::build(&hover, window, cx))
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(selected))
+            .on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
+                cx.stop_propagation();
+                composer::state::drop_on_thread(&target, paths.paths().to_vec(), cx);
+                this.open(&target, cx);
+            }))
             .aria_label(format!("{}, {label}", thread.title))
-            .aria_selected(open)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_thread_click(&click, event, window, cx);
             }))
@@ -434,6 +444,19 @@ impl SidebarView {
                     })
                     .child(thread.title.clone()),
             )
+            .when(!open && self.unsent.contains(&id), |row| {
+                row.child(
+                    div()
+                        .id("unsent")
+                        .flex_none()
+                        .tooltip(|window, cx| Tooltip::new(strings::UNSENT_DRAFT).build(window, cx))
+                        .child(
+                            Icon::new(IconName::SquarePen)
+                                .size_3()
+                                .text_color(theme.colors.sidebar_muted_foreground),
+                        ),
+                )
+            })
             .when(thread.pinned && thread.section != Section::Snoozed, |row| {
                 row.child(self.icon_button(
                     "unpin",

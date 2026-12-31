@@ -667,6 +667,19 @@ impl MenuView {
             self.refreshing || !self.connected,
             Box::new(|this, _, cx| this.refresh_from_host(false, cx)),
         ));
+        menu = menu
+            .item(item(
+                copy::ASK_A_QUESTION.to_owned(),
+                AssetIcon::MessageCircleQuestionMark,
+                false,
+                Box::new(|this, window, cx| this.ask_in_a_thread(false, window, cx)),
+            ))
+            .item(item(
+                copy::EXPLAIN_THIS.replace("{term}", self.term_short),
+                AssetIcon::BookOpen,
+                false,
+                Box::new(|this, window, cx| this.ask_in_a_thread(true, window, cx)),
+            ));
         if let Some(label) = self.guide {
             menu = menu.item(item(
                 label.to_owned(),

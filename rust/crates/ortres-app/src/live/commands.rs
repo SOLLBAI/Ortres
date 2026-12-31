@@ -12,7 +12,7 @@ use ortres_client::connection::RpcError;
 use ortres_shared::date_parse::date_parse;
 use serde_json::{Value, json};
 
-use super::{Live, call, call_in};
+use super::{Live, call_in};
 use crate::data::{DataError, PermissionStatus};
 use crate::screens::snooze::iso_from_ms;
 

@@ -91,3 +91,7 @@ pub const STACKED_ON: &str = "Stacked on {base}";
 pub const RECEIVES_CHANGES: &str = "receives changes from";
 pub const OPEN_ON_HOST: &str = "Open on host";
 pub const OPEN_ON: &str = "Open on {host}";
+pub const RESOLVE_CONFLICTS: &str = "Resolve conflicts";
+pub const CHECK_OUT: &str = "Check out";
+pub const IN_A_WORKTREE: &str = "In a separate worktree";
+pub const IN_THIS_REPOSITORY: &str = "In this repository";

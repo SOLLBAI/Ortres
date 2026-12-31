@@ -1,13 +1,16 @@
 //! The icon and its menu, on the systems `tray-icon` serves without GTK.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
 use super::TrayCommand;
+use crate::app::update_offer::Label;
 
 const OPEN: &str = "open";
+const UPDATE: &str = "update";
 const QUIT: &str = "quit";
 const TOOLTIP: &str = "Ortres";
 /// The pixels of the desktop app's tray picture, four bytes each, row by row.
@@ -25,7 +28,13 @@ pub enum TrayError {
 }
 
 /// Dropping it takes the icon away.
-pub struct TrayIcon(tray_icon::TrayIcon);
+pub struct TrayIcon {
+    icon: tray_icon::TrayIcon,
+    menu: Menu,
+    /// In the menu only while there is something to say about a new version.
+    update: MenuItem,
+    has_update: Cell<bool>,
+}
 
 fn clicked(event: &TrayIconEvent) -> Option<TrayCommand> {
     matches!(
@@ -42,6 +51,7 @@ fn clicked(event: &TrayIconEvent) -> Option<TrayCommand> {
 fn chosen(event: &MenuEvent) -> Option<TrayCommand> {
     match event.id.as_ref() {
         OPEN => Some(TrayCommand::Open),
+        UPDATE => Some(TrayCommand::Update),
         QUIT => Some(TrayCommand::Quit),
         _ => None,
     }
@@ -59,12 +69,13 @@ impl TrayIcon {
         send: impl Fn(TrayCommand) + Send + Sync + 'static,
     ) -> Result<Self, TrayError> {
         let open = MenuItem::with_id(OPEN, open, true, None);
+        let update = MenuItem::with_id(UPDATE, "", true, None);
         let quit = MenuItem::with_id(QUIT, quit, true, None);
         let menu = Menu::with_items(&[&open, &PredefinedMenuItem::separator(), &quit])?;
         let icon = TrayIconBuilder::new()
             .with_icon(picture()?)
             .with_tooltip(TOOLTIP)
-            .with_menu(Box::new(menu))
+            .with_menu(Box::new(menu.clone()))
             .with_menu_on_left_click(false)
             .build()?;
         let send = Arc::new(send);
@@ -79,13 +90,37 @@ impl TrayIcon {
                 send(command);
             }
         }));
-        Ok(Self(icon))
+        Ok(Self {
+            icon,
+            menu,
+            update,
+            has_update: Cell::new(false),
+        })
     }
 
     /// Whether the user can see it. Windows accepts an icon while its taskbar is not there, and
     /// only changing it tells.
     pub fn is_shown(&self) -> bool {
-        self.0.set_tooltip(Some(TOOLTIP)).is_ok()
+        self.icon.set_tooltip(Some(TOOLTIP)).is_ok()
+    }
+
+    pub fn set_update(&self, label: Option<&Label>) {
+        if let Some(label) = label {
+            self.update.set_text(&label.text);
+            self.update.set_enabled(label.enabled);
+        }
+        if label.is_some() == self.has_update.get() {
+            return;
+        }
+        let changed = if label.is_some() {
+            self.menu.insert(&self.update, 1)
+        } else {
+            self.menu.remove(&self.update)
+        };
+        match changed {
+            Ok(()) => self.has_update.set(label.is_some()),
+            Err(error) => eprintln!("Could not change the tray menu: {error}"),
+        }
     }
 }
 
@@ -120,13 +155,14 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_opens_and_quits() {
+    fn the_menu_opens_updates_and_quits() {
         let choose = |id: &str| {
             chosen(&MenuEvent {
                 id: MenuId::new(id),
             })
         };
         assert_eq!(choose(OPEN), Some(TrayCommand::Open));
+        assert_eq!(choose(UPDATE), Some(TrayCommand::Update));
         assert_eq!(choose(QUIT), Some(TrayCommand::Quit));
         assert_eq!(choose("other"), None);
     }

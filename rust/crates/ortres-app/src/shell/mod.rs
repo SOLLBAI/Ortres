@@ -15,6 +15,7 @@
 //! opens the web app at the same route in the external browser using the F4
 //! base URL.
 
+mod account;
 mod kept;
 pub mod layout;
 pub mod modal;
@@ -38,6 +39,7 @@ pub use kept::Kept;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::{Icon, TitleBar, WindowExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use std::sync::Arc;
@@ -47,6 +49,7 @@ use serde_json::Value;
 
 use crate::app::own_server::{self, OwnServer, Waiting};
 use crate::live::Live;
+use crate::screens::plugins;
 use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::pull_requests::list::PullRequestList;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
@@ -91,6 +94,9 @@ pub struct Shell {
     _notifications: [Subscription; 2],
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
+    account: Entity<account::Account>,
+    plugins: Entity<plugins::Plugins>,
+    _plugins: Subscription,
     /// The settings sidebar, made when Settings first opens.
     settings_nav: Option<Entity<settings_nav::SettingsNav>>,
     /// Holds the keyboard inside the sheet.
@@ -222,6 +228,10 @@ impl Shell {
         let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
         let notifications = notifications::attach(window, cx);
         let updates = cx.new(updates::Updates::new);
+        let account = cx.new(account::Account::new);
+        let plugins = plugins::global(window, cx);
+        // The rail counts them.
+        let _plugins = cx.observe(&plugins, |_, _, cx| cx.notify());
         Self {
             navigator: Navigator::new(Route::parse("/")),
             sidebar_open: true,
@@ -247,6 +257,9 @@ impl Shell {
             _own_server: own_server,
             _notifications: notifications,
             updates,
+            account,
+            plugins,
+            _plugins,
             settings_nav: None,
             sheet_focus: cx.focus_handle(),
             in_sheet: false,
@@ -591,6 +604,8 @@ impl Shell {
             "threadPanel.toggle",
             "workspace.focusNext",
             "workspace.focusPrevious",
+            "composer.host",
+            "composer.cycleHost",
             "composer.branch",
             "composer.workspace",
             "composer.previousWorktree",
@@ -1026,6 +1041,43 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Opens the plugin manager; its badge counts the plugins that run.
+    fn render_plugins_button(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        let count = self.plugins.read(cx).active_count();
+        let icon = Icon::new(IconName::Puzzle)
+            .size_5()
+            .text_color(theme.colors.sidebar_muted_foreground);
+        let button = IconButton::new("rail-plugins", icon)
+            .label(plugins::PLUGINS)
+            .tooltip(plugins::PLUGINS)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Icon)
+            .on_click(|_, window, cx| plugins::open(window, cx));
+        h_flex()
+            .w_full()
+            .justify_center()
+            .child(div().relative().child(button).when(count > 0, |holder| {
+                holder.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .min_w_4()
+                        .h_4()
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .bg(theme.colors.primary)
+                        .text_color(theme.colors.primary_foreground)
+                        .text_size(theme.typography.text_3xs)
+                        .child(count.to_string()),
+                )
+            }))
+            .into_any_element()
+    }
+
     fn render_rail(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let route = self.route().clone();
         let capabilities = self.capabilities;
@@ -1068,6 +1120,12 @@ impl Shell {
             let active = rail::is_active(item.id, &route);
             let label = rail::label_for(item, capabilities);
             let screen = item.screen;
+            // The account draws itself, with its picture. The plugins stand above it.
+            if item.id == "account" {
+                bottom.push(self.render_plugins_button(theme, cx));
+                bottom.push(self.account.clone().into_any_element());
+                continue;
+            }
             let button =
                 IconButton::new(format!("rail-{}", item.id), rail_icon(theme, item, active))
                     .label(label)
@@ -1281,13 +1339,12 @@ impl Shell {
                         h_flex()
                             .items_center()
                             .pl(px(13.))
-                            .gap(px(11.))
                             .h(px(if cfg!(target_os = "macos") {
                                 52.
                             } else {
                                 layout::TITLEBAR_HEIGHT
                             }))
-                            .child(toggle)
+                            .child(div().mr(px(9.)).child(toggle))
                             .child(
                                 h_flex()
                                     .id("sidebar-brand")
@@ -1311,7 +1368,7 @@ impl Shell {
                                             .child(wordmark::small_wordmark(cx).flex_none()),
                                     ),
                             )
-                            .child(h_flex().gap_0p5().child(back).child(forward)),
+                            .child(h_flex().child(back).child(forward)),
                     )
                     .child(v_flex().px_2().gap_1().child(new_thread).child(new_project)),
             )

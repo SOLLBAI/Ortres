@@ -137,6 +137,15 @@ impl Document {
         document
     }
 
+    /// Shows lines that differ only in whitespace as unchanged (`hideWhitespaceChanges`). A
+    /// file's counts stay those of the patch.
+    pub fn hide_whitespace(&mut self) {
+        for index in 0..self.files.len() {
+            let lines = without_whitespace_changes(self, &self.files[index]);
+            self.files[index].lines = lines;
+        }
+    }
+
     fn into_raw(mut self) -> Self {
         let patches: Vec<String> = self
             .sections
@@ -261,6 +270,66 @@ fn may_import(line: &str) -> bool {
 }
 
 /// The lines of `text` and where they are, without their ends.
+/// A block this large is left as it is rather than compared line by line.
+const LARGEST_BLOCK: usize = 4_000_000;
+
+fn without_whitespace_changes(document: &Document, file: &File) -> Vec<Line> {
+    let bare = |line: &Line| -> String {
+        let text = document.text(file, line);
+        text.chars().filter(|ch| !ch.is_whitespace()).collect()
+    };
+    let changed = |line: &Line| matches!(line.kind, LineKind::Added | LineKind::Removed);
+    let mut lines = Vec::with_capacity(file.lines.len());
+    for block in file.lines.chunk_by(|a, b| changed(a) == changed(b)) {
+        let side = |kind: LineKind| -> Vec<(Line, String)> {
+            let held = block.iter().filter(|line| line.kind == kind);
+            held.map(|line| (*line, bare(line))).collect()
+        };
+        let (old, new) = (side(LineKind::Removed), side(LineKind::Added));
+        if old.is_empty() || new.is_empty() || old.len().saturating_mul(new.len()) > LARGEST_BLOCK {
+            lines.extend_from_slice(block);
+            continue;
+        }
+        // The longest run of lines both sides have, from each pair of places to the end.
+        let width = new.len() + 1;
+        let mut common = vec![0_u32; (old.len() + 1) * width];
+        for i in (0..old.len()).rev() {
+            for j in (0..new.len()).rev() {
+                common[i * width + j] = if old[i].1 == new[j].1 {
+                    common[(i + 1) * width + j + 1] + 1
+                } else {
+                    common[(i + 1) * width + j].max(common[i * width + j + 1])
+                };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        let (mut removed, mut added) = (Vec::new(), Vec::new());
+        while i < old.len() || j < new.len() {
+            if i < old.len() && j < new.len() && old[i].1 == new[j].1 {
+                lines.append(&mut removed);
+                lines.append(&mut added);
+                lines.push(Line {
+                    old: old[i].0.old,
+                    kind: LineKind::Context,
+                    ..new[j].0
+                });
+                (i, j) = (i + 1, j + 1);
+            } else if j >= new.len()
+                || (i < old.len() && common[(i + 1) * width + j] >= common[i * width + j + 1])
+            {
+                removed.push(old[i].0);
+                i += 1;
+            } else {
+                added.push(new[j].0);
+                j += 1;
+            }
+        }
+        lines.append(&mut removed);
+        lines.append(&mut added);
+    }
+    lines
+}
+
 fn lines_of(text: &str) -> impl Iterator<Item = (Range<usize>, &str)> {
     let mut start = 0;
     text.split_inclusive('\n').map(move |line| {
@@ -521,6 +590,24 @@ pub(in crate::screens::thread::panel) mod tests {
         let lines = &document.files[0].lines;
         assert_eq!((lines[2].number(true), lines[2].number(false)), (1, 2));
         assert_eq!((lines[1].number(true), lines[1].number(false)), (1, 1));
+    }
+
+    #[test]
+    fn a_change_of_whitespace_reads_as_unchanged() {
+        let mut document = read(
+            "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1,3 +1,3 @@\n-one\n-two\n-three\n+  one\n+2\n+three \n",
+        );
+        document.hide_whitespace();
+        assert_eq!(
+            shown(&document, 0)[1..],
+            [
+                (LineKind::Context, 1, 1, "  one"),
+                (LineKind::Removed, 2, 0, "two"),
+                (LineKind::Added, 0, 2, "2"),
+                (LineKind::Context, 3, 3, "three "),
+            ]
+        );
+        assert_eq!((document.files[0].added, document.files[0].removed), (3, 3));
     }
 
     #[test]

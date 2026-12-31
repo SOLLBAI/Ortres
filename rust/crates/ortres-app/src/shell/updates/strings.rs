@@ -35,3 +35,5 @@ pub const RUN_UNFINISHED: &str = "Provider update did not finish.";
 pub const DISMISS: &str = "Dismiss provider update notice";
 pub const AND: &str = "{first} and {second}";
 pub const AND_LAST: &str = "{items}, and {last}";
+pub const CHECK_FOR_UPDATES: &str = "Check for updates";
+pub const CHECKING: &str = "Checking for updates…";

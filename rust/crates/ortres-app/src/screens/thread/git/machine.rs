@@ -101,6 +101,16 @@ impl Machines {
         self.list.iter().find(|machine| machine.id == self.active)
     }
 
+    /// The one `composer.cycleHost` moves to.
+    pub fn next(&self) -> Option<&Machine> {
+        let at = self
+            .list
+            .iter()
+            .position(|machine| machine.id == self.active);
+        let after = at.map_or(0, |at| at + 1);
+        self.list.get(after % self.list.len().max(1))
+    }
+
     /// `shouldShowEnvironmentIndicator`
     pub fn is_shown(&self) -> bool {
         self.list.len() > 1 || self.current().is_some_and(|machine| !machine.primary)
@@ -267,5 +277,24 @@ mod tests {
         assert!(!machines.is_shown());
         machines.list[0].primary = false;
         assert!(machines.is_shown());
+    }
+
+    #[test]
+    fn cycling_goes_round_the_machines() {
+        let machine = |id: &str| Machine {
+            id: id.to_owned(),
+            label: id.to_owned(),
+            primary: false,
+            kind: String::new(),
+            project_id: None,
+        };
+        let mut machines = Machines {
+            list: vec![machine("a"), machine("b")],
+            active: "a".to_owned(),
+        };
+        assert_eq!(machines.next().map(|next| next.id.as_str()), Some("b"));
+        machines.active = "b".to_owned();
+        assert_eq!(machines.next().map(|next| next.id.as_str()), Some("a"));
+        assert_eq!(Machines::default().next(), None);
     }
 }
