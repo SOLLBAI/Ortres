@@ -1,0 +1,954 @@
+//! The Diagnostics page, built from the shared settings controls.
+
+use std::collections::HashSet;
+
+use gpui_kit::component::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use super::{
+    AccessState, DiagnosticsAction, DiagnosticsModel, OnAction, RESOURCE_HISTORY_WINDOWS, copy,
+    format_bytes, format_cpu_time, format_diagnostics_duration, format_duration_micros,
+    format_process_name, format_process_type, format_rate, visible_server_processes,
+};
+use crate::theme::Theme;
+use crate::ui::{
+    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Dialog, IconButton,
+    SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection,
+};
+
+/// A table column: its heading and width in rems.
+type Column = (&'static str, f32);
+
+pub struct DiagnosticsScreen {
+    theme: Theme,
+    model: DiagnosticsModel,
+    on_action: OnAction,
+    collapsed_processes: HashSet<u64>,
+    background_dialog_open: bool,
+}
+
+impl DiagnosticsScreen {
+    pub fn new(theme: Theme, model: DiagnosticsModel, on_action: OnAction) -> Self {
+        Self {
+            theme,
+            model,
+            on_action,
+            collapsed_processes: HashSet::new(),
+            background_dialog_open: false,
+        }
+    }
+
+    pub fn model(&self) -> &DiagnosticsModel {
+        &self.model
+    }
+
+    /// Refreshes show their section as loading until the data layer answers.
+    fn act(&mut self, action: DiagnosticsAction, cx: &mut Context<Self>) {
+        match action {
+            DiagnosticsAction::RefreshProcesses
+            | DiagnosticsAction::RefreshResources
+            | DiagnosticsAction::RefreshMonitor
+            | DiagnosticsAction::RetryMonitor
+            | DiagnosticsAction::RetryCollector => {
+                self.model.refresh(action.clone(), &self.on_action);
+                match action {
+                    DiagnosticsAction::RefreshProcesses => self.model.processes_loading = true,
+                    DiagnosticsAction::RefreshResources => self.model.history_loading = true,
+                    DiagnosticsAction::RefreshMonitor => self.model.monitor_loading = true,
+                    _ => self.model.monitor_retrying = true,
+                }
+            }
+            other => (self.on_action)(other),
+        }
+        cx.notify();
+    }
+
+    fn set_background(&mut self, changes: &[(&str, Value)], cx: &mut Context<Self>) {
+        self.model.set_background(changes, &self.on_action);
+        cx.notify();
+    }
+
+    fn button(
+        &self,
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        variant: ButtonVariant,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Button {
+        Button::new(id)
+            .label(label)
+            .variant(variant)
+            .size(ButtonSize::Xs)
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
+                    on_click(this, cx);
+                    cx.notify();
+                }),
+            )
+    }
+
+    fn refresh_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        action: DiagnosticsAction,
+        cx: &mut Context<Self>,
+    ) -> IconButton {
+        IconButton::new(id, IconName::RefreshCw)
+            .label(label)
+            .tooltip(label)
+            .variant(ButtonVariant::GhostMuted)
+            .size(ButtonSize::Xs)
+            .on_click(
+                cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
+                    this.act(action.clone(), cx);
+                }),
+            )
+    }
+
+    fn muted(&self, text: impl Into<SharedString>) -> Div {
+        div()
+            .px_4()
+            .py_3()
+            .text_xs()
+            .text_color(self.theme.colors.muted_foreground)
+            .child(text.into())
+    }
+
+    fn error(&self, message: &str) -> Div {
+        div()
+            .px_4()
+            .py_2()
+            .text_xs()
+            .text_color(self.theme.colors.destructive)
+            .child(message.to_owned())
+    }
+
+    /// The grid of figures at the top of a section; "..." stands for a figure not yet read.
+    fn stats(&self, stats: Vec<(&'static str, Option<String>)>) -> Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .children(stats.into_iter().map(|(label, value)| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .px_4()
+                    .py_3()
+                    .min_w(rems(9.0))
+                    .flex_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(self.theme.colors.muted_foreground)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(value.unwrap_or_else(|| "...".to_owned())),
+                    )
+            }))
+    }
+
+    fn pairs(&self, pairs: Vec<(&'static str, String)>) -> Div {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w(rems(16.0))
+            .children(pairs.into_iter().map(|(label, value)| {
+                div()
+                    .flex()
+                    .justify_between()
+                    .gap_3()
+                    .px_4()
+                    .py_1p5()
+                    .text_xs()
+                    .child(
+                        div()
+                            .text_color(self.theme.colors.muted_foreground)
+                            .child(label),
+                    )
+                    .child(div().child(value))
+            }))
+    }
+
+    /// A table that scrolls sideways when the page is narrower than its columns.
+    fn table(
+        &self,
+        id: &'static str,
+        columns: &[Column],
+        rows: Vec<Vec<AnyElement>>,
+    ) -> Stateful<Div> {
+        let width: f32 = columns.iter().map(|(_, width)| width + 0.5).sum();
+        let line = |cells: Vec<AnyElement>| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_4()
+                .py_1p5()
+                .border_t_1()
+                .border_color(self.theme.colors.border)
+                .children(cells.into_iter().zip(columns).map(|(cell, (_, width))| {
+                    div()
+                        .w(rems(*width))
+                        .flex_shrink_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .child(cell)
+                }))
+        };
+        let headings = columns
+            .iter()
+            .map(|(title, _)| title.into_any_element())
+            .collect();
+        div().id(id).overflow_x_scroll().text_xs().child(
+            div()
+                .w(rems(width + 2.0))
+                .child(line(headings).text_color(self.theme.colors.muted_foreground))
+                .children(rows.into_iter().map(line)),
+        )
+    }
+
+    fn resource_monitor(&self, cx: &mut Context<Self>) -> SettingsSection {
+        let snapshot = self.model.monitor.as_ref();
+        let mut header = div().flex().items_center().gap_1();
+        if let Some(snapshot) = snapshot {
+            header = header.child(
+                Badge::new(
+                    "diagnostics-native-status",
+                    format!("{}: {}", copy::NATIVE, snapshot.health.native.status),
+                )
+                .variant(BadgeVariant::Outline),
+            );
+        }
+        if self.model.should_show_retry() {
+            header = header.child(self.button(
+                "diagnostics-retry-monitor",
+                copy::RETRY_MONITOR,
+                ButtonVariant::Outline,
+                |this, cx| this.act(DiagnosticsAction::RetryMonitor, cx),
+                cx,
+            ));
+        }
+        header = header.child(self.refresh_button(
+            "diagnostics-refresh-monitor",
+            copy::REFRESH_RESOURCE_MONITORING,
+            DiagnosticsAction::RefreshMonitor,
+            cx,
+        ));
+        let all = snapshot.map(|snapshot| &snapshot.all_t3);
+        let mut section = SettingsSection::new("diagnostics-monitor", copy::RESOURCE_MONITOR)
+            .header_action(header)
+            .child(
+                SettingsRow::new("diagnostics-footprint", copy::T3_FOOTPRINT)
+                    .description(copy::T3_FOOTPRINT_DESCRIPTION),
+            )
+            .child(self.stats(vec![
+                (
+                    copy::CURRENT_CPU,
+                    all.map(|all| format!("{:.1}%", all.current_cpu_percent)),
+                ),
+                (
+                    copy::RESIDENT_MEMORY,
+                    all.map(|all| format_bytes(all.current_rss_bytes)),
+                ),
+                (
+                    copy::PROCESS_COUNT,
+                    all.map(|all| all.process_count.to_string()),
+                ),
+                (
+                    copy::READ_THROUGHPUT,
+                    all.map(|all| format_rate(all.io_read_bytes_per_second)),
+                ),
+                (
+                    copy::WRITE_THROUGHPUT,
+                    all.map(|all| format_rate(all.io_write_bytes_per_second)),
+                ),
+                (
+                    copy::CPU_SPEED_LIMIT,
+                    snapshot.map(|snapshot| {
+                        snapshot.power.speed_limit_percent.map_or_else(
+                            || copy::UNKNOWN.to_owned(),
+                            |limit| format!("{limit:.0}%"),
+                        )
+                    }),
+                ),
+            ]));
+        if let Some(error) = &self.model.monitor_error {
+            section = section.child(self.error(error));
+        }
+        if let Some(snapshot) = snapshot {
+            let groups = [
+                (copy::BACKEND_AGENTS, &snapshot.backend),
+                (copy::DESKTOP, &snapshot.electron),
+                (copy::MONITOR_OVERHEAD, &snapshot.monitor),
+            ];
+            section = section.child(div().flex().flex_wrap().py_2().children(groups.map(
+                |(title, aggregate)| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w(rems(13.0))
+                        .child(div().px_4().py_1().text_sm().child(title))
+                        .child(self.pairs(vec![
+                            (copy::CPU, format!("{:.1}%", aggregate.current_cpu_percent)),
+                            (copy::MEMORY, format_bytes(aggregate.current_rss_bytes)),
+                            (copy::READ, format_rate(aggregate.io_read_bytes_per_second)),
+                            (
+                                copy::WRITE,
+                                format_rate(aggregate.io_write_bytes_per_second),
+                            ),
+                        ]))
+                },
+            )));
+        }
+        section
+    }
+
+    fn host_collection(&self) -> SettingsSection {
+        let section = SettingsSection::new("diagnostics-host", copy::HOST_COLLECTION);
+        let Some(snapshot) = &self.model.monitor else {
+            return section.child(
+                SettingsRow::new("diagnostics-host-missing", copy::HOST_SIGNALS_MISSING)
+                    .description(copy::HOST_SIGNALS_DESCRIPTION),
+            );
+        };
+        let power = &snapshot.power;
+        let health = &snapshot.health;
+        let mut idle = boolean_state_label(&power.idle, copy::IDLE, copy::ACTIVE);
+        if let Some(seconds) = power.idle_seconds {
+            idle = format!("{idle} · {}s", seconds.round() as i64);
+        }
+        let host = self.pairs(vec![
+            (
+                copy::POWER_SOURCE,
+                boolean_state_label(&power.on_battery, copy::BATTERY, copy::EXTERNAL_POWER),
+            ),
+            (
+                copy::LOW_POWER_MODE,
+                boolean_state_label(&power.low_power_mode, copy::ENABLED, copy::DISABLED),
+            ),
+            (copy::IDLE, idle),
+            (
+                copy::SESSION,
+                if power.suspended {
+                    copy::SUSPENDED.to_owned()
+                } else {
+                    boolean_state_label(&power.locked, copy::LOCKED, copy::UNLOCKED)
+                },
+            ),
+            (copy::THERMAL, state_words(&power.thermal_state)),
+            (copy::MEMORY_PRESSURE, state_words(&power.memory_pressure)),
+            (
+                copy::FREE_MEMORY,
+                format!(
+                    "{} of {}",
+                    format_bytes(power.free_memory_bytes),
+                    format_bytes(power.total_memory_bytes)
+                ),
+            ),
+            (
+                copy::DESKTOP_APP_MEMORY,
+                format_bytes(power.desktop_app_memory_bytes),
+            ),
+        ]);
+        let sidecar = match (&health.sidecar_version, health.sidecar_pid) {
+            (Some(version), Some(pid)) => format!("{version} · PID {pid}"),
+            (Some(version), None) => version.clone(),
+            (None, _) => copy::UNAVAILABLE.to_owned(),
+        };
+        let collection = self.pairs(vec![
+            (copy::NATIVE_MONITOR, state_words(&health.native.status)),
+            (copy::ELECTRON_MAIN, state_words(&health.desktop.status)),
+            (
+                copy::COLLECTION_TIME,
+                format_duration_micros(health.collection_duration_micros),
+            ),
+            (
+                copy::PROCESS_SCAN,
+                format!(
+                    "{}/{} retained",
+                    health.retained_process_count, health.scanned_process_count
+                ),
+            ),
+            (
+                copy::INACCESSIBLE,
+                health.inaccessible_process_count.to_string(),
+            ),
+            (copy::SIDECAR, sidecar),
+            (copy::RESTARTS, health.restart_count.to_string()),
+        ]);
+        section.child(
+            div()
+                .flex()
+                .flex_wrap()
+                .py_2()
+                .child(host)
+                .child(collection),
+        )
+    }
+
+    fn live_processes(&self, cx: &mut Context<Self>) -> SettingsSection {
+        let data = self.model.processes.as_ref();
+        let mut section = SettingsSection::new("diagnostics-processes", copy::LIVE_PROCESSES)
+            .header_action(self.refresh_button(
+                "diagnostics-refresh-processes",
+                copy::REFRESH_PROCESS_DIAGNOSTICS,
+                DiagnosticsAction::RefreshProcesses,
+                cx,
+            ))
+            .child(self.stats(vec![
+                (
+                    copy::CHILD_PROCESSES,
+                    data.map(|data| data.process_count.to_string()),
+                ),
+                (
+                    copy::CPU,
+                    data.map(|data| format!("{:.1}%", data.total_cpu_percent)),
+                ),
+                (
+                    copy::MEMORY,
+                    data.map(|data| format_bytes(data.total_rss_bytes)),
+                ),
+                (
+                    copy::SERVER_PID,
+                    data.map(|data| data.server_pid.to_string()),
+                ),
+            ]));
+        if let Some(error) = self
+            .model
+            .processes_error
+            .as_ref()
+            .or_else(|| data.and_then(|data| data.error.as_ref()))
+        {
+            section = section.child(self.error(error));
+        }
+        let processes = data.map(|data| data.processes.as_slice()).unwrap_or(&[]);
+        let visible = visible_server_processes(processes, &self.collapsed_processes);
+        if visible.is_empty() {
+            return section.child(self.muted(if self.model.processes_loading {
+                copy::LOADING_LIVE_PROCESSES
+            } else {
+                copy::NO_LIVE_PROCESSES
+            }));
+        }
+        let mut rows = Vec::new();
+        for process in visible {
+            let pid = process.pid;
+            let start = process.start_time_ms;
+            let name = format_process_name(&process.command);
+            let collapsed = self.collapsed_processes.contains(&pid);
+            let mut name_cell = div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .pl(rems(process.depth as f32 * 0.75));
+            if !process.child_pids.is_empty() {
+                name_cell = name_cell.child(
+                    IconButton::new(
+                        SharedString::from(format!("toggle-process-{pid}")),
+                        if collapsed {
+                            IconName::ChevronRight
+                        } else {
+                            IconName::ChevronDown
+                        },
+                    )
+                    .label(
+                        if collapsed {
+                            copy::EXPAND
+                        } else {
+                            copy::COLLAPSE
+                        }
+                        .replace("{name}", &name),
+                    )
+                    .variant(ButtonVariant::GhostMuted)
+                    .size(ButtonSize::Xs)
+                    .on_click(cx.listener(
+                        move |this, _: &ClickEvent, _: &mut Window, cx| {
+                            if !this.collapsed_processes.remove(&pid) {
+                                this.collapsed_processes.insert(pid);
+                            }
+                            cx.notify();
+                        },
+                    )),
+                );
+            }
+            let mut signals = div().flex().gap_1();
+            if self.model.can_maintain {
+                for (signal, label) in [("SIGINT", "INT"), ("SIGKILL", "KILL")] {
+                    signals = signals.child(
+                        self.button(
+                            SharedString::from(format!("{signal}-{pid}")),
+                            label,
+                            ButtonVariant::GhostMuted,
+                            move |this, cx| {
+                                this.act(
+                                    DiagnosticsAction::Signal {
+                                        pid,
+                                        start_time_ms: start,
+                                        signal,
+                                    },
+                                    cx,
+                                )
+                            },
+                            cx,
+                        )
+                        .aria_label(copy::SEND_SIGNAL.replace("{signal}", signal)),
+                    );
+                }
+            }
+            rows.push(vec![
+                name_cell.child(name).into_any_element(),
+                format!("{:.1}%", process.cpu_percent).into_any_element(),
+                format_bytes(process.rss_bytes).into_any_element(),
+                process.command.clone().into_any_element(),
+                pid.to_string().into_any_element(),
+                format_process_type(&process).into_any_element(),
+                signals.into_any_element(),
+            ]);
+        }
+        section.child(self.table(
+            "diagnostics-process-table",
+            &[
+                (copy::NAME, 11.0),
+                (copy::CPU, 3.5),
+                (copy::MEMORY, 5.0),
+                (copy::COMMAND, 12.0),
+                (copy::PID, 4.0),
+                (copy::TYPE, 6.0),
+                (copy::KILL, 6.0),
+            ],
+            rows,
+        ))
+    }
+
+    fn resource_history(&self, cx: &mut Context<Self>) -> SettingsSection {
+        let history = self.model.history.as_ref();
+        let mut header = div().flex().items_center().gap_1();
+        for (window_ms, _) in RESOURCE_HISTORY_WINDOWS {
+            header = header.child(self.button(
+                SharedString::from(format!("diagnostics-history-{window_ms}")),
+                window_label(window_ms),
+                if self.model.history_window_ms == window_ms {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::GhostMuted
+                },
+                move |this, cx| {
+                    this.model.history_window_ms = window_ms;
+                    this.act(DiagnosticsAction::SetHistoryWindow(window_ms), cx);
+                },
+                cx,
+            ));
+        }
+        header = header.child(self.refresh_button(
+            "diagnostics-refresh-history",
+            copy::REFRESH_RESOURCE_HISTORY,
+            DiagnosticsAction::RefreshResources,
+            cx,
+        ));
+        let mut section = SettingsSection::new("diagnostics-history", copy::RESOURCE_HISTORY)
+            .header_action(header)
+            .child(self.stats(vec![
+                (
+                    copy::CPU_TIME,
+                    history.map(|history| format_cpu_time(history.total_cpu_seconds_approx)),
+                ),
+                (
+                    copy::SAMPLES,
+                    history.map(|history| history.retained_sample_count.to_string()),
+                ),
+                (
+                    copy::INTERVAL,
+                    history.map(|history| {
+                        if history.sample_interval_ms == 0.0 {
+                            copy::ON_DEMAND.to_owned()
+                        } else {
+                            format_diagnostics_duration(history.sample_interval_ms)
+                        }
+                    }),
+                ),
+                (
+                    copy::PROCESSES,
+                    history.map(|history| history.top_processes.len().to_string()),
+                ),
+            ]));
+        if let Some(error) = self
+            .model
+            .history_error
+            .as_ref()
+            .or_else(|| history.and_then(|history| history.error.as_ref()))
+        {
+            section = section.child(self.error(error));
+        }
+        let processes = history
+            .map(|history| history.top_processes.as_slice())
+            .unwrap_or(&[]);
+        if processes.is_empty() {
+            return section.child(self.muted(if self.model.history_loading {
+                copy::COLLECTING_SAMPLES
+            } else {
+                copy::NO_RESOURCE_SAMPLES
+            }));
+        }
+        let buckets = history
+            .map(|history| history.buckets.as_slice())
+            .unwrap_or(&[]);
+        let max_cpu = buckets
+            .iter()
+            .map(|bucket| bucket.max_cpu_percent)
+            .fold(1.0_f64, f64::max);
+        section = section.child(
+            div()
+                .flex()
+                .items_end()
+                .gap_px()
+                .h(rems(4.0))
+                .px_4()
+                .children(buckets.iter().map(|bucket| {
+                    let share = (bucket.max_cpu_percent / max_cpu).max(0.02);
+                    div()
+                        .flex_1()
+                        .h(relative(share as f32))
+                        .bg(self.theme.colors.primary)
+                })),
+        );
+        let rows = processes
+            .iter()
+            .map(|process| {
+                let name = format_process_name(&process.command);
+                let template = if process.is_server_root {
+                    copy::ROOT_PROCESS
+                } else {
+                    copy::CHILD_PROCESS
+                };
+                vec![
+                    div()
+                        .when(!process.is_server_root, |cell| cell.pl_3())
+                        .child(template.replace("{name}", &name))
+                        .into_any_element(),
+                    format_cpu_time(process.cpu_seconds_approx).into_any_element(),
+                    format!("{:.1}%", process.current_cpu_percent).into_any_element(),
+                    format!("{:.1}%", process.avg_cpu_percent).into_any_element(),
+                    format!("{:.1}%", process.max_cpu_percent).into_any_element(),
+                    format_bytes(process.max_rss_bytes).into_any_element(),
+                    process.command.clone().into_any_element(),
+                    process.pid.to_string().into_any_element(),
+                ]
+            })
+            .collect();
+        section.child(self.table(
+            "diagnostics-history-table",
+            &[
+                (copy::COLUMN_PROCESS, 13.0),
+                (copy::CPU_TIME, 5.0),
+                (copy::CURRENT, 4.0),
+                (copy::AVERAGE, 4.0),
+                (copy::PEAK, 4.0),
+                (copy::MAX_MEM, 5.0),
+                (copy::COMMAND, 12.0),
+                (copy::PID, 4.0),
+            ],
+            rows,
+        ))
+    }
+
+    fn warm_data(&self, cx: &mut Context<Self>) -> SettingsSection {
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(self.button(
+                "diagnostics-drop-warm",
+                copy::DROP_WARM_DATA,
+                ButtonVariant::Outline,
+                |this, cx| this.act(DiagnosticsAction::DropWarmData, cx),
+                cx,
+            ))
+            .child(self.refresh_button(
+                "diagnostics-refresh-warm",
+                copy::REFRESH_WARM_DATA,
+                DiagnosticsAction::RefreshWarmData,
+                cx,
+            ));
+        let counts = copy::WARM_COUNTS
+            .replace("{warm}", &self.model.warm.warm_count.to_string())
+            .replace("{total}", &self.model.warm.atom_count.to_string());
+        let section = SettingsSection::new("diagnostics-warm", copy::WARM_DATA)
+            .header_action(header)
+            .child(
+                SettingsRow::new("diagnostics-warm-counts", counts)
+                    .description(copy::WARM_DATA_DESCRIPTION),
+            );
+        if self.model.warm.groups.is_empty() {
+            return section.child(self.muted(copy::NO_WARM_DATA));
+        }
+        let rows = self
+            .model
+            .warm
+            .groups
+            .iter()
+            .map(|group| {
+                vec![
+                    group.kind.clone().into_any_element(),
+                    group.count.to_string().into_any_element(),
+                    format_diagnostics_duration(group.oldest_idle_ms).into_any_element(),
+                    format_diagnostics_duration(group.next_expiry_ms).into_any_element(),
+                ]
+            })
+            .collect();
+        section.child(self.table(
+            "diagnostics-warm-table",
+            &[
+                (copy::KIND, 14.0),
+                (copy::COUNT, 4.0),
+                (copy::IDLE_COLUMN, 5.0),
+                (copy::EXPIRES_IN, 6.0),
+            ],
+            rows,
+        ))
+    }
+
+    fn background_activity(&self, cx: &mut Context<Self>) -> SettingsSection {
+        let background = &self.model.background;
+        let maintain = self.model.can_maintain;
+        let value = if background.mixed {
+            String::new()
+        } else if background.profile.is_empty() {
+            "balanced".to_owned()
+        } else {
+            background.profile.clone()
+        };
+        let changed = background.mixed || value != "balanced";
+        let mut options = vec![
+            ("balanced", copy::BALANCED),
+            ("performance", copy::PERFORMANCE),
+            ("battery-saver", copy::BATTERY_SAVER),
+        ];
+        if background.mixed {
+            options.insert(0, ("", copy::MIXED));
+        }
+        let profile = Choice::new("diagnostics-background-profile", value.clone())
+            .options(options)
+            .disabled(!maintain)
+            .aria_label(copy::BACKGROUND_PROFILE)
+            .on_pick(
+                cx.listener(|this, value: &SharedString, _: &mut Window, cx| {
+                    if !value.is_empty() {
+                        this.set_background(
+                            &[("backgroundActivityProfile", json!(value.as_ref()))],
+                            cx,
+                        );
+                    }
+                }),
+            );
+        let description = match value.as_str() {
+            "performance" => copy::PERFORMANCE_DESCRIPTION,
+            "battery-saver" => copy::BATTERY_SAVER_DESCRIPTION,
+            "balanced" => copy::BALANCED_DESCRIPTION,
+            _ => copy::BACKGROUND_ACTIVITY_DESCRIPTION,
+        };
+        let mut control = div().flex().items_center().gap_2().child(profile);
+        if maintain {
+            control = control.child(
+                IconButton::new("diagnostics-background-advanced", IconName::Settings)
+                    .label(copy::CONFIGURE_ADVANCED)
+                    .tooltip(copy::CONFIGURE_ADVANCED)
+                    .variant(ButtonVariant::GhostMuted)
+                    .size(ButtonSize::Xs)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
+                        this.background_dialog_open = true;
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut row = SettingsRow::new(
+            "diagnostics-background-row",
+            copy::BACKGROUND_ACTIVITY_SETTING,
+        )
+        .description(description)
+        .control(control);
+        if changed && maintain {
+            let reset = cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
+                this.model.reset_background(&this.on_action);
+                cx.notify();
+            });
+            row = row.reset_action(
+                SettingResetButton::new("diagnostics-background-reset", copy::RESET_BACKGROUND)
+                    .on_click(reset),
+            );
+        }
+        SettingsSection::new("diagnostics-background", copy::BACKGROUND_ACTIVITY).child(row)
+    }
+
+    fn background_dialog(&self, cx: &mut Context<Self>) -> Dialog {
+        let background = &self.model.background;
+        let intervals = [
+            (
+                "git-fetch",
+                copy::GIT_FETCH_INTERVAL,
+                copy::GIT_FETCH_DESCRIPTION,
+                background.git_fetch_seconds,
+                "gitFetchIntervalSeconds",
+            ),
+            (
+                "provider-health",
+                copy::PROVIDER_HEALTH_INTERVAL,
+                copy::PROVIDER_HEALTH_DESCRIPTION,
+                background.provider_health_seconds,
+                "providerHealthIntervalSeconds",
+            ),
+            (
+                "active-host",
+                copy::HOST_POWER_MONITOR,
+                copy::HOST_POWER_DESCRIPTION,
+                background.active_host_power_seconds,
+                "activeHostPowerIntervalSeconds",
+            ),
+            (
+                "idle-host",
+                copy::IDLE_HOST_MONITOR,
+                copy::IDLE_HOST_DESCRIPTION,
+                background.idle_host_power_seconds,
+                "idleHostPowerIntervalSeconds",
+            ),
+        ];
+        let mut body = div().px_6().pb_4().flex().flex_col().gap_3();
+        for (id, label, description, value, key) in intervals {
+            let step = |suffix: &str, sign: &'static str, next: u32, cx: &mut Context<Self>| {
+                self.button(
+                    SharedString::from(format!("{id}-{suffix}")),
+                    sign,
+                    ButtonVariant::Outline,
+                    move |this, cx| this.set_background(&[(key, json!(next))], cx),
+                    cx,
+                )
+            };
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div().flex_1().child(div().text_sm().child(label)).child(
+                            div()
+                                .text_xs()
+                                .text_color(self.theme.colors.muted_foreground)
+                                .child(description),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .child(step("less", "−", value.saturating_sub(5).max(1), cx))
+                            .child(format!("{value} {}", copy::SECONDS))
+                            .child(step("more", "+", value.saturating_add(5), cx)),
+                    ),
+            );
+        }
+        let reset = self.button(
+            "diagnostics-background-reset-all",
+            copy::RESET_ALL,
+            ButtonVariant::Outline,
+            |this, _| this.model.reset_background(&this.on_action),
+            cx,
+        );
+        let done = self.button(
+            "diagnostics-background-done",
+            copy::DONE,
+            ButtonVariant::Default,
+            |this, _| this.background_dialog_open = false,
+            cx,
+        );
+        let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
+            if !*open {
+                this.background_dialog_open = false;
+                cx.notify();
+            }
+        });
+        Dialog::new("diagnostics-background-dialog")
+            .open(true)
+            .title(copy::CONFIGURE_BACKGROUND)
+            .description(copy::BACKGROUND_DIALOG_DESCRIPTION)
+            .on_open_change(move |open, window, cx| close(&open, window, cx))
+            .child(body)
+            .footer(div().flex().justify_end().gap_2().child(reset).child(done))
+    }
+}
+
+/// A state the server sends as a word, such as `nominal`, for people.
+pub(super) fn state_words(state: &str) -> String {
+    let mut characters = state.chars();
+    characters
+        .next()
+        .map(|first| {
+            first.to_uppercase().collect::<String>() + &characters.as_str().replace('-', " ")
+        })
+        .unwrap_or_else(|| copy::UNKNOWN.to_owned())
+}
+
+fn boolean_state_label(value: &str, yes: &'static str, no: &'static str) -> String {
+    match value {
+        "true" => yes.to_owned(),
+        "false" => no.to_owned(),
+        _ => copy::UNKNOWN.to_owned(),
+    }
+}
+
+fn window_label(window_ms: i64) -> &'static str {
+    match window_ms {
+        300_000 => "5m",
+        900_000 => "15m",
+        1_800_000 => "30m",
+        _ => "1h",
+    }
+}
+
+impl Render for DiagnosticsScreen {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut page = SettingsPageContainer::new("settings-diagnostics-page");
+        if self.model.can_read_diagnostics() {
+            page = page
+                .child(self.resource_monitor(cx))
+                .child(self.host_collection())
+                .child(self.live_processes(cx))
+                .child(self.resource_history(cx))
+                .child(self.warm_data(cx))
+                .child(self.background_activity(cx));
+        } else {
+            let message = match &self.model.access {
+                AccessState::Disconnected => copy::CONNECT_ENVIRONMENT.to_owned(),
+                AccessState::Checking => copy::CHECKING_ACCESS.to_owned(),
+                AccessState::Denied(error) => error.clone(),
+                AccessState::Ready => String::new(),
+            };
+            page = page.child(self.muted(message));
+        }
+        let mut root = div().relative().size_full().child(
+            div()
+                .id("settings-diagnostics")
+                .size_full()
+                .overflow_y_scroll()
+                .bg(self.theme.colors.background)
+                .text_color(self.theme.colors.foreground)
+                .child(page),
+        );
+        if self.background_dialog_open {
+            root = root.child(self.background_dialog(cx));
+        }
+        root
+    }
+}
