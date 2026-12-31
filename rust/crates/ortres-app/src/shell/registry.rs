@@ -1315,7 +1315,9 @@ pub fn screen_for_route(route: &Route) -> Option<&'static ScreenSpec> {
         return screen_by_id("C1");
     }
     for screen in SCREENS {
-        if screen.route != "*" && route_matches(screen.route, pathname) {
+        // `/<environmentId>/<threadId>` also fits `/settings/general`; chat was answered above.
+        let is_chat = screen.route.starts_with("/<");
+        if screen.route != "*" && !is_chat && route_matches(screen.route, pathname) {
             return Some(screen);
         }
     }

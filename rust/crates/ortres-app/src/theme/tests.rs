@@ -29,7 +29,7 @@ fn light_and_dark_snapshot() {
     assert_eq!(dark.colors.background, c(0x000000));
     assert_eq!(dark.colors.foreground, c(0xf5f5f5));
     assert_eq!(dark.colors.primary, c(0x346bf1));
-    assert_eq!(dark.colors.muted_foreground, c(0xa3a3a3));
+    assert_eq!(dark.colors.muted_foreground, c(0xa1a1a1));
     assert_eq!(dark.colors.sidebar_foreground, c(0xf1f3f7));
     assert_eq!(dark.colors.terminal_cursor, c(0xb4cbff));
     assert_eq!(dark.sizes.glass_blur_dark, gpui_kit::px(16.0));
@@ -155,9 +155,12 @@ fn blue_orange_diff_uses_blue_additions_and_orange_deletions() {
         DiffColorScheme::BlueOrange,
         &FontPreferences::default(),
     );
-    assert_eq!(theme.diff.addition, c(0x60a5fa));
-    assert_eq!(theme.diff.deletion, c(0xfb923c));
-    assert_eq!(theme.diff.modified_icon, theme.colors.muted_foreground);
+    assert_eq!(theme.diff.addition, c(0x50a2ff));
+    assert_eq!(theme.diff.deletion, c(0xff8904));
+    assert_eq!(
+        theme.diff.modified_icon,
+        theme.colors.muted_foreground.opacity(0.65)
+    );
 }
 
 #[test]
@@ -178,9 +181,9 @@ fn no_other_crate_file_names_a_colour_or_font() {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 for needle in [
                     "rgb(0x",
+                    "parse_hex(",
                     "hsla(",
                     "rgba(",
-                    "\"#",
                     "Inter Variable",
                     "SF Mono",
                     "Segoe UI",
@@ -204,10 +207,10 @@ fn no_other_crate_file_names_a_colour_or_font() {
 fn component_tokens_cover_guest_update_terminal_diff_and_composer_groups() {
     let light = Theme::light();
     let dark = Theme::dark();
-    assert_eq!(light.colors.guest, c(0xd946ef));
-    assert_eq!(dark.colors.guest, c(0xd946ef));
-    assert_eq!(light.colors.guest_foreground, c(0xc026d3));
-    assert_eq!(dark.colors.guest_foreground, c(0xf0abfc));
+    assert_eq!(light.colors.guest, c(0xe12afb));
+    assert_eq!(dark.colors.guest, c(0xe12afb));
+    assert_eq!(light.colors.guest_foreground, c(0xc800de));
+    assert_eq!(dark.colors.guest_foreground, c(0xf4a8ff));
     assert_eq!(
         light.colors.guest_surface,
         mix_srgb(light.colors.guest, 0.14, light.colors.message_surface)
@@ -217,7 +220,7 @@ fn component_tokens_cover_guest_update_terminal_diff_and_composer_groups() {
         mix_srgb(dark.colors.guest, 0.14, dark.colors.message_surface)
     );
     assert_eq!(light.colors.update, light.colors.primary);
-    assert_eq!(dark.colors.update_foreground, c(0x60a5fa));
+    assert_eq!(dark.colors.update_foreground, c(0x50a2ff));
     assert_eq!(light.colors.scrollbar_thumb, c(0xd9d9d9));
     assert_eq!(light.colors.scrollbar_thumb_hover, c(0xbfbfbf));
     assert_eq!(dark.colors.scrollbar_thumb, hsla(0.0, 0.0, 1.0, 0.36));
@@ -335,11 +338,11 @@ fn component_tokens_cover_guest_update_terminal_diff_and_composer_groups() {
         DiffColorScheme::BlueOrange,
         &FontPreferences::default(),
     );
-    assert_eq!(blue.components.diffs.addition_color_override, c(0x60a5fa));
-    assert_eq!(blue.components.diffs.deletion_color_override, c(0xfb923c));
+    assert_eq!(blue.components.diffs.addition_color_override, c(0x50a2ff));
+    assert_eq!(blue.components.diffs.deletion_color_override, c(0xff8904));
     assert_eq!(
         blue.components.diffs.trees_git_added_color_override,
-        c(0x60a5fa)
+        c(0x50a2ff)
     );
 }
 
@@ -367,13 +370,13 @@ fn dark_oled_gray_sidebar_and_titlebar_overrides_match_css() {
     let dark = Theme::dark();
     assert_eq!(dark.colors.background, c(0x000000));
     assert_eq!(dark.colors.card, mix_srgb(c(0x0a0a0a), 0.97, c(0xffffff)));
-    assert_eq!(dark.colors.sidebar, dark.colors.card);
-    assert_eq!(dark.colors.sidebar_row_hover, hsla(0.0, 0.0, 1.0, 0.08));
-    assert_eq!(dark.colors.sidebar_row_active, hsla(0.0, 0.0, 1.0, 0.11));
-    assert_eq!(dark.colors.sidebar_row_selected, hsla(0.0, 0.0, 1.0, 0.07));
-    assert_eq!(dark.colors.sidebar_control_surface, dark.colors.muted);
+    assert_eq!(dark.colors.sidebar, c(0x000000));
+    assert_eq!(dark.colors.sidebar_row_hover, c(0xf1f3f7).opacity(0.08));
+    assert_eq!(dark.colors.sidebar_row_active, c(0xf1f3f7).opacity(0.11));
+    assert_eq!(dark.colors.sidebar_row_selected, c(0xf1f3f7).opacity(0.07));
+    assert_eq!(dark.colors.sidebar_control_surface, c(0x0a0a0a));
     assert_eq!(dark.colors.sidebar_secondary_label, c(0x8f8f8f));
-    assert_eq!(dark.colors.title_bar, dark.colors.card);
+    assert_eq!(dark.colors.title_bar, dark.colors.background);
     assert_eq!(dark.colors.title_bar_border, dark.colors.border);
     assert_eq!(dark.colors.sidebar_border, dark.colors.border);
     assert_eq!(dark.colors.tool_error_icon, c(0xfca5a5));
@@ -692,4 +695,133 @@ fn theme_files_do_not_name_component_colours_outside_theme() {
         found.is_empty(),
         "raw colour/font syntax outside theme: {found:?}"
     );
+}
+
+/// What a browser computes for each token of `apps/web/src/index.css` in light, OLED dark and gray
+/// dark, as `RRGGBBAA`. The sidebar rows are the values inside `[data-app-sidebar]`.
+#[test]
+fn colours_match_what_the_web_app_computes() {
+    let gray = Theme::resolve(
+        Appearance::Dark,
+        DarkStyle::Gray,
+        Contrast::default(),
+        DiffColorScheme::Default,
+        &FontPreferences::default(),
+    );
+    let (light, dark) = (Theme::light().colors, Theme::dark().colors);
+    let gray = gray.colors;
+    let mut wrong = Vec::new();
+    let mut check = |name: &str, colors: [gpui_kit::Hsla; 3], web: [u32; 3]| {
+        for ((color, web), mode) in colors.into_iter().zip(web).zip(["light", "dark", "gray"]) {
+            let color: gpui_kit::Rgba = color.into();
+            let ours = [color.r, color.g, color.b, color.a].map(|part| part * 255.0);
+            let theirs = web.to_be_bytes().map(f32::from);
+            if ours.iter().zip(theirs).any(|(a, b)| (a - b).abs() > 1.5) {
+                wrong.push(format!("{name} in {mode}: {ours:.0?}, web {theirs:.0?}"));
+            }
+        }
+    };
+    macro_rules! web_colors {
+        ($($field:ident $light:literal $dark:literal $gray:literal;)+) => {
+            $(check(
+                stringify!($field),
+                [light.$field, dark.$field, gray.$field],
+                [$light, $dark, $gray],
+            );)+
+        };
+    }
+    web_colors! {
+        background 0xfcfcfcff 0x000000ff 0x0b0b0bff;
+        foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        app_chrome_background 0xfcfcfcff 0x000000ff 0x0b0b0bff;
+        card 0xffffffff 0x111111ff 0x191919ff;
+        card_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        popover 0xffffffff 0x111111ff 0x1d1d1dff;
+        popover_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        surface_raised 0xffffff33 0x111111ff 0x191919ff;
+        primary 0x1b4ed8ff 0x346bf1ff 0x346bf1ff;
+        primary_foreground 0xffffffff 0xffffffff 0xffffffff;
+        secondary 0xfafafaff 0xffffff08 0xffffff08;
+        secondary_foreground 0x27272aff 0xf5f5f5ff 0xf5f5f5ff;
+        muted 0xfafafaff 0xffffff08 0xffffff08;
+        muted_foreground 0x71717bff 0xa1a1a1ff 0xa1a1a1ff;
+        placeholder 0x71717bff 0xa1a1a1ff 0xa1a1a1ff;
+        secondary_label 0x71717bff 0xa1a1a1ff 0xa1a1a1ff;
+        icon_muted 0x71717bff 0xa1a1a1ff 0xa1a1a1ff;
+        accent 0xf4f4f5ff 0xffffff0a 0xffffff0a;
+        accent_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        border 0xe4e4e7ff 0xffffff14 0xffffff14;
+        input 0xd4d4d8ff 0xffffff1c 0xffffff1c;
+        ring 0x1b4ed8ff 0x346bf1ff 0x346bf1ff;
+        message_surface 0xebebedff 0x1e1e1eff 0x1f1f1fff;
+        message_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        message_action 0x1b4ed8ff 0x346bf1ff 0x346bf1ff;
+        message_action_foreground 0xffffffff 0xffffffff 0xffffffff;
+        message_action_hover 0x3160dbff 0x2f60d9ff 0x3061daff;
+        code_background 0xffffffff 0x101010ff 0x181818ff;
+        code_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        terminal_background 0xfafafaff 0x090909ff 0x090909ff;
+        terminal_frame_background 0xf5f5f5ff 0x090909ff 0x090909ff;
+        terminal_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        terminal_cursor 0x26384eff 0xb4cbffff 0xb4cbffff;
+        terminal_selection_background 0x253f6333 0xb4cbff40 0xb4cbff40;
+        toolbar_background 0xfcfcfcff 0x000000ff 0x0b0b0bff;
+        toolbar_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        toolbar_border 0xe4e4e7ff 0xffffff14 0xffffff14;
+        toolbar_control 0xffffffff 0x111111ff 0x1d1d1dff;
+        toolbar_control_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        toolbar_control_hover 0xf4f4f5ff 0xffffff0a 0xffffff0a;
+        sidebar 0xfafafaff 0x000000ff 0x191919ff;
+        sidebar_foreground 0x18181bff 0xf1f3f7ff 0xf1f3f7ff;
+        sidebar_muted_foreground 0x71717bff 0xa3a3a3ff 0xa3a3a3ff;
+        sidebar_control_surface 0xf4f4f5ff 0x0a0a0aff 0x212121ff;
+        sidebar_row_hover 0xfcfcfcff 0xf1f3f714 0xf1f3f714;
+        sidebar_row_active 0xffffffff 0xf1f3f71c 0xf1f3f71c;
+        sidebar_row_selected 0xffffffff 0xf1f3f712 0xf1f3f712;
+        sidebar_border 0xe4e4e7ff 0xffffff14 0xffffff14;
+        sidebar_stage_fade 0xfafafaff 0x000000ff 0x191919ff;
+        title_bar 0xfcfcfcff 0x000000ff 0x0b0b0bff;
+        title_bar_border 0xe4e4e7ff 0xffffff14 0xffffff14;
+        error 0xfb2c36ff 0xfb414aff 0xfb414aff;
+        error_foreground 0xc10007ff 0xff6467ff 0xff6467ff;
+        error_surface 0xfb2c3614 0xfb414a29 0xfb414a29;
+        tool_error_icon 0xfb2c36ff 0xfca5a5ff 0xfca5a5ff;
+        guest 0xe12afbff 0xe12afbff 0xe12afbff;
+        guest_surface 0xead0efff 0x391f3dff 0x3a213eff;
+        scrollbar_thumb 0xd9d9d9ff 0xffffff5c 0xffffff5c;
+        scrollbar_thumb_hover 0xbfbfbfff 0xffffff73 0xffffff73;
+        sidebar_icon_color 0x85868eff 0x8b8b8bff 0x8c8c8cff;
+        sidebar_secondary_label 0x71717bff 0x8f8f8fff 0x8f8f8fff;
+        warning 0xfe9a00ff 0xfe9a00ff 0xfe9a00ff;
+        warning_foreground 0xbb4d00ff 0xffb900ff 0xffb900ff;
+        warning_surface 0xfe9a0014 0xfe9a0029 0xfe9a0029;
+        success 0x00bc7dff 0x00bc7dff 0x00bc7dff;
+        success_foreground 0x007a55ff 0x00d492ff 0x00d492ff;
+        info 0x2b7fffff 0x2b7fffff 0x2b7fffff;
+        info_foreground 0x1447e6ff 0x50a2ffff 0x50a2ffff;
+        guest_foreground 0xc800deff 0xf4a8ffff 0xf4a8ffff;
+        update 0x1b4ed8ff 0x346bf1ff 0x346bf1ff;
+        update_foreground 0x1b4ed8ff 0x50a2ffff 0x50a2ffff;
+        destructive 0xfb2c36ff 0xfb414aff 0xfb414aff;
+        destructive_foreground 0xc10007ff 0xff6467ff 0xff6467ff;
+        contrast_toolbar_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        contrast_toolbar_border 0xe4e4e7ff 0xffffff14 0xffffff14;
+        contrast_toolbar_control_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        contrast_input 0xd4d4d8ff 0xffffff1c 0xffffff1c;
+        contrast_border 0xe4e4e7ff 0xffffff14 0xffffff14;
+        contrast_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        contrast_muted_foreground 0x71717bff 0xa1a1a1ff 0xa1a1a1ff;
+        contrast_placeholder 0x71717bff 0xa1a1a1ff 0xa1a1a1ff;
+        contrast_secondary_label 0x71717bff 0xa1a1a1ff 0xa1a1a1ff;
+        contrast_icon_muted 0x71717bff 0xa1a1a1ff 0xa1a1a1ff;
+        contrast_card_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        contrast_popover_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        contrast_accent_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        contrast_secondary_foreground 0x27272aff 0xf5f5f5ff 0xf5f5f5ff;
+        contrast_message_foreground 0x18181bff 0xf5f5f5ff 0xf5f5f5ff;
+        contrast_sidebar_foreground 0x18181bff 0xf1f3f7ff 0xf1f3f7ff;
+        contrast_sidebar_muted_foreground 0x71717bff 0xa3a3a3ff 0xa3a3a3ff;
+        contrast_sidebar_border 0xe4e4e7ff 0xffffff14 0xffffff14;
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

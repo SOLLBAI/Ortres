@@ -113,14 +113,14 @@ mod tests {
     #[test]
     fn labels_citations_and_context_references() {
         let href = citation_href();
-        let text = format!("before [Where this came from]({href}) after");
+        let text = format!("before [Assistant quote]({href}) after");
         let chips = chip_labels(&text);
         assert_eq!(chips.len(), 1);
         assert_eq!(chips[0].kind, MarkdownChipKind::Citation);
         assert_eq!(chips[0].label, "Where this came from");
         assert_eq!(
             &text[chips[0].start..chips[0].end],
-            format!("[Where this came from]({href})")
+            format!("[Assistant quote]({href})")
         );
         assert_eq!(
             message_with_labels(&text),

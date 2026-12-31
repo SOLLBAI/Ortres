@@ -209,8 +209,8 @@ mod tests {
             "```rust\nlet x = 1;\n```\n\n"
         );
         assert_eq!(
-            serialize_code_block_to_markdown("`inline`\n", None),
-            "````\n`inline`\n````\n\n"
+            serialize_code_block_to_markdown("```\ninner\n```\n", None),
+            "````\n```\ninner\n```\n````\n\n"
         );
     }
 

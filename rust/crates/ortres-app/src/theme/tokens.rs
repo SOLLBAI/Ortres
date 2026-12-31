@@ -732,6 +732,9 @@ fn black(a: f32) -> Hsla {
 
 /// sRGB `color-mix` helper used by contrast borders, guest surfaces and palette-derived colours.
 pub fn mix_srgb(a: Hsla, weight_a: f32, b: Hsla) -> Hsla {
+    if weight_a >= 1.0 {
+        return a;
+    }
     let a: Rgba = a.into();
     let b: Rgba = b.into();
     let weight_b = 1.0 - weight_a;
@@ -795,6 +798,9 @@ fn oklab_to_rgb(lab: [f32; 3], a: f32) -> Rgba {
 }
 
 fn mix_oklab(a: Hsla, weight_a: f32, b: Hsla) -> Hsla {
+    if weight_a >= 1.0 {
+        return a;
+    }
     let a: Rgba = a.into();
     let b: Rgba = b.into();
     let weight_b = 1.0 - weight_a;
@@ -845,7 +851,7 @@ fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast)
         c(0xffffff)
     };
     let primary: Hsla = if dark { c(0x346bf1) } else { c(0x1b4ed8) };
-    let muted_foreground = if dark { c(0xa3a3a3) } else { c(0x71717b) };
+    let muted_foreground = if dark { c(0xa1a1a1) } else { c(0x71717b) };
     let secondary = if dark { white(0.03) } else { c(0xfafafa) };
     let muted = if dark { white(0.03) } else { c(0xfafafa) };
     let accent = if dark { white(0.04) } else { c(0xf4f4f5) };
@@ -862,64 +868,52 @@ fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast)
     let sidebar = if gray {
         c(0x191919)
     } else if dark {
-        card
+        c(0x000000)
     } else {
         c(0xfafafa)
     };
+    let sidebar_foreground = if dark { c(0xf1f3f7) } else { foreground };
     let sidebar_border = border;
     let sidebar_muted_foreground = if dark { c(0xa3a3a3) } else { c(0x71717b) };
     let sidebar_control_surface = if gray {
         c(0x212121)
     } else if dark {
-        muted
+        c(0x0a0a0a)
     } else {
         c(0xf4f4f5)
     };
-    let sidebar_row_hover = if dark { white(0.08) } else { background };
-    let sidebar_row_active = if dark { white(0.11) } else { c(0xffffff) };
-    let sidebar_row_selected = if dark { white(0.07) } else { c(0xffffff) };
+    let sidebar_row = |amount: f32, light: Hsla| {
+        if dark {
+            alpha(sidebar_foreground, amount)
+        } else {
+            light
+        }
+    };
+    let sidebar_row_hover = sidebar_row(0.08, background);
+    let sidebar_row_active = sidebar_row(0.11, c(0xffffff));
+    let sidebar_row_selected = sidebar_row(0.07, c(0xffffff));
     let error = if dark {
         mix_srgb(c(0xfb2c36), 0.9, white(1.0))
     } else {
         c(0xfb2c36)
     };
     let error_foreground = if dark { c(0xff6467) } else { c(0xc10007) };
-    let error_surface = if dark {
-        mix_srgb(c(0xfb2c36), 0.14, c(0x000000))
-    } else {
-        mix_srgb(c(0xfb2c36), 0.1, c(0xffffff))
-    };
-    let warning = if dark {
-        mix_srgb(c(0xfe9a00), 0.9, white(1.0))
-    } else {
-        c(0xfe9a00)
-    };
+    let error_surface = alpha(error, if dark { 0.16 } else { 0.08 });
+    let warning = c(0xfe9a00);
     let warning_foreground = if dark { c(0xffb900) } else { c(0xbb4d00) };
-    let warning_surface = if dark {
-        mix_srgb(c(0xfe9a00), 0.14, c(0x000000))
-    } else {
-        mix_srgb(c(0xfe9a00), 0.1, c(0xffffff))
-    };
-    let success = if dark {
-        mix_srgb(c(0x10b981), 0.9, white(1.0))
-    } else {
-        c(0x10b981)
-    };
-    let success_foreground = if dark { c(0x34d399) } else { c(0x047857) };
-    let info = if dark {
-        mix_srgb(c(0x3b82f6), 0.9, white(1.0))
-    } else {
-        c(0x3b82f6)
-    };
-    let info_foreground = if dark { c(0x60a5fa) } else { c(0x1d4ed8) };
-    let guest_foreground = if dark { c(0xf0abfc) } else { c(0xc026d3) };
+    let warning_surface = alpha(warning, if dark { 0.16 } else { 0.08 });
+    let success = c(0x00bc7d);
+    let success_foreground = if dark { c(0x00d492) } else { c(0x007a55) };
+    let info = c(0x2b7fff);
+    let info_foreground = if dark { c(0x50a2ff) } else { c(0x1447e6) };
+    let guest_foreground = if dark { c(0xf4a8ff) } else { c(0xc800de) };
     // `--guest` stays fuchsia-500 in both modes; only its foreground flips in dark.
-    let guest = c(0xd946ef);
+    let guest = c(0xe12afb);
     let guest_surface = mix_srgb(guest, 0.14, message_surface);
     let scrollbar_thumb = if dark { white(0.36) } else { c(0xd9d9d9) };
     let scrollbar_thumb_hover = if dark { white(0.45) } else { c(0xbfbfbf) };
     let update = primary;
-    let update_foreground = if dark { c(0x60a5fa) } else { primary };
+    let update_foreground = if dark { c(0x50a2ff) } else { primary };
     let terminal_background = if dark {
         mix_srgb(c(0x0a0a0a), 0.94, c(0x000000))
     } else {
@@ -934,17 +928,17 @@ fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast)
     let mut colors = Colors {
         background,
         foreground,
-        app_chrome_background: if dark { sidebar } else { background },
+        app_chrome_background: background,
         card,
         card_foreground: foreground,
         popover,
         popover_foreground: foreground,
-        surface_raised: if dark { popover } else { c(0xffffff) },
+        surface_raised: if dark { card } else { alpha(card, 0.2) },
         primary,
         primary_foreground: c(0xffffff),
         primary_hover: alpha(primary, 0.9),
         secondary,
-        secondary_foreground: foreground,
+        secondary_foreground: if dark { foreground } else { c(0x27272a) },
         muted,
         muted_foreground,
         placeholder: muted_foreground,
@@ -959,7 +953,7 @@ fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast)
         message_foreground: foreground,
         message_action: primary,
         message_action_foreground: c(0xffffff),
-        message_action_hover: alpha(primary, 0.9),
+        message_action_hover: mix_srgb(primary, 0.9, background),
         code_background: mix_srgb(card, 0.9, background),
         code_foreground: foreground,
         terminal_background,
@@ -971,14 +965,14 @@ fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast)
         } else {
             alpha(c(0x253f63), 0.2)
         },
-        toolbar_background: if dark { card } else { c(0xffffff) },
+        toolbar_background: background,
         toolbar_foreground: foreground,
         toolbar_border: border,
-        toolbar_control: if dark { white(0.05) } else { c(0xf4f4f5) },
+        toolbar_control: popover,
         toolbar_control_foreground: foreground,
-        toolbar_control_hover: if dark { white(0.08) } else { c(0xe4e4e7) },
+        toolbar_control_hover: accent,
         sidebar,
-        sidebar_foreground: if dark { c(0xf1f3f7) } else { foreground },
+        sidebar_foreground,
         sidebar_muted_foreground,
         sidebar_control_surface,
         sidebar_row_hover,
@@ -986,7 +980,7 @@ fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast)
         sidebar_row_selected,
         sidebar_border,
         sidebar_stage_fade: sidebar,
-        title_bar: if dark { card } else { c(0xffffff) },
+        title_bar: background,
         title_bar_border: border,
         error,
         error_foreground,
@@ -1024,10 +1018,10 @@ fn colors_for(appearance: Appearance, dark_style: DarkStyle, contrast: Contrast)
         contrast_card_foreground: foreground,
         contrast_popover_foreground: foreground,
         contrast_accent_foreground: foreground,
-        contrast_secondary_foreground: foreground,
+        contrast_secondary_foreground: if dark { foreground } else { c(0x27272a) },
         contrast_message_foreground: foreground,
-        contrast_sidebar_foreground: if dark { c(0xf1f3f7) } else { foreground },
-        contrast_sidebar_muted_foreground: muted_foreground,
+        contrast_sidebar_foreground: sidebar_foreground,
+        contrast_sidebar_muted_foreground: sidebar_muted_foreground,
         contrast_sidebar_border: border,
     };
     recompute_derived(&mut colors, contrast, appearance);
@@ -1180,8 +1174,8 @@ fn diff_colors(appearance: Appearance, scheme: DiffColorScheme, colors: &Colors)
     let dark = appearance == Appearance::Dark;
     match scheme {
         DiffColorScheme::Default => DiffColors {
-            addition: colors.success_foreground,
-            deletion: colors.error_foreground,
+            addition: colors.success,
+            deletion: colors.error,
             addition_foreground: colors.success_foreground,
             deletion_foreground: colors.error_foreground,
             added_icon: colors.success_foreground,
@@ -1192,12 +1186,16 @@ fn diff_colors(appearance: Appearance, scheme: DiffColorScheme, colors: &Colors)
             },
         },
         DiffColorScheme::BlueOrange => DiffColors {
-            addition: if dark { c(0x60a5fa) } else { c(0x2563eb) },
-            deletion: if dark { c(0xfb923c) } else { c(0xea580c) },
-            addition_foreground: if dark { c(0x60a5fa) } else { c(0x2563eb) },
-            deletion_foreground: if dark { c(0xfb923c) } else { c(0xea580c) },
+            addition: if dark { c(0x50a2ff) } else { c(0x155dfc) },
+            deletion: if dark { c(0xff8904) } else { c(0xf54900) },
+            addition_foreground: if dark { c(0x50a2ff) } else { c(0x155dfc) },
+            deletion_foreground: if dark { c(0xff8904) } else { c(0xf54900) },
             added_icon: colors.muted_foreground,
-            modified_icon: colors.muted_foreground,
+            modified_icon: if dark {
+                alpha(colors.muted_foreground, 0.65)
+            } else {
+                colors.muted_foreground
+            },
         },
     }
 }

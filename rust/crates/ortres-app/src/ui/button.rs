@@ -406,7 +406,7 @@ mod tests {
 
         let icon = IconButton::new("search", IconName::Search).label("Search");
         assert_eq!(icon.button.size, ButtonSize::Icon);
-        assert_eq!(icon.button.aria_label.as_deref(), Some("Add"));
+        assert_eq!(icon.button.aria_label.as_deref(), Some("Search"));
 
         let inline = InlineButton::new("reset", "Reset")
             .tone(InlineButtonTone::Destructive)

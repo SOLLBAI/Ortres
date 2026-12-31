@@ -159,6 +159,8 @@ impl RenderOnce for Alert {
     }
 }
 
+type RetryHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
 /// The shared failed state: an error alert with an optional retry action.
 #[derive(IntoElement)]
 pub struct Failed {
@@ -166,7 +168,7 @@ pub struct Failed {
     title: SharedString,
     description: Option<SharedString>,
     retry_label: SharedString,
-    on_retry: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
+    on_retry: Option<RetryHandler>,
 }
 
 impl Failed {
