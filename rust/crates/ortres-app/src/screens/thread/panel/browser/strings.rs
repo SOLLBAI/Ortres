@@ -47,6 +47,9 @@ pub const CLOSE_TOOLBAR: &str = "Close device toolbar";
 pub const EMPTY_TITLE: &str = "No preview yet";
 pub const EMPTY_TEXT: &str = "Type a URL above, or run a dev script. Local servers this thread starts will show up here automatically.";
 pub const LOCAL_SERVERS: &str = "Local servers";
+pub const JUST_NOW: &str = "just now";
+pub const RECENTLY_USED: &str = "Recently used";
+pub const REMOVE_RECENT: &str = "Remove {url} from history";
 pub const LISTENING: &str = "Listening";
 pub const SELECT_SERVER: &str = "Select a live local server to open it in this browser tab.";
 
