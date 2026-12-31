@@ -55,6 +55,10 @@ pub struct Picks {
     /// A `ModelSelection` that the thread does not have yet.
     pub model: Option<Value>,
     pub runtime_mode: Option<String>,
+    /// The models a new thread is sent to, each in a worktree of its own.
+    pub fanout: Option<Vec<Value>>,
+    /// The agent profile a new thread starts as.
+    pub profile: Option<Value>,
     /// The provider whose models the picker lists; `None` for the favorites.
     pub(super) tab: Option<String>,
     pub(super) shows_legacy: bool,
@@ -231,8 +235,54 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.picks.fanout = None;
         self.choose_model(&instance_id, &model, window, cx);
         self.close_popup(window, cx);
+    }
+
+    /// Shift on a model adds it to the ones a new thread is sent to, or takes it out. With one
+    /// left it is an ordinary pick again.
+    pub(super) fn toggle_model(
+        &mut self,
+        instance_id: &str,
+        model: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mut models = self.picks.fanout.clone().unwrap_or_else(|| {
+            let current = self.selection(cx);
+            current.into_iter().collect()
+        });
+        let is_same = |held: &Value| {
+            text(held, "instanceId") == Some(instance_id) && text(held, "model") == Some(model)
+        };
+        match models.iter().position(is_same) {
+            Some(at) => {
+                models.remove(at);
+            }
+            None => models.push(json!({ "instanceId": instance_id, "model": model })),
+        }
+        if models.len() > 1 {
+            self.picks.fanout = Some(models);
+            cx.notify();
+            return;
+        }
+        self.picks.fanout = None;
+        if let Some(left) = models.first()
+            && let (Some(instance_id), Some(model)) =
+                (text(left, "instanceId"), text(left, "model"))
+        {
+            self.choose_model(instance_id, model, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether the model is one of several chosen; `None` while only one can be.
+    pub(super) fn is_fanned_out(&self, instance_id: &str, model: &str) -> Option<bool> {
+        let models = self.picks.fanout.as_ref()?;
+        Some(models.iter().any(|held| {
+            text(held, "instanceId") == Some(instance_id) && text(held, "model") == Some(model)
+        }))
     }
 
     /// Makes this the model, unless it is already.

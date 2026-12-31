@@ -456,3 +456,36 @@ fn renders_the_recorded_screen_in_light_and_dark(cx: &mut TestAppContext) {
     }
     assert!(cx.update(|cx| cx.windows().is_empty()));
 }
+
+#[test]
+fn a_patch_keeps_the_stored_key_and_what_the_dialog_does_not_show() {
+    let stored = json!({
+        "one": { "baseUrl": "http://a.test/v1", "apiKey": "held", "displayName": "One", "extra": 1 }
+    });
+    let patch = json!({ "one": { "baseUrl": "http://b.test/v1", "apiKey": "" }, "two": null });
+    assert_eq!(
+        live::merged_servers(&stored, &patch),
+        json!({
+            "one": { "baseUrl": "http://b.test/v1", "apiKey": "held", "extra": 1 },
+            "two": null,
+        })
+    );
+}
+
+#[test]
+fn reads_the_servers_configuration_and_engines() {
+    let model = live::server_model(&json!({
+        "environment": { "label": "Desk" },
+        "settings": { "inferenceServers": { "one": { "baseUrl": "http://a.test/v1" } } },
+        "inferenceServers": [
+            { "id": "one", "status": "ready", "models": [{ "id": "m", "servedContextWindow": 4096 }] }
+        ],
+    }));
+    assert_eq!(model.servers.len(), 1);
+    assert_eq!(model.snapshots[0].models[0].context_window, Some(4096));
+    let engines = live::engines_model(&json!({
+        "engines": [{ "kind": "ollama", "capabilities": { "canLoadUnload": true } }],
+    }));
+    assert!(engines.engines[0].can_load);
+    assert!(!engines.engines[0].can_delete);
+}

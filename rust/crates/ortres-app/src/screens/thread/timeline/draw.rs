@@ -21,6 +21,7 @@ use super::status::Instead;
 use super::strings;
 use super::view::{LEAD, TimelineView, WorkLoad};
 use super::words::I18n;
+use crate::screens::thread::mcp_view::{cards, sign_in};
 use crate::theme::Theme;
 use crate::ui::markdown::chat_markdown;
 use crate::ui::{
@@ -333,13 +334,29 @@ impl TimelineView {
                 if item.str("type") == Some("error") && item.str("status") == Some("failed") {
                     self.failure(row, cx)
                 } else {
-                    return self.line(&row.key, line);
+                    let notice = self.line(&row.key, line);
+                    let request = sign_in::Request::of(item);
+                    let action = request
+                        .and_then(|request| sign_in::action(id(&row.key, "sign-in"), request, cx));
+                    let Some(action) = action else {
+                        return notice;
+                    };
+                    return div()
+                        .child(notice)
+                        .child(div().pb_2().flex().justify_center().child(action))
+                        .into_any_element();
                 }
             }
             RowKind::Group(group) => self.group(row, group, cx),
             RowKind::Step(step) => self.step(row, step, cx),
             RowKind::Agents(agents) => self.agents(row, agents, cx),
             RowKind::Agent(agent) => self.agent(row, agent, cx),
+            RowKind::Page(page) => {
+                let opened = page.clone();
+                let open = cx.listener(move |this, _, _, cx| this.open_page(&opened, cx));
+                cards::page_card(id(&row.key, "page"), page, &self.theme, open).into_any_element()
+            }
+            RowKind::McpApp(server) => cards::app_card(server, &self.theme).into_any_element(),
             RowKind::Live(label) => self.live(&row.key, label),
             RowKind::Approval(approval) => match &self.composer {
                 Some(composer) => {

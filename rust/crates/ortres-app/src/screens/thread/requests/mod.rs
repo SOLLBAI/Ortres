@@ -1,6 +1,6 @@
 //! Screen C4 (Chat: approve commands, questions). Issue #4154.
 
-mod children;
+pub mod children;
 pub mod respond;
 pub mod state;
 mod strings;
