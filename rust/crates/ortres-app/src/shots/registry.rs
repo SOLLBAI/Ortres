@@ -538,6 +538,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::device_setup,
     },
     ScreenShot {
+        id: "thread-panel-terminal",
+        build: crate::screens::panel_terminal,
+    },
+    ScreenShot {
         id: "thread-panel-diff",
         build: crate::screens::panel_diff,
     },

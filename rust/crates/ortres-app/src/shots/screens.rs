@@ -603,6 +603,7 @@ macro_rules! panel {
 }
 
 panel!(panel_empty, Empty);
+panel!(panel_terminal, Terminal);
 panel!(panel_diff, Diff);
 panel!(panel_diff_split, SplitDiff);
 panel!(panel_files, Files);
