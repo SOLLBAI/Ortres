@@ -1,4 +1,4 @@
-//! Settings → Environments (S2, #4166): the list view of `ConnectionsSettings.tsx`,
+//! Settings → Environments (S2, #4166): `EnvironmentsMap.tsx` and, as a list, `ConnectionsSettings.tsx`,
 //! `SavedEnvironmentRows.tsx`, `LinkedEnvironmentsSettings.tsx` and `LoadBalancingSettings.tsx`.
 //! Ortres Connect is left out because the web app of this fork has no sign-in for it, and SSH
 //! because `ortres-client` has no such transport.
@@ -6,7 +6,10 @@
 mod add;
 mod diagnosis;
 mod link;
+mod linking;
+mod map;
 mod rules;
+mod several;
 pub mod strings;
 
 use std::collections::{HashMap, HashSet};
@@ -32,17 +35,24 @@ use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
     AlertDialog, Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Dialog,
-    IconButton, SettingsPageContainer, SettingsRow, SettingsSection, Switch, SwitchSize,
+    IconButton, SegmentedTab, SegmentedTabs, SettingsPageContainer, SettingsRow, SettingsSection,
+    Switch, SwitchSize,
 };
 
 pub use add::{Added, PairingForm};
-use diagnosis::{Diagnosis, Hop, diagnose, is_unsupported, retrying, security};
-use link::{LinkDialog, Linked, Machine};
+use diagnosis::{
+    Diagnosis, Hop, diagnose, is_unsupported, retrying, route_label, security, waits_for_approval,
+};
+use link::{LinkDialog, Linked};
+use linking::{Back, Machine};
+use map::graph::{self, Outgoing, Phase};
+use map::{FleetMap, listed};
 use rules::{
-    Health, KINDS, Link, Scopes, detected_kind, link_urls, load_preference, machine_kind, mcp_url,
-    offers_links, session_scopes, status,
+    Health, KINDS, Link, LinkState, Scopes, detected_kind, link_urls, load_preference,
+    machine_kind, mcp_url, offers_links, session_scopes, status,
 };
 pub use rules::{PairingFields, address, can_pair, pairing_fields, read_pairing_link};
+use several::{Finished, SeveralDialog};
 use strings as copy;
 
 const ACCESS_READ: &str = "access:read";
@@ -128,6 +138,84 @@ fn places(cx: &App) -> Vec<Place> {
     own.into_iter().chain(saved).collect()
 }
 
+/// `EnvironmentConnectionPhase`
+fn phase(place: &Place) -> Phase {
+    let Some(state) = &place.state else {
+        return match &place.status {
+            Some(ConnectionStatus::Connected) => Phase::Connected,
+            Some(ConnectionStatus::Connecting {
+                last_failure: None, ..
+            }) => Phase::Connecting,
+            Some(ConnectionStatus::Connecting { .. } | ConnectionStatus::Offline { .. }) => {
+                Phase::Reconnecting
+            }
+            Some(ConnectionStatus::AuthenticationNeeded { .. }) => Phase::Failed,
+            Some(ConnectionStatus::Disconnected) | None => Phase::Available,
+        };
+    };
+    match state.phase {
+        SupervisorConnectionPhase::Available => Phase::Available,
+        SupervisorConnectionPhase::Offline => Phase::Offline,
+        SupervisorConnectionPhase::Connecting
+            if state.attempt <= 1 && state.last_failure.is_none() =>
+        {
+            Phase::Connecting
+        }
+        SupervisorConnectionPhase::Connecting | SupervisorConnectionPhase::Backoff => {
+            Phase::Reconnecting
+        }
+        SupervisorConnectionPhase::Connected => Phase::Connected,
+        SupervisorConnectionPhase::Blocked if is_unsupported(state) => Phase::Unsupported,
+        SupervisorConnectionPhase::Blocked => Phase::Failed,
+    }
+}
+
+fn machine_of(place: &Place) -> Machine {
+    let config = place.config.as_deref();
+    let gives_codes = config.is_some_and(|config| {
+        config["environment"]["capabilities"]["peerLinkPairingCodes"] == true
+    });
+    Machine {
+        key: place.key.clone(),
+        environment_id: place.environment_id.clone(),
+        label: place.label.clone(),
+        kind: machine_kind(config),
+        urls: link_urls(config, place.address.as_deref()),
+        is_linked: false,
+        can_mint: place.is_connected() && place.holds(ACCESS_WRITE) && gives_codes,
+        blocked: None,
+        through: None,
+        back: Back::Hidden,
+    }
+}
+
+/// `linkBackOffer`: whether linking to `target` can also link it back. `links` are its own.
+fn link_back(source: &Place, from: &Machine, target: &Place, links: Option<&[Link]>) -> Back {
+    if !source.is_connected() || !target.is_connected() {
+        return Back::Hidden;
+    }
+    let (here, there) = (&source.label, &target.label);
+    if !target.config.as_deref().is_some_and(offers_links) {
+        return Back::Blocked(copy::back_links_off(there));
+    }
+    if !target.holds(ACCESS_WRITE) {
+        return Back::Blocked(copy::back_no_links(there));
+    }
+    if !from.can_mint {
+        return Back::Blocked(copy::back_no_codes(here, there));
+    }
+    if from.urls.is_empty() {
+        return Back::Blocked(copy::back_no_address(here, there));
+    }
+    // Unknown or already there: offering it could replace a working token.
+    let is_free = links.is_some_and(|links| {
+        !links
+            .iter()
+            .any(|it| it.environment_id == source.environment_id && !it.is_expired())
+    });
+    if is_free { Back::Offered } else { Back::Hidden }
+}
+
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -159,6 +247,9 @@ enum Links {
     Failed(String),
 }
 
+/// Below this width there is no room for the map.
+const MAP_WIDTH: f32 = 768.;
+
 /// What a person is asked before it happens.
 #[derive(Clone)]
 enum Question {
@@ -189,6 +280,11 @@ pub struct ConnectionsScreen {
     balance_open: bool,
     adding: Option<(Entity<PairingForm>, Subscription)>,
     linking: Option<(Entity<LinkDialog>, [Subscription; 2])>,
+    several: Option<(Entity<SeveralDialog>, [Subscription; 2])>,
+    /// `None` until a person chooses: the map, where there is room for it.
+    shows_map: Option<bool>,
+    is_map: bool,
+    fleet: Option<(Entity<FleetMap>, [Subscription; 2])>,
     _live: Subscription,
 }
 
@@ -209,6 +305,10 @@ impl ConnectionsScreen {
             balance_open: false,
             adding: None,
             linking: None,
+            several: None,
+            shows_map: None,
+            is_map: false,
+            fleet: None,
             _live: cx.observe_global::<Live>(|this, cx| {
                 this.sync(cx);
                 cx.notify();
@@ -336,6 +436,11 @@ impl ConnectionsScreen {
         );
     }
 
+    /// The details of the map open with the routes shown, so there the set holds the closed ones.
+    fn shows_routes(&self, key: &str) -> bool {
+        self.routes_open.contains(key) != self.is_map
+    }
+
     fn toggle_routes(&mut self, key: &str, cx: &mut Context<Self>) {
         if !self.routes_open.remove(key) {
             self.routes_open.insert(key.to_owned());
@@ -448,8 +553,14 @@ impl ConnectionsScreen {
         );
     }
 
-    fn show_add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let form = cx.new(|cx| PairingForm::new(window, cx));
+    fn show_add(&mut self, host: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let form = cx.new(|cx| {
+            let form = PairingForm::new(window, cx);
+            match host {
+                Some(host) => form.with_host(&host, window, cx),
+                None => form,
+            }
+        });
         let added = cx.subscribe(&form, |this, _, _: &Added, cx| {
             this.adding = None;
             this.notice = Some(Notice::success(copy::ADDED, copy::ADDED_NOTE));
@@ -459,46 +570,212 @@ impl ConnectionsScreen {
         cx.notify();
     }
 
-    fn show_link(&mut self, source: &Place, window: &mut Window, cx: &mut Context<Self>) {
-        let linked = match self.links.get(&source.key) {
-            Some(Links::Loaded(links)) => links.as_slice(),
-            _ => &[],
+    /// `source` as a machine, and the others of this app that it can be linked to.
+    fn machines(&self, source: &Place, cx: &App) -> (Machine, Vec<Machine>) {
+        let places = self.places(cx);
+        let links = |key: &str| match self.links.get(key) {
+            Some(Links::Loaded(links)) => Some(links.as_slice()),
+            _ => None,
         };
-        let machines = self
-            .places(cx)
-            .into_iter()
+        let linked = links(&source.key);
+        let from = machine_of(source);
+        let of = |place: &Place| {
+            let mut machine = machine_of(place);
+            machine.is_linked = linked
+                .unwrap_or_default()
+                .iter()
+                .any(|it| it.environment_id == place.environment_id && !it.is_expired());
+            machine.blocked = if linked.is_none() {
+                Some(copy::NOT_KNOWN)
+            } else if machine.is_linked {
+                Some(copy::ALREADY)
+            } else if !place.is_connected() {
+                Some(copy::NOT_REACHED)
+            } else if !machine.can_mint {
+                Some(copy::NO_CODES)
+            } else {
+                machine.urls.is_empty().then_some(copy::NO_ADDRESS)
+            };
+            machine.back = link_back(source, &from, place, links(&place.key));
+            machine
+        };
+        let mut machines: Vec<Machine> = places
+            .iter()
             .filter(|it| it.key != source.key && it.environment_id != source.environment_id)
-            .map(|it| Machine {
-                is_linked: linked
-                    .iter()
-                    .any(|link| link.environment_id == it.environment_id && !link.is_expired()),
-                can_mint: it.is_connected()
-                    && it.holds(ACCESS_WRITE)
-                    && it.config.as_ref().is_some_and(|config| {
-                        config["environment"]["capabilities"]["peerLinkPairingCodes"] == true
-                    }),
-                urls: link_urls(it.config.as_deref(), it.address.as_deref()),
-                key: it.key,
-                environment_id: it.environment_id,
-                label: it.label,
-            })
+            .map(of)
             .collect();
+        // Machines at the end of another environment's link at full access.
+        for via in &places {
+            if via.key == source.key || !via.shows_links() || !via.holds(ACCESS_WRITE) {
+                continue;
+            }
+            for link in links(&via.key).unwrap_or_default() {
+                let is_usable = matches!(link.state(self.now), LinkState::Reachable(_));
+                if link.access != "full-access"
+                    || !is_usable
+                    || link.environment_id == source.environment_id
+                {
+                    continue;
+                }
+                let through = Some((via.key.clone(), via.label.clone()));
+                let known = machines
+                    .iter_mut()
+                    .find(|it| it.environment_id == link.environment_id);
+                match known {
+                    Some(known) if known.through.is_none() => known.through = through,
+                    Some(_) => {}
+                    None => machines.push(Machine {
+                        key: link.environment_id.clone(),
+                        environment_id: link.environment_id.clone(),
+                        label: link.label.clone(),
+                        kind: "server".to_owned(),
+                        urls: link.urls.clone(),
+                        is_linked: linked
+                            .unwrap_or_default()
+                            .iter()
+                            .any(|it| it.environment_id == link.environment_id && !it.is_expired()),
+                        can_mint: false,
+                        blocked: Some(copy::NOT_REACHED),
+                        through,
+                        back: Back::Hidden,
+                    }),
+                }
+            }
+        }
+        (from, machines)
+    }
+
+    /// `target` is a machine by its environment, with the address its links name.
+    fn show_link(
+        &mut self,
+        source: &Place,
+        target: Option<(String, Option<String>)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (from, machines) = self.machines(source, cx);
         let (key, label) = (source.key.clone(), source.label.clone());
-        let dialog = cx.new(|cx| LinkDialog::new(key.clone(), label, machines, window, cx));
+        let picked = target
+            .as_ref()
+            .and_then(|(id, _)| listed(&machines, id))
+            .map(|it| it.key.clone());
+        let dialog = cx.new(|cx| {
+            let dialog = LinkDialog::new(from, machines, window, cx);
+            match (picked, target) {
+                (Some(key), _) => dialog.pick(&key),
+                (None, Some((_, Some(address)))) => dialog.at(&address, window, cx),
+                _ => dialog,
+            }
+        });
         let events = [
             cx.subscribe(&dialog, |this, _, _: &DismissEvent, cx| {
                 this.linking = None;
                 cx.notify();
             }),
-            cx.subscribe(&dialog, move |this, _, Linked(label), cx| {
+            cx.subscribe(&dialog, move |this, _, linked: &Linked, cx| {
                 this.linking = None;
-                this.notice = Some(Notice::success(copy::linked(label), ""));
+                this.notice = Some(match &linked.back {
+                    None => Notice::success(copy::linked(&linked.label), ""),
+                    Some(Ok(())) => Notice::success(copy::linked_both(&label, &linked.label), ""),
+                    Some(Err(error)) => {
+                        Notice::error(copy::back_failed(&label, &linked.label), error)
+                    }
+                });
                 this.load_links(key.clone(), cx);
+                if linked.back.is_some()
+                    && let Some(target) = &linked.target
+                {
+                    this.load_links(target.clone(), cx);
+                }
                 cx.notify();
             }),
         ];
         self.linking = Some((dialog, events));
         cx.notify();
+    }
+
+    fn show_several(
+        &mut self,
+        source: &Place,
+        picked: &[String],
+        only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (from, mut machines) = self.machines(source, cx);
+        // Those only another machine is linked to need a code each.
+        let places = self.places(cx);
+        machines.retain(|it| places.iter().any(|place| place.key == it.key));
+        let key = source.key.clone();
+        let dialog = cx.new(|_| SeveralDialog::new(from, machines).picked(picked, only));
+        let events = [
+            cx.subscribe(&dialog, |this, _, _: &DismissEvent, cx| {
+                this.several = None;
+                cx.notify();
+            }),
+            cx.subscribe(&dialog, move |this, _, Finished(targets), cx| {
+                this.load_links(key.clone(), cx);
+                for target in targets {
+                    this.load_links(target.clone(), cx);
+                }
+            }),
+        ];
+        self.several = Some((dialog, events));
+        cx.notify();
+    }
+
+    fn show_map(&mut self, places: &[Place], window: &mut Window, cx: &mut Context<Self>) {
+        if self.fleet.is_none() {
+            let map = cx.new(|cx| FleetMap::new(window, cx));
+            let events = [
+                cx.observe(&map, |_, _, cx| cx.notify()),
+                cx.subscribe_in(&map, window, |this, map, wish, window, cx| {
+                    this.grant(map, wish, window, cx);
+                }),
+            ];
+            self.fleet = Some((map, events));
+        }
+        let known = places.iter().map(|place| {
+            let environment = self.on_map(place);
+            (
+                place.environment_id.clone(),
+                place.label.clone(),
+                environment,
+            )
+        });
+        let graph = graph::build(known.collect(), self.now);
+        if let Some((map, _)) = &self.fleet {
+            map.update(cx, |map, _| map.show(graph));
+        }
+    }
+
+    fn on_map(&self, place: &Place) -> graph::Environment {
+        let config = place.config.as_deref();
+        let offers = config.is_some_and(offers_links);
+        let outgoing = if !place.is_connected() {
+            Outgoing::Unknown
+        } else if !offers {
+            Outgoing::Off
+        } else if !place.holds(ACCESS_READ) {
+            Outgoing::Unknown
+        } else {
+            match self.links.get(&place.key) {
+                None | Some(Links::Loading) => Outgoing::Loading,
+                Some(Links::Loaded(links)) => Outgoing::Loaded(links.clone()),
+                Some(Links::Failed(error)) => Outgoing::Failed(error.clone()),
+            }
+        };
+        graph::Environment {
+            key: place.key.clone(),
+            machine: machine_kind(config),
+            phase: phase(place),
+            enabled: place.status.is_some(),
+            waits_for_approval: place.state.as_ref().is_some_and(waits_for_approval),
+            route: place.address.as_deref().map_or("", route_label),
+            outgoing,
+            offers_links: offers,
+            can_write: place.holds(ACCESS_WRITE),
+            has_address: !link_urls(config, place.address.as_deref()).is_empty(),
+        }
     }
 
     fn save_preference(&mut self, key: &'static str, value: Value, cx: &mut Context<Self>) {
@@ -511,19 +788,47 @@ impl ConnectionsScreen {
     fn environments(
         &self,
         places: &[Place],
+        has_room: bool,
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> SettingsSection {
-        let section = SettingsSection::new("environments", copy::ENVIRONMENTS).header_action(
+        let mut section = SettingsSection::new("environments", copy::ENVIRONMENTS).header_action(
             Button::new("environments-add")
                 .icon(IconName::Plus)
                 .label(copy::ADD)
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Xs)
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
-                    this.show_add(window, cx);
+                    this.show_add(None, window, cx);
                 })),
         );
+        if has_room {
+            let this = cx.weak_entity();
+            let tabs = vec![
+                SegmentedTab::new("map", copy::MAP),
+                SegmentedTab::new("list", copy::LIST),
+            ];
+            let chosen = if self.is_map { "map" } else { "list" };
+            section = section.title_action(
+                SegmentedTabs::new("environments-view", tabs, chosen)
+                    .fit(true)
+                    .aria_label(copy::SHOW_AS)
+                    .on_change(move |id, _, cx| {
+                        let shows_map = id == "map";
+                        let _ = this.update(cx, |this, cx| {
+                            this.shows_map = Some(shows_map);
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        if self.is_map
+            && let Some((map, _)) = &self.fleet
+        {
+            let map = map.clone();
+            let details = self.fleet_details(&map, theme, cx);
+            return section.child(map).child(details);
+        }
         let mut saved = places.iter().filter(|it| it.is_saved).peekable();
         if saved.peek().is_none() {
             return section.child(
@@ -555,10 +860,7 @@ impl ConnectionsScreen {
             .flatten()
             .collect();
         let said = said.join(" · ");
-        let (routes, permissions) = (
-            self.routes_open.contains(key),
-            self.permissions_open.contains(key),
-        );
+        let (routes, permissions) = (self.shows_routes(key), self.permissions_open.contains(key));
         let subtitle = div()
             .flex()
             .items_center()
@@ -661,13 +963,18 @@ impl ConnectionsScreen {
         ];
         let progress = progress.into_iter().flatten();
         let toggled = key.clone();
+        let is_waiting = place.state.as_ref().is_some_and(waits_for_approval);
         div()
             .w_full()
             .pl(px(28.))
             .text_xs()
             .child(
                 div()
-                    .text_color(theme.colors.destructive)
+                    .text_color(if is_waiting {
+                        theme.colors.muted_foreground
+                    } else {
+                        theme.colors.destructive
+                    })
                     .child(diagnosis.headline.clone()),
             )
             .child(
@@ -807,7 +1114,7 @@ impl ConnectionsScreen {
                 (!place.holds(SETTINGS_WRITE)).then_some(copy::ICON_REFUSED)
             },
         };
-        let routes = if self.routes_open.contains(&key) {
+        let routes = if self.shows_routes(&key) {
             copy::HIDE_ROUTES
         } else {
             copy::ROUTES
@@ -882,7 +1189,7 @@ impl ConnectionsScreen {
                     .label(copy::LINK)
                     .size(ButtonSize::Xs)
                     .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                        this.show_link(&source, window, cx);
+                        this.show_link(&source, None, window, cx);
                     })),
             );
         }
@@ -1304,9 +1611,18 @@ fn permission_list(is_connected: bool, state: Option<&Permissions>, theme: &Them
 }
 
 impl Render for ConnectionsScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let places = self.places(cx);
+        let has_room = window.viewport_size().width >= px(MAP_WIDTH);
+        let is_map = has_room && self.shows_map.unwrap_or(true);
+        if is_map != self.is_map {
+            self.is_map = is_map;
+            self.routes_open.clear();
+        }
+        if is_map {
+            self.show_map(&places, window, cx);
+        }
         let mut page = SettingsPageContainer::new("connections");
         if let Some(notice) = &self.notice {
             page = page.child(notice.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
@@ -1314,9 +1630,9 @@ impl Render for ConnectionsScreen {
                 cx.notify();
             })));
         }
-        page = page.child(self.environments(&places, &theme, cx));
+        page = page.child(self.environments(&places, has_room, &theme, cx));
         let sources: Vec<&Place> = places.iter().filter(|it| it.shows_links()).collect();
-        for source in &sources {
+        for source in sources.iter().filter(|_| !is_map) {
             page = page.child(self.linked(source, sources.len() > 1, &theme, cx));
         }
         if places.len() > 1 {
@@ -1383,6 +1699,7 @@ impl Render for ConnectionsScreen {
             )
             .children(adding)
             .children(self.linking.as_ref().map(|(dialog, _)| dialog.clone()))
+            .children(self.several.as_ref().map(|(dialog, _)| dialog.clone()))
             .children(question.map(|question| self.question(&question, cx)))
     }
 }
@@ -1467,13 +1784,25 @@ impl ConnectionsScreen {
     }
 
     pub fn with_add(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        self.show_add(window, cx);
+        self.show_add(None, window, cx);
+        self
+    }
+
+    pub fn with_list(mut self) -> Self {
+        self.shows_map = Some(false);
+        self
+    }
+
+    pub fn with_several(mut self, cx: &mut Context<Self>) -> Self {
+        if let Some(source) = self.places(cx).first() {
+            self.show_several(source, &["environment-vps".to_owned()], false, cx);
+        }
         self
     }
 
     pub fn with_link(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
         if let Some(source) = self.places(cx).first() {
-            self.show_link(source, window, cx);
+            self.show_link(source, None, window, cx);
         }
         self
     }

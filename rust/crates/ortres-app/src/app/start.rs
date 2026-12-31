@@ -1,16 +1,39 @@
 //! From the command line to the window: a second start hands over to the first.
 
 use std::error::Error;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::instance::{self, Claim, HANDED_OVER, InstanceError, Request};
 use super::local_server::{Home, Plan, Programs};
+use super::update::{self, Root};
+use super::update_offer;
 use crate::live::Options;
 
-/// Runs the app until the user quits it.
-pub fn start(options: Options) -> Result<ExitCode, Box<dyn Error>> {
+/// Nothing shows what a windowed program prints, so an installed copy writes down why it ended.
+const ERROR_FILE: &str = "app-error.txt";
+
+fn error_file() -> Option<PathBuf> {
+    let (root, _) = Root::of_program(&std::env::current_exe().ok()?)?;
+    Some(root.folder().join(ERROR_FILE))
+}
+
+/// Says why the app ends.
+pub fn report(error: &dyn std::fmt::Display) {
+    eprintln!("{error}");
+    let Some(file) = error_file() else { return };
+    let written = std::fs::write(&file, format!("{error}\n"));
+    // Shortcuts give no arguments. A version on trial is taken back, which needs no message.
+    let is_clicked = std::env::args_os().len() == 1;
+    if written.is_ok() && is_clicked && std::env::var_os(update::STARTED_FILE_ENV).is_none() {
+        update::show_text(&file);
+    }
+}
+
+/// Runs the app until the user quits it. `arguments` are what a restart is given again.
+pub fn start(options: Options, arguments: &[String]) -> Result<ExitCode, Box<dyn Error>> {
     if options.quit {
         instance::quit(Home::of_user(options.home.as_deref())?.folder())?;
         return Ok(ExitCode::SUCCESS);
@@ -40,7 +63,7 @@ pub fn start(options: Options) -> Result<ExitCode, Box<dyn Error>> {
             Ok(Claim::First(instance)) => Some(instance),
             Ok(Claim::HandedOver) => return Ok(ExitCode::from(HANDED_OVER)),
             Err(error @ InstanceError::Silent) => {
-                eprintln!("{error}");
+                report(&error);
                 return Ok(ExitCode::from(HANDED_OVER));
             }
             Err(error) => return Err(error.into()),
@@ -53,7 +76,17 @@ pub fn start(options: Options) -> Result<ExitCode, Box<dyn Error>> {
     {
         eprintln!("Another start will not find this one: {error}");
     }
-    crate::run(options, plan, requests);
+    if let Some(file) = error_file() {
+        let _ = std::fs::remove_file(file);
+    }
+    let updates = update::start();
+    crate::run(options, plan, updates.clone(), requests);
     drop(instance);
+    // Only now can the new version be the one copy that runs.
+    if update_offer::restart_asked()
+        && let Some(updates) = updates
+    {
+        updates.restart(arguments)?;
+    }
     Ok(ExitCode::SUCCESS)
 }

@@ -1,15 +1,14 @@
 //! The dialog that links one environment to another: `LinkEnvironmentDialog` in
 //! `LinkedEnvironmentsSettings.tsx`.
 
-use std::time::Duration;
-
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ortres_client::connection::HttpError;
 use serde_json::{Value, json};
 
+use super::linking::{Back, Machine, destination, link, mint};
 use super::rules::link_destination;
+use super::several::back_choice;
 use super::strings as copy;
 use crate::data::DataError;
 use crate::live;
@@ -18,37 +17,45 @@ use crate::ui::input::{InputField, input_state};
 use crate::ui::{Alert, AlertVariant, Button, ButtonVariant, Choice, Dialog};
 
 const ANOTHER: &str = "another-address";
-const MINT_TIMEOUT: Duration = Duration::from_secs(8);
 
-/// A machine to link to.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Machine {
-    /// The name this app has for its connection.
-    pub key: String,
-    pub environment_id: String,
+/// The link is made.
+pub struct Linked {
     pub label: String,
-    pub urls: Vec<String>,
-    pub is_linked: bool,
-    /// This app is connected there and may ask it for a pairing code.
-    pub can_mint: bool,
+    /// The connection of the machine, when this app has one.
+    pub target: Option<String>,
+    /// What became of the link back, when one was asked for.
+    pub back: Option<Result<(), String>>,
 }
 
-pub struct Linked(pub String);
-
 pub struct LinkDialog {
-    /// The connection whose agents get the link.
-    source: String,
-    source_label: String,
+    /// The environment whose agents get the link.
+    source: Machine,
     machines: Vec<Machine>,
     choice: Option<String>,
     address: Entity<InputState>,
     code: Entity<InputState>,
     access: SharedString,
+    also_back: bool,
     error: Option<SharedString>,
     is_busy: bool,
     /// Machines that gave no code, so the dialog asks for one.
     refused: Vec<String>,
+    /// Machines another environment could get no code from.
+    refused_through: Vec<String>,
     _events: [Subscription; 2],
+}
+
+/// Where the pairing code comes from.
+enum Code {
+    Typed(String),
+    Mint(String),
+    Through { via: String, label: String },
+}
+
+enum Answer {
+    Linked(Linked),
+    NoCode,
+    NoCodeThrough { via: String },
 }
 
 impl EventEmitter<DismissEvent> for LinkDialog {}
@@ -56,8 +63,7 @@ impl EventEmitter<Linked> for LinkDialog {}
 
 impl LinkDialog {
     pub fn new(
-        source: String,
-        source_label: String,
+        source: Machine,
         machines: Vec<Machine>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -74,17 +80,33 @@ impl LinkDialog {
         let choice = machines.is_empty().then(|| ANOTHER.to_owned());
         Self {
             source,
-            source_label,
             machines,
             choice,
             address,
             code,
             access: "approval-required".into(),
+            also_back: false,
             error: None,
             is_busy: false,
             refused: Vec::new(),
+            refused_through: Vec::new(),
             _events: events,
         }
+    }
+
+    /// Opens with this machine chosen.
+    pub fn pick(mut self, key: &str) -> Self {
+        self.choice = Some(key.to_owned());
+        self
+    }
+
+    /// Opens for a machine this app has no entry for.
+    pub fn at(mut self, address: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        self.choice = Some(ANOTHER.to_owned());
+        let address = address.to_owned();
+        self.address
+            .update(cx, |state, cx| state.set_value(address, window, cx));
+        self
     }
 
     fn machine(&self) -> Option<&Machine> {
@@ -104,11 +126,21 @@ impl LinkDialog {
                 .is_some_and(|it| it.can_mint && !self.refused.contains(&it.key))
     }
 
+    /// This app's own session there comes first: it needs no third machine.
+    fn through(&self) -> Option<&(String, String)> {
+        let machine = self.machine().filter(|_| !self.can_mint())?;
+        let is_refused = self.refused_through.contains(&machine.key);
+        machine.through.as_ref().filter(|_| !is_refused)
+    }
+
     fn typed(&self, state: &Entity<InputState>, cx: &App) -> String {
         state.read(cx).value().trim().to_owned()
     }
 
     fn is_ready(&self, cx: &App) -> bool {
+        if self.through().is_some() {
+            return true;
+        }
         self.choice.is_some()
             && (!self.needs_address() || !self.typed(&self.address, cx).is_empty())
             && (self.can_mint() || !self.typed(&self.code, cx).is_empty())
@@ -121,83 +153,130 @@ impl LinkDialog {
         self.is_busy = true;
         self.error = None;
         cx.notify();
-        let mut input = json!({ "access": self.access.as_ref() });
-        match self.machine() {
-            Some(machine) if !machine.urls.is_empty() => {
-                input["url"] = json!(machine.urls[0]);
-                if machine.urls.len() > 1 {
-                    input["alternateUrls"] = json!(machine.urls[1..]);
-                }
-                input["expectedEnvironmentId"] = json!(machine.environment_id);
-                input["expectedLabel"] = json!(machine.label);
-            }
-            _ => input["url"] = json!(self.typed(&self.address, cx)),
-        }
-        match self.machine().filter(|_| self.can_mint()) {
-            Some(machine) => self.mint(machine.key.clone(), input, cx),
-            None => {
-                input["pairingCode"] = json!(self.typed(&self.code, cx));
-                self.link(input, cx);
-            }
-        }
-    }
-
-    /// `createPeerPairingCodeCommand`: a code from the other machine that only makes this link.
-    fn mint(&mut self, machine: String, mut input: Value, cx: &mut Context<Self>) {
         let access = self.access.to_string();
-        let body = json!({ "label": "Ortres link", "access": access, "purpose": "peer-link" });
-        let key = machine.clone();
+        let machine = self.machine().cloned();
+        let input = match &machine {
+            // A typed address links alone: only this app's own addresses name a machine.
+            Some(machine) if !machine.urls.is_empty() => destination(machine, &access),
+            _ => json!({ "url": self.typed(&self.address, cx), "access": access }),
+        };
+        let code = match (&machine, self.through()) {
+            (_, Some((via, label))) => Code::Through {
+                via: via.clone(),
+                label: label.clone(),
+            },
+            (Some(machine), None) if self.can_mint() => Code::Mint(machine.key.clone()),
+            _ => Code::Typed(self.typed(&self.code, cx)),
+        };
+        let source = self.source.clone();
+        let is_back_asked = self.also_back;
+        let target = machine.clone();
         live::run(
             cx,
             move |data| async move {
-                let session = data
-                    .environment(Some(&key))?
-                    .session()
-                    .ok_or(DataError::NotConnected)?;
-                let answer: Result<Value, HttpError> = session
-                    .http()
-                    .post(&["api", "auth", "pairing-token"], &body, MINT_TIMEOUT)
-                    .await;
-                Ok(answer)
-            },
-            move |this: &mut Self, result, cx| {
-                let minted = result.ok().and_then(Result::ok).filter(|minted| {
-                    minted["purpose"] == "peer-link" && minted["access"] == access.as_str()
-                });
-                let code = minted.and_then(|it| it["credential"].as_str().map(str::to_owned));
+                let mut input = input;
                 match code {
-                    Some(code) => {
-                        input["pairingCode"] = json!(code);
-                        this.link(input, cx);
-                    }
-                    None => {
-                        this.is_busy = false;
-                        this.refused.push(machine);
-                        this.error = Some(copy::NO_CODE.into());
-                        cx.notify();
+                    Code::Typed(code) => input["pairingCode"] = json!(code),
+                    Code::Mint(key) => match mint(&data, &key, &access).await {
+                        Some(code) => input["pairingCode"] = json!(code),
+                        None => return Ok(Answer::NoCode),
+                    },
+                    Code::Through { via, label } => {
+                        let environment = machine.as_ref().map(|it| &it.environment_id);
+                        let asked = json!({ "environmentId": environment, "access": access });
+                        let answer = data.call(Some(&via), "peerLinks.pairLink", asked).await;
+                        match answer.ok().and_then(|it| from_answer(&it, &access)) {
+                            Some(paired) => input = paired,
+                            None => return Ok(Answer::NoCodeThrough { via: label }),
+                        }
                     }
                 }
+                let made = data
+                    .call(Some(&source.key), "peerLinks.link", input)
+                    .await?;
+                // A typed address can answer as another machine: that one gets no link back.
+                let back = match &machine {
+                    Some(machine)
+                        if is_back_asked
+                            && machine.back == Back::Offered
+                            && made["environmentId"] == machine.environment_id.as_str() =>
+                    {
+                        let back = link(&data, &machine.key, &source, &access).await;
+                        Some(back.map_err(|failure| failure.text()))
+                    }
+                    _ => None,
+                };
+                Ok(Answer::Linked(Linked {
+                    label: made["label"].as_str().unwrap_or_default().to_owned(),
+                    target: machine.map(|it| it.key),
+                    back,
+                }))
             },
-        );
-    }
-
-    fn link(&mut self, input: Value, cx: &mut Context<Self>) {
-        let source = self.source.clone();
-        live::run(
-            cx,
-            move |data| async move { data.call(Some(&source), "peerLinks.link", input).await },
-            |this: &mut Self, result, cx| {
+            move |this: &mut Self, result: Result<Answer, DataError>, cx| {
                 this.is_busy = false;
+                let key = target.map(|it| it.key);
                 match result {
-                    Ok(link) => cx.emit(Linked(
-                        link["label"].as_str().unwrap_or_default().to_owned(),
-                    )),
+                    Ok(Answer::Linked(linked)) => cx.emit(linked),
+                    Ok(Answer::NoCode) => {
+                        this.refused.extend(key);
+                        this.error = Some(copy::NO_CODE.into());
+                    }
+                    Ok(Answer::NoCodeThrough { via }) => {
+                        this.refused_through.extend(key);
+                        this.error = Some(copy::no_code_through(&via).into());
+                    }
                     Err(error) => this.error = Some(error.to_string().into()),
                 }
                 cx.notify();
             },
         );
     }
+}
+
+/// What `peerLinks.pairLink` got from the machine, as the input that links to it.
+fn from_answer(answer: &Value, access: &str) -> Option<Value> {
+    let urls = answer["urls"].as_array().filter(|it| !it.is_empty())?;
+    if answer["type"] != "credential" {
+        return None;
+    }
+    let mut input = json!({
+        "url": urls[0],
+        "expectedEnvironmentId": answer["environmentId"],
+        "expectedLabel": answer["label"],
+        "pairingCode": answer["credential"],
+        "access": access,
+    });
+    if urls.len() > 1 {
+        input["alternateUrls"] = json!(urls[1..]);
+    }
+    Some(input)
+}
+
+/// `LinkAccessPicker`: what agents may do on the other machine.
+pub fn access_picker(
+    access: &SharedString,
+    is_disabled: bool,
+    theme: &Theme,
+    on_pick: impl Fn(&SharedString, &mut App) + 'static,
+) -> Div {
+    let meaning = copy::ACCESS
+        .iter()
+        .find(|(value, _, _)| *value == access.as_ref())
+        .map_or("", |(_, _, meaning)| meaning);
+    labelled(copy::ACCESS_QUESTION)
+        .child(
+            Choice::new("link-access", access.clone())
+                .options(copy::ACCESS.map(|(value, label, _)| (value, label)))
+                .disabled(is_disabled)
+                .aria_label(copy::ACCESS_QUESTION)
+                .on_pick(move |access, _, cx| on_pick(access, cx)),
+        )
+        .child(
+            div()
+                .text_xs()
+                .text_color(theme.colors.muted_foreground)
+                .child(format!("{meaning} {}", copy::ACCESS_NOTE)),
+        )
 }
 
 fn labelled(label: &'static str) -> Div {
@@ -241,6 +320,8 @@ impl Render for LinkDialog {
                             let key = Some(key.to_string()).filter(|key| !key.is_empty());
                             picked.update(cx, |this, cx| {
                                 this.choice = key;
+                                // The tick names one machine and does not carry over.
+                                this.also_back = false;
                                 cx.notify();
                             });
                         }),
@@ -250,7 +331,11 @@ impl Render for LinkDialog {
         if machine.as_ref().is_some_and(|it| it.is_linked) {
             body = body.child(note(copy::ALREADY_LINKED.into()));
         }
-        if self.needs_address() {
+        let through = self.through().map(|it| it.1.clone());
+        if let (Some(via), Some(machine)) = (&through, &machine) {
+            body = body.child(note(copy::code_through(via, &machine.label).into()));
+        }
+        if self.needs_address() && through.is_none() {
             let address = self.typed(&self.address, cx);
             body = body
                 .child(
@@ -275,7 +360,7 @@ impl Render for LinkDialog {
                     )
                 });
         }
-        if self.choice.is_some() && !self.can_mint() {
+        if self.choice.is_some() && !self.can_mint() && through.is_none() {
             let help = match &machine {
                 Some(machine) => copy::create_link_there(&machine.label),
                 None => copy::CODE_FROM_THERE.to_owned(),
@@ -291,28 +376,32 @@ impl Render for LinkDialog {
             );
         }
         let picked = this.clone();
-        let meaning = copy::ACCESS
-            .iter()
-            .find(|(value, _, _)| *value == self.access.as_ref())
-            .map_or("", |(_, _, meaning)| meaning);
+        let access = access_picker(&self.access, self.is_busy, &theme, move |access, cx| {
+            let access = access.clone();
+            picked.update(cx, |this, cx| {
+                this.access = access;
+                cx.notify();
+            });
+        });
+        let source = &self.source.label;
+        let back = machine.as_ref().and_then(|machine| match &machine.back {
+            Back::Hidden => None,
+            Back::Blocked(reason) => Some(note(reason.clone().into())),
+            Back::Offered => Some(back_choice(
+                self.also_back,
+                self.is_busy,
+                copy::also_back(&machine.label, source),
+                copy::agents_back(&machine.label, source),
+                &theme,
+                cx.listener(|this, on: &bool, _, cx| {
+                    this.also_back = *on;
+                    cx.notify();
+                }),
+            )),
+        });
         body = body
-            .child(
-                labelled(copy::ACCESS_QUESTION)
-                    .child(
-                        Choice::new("link-access", self.access.clone())
-                            .options(copy::ACCESS.map(|(value, label, _)| (value, label)))
-                            .disabled(self.is_busy)
-                            .aria_label(copy::ACCESS_QUESTION)
-                            .on_pick(move |access, _, cx| {
-                                let access = access.clone();
-                                picked.update(cx, |this, cx| {
-                                    this.access = access;
-                                    cx.notify();
-                                });
-                            }),
-                    )
-                    .child(note(format!("{meaning} {}", copy::ACCESS_NOTE).into())),
-            )
+            .child(access)
+            .children(back)
             .children(self.error.clone().map(|error| {
                 Alert::error("link-error")
                     .title(copy::LINK_FAILED)
@@ -342,7 +431,7 @@ impl Render for LinkDialog {
         let target = machine.as_ref().map(|it| it.label.as_str());
         Dialog::new("link-environment")
             .open(true)
-            .title(copy::link_title(&self.source_label, target))
+            .title(copy::link_title(&self.source.label, target))
             .description(copy::LINK_DESCRIPTION)
             .child(body)
             .footer(footer)

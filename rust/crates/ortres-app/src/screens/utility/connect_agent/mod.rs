@@ -1,5 +1,6 @@
 //! Placeholder for screen UT2 (Connect agent).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+//! It stays a page of the web app: the server opens it in the browser an agent signs in with, and
+//! the answer has to send that same browser back to the agent.
 
 pub const SCREEN_ID: &str = "UT2";
 pub const IMPLEMENTED: bool = false;

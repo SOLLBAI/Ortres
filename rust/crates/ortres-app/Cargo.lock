@@ -3588,6 +3588,7 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower-service",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -5291,9 +5292,11 @@ dependencies = [
  "ortres-paths",
  "ortres-shared",
  "ortres-winfd",
+ "reqwest",
  "rustls-native-certs",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "syntect",
  "thiserror 2.0.27",
  "tokio",
@@ -6366,6 +6369,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "wasm-streams",
  "web-sys",
+ "webpki-roots",
 ]
 
 [[package]]
@@ -8359,6 +8363,15 @@ dependencies = [
  "phf_codegen 0.14.0",
  "string_cache 0.11.0",
  "string_cache_codegen 0.11.2",
+]
+
+[[package]]
+name = "webpki-roots"
+version = "1.0.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7265c9301c16a8711c992c2d8da90ee77ef54b1ed51482d6dfeb00dc756b1297"
+dependencies = [
+ "rustls-pki-types",
 ]
 
 [[package]]

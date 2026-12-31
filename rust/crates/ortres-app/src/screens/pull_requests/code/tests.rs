@@ -80,3 +80,24 @@ fn tells_a_rate_limit_from_another_failure() {
     assert!(is_rate_limit("API Rate limit exceeded"));
     assert!(!is_rate_limit("not found"));
 }
+
+#[test]
+fn comments_that_wait_are_read_back() {
+    use super::drafts::{FILE, key, load, store};
+    use super::model::PendingComment;
+    let folder = std::env::temp_dir().join(format!("ortres-review-drafts-{}", std::process::id()));
+    let path = folder.join(FILE);
+    let held = PendingComment {
+        id: 1,
+        place: "a.rs:3".to_owned(),
+        body: "Why?".to_owned(),
+        payload: serde_json::json!({ "path": "a.rs" }),
+    };
+    let one = key("project", Some("Example.com"), "Owner/Name", 7);
+    assert_eq!(one, key("project", Some("example.com"), "owner/name", 7));
+    store(&path, &one, std::slice::from_ref(&held)).expect("written");
+    assert_eq!(load(&path, &one), [held]);
+    store(&path, &one, &[]).expect("written");
+    assert!(load(&path, &one).is_empty());
+    let _ = std::fs::remove_dir_all(folder);
+}

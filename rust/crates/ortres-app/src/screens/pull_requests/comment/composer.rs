@@ -282,6 +282,7 @@ impl PullRequestScreen {
                         this.code
                             .pending
                             .retain(|comment| !sent.contains(&comment.id));
+                        this.keep_pending(cx);
                         this.toast(ToastType::Success, title, None, cx);
                     }
                     Err(error) => {

@@ -258,6 +258,144 @@ pub fn make_sure_it_runs(host: &str) -> Vec<String> {
     ]
 }
 
+pub fn waits_for_approval(host: &str) -> String {
+    format!("{host} is waiting for someone to approve this device")
+}
+
+pub fn approve_there(host: &str) -> Vec<String> {
+    vec![
+        format!(
+            "On a device already connected to {host}, open Settings > Sharing & access and approve this device."
+        ),
+        format!("Or run `t3 auth connect-device approve <code>` on {host}."),
+    ]
+}
+
+pub const SHOW_AS: &str = "Show environments as";
+pub const MAP: &str = "Map";
+pub const LIST: &str = "List";
+
 pub fn attempt(count: u32) -> String {
     format!("attempt {count}")
+}
+
+pub const COULD_NOT_LINK: &str = "Could not link";
+pub const ANOTHER_ANSWERED: &str = "Another environment answered";
+pub const UNREACHABLE: &str = "Unreachable";
+pub const CODE_REFUSED: &str = "Pairing code refused";
+pub const NO_CODE_THERE: &str = "Could not get a pairing code there";
+pub const LINKED_ONE: &str = "Linked";
+pub const LINKED_BOTH: &str = "Linked both ways";
+pub const LINKED_ONE_WAY: &str = "Linked one way";
+pub const NOT_KNOWN: &str = "Not known yet whether it is linked";
+pub const ALREADY: &str = "Already linked";
+pub const NOT_REACHED: &str = "This app is not connected to it";
+pub const NO_CODES: &str = "Your session there cannot create pairing codes";
+pub const NO_ADDRESS: &str = "No address another machine can reach";
+pub const NONE_CONNECTED: &str = "This app is not connected to any of the machines you picked.";
+pub const NO_OTHER_MACHINES: &str =
+    "This app knows no other machines. Add them under Environments first.";
+pub const MACHINES: &str = "Machines";
+pub const SELECT_ALL: &str = "Select all";
+pub const SELECT_NONE: &str = "Select none";
+pub const DONE: &str = "Done";
+pub const LINK_SEVERAL: &str = "Link several…";
+pub const LINK_SEVERAL_DESCRIPTION: &str = "Agents here can then launch, message and wait on threads on each machine you pick. Each appears under Authorized clients in that machine's Sharing & access, where it can be revoked.";
+
+/// `{count} {one}` or `{count} {other}`.
+pub fn plural(count: usize, one: &str, other: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { other })
+}
+
+pub fn link_several_title(source: &str) -> String {
+    format!("Link several machines from {source}")
+}
+
+pub fn link_machines(count: usize) -> String {
+    format!("Link {}", plural(count, "machine", "machines"))
+}
+
+pub fn linked_of(linked: usize, total: usize) -> String {
+    if linked == total {
+        format!("Linked {}.", plural(linked, "machine", "machines"))
+    } else {
+        format!(
+            "Linked {linked} of {total}. The ones that failed stay selected, so you can try them again."
+        )
+    }
+}
+
+pub fn no_way_back(count: usize) -> String {
+    format!(
+        "{} could not link back.",
+        plural(count, "machine", "machines")
+    )
+}
+
+pub fn stays_one_way(count: usize) -> String {
+    plural(count, "machine stays one-way.", "machines stay one-way.")
+}
+
+pub fn not_listed(count: usize) -> String {
+    plural(
+        count,
+        "machine needs a pairing code, so it is not listed.",
+        "machines need a pairing code, so they are not listed.",
+    )
+}
+
+pub fn could_not_link_back(reason: &str) -> String {
+    format!("Could not link back: {reason}")
+}
+
+pub fn each_back_to(source: &str) -> String {
+    format!("Also link each machine back to {source}")
+}
+
+pub fn agents_there_too(source: &str) -> String {
+    format!("Agents there can then work on {source} too.")
+}
+
+pub fn also_back(target: &str, source: &str) -> String {
+    format!("Also link {target} back to {source}")
+}
+
+pub fn agents_back(target: &str, source: &str) -> String {
+    format!("Agents on {target} can then work on {source} too.")
+}
+
+pub fn linked_both(source: &str, target: &str) -> String {
+    format!("Linked {source} and {target} both ways")
+}
+
+pub fn back_failed(source: &str, target: &str) -> String {
+    format!("Could not link {target} back to {source}")
+}
+
+pub fn code_through(via: &str, target: &str) -> String {
+    format!(
+        "{via} links to {target} at full access, so it gets the pairing code. No code to paste."
+    )
+}
+
+pub fn no_code_through(via: &str) -> String {
+    format!(
+        "{via} could not get a pairing code there. Enter its address and a pairing code from it instead."
+    )
+}
+
+pub fn back_links_off(target: &str) -> String {
+    format!("{target} cannot link back: Linked environments is off there.")
+}
+
+pub fn back_no_links(target: &str) -> String {
+    format!("{target} cannot link back: your session there cannot create links.")
+}
+
+pub fn back_no_codes(source: &str, target: &str) -> String {
+    format!("{target} cannot link back: your session on {source} cannot create pairing codes.")
+}
+
+pub fn back_no_address(source: &str, target: &str) -> String {
+    format!("{target} cannot link back: this app has no address for {source} it can reach.")
 }

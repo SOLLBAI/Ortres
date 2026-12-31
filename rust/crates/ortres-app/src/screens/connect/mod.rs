@@ -1,6 +1,6 @@
 //! `/pair` (T7, #4224): `HostedPairingRouteSurface` for a pairing link, and the fields of the
-//! environments page without one. Ortres Connect needs a relay transport and a sign-in that
-//! `ortres-client` does not have.
+//! environments page without one. Ortres Connect is left out: the web app of this fork cannot sign
+//! in to it (`apps/web/src/cloud/managedAuth.tsx`).
 
 mod strings;
 
