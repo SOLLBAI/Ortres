@@ -32,6 +32,9 @@ impl AssetSource for Assets {
         if path == SNAP_SHOT {
             return Ok(Some(Cow::Borrowed(SNAP_SHOT_SVG)));
         }
+        if let Some(mark) = super::brand::asset(path) {
+            return Ok(Some(mark));
+        }
         AllAssets.load(path)
     }
 

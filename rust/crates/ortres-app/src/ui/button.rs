@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use gpui_kit::base::h_flex;
 use gpui_kit::component::button::{Button as KitButton, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -202,13 +203,29 @@ impl RenderOnce for Button {
             .with_size(self.size.kit_size())
             .disabled(self.disabled)
             .loading(self.loading);
-        if self.size == ButtonSize::Compact {
+        let mut label = self.label;
+        let mut icon = self.icon;
+        if self.size == ButtonSize::Compact && !self.loading && label.is_some() {
+            // The web's `compact`: 28 px high, small text and a 14 px icon.
+            let text = label.take().unwrap_or_default();
+            if self.aria_label.is_none() {
+                button = button.accessibility_label(text.clone());
+            }
+            button = button.compact().h_7().child(
+                h_flex()
+                    .gap_1()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .children(icon.take().map(|icon| icon.size_3p5()))
+                    .child(text),
+            );
+        } else if self.size == ButtonSize::Compact {
             button = button.compact();
         }
-        if let Some(label) = self.label {
+        if let Some(label) = label {
             button = button.label(label);
         }
-        if let Some(icon) = self.icon {
+        if let Some(icon) = icon {
             button = button.icon(icon);
         }
         if let Some(tooltip) = self.tooltip {

@@ -17,6 +17,7 @@
 
 mod kept;
 pub mod layout;
+pub mod modal;
 pub mod navigator;
 pub mod notifications;
 pub mod palette;
@@ -30,12 +31,13 @@ pub mod shortcuts;
 pub mod sidebar;
 pub mod titlebar;
 pub mod updates;
+pub mod window;
 
 pub use kept::Kept;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
-use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::{Icon, TitleBar, WindowExt as _};
 use gpui_kit::*;
 
 use std::sync::Arc;
@@ -43,11 +45,12 @@ use std::sync::Arc;
 use ortres_client::connection::ConnectionStatus;
 use serde_json::Value;
 
+use crate::app::own_server::{self, OwnServer, Waiting};
 use crate::live::Live;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
 use crate::screens::thread::page::ThreadEvent;
-use crate::theme::Theme;
+use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
 use navigator::Navigator;
@@ -65,6 +68,7 @@ pub struct Shell {
     sidebar_width: layout::SidebarWidth,
     open_menu: Option<MenuId>,
     zoom: f32,
+    viewport_width: Pixels,
     web_base_url: Option<String>,
     capabilities: RailCapabilities,
     plugins_count: usize,
@@ -80,14 +84,17 @@ pub struct Shell {
     config: Option<Arc<Value>>,
     _live: Subscription,
     _appearance: Subscription,
+    _own_server: Subscription,
     _notifications: Entity<notifications::Coordinator>,
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
     /// The settings sidebar, made when Settings first opens.
     settings_nav: Option<Entity<settings_nav::SettingsNav>>,
-    /// Holds the keyboard inside the settings sheet.
-    settings_focus: FocusHandle,
+    /// Holds the keyboard inside the sheet.
+    sheet_focus: FocusHandle,
     in_sheet: bool,
+    /// The page under the sheet, while it is drawn.
+    under: Option<Route>,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -207,6 +214,7 @@ impl Shell {
             }
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
+        let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
         let notifications = notifications::start(window, cx);
         let updates = cx.new(updates::Updates::new);
         Self {
@@ -215,6 +223,7 @@ impl Shell {
             sidebar_width: layout::SidebarWidth::default(),
             open_menu: None,
             zoom: 1.0,
+            viewport_width: px(0.),
             web_base_url: Live::get(cx)
                 .and_then(Live::web_base_url)
                 .map(str::to_owned),
@@ -230,11 +239,13 @@ impl Shell {
             config: Live::get(cx).and_then(Live::server_config),
             _live: live,
             _appearance: appearance,
+            _own_server: own_server,
             _notifications: notifications,
             updates,
             settings_nav: None,
-            settings_focus: cx.focus_handle(),
+            sheet_focus: cx.focus_handle(),
             in_sheet: false,
+            under: None,
         }
     }
 
@@ -341,7 +352,9 @@ impl Shell {
     }
 
     pub fn route(&self) -> &Route {
-        self.navigator.route()
+        self.under
+            .as_ref()
+            .unwrap_or_else(|| self.navigator.route())
     }
 
     pub fn web_base_url(&self) -> Option<&str> {
@@ -381,6 +394,11 @@ impl Shell {
         if crate::screens::welcome::held(cx) {
             return;
         }
+        // Only the hosted web app has this page; the others redirect.
+        let route = match route.pathname() {
+            "/approve-agent" => Route::parse("/"),
+            _ => route,
+        };
         let route = self.navigator.navigate(route);
         self.open_menu = None;
         self.open_placeholder_if_needed(&route, cx);
@@ -506,7 +524,8 @@ impl Shell {
             shift: event.keystroke.modifiers.shift,
             platform: event.keystroke.modifiers.platform,
         };
-        if let Some(command) = shortcuts::command_for(
+        let keymap = shortcuts::keymap(cx);
+        if let Some(command) = keymap.command_for(
             &event.keystroke.key,
             modifiers,
             self.shortcut_context(),
@@ -651,23 +670,8 @@ impl Shell {
 
     fn render_titlebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let is_mac = self.is_mac;
-        let mut nav = h_flex().items_center().gap_1();
-        nav = nav.child(
-            IconButton::new("toggle-sidebar", IconName::Menu)
-                .label("Toggle Sidebar")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .tooltip("Toggle Sidebar")
-                .on_click(cx.listener(
-                    |shell: &mut Shell,
-                     _: &ClickEvent,
-                     window: &mut Window,
-                     cx: &mut Context<Shell>| {
-                        shell.perform_action(CommandAction::ToggleSidebar, window, cx)
-                    },
-                )),
-        );
-        nav = nav.child(div().px_1().child("Ortres"));
+        // Keeps the presses on the menus from moving the window.
+        let mut nav = h_flex().items_center().gap_0p5().occlude();
 
         for menu in titlebar::MENUS {
             let active = self.open_menu == Some(menu.id);
@@ -677,9 +681,9 @@ impl Shell {
                 .variant(if active {
                     ButtonVariant::Secondary
                 } else {
-                    ButtonVariant::Ghost
+                    ButtonVariant::GhostMuted
                 })
-                .size(ButtonSize::Xs)
+                .size(ButtonSize::Compact)
                 .on_click(cx.listener(
                     move |shell: &mut Shell,
                           _: &ClickEvent,
@@ -695,12 +699,50 @@ impl Shell {
             nav = nav.child(wrapper);
         }
 
-        let search_label = shortcuts::label_for_command("commandPalette.toggle", "mod+k", is_mac);
-        let search = Button::new("titlebar-search")
-            .label(format!("Search  {search_label}"))
-            .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Sm)
-            .tooltip("Command Palette")
+        let search_label = shortcuts::label("commandPalette.toggle", cx)
+            .unwrap_or_else(|| if is_mac { "⌘K" } else { "Ctrl+K" }.to_owned());
+        let width = f32::from(self.viewport_width);
+        let search_width = if width < 640. {
+            192.
+        } else if width < 1024. {
+            256.
+        } else {
+            384.
+        };
+        let muted = theme.colors.muted_foreground;
+        let edge = theme.colors.foreground.opacity(0.2);
+        let (ring, foreground) = (theme.colors.ring, theme.colors.foreground);
+        let search = h_flex()
+            .id("titlebar-search")
+            .role(Role::Button)
+            .aria_label("Search")
+            .occlude()
+            .items_center()
+            .gap_2()
+            .h_7()
+            .w(px(search_width))
+            .px_2()
+            .rounded(theme.sizes.radius_xl)
+            .border_1()
+            .border_color(edge)
+            .bg(theme.colors.popover)
+            .text_xs()
+            .text_color(muted)
+            .cursor_pointer()
+            .hover(move |style| style.border_color(ring).text_color(foreground))
+            .child(Icon::new(IconName::Search).size_3p5().flex_none())
+            .child(div().truncate().child("Search"))
+            .child(
+                div()
+                    .ml_auto()
+                    .flex_none()
+                    .px_1()
+                    .rounded(theme.sizes.radius_sm)
+                    .border_1()
+                    .border_color(edge)
+                    .text_size(theme.typography.text_3xs)
+                    .child(search_label),
+            )
             .on_click(cx.listener(
                 |shell: &mut Shell,
                  _: &ClickEvent,
@@ -710,23 +752,44 @@ impl Shell {
                 },
             ));
 
-        h_flex()
-            .h(px(layout::TITLEBAR_HEIGHT))
-            .w_full()
+        let bar = self.window_bar(theme).child(
+            h_flex()
+                .items_center()
+                .h_full()
+                .gap_2()
+                .child(wordmark::mark().size_7().flex_none())
+                .child(nav),
+        );
+        div()
+            .relative()
             .flex_shrink_0()
-            .items_center()
-            .gap_1()
-            .px_2()
-            .border_b_1()
-            .border_color(theme.colors.title_bar_border)
-            .bg(theme.colors.title_bar)
-            .text_color(theme.colors.foreground)
+            .w_full()
             .text_size(theme.typography.interface_size)
-            .child(nav)
-            .child(div().flex_1())
-            .child(search)
-            .child(div().flex_1())
+            .child(bar)
+            // Over the bar, so that it stands in the middle of the window.
+            .child(
+                div()
+                    .absolute()
+                    .top(px((layout::TITLEBAR_HEIGHT - 28.) / 2.))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(search),
+            )
             .into_any_element()
+    }
+
+    /// The window's own title bar: it moves the window, and on Windows and Linux holds its
+    /// buttons.
+    fn window_bar(&self, theme: &Theme) -> TitleBar {
+        TitleBar::new()
+            .h(px(layout::TITLEBAR_HEIGHT))
+            // Room for the traffic lights of macOS.
+            .pl(px(if cfg!(target_os = "macos") { 80. } else { 8. }))
+            .border_color(theme.colors.border)
+            .bg(theme.colors.background)
+            .text_color(theme.colors.foreground)
     }
 
     fn render_menu_popup(
@@ -752,7 +815,7 @@ impl Shell {
                 MenuRow::Item(item) => {
                     let disabled = item.requires_thread && !has_thread;
                     let shortcut = match (item.command, item.chord) {
-                        (Some(command), _) => shortcuts::label_for_command(command, "", is_mac),
+                        (Some(command), _) => shortcuts::label(command, cx).unwrap_or_default(),
                         (None, Some(chord)) => shortcuts::KeyChord::parse(chord)
                             .map(|parsed| parsed.display(is_mac))
                             .unwrap_or_else(|| chord.to_string()),
@@ -915,17 +978,21 @@ impl Shell {
         true
     }
 
-    /// The sheet over the app with `page` on it.
+    /// The modal route on its sheet.
     fn render_sheet(
         &mut self,
         theme: &Theme,
-        page: AnyElement,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let pathname = self.route().pathname().to_owned();
-        let (label, nav) = if pathname == "/usage" {
-            (crate::screens::usage::strings::USAGE, None)
+        let route = self.route().clone();
+        let page = match registry::screen_for_route(&route) {
+            Some(spec) => (spec.render)(self, window, cx),
+            None => self.render_not_found(theme, cx),
+        };
+        let pathname = route.pathname();
+        let (label, content) = if pathname == "/usage" {
+            (crate::screens::usage::strings::USAGE, page)
         } else {
             let nav = self.settings_nav.clone().unwrap_or_else(|| {
                 let nav = cx.new(|cx| settings_nav::SettingsNav::new(theme.clone(), window, cx));
@@ -933,18 +1000,11 @@ impl Shell {
                 nav
             });
             let config = self.config.clone();
-            nav.update(cx, |nav, _| nav.show(theme, &pathname, config));
-            (settings_nav::strings::SETTINGS, Some(nav))
+            nav.update(cx, |nav, _| nav.show(theme, pathname, config));
+            let body = settings_nav::body(theme, nav, pathname, page, window);
+            (settings_nav::strings::SETTINGS, body)
         };
-        settings_nav::sheet(
-            theme,
-            label,
-            nav,
-            &pathname,
-            page,
-            &self.settings_focus,
-            window,
-        )
+        modal::frame(theme, label, content, &self.sheet_focus, window)
     }
 
     fn render_sidebar(
@@ -976,7 +1036,9 @@ impl Shell {
                 },
             ));
         let new_project = Button::new("sidebar-new-project")
-            .icon(IconName::FolderPlus)
+            .icon(
+                Icon::new(IconName::FolderPlus).text_color(theme.colors.contrast_muted_foreground),
+            )
             .label("New project")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Compact)
@@ -985,7 +1047,8 @@ impl Shell {
                     shell.navigate_to_screen("U7", cx)
                 },
             ));
-        let back = IconButton::new("sidebar-back", IconName::ArrowLeft)
+        let arrow = |icon: IconName| Icon::new(icon).size_3p5();
+        let back = IconButton::new("sidebar-back", arrow(IconName::ArrowLeft))
             .label("Go back")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::IconSm)
@@ -1001,7 +1064,7 @@ impl Shell {
                     }
                 },
             ));
-        let forward = IconButton::new("sidebar-forward", IconName::ArrowRight)
+        let forward = IconButton::new("sidebar-forward", arrow(IconName::ArrowRight))
             .label("Go forward")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::IconSm)
@@ -1028,19 +1091,46 @@ impl Shell {
             .text_color(theme.colors.sidebar_foreground)
             .child(
                 v_flex()
-                    .px_2()
-                    .py_2()
+                    .flex_shrink_0()
                     .gap_1()
+                    .pr_3()
+                    .pb_1()
                     .child(
                         h_flex()
                             .items_center()
-                            .justify_between()
                             .gap_2()
-                            .child(div().font_weight(FontWeight::MEDIUM).child("Ortres"))
-                            .child(h_flex().gap_1().child(back).child(forward)),
+                            .h(px(if cfg!(target_os = "macos") {
+                                52.
+                            } else {
+                                layout::TITLEBAR_HEIGHT
+                            }))
+                            .child(
+                                h_flex()
+                                    .id("sidebar-brand")
+                                    .role(Role::Link)
+                                    .aria_label("Ortres home")
+                                    .flex_1()
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .pl_2()
+                                    .child(
+                                        h_flex()
+                                            .id("sidebar-home")
+                                            .gap_2()
+                                            .h_8()
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(
+                                                |shell: &mut Shell, _: &ClickEvent, _, cx| {
+                                                    shell.navigate_to_path("/", cx)
+                                                },
+                                            ))
+                                            .child(wordmark::mark().size_6().flex_none())
+                                            .child(wordmark::small_wordmark(cx).flex_none()),
+                                    ),
+                            )
+                            .child(h_flex().gap_0p5().child(back).child(forward)),
                     )
-                    .child(new_thread)
-                    .child(new_project),
+                    .child(v_flex().px_2().gap_1().child(new_thread).child(new_project)),
             )
             .child(div().flex_1().min_h_0().w_full().child(threads))
             .child(self.updates.clone())
@@ -1159,20 +1249,25 @@ impl Render for Shell {
         let theme = self.theme.clone();
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
-        // Settings and Usage lie on a sheet over the app.
+        // Settings and Usage lie on a sheet over the page that opened them.
         let on_sheet = route.pathname().starts_with("/settings/") || route.pathname() == "/usage";
         if on_sheet != self.in_sheet {
             self.in_sheet = on_sheet;
             // The keyboard goes onto the sheet, and back off it when it closes.
             let focus = if on_sheet {
-                self.settings_focus.clone()
+                self.sheet_focus.clone()
             } else {
                 self.focus_handle.clone()
             };
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
+        self.viewport_width = window.viewport_size().width;
         let titlebar = self.render_titlebar(&theme, cx);
-        let (content, sheet) = if shell_less {
+        let waiting = own_server::waiting(cx);
+        let shell_less = shell_less && waiting.is_none();
+        let (content, sheet) = if let Some(waiting) = waiting {
+            (render_waiting(waiting, &theme), None)
+        } else if shell_less {
             let page = match registry::screen_for_route(&route) {
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_placeholder_view(window, cx),
@@ -1181,14 +1276,20 @@ impl Render for Shell {
         } else {
             let show_rail_sidebar = true;
             let show_sidebar = self.sidebar_open;
-            let show_thread_sidebar = show_sidebar && route.shows_thread_sidebar();
             let rail = show_rail_sidebar.then(|| self.render_rail(&theme, cx));
+            // Under the sheet, the page that opened it is drawn as if it were still there.
+            self.under = on_sheet.then(|| {
+                let opener = self.navigator.modal_return_href().cloned();
+                opener.unwrap_or_else(|| Route::parse("/"))
+            });
+            let shown = self.route().clone();
+            let show_thread_sidebar = show_sidebar && shown.shows_thread_sidebar();
             let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, window, cx));
-            let screen = registry::screen_for_route(&route);
-            let main = match screen {
+            let main = match registry::screen_for_route(&shown) {
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_not_found(&theme, cx),
             };
+            self.under = None;
             let mut body = h_flex().items_stretch().flex_1().min_h_0().w_full();
             if let Some(rail) = rail {
                 body = body.child(rail);
@@ -1196,13 +1297,9 @@ impl Render for Shell {
             if let Some(sidebar) = sidebar {
                 body = body.child(sidebar);
             }
-            let column = v_flex().flex_1().min_w_0().min_h_0().w_full();
-            if on_sheet {
-                let sheet = self.render_sheet(&theme, main, window, cx);
-                (body.child(column).into_any_element(), Some(sheet))
-            } else {
-                (body.child(column.child(main)).into_any_element(), None)
-            }
+            let body = body.child(v_flex().flex_1().min_w_0().min_h_0().w_full().child(main));
+            let sheet = on_sheet.then(|| self.render_sheet(&theme, window, cx));
+            (body.into_any_element(), sheet)
         };
 
         let root = v_flex()
@@ -1216,14 +1313,15 @@ impl Render for Shell {
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down));
         if let Some(recovery) = crate::screens::welcome::recovery(&theme, cx) {
-            return root.child(recovery);
+            return root.child(self.window_bar(&theme)).child(recovery);
         }
         let search = self
             .search
             .as_ref()
             .map(|(screen, _)| div().absolute().inset_0().child(screen.clone()));
         let root = if shell_less {
-            root.child(content)
+            root.child(self.window_bar(&theme))
+                .child(div().flex_1().min_h_0().w_full().child(content))
         } else {
             root.child(titlebar)
                 .child(content)
@@ -1243,15 +1341,45 @@ pub fn render_placeholder(
     shell.render_placeholder_view(window, cx)
 }
 
+/// The app's own server is not there yet, or could not start.
+fn render_waiting(waiting: Waiting, theme: &Theme) -> AnyElement {
+    let empty = match waiting {
+        Waiting::Starting(message) => Empty::new("own-server").title(message),
+        Waiting::Failed(reason) => Empty::new("own-server")
+            .title(own_server::FAILED)
+            .description(reason)
+            .action(
+                Button::new("own-server-retry")
+                    .label(own_server::RETRY)
+                    .size(ButtonSize::Sm)
+                    .on_click(|_, _, cx| own_server::retry(cx)),
+            ),
+    };
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .bg(theme.colors.background)
+        .child(empty)
+        .into_any_element()
+}
+
 /// Open the single application window with the shell in the chosen theme.
 /// Applies the shell's `Theme` to GPUI Kit so the `crate::ui` controls in the
 /// title bar, rail and sidebar share the same tokens as the screens.
 pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let theme = themes::Library::read(cx).theme();
-    gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+    let options = window::options(cx);
+    gpui_kit::open_window(options, cx, move |window, cx| {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         let shell_theme = theme.clone();
-        cx.new(move |cx| Shell::new(window, cx).with_theme(shell_theme))
+        window.set_window_title("Ortres");
+        cx.new(move |cx| {
+            window::watch(window, cx);
+            Shell::new(window, cx).with_theme(shell_theme)
+        })
     })
 }
 

@@ -4,7 +4,7 @@
 //! thread, and every part of the page, or of several pages, gets the same [`Composer`] from
 //! [`for_context`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -29,6 +29,7 @@ use crate::data::{ORCHESTRATION_OPERATE, PermissionStatus};
 use crate::live::Live;
 use crate::screens::thread::banners::state::Banners;
 use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
+use crate::screens::thread::queue::stash;
 use crate::screens::thread::queue::state::Queue;
 use crate::screens::thread::requests::state::Requests;
 
@@ -92,6 +93,8 @@ pub struct Composer {
     /// The run that is being stopped.
     pub stopping: Option<String>,
     pub picks: Picks,
+    /// Messages to a model whose thread may have started although no answer said so.
+    pub(super) uncertain: HashSet<String>,
     /// The agent profiles of the server, watched once a new thread is on screen.
     pub(super) profiles: Profiles,
     pub popup: Option<Popup>,
@@ -105,6 +108,13 @@ pub struct Composer {
     pub queue: Queue,
     pub banners: Banners,
     pub recalled: Option<Recalled>,
+    _stash: Subscription,
+}
+
+/// The stash is one list for every thread.
+fn stash_changes(window: &mut Window, cx: &mut Context<Composer>) -> Subscription {
+    stash::ensure(cx);
+    cx.observe_global_in::<stash::Stash>(window, |_, _, cx| cx.notify())
 }
 
 impl Composer {
@@ -123,6 +133,7 @@ impl Composer {
             new_thread_id: None,
             stopping: None,
             picks: Picks::default(),
+            uncertain: HashSet::new(),
             profiles: Profiles::default(),
             popup: None,
             viewed: Vec::new(),
@@ -133,6 +144,7 @@ impl Composer {
             queue: Queue::default(),
             banners: Banners::default(),
             recalled: None,
+            _stash: stash_changes(window, cx),
         };
         this.draft(&BoxId::Thread, window, cx);
         this
@@ -293,7 +305,6 @@ impl Composer {
 
     fn is_disposable(&self, cx: &App) -> bool {
         self.context.upgrade().is_none()
-            && self.queue.stash.is_empty()
             && self.queue.editing.is_none()
             && self.drafts.values().all(|draft| draft.is_disposable(cx))
     }

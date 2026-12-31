@@ -5,14 +5,17 @@ use gpui_kit::component::{Icon, IconName as AlertIcon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::provider_skills::text;
+use ortres_shared::date_parse::date_parse;
+use ortres_shared::date_time::local_wall_ms;
 use ortres_shared::orchestration_timing::{format_duration, parse_time_ms};
 use serde_json::Value;
 
-use super::state::{ProviderStatus, ThreadError};
+use super::state::{ProviderStatus, ThreadError, upcoming};
 use super::strings as copy;
 use crate::screens::thread::composer::banner::{Banner, NoticeCard, Tone};
 use crate::screens::thread::composer::draft::Notice;
-use crate::screens::thread::composer::state::{Composer, now_ms};
+use crate::screens::thread::composer::model::catalog::find_model;
+use crate::screens::thread::composer::state::{Composer, now_ms, preference};
 use crate::screens::thread::page::{PanelTab, ThreadEvent};
 use crate::theme::Theme;
 use crate::ui::{
@@ -259,6 +262,7 @@ impl Composer {
                 actions: Vec::new(),
             });
         }
+        rows.extend(self.fallback_row(cx));
         rows.extend(self.goal_row(cx));
         rows.extend(self.child_row(cx));
         rows.extend(self.background_row(cx));
@@ -316,6 +320,70 @@ impl Composer {
                 recovery.description.into()
             }),
             actions,
+        })
+    }
+
+    /// "Using {model}": a new thread starts with the fallback model, the default being out of
+    /// usage (`modelFallbackBannerItem`).
+    fn fallback_row(&self, cx: &mut Context<Self>) -> Option<NoticeCard> {
+        let is_picked = self.picks.model.is_some() || self.picks.fanout.is_some();
+        if self.thread_id().is_some() || is_picked {
+            return None;
+        }
+        let (selection, fallback) = self.new_thread_model(cx)?;
+        let fallback = fallback?;
+        let provider = &fallback.provider;
+        let key = format!(
+            "fallback:{}:{}",
+            text(provider, "instanceId").unwrap_or_default(),
+            fallback.resets_at.as_deref().unwrap_or_default()
+        );
+        if self.is_dismissed(&key, cx) {
+            return None;
+        }
+        let config = self.config(cx);
+        let name = |selection: &Value| {
+            let slug = text(selection, "model").unwrap_or_default();
+            let id = text(selection, "instanceId").unwrap_or_default();
+            let model = config
+                .as_deref()
+                .and_then(|config| find_model(config, id, slug));
+            let name = model.and_then(|model| text(model, "name"));
+            name.unwrap_or(slug).to_owned()
+        };
+        let who = text(provider, "displayName")
+            .or_else(|| text(provider, "driver"))
+            .unwrap_or_default();
+        let is_24_hour =
+            preference(cx, "timestampFormat").and_then(Value::as_str) == Some("24-hour");
+        let wall = |ms| local_wall_ms(ms).unwrap_or(ms);
+        let resets = fallback.resets_at.as_deref().and_then(date_parse);
+        let description = match resets {
+            Some(at) => {
+                let when = upcoming(wall(at), wall(now_ms()), is_24_hour);
+                format!("{who} is out of usage · resets {when}")
+            }
+            None => format!("{who} is out of usage"),
+        };
+        let default = fallback.default.clone();
+        let use_default = InlineButton::new("fallback-use", format!("Use {}", name(&default)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.picks.model = Some(default.clone());
+                cx.notify();
+            }));
+        let dismiss = IconButton::new("fallback-dismiss", IconName::X)
+            .label(copy::DISMISS_FALLBACK)
+            .tooltip(copy::DISMISS_FALLBACK)
+            .variant(ButtonVariant::GhostMuted)
+            .size(ButtonSize::IconXs)
+            .on_click(cx.listener(move |this, _, _, cx| this.dismiss_banner(key.clone(), cx)));
+        Some(NoticeCard {
+            id: "fallback-model",
+            icon: IconName::Gauge,
+            tone: Tone::Neutral,
+            title: format!("Using {}", name(&selection)).into(),
+            description: Some(description.into()),
+            actions: vec![use_default.into_any_element(), dismiss.into_any_element()],
         })
     }
 

@@ -16,7 +16,7 @@ use super::*;
 use crate::live::commands::{holds, now_ms, reason};
 use crate::live::{self, Live};
 use crate::shell::Kept;
-use crate::shell::settings_nav::strings as frame;
+use crate::ui::BrandIcon;
 use crate::ui::Control as _;
 use crate::ui::{
     ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs, Skeleton, SkeletonShape,
@@ -439,14 +439,7 @@ impl UsageScreen {
                     .children(periods)
                     .child(metric)
                     .child(refresh)
-                    .child(
-                        IconButton::new("usage-close", IconName::X)
-                            .label(frame::CLOSE)
-                            .tooltip(frame::CLOSE_ESC)
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::IconSm)
-                            .on_click(|_, _, cx| crate::shell::close_modal(cx)),
-                    ),
+                    .child(crate::shell::modal::close_button()),
             )
     }
 
@@ -532,7 +525,7 @@ impl UsageScreen {
                                         .rounded_full()
                                         .bg(provider.provider.color(&self.theme)),
                                 )
-                                .child(Icon::new(IconName::Bot).size(px(16.)))
+                                .child(provider_mark(provider.provider, px(16.)))
                                 .child(div().text_sm().child(provider.provider.label()))
                                 .child(self.small(sessions(provider.sessions))),
                         )
@@ -850,7 +843,7 @@ impl UsageScreen {
                         h_flex()
                             .gap_2()
                             .child(self.small((index + 1).to_string()).w(px(20.)))
-                            .child(Icon::new(IconName::Bot).size(px(14.)))
+                            .child(provider_mark(model.provider, px(14.)))
                             .child(div().truncate().child(model.model.clone())),
                     )
                     .when(width > 0.0, |name| {
@@ -1180,4 +1173,24 @@ pub fn open_screen(
         let on_command = Arc::clone(&on_command);
         cx.new(move |_| UsageScreen::new(theme, model, on_command))
     })
+}
+
+/// The mark of the harness that used the tokens.
+fn provider_mark(provider: UsageProvider, size: Pixels) -> AnyElement {
+    let driver = match provider {
+        UsageProvider::Codex => "codex",
+        UsageProvider::Claude => "claudeAgent",
+        UsageProvider::Grok => "grok",
+        UsageProvider::Cursor => "cursor",
+        UsageProvider::OpenCode => "opencode",
+        UsageProvider::Antigravity => "antigravity",
+        UsageProvider::Pi => "pi",
+        UsageProvider::Omp => "omp",
+        UsageProvider::Muse => "muse",
+        UsageProvider::Kilo => "kilo",
+    };
+    match BrandIcon::of(driver) {
+        Some(brand) => brand.size(size).into_any_element(),
+        None => Icon::new(IconName::Bot).size(size).into_any_element(),
+    }
 }

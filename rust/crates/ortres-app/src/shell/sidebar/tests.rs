@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 
 use core::prelude::v1::test;
+use gpui_kit::test::TestWindowExt as _;
 use ortres_client::connection::{RpcError, RpcStream};
 use ortres_client::store::{OlderSettled, Row, ShellSnapshot};
 use serde_json::{Value, json};
@@ -667,8 +668,8 @@ impl EnvironmentTransport for Recorded {
     }
 }
 
-#[gpui_kit::test]
-fn picking_from_the_menu_reaches_the_server_and_can_be_taken_back(cx: &mut TestAppContext) {
+/// Shows the sidebar with one thread of a server that records what it is asked.
+fn open(cx: &mut TestAppContext) -> (Arc<Recorded>, Entity<SidebarView>, &mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
@@ -691,6 +692,26 @@ fn picking_from_the_menu_reaches_the_server_and_can_be_taken_back(cx: &mut TestA
     data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
     cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
     let (view, cx) = cx.add_window_view(|window, cx| SidebarView::live(Theme::light(), window, cx));
+    (server, view, cx)
+}
+
+#[gpui_kit::test]
+fn the_mouse_can_pass_over_every_row(cx: &mut TestAppContext) {
+    let (_, _, cx) = open(cx);
+    cx.simulate_resize(size(px(260.), px(600.)));
+    for y in 0_u8..60 {
+        cx.simulate_mouse_move(
+            point(px(120.), px(f32::from(y) * 10.)),
+            None,
+            Modifiers::default(),
+        );
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+}
+
+#[gpui_kit::test]
+fn picking_from_the_menu_reaches_the_server_and_can_be_taken_back(cx: &mut TestAppContext) {
+    let (server, view, cx) = open(cx);
     view.update_in(cx, |view, window, cx| {
         assert_eq!(view.list.entries.len(), 2);
         view.pick("a", Pick::Settle, window, cx);

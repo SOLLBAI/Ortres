@@ -2,7 +2,10 @@
 //! Follows `InferenceSettings.tsx`, `LocalEnginesSection.tsx`, the server dialogs and their logic
 //! files. The running app reads the server; `fixture.json` is for tests and pictures.
 
+mod health;
 mod live;
+mod secret;
+mod setup;
 pub mod strings;
 mod view;
 

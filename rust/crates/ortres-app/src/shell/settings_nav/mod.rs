@@ -11,14 +11,15 @@ use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::component::Icon;
 use gpui_kit::component::input::{Escape, InputEvent, InputState, MoveDown, MoveUp};
-use gpui_kit::component::{FocusTrapElement as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
 use strings as s;
 
+use crate::shell::modal;
 use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{
@@ -422,42 +423,28 @@ impl Render for SettingsNav {
     }
 }
 
-/// The sheet Settings and Usage lie on, over the app. A click beside it closes it. Settings
-/// brings its sidebar and gets a breadcrumb; other pages draw their own header.
-pub fn sheet(
+/// The sidebar and, beside it, the page under its breadcrumb and the close button.
+pub fn body(
     theme: &Theme,
-    label: &'static str,
-    nav: Option<Entity<SettingsNav>>,
+    nav: Entity<SettingsNav>,
     pathname: &str,
     page: AnyElement,
-    focus: &FocusHandle,
     window: &Window,
 ) -> AnyElement {
     let colors = &theme.colors;
-    let size = window.viewport_size();
-    let inset = if size.width >= px(1024.) {
-        px(40.)
-    } else if size.width >= px(640.) {
-        px(24.)
-    } else {
-        px(0.)
-    };
-    let narrow = size.width < px(NARROW);
+    let narrow = window.viewport_size().width < px(NARROW);
     let muted = colors.muted_foreground;
     let crumbs = h_flex()
         .id("settings-breadcrumb")
         .aria_label(s::BREADCRUMB)
-        .gap_1p5()
+        .gap_3()
         .min_w_0()
         .text_sm()
+        .font_weight(FontWeight::MEDIUM)
         .map(|crumbs| match model::label(pathname) {
             Some(label) => crumbs
                 .child(div().text_color(muted).child(s::SETTINGS))
-                .child(
-                    Icon::new(IconName::ChevronRight)
-                        .size(px(14.))
-                        .text_color(muted),
-                )
+                .child(div().text_color(muted.opacity(0.5)).child("/"))
                 .child(div().truncate().child(label)),
             None => crumbs.child(s::SETTINGS),
         });
@@ -471,56 +458,21 @@ pub fn sheet(
         .border_color(colors.border)
         .child(crumbs)
         .child(div().flex_1())
-        .child(
-            IconButton::new("settings-close", IconName::X)
-                .label(s::CLOSE)
-                .tooltip(s::CLOSE_ESC)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::IconSm)
-                .on_click(|_, _, cx| crate::shell::close_modal(cx)),
-        );
-    let card = h_flex()
-        .id("settings-sheet")
-        .role(Role::Dialog)
-        .aria_label(label)
-        .track_focus(focus)
-        .occlude()
+        .child(modal::close_button());
+    h_flex()
         .relative()
-        .items_stretch()
         .size_full()
-        .max_w(px(1280.))
-        .max_h(px(960.))
-        .overflow_hidden()
-        .bg(colors.background)
-        .when(inset > px(0.), |card| {
-            card.rounded(theme.sizes.radius_2xl)
-                .border_1()
-                .border_color(colors.border)
-                .shadow_lg()
-        })
+        .items_stretch()
         // The narrow sidebar opened to search lies over the page, not beside it.
-        .children(nav.clone())
+        .child(nav)
         .child(
             v_flex()
                 .flex_1()
                 .min_w_0()
                 .min_h_0()
                 .when(narrow, |column| column.overflow_hidden())
-                .when(nav.is_some(), |column| column.child(header))
+                .child(header)
                 .child(v_flex().flex_1().min_h_0().w_full().child(page)),
         )
-        .focus_trap("settings-trap", focus);
-    div()
-        .id("settings-backdrop")
-        .absolute()
-        .inset_0()
-        .occlude()
-        .flex()
-        .items_center()
-        .justify_center()
-        .p(inset)
-        .bg(theme.dialog_backdrop())
-        .on_click(|_, _, cx| crate::shell::close_modal(cx))
-        .child(card)
         .into_any_element()
 }

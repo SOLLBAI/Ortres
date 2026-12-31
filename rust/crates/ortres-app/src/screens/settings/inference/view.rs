@@ -5,10 +5,11 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::super::connected::{Notice, ServerState};
+use super::super::connected::{Notice, ServerState, ready_config};
 use super::{
     DraftIssues, InferenceModel, InferenceServer, InferenceServerDraft, LocalEngine,
-    OnEngineAction, OnMutation, ScreenState, copy, fallback_description, status_label,
+    OnEngineAction, OnMutation, ScreenState, copy, fallback_description, health, secret, setup,
+    status_label,
 };
 use crate::theme::Theme;
 use crate::ui::{
@@ -28,6 +29,13 @@ pub(super) struct ServerForm {
     /// What the edited server has that the dialog does not show.
     draft: InferenceServerDraft,
     issues: DraftIssues,
+    /// The secret provider the key is read from; `None` for a typed value.
+    pub(super) source: Option<String>,
+    pub(super) reference: Entity<InputState>,
+    had_reference: bool,
+    missing_reference: bool,
+    /// What the last check of the reference said.
+    pub(super) checked: Option<String>,
 }
 
 #[derive(Clone)]
@@ -40,6 +48,7 @@ pub(super) enum Open {
     Logs(String, Vec<String>),
     /// The server and what answers on its host.
     Find(String, Found),
+    Setup(Entity<setup::LocalSetup>),
 }
 
 #[derive(Clone)]
@@ -87,6 +96,12 @@ pub struct InferenceScreen {
     pub(super) busy: Option<String>,
     pub(super) feedback: Option<String>,
     pub(super) alert: Option<Notice>,
+    /// The servers' last checks as the server sent them.
+    pub(super) snapshots_raw: Vec<Value>,
+    pub(super) usage: Option<Value>,
+    /// The API key the dialog saves in place of a typed one.
+    pub(super) key_override: Option<Value>,
+    setup_events: Option<Subscription>,
 }
 
 impl InferenceScreen {
@@ -108,6 +123,10 @@ impl InferenceScreen {
             busy: None,
             feedback: None,
             alert: None,
+            snapshots_raw: Vec::new(),
+            usage: None,
+            key_override: None,
+            setup_events: None,
         }
     }
 
@@ -139,6 +158,17 @@ impl InferenceScreen {
         self.model.editing_server = None;
     }
 
+    fn open_setup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let theme = self.theme.clone();
+        let dialog = cx.new(|cx| setup::LocalSetup::new(theme, window, cx));
+        self.setup_events = Some(cx.subscribe(&dialog, |this, _, _: &setup::Closed, cx| {
+            this.close();
+            cx.notify();
+        }));
+        self.model.dialog_open = true;
+        self.open = Some(Open::Setup(dialog));
+    }
+
     fn open_server(
         &mut self,
         server: Option<InferenceServer>,
@@ -147,6 +177,16 @@ impl InferenceScreen {
     ) {
         let draft = server.as_ref().map(draft_of).unwrap_or_default();
         let api_key = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let stored = server.as_ref().and_then(|server| {
+            let config = ready_config(cx)?;
+            secret::stored(&config, &server.id)
+        });
+        let had_reference = stored.is_some();
+        let (source, reference) = stored.map_or_else(
+            || (None, String::new()),
+            |(provider, reference)| (Some(provider), reference),
+        );
+        let reference = cx.new(|cx| InputState::new(window, cx).default_value(reference));
         let mut field = |value: String, placeholder: &'static str, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 InputState::new(window, cx)
@@ -162,6 +202,11 @@ impl InferenceScreen {
             fallback: draft.fallback_server_id.clone(),
             draft,
             issues: DraftIssues::default(),
+            source,
+            reference,
+            had_reference,
+            missing_reference: false,
+            checked: None,
         };
         self.model.dialog_open = true;
         self.model.editing_server = server.map(|server| server.id);
@@ -173,12 +218,28 @@ impl InferenceScreen {
             return;
         };
         let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        let reference = text(&form.reference);
+        form.missing_reference = form.source.is_some() && reference.trim().is_empty();
+        if form.missing_reference {
+            return;
+        }
+        let typed = text(&form.api_key);
+        self.key_override = secret::key_override(
+            form.source.as_deref(),
+            &reference,
+            &typed,
+            form.had_reference,
+        );
         let draft = InferenceServerDraft {
             base_url: text(&form.base_url),
             name: text(&form.name),
             max_concurrency: text(&form.concurrency),
             fallback_server_id: form.fallback.clone(),
-            api_key: text(&form.api_key),
+            api_key: if form.source.is_some() {
+                String::new()
+            } else {
+                typed
+            },
             ..form.draft.clone()
         };
         let mut saved = Ok(());
@@ -443,11 +504,22 @@ impl InferenceScreen {
             };
             row = row.title_suffix(badge(status_label(&snapshot.status), variant));
         }
+        let checked = self
+            .snapshots_raw
+            .iter()
+            .find(|held| server.enabled && held["id"] == server.id.as_str());
         let mut details = vec![server.base_url.clone()];
+        details.extend(checked.and_then(|held| held["engine"].as_str().map(str::to_owned)));
+        details.extend(
+            server
+                .max_concurrency
+                .map(|limit| format!("T3 sends up to {limit}")),
+        );
         details.extend(fallback_description(server, &self.model.servers));
         row = row.description(details.join(" · "));
         if server.enabled {
-            row = row.status(server_status(snapshot));
+            let usage = self.usage.as_ref();
+            row = row.status(server_status(snapshot, checked, usage, &server.id));
         }
         if self.model.read_only() {
             return row;
@@ -520,6 +592,18 @@ impl InferenceScreen {
                     .disabled(self.model.refreshing),
                 );
             }
+            if self.live.is_some() && self.model.can_discover {
+                actions = actions.child(
+                    self.button(
+                        "inference-find-servers",
+                        copy::FIND_SERVERS,
+                        ButtonVariant::Outline,
+                        |this, window, cx| this.open_setup(window, cx),
+                        cx,
+                    )
+                    .icon(IconName::Search),
+                );
+            }
             actions = actions.child(
                 self.button(
                     "inference-add",
@@ -543,15 +627,93 @@ impl InferenceScreen {
             );
         }
         if self.model.servers.is_empty() {
-            return section.child(
-                SettingsRow::new("inference-no-servers", copy::NO_MODEL_SERVERS)
-                    .description(copy::EMPTY_STATE),
-            );
+            let mut row = SettingsRow::new("inference-no-servers", copy::NO_MODEL_SERVERS)
+                .description(copy::EMPTY_STATE);
+            if self.live.is_some() && !self.model.read_only() && self.model.can_discover {
+                row = row.control(self.button(
+                    "inference-find-local",
+                    copy::FIND_LOCAL_MODELS,
+                    ButtonVariant::Default,
+                    |this, window, cx| this.open_setup(window, cx),
+                    cx,
+                ));
+            }
+            return section.child(row);
         }
         for server in &self.model.servers {
             section = section.child(self.server(server, cx));
         }
         section
+    }
+
+    fn key_field(&self, form: &ServerForm, cx: &mut Context<Self>) -> Div {
+        let sources = ready_config(cx).map_or_else(Vec::new, |config| secret::sources(&config));
+        let colors = &self.theme.colors;
+        let mut column = div()
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1p5()
+            .child(div().text_xs().child(copy::API_KEY_OPTIONAL));
+        let held = form.source.clone().unwrap_or_default();
+        if !sources.is_empty() || !held.is_empty() {
+            let known = held.is_empty() || sources.iter().any(|(id, _)| *id == held);
+            let unknown = (!known).then(|| (held.clone(), held.clone()));
+            let choice = Choice::new("inference-key-source", held.clone())
+                .options(
+                    std::iter::once((String::new(), copy::VALUE.to_owned()))
+                        .chain(sources)
+                        .chain(unknown),
+                )
+                .aria_label(copy::KEY_SOURCE)
+                .on_pick(
+                    cx.listener(|this, value: &SharedString, _: &mut Window, cx| {
+                        if let Some(Open::Server(form)) = &mut this.open {
+                            form.source = (!value.is_empty()).then(|| value.to_string());
+                            form.checked = None;
+                            cx.notify();
+                        }
+                    }),
+                );
+            column = column.child(choice);
+        }
+        let (id, input) = if held.is_empty() {
+            ("inference-key", &form.api_key)
+        } else {
+            ("inference-key-reference", &form.reference)
+        };
+        column = column.child(
+            div().w_full().child(
+                InputField::new(id, input.clone())
+                    .size(InputSize::Sm)
+                    .invalid(form.missing_reference)
+                    .aria_label(copy::API_KEY_OPTIONAL),
+            ),
+        );
+        if held.is_empty() {
+            return column;
+        }
+        if form.missing_reference {
+            let words = div().text_xs().text_color(colors.error);
+            column = column.child(words.child(copy::INVALID_REFERENCE));
+        }
+        let can_check = ready_config(cx).is_some_and(|config| {
+            config["environment"]["capabilities"]["secretSourceCheck"] == true
+        });
+        if can_check {
+            column = column.child(self.button(
+                "inference-key-check",
+                copy::CHECK_SECRET,
+                ButtonVariant::Outline,
+                |this, _, cx| this.check_secret(cx),
+                cx,
+            ));
+        }
+        if let Some(said) = &form.checked {
+            let words = div().text_xs().text_color(colors.muted_foreground);
+            column = column.child(words.child(said.clone()));
+        }
+        column
     }
 
     fn server_dialog(&self, form: ServerForm, cx: &mut Context<Self>) -> AnyElement {
@@ -647,12 +809,7 @@ impl InferenceScreen {
                 &form.name,
                 &form.issues.name,
             ))
-            .child(field(
-                "inference-key",
-                copy::API_KEY_OPTIONAL,
-                &form.api_key,
-                &None,
-            ))
+            .child(self.key_field(&form, cx))
             .child(field(
                 "inference-concurrency",
                 copy::MAX_CONCURRENCY,
@@ -1215,14 +1372,38 @@ pub(super) fn sorted_engines(engines: &[LocalEngine]) -> Vec<&LocalEngine> {
     sorted
 }
 
-fn server_status(snapshot: Option<&super::ServerSnapshot>) -> String {
+fn server_status(
+    snapshot: Option<&super::ServerSnapshot>,
+    checked: Option<&Value>,
+    usage: Option<&Value>,
+    id: &str,
+) -> String {
     let Some(snapshot) = snapshot else {
         return copy::NOT_CHECKED.to_owned();
     };
     let mut lines: Vec<String> = snapshot.message.iter().cloned().collect();
+    lines.extend(
+        usage
+            .into_iter()
+            .flat_map(|usage| health::request_health(usage, id)),
+    );
+    if let Some(checked) = checked {
+        lines.extend(health::load(checked));
+        lines.extend(health::prompt_cache(checked));
+    }
     for model in &snapshot.models {
-        lines.push(match model.context_window {
-            Some(window) => format!("{} · {}K ctx", model.id, window / 1024),
+        let raw = checked.and_then(|held| {
+            let mut models = held["models"].as_array().into_iter().flatten();
+            models.find(|raw| raw["id"] == model.id.as_str())
+        });
+        let context = match raw {
+            Some(raw) => health::model_context(raw),
+            None => model
+                .context_window
+                .map(|window| format!("{}K ctx", window / 1024)),
+        };
+        lines.push(match context {
+            Some(context) => format!("{} · {context}", model.id),
             None => model.id.clone(),
         });
     }
@@ -1307,6 +1488,7 @@ impl Render for InferenceScreen {
             Some(Open::Options(kind, form)) => Some(self.options_dialog(&kind, &form, cx)),
             Some(Open::Logs(kind, lines)) => Some(self.logs_dialog(&kind, &lines, cx)),
             Some(Open::Find(id, found)) => self.find_dialog(&id, &found, cx),
+            Some(Open::Setup(dialog)) => Some(dialog.into_any_element()),
             Some(Open::Remove(id)) => self.remove_dialog(&id, cx),
             None => None,
         };

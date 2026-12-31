@@ -21,7 +21,7 @@ use serde_json::{Value, json};
 use super::clock::{Clock, now_ms};
 use super::failure::Recoveries;
 use super::images::Images;
-use super::rewind::{Rewinding, Targets};
+use super::rewind::{Restore, Rewinding, Targets};
 use super::rows::{Edit, RowKind, Rows, TimelineRow};
 use super::texts::Texts;
 use super::tools::detail::{Fetch, Fetched};
@@ -95,6 +95,7 @@ pub struct TimelineView {
     pub(super) forking: Option<String>,
     pub(super) targets: Targets,
     pub(super) rewinding: Option<Rewinding>,
+    pub(super) restore: Restore,
     pub(super) recoveries: Recoveries,
     pub(super) problem: Option<String>,
     /// Answers the approval rows.
@@ -195,6 +196,7 @@ impl TimelineView {
             problem: None,
             targets: Targets::default(),
             rewinding: None,
+            restore: Restore::Nothing,
             recoveries: Recoveries::default(),
             composer: None,
             approvals: ApprovalsShown::default(),
@@ -619,6 +621,19 @@ impl TimelineView {
                 text: row.whole_text(),
             })
         });
+        let shell = composer.read(cx).shell.clone();
+        let title_of = |thread: &str| {
+            let snapshot = shell.as_ref()?.snapshot.as_ref()?;
+            let held = snapshot.threads.iter().find(|held| held.id() == thread)?;
+            held.str("title").map(str::to_owned)
+        };
+        let answered = self
+            .shown
+            .projection
+            .as_ref()
+            .map(|projection| reply::answered_subagents(projection, &row.key.item, title_of));
+        let record =
+            record.map(|record| reply::with_subagents(record, &answered.unwrap_or_default()));
         if let Some(record) = record {
             composer.update(cx, |composer, cx| composer.reply(record, window, cx));
         }

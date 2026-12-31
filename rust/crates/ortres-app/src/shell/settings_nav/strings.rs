@@ -8,8 +8,6 @@ pub const SEARCH_SETTINGS: &str = "Search settings";
 pub const CLEAR_SEARCH: &str = "Clear settings search";
 pub const NOTHING_FOUND: &str = "No settings found";
 pub const RESULTS: &str = "Settings search results";
-pub const CLOSE: &str = "Close";
-pub const CLOSE_ESC: &str = "Close (Esc)";
 
 pub const PREFERENCES: &str = "Preferences";
 pub const AGENTS: &str = "Agents";

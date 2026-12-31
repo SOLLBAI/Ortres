@@ -2,6 +2,7 @@
 //! timeline; what concerns the next message stands above the box, drawn by the composer.
 
 mod activity;
+mod details;
 pub mod state;
 mod strings;
 #[cfg(test)]

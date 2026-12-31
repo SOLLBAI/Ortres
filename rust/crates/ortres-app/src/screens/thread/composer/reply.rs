@@ -1,8 +1,11 @@
 //! Replying to one response: the record the message carries and the card above the box
 //! (`responseContextRecord` and the `reply-to` banner of `ChatComposer.tsx`).
 
+use std::collections::HashMap;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::*;
+use ortres_client::store::ThreadProjection;
 use ortres_shared::assistant_citations::{
     AssistantCitation, assistant_citation_label, create_assistant_text_selector,
 };
@@ -73,6 +76,153 @@ pub fn record(response: &Response) -> Option<Value> {
     }))
 }
 
+/// A subagent the response answers, as the record names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Subagent {
+    pub thread_id: String,
+    /// Of a task that runs on a linked environment.
+    pub environment_id: Option<String>,
+    pub title: String,
+}
+
+/// `RESPONSE_SUBAGENTS`
+const SUBAGENTS: usize = 20;
+
+/// Adds the subagents the response answers to its record.
+pub fn with_subagents(mut record: Value, subagents: &[Subagent]) -> Value {
+    if subagents.is_empty() {
+        return record;
+    }
+    let named = subagents.iter().take(SUBAGENTS).map(|child| {
+        let mut entry = json!({
+            "threadId": child.thread_id,
+            "title": sanitize_composer_context_label(&child.title, "response"),
+        });
+        if let Some(environment) = &child.environment_id {
+            entry["environmentId"] = json!(environment);
+        }
+        entry
+    });
+    record["subagents"] = named.collect();
+    record
+}
+
+/// `readResponseSubagents`: the children whose results or messages the response of `item_id`
+/// answers. `title_of` names a child thread that the projection does not.
+pub fn answered_subagents(
+    projection: &ThreadProjection,
+    item_id: &str,
+    title_of: impl Fn(&str) -> Option<String>,
+) -> Vec<Subagent> {
+    let items = &projection.visible_turn_items;
+    let Some(at) = items.iter().position(|row| &*row.source_item_id == item_id) else {
+        return Vec::new();
+    };
+    let is_input = |index: &usize| {
+        let kind = items[*index].item.str("type");
+        matches!(kind, Some("user_message" | "notification"))
+    };
+    let Some(last) = (0..at).rev().find(is_input) else {
+        return Vec::new();
+    };
+
+    // By task, and by the thread of a child that runs here; the title may come later.
+    let mut by_task: HashMap<&str, (Subagent, Option<&str>)> = HashMap::new();
+    let mut local: HashMap<&str, Option<&str>> = HashMap::new();
+    let listed = items
+        .iter()
+        .filter(|row| row.item.str("type") == Some("subagent"))
+        .map(|row| (&row.item, "subagentId", None));
+    let loaded = projection.subagents.iter();
+    let loaded = loaded.map(|subagent| (subagent, "id", subagent.str("title")));
+    for (row, key, title) in listed.chain(loaded) {
+        let Some(task) = row.str(key) else {
+            continue;
+        };
+        if let Some(thread) = row.str("childThreadId") {
+            by_task.insert(task, (child_of(thread, None), title));
+            local.insert(thread, title);
+        } else if let Some(remote) = row.get("remoteChild")
+            && let Some(thread) = remote["threadId"].as_str()
+        {
+            let child = child_of(thread, remote["environmentId"].as_str());
+            by_task.insert(task, (child, title.or(remote["title"].as_str())));
+        }
+    }
+
+    let mut answered: Vec<(Subagent, Option<&str>)> = Vec::new();
+    for index in (0..=last).rev().take_while(is_input) {
+        let item = &items[index].item;
+        let is_notice = item.str("type") == Some("notification");
+        let tasks = if is_notice {
+            let source = item.get("source");
+            // A notice names its child itself, so it counts when the task is not loaded.
+            if let Some(thread) = source.and_then(|source| source["childThreadId"].as_str()) {
+                let title = local.get(thread).copied().flatten();
+                answered.push((child_of(thread, None), title));
+            }
+            source.and_then(|source| source.get("taskIds"))
+        } else {
+            let id = item.str("messageId");
+            let message = projection.messages.iter().find(|row| Some(row.id()) == id);
+            let done = message.and_then(|message| message.get("delegatedCompletion"));
+            done.and_then(|done| done.get("taskIds"))
+        };
+        let tasks = tasks.and_then(Value::as_array).into_iter().flatten();
+        let named = tasks.filter_map(|task| by_task.get(task.as_str()?));
+        answered.extend(named.cloned());
+        // A sender counts only as this thread's subagent: a child's first message comes from
+        // its parent.
+        if !is_notice
+            && let Some(sender) = item.str("senderThreadId")
+            && let Some(title) = local.get(sender)
+        {
+            answered.push((child_of(sender, None), *title));
+        }
+    }
+    let mut found: Vec<(Subagent, Option<&str>)> = Vec::new();
+    for (child, title) in answered {
+        let is_new = !found.iter().any(|(held, _)| {
+            held.thread_id == child.thread_id && held.environment_id == child.environment_id
+        });
+        if is_new {
+            found.push((child, title));
+        }
+    }
+    found
+        .into_iter()
+        .map(|(mut child, title)| {
+            let named = title.map(str::trim).filter(|title| !title.is_empty());
+            child.title = named
+                .map(str::to_owned)
+                .or_else(|| title_of(&child.thread_id))
+                .map(|title| title.trim().to_owned())
+                .filter(|title| !title.is_empty())
+                .unwrap_or_else(|| "Agent".to_owned());
+            child
+        })
+        .collect()
+}
+
+fn child_of(thread_id: &str, environment_id: Option<&str>) -> Subagent {
+    Subagent {
+        thread_id: thread_id.to_owned(),
+        environment_id: environment_id.map(str::to_owned),
+        title: String::new(),
+    }
+}
+
+/// The title of the card above the box.
+fn replying_title(record: &Value) -> SharedString {
+    let named = record["subagents"].as_array().into_iter().flatten();
+    let titles: Vec<&str> = named.filter_map(|child| child["title"].as_str()).collect();
+    if titles.is_empty() {
+        copy::REPLYING_TO.into()
+    } else {
+        format!("Replying to {}", titles.join(", ")).into()
+    }
+}
+
 impl Composer {
     /// Makes the next message a reply. An open question owns the box, and its answer would not
     /// carry the reply.
@@ -118,7 +268,7 @@ impl Composer {
             id: "reply-to",
             icon: IconName::Reply,
             tone: Tone::Neutral,
-            title: copy::REPLYING_TO.into(),
+            title: replying_title(record),
             description: None,
             actions: show.into_iter().chain([cancel]).collect(),
         }
