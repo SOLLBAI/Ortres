@@ -15,6 +15,13 @@ pub fn date_time_make(text: &str) -> Option<i64> {
     }
 }
 
+/// What the clock of this computer shows at `ms`, as if that were a time in UTC.
+pub fn local_wall_ms(ms: i64) -> Option<i64> {
+    let instant = jiff::Timestamp::from_millisecond(ms).ok()?;
+    let offset = jiff::tz::TimeZone::system().to_offset(instant);
+    Some(ms + i64::from(offset.seconds()) * 1000)
+}
+
 /// `YYYY`, `YYYY-MM` or `YYYY-MM-DD`, or the same with a signed six digit year.
 fn is_date_only(text: &str) -> bool {
     fn digits(text: &str, count: usize) -> Option<&str> {
