@@ -7,7 +7,7 @@ use std::time::Duration;
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, Icon, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Disableable as _, Icon, WindowExt as _};
 use gpui_kit::*;
 
 use super::checkout::{Checkout, OnBranch, Request};

@@ -14,6 +14,7 @@ use gpui_kit::base::Theme;
 use gpui_kit::base::markdown_ast::Node as MdastNode;
 use gpui_kit::base::text::{
     MarkdownExtensions, MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView,
+    TextViewDefaults, TextViewStyle,
 };
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::*;
@@ -184,6 +185,35 @@ pub fn markdown_extensions(options: MarkdownOptions) -> MarkdownExtensions {
         });
     }
     extensions.plugin(LinkChipPlugin::with_options(options))
+}
+
+/// Gives every Markdown view the web's look. Call after each change of the kit's theme,
+/// which installs a look of its own.
+pub fn install_defaults(cx: &mut App) {
+    let theme = Theme::global(cx);
+    let colors = theme.tokens.colors;
+    // `.chat-markdown table`: rules between the rows and nothing else.
+    let table = StyleRefinement::default()
+        .border_0()
+        .bg(transparent_black());
+    let head = StyleRefinement::default()
+        .bg(transparent_black())
+        .font_weight(FontWeight::SEMIBOLD);
+    let mut cell = StyleRefinement::default().pl_0().pr_3().py(px(7.2));
+    cell.border_color = Some(transparent_black());
+    let style = TextViewStyle::from_theme(theme)
+        .with_code_background(colors.muted)
+        .with_table(table)
+        .with_table_head(head)
+        .with_table_cell(cell)
+        .with_inline_code(HighlightStyle {
+            background_color: Some(colors.foreground.opacity(0.1)),
+            ..Default::default()
+        });
+    TextViewDefaults::new()
+        .with_style(style)
+        .with_inherit_text_color(true)
+        .install(cx);
 }
 
 /// A chat Markdown view with plain fenced code blocks (Mermaid shows its source).

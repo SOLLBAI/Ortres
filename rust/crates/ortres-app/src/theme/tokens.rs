@@ -1368,4 +1368,5 @@ pub fn apply_to_gpui_kit(theme: &Theme, cx: &mut gpui_kit::App) {
         kit.shadow = dark_style == DarkStyle::Oled || mode == Appearance::Light;
         kit.focus_ring = true;
     });
+    crate::ui::markdown::install_defaults(cx);
 }
