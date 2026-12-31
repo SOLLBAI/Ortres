@@ -35,124 +35,148 @@ fn recorded_fixture_has_microphones_models_and_language() {
     let model = VoiceModel::recorded();
     assert_eq!(model.state, LoadState::Ready);
     assert!(model.can_mutate());
-    assert_eq!(model.language, "en");
-    assert_eq!(model.languages, vec!["en".to_owned(), "vi".to_owned()]);
-    assert_eq!(model.destination, "device");
-    assert_eq!(model.microphones.len(), 2);
-    assert_eq!(model.models.len(), 2);
-    assert_eq!(model.preferred_microphone().unwrap().id, "mic-1");
-    assert!(model.microphone_test_notice);
+    assert_eq!(model.language, "auto");
+    assert_eq!(model.destination, "environment");
+    assert_eq!(model.microphone_order, ["mic-1", "mic-2", "default"]);
+    assert_eq!(model.microphone_in_use(), Some("mic-1"));
     assert_eq!(model.visible_models().len(), 2);
     assert_eq!(
-        VoiceModel::download_progress_label(&model.models[0]),
-        "0% downloaded"
+        VoiceModel::model_facts(&model.models[0]),
+        "2 languages · 100 MB"
     );
-    assert_eq!(VoiceModel::model_badge_label("recommended"), "Recommended");
-    assert_eq!(VoiceModel::unload_label("min_5"), "After 5 minutes");
     assert_eq!(
-        VoiceModel::shortcut_mode_labels("hold"),
-        ("Hold", "Record while held")
+        VoiceModel::model_facts(&model.models[1]),
+        "English · 200 MB"
     );
+    assert_eq!(VoiceModel::unload_label("min_5"), "After 5 minutes");
+    assert_eq!(language_label("vi"), "Vietnamese");
     assert_eq!(normalize_term("  hello   world "), "hello world");
 }
 
 #[test]
-fn model_actions_download_select_cancel_and_delete() {
+fn defaults_are_those_of_the_contract() {
+    let model = VoiceModel::from_fixture(&json!({}));
+    assert_eq!(model.language, "auto");
+    assert_eq!(model.shortcut_mode, "auto");
+    assert_eq!(model.microphone_order, ["default"]);
+    assert!(model.streaming && model.silence_filtering && model.remove_filler_words);
+    assert!(!model.translate_to_english && !model.cleanup_enabled);
+    assert!(model.correction_word.is_empty() && model.shared_words.is_empty());
+}
+
+#[test]
+fn model_actions_apply_only_to_the_named_model_in_a_fitting_state() {
     let mut model = VoiceModel::recorded();
     let (sent, on_mutation) = sink();
-    model.mutate(
-        json!({ "type": "downloadModel", "id": "small" }),
-        &on_mutation,
-    );
+    let act = |model: &mut VoiceModel, kind: &str, id: &str| {
+        model.mutate(json!({ "type": kind, "id": id }), &on_mutation);
+    };
+    act(&mut model, "removeModel", "base");
+    act(&mut model, "selectModel", "small");
+    assert!(sent.lock().unwrap().is_empty());
+    act(&mut model, "downloadModel", "small");
     assert_eq!(model.models[1].state, "downloading");
     assert_eq!(
         VoiceModel::download_progress_label(&model.models[1]),
         "0% downloaded"
     );
-    model.mutate(json!({ "type": "cancelDownload" }), &on_mutation);
+    act(&mut model, "cancelDownload", "small");
     assert_eq!(model.models[1].state, "missing");
     model.models[1].state = "downloaded".to_owned();
-    model.mutate(
-        json!({ "type": "selectModel", "id": "small" }),
-        &on_mutation,
-    );
+    act(&mut model, "selectModel", "small");
     assert_eq!(model.models[1].state, "selected");
-    assert_eq!(model.models[0].state, "downloaded");
-    model.mutate(json!({ "type": "removeModel" }), &on_mutation);
+    act(&mut model, "removeModel", "base");
     assert_eq!(model.models[0].state, "missing");
-    assert_eq!(model.models[1].state, "selected");
     assert_eq!(sent.lock().unwrap().len(), 4);
 }
 
 #[test]
-fn microphone_order_language_hardware_and_streaming_actions() {
+fn patches_use_the_setting_keys_of_the_contract() {
     let mut model = VoiceModel::recorded();
     let (sent, on_mutation) = sink();
-    model.microphone_order.push("mic-2".to_owned());
-    model.mutate(
-        json!({ "type": "moveMicrophone", "index": 1, "delta": -1 }),
-        &on_mutation,
+    let patch = |action: Value, model: &mut VoiceModel| {
+        model.mutate(action, &on_mutation);
+        sent.lock().unwrap().pop().unwrap()["patch"].clone()
+    };
+    assert_eq!(
+        patch(
+            json!({ "type": "moveMicrophone", "index": 2, "delta": -1 }),
+            &mut model
+        ),
+        json!({ "voiceMicrophones": [
+            { "kind": "device", "deviceId": "mic-1", "label": "Built-in microphone" },
+            { "kind": "default" },
+            { "kind": "device", "deviceId": "mic-2", "label": "USB microphone" },
+        ] })
     );
     assert_eq!(
-        model.microphone_order,
-        vec!["mic-2".to_owned(), "mic-1".to_owned()]
+        patch(
+            json!({ "type": "setText", "key": "speechLanguage", "value": "vi" }),
+            &mut model
+        ),
+        json!({ "speechLanguage": "vi" })
     );
-    model.mutate(
-        json!({ "type": "setLanguage", "language": "vi" }),
-        &on_mutation,
-    );
-    model.mutate(
-        json!({ "type": "setUnloadTimeout", "value": "never" }),
-        &on_mutation,
-    );
-    model.mutate(json!({ "type": "setStreaming" }), &on_mutation);
-    model.mutate(json!({ "type": "setTranslate" }), &on_mutation);
-    model.mutate(
-        json!({ "type": "setHardware", "value": "cpu" }),
-        &on_mutation,
-    );
-    assert_eq!(model.language, "vi");
-    assert_eq!(model.unload_timeout, "never");
-    assert!(!model.streaming);
-    assert!(model.translate_to_english);
-    assert_eq!(model.hardware, "cpu");
-    assert_eq!(sent.lock().unwrap().len(), 6);
     assert_eq!(
-        sent.lock().unwrap()[0]["patch"],
-        json!({ "speechMicrophoneOrder": ["mic-2", "mic-1"] })
+        patch(
+            json!({ "type": "setFlag", "key": "speechStreaming", "value": false }),
+            &mut model
+        ),
+        json!({ "speechStreaming": false })
     );
+    assert_eq!(
+        patch(
+            json!({ "type": "addWords", "words": "  Handy , ortres" }),
+            &mut model
+        ),
+        json!({ "speechCustomWords": [
+            { "term": "Ortres", "aliases": [] },
+            { "term": "Handy", "aliases": [] },
+        ] })
+    );
+    assert_eq!(
+        patch(
+            json!({ "type": "removeWord", "term": "Ortres" }),
+            &mut model
+        ),
+        json!({ "speechCustomWords": [{ "term": "Handy", "aliases": [] }] })
+    );
+    let custom = patch(
+        json!({ "type": "setCleanupPrompt", "mode": "custom" }),
+        &mut model,
+    );
+    assert_eq!(
+        custom["speechPostProcessingPrompt"]["customInstructions"],
+        copy::DEFAULT_CLEANUP_PROMPT
+    );
+    model.mutate(
+        json!({ "type": "moveMicrophone", "index": 0, "delta": -1 }),
+        &on_mutation,
+    );
+    assert!(sent.lock().unwrap().is_empty());
 }
 
 #[test]
-fn dictionary_cleanup_and_cloud_key_actions() {
+fn cleanup_consent_and_cloud_key_actions() {
     let mut model = VoiceModel::recorded();
     let (sent, on_mutation) = sink();
     model.mutate(
-        json!({ "type": "addWord", "word": "  Handy  " }),
+        json!({ "type": "chooseCleanup", "value": true }),
         &on_mutation,
     );
-    model.mutate(json!({ "type": "addWord", "word": "Handy" }), &on_mutation);
+    assert!(model.cleanup_enabled);
     assert_eq!(
-        model.shared_words,
-        vec!["Ortres".to_owned(), "Handy".to_owned()]
+        sent.lock().unwrap()[0],
+        json!({ "type": "chooseTranscriptCleanup", "enabled": true })
     );
-    model.mutate(
-        json!({ "type": "removeWord", "word": "Ortres" }),
-        &on_mutation,
-    );
-    assert_eq!(model.shared_words, vec!["Handy".to_owned()]);
-    model.mutate(json!({ "type": "toggleCleanupModel" }), &on_mutation);
-    assert!(model.cleanup_separate_model);
     model.mutate(
         json!({ "type": "saveCloudKey", "provider": "openrouter" }),
         &on_mutation,
     );
     assert_eq!(model.destination, "cloud");
-    assert_eq!(model.cloud_provider.as_deref(), Some("openrouter"));
     model.mutate(json!({ "type": "removeCloudKey" }), &on_mutation);
     assert_eq!(model.destination, "off");
     assert!(model.cloud_provider.is_none());
-    assert_eq!(sent.lock().unwrap().len(), 5);
+    assert_eq!(sent.lock().unwrap().len(), 3);
 }
 
 #[test]
@@ -169,7 +193,10 @@ fn states_and_read_only_block_mutations() {
         let mut model = VoiceModel::from_fixture(&fixture);
         assert_eq!(model.state, state);
         let (sent, on_mutation) = sink();
-        model.mutate(json!({ "type": "setStreaming" }), &on_mutation);
+        model.mutate(
+            json!({ "type": "setFlag", "key": "speechStreaming", "value": false }),
+            &on_mutation,
+        );
         assert!(sent.lock().unwrap().is_empty());
     }
 }
@@ -183,6 +210,8 @@ fn source_copy_exists_in_the_web_voice_files() {
         "apps/web/src/components/settings/CloudVoiceConfiguration.tsx",
         "apps/web/src/components/settings/MicrophoneOrderList.tsx",
         "apps/web/src/components/settings/MicrophoneTest.tsx",
+        "apps/web/src/components/settings/SpeechLanguageSelect.tsx",
+        "apps/web/src/components/settings/AdvancedSettings.tsx",
     ] {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
@@ -192,17 +221,12 @@ fn source_copy_exists_in_the_web_voice_files() {
         copy::INPUT,
         copy::MICROPHONE,
         copy::MICROPHONE_DESCRIPTION,
-        copy::REFRESH_MICROPHONES,
         copy::SYSTEM_DEFAULT,
         copy::SAVED_MICROPHONE,
         copy::IN_USE,
         copy::NOT_CONNECTED,
         copy::TEST_MICROPHONE,
         copy::TEST_DESCRIPTION,
-        copy::TEST_UNAVAILABLE,
-        copy::RECORD,
-        copy::STOP,
-        copy::RECORD_AGAIN,
         copy::LANGUAGE,
         copy::DOWNLOAD,
         copy::SELECTED,
@@ -213,14 +237,12 @@ fn source_copy_exists_in_the_web_voice_files() {
         copy::FASTER,
         copy::MORE_ACCURATE,
         copy::LIVE_PREVIEW,
-        copy::TRANSLATE,
         copy::STREAMING,
         copy::HARDWARE,
         copy::HARDWARE_DESCRIPTION,
         copy::TRANSCRIPTION_HARDWARE,
         copy::AUTO,
         copy::CPU,
-        copy::SELECTED_GPU,
         copy::UNLOAD_MODEL,
         copy::UNLOAD_DESCRIPTION,
         copy::NEVER,
@@ -234,32 +256,54 @@ fn source_copy_exists_in_the_web_voice_files() {
         copy::NO_PROVIDERS,
         copy::CONNECT_ENV_FIRST,
         copy::SHARED_DICTIONARY,
-        copy::PROJECT_DICTIONARY,
         copy::SHARED_DESCRIPTION,
         copy::ADD_WORDS_PLACEHOLDER,
         copy::ADD,
-        copy::MISS_SPELLING,
-        copy::ALIAS,
-        copy::OPENROUTER_MODEL,
-        copy::SEARCH_MODELS,
-        copy::NO_MODEL_MATCH,
-        copy::API_KEY,
-        copy::ENTER_API_KEY,
-        copy::SAVE,
-        copy::SAVE_AND_ENABLE,
-        copy::SAVE_KEY,
-        copy::CANCEL,
-        copy::REMOVE_KEY,
-        copy::MANAGE_OPENROUTER,
-        copy::MANAGE_KEY,
-        copy::LOADING_MODELS,
-        copy::RETRY_MODELS,
         copy::AUTO_LABEL,
         copy::HOLD,
         copy::TOGGLE,
         copy::HOLD_HINT,
         copy::TOGGLE_HINT,
         copy::TAP_TOGGLE_HINT,
+        copy::DICTATION_SHORTCUT,
+        copy::DICTATION_SHORTCUT_MODE,
+        copy::TRANSCRIBE_WITH,
+        copy::TRANSCRIBE_DESCRIPTION,
+        copy::OFF,
+        copy::CHOSEN_UNAVAILABLE,
+        copy::DEVICE_LANGUAGE,
+        copy::PROVIDER_LANGUAGE,
+        copy::THIS_MODEL_FIXED,
+        copy::TRANSCRIPTION_LANGUAGE,
+        copy::TRANSLATE_TO_ENGLISH,
+        copy::TRANSLATE_DESCRIPTION,
+        copy::SILENCE_FILTERING,
+        copy::APPLE_SILENCE,
+        copy::OPENAI_SILENCE,
+        copy::SILENCE_DESCRIPTION,
+        copy::REMOVE_FILLER_WORDS,
+        copy::APPLE_NO_FILLER,
+        copy::FILLER_DESCRIPTION,
+        copy::ADVANCED,
+        copy::STREAMING_DESCRIPTION,
+        copy::NO_STREAMING,
+        copy::DICTIONARY,
+        copy::YOUR_DICTIONARY,
+        copy::YOUR_DICTIONARY_DESCRIPTION,
+        copy::CLEANUP,
+        copy::CLEAN_UP,
+        copy::CLEAN_UP_DESCRIPTION,
+        copy::INSTRUCTIONS,
+        copy::CUSTOM_INSTRUCTIONS,
+        copy::BUILT_IN_DESCRIPTION,
+        copy::CLEANUP_INSTRUCTIONS,
+        copy::BUILT_IN,
+        copy::CUSTOM,
+        copy::CUSTOM_CLEANUP_INSTRUCTIONS,
+        copy::CLEANUP_MODEL_DESCRIPTION,
+        copy::SEPARATE_CLEANUP_MODEL,
+        copy::CORRECTION_CUE,
+        copy::CORRECTION_DESCRIPTION,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -272,6 +316,7 @@ fn source_copy_exists_in_the_web_voice_files() {
 fn renders_voice_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let opening =
             cx.update(|cx| open_screen(cx, theme, VoiceModel::recorded(), Arc::new(|_| {})));
         cx.run_until_parked();
