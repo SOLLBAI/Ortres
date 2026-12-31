@@ -101,9 +101,9 @@ pub enum Shows {
 }
 
 pub struct BranchBar {
-    context: Entity<ThreadContext>,
-    shows: Shows,
-    place: Place,
+    pub(super) context: Entity<ThreadContext>,
+    pub(super) shows: Shows,
+    pub(super) place: Place,
     checkout: Option<Entity<Checkout>>,
     picker: Option<OpenPicker>,
     asked: u64,
@@ -112,7 +112,9 @@ pub struct BranchBar {
     busy: bool,
     looking_for_base: bool,
     recorded: bool,
-    machines: Machines,
+    pub(super) machines: Machines,
+    /// The project whose machines were asked for their room.
+    pub(super) balanced: Option<String>,
     /// For a project that tracks repositories, before its thread is sent.
     repositories: Option<Entity<Repositories>>,
     /// The workspace menu while it is open.
@@ -143,6 +145,7 @@ impl BranchBar {
             looking_for_base: false,
             recorded: false,
             machines: Machines::default(),
+            balanced: None,
             repositories: None,
             _checkout: None,
             workspaces: None,
@@ -197,6 +200,7 @@ impl BranchBar {
             cx.notify();
         }
         self.settle_new_thread(cx);
+        self.balance(cx);
     }
 
     /// The project whose repositories the user can choose from (`offersRepositoryChoice`).
@@ -793,10 +797,15 @@ impl BranchBar {
         );
     }
 
-    fn move_to(&mut self, environment: &str, project_id: String, cx: &mut Context<Self>) {
+    pub(super) fn move_to(
+        &mut self,
+        environment: &str,
+        project_id: String,
+        cx: &mut Context<Self>,
+    ) {
         crate::shell::navigate(
             format!(
-                "/new?project={}&environment={}",
+                "/new?project={}&environment={}&machine=chosen",
                 encode(&project_id),
                 encode(environment)
             ),
@@ -809,6 +818,7 @@ impl BranchBar {
                 project_id: Some(project_id),
                 new_worktree: next.new_worktree,
                 start_from_origin: next.start_from_origin,
+                machine_chosen: true,
                 ..NewThread::default()
             };
         });

@@ -161,6 +161,8 @@ pub struct NewThread {
     pub start_from_origin: bool,
     /// The tracked repositories that the worktree takes; `None` leaves it to the server.
     pub repositories: Option<Vec<String>>,
+    /// The machine or branch was picked, so load balancing leaves the thread where it is.
+    pub machine_chosen: bool,
 }
 
 /// The thread that every part of the page shows.
@@ -214,6 +216,7 @@ impl ThreadContext {
                     .query("envMode")
                     .filter(|mode| mode == "local")
                     .map(|_| false),
+                machine_chosen: route.query("machine").is_some() || route.query("branch").is_some(),
                 ..NewThread::default()
             },
             diff: None,
