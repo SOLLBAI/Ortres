@@ -36,7 +36,6 @@ use ortres_provider::server_mcp_provider_sessions::{
 use ortres_shared::composer_context_references::project_composer_context_for_provider;
 use ortres_shared::host_process;
 use serde::Deserialize;
-use serde_json::Value;
 use tokio::sync::{Mutex, watch};
 
 use super::client_files::{self, ClientFiles};
@@ -202,14 +201,6 @@ impl RunningThreads {
 
     pub fn setup_script_runner(&self) -> &Arc<ProjectSetupScriptRunner> {
         &self.reactor_inputs.setup_script_runner
-    }
-
-    /// Has a pull request read soon. Before the start nobody has to: the first sweep reads it.
-    pub async fn sync_pull_request(&self, key: &Value) {
-        let work = self.work.lock().await;
-        if let Some(reactors) = work.as_ref().and_then(|work| work.reactors.as_ref()) {
-            reactors.sync_pull_request(key);
-        }
     }
 }
 
@@ -443,7 +434,6 @@ async fn start(granted: Granted) -> Result<(), String> {
     };
     let (launch_ports, launch_providers) = (workspace.launch, instances.clone());
     let launch_node = Arc::clone(&node);
-    let is_alone = node.answers_here();
 
     let ports = HostPorts {
         provider_adapters: from_provider_instance_registry(
@@ -485,7 +475,7 @@ async fn start(granted: Granted) -> Result<(), String> {
         session_projects: workspace.session_projects,
         team_workspaces: Arc::new(Teams(sql.clone())),
         session_options: ProviderSessionManagerV2LayerOptions {
-            without_browser: node.answers_here() && own_server_browser::running().is_none(),
+            without_browser: own_server_browser::running().is_none(),
             ..ProviderSessionManagerV2LayerOptions::default()
         },
         continuation_requests: continuation_requests.clone(),
@@ -517,9 +507,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     };
     let provider_adapters = Arc::clone(&ports.provider_adapters);
     // From here on the start writes, and runs to its end.
-    if is_alone {
-        ALONE.check()?;
-    }
+    ALONE.check()?;
     let runtime = layer(stores, ports).await;
     let runtime = runtime.map_err(|error| format!("The orchestrator did not start: {error}"))?;
     let (workers, recovered) = runtime.start().await.map_err(|error| error.to_string())?;
@@ -532,7 +520,7 @@ async fn start(granted: Granted) -> Result<(), String> {
     let launches = NodeLaunches::new(&runtime, launch_ports, launch_providers, launch_node);
     let threads = runtime.threads.management();
     let launcher = Arc::clone(&launches.launches);
-    let files = client_files::make(Arc::clone(&threads), launcher, uploads, is_alone);
+    let files = client_files::make(Arc::clone(&threads), launcher, uploads);
     let continuations = ProviderContinuationService::new(continuation_requests, threads, clock);
     let worktree_tools = workspace.worktree_tools;
     let worktrees = Arc::new(WorktreeMcpService::new(WorktreeMcpServiceDeps {

@@ -1,0 +1,105 @@
+use core::prelude::v1::test;
+
+use gpui_kit::*;
+use serde_json::Value;
+
+use super::*;
+use crate::screens::agents::recorded_workspace;
+
+struct Opened {
+    workspace: Entity<Workspace>,
+    chat: Entity<Chat>,
+}
+
+fn open(
+    change: impl FnOnce(&mut Value) + 'static,
+    cx: &mut TestAppContext,
+) -> (Opened, &mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let workspace = cx.new(|_| recorded_workspace());
+    let held = workspace.clone();
+    let change = std::cell::Cell::new(Some(change));
+    workspace.update(cx, |workspace, cx| {
+        workspace.edit(
+            move |doc| {
+                if let Some(change) = change.take() {
+                    change(doc);
+                }
+            },
+            cx,
+        );
+    });
+    let (chat, cx) = cx.add_window_view(|window, cx| {
+        Chat::new(held, Conversation::Team("team-shop".to_owned()), window, cx)
+    });
+    cx.simulate_resize(size(px(900.), px(700.)));
+    (Opened { workspace, chat }, cx)
+}
+
+fn write(chat: &Entity<Chat>, words: &str, cx: &mut VisualTestContext) {
+    let words = words.to_owned();
+    cx.update(|window, cx| {
+        let input = chat.read(cx).input.clone();
+        input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+    });
+    cx.simulate_input(&words);
+    cx.run_until_parked();
+}
+
+fn log(opened: &Opened, cx: &mut VisualTestContext) -> Vec<Value> {
+    opened.workspace.read_with(cx, |workspace, _| {
+        document::messages(workspace.doc(), "team-shop").to_vec()
+    })
+}
+
+#[gpui_kit::test]
+fn a_message_waits_for_the_manager(cx: &mut TestAppContext) {
+    let (opened, cx) = open(|_| {}, cx);
+    write(&opened.chat, "Ship it", cx);
+    cx.update(|window, cx| opened.chat.update(cx, |chat, cx| chat.send(window, cx)));
+    let messages = log(&opened, cx);
+    let sent = messages.last().cloned().unwrap_or_default();
+    assert_eq!(sent["text"], "Ship it");
+    assert_eq!(sent["recipientId"], "mia");
+    assert_eq!(sent["pending"], true);
+    assert_eq!(opened.chat.read_with(cx, |chat, cx| chat.draft(cx)), "");
+}
+
+#[gpui_kit::test]
+fn a_client_that_may_only_read_sends_nothing(cx: &mut TestAppContext) {
+    let (opened, cx) = open(|_| {}, cx);
+    let before = log(&opened, cx).len();
+    write(&opened.chat, "Ship it", cx);
+    opened.workspace.update(cx, |workspace, _| {
+        workspace.show_phase(crate::screens::agents::workspace::Phase::Loading)
+    });
+    cx.update(|window, cx| opened.chat.update(cx, |chat, cx| chat.send(window, cx)));
+    assert_eq!(log(&opened, cx).len(), before);
+}
+
+#[gpui_kit::test]
+fn the_unsent_text_is_there_when_the_chat_opens_again(cx: &mut TestAppContext) {
+    let (opened, cx) = open(|_| {}, cx);
+    write(&opened.chat, "Half a thought", cx);
+    let workspace = opened.workspace.clone();
+    let again = cx.update(|window, cx| {
+        cx.new(|cx| {
+            Chat::new(
+                workspace,
+                Conversation::Team("team-shop".to_owned()),
+                window,
+                cx,
+            )
+        })
+    });
+    assert_eq!(
+        again.read_with(cx, |chat, cx| chat.draft(cx)),
+        "Half a thought"
+    );
+}

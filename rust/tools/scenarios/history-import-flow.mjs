@@ -134,13 +134,9 @@ function prepareAgain(tmp) {
   return { env };
 }
 
-/**
- * Where ortresd runs the threads, the last `count` calls of each of these must end as `outcome`, or
- * all of them without one.
- */
-function requireOutcomes({ backend, home }, outcome, count) {
-  const taken = NodePath.join(home, "userdata/orchestration-backups/current.json");
-  if (backend !== "without-node" && !NodeFS.existsSync(taken)) return;
+/** Without Node the last `count` calls of each of these must be answered, or all without one. */
+function requireOutcomes({ backend, home }, count) {
+  if (backend !== "without-node") return;
   const log = NodeFS.readFileSync(NodePath.join(home, "userdata/logs/ortresd-rpc.ndjson"), "utf8");
   const entries = log
     .split("\n")
@@ -149,15 +145,14 @@ function requireOutcomes({ backend, home }, outcome, count) {
   for (const method of [SCAN, IMPORT]) {
     const all = entries.filter((entry) => entry.m === method).map((entry) => entry.o);
     const outcomes = count === undefined ? all : all.slice(-count);
-    if (outcomes.length === 0 || outcomes.some((found) => found !== outcome)) {
-      throw new Error(`${method} did not end as ${outcome}: ${outcomes.join(", ")}`);
+    if (outcomes.length === 0 || outcomes.some((found) => found !== "answered")) {
+      throw new Error(`${method} did not end as answered: ${outcomes.join(", ")}`);
     }
   }
 }
 
 export const historyImportFlow = {
   name: "history-import",
-  threads: true,
   async run({ startPeer }, record) {
     let server = await startPeer({ prepare });
     const { tmp, token } = server;
@@ -227,10 +222,9 @@ export const historyImportFlow = {
       await threads("restart", [...app, `import:claudeAgent:${claudeId(3)}`]);
       // The log is written beside the socket.
       await server.stop({ keep: true });
-      requireOutcomes(server, "answered");
+      requireOutcomes(server);
 
-      // An instance whose home is saved as a secret. Beside Node only Node can read it, so ortresd
-      // hands both methods back.
+      // An instance whose home is saved as a secret.
       server = await startPeer({ tmp, token, prepare: prepareAgain });
       const { providerInstances } = unwrapExit(
         await server.client.request("server.getSettings", {}),
@@ -254,13 +248,12 @@ export const historyImportFlow = {
         }),
         "server.updateSettings",
       );
-      claudeSession(tmp, 6, folderOf(tmp, "app"), "Handed back", 1);
-      record("handed.scan", await call(SCAN, {}));
-      record("handed.import", await call(IMPORT, { projectId: projects.app }));
-      await threads("handed", [`import:claudeAgent:${claudeId(6)}`]);
+      claudeSession(tmp, 6, folderOf(tmp, "app"), "Secret home", 1);
+      record("secret.scan", await call(SCAN, {}));
+      record("secret.import", await call(IMPORT, { projectId: projects.app }));
+      await threads("secret", [`import:claudeAgent:${claudeId(6)}`]);
       await server.stop({ keep: true });
-      const last = server.backend === "without-node" ? "answered" : "handed_back";
-      requireOutcomes(server, last, 1);
+      requireOutcomes(server, 1);
     } finally {
       await server.stop();
     }

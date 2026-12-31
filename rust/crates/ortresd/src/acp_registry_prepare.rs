@@ -58,17 +58,13 @@ impl AcpRegistryCatalog {
             return Err(hand_back_because(HandBack::Gate));
         }
         let unsupported = || hand_back_because(HandBack::Unsupported);
-        let is_alone = node.answers_here();
         let refused = |reason: &str, detail: String| {
-            if !is_alone {
-                return unsupported();
-            }
             let reason = reason.to_owned();
             failure(&AcpRegistryError { reason, detail })
         };
         let index = match self.refreshed_index(now_ms()).await {
             Some(index) => index,
-            None => self.cached_index(node).await?,
+            None => self.cached_index().await?,
         };
         let host = self
             .host(node, &index)

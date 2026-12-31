@@ -75,7 +75,6 @@ export async function answerCases({ client, tmp }, repoRoot) {
 
 export const acpImportFlow = {
   name: "acp-session-import",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const server = await startPeer({ prepare: (tmp) => prepareAgents(tmp, repoRoot) });
     try {

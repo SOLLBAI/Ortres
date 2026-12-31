@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use futures::{FutureExt as _, StreamExt as _, stream};
 use ortres_orchestration::projection_maintenance::ProjectionMaintenanceV2;
+use ortres_protocol::Failure;
 use ortres_protocol::server::ChunkStream;
-use ortres_protocol::{Failure, Router};
 use ortres_store::database_maintenance::{SqlFn, sqlite_temp_directory};
 use ortres_store::database_storage::{
     self, BetweenPages, BoxFuture, DatabaseStorage, DatabaseStorageDeps, DatabaseStorageLog,
@@ -26,15 +26,8 @@ use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 
 use crate::methods::{HandBack, hand_back_because};
-use crate::node_calls::NodeCalls;
 use crate::owned_tables::OwnedTables;
 use crate::provider::provider_maintenance_command_coordinator::node_tmpdir;
-
-const ACTIVATE: &str = "internal.databaseStorage.activate";
-const STATUS: &str = "internal.databaseStorage.status";
-const REQUEST_RECLAIM: &str = "internal.databaseStorage.requestReclaim";
-const RESTART: &str = "databaseStorageRestart";
-const RESTART_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub static DATABASE_STORAGE: Host = Host {
     storage: OnceCell::const_new(),
@@ -52,50 +45,12 @@ pub struct Activation {
     pub restart: ServerRestart,
 }
 
-/// Stops Node, which whatever started it then starts again.
-fn restart_of(node: &Arc<NodeCalls>) -> Arc<dyn Fn() -> BoxFuture<()> + Send + Sync> {
-    let node = Arc::clone(node);
-    Arc::new(move || {
-        let node = Arc::clone(&node);
-        async move {
-            // Node may stop before it answered.
-            if let Err(error) = node.call(RESTART, json!({}), RESTART_TIMEOUT).await {
-                tracing::warn!(?error, "The server did not confirm its restart");
-            }
-        }
-        .boxed()
-    })
-}
-
-impl Activation {
-    fn read(payload: &Value, node: &Arc<NodeCalls>) -> Option<Self> {
-        let text = |key: &str| payload[key].as_str().map(str::to_owned);
-        Some(Self {
-            base_dir: text("baseDir")?,
-            db_path: text("dbPath")?,
-            compact_command: text("compactCommand")?,
-            restart: payload["canRestart"].as_bool()?.then(|| restart_of(node)),
-        })
-    }
-}
-
 impl Host {
     /// Fails with `OrtresdDefer` until Node handed the maintenance over: Node answers then, and
     /// for good when the database is newer than this build.
     pub fn get(&self) -> Result<DatabaseStorage, Failure> {
         let storage = self.storage.get().cloned();
         storage.ok_or_else(|| hand_back_because(HandBack::Db))
-    }
-
-    async fn activate(
-        &self,
-        tables: &OwnedTables,
-        node: &Arc<NodeCalls>,
-        payload: &Value,
-    ) -> Result<(), Failure> {
-        let activation = Activation::read(payload, node)
-            .ok_or_else(|| Failure::Die(json!(format!("Invalid payload for {ACTIVATE}"))))?;
-        self.own(tables, activation).await
     }
 
     /// Maintains the database from now on. Only for the process that runs its threads: compaction
@@ -357,27 +312,6 @@ pub async fn request_reclaim(storage: &DatabaseStorage) -> Result<Value, Failure
             json!({ "_tag": error.tag(), "reason": error.reason }),
         )),
     }
-}
-
-/// What Node asks of this process.
-pub fn routes(router: Router, tables: &Arc<OwnedTables>, node: &Arc<NodeCalls>) -> Router {
-    let (tables, node) = (Arc::clone(tables), Arc::clone(node));
-    router
-        .unary(ACTIVATE, move |payload, _| {
-            let (tables, node) = (Arc::clone(&tables), Arc::clone(&node));
-            async move {
-                let activated = DATABASE_STORAGE.activate(&tables, &node, &payload).await;
-                activated.map(|()| Value::Null)
-            }
-            .boxed()
-        })
-        .stream(STATUS, |_, _| match DATABASE_STORAGE.get() {
-            Ok(storage) => status(&storage),
-            Err(failure) => stream::once(async { Err(failure) }).boxed(),
-        })
-        .unary(REQUEST_RECLAIM, |_, _| {
-            async { request_reclaim(&DATABASE_STORAGE.get()?).await }.boxed()
-        })
 }
 
 #[cfg(test)]

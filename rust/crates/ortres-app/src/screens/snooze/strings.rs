@@ -1,4 +1,4 @@
-//! Custom snooze dialog copy, verbatim from CustomSnoozeDialog.tsx.
+//! Custom snooze dialog copy, as `CustomSnoozeDialog.tsx` says it.
 
 pub const TITLE: &str = "Custom snooze";
 pub const DESCRIPTION: &str = "Choose when snoozed threads return to your inbox.";
@@ -20,15 +20,6 @@ pub const INVALID_DURATION: &str = "Enter a positive duration.";
 pub const EDIT_OPTIONS: &str = "Edit snooze options";
 pub const CANCEL: &str = "Cancel";
 pub const SNOOZE: &str = "Snooze";
-pub const LOADING: &str = "Loading snooze…";
-pub const FAILED: &str = "Could not snooze this thread";
-pub const DISCONNECTED: &str = "Disconnected";
-pub const NO_PERMISSION: &str = "You don't have permission to snooze this thread.";
-pub const RETRY: &str = "Retry";
-pub const SAVED: &str = "Snoozed";
-pub const CLOSE: &str = "Close";
 pub const PREV_MONTH: &str = "Previous month";
 pub const NEXT_MONTH: &str = "Next month";
-pub const TODAY: &str = "Today";
-pub const THREAD: &str = "Thread";
-pub const HINT: &str = "Use Tab to move, Enter to snooze, Esc to cancel.";
+pub const TIME_PLACEHOLDER: &str = "HH:MM";

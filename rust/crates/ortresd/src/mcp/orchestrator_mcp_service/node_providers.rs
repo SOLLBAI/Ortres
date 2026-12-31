@@ -54,12 +54,8 @@ impl OrchestratorMcpProviders for NodeProviders {
     }
 }
 
-/// The providers after a scan of `cwd`, whose scan directory the registry looks up itself. `None`
-/// with a Node behind this process, which scans for the tools it answers.
+/// The providers after a scan of `cwd`, whose scan directory the registry looks up itself.
 pub async fn scan_workspace(node: &NodeCalls, instance_id: &str, cwd: &str) -> Option<Vec<Value>> {
-    if !node.answers_here() {
-        return None;
-    }
     let request = json!({ "instanceId": instance_id, "cwd": cwd });
     let mut answer = node.call(RUN, request, REFRESH_TIMEOUT).await.ok()?;
     match answer["providers"].take() {

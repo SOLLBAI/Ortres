@@ -1,0 +1,937 @@
+{
+  "projects": [
+    {
+      "id": "project-app",
+      "title": "Example shop",
+      "workspaceRoot": "/work/example-shop"
+    }
+  ],
+  "config": {
+    "settings": {
+      "projectSettingsOverrides": {},
+      "providerInstances": {}
+    },
+    "providers": [
+      {
+        "instanceId": "codex",
+        "driver": "codex",
+        "displayName": "Codex",
+        "enabled": true,
+        "installed": true,
+        "status": "ready",
+        "models": [
+          {
+            "slug": "gpt-5.5-codex",
+            "name": "GPT-5.5 Codex",
+            "isCustom": false,
+            "capabilities": {
+              "optionDescriptors": [
+                {
+                  "id": "reasoningEffort",
+                  "label": "Reasoning",
+                  "type": "select",
+                  "options": [
+                    {
+                      "id": "low",
+                      "label": "Low"
+                    },
+                    {
+                      "id": "medium",
+                      "label": "Medium",
+                      "isDefault": true
+                    },
+                    {
+                      "id": "high",
+                      "label": "High"
+                    }
+                  ],
+                  "currentValue": "medium"
+                }
+              ]
+            }
+          },
+          {
+            "slug": "gpt-5.5-mini",
+            "name": "GPT-5.5 Mini",
+            "isCustom": false,
+            "capabilities": {
+              "optionDescriptors": [
+                {
+                  "id": "reasoningEffort",
+                  "label": "Reasoning",
+                  "type": "select",
+                  "options": [
+                    {
+                      "id": "low",
+                      "label": "Low"
+                    },
+                    {
+                      "id": "medium",
+                      "label": "Medium",
+                      "isDefault": true
+                    },
+                    {
+                      "id": "high",
+                      "label": "High"
+                    }
+                  ],
+                  "currentValue": "medium"
+                }
+              ]
+            }
+          }
+        ],
+        "skills": []
+      },
+      {
+        "instanceId": "claudeAgent",
+        "driver": "claudeAgent",
+        "displayName": "Claude",
+        "enabled": true,
+        "installed": true,
+        "status": "ready",
+        "models": [
+          {
+            "slug": "claude-sonnet-5",
+            "name": "Claude Sonnet 5",
+            "isCustom": false,
+            "capabilities": {
+              "optionDescriptors": [
+                {
+                  "id": "reasoningEffort",
+                  "label": "Reasoning",
+                  "type": "select",
+                  "options": [
+                    {
+                      "id": "low",
+                      "label": "Low"
+                    },
+                    {
+                      "id": "medium",
+                      "label": "Medium",
+                      "isDefault": true
+                    },
+                    {
+                      "id": "high",
+                      "label": "High"
+                    }
+                  ],
+                  "currentValue": "medium"
+                }
+              ]
+            }
+          },
+          {
+            "slug": "claude-haiku-5",
+            "name": "Claude Haiku 5",
+            "isCustom": false,
+            "capabilities": {
+              "optionDescriptors": [
+                {
+                  "id": "reasoningEffort",
+                  "label": "Reasoning",
+                  "type": "select",
+                  "options": [
+                    {
+                      "id": "low",
+                      "label": "Low"
+                    },
+                    {
+                      "id": "medium",
+                      "label": "Medium",
+                      "isDefault": true
+                    },
+                    {
+                      "id": "high",
+                      "label": "High"
+                    }
+                  ],
+                  "currentValue": "medium"
+                }
+              ]
+            }
+          }
+        ],
+        "skills": []
+      }
+    ]
+  },
+  "threads": [
+    {
+      "id": "thread-mia",
+      "projectId": "project-app",
+      "title": "Shop checkout · Mia",
+      "status": "running",
+      "tags": [
+        "agents-team-session"
+      ],
+      "updatedAt": "2026-12-30T09:22:00.000Z",
+      "archivedAt": null,
+      "deletedAt": null,
+      "pendingRuntimeRequest": null,
+      "lineage": {
+        "relationshipToParent": null
+      }
+    },
+    {
+      "id": "thread-leo",
+      "projectId": "project-app",
+      "title": "Shop checkout · Leo",
+      "status": "running",
+      "tags": [
+        "agents-team-session"
+      ],
+      "updatedAt": "2026-12-30T09:22:00.000Z",
+      "archivedAt": null,
+      "deletedAt": null,
+      "pendingRuntimeRequest": null,
+      "lineage": {
+        "relationshipToParent": null
+      }
+    },
+    {
+      "id": "thread-ada",
+      "projectId": "project-app",
+      "title": "Shop checkout · Ada",
+      "status": "running",
+      "tags": [
+        "agents-team-session"
+      ],
+      "updatedAt": "2026-12-30T09:22:00.000Z",
+      "archivedAt": null,
+      "deletedAt": null,
+      "pendingRuntimeRequest": {
+        "kind": "user_input",
+        "createdAt": "2026-12-30T09:21:00.000Z"
+      },
+      "lineage": {
+        "relationshipToParent": null
+      }
+    },
+    {
+      "id": "thread-docs",
+      "projectId": "project-app",
+      "title": "Docs Writer",
+      "status": "idle",
+      "tags": [
+        "agents-team-session"
+      ],
+      "updatedAt": "2026-12-30T09:22:00.000Z",
+      "archivedAt": null,
+      "deletedAt": null,
+      "pendingRuntimeRequest": null,
+      "lineage": {
+        "relationshipToParent": null
+      }
+    },
+    {
+      "id": "thread-docs-1",
+      "projectId": "project-app",
+      "title": "Write the release notes",
+      "status": "idle",
+      "tags": [],
+      "updatedAt": "2026-12-30T09:22:00.000Z",
+      "archivedAt": null,
+      "deletedAt": null,
+      "pendingRuntimeRequest": null,
+      "lineage": {
+        "relationshipToParent": null
+      },
+      "agentProfileId": "profile-docs",
+      "latestUserMessageAt": "2026-12-29T16:00:00.000Z"
+    },
+    {
+      "id": "thread-docs-2",
+      "projectId": "project-app",
+      "title": "Check the links in the guide",
+      "status": "failed",
+      "tags": [],
+      "updatedAt": "2026-12-30T09:22:00.000Z",
+      "archivedAt": null,
+      "deletedAt": null,
+      "pendingRuntimeRequest": null,
+      "lineage": {
+        "relationshipToParent": null
+      },
+      "agentProfileId": "profile-docs",
+      "latestUserMessageAt": "2026-12-28T16:00:00.000Z"
+    }
+  ],
+  "workspace": {
+    "version": 1,
+    "projectId": "project-app",
+    "stopAllPausesCleared": true,
+    "agents": [
+      {
+        "id": "mia",
+        "name": "Mia",
+        "role": "Manager",
+        "specialization": "Manager",
+        "description": "",
+        "favorite": false,
+        "instructions": "Keep changes small and say what was checked.",
+        "status": "running",
+        "progress": 0,
+        "currentTask": "Plan the checkout work",
+        "providerInstanceId": "claudeAgent",
+        "providerLabel": "Claude",
+        "model": "claude-sonnet-5",
+        "harness": "Claude",
+        "tools": [],
+        "skills": [],
+        "mcpServers": [],
+        "mcpTools": [],
+        "integrations": [],
+        "memory": "project",
+        "executionMode": "supervised",
+        "maxDelegationDepth": 2,
+        "parentId": null,
+        "groupId": "team-shop",
+        "worktree": "",
+        "color": "#5b8cff",
+        "x": 80,
+        "y": 60,
+        "createdAt": "2026-12-20T09:00:00.000Z",
+        "artifacts": [],
+        "threadId": "thread-mia"
+      },
+      {
+        "id": "leo",
+        "name": "Leo",
+        "role": "Backend developer",
+        "specialization": "Backend developer",
+        "description": "",
+        "favorite": false,
+        "instructions": "Keep changes small and say what was checked.",
+        "status": "running",
+        "progress": 0,
+        "currentTask": "Add the order total endpoint",
+        "providerInstanceId": "codex",
+        "providerLabel": "Codex",
+        "model": "gpt-5.5-codex",
+        "harness": "Codex",
+        "tools": [],
+        "skills": [],
+        "mcpServers": [],
+        "mcpTools": [],
+        "integrations": [],
+        "memory": "project",
+        "executionMode": "supervised",
+        "maxDelegationDepth": 2,
+        "parentId": "mia",
+        "groupId": "team-shop",
+        "worktree": "",
+        "color": "#53d69a",
+        "x": 380,
+        "y": 60,
+        "createdAt": "2026-12-20T09:00:00.000Z",
+        "artifacts": [],
+        "threadId": "thread-leo",
+        "pastSessions": [
+          {
+            "threadId": "thread-leo-0",
+            "task": "Set up the payment keys",
+            "endedAt": "2026-12-28T15:05:00.000Z"
+          }
+        ]
+      },
+      {
+        "id": "ada",
+        "name": "Ada",
+        "role": "Frontend developer",
+        "specialization": "Frontend developer",
+        "description": "",
+        "favorite": false,
+        "instructions": "Keep changes small and say what was checked.",
+        "status": "waiting",
+        "progress": 0,
+        "currentTask": "No active task",
+        "providerInstanceId": "claudeAgent",
+        "providerLabel": "Claude",
+        "model": "claude-sonnet-5",
+        "harness": "Claude",
+        "tools": [],
+        "skills": [],
+        "mcpServers": [],
+        "mcpTools": [],
+        "integrations": [],
+        "memory": "project",
+        "executionMode": "supervised",
+        "maxDelegationDepth": 2,
+        "parentId": "mia",
+        "groupId": "team-shop",
+        "worktree": "",
+        "color": "#f2b84b",
+        "x": 380,
+        "y": 240,
+        "createdAt": "2026-12-20T09:00:00.000Z",
+        "artifacts": [],
+        "threadId": "thread-ada"
+      },
+      {
+        "id": "kim",
+        "name": "Kim",
+        "role": "Code reviewer",
+        "specialization": "Code reviewer",
+        "description": "",
+        "favorite": false,
+        "instructions": "Keep changes small and say what was checked.",
+        "status": "failed",
+        "progress": 0,
+        "currentTask": "No active task",
+        "providerInstanceId": "codex",
+        "providerLabel": "Codex",
+        "model": "gpt-5.5-codex",
+        "harness": "Codex",
+        "tools": [],
+        "skills": [],
+        "mcpServers": [],
+        "mcpTools": [],
+        "integrations": [],
+        "memory": "project",
+        "executionMode": "supervised",
+        "maxDelegationDepth": 2,
+        "parentId": "mia",
+        "groupId": "team-shop",
+        "worktree": "",
+        "color": "#b085ff",
+        "x": 380,
+        "y": 420,
+        "createdAt": "2026-12-20T09:00:00.000Z",
+        "artifacts": []
+      },
+      {
+        "id": "docs",
+        "name": "Docs Writer",
+        "role": "Technical writer",
+        "specialization": "Technical writer",
+        "description": "",
+        "favorite": true,
+        "instructions": "Keep changes small and say what was checked.",
+        "status": "idle",
+        "progress": 0,
+        "currentTask": "No active task",
+        "providerInstanceId": "claudeAgent",
+        "providerLabel": "Claude",
+        "model": "claude-sonnet-5",
+        "harness": "Claude",
+        "tools": [],
+        "skills": [],
+        "mcpServers": [],
+        "mcpTools": [],
+        "integrations": [],
+        "memory": "project",
+        "executionMode": "supervised",
+        "maxDelegationDepth": 2,
+        "parentId": null,
+        "groupId": null,
+        "worktree": "",
+        "color": "#53d69a",
+        "x": 80,
+        "y": 60,
+        "createdAt": "2026-12-20T09:00:00.000Z",
+        "artifacts": [],
+        "profileId": "profile-docs",
+        "threadId": "thread-docs"
+      },
+      {
+        "id": "audit",
+        "name": "Security Auditor",
+        "role": "Security",
+        "specialization": "Security",
+        "description": "",
+        "favorite": false,
+        "instructions": "Keep changes small and say what was checked.",
+        "status": "idle",
+        "progress": 0,
+        "currentTask": "No active task",
+        "providerInstanceId": "codex",
+        "providerLabel": "Codex",
+        "model": "gpt-5.5-codex",
+        "harness": "Codex",
+        "tools": [],
+        "skills": [],
+        "mcpServers": [],
+        "mcpTools": [],
+        "integrations": [],
+        "memory": "project",
+        "executionMode": "supervised",
+        "maxDelegationDepth": 2,
+        "parentId": null,
+        "groupId": null,
+        "worktree": "",
+        "color": "#ff8a65",
+        "x": 80,
+        "y": 60,
+        "createdAt": "2026-12-20T09:00:00.000Z",
+        "artifacts": [],
+        "avatar": "🛡️"
+      }
+    ],
+    "edges": [
+      {
+        "id": "e1",
+        "source": "mia",
+        "target": "leo",
+        "kind": "delegation",
+        "condition": "always"
+      },
+      {
+        "id": "e2",
+        "source": "mia",
+        "target": "ada",
+        "kind": "delegation",
+        "condition": "always"
+      },
+      {
+        "id": "e3",
+        "source": "leo",
+        "target": "kim",
+        "kind": "dependency",
+        "condition": "on-success"
+      },
+      {
+        "id": "e4",
+        "source": "ada",
+        "target": "kim",
+        "kind": "dependency",
+        "condition": "on-success"
+      },
+      {
+        "id": "e5",
+        "source": "kim",
+        "target": "mia",
+        "kind": "result",
+        "condition": "always"
+      }
+    ],
+    "groups": [
+      {
+        "id": "team-shop",
+        "name": "Shop checkout",
+        "description": "Builds the new checkout.",
+        "color": "#5b8cff",
+        "leaderId": "mia",
+        "deputyId": "mia",
+        "ownerIsUser": true,
+        "decidePolicy": "balanced",
+        "requireApproval": false,
+        "replyDelaySeconds": 5,
+        "favorite": false,
+        "collapsed": false,
+        "cardCount": 8,
+        "rules": [
+          {
+            "id": "rule-1",
+            "text": "Run the tests before handing work back."
+          },
+          {
+            "id": "rule-2",
+            "text": "Ask before changing the database schema.",
+            "addedBy": "mia"
+          }
+        ],
+        "ruleFiles": [
+          {
+            "id": "file-1",
+            "name": "code-style.md",
+            "content": "# Code style\n\nKeep functions small.\n",
+            "sending": "always"
+          }
+        ]
+      }
+    ],
+    "tasks": [
+      {
+        "id": "t0",
+        "agentId": "mia",
+        "title": "Build the new checkout",
+        "status": "running",
+        "progress": 40,
+        "startedAt": "2026-12-30T09:10:00.000Z"
+      },
+      {
+        "id": "t1",
+        "agentId": "leo",
+        "title": "Add the order total endpoint",
+        "status": "running",
+        "progress": 40,
+        "startedAt": "2026-12-30T09:10:00.000Z",
+        "assignedBy": "mia",
+        "card": 1
+      },
+      {
+        "id": "t2",
+        "agentId": "mia",
+        "title": "Draw the payment form",
+        "status": "queued",
+        "progress": 0,
+        "startedAt": "2026-12-30T09:10:00.000Z",
+        "assignedBy": "mia",
+        "card": 2,
+        "queue": {
+          "groupId": "team-shop",
+          "at": "2026-12-30T09:12:00.000Z",
+          "key": "draw-the-payment-form",
+          "manual": true
+        }
+      },
+      {
+        "id": "t3",
+        "agentId": "ada",
+        "title": "Show errors under each field",
+        "status": "completed",
+        "progress": 100,
+        "startedAt": "2026-12-30T09:10:00.000Z",
+        "assignedBy": "mia",
+        "card": 3,
+        "finishedAt": "2026-12-30T09:20:00.000Z",
+        "result": "Each field now shows its own error under it, and the form keeps what was typed.\nThe messages come from the server when it refuses a value.\nChecked with an empty card number, a past date and a wrong code.\nThe old alert over the form is gone."
+      },
+      {
+        "id": "t4",
+        "agentId": "kim",
+        "title": "Review the order total endpoint",
+        "status": "failed",
+        "progress": 0,
+        "startedAt": "2026-12-30T09:10:00.000Z",
+        "assignedBy": "mia",
+        "card": 4
+      },
+      {
+        "id": "t5",
+        "agentId": "leo",
+        "title": "Write the migration for orders",
+        "status": "completed",
+        "progress": 100,
+        "startedAt": "2026-12-30T09:10:00.000Z",
+        "assignedBy": "mia",
+        "card": 5
+      },
+      {
+        "id": "t6",
+        "agentId": "kim",
+        "title": "Review the migration",
+        "status": "completed",
+        "progress": 100,
+        "startedAt": "2026-12-30T09:10:00.000Z",
+        "assignedBy": "leo",
+        "card": 6
+      },
+      {
+        "id": "t7",
+        "agentId": "docs",
+        "title": "Describe the checkout API",
+        "status": "completed",
+        "progress": 100,
+        "startedAt": "2026-12-30T09:10:00.000Z"
+      },
+      {
+        "id": "t8",
+        "agentId": "mia",
+        "title": "Let people pay with a saved card #412",
+        "status": "queued",
+        "progress": 0,
+        "startedAt": "2026-12-30T09:14:00.000Z",
+        "assignedBy": "mia",
+        "card": 7,
+        "cardParent": 2,
+        "queue": {
+          "groupId": "team-shop",
+          "key": "saved-card",
+          "urgent": true,
+          "after": [
+            "draw-the-payment-form"
+          ],
+          "afterIds": [
+            "t2"
+          ]
+        }
+      },
+      {
+        "id": "t9",
+        "agentId": "ada",
+        "title": "Pick the icons for the card brands",
+        "status": "stopped",
+        "progress": 0,
+        "startedAt": "2026-12-30T09:14:00.000Z",
+        "assignedBy": "mia",
+        "card": 8,
+        "finishedAt": "2026-12-30T09:18:00.000Z",
+        "unfinished": {
+          "kind": "blocked",
+          "note": "The brand files are not in the repository."
+        },
+        "workSoFar": "Listed the brands that the payment provider supports."
+      }
+    ],
+    "messages": {
+      "team-shop": [
+        {
+          "id": "m1",
+          "at": "2026-12-30T09:00:00.000Z",
+          "role": "user",
+          "text": "Please build the new checkout. Start with the order total.",
+          "senderId": null,
+          "recipientId": "mia"
+        },
+        {
+          "id": "m2",
+          "at": "2026-12-30T09:01:00.000Z",
+          "role": "agent",
+          "text": "I split the work into cards:\n\n- **Leo** adds the order total endpoint (card #1)\n- **Ada** draws the payment form (card #2)\n- **Kim** reviews both",
+          "senderId": "mia"
+        },
+        {
+          "id": "m3",
+          "at": "2026-12-30T09:20:00.000Z",
+          "role": "agent",
+          "text": "The errors now show under each field. I checked it with the keyboard too.",
+          "senderId": "ada",
+          "recipientId": "mia"
+        },
+        {
+          "id": "m3b",
+          "at": "2026-12-30T09:20:30.000Z",
+          "role": "agent",
+          "kind": "task",
+          "text": "Check the payment form on a small screen",
+          "senderId": "mia",
+          "recipientId": "kim"
+        },
+        {
+          "id": "m3c",
+          "at": "2026-12-30T09:20:40.000Z",
+          "role": "agent",
+          "text": "@Kim please look at card #2 before we ship it.\n\n```mermaid\ngraph TD\n  Mia --> Kim\n```",
+          "senderId": "mia",
+          "recipientId": "kim",
+          "replyToId": "m2"
+        },
+        {
+          "id": "m3d",
+          "at": "2026-12-30T09:21:00.000Z",
+          "role": "system",
+          "text": "Mia added a rule: Ask before changing the database schema.",
+          "ruleId": "rule-2"
+        },
+        {
+          "id": "m4",
+          "at": "2026-12-30T09:22:00.000Z",
+          "role": "system",
+          "text": "Kim stopped before finishing card #4.",
+          "senderId": null
+        }
+      ],
+      "docs": [
+        {
+          "id": "d1",
+          "at": "2026-12-29T15:00:00.000Z",
+          "role": "user",
+          "text": "Describe the checkout API.",
+          "senderId": null
+        },
+        {
+          "id": "d2",
+          "at": "2026-12-29T15:04:00.000Z",
+          "role": "agent",
+          "text": "The page is written. It covers `GET /orders/:id/total` and its errors.",
+          "senderId": "docs"
+        }
+      ]
+    },
+    "events": [
+      {
+        "id": "ev1",
+        "at": "2026-12-30T09:01:00.000Z",
+        "agentId": "mia",
+        "groupId": "team-shop",
+        "tone": "info",
+        "text": "Mia handed out 3 cards."
+      },
+      {
+        "id": "ev2",
+        "at": "2026-12-30T09:20:00.000Z",
+        "agentId": "ada",
+        "groupId": "team-shop",
+        "tone": "success",
+        "text": "Ada finished card #3."
+      }
+    ],
+    "viewport": {
+      "x": 0,
+      "y": 0,
+      "zoom": 1
+    },
+    "updatedAt": "2026-12-30T09:22:00.000Z",
+    "proposals": [
+      {
+        "id": "proposal-1",
+        "kind": "workflow",
+        "createdBy": "mia",
+        "at": "2026-12-30T09:15:00.000Z",
+        "summary": "Kim reviews Ada's screens before they go live.",
+        "tasks": [],
+        "agents": [
+          {
+            "id": "mia",
+            "parentId": null,
+            "x": 80,
+            "y": 60
+          },
+          {
+            "id": "leo",
+            "parentId": "mia",
+            "x": 380,
+            "y": 60
+          },
+          {
+            "id": "ada",
+            "parentId": "mia",
+            "x": 380,
+            "y": 240
+          },
+          {
+            "id": "kim",
+            "parentId": "mia",
+            "x": 380,
+            "y": 420,
+            "instructions": "Review the code and the screens."
+          }
+        ],
+        "edges": [
+          {
+            "id": "e1",
+            "source": "mia",
+            "target": "leo",
+            "kind": "delegation",
+            "condition": "always"
+          },
+          {
+            "id": "e2",
+            "source": "mia",
+            "target": "ada",
+            "kind": "delegation",
+            "condition": "always"
+          },
+          {
+            "id": "e3",
+            "source": "leo",
+            "target": "kim",
+            "kind": "dependency",
+            "condition": "on-success"
+          },
+          {
+            "id": "e4",
+            "source": "ada",
+            "target": "kim",
+            "kind": "dependency",
+            "condition": "on-success"
+          },
+          {
+            "id": "e5",
+            "source": "kim",
+            "target": "mia",
+            "kind": "result",
+            "condition": "always"
+          },
+          {
+            "id": "edge-new",
+            "source": "ada",
+            "target": "kim",
+            "kind": "review",
+            "condition": "success"
+          }
+        ]
+      }
+    ],
+    "groupRequests": [
+      {
+        "id": "req-leo",
+        "groupId": "team-shop",
+        "agentId": "leo",
+        "status": "running",
+        "threadId": "thread-leo",
+        "text": "Add the order total endpoint",
+        "createdAt": "2026-12-30T09:20:00.000Z",
+        "messageId": "m1",
+        "handoffTaskId": "t1"
+      }
+    ]
+  },
+  "marketplace": {
+    "items": [
+      {
+        "id": "skill-release",
+        "name": "Release notes",
+        "category": "skill",
+        "installation": {
+          "enabled": true,
+          "scope": "global"
+        }
+      },
+      {
+        "id": "skill-a11y",
+        "name": "Accessibility review",
+        "category": "skill",
+        "installation": {
+          "enabled": true,
+          "scope": "project",
+          "projectIds": [
+            "project-app"
+          ]
+        }
+      },
+      {
+        "id": "mcp-docs",
+        "name": "Docs search",
+        "category": "mcp",
+        "installation": {
+          "enabled": true,
+          "scope": "global",
+          "tools": [
+            {
+              "name": "search",
+              "enabled": true
+            },
+            {
+              "name": "read_page",
+              "enabled": true
+            }
+          ]
+        }
+      },
+      {
+        "id": "int-tracker",
+        "name": "Issue tracker",
+        "category": "integration",
+        "installation": {
+          "enabled": true,
+          "scope": "global"
+        }
+      },
+      {
+        "id": "tpl-writer",
+        "name": "Docs writer",
+        "category": "agent-template",
+        "installation": {
+          "enabled": true,
+          "scope": "global"
+        },
+        "agentTemplate": {
+          "role": "Writer",
+          "instructions": "Write short, correct pages.",
+          "recommendedTools": [
+            "read-files"
+          ],
+          "recommendedSkillIds": [
+            "skill-release"
+          ],
+          "suggestedMcpServerIds": [
+            "mcp-docs"
+          ]
+        }
+      }
+    ]
+  }
+}

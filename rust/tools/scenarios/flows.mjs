@@ -725,7 +725,7 @@ export const flows = [
     async run({ client, backend }, record) {
       const method = "server.getConfig";
       const ask = async () => unwrapExit(await client.request(method, {}), method);
-      // The first question makes Node create its identity, so ortresd leaves that one to Node.
+      // The first question makes the server create its identity.
       await ask();
       const { lastEventLoopStall: _, providers, ...config } = await ask();
       const { serverBrowser, ...capabilities } = config.environment.capabilities;
@@ -749,17 +749,10 @@ export const flows = [
         ),
         providers: providers.map(({ instanceId }) => instanceId),
       });
-      if (backend.backend !== "ortresd") return;
-      const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
-      const last = NodeFS.readFileSync(log, "utf8")
-        .split("\n")
-        .findLast((line) => line.includes(`"m":"${method}"`));
-      if (JSON.parse(last).o !== "answered") throw new Error("ortresd left the config to Node");
     },
   },
   {
     name: "linked-environments",
-    threads: true,
     async run({ client, repoRoot, startPeer }, record) {
       const call = (method, payload) => client.request(`peerLinks.${method}`, payload);
       const ok = async (method, payload) =>
@@ -783,7 +776,6 @@ export const flows = [
         return JSON.parse(issued).credential;
       };
 
-      // Node may answer this one, after which ortresd owns the links and answers the rest.
       record("peerLinks.empty", await ok("list", {}));
       record(
         "peerLinks.unlinkUnknown",
@@ -828,7 +820,6 @@ export const flows = [
         file: JSON.parse(NodeFS.readFileSync(NodePath.join(userdata, "settings.json"), "utf8")),
         secret: NodeFS.existsSync(secret) ? NodeFS.readFileSync(secret, "utf8") : null,
       });
-      // Node publishes these, also for what ortresd wrote.
       const seen = [];
       let wake = () => {};
       const subscription = client.stream("subscribeServerConfig", {}, (event) => {
@@ -875,18 +866,6 @@ export const flows = [
       record("server.updateSettings.restored", saved());
       await published((settings) => settings.addProjectBaseDirectory === "");
       if (saved().secret !== null) throw new Error("The secret was not removed");
-      if (backend.backend === "ortresd") {
-        const answered = NodeFS.readFileSync(
-          NodePath.join(userdata, "logs", "ortresd-rpc.ndjson"),
-          "utf8",
-        )
-          .split("\n")
-          .filter((line) => line.includes('"m":"server.updateSettings"'))
-          .map((line) => JSON.parse(line).o);
-        if (answered.length === 0 || answered.some((outcome) => outcome !== "answered")) {
-          throw new Error(`ortresd left settings to Node: ${answered.join(", ")}`);
-        }
-      }
       subscription.interrupt();
     },
   },
@@ -895,7 +874,7 @@ export const flows = [
     async run({ client, backend }, record) {
       const call = async (method, payload) =>
         unwrapExit(await client.request(method, payload), method);
-      // Node makes its identity on the first question, and the first probes end here.
+      // The server makes its identity on the first question, and the first probes end here.
       await call("server.getConfig", {});
       const refreshed = await call("server.refreshProviders", {});
       record(
@@ -925,20 +904,11 @@ export const flows = [
           skills,
         })),
       });
-
-      if (backend.backend !== "ortresd") return;
-      const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
-      const left = NodeFS.readFileSync(log, "utf8")
-        .split("\n")
-        .filter((line) => line.includes('"m":"server.refreshProviders"'))
-        .map((line) => JSON.parse(line))
-        .filter(({ o }) => o === "handed_back" || o === "forwarded");
-      if (left.length > 0) throw new Error(`ortresd left work to Node: ${JSON.stringify(left)}`);
     },
   },
   {
     name: "model-servers",
-    async run({ client, backend }, record) {
+    async run({ client }, record) {
       const port = await reservePort();
       // Serves one model that refuses images.
       const models = NodeHttp.createServer(async (request, response) => {
@@ -1000,16 +970,6 @@ export const flows = [
           "server.refreshInferenceServers.removed",
           await call("server.refreshInferenceServers", {}),
         );
-        if (backend.backend === "ortresd") {
-          const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
-          const answered = NodeFS.readFileSync(log, "utf8")
-            .split("\n")
-            .filter((line) => /"m":"server\.(refreshInference|checkInference)/.test(line))
-            .map((line) => JSON.parse(line).o);
-          if (answered.length === 0 || answered.some((outcome) => outcome !== "answered")) {
-            throw new Error(`ortresd left model servers to Node: ${answered.join(", ")}`);
-          }
-        }
       } finally {
         subscription.interrupt();
         models.close();
@@ -1019,7 +979,7 @@ export const flows = [
   },
   {
     name: "check-secret",
-    async run({ client, backend }, record) {
+    async run({ client }, record) {
       const call = async (method, payload) =>
         unwrapExit(await client.request(method, payload), method);
       const vault = {
@@ -1036,21 +996,11 @@ export const flows = [
         throw new Error("Expected a failed check that names the provider");
       }
       await call("server.updateSettings", { patch: { secretProviders: { scenario: null } } });
-      if (backend.backend === "ortresd") {
-        const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
-        const answered = NodeFS.readFileSync(log, "utf8")
-          .split("\n")
-          .filter((line) => line.includes('"m":"server.checkSecretSource"'))
-          .map((line) => JSON.parse(line).o);
-        if (answered.join() !== "answered") {
-          throw new Error(`ortresd left the secret check to Node: ${answered.join(", ")}`);
-        }
-      }
     },
   },
   {
     name: "usage-limit-source",
-    async run({ client, backend }, record) {
+    async run({ client }, record) {
       const redeemed = [];
       // A hub with one Codex account. It asks no provider.
       const hub = NodeHttp.createServer(async (request, response) => {
@@ -1129,16 +1079,6 @@ export const flows = [
         }
         await change(null);
         await heard("removed", (sources) => sources?.length === 0);
-        if (backend.backend === "ortresd") {
-          const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
-          const outcomes = NodeFS.readFileSync(log, "utf8")
-            .split("\n")
-            .filter((line) => line.includes(`"m":"${method}"`))
-            .map((line) => JSON.parse(line).o);
-          if (outcomes.join() !== "answered,failed") {
-            throw new Error(`ortresd left reset credits to Node: ${outcomes.join(", ")}`);
-          }
-        }
       } finally {
         subscription.interrupt();
         hub.close();
@@ -1166,7 +1106,7 @@ export const flows = [
       const settings = await ok("server.getSettings", {});
       const useInstances = (providerInstances) =>
         ok("server.updateSettings", { patch: { providerInstances } });
-      // What clients are told of the account, which Node reads from the agent itself.
+      // What clients are told of the account, which the server reads from the agent itself.
       const provider = async () =>
         (await ok("server.getConfig", {})).providers.find((one) => one.instanceId === instanceId);
       const account = (status) =>
@@ -1270,32 +1210,6 @@ export const flows = [
       await ok("provider.auth.cancel", { instanceId, flowId: last.flowId });
       subscription.interrupt();
 
-      if (backend.backend === "ortresd") {
-        const log = NodePath.join(backend.home, "userdata", "logs", "ortresd-rpc.ndjson");
-        const expected = {
-          subscribe: ["answered"],
-          start: ["answered", "answered", "handed_back", "answered"],
-          complete: ["failed"],
-          respond: ["answered"],
-          logout: ["answered", "handed_back"],
-          cancel: ["answered", "answered"],
-        };
-        // Another thread writes the log.
-        let outcomes;
-        await until("the RPC log", () => {
-          const lines = NodeFS.readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
-          outcomes = Object.fromEntries(
-            Object.keys(expected).map((name) => [
-              name,
-              lines.filter(({ m }) => m === `provider.auth.${name}`).map(({ o }) => o),
-            ]),
-          );
-          return outcomes.cancel.length >= expected.cancel.length;
-        });
-        if (JSON.stringify(outcomes) !== JSON.stringify(expected)) {
-          throw new Error(`Not answered as expected: ${JSON.stringify(outcomes)}`);
-        }
-      }
       await useInstances(settings.providerInstances);
       await until("the provider to be gone", async () => (await provider()) === undefined);
       const left = NodeFS.readFileSync(NodePath.join(folder, "pids"), "utf8").trim().split("\n");

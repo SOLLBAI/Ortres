@@ -3,20 +3,9 @@ import * as NodePath from "node:path";
 
 import { createProject, launchThread, makeIds } from "./flows.mjs";
 import { createPathMask, makeGitRepository, sleep } from "./harness.mjs";
-import {
-  AGENT,
-  call,
-  door,
-  holderProvider,
-  mintClient,
-  noteNodeCalls,
-} from "./mcp-endpoint-flow.mjs";
-import { wordedHere } from "./mcp-protocol-flow.mjs";
+import { AGENT, call, door, holderProvider, mintClient } from "./mcp-endpoint-flow.mjs";
 
 const THEME = { name: "Scenario Set", appearance: "dark", canvas: "#101010", accent: "#7aa2f7" };
-
-/** Marks a call that ortresd leaves to Node, which words the answer. */
-const NODE = { node: true };
 
 /** The time a choice was made at, by which clients tell two choices of one theme apart. */
 const withoutTimes = ({ defaultThemeSetAt, defaultAppearanceSetAt, ...settings }) => ({
@@ -28,24 +17,19 @@ const withoutTimes = ({ defaultThemeSetAt, defaultAppearanceSetAt, ...settings }
 /** The environment, theme and device tools over the server's `/mcp`. No device host is started. */
 export const mcpEnvironmentToolsFlow = {
   name: "mcp-environment-tools",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const ids = makeIds();
     let step = 200;
     const nextId = () =>
       ids.projectId.replace(/[0-9a-f]{12}$/, (step++).toString(16).padStart(12, "0"));
     let files;
-    let noted;
     const server = await startPeer({
       prepare(folder) {
         files = {
           door: NodePath.join(folder, "door.json"),
           release: NodePath.join(folder, "release"),
         };
-        noted = NodePath.join(folder, "mcp-calls.txt");
-        NodeFS.writeFileSync(noted, "");
         return {
-          env: noteNodeCalls(noted),
           settings: {
             projectSettingsFolded: true,
             defaultModelSelection: AGENT,
@@ -54,14 +38,7 @@ export const mcpEnvironmentToolsFlow = {
         };
       },
     });
-    const misplaced = [];
     try {
-      // Whether ortresd runs the threads, and with them the tools.
-      const takenOver =
-        !["node", "without-node"].includes(server.backend) &&
-        NodeFS.existsSync(
-          NodePath.join(server.home, "userdata", "orchestration-backups", "current.json"),
-        );
       const workspace = makeGitRepository(NodePath.join(server.tmp, "workspace-environment"));
       await createProject(server.client, ids, workspace, "MCP environment");
       await launchThread(server.client, {
@@ -82,13 +59,9 @@ export const mcpEnvironmentToolsFlow = {
       const sessionOf = async (at, credential) => {
         const session = await door({ url: at, mask }, credential).open();
         let id = 0;
-        return async (step, name, args, { node = false } = {}) => {
+        return async (step, name, args) => {
           const { status, headers, body } = await session.post(call(++id, name, args));
           record(step, { status, type: headers["content-type"], body });
-          const reached = NodeFS.readFileSync(noted, "utf8").includes(`${session.id} ${id} `);
-          if (takenOver && reached !== (node && !wordedHere(body))) {
-            misplaced.push(`${step}: answered by ${reached ? "Node" : "ortresd"}`);
-          }
         };
       };
       const settingsFile = NodePath.join(server.home, "userdata", "settings.json");
@@ -101,8 +74,8 @@ export const mcpEnvironmentToolsFlow = {
       const READ = "t3_environment_read";
       const UPDATE = "t3_environment_preferences_update";
       await tool("environment.read", READ, {});
-      await tool("environment.read.undeclared", READ, { extra: true }, NODE);
-      await tool("environment.read.elsewhere", READ, { environmentId: "nowhere" }, NODE);
+      await tool("environment.read.undeclared", READ, { extra: true });
+      await tool("environment.read.elsewhere", READ, { environmentId: "nowhere" });
       await tool("environment.update", UPDATE, {
         defaultThreadEnvMode: "worktree",
         enableProviderUpdateChecks: false,
@@ -124,7 +97,7 @@ export const mcpEnvironmentToolsFlow = {
       });
       await tool("environment.update.nothing", UPDATE, {});
       const custom = { backgroundActivity: { profile: "custom" } };
-      await tool("environment.update.badProfile", UPDATE, custom, NODE);
+      await tool("environment.update.badProfile", UPDATE, custom);
       await tool("environment.read.after", READ, {});
 
       const SET = "t3_theme_set";
@@ -143,7 +116,7 @@ export const mcpEnvironmentToolsFlow = {
       await tool("theme.set.nothing", SET, {});
       await tool("theme.set.noId", SET, { theme: THEME });
       const unreadable = { themeId: "mine", theme: { ...THEME, canvas: "red" } };
-      await tool("theme.set.unreadable", SET, unreadable, NODE);
+      await tool("theme.set.unreadable", SET, unreadable);
 
       // Device access is off, which each says.
       await tool("device.list", "device_list", {});
@@ -159,7 +132,6 @@ export const mcpEnvironmentToolsFlow = {
         await outside(`outside.${access}.update`, UPDATE, patch);
         await outside(`outside.${access}.theme`, SET, { appearance: "dark" });
       }
-      if (misplaced.length > 0) throw new Error(`Misplaced calls: ${misplaced.join("; ")}`);
     } finally {
       NodeFS.writeFileSync(files.release, "");
       await server.stop();

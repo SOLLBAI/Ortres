@@ -4,9 +4,8 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::http::{HeaderMap, Method, Response, header};
-use axum::middleware::Next;
 use futures::StreamExt as _;
 use futures::future::BoxFuture;
 use ortres_provider::provider_failure::encode_uri_component;
@@ -21,7 +20,6 @@ use super::scheduled_task_service::{
 use crate::assets::asset_response::{AssetBody, AssetResponse};
 use crate::assets::asset_route::{request_header, send};
 use crate::auth_server_secret_store::ServerSecretStore;
-use crate::net::{SIDECAR_E2EE_HEADER, SIDECAR_HEADER};
 use crate::settings_plain::utf16_len;
 use crate::webhook_template::WebhookRequest;
 use crate::workflows::workflows::{Delivery, StartResult, WorkflowError};
@@ -95,18 +93,6 @@ pub enum Found {
     },
 }
 
-/// Answers the hooks and leaves every other request to `next`.
-pub async fn layer(
-    State(route): State<Arc<WebhookRoute>>,
-    request: Request,
-    next: Next,
-) -> Response<Body> {
-    match find(request.method(), request.uri().path()) {
-        Some(found) => route.answer(found, request).await,
-        None => next.run(request).await,
-    }
-}
-
 /// `None` for another route's path, and for a preflight, which is the same for every path.
 pub fn find(method: &Method, path: &str) -> Option<Found> {
     if *method == Method::OPTIONS {
@@ -167,10 +153,9 @@ fn decode_uri_component(value: &str) -> Option<String> {
 }
 
 /// The headers as `node:http` hands them on, less what a hook must not read: senders use no
-/// cookies, and ortresd's own headers are a secret of this process.
+/// cookies.
 fn hook_headers(headers: &HeaderMap) -> Vec<(String, String)> {
-    let is_kept = |name: &str| !["cookie", SIDECAR_HEADER, SIDECAR_E2EE_HEADER].contains(&name);
-    let names = headers.keys().filter(|name| is_kept(name.as_str()));
+    let names = headers.keys().filter(|name| name.as_str() != "cookie");
     names
         .map(|name| {
             let latin1 = |bytes: &[u8]| bytes.iter().copied().map(char::from).collect::<String>();

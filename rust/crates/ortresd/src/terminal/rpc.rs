@@ -1,8 +1,5 @@
-#![allow(dead_code)]
-
-//! The terminal methods: those of clients (`terminal.*` and `subscribeTerminalMetadata` in
-//! apps/server/src/ws.ts) and those Node's own `TerminalManager` calls
-//! (apps/server/src/ortresd/OrtresdTerminals.ts). Both reach the one `TerminalHost`.
+//! The terminal methods of clients (`terminal.*` and `subscribeTerminalMetadata` in
+//! apps/server/src/ws.ts), which reach the one `TerminalHost`.
 
 use std::future::Future;
 use std::path::PathBuf;
@@ -20,7 +17,7 @@ use crate::output_protocol::MAX_QUEUED_OUTPUT;
 use crate::server_settings_codec::schema::{is_slug, longer_than};
 use crate::terminal_host::{HostOptions, Listener, Subscription, TerminalHost};
 use crate::terminal_launch::{Newest, NodeLaunch, NodePorts};
-use crate::terminal_output_stream::{EventQueue, OUTPUT_WINDOW, Subscribe, terminal_output_stream};
+use crate::terminal_output_stream::{OUTPUT_WINDOW, Subscribe, terminal_output_stream};
 use crate::terminal_processes::SystemProcesses;
 use crate::terminal_pty::PtyAdapter;
 use crate::terminal_sequence::retained_history;
@@ -62,7 +59,7 @@ const WRITE_MAX_LENGTH: usize = 65_536;
 /// `PROVIDER_SLUG_MAX_CHARS` in packages/contracts/src/providerInstance.ts.
 const PROVIDER_SLUG_MAX_CHARS: usize = 64;
 
-/// The terminals of this process. Without a host they are Node's.
+/// The terminals of this process.
 pub struct Terminals {
     host: OnceLock<Arc<TerminalHost>>,
 }
@@ -76,7 +73,7 @@ impl Terminals {
         }
     }
 
-    /// Whether the terminals are here. Until then every request for one is Node's.
+    /// Whether the terminals are here. Until then every request for one fails.
     pub fn are_here(&self) -> bool {
         self.host.get().is_some()
     }
@@ -86,8 +83,7 @@ impl Terminals {
         host.ok_or_else(|| Failure::Die(json!("ortresd has no terminals")))
     }
 
-    /// `internal.terminal.start`, before Node takes any request. The answer says whether the
-    /// terminals are here; they stay when Node asks again.
+    /// Starts the terminals. The answer says whether they are here; a second call changes nothing.
     pub fn start(
         &self,
         node: &Arc<NodeCalls>,
@@ -237,8 +233,7 @@ pub fn is_client_method(tag: &str) -> bool {
     CLIENT_METHODS.contains(&tag)
 }
 
-/// The inputs of packages/contracts/src/terminal.ts; what they would reject or rewrite goes to
-/// Node, which answers an invalid one.
+/// Whether `payload` is an input of packages/contracts/src/terminal.ts that decodes to itself.
 pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
     if tag == SUBSCRIBE_METADATA {
         return payload.is_object();
@@ -277,15 +272,6 @@ pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
     }
 }
 
-/// Where a launch comes from.
-#[derive(Clone)]
-enum Origin {
-    /// A client: Node knows the thread's worktree.
-    Client(Arc<NodeCalls>),
-    /// Node, which prepared the launch. `restores`: with the recovery ws.ts gives one.
-    Node { restores: bool },
-}
-
 fn launch_payload(input: &Value) -> Value {
     let keys = ["threadId", "cwd", "worktreePath"];
     let fields = keys
@@ -296,13 +282,8 @@ fn launch_payload(input: &Value) -> Value {
 
 /// The input as ws.ts hands it to the terminals, and whether its folder can be restored.
 ///
-/// An unanswered call fails the request. Handed back, the client's connection would be another
-/// viewer in Node than here, and its resizes would no longer count.
-async fn prepare(origin: &Origin, mut input: Value) -> Result<(Value, bool), Failure> {
-    let node = match origin {
-        Origin::Client(node) => node,
-        Origin::Node { restores } => return Ok((input, *restores)),
-    };
+/// An unanswered call fails the request.
+async fn prepare(node: &Arc<NodeCalls>, mut input: Value) -> Result<(Value, bool), Failure> {
     let answer = node
         .call(PREPARE_LAUNCH, launch_payload(&input), PREPARE_TIMEOUT)
         .await
@@ -314,11 +295,15 @@ async fn prepare(origin: &Origin, mut input: Value) -> Result<(Value, bool), Fai
     Ok((input, worktree_path.is_some()))
 }
 
-async fn open(host: Arc<TerminalHost>, origin: Origin, input: Value) -> Result<Value, Failure> {
+async fn open(
+    host: Arc<TerminalHost>,
+    node: Arc<NodeCalls>,
+    input: Value,
+) -> Result<Value, Failure> {
     if OpenInput::from_json(&input).is_none() {
         return Err(invalid(OPEN));
     }
-    let (input, restorable) = prepare(&origin, input).await?;
+    let (input, restorable) = prepare(&node, input).await?;
     let input = OpenInput::from_json(&input).ok_or_else(|| invalid(OPEN))?;
     let input = OpenInput {
         restorable,
@@ -382,7 +367,12 @@ fn failed(failure: Failure) -> ChunkStream {
 }
 
 /// `attachOutputStream`.
-fn attach(host: Arc<TerminalHost>, origin: Origin, input: Value, viewer: String) -> ChunkStream {
+fn attach(
+    host: Arc<TerminalHost>,
+    node: Arc<NodeCalls>,
+    input: Value,
+    viewer: String,
+) -> ChunkStream {
     let Some(ids) = Ids::read(&input).map(Arc::new) else {
         return failed(invalid(ATTACH));
     };
@@ -394,10 +384,10 @@ fn attach(host: Arc<TerminalHost>, origin: Origin, input: Value, viewer: String)
         let guard = host.retain_viewer(&ids.thread_id, &ids.terminal_id, &viewer);
         let subscribe: Subscribe = Box::new(move |listener| {
             let (host, viewer) = (host.clone(), viewer.clone());
-            let (origin, input) = (origin.clone(), input.clone());
+            let (node, input) = (node.clone(), input.clone());
             let listener = retained(listener, maximum);
             async move {
-                let (input, restorable) = prepare(&origin, input).await?;
+                let (input, restorable) = prepare(&node, input).await?;
                 let input = AttachInput::from_json(&input).ok_or_else(|| invalid(ATTACH))?;
                 let input = AttachInput {
                     restorable,
@@ -479,32 +469,6 @@ fn metadata(host: Arc<TerminalHost>) -> ChunkStream {
     )
 }
 
-/// `null` once subscribed, then the events of every terminal, or of those `only` names. A reader
-/// that falls behind misses the oldest output (`EventQueue`).
-fn terminal_events(host: Arc<TerminalHost>, only: Value) -> ChunkStream {
-    let is_wanted = move |event: &Value| {
-        ["threadId", "terminalId"].iter().all(|key| {
-            only.get(key)
-                .is_none_or(|wanted| event.get(key) == Some(wanted))
-        })
-    };
-    let subscribe = move |events: &Arc<EventQueue>| {
-        events.put(&Value::Null);
-        let events = events.clone();
-        host.subscribe(Arc::new(move |event: &Value| {
-            if is_wanted(event) {
-                events.put(event);
-            }
-        }))
-    };
-    let queue = Arc::new(EventQueue::new(MAX_QUEUED_OUTPUT));
-    events(
-        queue,
-        subscribe,
-        |events| async move { events.next().await },
-    )
-}
-
 fn write(host: &TerminalHost, input: &Value, viewer: Option<&str>) -> Result<Value, Failure> {
     let ids = Ids::read(input).ok_or_else(|| invalid(WRITE))?;
     let data = input["data"].as_str().ok_or_else(|| invalid(WRITE))?;
@@ -578,7 +542,7 @@ pub fn client_routes(
                 require_scope(&scopes, "terminal:operate")?;
                 let host = terminals.host()?;
                 match tag {
-                    OPEN => open(host, Origin::Client(node), payload).await,
+                    OPEN => open(host, node, payload).await,
                     WRITE => write(&host, &payload, Some(&viewer)),
                     RESIZE => resize(host, payload, Some(viewer)).await,
                     CLEAR => clear(host, payload).await,
@@ -596,7 +560,7 @@ pub fn client_routes(
             let host =
                 require_scope(&attach_scopes, "terminal:operate").and_then(|()| terminals.host());
             match host {
-                Ok(host) => attach(host, Origin::Client(node.clone()), payload, viewer.clone()),
+                Ok(host) => attach(host, node.clone(), payload, viewer.clone()),
                 Err(failure) => failed(failure),
             }
         })
@@ -612,120 +576,6 @@ pub fn client_routes(
             let host =
                 require_scope(&metadata_scopes, "terminal:read").and_then(|()| terminals.host());
             host.map_or_else(failed, metadata)
-        })
-}
-
-const NODE_UNARY: [&str; 9] = [
-    "open",
-    "getShell",
-    "write",
-    "resize",
-    "clear",
-    "close",
-    "closeOnSettle",
-    "closeIdle",
-    "hasActiveSubprocess",
-];
-
-fn from_node(payload: &Value) -> Origin {
-    Origin::Node {
-        restores: payload["restores"] == true,
-    }
-}
-
-async fn answer_node(
-    host: Arc<TerminalHost>,
-    method: &str,
-    mut payload: Value,
-) -> Result<Value, Failure> {
-    let viewer = payload["viewerId"].as_str().map(str::to_owned);
-    match method {
-        "open" => {
-            let origin = from_node(&payload);
-            return open(host, origin, payload["input"].take()).await;
-        }
-        "write" => return write(&host, &payload["input"], viewer.as_deref()),
-        "resize" => return resize(host, payload["input"].take(), viewer).await,
-        "clear" => return clear(host, payload).await,
-        "close" => return close(host, payload).await,
-        "getShell" => {
-            let ids = Ids::read(&payload).ok_or_else(|| invalid(method))?;
-            let shell = host.shell(&ids.thread_id, &ids.terminal_id);
-            return shell.map(Value::from).map_err(failure);
-        }
-        _ => {}
-    }
-    let thread_id = payload["threadId"]
-        .as_str()
-        .ok_or_else(|| invalid(method))?
-        .to_owned();
-    let terminal_id = payload["terminalId"].as_str().map(str::to_owned);
-    if method == "hasActiveSubprocess" {
-        return Ok(json!(host.has_active_subprocess(&thread_id).await));
-    }
-    let settles = method == "closeOnSettle";
-    change(async move {
-        if settles {
-            host.close_on_settle(&thread_id).await;
-        } else {
-            host.close_idle(&thread_id, terminal_id.as_deref()).await;
-        }
-        Ok(Value::Null)
-    })
-    .await
-}
-
-/// `internal.terminal.*`, for Node's `TerminalManager`. Without a `pty` adapter the terminals stay
-/// in Node.
-pub fn node_routes(
-    mut router: Router,
-    terminals: &'static Terminals,
-    node: &Arc<NodeCalls>,
-    pty: Option<Arc<dyn PtyAdapter>>,
-) -> Router {
-    for method in NODE_UNARY {
-        router = router.unary(&format!("internal.terminal.{method}"), move |payload, _| {
-            async move { answer_node(terminals.host()?, method, payload).await }.boxed()
-        });
-    }
-    let node = node.clone();
-    router
-        .unary("internal.terminal.start", move |payload, _| {
-            let started = terminals.start(&node, pty.clone(), &payload);
-            futures::future::ready(started).boxed()
-        })
-        .windowed_stream(
-            "internal.terminal.attach",
-            OUTPUT_WINDOW,
-            move |mut payload, _| {
-                let viewer = payload["viewerId"].as_str().map(str::to_owned);
-                match (terminals.host(), viewer) {
-                    (Ok(host), Some(viewer)) => {
-                        let origin = from_node(&payload);
-                        attach(host, origin, payload["input"].take(), viewer)
-                    }
-                    (Ok(_), None) => failed(invalid(ATTACH)),
-                    (Err(failure), _) => failed(failure),
-                }
-            },
-        )
-        .windowed_stream(
-            "internal.terminal.observe",
-            OUTPUT_WINDOW,
-            move |payload, _| match terminals.host() {
-                Ok(host) => observe(host, &payload),
-                Err(failure) => failed(failure),
-            },
-        )
-        .stream(
-            "internal.terminal.events",
-            move |payload, _| match terminals.host() {
-                Ok(host) => terminal_events(host, payload),
-                Err(failure) => failed(failure),
-            },
-        )
-        .stream("internal.terminal.metadata", move |_, _| {
-            terminals.host().map_or_else(failed, metadata)
         })
 }
 

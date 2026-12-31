@@ -249,10 +249,8 @@ async fn ask_everything() {
     .await
     .unwrap();
     let web = options.static_dir.clone();
-    stand_in_nodes_place(&listen, web, &mut prepared)
-        .await
-        .unwrap();
-    let state = crate::make_state(&listen, &prepared).await.unwrap();
+    let web = web_of(&listen, web).unwrap();
+    let state = crate::make_state(&listen, &prepared, web).await.unwrap();
 
     let session = session(&state);
     let unanswered: Vec<&str> = RPC_REQUIRED_SCOPES

@@ -90,7 +90,7 @@ export const homeMoveFlow = {
     let started;
     try {
       const folder = makeGitRepository(NodePath.join(tmp, "shop"));
-      const beside = commandsOf(old, repoRoot);
+      const beside = commandsOf(old);
       await beside.ok(["project", "add", folder]);
       for (const title of TITLES) {
         const options = ["--provider", "devReplay", "--model", "multi-turn", "--wait"];
@@ -115,7 +115,7 @@ export const homeMoveFlow = {
       await old.stop({ keep: true });
       isStopped = true;
 
-      const t3 = commandsOf(old, repoRoot, { home: false });
+      const t3 = commandsOf(old, { home: false });
       const [legacy, home] = [".t3", ".ortres"].map((name) => NodePath.join(t3.user, name));
       NodeFS.renameSync(old.home, legacy);
       NodeFS.rmSync(NodePath.join(legacy, "userdata", "server-runtime.json"), { force: true });

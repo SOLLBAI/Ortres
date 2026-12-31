@@ -8,9 +8,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use futures::FutureExt as _;
-use futures::stream::{self, StreamExt as _};
-use ortres_protocol::server::ChunkStream;
-use ortres_protocol::{Failure, Router};
+use ortres_protocol::Failure;
 use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -30,12 +28,6 @@ use crate::secrets::secret_host::SecretHost;
 
 pub const CONSUME_RESET_CREDIT: &str = "provider.consumeResetCredit";
 pub const CONSUME_SCOPE: &str = "providers:manage";
-
-const SETTINGS: &str = "internal.usageLimits.settings";
-const CURRENT: &str = "internal.usageLimits.current";
-const REFRESH: &str = "internal.usageLimits.refresh";
-const CONSUME: &str = "internal.usageLimits.consume";
-const CHANGES: &str = "internal.usageLimits.changes";
 
 /// Node's request for the settings as they are now.
 const READ_SETTINGS: &str = "usageLimitSettings";
@@ -214,70 +206,6 @@ async fn consume_for_client(
 pub async fn consume_here(payload: &Value) -> Result<Value, Failure> {
     let host = USAGE_LIMIT_SOURCES.get();
     consume_for_client(host.map(Arc::as_ref), payload).await
-}
-
-async fn answer(
-    host: &UsageLimitSourcesHost,
-    tag: &str,
-    payload: &Value,
-) -> Result<Value, Failure> {
-    match tag {
-        SETTINGS => {
-            host.receive_settings(payload).ok_or_else(|| invalid(tag))?;
-            Ok(Value::Null)
-        }
-        // Nothing has been read before the first settings, as in a service that has just started.
-        CURRENT => {
-            let current = host.current().map(|service| service.current());
-            Ok(Value::Array(current.unwrap_or_default()))
-        }
-        REFRESH => {
-            let service = host.started().await?;
-            service.refresh().await;
-            Ok(Value::Array(service.current()))
-        }
-        CONSUME => consume(&host.started().await?, payload).await,
-        _ => Err(invalid(tag)),
-    }
-}
-
-/// The snapshots now, then after each change.
-fn changes(host: Arc<UsageLimitSourcesHost>) -> ChunkStream {
-    let started = async move {
-        match host.when_started().await {
-            Some(service) => {
-                let changes = service.stream_changes();
-                changes
-                    .map(|snapshots| Ok(vec![Value::Array(snapshots)]))
-                    .boxed()
-            }
-            None => stream::empty().boxed(),
-        }
-    };
-    stream::once(started).flatten().boxed()
-}
-
-fn host() -> Result<Arc<UsageLimitSourcesHost>, Failure> {
-    let host = USAGE_LIMIT_SOURCES.get().cloned();
-    host.ok_or_else(|| Failure::Die(json!("Usage limits are not served yet")))
-}
-
-/// What Node calls.
-pub fn routes(router: Router) -> Router {
-    let unary = [SETTINGS, CURRENT, REFRESH, CONSUME];
-    let router = unary.into_iter().fold(router, |router, tag| {
-        router.unary(tag, move |payload, _| {
-            async move {
-                let host = host()?;
-                answer(&host, tag, &payload).await
-            }
-            .boxed()
-        })
-    });
-    router.stream(CHANGES, |_, _| match host() {
-        Ok(host) => changes(host),
-        Err(failure) => stream::iter([Err(failure)]).boxed(),
-    })
 }
 
 #[cfg(test)]

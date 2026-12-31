@@ -1,5 +1,5 @@
-//! What Node's `ProjectCloneTracker` asks of the clones here, over the services ortresd builds in
-//! production and temporary local repositories.
+//! The clones of this run, over the services ortresd builds in production and temporary local
+//! repositories.
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
@@ -7,17 +7,19 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
-use ortres_protocol::{CauseReason, Exit, FromServer, RequestId, Session};
+use futures::StreamExt as _;
+use ortres_protocol::Router;
+use ortres_protocol::{CauseReason, Exit, FromServer, Session};
 use pretty_assertions::assert_eq;
+use serde_json::{Value, json};
 
 use super::*;
 use crate::project::project_clone_node::test_node::{self, FakeNode};
 use crate::project::project_clone_rpc::METHODS;
+use crate::project::project_clone_rpc::subscribe;
 use crate::project::project_clone_rpc::tests::source_repository;
 use crate::source_control::source_control_rpc::{SourceControlStateInputs, production};
 use crate::source_control::source_control_services;
-
-const TAGS: [&str; 6] = [START, CANCEL, RETRY, DISCARD, GET, SUBSCRIBE];
 
 pub(crate) struct Fixture {
     temp: tempfile::TempDir,
@@ -77,11 +79,6 @@ impl Fixture {
         self.temp.path().join(name).to_string_lossy().into_owned()
     }
 
-    fn session(&self) -> Session {
-        let router = routes(Router::new(), self.clones);
-        Session::new(Arc::new(router), Vec::new())
-    }
-
     /// A bare repository with one file in one commit.
     pub(crate) fn bare_repository(&self, name: &str) {
         let (work, bare) = (self.path("work"), self.path(name));
@@ -101,80 +98,36 @@ impl Fixture {
     pub(crate) fn client(&self) -> Session {
         let scopes = METHODS.iter().map(|(_, scope)| (*scope).to_owned());
         let scopes = Arc::new(scopes.collect());
-        let state = self.clones.serving().unwrap();
+        let state = self.clones.source_control().unwrap();
         let router = crate::methods::with_project_clones(Router::new(), &scopes, Some(&state));
         Session::new(Arc::new(router), Vec::new())
     }
 
-    /// The first message of a new connection's request.
-    async fn ask(&self, tag: &str, payload: Value) -> FromServer {
-        let mut session = self.session();
-        session.handle_value(&request(tag, &payload));
-        session.next().await
-    }
-
-    async fn call(&self, tag: &str, payload: Value) -> Result<Value, Vec<CauseReason>> {
-        match self.ask(tag, payload).await {
-            FromServer::Exit { exit, .. } => match exit {
-                Exit::Success(value) => Ok(value),
-                Exit::Failure(reasons) => Err(reasons),
-            },
-            other => panic!("{tag} did not end: {other:?}"),
+    async fn start(&self, remote: &str) -> Exit {
+        let input = json!({
+            "projectId": "p", "title": "Copy", "createdAt": "2026-12-01T00:00:00.000Z",
+            "remoteUrl": remote, "destinationPath": self.path("copy"),
+        });
+        let mut client = self.client();
+        client.handle_value(&request("projectClone.start", &input));
+        match client.next().await {
+            FromServer::Exit { exit, .. } => exit,
+            other => panic!("the start did not end: {other:?}"),
         }
     }
 
-    async fn start(&self, clone_url: &str) -> Result<Value, Vec<CauseReason>> {
-        let copy = self.path("copy");
-        self.call(START, prepared_start(clone_url, &copy)).await
+    async fn discard(&self) {
+        self.clones.discard("p").await;
     }
 
-    async fn clone(&self) -> Value {
-        self.call(GET, project()).await.unwrap()
-    }
-
-    async fn ended(&self) -> Value {
-        let mut events = subscribe(&self.clones.serving().unwrap().clones);
-        loop {
-            let event = events.next().await.unwrap().unwrap();
-            if event[0][0]["phase"] != "running" {
-                return event[0][0].clone();
-            }
-        }
+    fn phase(&self) -> Value {
+        let clone = self.clones.snapshot("p").unwrap();
+        clone.map_or(Value::Null, |clone| json!(clone.phase))
     }
 }
 
 fn request(tag: &str, payload: &Value) -> Value {
     json!({ "_tag": "Request", "id": tag, "tag": tag, "payload": payload, "headers": [] })
-}
-
-fn project() -> Value {
-    json!({ "projectId": "p" })
-}
-
-fn prepared_start(clone_url: &str, copy: &str) -> Value {
-    json!({
-        "input": {
-            "projectId": "p", "title": "Copy", "createdAt": "2026-12-01T00:00:00.000Z",
-            "provider": "github", "repository": "octocat/a", "destinationPath": "~/copy",
-        },
-        "prepared": {
-            "destinationPath": copy,
-            "remoteUrl": "https://example.test/a.git",
-            "cloneUrl": clone_url,
-            "repository": null,
-        },
-    })
-}
-
-fn died(message: &str) -> Vec<CauseReason> {
-    vec![CauseReason::Die(json!(message))]
-}
-
-fn deferred() -> Vec<CauseReason> {
-    let Failure::Die(defect) = hand_back() else {
-        panic!("a hand-back is a defect");
-    };
-    vec![CauseReason::Die(defect)]
 }
 
 /// A git server on this machine that takes the connection and never answers.
@@ -185,127 +138,15 @@ pub(crate) async fn silent_host() -> (tokio::net::TcpListener, String) {
 }
 
 #[tokio::test]
-async fn before_the_decision_there_is_no_clone_and_none_can_start() {
-    let fixture = Fixture::undecided();
-    assert_eq!(fixture.call(GET, project()).await, Ok(Value::Null));
-    assert_eq!(fixture.call(DISCARD, project()).await, Ok(Value::Null));
-    for tag in [START, CANCEL, RETRY, SUBSCRIBE] {
-        assert_eq!(
-            fixture.call(tag, project()).await,
-            Err(died("ortresd does not serve project clones yet")),
-            "{tag}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn every_call_goes_back_to_node_when_the_clones_are_not_here() {
-    let fixture = Fixture::undecided();
-    fixture.clones.settle(None);
-    for tag in TAGS {
-        assert_eq!(fixture.call(tag, project()).await, Err(deferred()), "{tag}");
-    }
-}
-
-#[tokio::test]
-async fn the_first_decision_of_a_run_stands() {
-    let fixture = Fixture::here().await;
-    fixture.clones.settle(None);
-    assert_eq!(fixture.call(GET, project()).await, Ok(Value::Null));
-}
-
-#[tokio::test]
-async fn an_invalid_request_is_not_taken_for_a_hand_back() {
-    let fixture = Fixture::here().await;
-    for tag in [START, CANCEL, RETRY, DISCARD, GET] {
-        for payload in [json!({}), json!({ "projectId": "" }), Value::Null] {
-            assert_eq!(
-                fixture.call(tag, payload).await,
-                Err(died(&format!("Invalid payload for {tag}"))),
-                "{tag}"
-            );
-        }
-    }
-}
-
-#[tokio::test]
-async fn runs_a_clone_node_prepared() {
-    let fixture = Fixture::here().await;
-    let source = fixture.path("source");
-    source_repository(&source);
-    let started = fixture.start(&source).await.unwrap();
-    assert_eq!(
-        started,
-        json!({
-            "projectId": "p",
-            "cwd": fixture.path("copy"),
-            "remoteUrl": "https://example.test/a.git",
-            "repository": null,
-        })
-    );
-    let done = fixture.ended().await;
-    assert_eq!(done["phase"], "done", "{done}");
-    assert_eq!(fixture.clone().await["phase"], "done");
-    assert!(Path::new(&fixture.path("copy")).join(".git").is_dir());
-    let tags: Vec<_> = (fixture.node.asked().into_iter())
-        .map(|(tag, _)| tag)
-        .filter(|tag| tag.starts_with("projectClone"))
-        .collect();
-    assert_eq!(tags, ["projectCloneCreate", "projectCloneDone"]);
-}
-
-#[tokio::test]
-async fn node_and_clients_see_one_list_of_clones() {
-    let fixture = Fixture::here().await;
-    let (listener, remote) = silent_host().await;
-    fixture.start(&remote).await.unwrap();
-    let connection = listener.accept().await.unwrap();
-    let mut client = fixture.client();
-    client.handle_value(&request("subscribeProjectClones", &json!({})));
-    let FromServer::Chunk { values, .. } = client.next().await else {
-        panic!("expected the list");
-    };
-    assert_eq!(values[0][0]["projectId"], "p");
-    let FromServer::Chunk { values, .. } = fixture.ask(SUBSCRIBE, json!({})).await else {
-        panic!("expected the list");
-    };
-    assert_eq!(values[0][0]["projectId"], "p");
-
-    // A client cancels it, and Node sees that.
-    client.handle_value(&request("projectClone.cancel", &project()));
-    let answer = loop {
-        if let FromServer::Exit { exit, .. } = client.next().await {
-            break exit;
-        }
-    };
-    assert_eq!(answer, Exit::Success(json!({ "applied": true })));
-    drop(connection);
-    assert_eq!(fixture.clone().await["phase"], "cancelled");
-    assert_eq!(fixture.call(CANCEL, project()).await, Ok(json!(false)));
-}
-
-#[tokio::test]
-async fn a_failed_clone_is_retried_with_the_url_node_gave() {
-    let fixture = Fixture::here().await;
-    let source = fixture.path("source");
-    fixture.start(&source).await.unwrap();
-    assert_eq!(fixture.ended().await["phase"], "failed");
-    source_repository(&source);
-    assert_eq!(fixture.call(RETRY, project()).await, Ok(json!(true)));
-    assert_eq!(fixture.ended().await["phase"], "done");
-    assert_eq!(fixture.call(RETRY, project()).await, Ok(json!(false)));
-}
-
-#[tokio::test]
 async fn deleting_the_project_stops_its_clone_and_removes_what_it_wrote() {
     let fixture = Fixture::here().await;
     let (listener, remote) = silent_host().await;
-    fixture.start(&remote).await.unwrap();
+    assert!(matches!(fixture.start(&remote).await, Exit::Success(_)));
     let connection = listener.accept().await.unwrap();
-    assert_eq!(fixture.clone().await["phase"], "running");
-    assert_eq!(fixture.call(DISCARD, project()).await, Ok(Value::Null));
+    assert_eq!(fixture.phase(), "running");
+    fixture.discard().await;
     drop(connection);
-    assert_eq!(fixture.clone().await, Value::Null);
+    assert_eq!(fixture.phase(), Value::Null);
     assert!(!Path::new(&fixture.path("copy")).join(".git").exists());
 }
 
@@ -313,7 +154,7 @@ async fn deleting_the_project_stops_its_clone_and_removes_what_it_wrote() {
 async fn closing_waits_for_git_and_starts_nothing_more() {
     let fixture = Fixture::here().await;
     let (listener, remote) = silent_host().await;
-    fixture.start(&remote).await.unwrap();
+    assert!(matches!(fixture.start(&remote).await, Exit::Success(_)));
     let connection = listener.accept().await.unwrap();
     tokio::time::timeout(Duration::from_secs(20), fixture.clones.close())
         .await
@@ -324,9 +165,9 @@ async fn closing_waits_for_git_and_starts_nothing_more() {
     if cfg!(not(windows)) {
         assert!(!Path::new(&fixture.path("copy")).join(".git").exists());
     }
-    // The project is made, and its clone can be retried in the next run.
-    fixture.start(&remote).await.unwrap();
-    assert_eq!(fixture.clone().await["phase"], "cancelled");
+    // It starts nothing more.
+    fixture.start(&remote).await;
+    assert_ne!(fixture.phase(), "running");
     // Nothing to stop.
     Fixture::undecided().clones.close().await;
 }
@@ -335,43 +176,17 @@ async fn closing_waits_for_git_and_starts_nothing_more() {
 async fn a_second_start_of_a_project_is_refused() {
     let fixture = Fixture::here().await;
     let (listener, remote) = silent_host().await;
-    fixture.start(&remote).await.unwrap();
+    assert!(matches!(fixture.start(&remote).await, Exit::Success(_)));
     let connection = listener.accept().await.unwrap();
-    let Err(reasons) = fixture.start(&remote).await else {
+    let Exit::Failure(reasons) = fixture.start(&remote).await else {
         panic!("started twice");
     };
     let [CauseReason::Fail(error)] = &reasons[..] else {
         panic!("{reasons:?}");
     };
     assert_eq!(error["_tag"], "SourceControlRepositoryError");
-    fixture.call(DISCARD, project()).await.unwrap();
+    fixture.discard().await;
     drop(connection);
-}
-
-#[tokio::test]
-async fn an_invalid_start_does_not_quote_its_url() {
-    let fixture = Fixture::here().await;
-    let mut payload = prepared_start("https://octocat:s3cret@example.test/a.git", "/copy");
-    payload["prepared"]["repository"] = json!("https://octocat:s3cret@example.test/a.git");
-    let error = fixture.call(START, payload).await.unwrap_err();
-    assert_eq!(error, died(&format!("Invalid payload for {START}")));
-}
-
-/// No client reaches these: its router has none of them, and it takes none for its own.
-#[tokio::test]
-async fn a_client_cannot_reach_the_internal_calls() {
-    let fixture = Fixture::here().await;
-    let mut client = fixture.client();
-    for tag in TAGS {
-        assert!(!client.handles(tag), "{tag}");
-        let request = request(tag, &project());
-        assert!(!crate::methods::is_local(&request, &client), "{tag}");
-        let refused = FromServer::Exit {
-            request_id: RequestId::String(tag.into()),
-            exit: Exit::die(format!("Unknown request tag: {tag}")),
-        };
-        assert_eq!(client.handle_value(&request), [refused]);
-    }
 }
 
 fn recorded(name: &str) -> String {
@@ -434,7 +249,7 @@ async fn answers_clients_as_node_did() {
         .map(|line| serde_json::from_str(line).unwrap())
         .collect();
     assert_eq!(cases.len(), answers.len());
-    let state = fixture.clones.serving().unwrap();
+    let state = fixture.clones.source_control().unwrap();
     let mut connections = Vec::new();
     let mut compared = HashMap::<&str, usize>::new();
     for (case, node) in cases.iter().zip(&answers) {

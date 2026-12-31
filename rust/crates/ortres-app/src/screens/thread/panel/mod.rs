@@ -139,7 +139,7 @@ impl PanelView {
                 this.shortcut(&event.keystroke, window, cx);
             }
         });
-        Self {
+        let mut panel = Self {
             context,
             thread,
             tabs,
@@ -152,6 +152,21 @@ impl PanelView {
             save: None,
             _events: events,
             _keys: keys,
+        };
+        panel.sync_streams(cx);
+        panel
+    }
+
+    /// Tells the tabs with a live picture whether they are looked at, so hidden ones stop it.
+    fn sync_streams(&mut self, cx: &mut Context<Self>) {
+        for (tab, view) in &self.others {
+            let present = self.tabs.tabs.iter().any(|held| same_tab(held, tab));
+            let shown = self.tabs.open && self.tabs.current() == Some(tab);
+            if let Ok(browser) = view.clone().downcast::<browser::BrowserView>() {
+                browser.update(cx, |browser, cx| browser.set_panel(present, shown, cx));
+            } else if let Ok(device) = view.clone().downcast::<device::DeviceView>() {
+                device.update(cx, |device, cx| device.set_panel(present, shown, cx));
+            }
         }
     }
 
@@ -188,6 +203,7 @@ impl PanelView {
                 .iter()
                 .any(|tab| matches!(tab, PanelTab::File { path: open, .. } if open == path))
         });
+        self.sync_streams(cx);
         cx.notify();
         self.save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;

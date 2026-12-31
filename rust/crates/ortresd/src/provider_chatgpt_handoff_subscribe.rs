@@ -105,10 +105,8 @@ fn hand_over(reason: HandBack) -> ChunkStream {
     stream::once(async move { Err(hand_back_because(reason)) }).boxed()
 }
 
-/// `is_alone`: whether there is no Node to hand over to.
-pub fn subscribe(payload: &Value, is_alone: bool) -> ChunkStream {
-    let extra = std::env::var_os("NODE_EXTRA_CA_CERTS").filter(|_| !is_alone);
-    match live_client(extra.as_deref()) {
+pub fn subscribe(payload: &Value) -> ChunkStream {
+    match live_client(None) {
         Some(client) => answer(payload, None, client),
         None => hand_over(HandBack::Unsupported),
     }

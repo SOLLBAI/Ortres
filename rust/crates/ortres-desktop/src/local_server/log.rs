@@ -33,15 +33,6 @@ impl Log {
         Self { path, state }
     }
 
-    /// Never written from here on.
-    pub fn hide(&self, secret: &str) {
-        self.state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .secrets
-            .push(secret.to_owned());
-    }
-
     pub fn write(&self, source: &str, line: &str) {
         let line = line.trim_end();
         // A pairing address signs in whoever opens it.
@@ -96,8 +87,7 @@ mod tests {
     #[test]
     fn keeps_secrets_out() {
         let path = std::env::temp_dir().join(format!("ortres-native-{}.log", uuid::Uuid::new_v4()));
-        let log = Log::new(path.clone(), vec!["first".to_owned()]);
-        log.hide("second");
+        let log = Log::new(path.clone(), vec!["first".to_owned(), "second".to_owned()]);
         log.write("server", "a first b second c\r\n");
         log.write("server", "pairingUrl: http://127.0.0.1/pair#token=x");
         log.write("server", "\n");

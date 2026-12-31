@@ -1,10 +1,5 @@
 //! The device methods: clients' `device.*` and `subscribeDeviceState`, as `apps/server/src/ws.ts`
-//! answers them, and Node's `internal.devices.*`, which are its `DeviceService`
-//! (`apps/server/src/ortresd/OrtresdDevices.ts`).
-//!
-//! A client's request goes to Node while the service has not started, and comes back from there as
-//! an internal one, which waits and says why there is no service. An internal request is never handed
-//! back: Node has no service.
+//! answers them.
 
 use std::sync::Arc;
 
@@ -49,35 +44,6 @@ pub const UNARY: [(&str, &str); 7] = [
 ];
 
 pub const INTERNAL_SETTINGS: &str = "internal.devices.settings";
-pub const INTERNAL_STREAM: &str = "internal.devices.stream";
-/// `DeviceService`'s methods, and `upstream` of a ready host.
-pub const INTERNAL_UNARY: [&str; 25] = [
-    INTERNAL_SETTINGS,
-    "internal.devices.testHost",
-    "internal.devices.easAccount",
-    "internal.devices.simlockIdentity",
-    "internal.devices.agentTarget",
-    "internal.devices.agentLauncher",
-    "internal.devices.state",
-    "internal.devices.configure",
-    "internal.devices.list",
-    "internal.devices.updateTool",
-    "internal.devices.inspect",
-    "internal.devices.retryHost",
-    "internal.devices.open",
-    "internal.devices.close",
-    "internal.devices.shutdown",
-    "internal.devices.detail",
-    "internal.devices.action",
-    "internal.devices.screenshot",
-    "internal.devices.locateDevice",
-    "internal.devices.locateSession",
-    "internal.devices.readiness",
-    "internal.devices.readinessIfSupported",
-    "internal.devices.agentReadinessIfSupported",
-    "internal.devices.currentReadiness",
-    "internal.devices.upstream",
-];
 
 /// `requiredScopeForDeviceList`, which `inspectOnly` does without.
 pub fn list_scope(payload: &Value) -> &'static str {
@@ -289,7 +255,7 @@ async fn list(service: &DeviceServiceWithHosts, payload: &Value) -> Result<Value
     })
 }
 
-/// The methods Node's service passes on as clients send them.
+/// The methods the service takes as clients send them.
 async fn operate(
     service: &DeviceServiceWithHosts,
     method: &str,
@@ -363,33 +329,6 @@ pub fn subscribe() -> ChunkStream {
 
 fn not_set_up() -> Failure {
     Failure::Die(json!("Device support is not set up yet"))
-}
-
-/// `internal.devices.stream`: as `subscribeDeviceState`, and why there is no service until there is.
-pub fn internal_stream() -> ChunkStream {
-    match DEVICES.get() {
-        Some(devices) => follow(Arc::clone(devices)),
-        None => failed_stream(not_set_up()),
-    }
-}
-
-fn follow(devices: Arc<Devices>) -> ChunkStream {
-    let states = async move {
-        if let Ok(service) = devices.started().await {
-            return states(&service);
-        }
-        let unavailable = state_to_wire(devices.unavailable_state());
-        let started = async move {
-            match devices.when_started().await {
-                Some(service) => states(&service),
-                None => futures::stream::empty().boxed(),
-            }
-        };
-        futures::stream::iter([Ok(vec![unavailable])])
-            .chain(futures::stream::once(started).flatten())
-            .boxed()
-    };
-    futures::stream::once(states).flatten().boxed()
 }
 
 /// Answers `internal.devices.*`, all but the stream.

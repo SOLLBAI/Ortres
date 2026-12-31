@@ -52,6 +52,7 @@ pub struct Dialog {
     dismissible: bool,
     show_close_button: bool,
     variant: DialogVariant,
+    max_width: Option<Pixels>,
     title: Option<SharedString>,
     description: Option<SharedString>,
     children: Vec<AnyElement>,
@@ -68,6 +69,7 @@ impl Dialog {
             dismissible: true,
             show_close_button: true,
             variant: DialogVariant::Default,
+            max_width: None,
             title: None,
             description: None,
             children: Vec::new(),
@@ -100,6 +102,12 @@ impl Dialog {
 
     pub fn variant(mut self, variant: DialogVariant) -> Self {
         self.variant = variant;
+        self
+    }
+
+    /// A width other than the one of the variant, as `max-w-*` on the web popup.
+    pub fn max_width(mut self, width: Pixels) -> Self {
+        self.max_width = Some(width);
         self
     }
 
@@ -170,9 +178,11 @@ impl RenderOnce for Dialog {
             .w_full()
             .max_w(self.max_width.unwrap_or(self.variant.max_width()))
             .max_h_full()
+            .occlude()
+            .overflow_hidden()
             .rounded(px(14.))
-            .bg(theme.background)
-            .text_color(theme.foreground)
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
             .border_1()
             .border_color(theme.border)
             .when(
@@ -190,11 +200,11 @@ impl RenderOnce for Dialog {
                 .flex_col()
                 .gap_2()
                 .p_6()
-                .child(div().text_base().font_weight(FontWeight::SEMIBOLD));
+                .when(!self.children.is_empty(), |this| this.pb_3());
             if let Some(title) = self.title {
                 header = header.child(
                     div()
-                        .text_base()
+                        .text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title),
                 );
@@ -216,7 +226,7 @@ impl RenderOnce for Dialog {
             popup = popup.child(
                 div()
                     .flex()
-                    .flex_col()
+                    .justify_end()
                     .gap_2()
                     .px_6()
                     .py_4()
@@ -333,7 +343,7 @@ impl RenderOnce for DialogFooter {
         let mut footer = div()
             .id(ElementId::Name(self.id))
             .flex()
-            .flex_col()
+            .justify_end()
             .gap_2()
             .px_6()
             .py_4()
@@ -567,16 +577,18 @@ impl RenderOnce for AlertDialog {
             .w_full()
             .max_w(px(512.))
             .max_h_full()
+            .occlude()
+            .overflow_hidden()
             .rounded(px(14.))
-            .bg(theme.background)
-            .text_color(theme.foreground)
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
             .border_1()
             .border_color(theme.border);
         let mut header = div().flex().flex_col().gap_2().p_6();
         if let Some(title) = self.title {
             header = header.child(
                 div()
-                    .text_base()
+                    .text_xl()
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(title),
             );
@@ -601,7 +613,7 @@ impl RenderOnce for AlertDialog {
         popup = popup.child(
             div()
                 .flex()
-                .flex_col()
+                .justify_end()
                 .gap_2()
                 .px_6()
                 .py_4()

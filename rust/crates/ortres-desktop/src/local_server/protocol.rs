@@ -34,7 +34,6 @@ pub struct Start {
     /// The folder of the version whose programs to use.
     pub folder: PathBuf,
     pub home: PathBuf,
-    pub without_node: bool,
     pub secrets: Secrets,
 }
 

@@ -192,7 +192,6 @@ async function waitForLimits(client, usedPercent) {
 
 export const claudeFlow = {
   name: "claude-turns",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const ids = {
       projectId: fixedId(1),

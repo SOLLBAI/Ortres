@@ -84,7 +84,6 @@ function assertGoesOn(requests, prompts) {
 
 export const acpImportTurnFlow = {
   name: "acp-session-import-turn",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     let server = await startPeer({ prepare: (tmp) => prepareAgent(tmp, repoRoot) });
     try {

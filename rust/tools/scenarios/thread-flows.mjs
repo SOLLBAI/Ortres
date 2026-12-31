@@ -435,7 +435,6 @@ export class Flow {
 export function threadFlow(name, run) {
   return {
     name,
-    threads: true,
     async run(context, record) {
       const flow = new Flow(name, context);
       try {

@@ -46,6 +46,30 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::script_editor,
     },
     ScreenShot {
+        id: "command-palette",
+        build: crate::screens::command_palette,
+    },
+    ScreenShot {
+        id: "command-palette-search",
+        build: crate::screens::command_palette_search,
+    },
+    ScreenShot {
+        id: "notifications",
+        build: crate::screens::notifications,
+    },
+    ScreenShot {
+        id: "updates",
+        build: crate::screens::updates,
+    },
+    ScreenShot {
+        id: "snooze-date",
+        build: crate::screens::snooze_date,
+    },
+    ScreenShot {
+        id: "snooze-duration",
+        build: crate::screens::snooze_duration,
+    },
+    ScreenShot {
         id: "controls",
         build: crate::foundation::controls,
     },
@@ -250,6 +274,114 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::welcome_review,
     },
     ScreenShot {
+        id: "agents",
+        build: crate::screens::agents,
+    },
+    ScreenShot {
+        id: "agents-team",
+        build: crate::screens::agents_team,
+    },
+    ScreenShot {
+        id: "agents-lone",
+        build: crate::screens::agents_lone,
+    },
+    ScreenShot {
+        id: "agents-tasks",
+        build: crate::screens::agents_tasks,
+    },
+    ScreenShot {
+        id: "agents-new",
+        build: crate::screens::agents_new,
+    },
+    ScreenShot {
+        id: "agents-new-skills",
+        build: crate::screens::agents_new_skills,
+    },
+    ScreenShot {
+        id: "agents-new-placement",
+        build: crate::screens::agents_new_placement,
+    },
+    ScreenShot {
+        id: "agents-team-settings",
+        build: crate::screens::agents_team_settings,
+    },
+    ScreenShot {
+        id: "agents-team-pace",
+        build: crate::screens::agents_team_pace,
+    },
+    ScreenShot {
+        id: "agents-new-team",
+        build: crate::screens::agents_new_team,
+    },
+    ScreenShot {
+        id: "agents-new-team-advanced",
+        build: crate::screens::agents_new_team_advanced,
+    },
+    ScreenShot {
+        id: "agents-new-team-member",
+        build: crate::screens::agents_new_team_member,
+    },
+    ScreenShot {
+        id: "agents-overview",
+        build: crate::screens::agents_overview,
+    },
+    ScreenShot {
+        id: "agents-overview-agent",
+        build: crate::screens::agents_overview_agent,
+    },
+    ScreenShot {
+        id: "agents-rules",
+        build: crate::screens::agents_rules,
+    },
+    ScreenShot {
+        id: "agents-rule-line",
+        build: crate::screens::agents_rule_line,
+    },
+    ScreenShot {
+        id: "agents-add-member",
+        build: crate::screens::agents_add_member,
+    },
+    ScreenShot {
+        id: "agents-edit-team",
+        build: crate::screens::agents_edit_team,
+    },
+    ScreenShot {
+        id: "agents-member",
+        build: crate::screens::agents_member,
+    },
+    ScreenShot {
+        id: "agents-member-instructions",
+        build: crate::screens::agents_member_instructions,
+    },
+    ScreenShot {
+        id: "agents-member-tasks",
+        build: crate::screens::agents_member_tasks,
+    },
+    ScreenShot {
+        id: "agents-session",
+        build: crate::screens::agents_session,
+    },
+    ScreenShot {
+        id: "agents-new-session",
+        build: crate::screens::agents_new_session,
+    },
+    ScreenShot {
+        id: "agents-workflow",
+        build: crate::screens::agents_workflow,
+    },
+    ScreenShot {
+        id: "agents-designer",
+        build: crate::screens::agents_designer,
+    },
+    ScreenShot {
+        id: "agents-mermaid",
+        build: crate::screens::agents_mermaid,
+    },
+    ScreenShot {
+        id: "agents-chat",
+        build: crate::screens::agents_chat,
+    },
+    ScreenShot {
         id: "pull-requests.list",
         build: crate::screens::pull_requests_list,
     },
@@ -280,6 +412,42 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
     ScreenShot {
         id: "thread-panel-empty",
         build: crate::screens::panel_empty,
+    },
+    ScreenShot {
+        id: "thread-browser-connected",
+        build: crate::screens::browser_connected,
+    },
+    ScreenShot {
+        id: "thread-browser-connecting",
+        build: crate::screens::browser_connecting,
+    },
+    ScreenShot {
+        id: "thread-browser-failed",
+        build: crate::screens::browser_failed,
+    },
+    ScreenShot {
+        id: "thread-browser-empty",
+        build: crate::screens::browser_empty,
+    },
+    ScreenShot {
+        id: "thread-device-connected",
+        build: crate::screens::device_connected,
+    },
+    ScreenShot {
+        id: "thread-device-connecting",
+        build: crate::screens::device_connecting,
+    },
+    ScreenShot {
+        id: "thread-device-failed",
+        build: crate::screens::device_failed,
+    },
+    ScreenShot {
+        id: "thread-device-list",
+        build: crate::screens::device_list,
+    },
+    ScreenShot {
+        id: "thread-device-setup",
+        build: crate::screens::device_setup,
     },
     ScreenShot {
         id: "thread-panel-diff",

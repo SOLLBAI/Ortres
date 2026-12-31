@@ -54,7 +54,6 @@ function follow(client, tag) {
 
 export const workflowDefinitionsFlow = {
   name: "workflow-definitions",
-  threads: true,
   async run({ startPeer }, recordValue) {
     const server = await startPeer();
     // The runner masks the folder of its own server, not of this one.

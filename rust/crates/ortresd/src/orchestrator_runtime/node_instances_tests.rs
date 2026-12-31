@@ -1,3 +1,4 @@
+use crate::node_calls::test_link::FakeLink as _;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use futures::StreamExt as _;

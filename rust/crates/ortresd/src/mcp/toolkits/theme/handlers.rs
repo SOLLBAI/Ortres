@@ -168,7 +168,7 @@ async fn apply(node: &NodeCalls, choice: Value) -> ToolOutcome {
     let answer = match node.call(APPLY_THEME, choice, APPLY_TIMEOUT).await {
         Ok(answer) => answer,
         // It was not sent.
-        Err(NodeCallError::NotConnected | NodeCallError::Busy) => return ToolOutcome::ToNode,
+        Err(NodeCallError::NotConnected) => return ToolOutcome::ToNode,
         Err(_) => return unavailable().into(),
     };
     match answer.get("outcome").and_then(Value::as_str) {

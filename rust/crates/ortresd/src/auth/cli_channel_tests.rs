@@ -134,7 +134,6 @@ async fn refuses_a_browser_and_a_proxy_even_with_the_secret() {
         ("via", "1.1 proxy"),
         ("x-forwarded-for", "127.0.0.1"),
         ("x-forwarded-host", HOST),
-        (SIDECAR_HEADER, "guess"),
     ] {
         let headers = [
             ("host", HOST),

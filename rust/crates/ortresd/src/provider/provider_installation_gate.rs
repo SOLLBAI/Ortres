@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 //! Provider installation gate, ported from
 //! `apps/server/src/provider/ProviderInstallationGate.ts`.
 
@@ -14,8 +13,6 @@ use tokio::sync::{Mutex, OwnedRwLockReadGuard, RwLock, Semaphore};
 
 use crate::node_calls::NodeCalls;
 use crate::provider::runtime_hold::{LeaseTags, NodeLease};
-
-pub const ROOM_PERMITS: usize = 9_007_199_254_740_991;
 
 // Executions share `room` and an update drains it. A Semaphore lets a smaller request overtake a
 // waiting larger one, so an update first holds `turnstile` and new executions queue behind it.
@@ -168,6 +165,7 @@ pub fn layer() -> ProviderInstallationGate {
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use crate::node_calls::test_link::FakeLink as _;
     use futures::StreamExt as _;
     use ortres_protocol::Exit;
     use pretty_assertions::assert_eq;

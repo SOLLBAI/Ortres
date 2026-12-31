@@ -2,6 +2,7 @@
 
 //! [`ServerGitWorkflow`] over the machine's Git, and a stand-in for Node's side of its writes.
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::sync::Mutex;
 
 use futures::StreamExt;

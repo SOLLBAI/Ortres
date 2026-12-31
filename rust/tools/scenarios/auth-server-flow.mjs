@@ -102,22 +102,13 @@ export const authServerFlow = {
         check(answer === status, `${step}: HTTP ${answer} instead of ${status}`);
       };
 
-      // The app opens a desktop server without a link.
-      let owner;
-      if (backend.backend === "desktop") {
-        const { credential } = await auth.createCode(undefined);
-        owner = cookieOf(
-          await call(undefined, 200, "POST", "/api/auth/browser-session", { json: { credential } }),
-        );
-      } else {
-        const link = new URL(backend.startupLink() ?? "missing:");
-        const credential = new URLSearchParams(link.hash.slice(1)).get("token");
-        check(link.origin === backend.origin && credential, "The server printed no link to itself");
-        const use = (step, status) =>
-          call(step, status, "POST", "/api/auth/browser-session", { json: { credential } });
-        owner = cookieOf(await use("startup link", 200));
-        await use("startup link again", 401);
-      }
+      const printed = new URL(backend.startupLink() ?? "missing:");
+      const linkCode = new URLSearchParams(printed.hash.slice(1)).get("token");
+      check(printed.origin === backend.origin && linkCode, "The server printed no link to itself");
+      const use = (step, status) =>
+        call(step, status, "POST", "/api/auth/browser-session", { json: { credential: linkCode } });
+      const owner = cookieOf(await use("startup link", 200));
+      await use("startup link again", 401);
 
       // The commands beside the running server.
       const issued = JSON.parse(await cli("session", "issue", "--json", "--label", "from the CLI"));

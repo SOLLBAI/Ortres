@@ -6,17 +6,15 @@
 
 use std::sync::{Arc, LazyLock};
 
+use futures::StreamExt;
 use futures::stream::{self, BoxStream};
-use futures::{FutureExt, StreamExt};
-use ortres_protocol::{Failure, Router};
+use ortres_protocol::Failure;
 use serde_json::{Value, json};
 
 use super::super::pull_request_merge_event::Revisions;
 use super::{NODE_TIMEOUT, PullRequestLive};
 use crate::methods::hand_back;
 use crate::node_calls::NodeCalls;
-
-const REFRESHED: &str = "internal.pullRequests.refreshed";
 
 /// The revisions clients follow.
 pub struct Refreshes {
@@ -56,17 +54,6 @@ impl Refreshes {
         raise(&self.pull_requests, revision);
     }
 
-    pub(super) fn receive(&self, payload: &Value) -> Option<()> {
-        let revision = payload["revision"].as_i64()?;
-        let revisions = match payload["readers"].as_str()? {
-            "pullRequests" => &self.pull_requests,
-            "linkedThreads" => &self.linked_threads,
-            _ => return None,
-        };
-        raise(revisions, revision);
-        Some(())
-    }
-
     /// Answers one of `pull_request_rpc::STREAMS`; the caller has checked the scope.
     pub fn subscribe(&self, method: &str) -> BoxStream<'static, Result<Vec<Value>, Failure>> {
         let revisions = match method {
@@ -79,17 +66,6 @@ impl Refreshes {
             .map(|revision| Ok(vec![json!(revision)]))
             .boxed()
     }
-}
-
-/// What Node reports (OrtresdPullRequests.ts).
-pub fn routes(router: Router, refreshes: &'static Refreshes) -> Router {
-    router.unary(REFRESHED, move |payload, _| {
-        let received = refreshes
-            .receive(&payload)
-            .map(|()| Value::Null)
-            .ok_or_else(|| Failure::Die(json!(format!("Invalid payload for {REFRESHED}"))));
-        std::future::ready(received).boxed()
-    })
 }
 
 async fn tell_state_changed(node: &NodeCalls, key: Value) {

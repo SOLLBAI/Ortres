@@ -96,32 +96,6 @@ impl Server {
         }
         server
     }
-
-    /// Reads what `to_json` wrote.
-    pub fn from_json(value: &Value) -> Option<Self> {
-        let text = |value: &Value, key: &str| value.get(key)?.as_str().map(str::to_owned);
-        let terminal = match value.get("terminal")? {
-            Value::Null => None,
-            terminal => Some(TerminalOwner {
-                thread_id: text(terminal, "threadId")?,
-                terminal_id: text(terminal, "terminalId")?,
-            }),
-        };
-        let agent = match value.get("agent") {
-            None => None,
-            Some(Value::Null) => Some(None),
-            Some(agent) => Some(Some(text(agent, "threadId")?)),
-        };
-        Some(Self {
-            host: text(value, "host")?,
-            port: u16::try_from(value.get("port")?.as_u64()?).ok()?,
-            url: text(value, "url")?,
-            process_name: text(value, "processName"),
-            pid: value.get("pid")?.as_i64(),
-            terminal,
-            agent,
-        })
-    }
 }
 
 /// `serversEqual`.
