@@ -30,7 +30,7 @@ use crate::shell::route::Route;
 use crate::theme::Theme;
 use crate::ui::{ToastData, ToastManager, ToastType};
 use model::{Comment, Detail, Item, merge_comments, timeline};
-use picker::{Picker, PickerKind};
+use picker::Picker;
 use strings as copy;
 
 pub const SCREEN_ID: &str = "P10";

@@ -468,6 +468,7 @@ impl PullRequestScreen {
             return message(
                 "pull-request-code-offline",
                 super::detail::strings::NOT_CONNECTED,
+                &self.theme,
             );
         }
         let text = match self.code.commit {
