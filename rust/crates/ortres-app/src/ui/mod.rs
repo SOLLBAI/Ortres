@@ -27,7 +27,7 @@ pub mod toast;
 pub mod tooltip;
 
 pub use alert::{Alert, AlertSurface, AlertVariant, Failed};
-pub use assets::{Assets, stop_icon};
+pub use assets::{Assets, snap_shot_icon, stop_icon};
 pub use badge::{Badge, BadgeSize, BadgeVariant};
 pub use button::{
     Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone,

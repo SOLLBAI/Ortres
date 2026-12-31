@@ -25,6 +25,7 @@ pub mod rail;
 pub mod registry;
 pub mod route;
 pub mod screen;
+pub mod settings_nav;
 pub mod shortcuts;
 pub mod sidebar;
 pub mod titlebar;
@@ -34,6 +35,7 @@ pub use kept::Kept;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 
 use std::sync::Arc;
@@ -81,6 +83,11 @@ pub struct Shell {
     _notifications: Entity<notifications::Coordinator>,
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
+    /// The settings sidebar, made when Settings first opens.
+    settings_nav: Option<Entity<settings_nav::SettingsNav>>,
+    /// Holds the keyboard inside the settings sheet.
+    settings_focus: FocusHandle,
+    in_settings: bool,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -96,6 +103,21 @@ pub fn navigate(path: impl Into<String>, cx: &mut App) {
         let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
         if let Some(shell) = shell {
             let _ = shell.update(cx, |shell, cx| shell.navigate_to_path(&path, cx));
+        }
+    });
+}
+
+/// [`navigate`] without a new history entry, as moving between settings sections does.
+pub fn replace(path: impl Into<String>, cx: &mut App) {
+    let path = path.into();
+    cx.defer(move |cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| {
+                let route = shell.navigator.replace(Route::parse(&path));
+                shell.open_placeholder_if_needed(&route, cx);
+                cx.notify();
+            });
         }
     });
 }
@@ -210,6 +232,9 @@ impl Shell {
             _appearance: appearance,
             _notifications: notifications,
             updates,
+            settings_nav: None,
+            settings_focus: cx.focus_handle(),
+            in_settings: false,
         }
     }
 
@@ -459,6 +484,9 @@ impl Shell {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_settings && self.settings_shortcut(event, window, cx) {
+            return;
+        }
         if event.keystroke.key == "escape" {
             if self.open_menu.is_some() {
                 self.open_menu = None;
@@ -865,6 +893,45 @@ impl Shell {
             .into_any_element()
     }
 
+    /// `/` and the find shortcut open the settings search.
+    fn settings_shortcut(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keys = &event.keystroke.modifiers;
+        let command = keys.control || keys.platform;
+        let find = event.keystroke.key == "f" && command && !keys.alt && !keys.shift;
+        let slash =
+            event.keystroke.key == "/" && !command && !keys.alt && !window.has_focused_input(cx);
+        let Some(nav) = self.settings_nav.clone().filter(|_| find || slash) else {
+            return false;
+        };
+        window.prevent_default();
+        nav.update(cx, |nav, cx| nav.focus_search(window, cx));
+        true
+    }
+
+    /// The thread sidebar and, over everything, the settings sheet with `page` on it.
+    fn render_settings(
+        &mut self,
+        theme: &Theme,
+        page: AnyElement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let nav = self.settings_nav.clone().unwrap_or_else(|| {
+            let nav = cx.new(|cx| settings_nav::SettingsNav::new(theme.clone(), window, cx));
+            self.settings_nav = Some(nav.clone());
+            nav
+        });
+        let pathname = self.route().pathname().to_owned();
+        let config = self.config.clone();
+        nav.update(cx, |nav, _| nav.show(theme, &pathname, config));
+        settings_nav::sheet(theme, nav, &pathname, page, &self.settings_focus, window)
+    }
+
     fn render_sidebar(
         &mut self,
         theme: &Theme,
@@ -1077,12 +1144,24 @@ impl Render for Shell {
         let theme = self.theme.clone();
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
+        let settings = route.pathname().starts_with("/settings/");
+        if settings != self.in_settings {
+            self.in_settings = settings;
+            // The keyboard goes onto the sheet, and back off it when it closes.
+            let focus = if settings {
+                self.settings_focus.clone()
+            } else {
+                self.focus_handle.clone()
+            };
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
         let titlebar = self.render_titlebar(&theme, cx);
-        let content = if shell_less {
-            match registry::screen_for_route(&route) {
+        let (content, sheet) = if shell_less {
+            let page = match registry::screen_for_route(&route) {
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_placeholder_view(window, cx),
-            }
+            };
+            (page, None)
         } else {
             let show_rail_sidebar = true;
             let show_sidebar = self.sidebar_open;
@@ -1101,8 +1180,13 @@ impl Render for Shell {
             if let Some(sidebar) = sidebar {
                 body = body.child(sidebar);
             }
-            body.child(v_flex().flex_1().min_w_0().min_h_0().w_full().child(main))
-                .into_any_element()
+            let column = v_flex().flex_1().min_w_0().min_h_0().w_full();
+            if settings {
+                let sheet = self.render_settings(&theme, main, window, cx);
+                (body.child(column).into_any_element(), Some(sheet))
+            } else {
+                (body.child(column.child(main)).into_any_element(), None)
+            }
         };
 
         let root = v_flex()
@@ -1125,7 +1209,10 @@ impl Render for Shell {
         let root = if shell_less {
             root.child(content)
         } else {
-            root.child(titlebar).child(content).children(search)
+            root.child(titlebar)
+                .child(content)
+                .children(sheet)
+                .children(search)
         };
         root.children(themes::overlay(cx))
     }
