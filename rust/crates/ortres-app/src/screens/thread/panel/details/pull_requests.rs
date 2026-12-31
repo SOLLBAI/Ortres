@@ -21,7 +21,9 @@ use crate::live::{self, Live};
 use crate::screens::thread::git::checkout::Checkout;
 use crate::screens::thread::git::place::Place;
 use crate::screens::thread::git::rules::Term;
+use crate::screens::thread::page::ThreadEvent;
 use crate::screens::thread::page::{ThreadContext, ThreadEvent};
+use crate::screens::thread::panel::tabs::pull_request_tab;
 use crate::theme::{self, Theme};
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, IconButton, InlineButton, Spinner, SpinnerSize, Tooltip,
@@ -386,17 +388,21 @@ impl PullRequests {
         match (&self.project_id, environment) {
             (Some(project), Some(environment)) if in_app => {
                 let encode = crate::shell::sidebar::encode;
-                let mut path = format!(
-                    "/pull-requests?repository={}&number={}&selectedProjectId={}&selectedEnvironmentId={}",
+                let mut query = format!(
+                    "repository={}&number={}&selectedProjectId={}&selectedEnvironmentId={}",
                     encode(link["repository"].as_str().unwrap_or_default()),
                     link["number"],
                     encode(project),
                     encode(&environment),
                 );
                 if let Some(host) = link["host"].as_str() {
-                    path.push_str(&format!("&selectedHost={}", encode(host)));
+                    query.push_str(&format!("&selectedHost={}", encode(host)));
                 }
-                crate::shell::navigate(path, cx);
+                // A thread is beside the list, so the page opens in its right panel.
+                if let Some(tab) = pull_request_tab(&query) {
+                    self.context
+                        .update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
+                }
             }
             _ => cx.open_url(link["url"].as_str().unwrap_or_default()),
         }

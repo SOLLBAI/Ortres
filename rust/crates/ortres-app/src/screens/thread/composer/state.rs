@@ -78,11 +78,7 @@ pub fn open_new_thread(handover: Handover, window: &mut Window, cx: &mut App) {
     if let Some(composer) = held {
         composer.update(cx, |composer, cx| {
             composer.new_thread_id = thread_id;
-            let draft = composer.draft(&BoxId::Thread, window, cx);
-            let before = draft.text(cx);
-            replace_records(&mut draft.contexts, &handover.contexts);
-            let text = handed_text(&before, &handover.prompt, &handover.contexts);
-            draft.set_text(text, window, cx);
+            composer.hand(&handover.prompt, &handover.contexts, window, cx);
         });
     } else {
         let closed = cx.default_global::<Closed>();
@@ -416,6 +412,10 @@ impl Composer {
                     this.insert(text, window, cx);
                     this.focus(window, cx);
                 }
+                ThreadEvent::Hand { prompt, contexts } => {
+                    this.hand(prompt, contexts, window, cx);
+                    this.focus(window, cx);
+                }
                 ThreadEvent::Command(command) => this.run_command(command, window, cx),
                 _ => {}
             }),
@@ -743,6 +743,21 @@ impl Composer {
             .active_draft()
             .map(|draft| draft.input.focus_handle(cx));
         input.is_some_and(|focus| focus.is_focused(window))
+    }
+
+    /// Adds a question and its records to the thread's box, as `writeHandoffToComposer` does.
+    fn hand(
+        &mut self,
+        prompt: &str,
+        contexts: &[Value],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let draft = self.draft(&BoxId::Thread, window, cx);
+        let before = draft.text(cx);
+        replace_records(&mut draft.contexts, contexts);
+        let text = handed_text(&before, prompt, contexts);
+        draft.set_text(text, window, cx);
     }
 
     /// Writes over the selection of the box on screen.

@@ -32,6 +32,9 @@ use self::shared::{is_sheet, menu_button, tool_button};
 use self::tabs::{PREFERENCE, Tabs, same_tab, title};
 use super::page::{Layout, PanelTab, ThreadContext, ThreadEvent};
 use crate::live::{self, Live};
+use crate::screens::pull_requests::detail::PullRequestScreen;
+use crate::screens::pull_requests::detail::model::Target;
+use crate::shell::route::Route;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::Theme;
 use crate::ui::{ButtonSize, ButtonVariant, IconButton};
@@ -97,6 +100,8 @@ pub struct PanelView {
     changes: Option<AnyView>,
     files: Option<AnyView>,
     open_files: Vec<(String, Entity<FileView>)>,
+    /// The pull request pages, by the query of their address.
+    open_requests: Vec<(String, Entity<PullRequestScreen>)>,
     focus: FocusHandle,
     /// The row the arrow keys are on while no tab is open.
     chosen: usize,
@@ -163,6 +168,7 @@ impl PanelView {
             changes: None,
             files: None,
             open_files: Vec::new(),
+            open_requests: Vec::new(),
             focus: cx.focus_handle(),
             chosen: 0,
             closed: Vec::new(),
@@ -239,6 +245,11 @@ impl PanelView {
                 .tabs
                 .iter()
                 .any(|tab| matches!(tab, PanelTab::File { path: open, .. } if open == path))
+        });
+        self.open_requests.retain(|(query, _)| {
+            self.tabs.tabs.iter().any(
+                |tab| matches!(tab, PanelTab::PullRequest { query: open, .. } if open == query),
+            )
         });
         self.sync_streams(cx);
         self.publish(cx);
@@ -460,6 +471,20 @@ impl PanelView {
                 }
                 let view = file::open(&self.context, path, *line, window, cx);
                 self.open_files.push((path.clone(), view.clone()));
+                Some(view.into())
+            }
+            PanelTab::PullRequest { query, .. } => {
+                let held = self.open_requests.iter().find(|(held, _)| held == query);
+                if let Some((_, view)) = held {
+                    return Some(view.clone().into());
+                }
+                let route = Route::parse(&format!("/pull-requests?{query}"));
+                let target = Target::from_route(&route)?;
+                let theme = Theme::installed(cx).clone();
+                let context = self.context.clone();
+                let view =
+                    cx.new(|cx| PullRequestScreen::live(theme, Some(target), cx).beside(&context));
+                self.open_requests.push((query.clone(), view.clone()));
                 Some(view.into())
             }
             other => self
@@ -796,7 +821,7 @@ fn stored(cx: &App) -> Option<serde_json::Value> {
 fn is_known(tab: &PanelTab, others: &[(PanelTab, AnyView)]) -> bool {
     matches!(
         tab,
-        PanelTab::Changes | PanelTab::Files | PanelTab::File { .. }
+        PanelTab::Changes | PanelTab::Files | PanelTab::File { .. } | PanelTab::PullRequest { .. }
     ) || others.iter().any(|(held, _)| same_tab(held, tab))
 }
 
@@ -811,6 +836,7 @@ fn tab_icon(tab: &PanelTab) -> Icon {
         PanelTab::Device => AssetIcon::Smartphone,
         PanelTab::Servers => AssetIcon::Server,
         PanelTab::Related => AssetIcon::Link,
+        PanelTab::PullRequest { .. } => AssetIcon::GitPullRequestArrow,
     })
 }
 
