@@ -16,6 +16,15 @@ pub const MIN_WIDTH: f32 = 360.;
 /// The part of the window the panel may take.
 const MAX_SHARE: f32 = 0.7;
 
+/// The width of the panel over the chat (`RightPanelSheet.tsx`).
+pub fn sheet_width(window: f32) -> f32 {
+    if window <= 760. {
+        (window * 0.88).min(384.)
+    } else {
+        (window * 0.42).clamp(320., 448.)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tabs {
     pub open: bool,

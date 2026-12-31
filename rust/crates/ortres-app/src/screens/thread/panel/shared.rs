@@ -2,7 +2,7 @@
 //! controls that look the same in each of them.
 
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
-use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _};
 use gpui_kit::*;
 use ortres_client::connection::{ConnectionStatus, RpcError};
 use serde_json::Value;
@@ -11,7 +11,7 @@ use crate::data::{DataError, PermissionStatus};
 use crate::live::Live;
 use crate::screens::thread::page::ThreadContext;
 use crate::theme::Theme;
-use crate::ui::{ButtonSize, ButtonVariant, Empty, EmptySize, IconButton, Spinner};
+use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, SpinnerTone};
 
 /// Where the files of a thread are.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -144,39 +144,96 @@ pub fn tool_button(
     IconButton::new(id, icon)
         .label(label.clone())
         .tooltip(label)
-        .size(ButtonSize::IconXs)
+        .size(ButtonSize::IconSm)
         .variant(if on {
             ButtonVariant::Secondary
         } else {
-            ButtonVariant::GhostMuted
+            ButtonVariant::Ghost
         })
 }
 
-/// A quiet button that opens a menu.
+/// A quiet button that opens a menu. The shared button cannot hold one.
 pub fn menu_button(id: impl Into<ElementId>) -> KitButton {
-    KitButton::new(id).ghost().xsmall()
+    KitButton::new(id).ghost().xsmall().h(px(24.))
 }
 
-/// The row of controls over a tab's content.
-pub fn toolbar(theme: &Theme) -> Div {
+/// Whether the panel lies over the chat instead of beside it (`rightPanelLayout.ts`).
+pub fn is_sheet(window: &Window) -> bool {
+    f32::from(window.viewport_size().width) <= 980.
+}
+
+/// The row of controls over a tab's content (`FILE_SURFACE_SUBHEADER_CLASS`).
+pub fn toolbar(theme: &Theme, window: &Window) -> Div {
+    let bar = div().flex().flex_none().items_center().gap_1().px_3();
+    if is_sheet(window) {
+        bar.h(px(40.))
+            .border_b_1()
+            .border_color(theme.colors.border.opacity(0.6))
+    } else {
+        bar.h(px(28.)).mb(px(12.))
+    }
+}
+
+/// A line of small text over the content.
+pub fn notice(text: impl Into<SharedString>, theme: &Theme) -> Div {
     div()
-        .flex()
         .flex_none()
-        .items_center()
-        .gap_1()
-        .h(px(36.))
-        .px_2()
+        .px_3()
+        .py_1p5()
         .border_b_1()
-        .border_color(theme.colors.border)
+        .border_color(theme.colors.border.opacity(0.7))
+        .bg(theme.colors.muted.opacity(0.4))
+        .text_size(theme.typography.text_2xs)
+        .text_color(theme.colors.muted_foreground)
+        .child(text.into())
 }
 
-pub fn message(id: &'static str, text: impl Into<SharedString>) -> AnyElement {
+pub fn message(id: &'static str, text: impl Into<SharedString>, theme: &Theme) -> AnyElement {
     div()
+        .id(id)
         .size_full()
         .flex()
         .items_center()
         .justify_center()
-        .child(Empty::new(id).size(EmptySize::Compact).description(text))
+        .px_5()
+        .text_xs()
+        .text_center()
+        .text_color(theme.colors.muted_foreground.opacity(0.7))
+        .child(text.into())
+        .into_any_element()
+}
+
+/// Why something could not be read, with a way to try again (`FileSurfaceFailure`).
+pub fn failed(
+    id: &'static str,
+    text: impl Into<SharedString>,
+    theme: &Theme,
+    retry: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    div()
+        .id(id)
+        .role(Role::Alert)
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_3()
+        .px_6()
+        .text_xs()
+        .text_center()
+        .child(
+            div()
+                .text_color(theme.colors.destructive)
+                .child(text.into()),
+        )
+        .child(
+            Button::new(format!("{id}-retry"))
+                .label("Try again")
+                .size(ButtonSize::Xs)
+                .variant(ButtonVariant::Outline)
+                .on_click(retry),
+        )
         .into_any_element()
 }
 
@@ -186,8 +243,18 @@ pub fn loading(id: &'static str, text: impl Into<SharedString>) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(Spinner::new(id).label(text))
+        .child(
+            Spinner::new(id)
+                .size(SpinnerSize::Lg)
+                .tone(SpinnerTone::Muted)
+                .label(text),
+        )
         .into_any_element()
+}
+
+/// The family of code. The theme's own is a CSS list; the kit holds the one that is installed.
+pub fn code_font(cx: &App) -> SharedString {
+    cx.theme().mono_font_family.clone()
 }
 
 /// About how wide one character of code is; only for room to leave, never for placing text.

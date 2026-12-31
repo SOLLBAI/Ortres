@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_shared::preview::is_loopback_host;
@@ -16,7 +15,7 @@ use crate::live::{self, Live};
 use crate::screens::thread::page::ThreadContext;
 use crate::screens::thread::panel::shared::{file_name, size_label};
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonVariant, Empty, EmptyMediaVariant};
+use crate::ui::{Button, ButtonSize, ButtonVariant};
 
 pub const SCREEN_ID: &str = "D7";
 pub const IMPLEMENTED: bool = true;
@@ -184,18 +183,14 @@ impl Render for DocumentView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let name = file_name(&self.place.path).to_owned();
-        let icon = match self.media {
-            Media::Audio | Media::Video => IconName::Play,
-            Media::Document => IconName::FileText,
-            Media::Unknown => IconName::File,
-        };
         let extension = Path::new(&name)
             .extension()
-            .map(|extension| format!(".{}", extension.to_string_lossy()));
-        let mut about = vec![strings::NO_PREVIEW.to_owned()];
-        if let Some(size) = self.size {
-            about.insert(0, size_label(size));
-        }
+            .filter(|_| self.media == Media::Unknown)
+            .map(|extension| extension.to_string_lossy().into_owned());
+        let about = match self.size {
+            Some(size) => format!("{name} · {}", size_label(size)),
+            None => name,
+        };
         let web_page = self.web_page.clone();
         let actions = div()
             .flex()
@@ -205,6 +200,7 @@ impl Render for DocumentView {
             .when(self.media != Media::Unknown, |actions| {
                 actions.child(
                     Button::new("document-open")
+                        .size(ButtonSize::Sm)
                         .label(strings::OPEN)
                         .loading(self.busy)
                         .on_click(cx.listener(|this, _, _, cx| this.open(cx))),
@@ -213,6 +209,7 @@ impl Render for DocumentView {
             .when(self.media == Media::Unknown, |actions| {
                 actions.child(
                     Button::new("document-save")
+                        .size(ButtonSize::Sm)
                         .label(strings::SAVE)
                         .variant(ButtonVariant::Outline)
                         .loading(self.busy)
@@ -222,6 +219,7 @@ impl Render for DocumentView {
             .when_some(web_page, |actions, page| {
                 actions.child(
                     Button::new("document-web")
+                        .size(ButtonSize::Sm)
                         .label(strings::OPEN_WEB)
                         .variant(ButtonVariant::Outline)
                         .on_click(move |_, _, cx| cx.open_url(&page)),
@@ -233,24 +231,27 @@ impl Render for DocumentView {
             .flex_col()
             .items_center()
             .justify_center()
+            .gap_1()
+            .px_6()
+            .text_center()
             .child(
-                Empty::new("document")
-                    .icon(icon, EmptyMediaVariant::Icon)
-                    .title(name)
-                    .description(about.join(" · "))
-                    .action(actions),
+                div()
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(strings::NO_PREVIEW),
             )
-            .when(self.media == Media::Unknown, |page| {
-                page.when_some(extension, |page, extension| {
-                    page.child(
-                        div()
-                            .px_4()
-                            .text_xs()
-                            .text_color(theme.colors.muted_foreground)
-                            .child(strings::OTHER_APP.replace("{extension}", &extension)),
-                    )
-                })
-            })
+            .child(
+                div()
+                    .max_w(px(384.))
+                    .text_xs()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(about)
+                    .children(
+                        extension
+                            .map(|extension| strings::OTHER_APP.replace("{extension}", &extension)),
+                    ),
+            )
+            .child(actions.pt_2())
             .when_some(self.error.clone(), |page, error| {
                 page.child(
                     div()

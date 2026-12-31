@@ -11,7 +11,7 @@ use ortres_shared::relay_jwt::base64url_decode;
 use serde_json::Value;
 
 use super::strings;
-use crate::screens::thread::panel::shared::{count_label, message, size_label};
+use crate::screens::thread::panel::shared::{code_font, count_label, message, size_label};
 use crate::theme::Theme;
 use crate::ui::markdown::{MarkdownOptions, markdown_view};
 
@@ -186,31 +186,29 @@ impl NotebookView {
             CellKind::Code => self.notebook.language.as_str(),
             CellKind::Raw => "raw",
         };
-        let font = SharedString::from(theme.typography.code_font_family.clone());
-        let code = |text: SharedString, color: Hsla| {
+        let font = code_font(cx);
+        let edge = theme.colors.border.opacity(0.6);
+        let code = |text: SharedString| {
             div()
                 .w_full()
                 .min_w_0()
-                .px_3()
-                .py_2()
+                .p_4()
                 .font_family(font.clone())
                 .text_size(theme.typography.code_size)
-                .text_color(color)
+                .text_color(theme.colors.foreground)
                 .child(text)
         };
         let source = match cell.kind {
-            CellKind::Markdown => div().px_3().py_2().text_sm().child(markdown_view(
+            CellKind::Markdown => div().px_4().py_3().text_sm().child(markdown_view(
                 ("notebook-cell", index),
                 cell.source.clone(),
                 MarkdownOptions::default(),
             )),
-            _ => code(cell.source.clone(), theme.colors.code_foreground)
-                .bg(theme.colors.code_background),
+            _ => code(cell.source.clone()),
         };
         let outputs = cell.outputs.iter().map(|output| match output {
-            Output::Text(text) => code(text.clone(), theme.colors.foreground),
-            Output::Error(text) => code(text.clone(), theme.colors.destructive),
-            Output::Image(image) => div().p_3().child(
+            Output::Text(text) | Output::Error(text) => code(text.clone()).text_xs(),
+            Output::Image(image) => div().p_4().child(
                 img(image.clone())
                     .max_w(px(WIDEST_IMAGE))
                     .max_w_full()
@@ -218,34 +216,35 @@ impl NotebookView {
             ),
         });
         div()
-            .px_3()
-            .pt_3()
+            .w_full()
+            .px_5()
+            .pt_5()
+            .flex()
+            .justify_center()
             .child(
                 div()
                     .flex()
                     .flex_col()
+                    .w_full()
+                    .max_w(px(896.))
                     .overflow_hidden()
-                    .rounded(theme.sizes.radius_lg)
+                    .rounded(theme.sizes.radius_md)
                     .border_1()
-                    .border_color(theme.colors.border)
+                    .border_color(edge)
                     .child(
                         div()
                             .px_3()
-                            .py_1()
+                            .py_1p5()
                             .border_b_1()
-                            .border_color(theme.colors.border)
+                            .border_color(edge)
+                            .bg(theme.colors.muted.opacity(0.3))
                             .text_xs()
                             .text_color(theme.colors.muted_foreground)
                             .child(format!("{kind} · {}", index + 1)),
                     )
                     .child(source)
                     .when(!cell.outputs.is_empty(), |cell| {
-                        cell.child(
-                            div()
-                                .border_t_1()
-                                .border_color(theme.colors.border)
-                                .children(outputs),
-                        )
+                        cell.child(div().border_t_1().border_color(edge).children(outputs))
                     }),
             )
             .into_any_element()
@@ -255,7 +254,11 @@ impl NotebookView {
 impl Render for NotebookView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.notebook.cells.is_empty() {
-            return message("notebook-empty", strings::EMPTY_NOTEBOOK);
+            return message(
+                "notebook-empty",
+                strings::EMPTY_NOTEBOOK,
+                Theme::installed(cx),
+            );
         }
         let theme = Theme::installed(cx).clone();
         let summary = strings::CELLS
@@ -272,17 +275,25 @@ impl Render for NotebookView {
             .flex_col()
             .child(
                 div()
-                    .flex()
                     .flex_none()
-                    .flex_wrap()
-                    .gap_x_3()
                     .px_3()
                     .py_2()
                     .border_b_1()
-                    .border_color(theme.colors.border)
+                    .border_color(theme.colors.border.opacity(0.6))
                     .text_xs()
                     .text_color(theme.colors.muted_foreground)
-                    .child(summary)
+                    .child(summary),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(theme.colors.warning.opacity(0.2))
+                    .bg(theme.colors.warning_surface)
+                    .text_size(theme.typography.text_2xs)
+                    .text_color(theme.colors.warning_foreground)
                     .child(strings::SAVED_OUTPUTS),
             )
             .child(

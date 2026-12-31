@@ -21,13 +21,14 @@ mod tests;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as AssetIcon;
+use gpui_kit::component::kbd::Kbd;
 use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use self::file::FileView;
-use self::shared::{menu_button, tool_button};
+use self::shared::{is_sheet, menu_button, tool_button};
 use self::tabs::{PREFERENCE, Tabs, same_tab, title};
 use super::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::live::{self, Live};
@@ -38,8 +39,6 @@ use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 pub const SCREEN_ID: &str = "C5";
 pub const IMPLEMENTED: bool = true;
 
-/// Up to this window width the panel lies over the chat (`rightPanelLayout.ts`).
-const SHEET_BELOW: f32 = 980.;
 const SAVE_AFTER: Duration = Duration::from_millis(400);
 const RESIZE_STEP: f32 = 24.;
 
@@ -345,6 +344,8 @@ impl PanelView {
             _ => None,
         };
         let panel = cx.entity();
+        // The icon of a tab becomes its close button under the pointer.
+        let group = SharedString::from(format!("panel-tab-{index}"));
         let last = index + 1 == self.tabs.tabs.len();
         let alone = self.tabs.tabs.len() == 1;
         div()
@@ -356,11 +357,11 @@ impl PanelView {
             .flex()
             .flex_none()
             .items_center()
-            .gap_1()
+            .gap_0p5()
             .h(px(24.))
             .max_w(px(144.))
-            .pl_2()
-            .pr_1()
+            .pl_1p5()
+            .pr_2()
             .rounded(theme.sizes.radius_md)
             .text_xs()
             .cursor_pointer()
@@ -370,7 +371,13 @@ impl PanelView {
                 theme.colors.muted_foreground
             })
             .when(active, |tab| tab.bg(theme.colors.accent))
-            .hover(|tab| tab.bg(theme.colors.accent))
+            .when(!active, |tab| {
+                tab.hover(|tab| {
+                    tab.bg(theme.colors.accent.opacity(0.6))
+                        .text_color(theme.colors.foreground)
+                })
+            })
+            .group(group.clone())
             .focus_visible(|tab| tab.border_1().border_color(theme.colors.ring))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.edit(|tabs| tabs.active = index, cx);
@@ -394,18 +401,41 @@ impl PanelView {
                 let from = dragged.index;
                 this.edit(|tabs| tabs.move_tab(from, index), cx);
             }))
-            .child(tab_icon(tab).size(px(14.)))
-            .child(div().min_w_0().truncate().child(label.clone()))
             .child(
-                IconButton::new(format!("close-tab-{index}"), IconName::Close)
-                    .label(strings::CLOSE_TAB.replace("{title}", &label))
-                    .size(ButtonSize::IconMicro)
-                    .variant(ButtonVariant::GhostMuted)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.edit(|tabs| tabs.close(index), cx);
-                    })),
+                div()
+                    .relative()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .size(px(16.))
+                    .child(
+                        div()
+                            .group_hover(group.clone(), |icon| icon.opacity(0.))
+                            .child(tab_icon(tab).size(px(12.))),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .opacity(0.)
+                            .group_hover(group, |close| close.opacity(1.))
+                            .child(
+                                IconButton::new(format!("close-tab-{index}"), IconName::Close)
+                                    .label(strings::CLOSE_TAB.replace("{title}", &label))
+                                    .size(ButtonSize::IconMicro)
+                                    .variant(ButtonVariant::GhostMuted)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.edit(|tabs| tabs.close(index), cx);
+                                    })),
+                            ),
+                    ),
             )
+            .child(div().min_w_0().truncate().child(label))
             .context_menu(move |menu, _, _| {
                 let item = |label: &'static str, change: fn(&mut Tabs, usize)| {
                     let panel = panel.clone();
@@ -443,10 +473,9 @@ impl PanelView {
             .flex_none()
             .items_center()
             .gap_1()
-            .h(px(40.))
-            .px_2()
-            .border_b_1()
-            .border_color(theme.colors.border)
+            .h(theme.sizes.workspace_topbar_height)
+            .pl_2()
+            .pr_3()
             .child(
                 div()
                     .id("panel-tabs")
@@ -511,13 +540,13 @@ impl PanelView {
                     .aria_label(title(&surface.tab).to_owned())
                     .flex()
                     .items_center()
-                    .gap_2()
+                    .gap_2p5()
                     .h(px(32.))
-                    .px_2()
-                    .rounded(theme.sizes.radius_md)
+                    .px_2p5()
+                    .rounded(theme.sizes.control_radius)
                     .cursor_pointer()
-                    .when(chosen, |row| row.bg(theme.colors.accent))
-                    .hover(|row| row.bg(theme.colors.accent))
+                    .when(chosen, |row| row.bg(theme.colors.accent.opacity(0.6)))
+                    .hover(|row| row.bg(theme.colors.accent.opacity(0.6)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.show(tab.clone(), window, cx);
                     }))
@@ -533,12 +562,9 @@ impl PanelView {
                             .truncate()
                             .child(title(&surface.tab).to_owned()),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(theme.colors.muted_foreground)
-                            .child(surface.key),
-                    )
+                    .when(!surface.key.is_empty(), |row| {
+                        row.child(Kbd::label(surface.key))
+                    })
             })
             .collect::<Vec<_>>();
         div()
@@ -547,20 +573,22 @@ impl PanelView {
             .flex_col()
             .items_center()
             .justify_center()
-            .p_4()
+            .px_6()
+            .pb(theme.sizes.workspace_topbar_height)
             .child(
                 div()
                     .w_full()
                     .max_w(px(320.))
+                    .py_6()
                     .flex()
                     .flex_col()
                     .gap_0p5()
                     .text_sm()
                     .child(
                         div()
-                            .px_2()
-                            .pb_2()
-                            .text_color(theme.colors.muted_foreground)
+                            .mb(px(10.))
+                            .text_center()
+                            .font_weight(FontWeight::MEDIUM)
                             .child(strings::OPEN_A_SURFACE),
                     )
                     .children(rows),
@@ -578,10 +606,12 @@ impl PanelView {
             .left_0()
             .top_0()
             .bottom_0()
-            .w(px(5.))
+            .w(px(4.))
             .cursor_col_resize()
-            .hover(|edge| edge.bg(theme.colors.border))
-            .focus_visible(|edge| edge.bg(theme.colors.ring))
+            .border_l_1()
+            .border_color(theme.colors.transparent)
+            .hover(|edge| edge.border_color(theme.colors.border))
+            .focus_visible(|edge| edge.border_color(theme.colors.primary.opacity(0.6)))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, _, cx| {
                 let step = match event.keystroke.key.as_str() {
                     "left" => RESIZE_STEP,
@@ -671,8 +701,12 @@ impl Render for PanelView {
                 .into_any_element();
         }
         let window_width = f32::from(window.viewport_size().width);
-        let width = self.tabs.width_in(window_width);
-        let sheet = window_width <= SHEET_BELOW;
+        let sheet = is_sheet(window);
+        let width = if sheet {
+            tabs::sheet_width(window_width)
+        } else {
+            self.tabs.width_in(window_width)
+        };
         let maximized = self.tabs.maximized;
         let content = match self.content(window, cx) {
             Some(view) => view.into_any_element(),
@@ -719,7 +753,7 @@ impl Render for PanelView {
             })
             .child(self.render_header(&theme, cx))
             .child(div().flex_1().min_h_0().w_full().child(content))
-            .when(!maximized, |panel| {
+            .when(!maximized && !sheet, |panel| {
                 panel.child(self.render_edge(width, &theme, cx))
             })
             .into_any_element()

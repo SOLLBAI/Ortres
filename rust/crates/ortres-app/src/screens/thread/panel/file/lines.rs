@@ -7,7 +7,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 
 use super::strings;
-use crate::screens::thread::panel::shared::{code_column, count_label, size_label};
+use crate::screens::thread::panel::shared::{code_column, code_font, count_label, size_label};
 use crate::screens::thread::panel::tree::step;
 use crate::theme::Theme;
 
@@ -175,7 +175,9 @@ impl Render for LinesView {
                 div()
                     .flex_none()
                     .px_3()
-                    .py_1()
+                    .py_2()
+                    .border_b_1()
+                    .border_color(theme.colors.border.opacity(0.6))
                     .text_xs()
                     .text_color(theme.colors.muted_foreground)
                     .child(summary),
@@ -185,9 +187,7 @@ impl Render for LinesView {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .font_family(SharedString::from(
-                        theme.typography.code_font_family.clone(),
-                    ))
+                    .font_family(code_font(cx))
                     .text_size(theme.typography.code_size)
                     .line_height(px(LINE_HEIGHT))
                     .child(

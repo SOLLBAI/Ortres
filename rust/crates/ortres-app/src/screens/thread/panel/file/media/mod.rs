@@ -13,9 +13,8 @@ use gpui_kit::*;
 use super::document::save_as;
 use super::load::Place;
 use crate::screens::thread::page::ThreadContext;
-use crate::screens::thread::panel::shared::{file_name, message, tool_button, toolbar};
+use crate::screens::thread::panel::shared::{count_label, file_name, message, tool_button};
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant};
 
 pub const SCREEN_ID: &str = "D5";
 pub const IMPLEMENTED: bool = true;
@@ -89,7 +88,7 @@ impl Render for ImageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let Some(drawn) = self.image.clone().use_render_image(window, cx) else {
-            return message("image-loading", strings::LOADING);
+            return message("image-loading", strings::LOADING, &theme);
         };
         let pixels = drawn.size(0);
         let natural = size(
@@ -97,7 +96,7 @@ impl Render for ImageView {
             i32::from(pixels.height) as f32,
         );
         if natural.width <= 0. || natural.height <= 0. {
-            return message("image-failed", strings::FAILED);
+            return message("image-failed", strings::FAILED, &theme);
         }
         let room = self.scroll.bounds().size;
         let room = size(
@@ -127,57 +126,60 @@ impl Render for ImageView {
             .flex()
             .flex_col()
             .child(
-                toolbar(&theme)
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .min_h(px(40.))
+                    .px_3()
+                    .py_1()
+                    .border_b_1()
+                    .border_color(theme.colors.border.opacity(0.6))
+                    .text_xs()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(div().flex_1().min_w_0().truncate().child(format!(
+                        "{} × {}",
+                        count_label(natural.width as usize),
+                        count_label(natural.height as usize)
+                    )))
+                    .child(
+                        tool_button("image-zoom-out", IconName::Minus, strings::ZOOM_OUT, false)
+                            .disabled(scale <= SMALLEST)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.zoom_by(1. / ZOOM_STEP, scale, cx);
+                            })),
+                    )
                     .child(
                         div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .text_color(theme.colors.muted_foreground)
-                            .child(format!("{} × {}", natural.width, natural.height)),
+                            .min_w(px(40.))
+                            .text_center()
+                            .child(format!("{}%", (scale * 100.).round())),
                     )
                     .child(
-                        tool_button(
-                            "image-zoom-out",
-                            Icon::new(AssetIcon::ZoomOut),
-                            strings::ZOOM_OUT,
-                            false,
-                        )
-                        .disabled(scale <= SMALLEST)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.zoom_by(1. / ZOOM_STEP, scale, cx);
-                        })),
-                    )
-                    .child(
-                        Button::new("image-actual")
-                            .label(format!("{}%", (scale * 100.).round()))
-                            .aria_label(strings::ACTUAL)
-                            .tooltip(strings::ACTUAL)
-                            .size(ButtonSize::Xs)
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(cx.listener(|this, _, _, cx| this.set_zoom(Some(1.), cx))),
-                    )
-                    .child(
-                        tool_button(
-                            "image-zoom-in",
-                            Icon::new(AssetIcon::ZoomIn),
-                            strings::ZOOM_IN,
-                            false,
-                        )
-                        .disabled(scale >= LARGEST)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.zoom_by(ZOOM_STEP, scale, cx);
-                        })),
+                        tool_button("image-zoom-in", IconName::Plus, strings::ZOOM_IN, false)
+                            .disabled(scale >= LARGEST)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.zoom_by(ZOOM_STEP, scale, cx);
+                            })),
                     )
                     .child(
                         tool_button(
                             "image-fit",
-                            IconName::Maximize,
+                            Icon::new(AssetIcon::Scan),
                             strings::FIT,
                             self.zoom.is_none(),
                         )
                         .on_click(cx.listener(|this, _, _, cx| this.set_zoom(None, cx))),
+                    )
+                    .child(
+                        tool_button(
+                            "image-actual",
+                            IconName::Maximize,
+                            strings::ACTUAL,
+                            self.zoom == Some(1.),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| this.set_zoom(Some(1.), cx))),
                     ),
             )
             .child(
@@ -189,7 +191,6 @@ impl Render for ImageView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
-                    .bg(theme.colors.muted)
                     .child(
                         div().m_auto().p_4().flex_none().child(
                             img(self.image.clone())

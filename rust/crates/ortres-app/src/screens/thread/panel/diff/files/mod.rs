@@ -13,10 +13,10 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 use ortres_shared::changed_file_kind::is_test_changed_file;
 
-use super::patch::Document;
-use super::view::{change_color, stat};
+use super::patch::{Change, Document};
+use super::view::change_color;
 use crate::screens::thread::page::ThreadContext;
-use crate::screens::thread::panel::shared::tool_button;
+use crate::screens::thread::panel::shared::{tool_button, toolbar};
 use crate::screens::thread::panel::tree::{TreeRow, step, tree_row};
 use crate::theme::Theme;
 
@@ -159,13 +159,24 @@ impl ChangedFiles {
         };
         tree_row(("changed-file", index), shown, theme)
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
-            .children(file.map(|file| stat(file.added, file.removed, theme)))
+            .children(file.map(|file| {
+                div()
+                    .flex_none()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(change_color(file.change, theme))
+                    .child(match file.change {
+                        Change::Added => "A",
+                        Change::Deleted => "D",
+                        Change::Modified => "M",
+                        Change::Renamed => "R",
+                    })
+            }))
             .into_any_element()
     }
 }
 
 impl Render for ChangedFiles {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Rc::new(Theme::installed(cx).clone());
         let all_open = self.closed.is_empty();
         let count = self.files().len();
@@ -181,19 +192,18 @@ impl Render for ChangedFiles {
             .flex()
             .flex_col()
             .child(
-                div()
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap_2()
-                    .h(px(32.))
-                    .pl_3()
-                    .pr_1()
+                toolbar(&theme, window)
+                    .px_2()
                     .text_xs()
-                    .child(strings::FILES)
                     .child(
                         div()
                             .flex_1()
+                            .px_1()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(strings::FILES),
+                    )
+                    .child(
+                        div()
                             .text_color(theme.colors.muted_foreground)
                             .child(count.to_string()),
                     )
@@ -231,6 +241,7 @@ impl Render for ChangedFiles {
                             }),
                         )
                         .track_scroll(&self.scroll)
+                        .px_2()
                         .size_full(),
                     )
                     .vertical_scrollbar(&self.scroll),

@@ -21,7 +21,8 @@ use serde_json::json;
 use self::menu::{ShowsError, file_menu};
 use self::tree::{Entry, Row, Tree, read_entries, search_rows};
 use super::shared::{
-    Folder, READ_FILES, failure, folder, is_connected, loading, may, message, tool_button, toolbar,
+    Folder, READ_FILES, failure, folder, is_connected, is_sheet, loading, may, message,
+    tool_button, toolbar,
 };
 use super::tree::{TreeRow, step, tree_row};
 use crate::live;
@@ -126,6 +127,10 @@ impl FileExplorer {
         folders: &[(&str, serde_json::Value)],
         cx: &mut Context<Self>,
     ) {
+        self.folder = Some(Folder {
+            cwd: "/work/shop".to_owned(),
+            project: "shop".to_owned(),
+        });
         for (folder, reply) in folders {
             if let Some((entries, _)) = read_entries(reply) {
                 self.tree.read(folder, entries);
@@ -407,13 +412,13 @@ impl FileExplorer {
     fn render_body(&self, theme: &Rc<Theme>, cx: &mut Context<Self>) -> AnyElement {
         if self.rows.is_empty() {
             if !is_connected(cx) {
-                return message("files-empty", strings::NOT_CONNECTED);
+                return message("files-empty", strings::NOT_CONNECTED, theme);
             }
             if !may(READ_FILES, cx) {
-                return message("files-empty", strings::NO_PERMISSION);
+                return message("files-empty", strings::NO_PERMISSION, theme);
             }
             if self.folder.is_none() {
-                return message("files-empty", strings::NO_PROJECT);
+                return message("files-empty", strings::NO_PROJECT, theme);
             }
             let waits = match &self.search {
                 Some(search) => search.found.is_none(),
@@ -422,7 +427,7 @@ impl FileExplorer {
             return match (&self.error, waits) {
                 (Some(_), _) => div().into_any_element(),
                 (None, true) => loading("files-loading", strings::LOADING),
-                (None, false) => message("files-empty", strings::NO_MATCHES),
+                (None, false) => message("files-empty", strings::NO_MATCHES, theme),
             };
         }
         let theme = Rc::clone(theme);
@@ -440,6 +445,7 @@ impl FileExplorer {
                     }),
                 )
                 .track_scroll(&self.scroll)
+                .px_2()
                 .size_full(),
             )
             .vertical_scrollbar(&self.scroll)
@@ -448,7 +454,7 @@ impl FileExplorer {
 }
 
 impl Render for FileExplorer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Rc::new(Theme::installed(cx).clone());
         let truncated = self.search.as_ref().is_some_and(|search| search.truncated);
         let body = self.render_body(&theme, cx);
@@ -469,7 +475,9 @@ impl Render for FileExplorer {
             .flex()
             .flex_col()
             .child(
-                toolbar(&theme)
+                toolbar(&theme, window)
+                    .px_2()
+                    .when(!is_sheet(window), |bar| bar.h(px(36.)).mb_1())
                     .child(
                         tool_button(
                             "files-refresh",

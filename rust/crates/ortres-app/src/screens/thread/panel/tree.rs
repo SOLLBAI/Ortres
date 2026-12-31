@@ -22,12 +22,12 @@ pub struct TreeRow {
 }
 
 pub fn tree_row(id: impl Into<ElementId>, row: TreeRow, theme: &Theme) -> Stateful<Div> {
-    let muted = theme.colors.muted_foreground;
     let icon = match row.open {
-        Some(true) => Icon::new(IconName::FolderOpen),
-        Some(false) => Icon::new(IconName::Folder),
+        Some(true) => Icon::new(IconName::ChevronDown),
+        Some(false) => Icon::new(IconName::ChevronRight),
         None => Icon::new(AssetIcon::FileText),
     };
+    let tint = theme.colors.foreground;
     div()
         .id(id)
         .role(Role::TreeItem)
@@ -38,11 +38,12 @@ pub fn tree_row(id: impl Into<ElementId>, row: TreeRow, theme: &Theme) -> Statef
         .flex()
         .flex_none()
         .items_center()
-        .gap_1()
+        .gap_1p5()
         .w_full()
         .h(px(ROW_HEIGHT))
         .pl(px(8. + row.depth as f32 * INDENT))
         .pr_2()
+        .rounded(theme.sizes.radius_md)
         .text_xs()
         .cursor_pointer()
         .text_color(row.color)
@@ -52,25 +53,12 @@ pub fn tree_row(id: impl Into<ElementId>, row: TreeRow, theme: &Theme) -> Statef
         } else {
             theme.colors.transparent
         })
-        .when(row.selected, |item| item.bg(theme.colors.accent))
-        .hover(|item| item.bg(theme.colors.accent))
+        .when(row.selected, |item| item.bg(tint.opacity(0.12)))
+        .hover(|item| item.bg(tint.opacity(0.07)))
         .child(
-            div()
-                .flex_none()
-                .w(px(12.))
-                .when_some(row.open, |slot, open| {
-                    slot.child(
-                        Icon::new(if open {
-                            IconName::ChevronDown
-                        } else {
-                            IconName::ChevronRight
-                        })
-                        .size(px(12.))
-                        .text_color(muted),
-                    )
-                }),
+            icon.size(px(14.))
+                .text_color(theme.colors.contrast_muted_foreground),
         )
-        .child(icon.size(px(14.)).text_color(muted))
         .child(div().flex_1().min_w_0().truncate().child(row.name))
 }
 

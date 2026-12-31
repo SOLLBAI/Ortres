@@ -69,7 +69,8 @@ pub fn rows(
         if split {
             pairs(file, shown, &mut rows);
         } else {
-            rows.extend((0..shown.lines.len()).map(|line| Row::Line { file, line }));
+            let lines = (0..shown.lines.len()).filter(|line| !is_at_start(shown, *line));
+            rows.extend(lines.map(|line| Row::Line { file, line }));
         }
         if let Some((drafted, line)) = draft
             && drafted == file
@@ -81,6 +82,14 @@ pub fn rows(
         }
     }
     rows
+}
+
+/// A hunk that nothing was left out before needs no row of its own.
+fn is_at_start(file: &File, line: usize) -> bool {
+    file.lines
+        .get(line)
+        .is_some_and(|held| held.kind == LineKind::Hunk)
+        && Document::left_out(file, line) == 0
 }
 
 /// Puts each run of removed lines beside the added lines that follow it.
@@ -115,7 +124,9 @@ fn pairs(file: usize, shown: &File, rows: &mut Vec<Row>) {
                 line += 1;
             }
             LineKind::Hunk | LineKind::Note => {
-                rows.push(Row::Line { file, line });
+                if !is_at_start(shown, line) {
+                    rows.push(Row::Line { file, line });
+                }
                 line += 1;
             }
         }
@@ -147,13 +158,12 @@ mod tests {
             all(&document, true),
             [
                 Row::File(0),
-                Row::Line { file: 0, line: 0 },
                 pair(Some(1), Some(1)),
                 pair(Some(2), Some(4)),
                 pair(Some(3), None),
             ]
         );
-        assert_eq!(all(&document, false).len(), 6);
+        assert_eq!(all(&document, false).len(), 5);
     }
 
     #[test]
@@ -167,7 +177,7 @@ mod tests {
             |file| file.path == "b.rs",
         );
         assert_eq!(shown[..2], [Row::File(1), Row::File(2)]);
-        assert_eq!(shown.len(), 6);
+        assert_eq!(shown.len(), 5);
     }
 
     #[test]
