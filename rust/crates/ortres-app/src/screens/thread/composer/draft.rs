@@ -86,6 +86,8 @@ pub struct Outgoing {
     pub command: Option<&'static str>,
     /// The response it answers, as a `response` context record.
     pub reply_to: Option<Value>,
+    /// Waits in the queue behind the running turn, so the queue shows it meanwhile.
+    pub queued: bool,
 }
 
 pub struct Draft {
@@ -175,6 +177,7 @@ impl Draft {
             fresh_session: std::mem::take(&mut self.fresh_session),
             command: None,
             reply_to: self.reply_to.take(),
+            queued: false,
         };
         self.set_text("", window, cx);
         self.sending = Some(outgoing.clone());

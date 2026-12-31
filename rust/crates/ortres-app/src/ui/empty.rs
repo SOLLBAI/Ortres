@@ -88,7 +88,8 @@ impl RenderOnce for Empty {
             EmptySize::Hero => (30., 36., 14., 20.),
             EmptySize::Default => (20., 28., 14., 20.),
         };
-        let mut header = EmptyHeader::new().gap(px(4.));
+        // The lines wrap inside the place, however narrow it is.
+        let mut header = EmptyHeader::new().gap(px(4.)).w_full().min_w_0();
         if let Some((icon, variant)) = self.media {
             let media_variant = match variant {
                 EmptyMediaVariant::Default => KitEmptyMediaVariant::Default,
@@ -112,6 +113,8 @@ impl RenderOnce for Empty {
         }
         if let Some(title) = self.title {
             let title = EmptyTitle::new()
+                .w_full()
+                .min_w_0()
                 .text_size(px(title_size))
                 .line_height(px(title_line))
                 .font_weight(FontWeight::SEMIBOLD)
@@ -120,6 +123,8 @@ impl RenderOnce for Empty {
         }
         if let Some(description) = self.description {
             let description = EmptyDescription::new()
+                .w_full()
+                .min_w_0()
                 .text_size(px(words_size))
                 .line_height(px(words_line))
                 .child(description);

@@ -49,8 +49,8 @@ struct Server {
     /// What the page changed and has not sent yet.
     queue: Arc<Mutex<Vec<Value>>>,
     settings: Value,
-    report: Option<Task<()>>,
-    database: Option<Task<()>>,
+    report: live::Following,
+    database: live::Following,
     _live: Subscription,
 }
 
@@ -92,8 +92,8 @@ impl StorageScreen {
         screen.server = Some(Server {
             queue,
             settings: Value::Null,
-            report: None,
-            database: None,
+            report: live::Following::default(),
+            database: live::Following::default(),
             _live: cx.observe_global::<Live>(|this, cx| {
                 this.sync(cx);
                 cx.notify();
@@ -118,9 +118,9 @@ impl StorageScreen {
             self.inputs.clear();
             self.enabling = None;
         }
-        if server.report.is_none() {
+        if server.report.is_due(cx) {
             self.model.report_loading = true;
-            server.report = Some(live::follow(
+            let report = live::follow(
                 cx,
                 "server.getStorageCleanupReport",
                 json!({}),
@@ -133,16 +133,17 @@ impl StorageScreen {
                 },
                 |this, error, cx| {
                     if let Some(server) = &mut this.server {
-                        server.report = None;
+                        server.report.end();
                     }
                     this.model.report_loading = false;
                     this.model.report_failed = error.is_some();
                     cx.notify();
                 },
-            ));
+            );
+            server.report.start(report, cx);
         }
-        if server.database.is_none() {
-            server.database = Some(live::follow(
+        if server.database.is_due(cx) {
+            let database = live::follow(
                 cx,
                 "server.getDatabaseStorage",
                 json!({}),
@@ -157,10 +158,11 @@ impl StorageScreen {
                 },
                 |this, _, _| {
                     if let Some(server) = &mut this.server {
-                        server.database = None;
+                        server.database.end();
                     }
                 },
-            ));
+            );
+            server.database.start(database, cx);
         }
     }
 

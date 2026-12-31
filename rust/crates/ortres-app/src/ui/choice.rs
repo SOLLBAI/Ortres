@@ -20,6 +20,8 @@ pub struct Choice {
     several: Option<(SharedString, Vec<SharedString>)>,
     disabled: bool,
     tall: bool,
+    xs: bool,
+    fill: bool,
     width: f32,
     aria_label: Option<SharedString>,
     on_pick: Option<PickHandler>,
@@ -34,6 +36,8 @@ impl Choice {
             several: None,
             disabled: false,
             tall: false,
+            xs: false,
+            fill: false,
             width: 160.,
             aria_label: None,
             on_pick: None,
@@ -44,6 +48,18 @@ impl Choice {
     /// The trigger's width in pixels, where the web's is wider than 160.
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    /// The web's `xs` trigger, inside a line of small text.
+    pub fn xs(mut self) -> Self {
+        self.xs = true;
+        self
+    }
+
+    /// As wide as its place, like a select of a dialog's form.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
         self
     }
 
@@ -122,7 +138,7 @@ impl RenderOnce for Choice {
             .w_full()
             .justify_between()
             .gap(px(6.))
-            .text_sm()
+            .map(|it| if self.xs { it.text_xs() } else { it.text_sm() })
             .child(div().min_w_0().truncate().child(label.clone()))
             .child(
                 Icon::new(IconName::ChevronDown)
@@ -134,8 +150,20 @@ impl RenderOnce for Choice {
             .ghost()
             .accessibility_label(self.aria_label.unwrap_or(label))
             .disabled(self.disabled)
-            .h(px(if self.tall { 32. } else { 28. }))
-            .w(px(self.width))
+            .h(px(if self.xs {
+                24.
+            } else if self.tall {
+                32.
+            } else {
+                28.
+            }))
+            .map(|it| {
+                if self.fill {
+                    it.w_full()
+                } else {
+                    it.w(px(self.width))
+                }
+            })
             .px(px(9.))
             .rounded(px(8.))
             .child(content);

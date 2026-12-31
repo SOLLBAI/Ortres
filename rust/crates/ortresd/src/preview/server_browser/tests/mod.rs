@@ -29,8 +29,8 @@ use crate::mcp::preview_automation_broker::{
     PreviewAutomationOperation as Operation,
 };
 use crate::preview::manager::{
-    PreviewCloseInput, PreviewEvent, PreviewListInput, PreviewNavStatus, PreviewOpenInput,
-    PreviewRuntime, PreviewSessionSnapshot,
+    PreviewCloseInput, PreviewEvent, PreviewEvents, PreviewListInput, PreviewNavStatus,
+    PreviewOpenInput, PreviewRuntime, PreviewSessionSnapshot,
 };
 use crate::preview_agent_activity::PreviewAgentActivity;
 
@@ -427,7 +427,7 @@ fn assert_matches(actual: &Value, expected: &Value) {
 
 /// The answer `read` gives for the first event it knows.
 async fn event_where<T>(
-    events: &mut broadcast::Receiver<PreviewEvent>,
+    events: &mut PreviewEvents,
     mut read: impl FnMut(PreviewEvent) -> Option<T>,
 ) -> T {
     loop {
@@ -440,7 +440,7 @@ async fn event_where<T>(
 
 /// The status of the first `navigated` event of the tab that `wanted` accepts.
 async fn navigated(
-    events: &mut broadcast::Receiver<PreviewEvent>,
+    events: &mut PreviewEvents,
     tab_id: &str,
     wanted: impl Fn(&PreviewNavStatus) -> bool,
 ) -> PreviewNavStatus {

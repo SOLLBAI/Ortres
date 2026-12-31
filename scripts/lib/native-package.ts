@@ -1,10 +1,11 @@
 // @effect-diagnostics nodeBuiltinImport:off -- plain file work, shared by two command line tools.
 // What a version of the native Windows app consists of. The app reads the two JSON files in
-// rust/crates/ortres-desktop/src/update/package.rs, and the feed in feed.rs beside it.
+// rust/crates/ortres-app/src/app/update/package.rs, and the feed in feed.rs beside it.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { LICENSE_FILES } from "./native-licenses.ts";
 import { serializeUpdateManifest } from "./update-manifest.ts";
 
 export type NativeArch = "x64" | "arm64";
@@ -20,7 +21,7 @@ export const PACKAGE_FILE = "ortres-package.json";
 export const FILES_FILE = "ortres-files.json";
 
 export interface NativeInputs {
-  /** Holds the two programs of the crate `ortres-desktop`. */
+  /** Holds the two programs of the crate `ortres-app`. */
   readonly desktopDir: string;
   readonly ortresd: string;
   /** The built web app. */
@@ -28,6 +29,8 @@ export interface NativeInputs {
   /** Holds what `cargo build` made of native/agent-host, native/acp-mcp-bridge and
    * native/resource-monitor and, in `js-helper`, what apps/server/scripts/build-js-helper.ts wrote. */
   readonly helpersDir: string;
+  /** What writeNativeLicenses wrote. */
+  readonly licensesDir: string;
 }
 
 interface NativePart {
@@ -38,9 +41,10 @@ interface NativePart {
 }
 
 export const NATIVE_PARTS: ReadonlyArray<NativePart> = [
+  // The launchers of installed copies start the program of this name (update/root.rs).
   {
     to: "ortres-desktop.exe",
-    from: ({ desktopDir }) => NodePath.join(desktopDir, "ortres-desktop.exe"),
+    from: ({ desktopDir }) => NodePath.join(desktopDir, "ortres-app.exe"),
     program: "ortres-desktop.exe",
   },
   {
@@ -102,7 +106,7 @@ interface PackagedFile {
   readonly sha256: string;
 }
 
-/** `is_version` in rust/crates/ortres-desktop/src/update/root.rs. */
+/** `is_version` in rust/crates/ortres-app/src/app/update/root.rs. */
 export const isNativeVersion = (version: string): boolean =>
   /^\d+\.\d+\.\d+(?:-(?:[0-9A-Za-z.-]*[0-9A-Za-z]))?$/.test(version);
 
@@ -112,7 +116,7 @@ export const numericVersion = (version: string): string => `${version.split("-",
 export const nativeInstallerName = (version: string, arch: NativeArch): string =>
   `Ortres-Native-${version}-${arch}.exe`;
 
-/** `file_name` in rust/crates/ortres-desktop/src/update/feed.rs. */
+/** `file_name` in rust/crates/ortres-app/src/app/update/feed.rs. */
 export const nativeFeedName = (version: string): string =>
   /-nightly\.\d{8}\.\d+$/.test(version) ? "native-nightly.yml" : "native-latest.yml";
 
@@ -178,6 +182,7 @@ export function stagePackage(input: {
     ...NATIVE_PARTS.map(({ from, to }) => ({ source: from(input.inputs), to })),
     { source: NodePath.join(input.inputs.helpersDir, "js-helper"), to: "ortresd" },
     { source: input.inputs.webAppDir, to: WEB_APP },
+    { source: input.inputs.licensesDir, to: "licenses" },
   ];
   for (const { source } of sources) {
     if (!NodeFS.existsSync(source))
@@ -273,7 +278,11 @@ export function checkPackage(folder: string): ReadonlyArray<string> {
     }
   }
   const found = new Set(listFiles(folder));
-  for (const path of [`${WEB_APP}/index.html`, ...(JS_HELPER_FILES[description.arch] ?? [])]) {
+  for (const path of [
+    `${WEB_APP}/index.html`,
+    ...LICENSE_FILES.map((name) => `licenses/${name}`),
+    ...(JS_HELPER_FILES[description.arch] ?? []),
+  ]) {
     if (!found.has(path)) problems.push(`${path} is missing`);
   }
   for (const path of found) {

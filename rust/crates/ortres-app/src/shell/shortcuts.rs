@@ -356,6 +356,26 @@ pub enum CommandAction {
     Noop,
 }
 
+/// The keys of the app's own menu, for what no command of the page took:
+/// the accelerators of `DesktopApplicationMenu.ts`.
+pub fn app_action(key: &str, held: ModifierState, is_mac: bool) -> Option<CommandAction> {
+    let (modifier, other) = if is_mac {
+        (held.platform, held.control)
+    } else {
+        (held.control, held.platform)
+    };
+    if !modifier || other || held.alt {
+        return None;
+    }
+    match (key, held.shift) {
+        (",", false) => Some(CommandAction::OpenScreen("F8")),
+        ("=" | "+", _) => Some(CommandAction::ZoomIn),
+        ("-", false) => Some(CommandAction::ZoomOut),
+        ("0", false) => Some(CommandAction::ZoomReset),
+        _ => None,
+    }
+}
+
 pub fn command_action(command: &str) -> CommandAction {
     match command {
         "sidebar.toggle" => CommandAction::ToggleSidebar,
@@ -411,6 +431,30 @@ mod tests {
             shift,
             platform,
         }
+    }
+
+    #[test]
+    fn the_keys_of_the_menu_work_without_a_command_of_the_page() {
+        let control = state(true, false, false, false);
+        let command = state(false, false, false, true);
+        let settings = Some(CommandAction::OpenScreen("F8"));
+        assert_eq!(app_action(",", control, false), settings);
+        assert_eq!(app_action(",", command, true), settings);
+        assert_eq!(app_action(",", control, true), None);
+        let shifted = state(true, false, true, false);
+        assert_eq!(app_action("=", shifted, false), Some(CommandAction::ZoomIn));
+        assert_eq!(
+            app_action("-", control, false),
+            Some(CommandAction::ZoomOut)
+        );
+        assert_eq!(
+            app_action("0", control, false),
+            Some(CommandAction::ZoomReset)
+        );
+        assert_eq!(
+            app_action("0", state(true, true, false, false), false),
+            None
+        );
     }
 
     #[test]

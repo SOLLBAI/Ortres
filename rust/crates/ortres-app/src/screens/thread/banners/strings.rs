@@ -71,3 +71,21 @@ pub const COMMAND: &str = "Command";
 pub const WAITING: &str = "Waiting";
 pub const RUNNING: &str = "Running";
 pub const OPEN_SUBAGENT: &str = "Open subagent";
+
+pub const THIS_MACHINE: &str = "This machine";
+pub const RETRY_NOW: &str = "Retry now";
+pub const RECONNECT: &str = "Reconnect";
+pub const DISCONNECT: &str = "Disconnect server";
+pub const DISCONNECT_FAILED: &str = "Could not disconnect server";
+
+pub fn waits_to_approve(environment: &str) -> String {
+    format!("{environment} is waiting to approve this device")
+}
+
+pub fn reconnecting(environment: &str) -> String {
+    format!("{environment} is reconnecting")
+}
+
+pub fn offline(environment: &str) -> String {
+    format!("{environment} is offline")
+}

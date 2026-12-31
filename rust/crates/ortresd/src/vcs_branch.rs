@@ -101,6 +101,8 @@ pub struct VcsState {
     status_caches: crate::vcs_status::caches::Caches,
     /// What ortresd asks of Node.
     node: Arc<crate::node_calls::NodeCalls>,
+    /// The clone cache of `fastWorktreeCheckout`; unset where checkouts cannot be cloned.
+    checkout_cache: OnceLock<Arc<crate::worktree_checkout_cache::WorktreeCheckoutCache>>,
     /// Detailed status: its cache, subscribers and pollers.
     owner: crate::vcs_status::owner::Owner,
     /// The identities Node reports changes of; unset while Node alone resolves them.
@@ -118,6 +120,7 @@ impl Default for VcsState {
             collation_ported: OnceLock::new(),
             status_caches: Default::default(),
             node: Arc::default(),
+            checkout_cache: OnceLock::new(),
             owner: Default::default(),
             repository_identities: OnceLock::new(),
             inner: Mutex::default(),
@@ -136,6 +139,19 @@ impl VcsState {
         identities: Arc<crate::project::repository_identity::RepositoryIdentityResolver>,
     ) {
         let _ = self.repository_identities.set(identities);
+    }
+
+    pub fn set_checkout_cache(
+        &self,
+        cache: Arc<crate::worktree_checkout_cache::WorktreeCheckoutCache>,
+    ) {
+        let _ = self.checkout_cache.set(cache);
+    }
+
+    pub fn checkout_cache(
+        &self,
+    ) -> Option<&Arc<crate::worktree_checkout_cache::WorktreeCheckoutCache>> {
+        self.checkout_cache.get()
     }
 
     pub fn set_collation_ported(&self, ported: bool) {

@@ -230,6 +230,8 @@ struct Inner {
     first_unsaved: Option<i64>,
     save_failed: bool,
     lane_busy: bool,
+    /// A refresh waits for its turn; another one would read the same.
+    refresh_waits: bool,
     work_out: HashSet<String>,
 
     sessions: HashMap<String, Rc<Session>>,
@@ -286,6 +288,7 @@ impl Runtime {
             first_unsaved: None,
             save_failed: false,
             lane_busy: false,
+            refresh_waits: false,
             work_out: HashSet::new(),
             sessions: HashMap::new(),
             mine: HashSet::new(),

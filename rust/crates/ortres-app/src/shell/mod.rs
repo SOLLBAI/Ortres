@@ -25,6 +25,8 @@ pub mod palette;
 pub mod placeholder;
 pub mod rail;
 pub mod registry;
+#[cfg(test)]
+mod request_tests;
 pub mod route;
 pub mod screen;
 pub mod settings_nav;
@@ -48,6 +50,7 @@ use ortres_client::connection::ConnectionStatus;
 use serde_json::Value;
 
 use crate::app::own_server::{self, OwnServer, Waiting};
+use crate::app::quit_hold;
 use crate::live::Live;
 use crate::screens::plugins;
 use crate::screens::pull_requests::detail::PullRequestScreen;
@@ -55,6 +58,7 @@ use crate::screens::pull_requests::list::PullRequestList;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
 use crate::screens::thread::page::{Layout, ThreadEvent, ThreadPage, thread_of};
+use crate::screens::thread::{draft_id, voice};
 use crate::screens::usage::UsageScreen;
 use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
@@ -68,6 +72,9 @@ use titlebar::{MenuAction, MenuId, MenuRow};
 /// The shell application view. It owns navigation, sidebar state, the active
 /// theme and the open title-bar menu; screens render through
 /// [`registry::ScreenSpec::render`] and read the theme with [`Shell::theme`].
+/// The place of the page on the sheet.
+const SHEET: &str = "sheet";
+
 pub struct Shell {
     navigator: Navigator,
     sidebar_open: bool,
@@ -97,6 +104,12 @@ pub struct Shell {
     account: Entity<account::Account>,
     plugins: Entity<plugins::Plugins>,
     _plugins: Subscription,
+    /// The capsule of a recording whose box is off screen, by the box it belongs to.
+    voice_indicator: Option<(EntityId, AnyView)>,
+    _voice: [Subscription; 2],
+    _focus_lost: Subscription,
+    /// What had the keyboard at the last draw of the window, and at the one before.
+    drawn_focus: [Option<FocusHandle>; 2],
     /// The settings sidebar, made when Settings first opens.
     settings_nav: Option<Entity<settings_nav::SettingsNav>>,
     /// Holds the keyboard inside the sheet.
@@ -154,9 +167,29 @@ pub fn tell_thread(event: ThreadEvent, window: &mut Window, cx: &mut App) {
         let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
         if let Some(shell) = shell {
             let _ = shell.update(cx, |shell, cx| {
-                let main = shell.pages.shown("main");
+                let main = shell.front();
                 let at = shell.route().pathname().to_owned();
                 search::tell_thread(main, &at, event, cx);
+            });
+        }
+    });
+}
+
+/// The window of the app, also while another app is in front.
+pub fn window(cx: &App) -> Option<AnyWindowHandle> {
+    cx.active_window()
+        .or_else(|| cx.windows().into_iter().next())
+}
+
+/// Does what an entry of the title bar's menus does, after the current update.
+pub fn perform(action: MenuAction, cx: &mut App) {
+    cx.defer(move |cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let (Some(shell), Some(window)) = (shell, window(cx)) {
+            let _ = window.update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.perform_menu_action(action, window, cx);
+                })
             });
         }
     });
@@ -223,6 +256,28 @@ impl Shell {
             }
         });
         let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
+        let voice_owner = voice::watch(cx, |_, cx| cx.notify());
+        let activation = cx.observe_window_activation(window, |_, window, cx| {
+            if !window.is_window_active() {
+                voice::blurred(cx);
+            }
+        });
+        let _voice = [voice_owner, activation];
+        // Such as the button that stopped the agent: without a place for the keyboard, no
+        // shortcut works until the next click.
+        let focus_lost = cx.on_focus_lost(window, |shell, window, cx| {
+            // A dialog that just opened may take it before it is drawn.
+            let now = window.focused(cx);
+            if now.is_some() && now != shell.drawn_focus[1] {
+                return;
+            }
+            let focus = if shell.in_sheet {
+                &shell.sheet_focus
+            } else {
+                &shell.focus_handle
+            };
+            window.focus(focus, cx);
+        });
         // The title bar's layout buttons show what is open.
         cx.observe_global::<Layout>(|_, cx| cx.notify()).detach();
         let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
@@ -261,6 +316,10 @@ impl Shell {
             plugins,
             _plugins,
             settings_nav: None,
+            voice_indicator: None,
+            _voice,
+            _focus_lost: focus_lost,
+            drawn_focus: [None, None],
             sheet_focus: cx.focus_handle(),
             in_sheet: false,
             under: None,
@@ -296,8 +355,24 @@ impl Shell {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         sidebar::set_theme(&theme, cx);
         self.theme = theme;
+        self.size_text(cx);
         self.pages.clear();
         cx.notify();
+    }
+
+    /// The sheet and the page under it are drawn in one frame. At one place they would push each
+    /// other out every time, and a page that comes back asks the server again.
+    fn place(&self, place: &'static str) -> &'static str {
+        if place == "main" && self.in_sheet && self.under.is_none() {
+            SHEET
+        } else {
+            place
+        }
+    }
+
+    /// The page the user sees: the one on the sheet when there is one.
+    fn front(&self) -> Option<AnyView> {
+        self.pages.shown(if self.in_sheet { SHEET } else { "main" })
     }
 
     /// The screen shown at `place`. It is built once and kept with its state until `key`
@@ -311,6 +386,7 @@ impl Shell {
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> AnyElement {
         let key = key.into();
+        let place = self.place(place);
         if let Some(view) = self.pages.find(place, &key, cx) {
             return view.into_any_element();
         }
@@ -329,12 +405,13 @@ impl Shell {
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> AnyElement {
         let key = key.into();
-        if let Some(view) = self.pages.find("main", &key, cx) {
+        let place = self.place("main");
+        if let Some(view) = self.pages.find(place, &key, cx) {
             return view.into_any_element();
         }
         let view = cx.new(|cx| build(window, cx));
         self.pages
-            .show("main", kept::Page::kept(key, view.clone()), cx);
+            .show(place, kept::Page::kept(key, view.clone()), cx);
         view.into_any_element()
     }
 
@@ -520,6 +597,10 @@ impl Shell {
         }
     }
 
+    fn on_key_up(&mut self, event: &KeyUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        voice::key_released(&event.keystroke.key, cx);
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.route().pathname().starts_with("/settings/")
             && self.settings_shortcut(event, window, cx)
@@ -527,6 +608,10 @@ impl Shell {
             return;
         }
         if event.keystroke.key == "escape" {
+            if let Some(owner) = voice::owner(cx).filter(|owner| owner.read(cx).voice.is_busy()) {
+                owner.update(cx, |composer, cx| composer.cancel_voice(cx));
+                return;
+            }
             if self.open_menu.is_some() {
                 self.open_menu = None;
                 cx.notify();
@@ -550,11 +635,23 @@ impl Shell {
             self.shortcut_context(window.has_focused_input(cx)),
             self.is_mac,
         ) {
+            if command == "composer.dictation" {
+                // A held key repeats, and a repeat must not end what the press started.
+                let taken = event.is_held
+                    || voice::pressed(&event.keystroke.key, event.keystroke.modifiers, cx);
+                if taken {
+                    return;
+                }
+            }
             match search::mode_of(command) {
                 Some(mode) => self.toggle_search(mode, window, cx),
                 None if self.run_page_command(command, window, cx) => {}
                 None => self.perform_action(shortcuts::command_action(command), window, cx),
             }
+        } else if let Some(action) =
+            shortcuts::app_action(&event.keystroke.key, modifiers, self.is_mac)
+        {
+            self.perform_action(action, window, cx);
         }
     }
 
@@ -565,7 +662,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let main = self.pages.shown("main");
+        let main = self.front();
         if command.starts_with("usage.") && command != "usage.open" {
             // A letter typed into a field is not a shortcut.
             let page = main.and_then(|page| page.downcast::<UsageScreen>().ok());
@@ -638,8 +735,11 @@ impl Shell {
                     self.toggle_search(SearchMode::Files, window, cx);
                 } else if screen_id == "C12" {
                     Layout::toggle_details(cx);
-                } else if screen_id == "C5" && self.route().has_thread() {
-                    if let Some(thread) = thread_of(self.route()).1 {
+                } else if screen_id == "C5" {
+                    let route = self.route();
+                    let is_new = matches!(route.pathname(), "/" | "/new");
+                    let thread = thread_of(route).1;
+                    if let Some(thread) = thread.or_else(|| draft_id::peek(cx).filter(|_| is_new)) {
                         Layout::press_right_panel(&thread, cx);
                     }
                 } else if screen_id == "U7" {
@@ -675,9 +775,9 @@ impl Shell {
                     cx.notify();
                 }
             }
-            CommandAction::ZoomIn => self.apply_zoom(1.0, window, cx),
-            CommandAction::ZoomOut => self.apply_zoom(-1.0, window, cx),
-            CommandAction::ZoomReset => self.set_zoom(1.0, window, cx),
+            CommandAction::ZoomIn => self.apply_zoom(1.0, cx),
+            CommandAction::ZoomOut => self.apply_zoom(-1.0, cx),
+            CommandAction::ZoomReset => self.set_zoom(1.0, cx),
             CommandAction::Reload => window.refresh(),
             CommandAction::CloseWindow => window.remove_window(),
             CommandAction::Noop => {}
@@ -691,7 +791,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        let main = self.pages.shown("main");
+        let main = self.front();
         let path = self.route().pathname().to_owned();
         let screen = search::overlay(self.theme.clone(), mode, main, &path, cx);
         // Without a box to type in, the dialog itself takes the keys.
@@ -701,7 +801,7 @@ impl Shell {
             shell.search = None;
             window.focus(&shell.focus_handle, cx);
             if let SearchEvent::Open { path, line } = event {
-                let main = shell.pages.shown("main");
+                let main = shell.front();
                 let at = shell.route().pathname().to_owned();
                 search::open_file(main, &at, path.clone(), *line, cx);
             }
@@ -721,16 +821,21 @@ impl Shell {
         cx.notify();
     }
 
-    fn apply_zoom(&mut self, direction: f32, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_zoom(&mut self, direction: f32, cx: &mut Context<Self>) {
         let next = titlebar::apply_zoom(self.zoom, direction * titlebar::ZOOM_STEP);
-        self.set_zoom(next, window, cx);
+        self.set_zoom(next, cx);
     }
 
-    fn set_zoom(&mut self, zoom: f32, window: &mut Window, cx: &mut Context<Self>) {
+    fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
         self.zoom = zoom;
-        let base = self.theme.typography.interface_size;
-        window.set_rem_size(base * zoom);
-        cx.notify();
+        self.size_text(cx);
+        cx.refresh_windows();
+    }
+
+    /// The window takes the size of a `rem` from the kit's theme at each frame.
+    fn size_text(&self, cx: &mut App) {
+        let size = self.theme.typography.interface_size * self.zoom;
+        gpui_kit::component::Theme::global_mut(cx).font_size = size;
     }
 
     fn perform_menu_action(
@@ -751,22 +856,23 @@ impl Shell {
                     self.perform_action(action, window, cx)
                 }
             }
-            MenuAction::Edit(_edit) => {
-                // Text controls (F3/chat issues) own their edit actions; the
-                // menu entries and chords are registered here for the title bar.
-            }
+            MenuAction::Edit(edit) => window.dispatch_action(edit.action(), cx),
             MenuAction::Reload => window.refresh(),
-            MenuAction::ZoomIn => self.apply_zoom(1.0, window, cx),
-            MenuAction::ZoomOut => self.apply_zoom(-1.0, window, cx),
-            MenuAction::ActualSize => self.set_zoom(1.0, window, cx),
+            MenuAction::ZoomIn => self.apply_zoom(1.0, cx),
+            MenuAction::ZoomOut => self.apply_zoom(-1.0, cx),
+            MenuAction::ActualSize => self.set_zoom(1.0, cx),
             MenuAction::CloseWindow => window.remove_window(),
         }
     }
 
     fn render_titlebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let is_mac = self.is_mac;
-        // Keeps the presses on the menus from moving the window.
-        let mut nav = h_flex().items_center().gap_0p5().occlude();
+        // Keeps the presses on the menus from moving the window, and the focus where Edit needs it.
+        let mut nav = h_flex()
+            .items_center()
+            .gap_0p5()
+            .occlude()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default());
 
         for menu in titlebar::MENUS {
             let active = self.open_menu == Some(menu.id);
@@ -863,16 +969,15 @@ impl Shell {
             .relative()
             .flex_shrink_0()
             .w_full()
-            .text_size(theme.typography.interface_size)
+            .text_size(rems(1.))
             .child(bar)
             // Over the bar, so that it stands in the middle of the window.
             .child(
                 div()
                     .absolute()
-                    .top(px((layout::TITLEBAR_HEIGHT - 28.) / 2.))
-                    .left_0()
-                    .right_0()
+                    .inset_0()
                     .flex()
+                    .items_center()
                     .justify_center()
                     .child(search),
             )
@@ -886,7 +991,8 @@ impl Shell {
         if !route.has_thread() && !matches!(route.pathname(), "/" | "/new") {
             return None;
         }
-        let thread = thread_of(route).1;
+        // New thread has its id already, so its panels work before it is sent.
+        let thread = thread_of(route).1.or_else(|| draft_id::peek(cx));
         let details_on = Layout::details_shown(cx);
         let panel_on = thread
             .as_deref()
@@ -1026,11 +1132,11 @@ impl Shell {
                 }
             }
         }
-        v_flex()
+        let popup = v_flex()
             .absolute()
             .top(px(layout::TITLEBAR_CONTROL_SIZE + 2.0))
             .left(px(0.))
-            .w(px(224.))
+            .w(rems(14.))
             .p_1()
             .gap_1()
             .rounded(theme.sizes.radius_lg)
@@ -1038,8 +1144,18 @@ impl Shell {
             .border_color(theme.colors.border)
             .bg(theme.colors.popover)
             .text_color(theme.colors.popover_foreground)
-            .children(rows)
-            .into_any_element()
+            .occlude()
+            .capture_any_mouse_down(|_, window, _| window.prevent_default())
+            .on_mouse_down_out(cx.listener(|shell, event: &MouseDownEvent, _, cx| {
+                // The menus' own buttons close and switch.
+                if event.position.y > px(layout::TITLEBAR_HEIGHT) {
+                    shell.open_menu = None;
+                    cx.notify();
+                }
+            }))
+            .children(rows);
+        // The page is drawn after the title bar and would cover it.
+        deferred(popup).with_priority(1).into_any_element()
     }
 
     /// Opens the plugin manager; its badge counts the plugins that run.
@@ -1491,10 +1607,14 @@ impl Render for Shell {
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
         self.focus_environment(cx);
+        self.drawn_focus = [window.focused(cx), self.drawn_focus[0].take()];
         // Settings and Usage lie on a sheet over the page that opened them.
         let on_sheet = route.pathname().starts_with("/settings/") || route.pathname() == "/usage";
         if on_sheet != self.in_sheet {
             self.in_sheet = on_sheet;
+            if !on_sheet {
+                self.pages.close(SHEET, cx);
+            }
             // The keyboard goes onto the sheet, and back off it when it closes.
             let focus = if on_sheet {
                 self.sheet_focus.clone()
@@ -1528,6 +1648,10 @@ impl Render for Shell {
             let show_thread_sidebar = show_sidebar && shown.shows_thread_sidebar();
             let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, window, cx));
             let main = match registry::screen_for_route(&shown) {
+                // The home screen has nothing to work with while no computer is connected.
+                _ if shown.pathname() == "/" && own_server::is_off_and_alone(cx) => {
+                    render_off(&theme)
+                }
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_not_found(&theme, cx),
             };
@@ -1549,11 +1673,19 @@ impl Render for Shell {
             .size_full()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
-            .text_size(theme.typography.interface_size)
+            .text_size(rems(1.))
             .id("shell-root")
             .relative()
             .track_focus(&self.focus_handle)
-            .on_key_down(cx.listener(Self::on_key_down));
+            .capture_key_down(quit_hold::key_down)
+            .capture_key_up(quit_hold::key_up)
+            .on_modifiers_changed(quit_hold::modifiers_changed)
+            .on_key_down(cx.listener(Self::on_key_down))
+            // Before the field with the keyboard, which may keep the release to itself.
+            .capture_key_up(cx.listener(Self::on_key_up))
+            .on_modifiers_changed(cx.listener(|_, event: &ModifiersChangedEvent, _, cx| {
+                voice::modifiers_changed(event.modifiers, cx);
+            }));
         if let Some(recovery) = crate::screens::welcome::recovery(&theme, cx) {
             return root.child(self.window_bar(&theme)).child(recovery);
         }
@@ -1570,7 +1702,25 @@ impl Render for Shell {
                 .children(sheet)
                 .children(search)
         };
-        root.children(themes::overlay(cx))
+        // Drawn after the page, which says whether it shows the recording itself.
+        voice::cover(on_sheet, cx);
+        let indicator = voice::owner(cx).map(|owner| {
+            let id = owner.entity_id();
+            match &self.voice_indicator {
+                Some((held, view)) if *held == id => view.clone(),
+                _ => {
+                    let view = voice::indicator(owner, cx);
+                    self.voice_indicator = Some((id, view.clone()));
+                    view
+                }
+            }
+        });
+        if indicator.is_none() {
+            self.voice_indicator = None;
+        }
+        root.children(indicator)
+            .children(themes::overlay(cx))
+            .children(quit_hold::overlay(&theme, cx))
     }
 }
 
@@ -1618,11 +1768,33 @@ fn render_waiting(waiting: Waiting, theme: &Theme) -> AnyElement {
         .into_any_element()
 }
 
+/// The user turned this computer's server off and has no other one.
+fn render_off(theme: &Theme) -> AnyElement {
+    let empty = Empty::new("own-server-off")
+        .title(own_server::OFF_TITLE)
+        .description(own_server::OFF_NOTE)
+        .action(
+            Button::new("own-server-off-open")
+                .label(own_server::OFF_ACTION)
+                .size(ButtonSize::Sm)
+                .on_click(|_, _, cx| navigate("/settings/connections", cx)),
+        );
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .bg(theme.colors.background)
+        .child(empty)
+        .into_any_element()
+}
+
 /// Open the single application window with the shell in the chosen theme.
 /// Applies the shell's `Theme` to GPUI Kit so the `crate::ui` controls in the
 /// title bar, rail and sidebar share the same tokens as the screens.
 pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
-    let theme = themes::Library::read(cx).theme();
+    let theme = themes::Library::read(cx).theme().with_installed_fonts(cx);
     let options = window::options(cx);
     gpui_kit::open_window(options, cx, move |window, cx| {
         crate::theme::apply_to_gpui_kit(&theme, cx);

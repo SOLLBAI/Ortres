@@ -378,35 +378,6 @@ impl PullRequests {
         });
     }
 
-    /// `useOpenPrLink`: the pull request page, or the browser when the user wants that.
-    fn open(&self, link: &Value, cx: &mut Context<Self>) {
-        let in_app = Live::get(cx).is_none_or(|live| {
-            live.preferences().values()["pullRequestLinksOpenInApp"] != Value::Bool(false)
-        });
-        let environment = self.context.read(cx).environment_id().map(str::to_owned);
-        match (&self.project_id, environment) {
-            (Some(project), Some(environment)) if in_app => {
-                let encode = crate::shell::sidebar::encode;
-                let mut query = format!(
-                    "repository={}&number={}&selectedProjectId={}&selectedEnvironmentId={}",
-                    encode(link["repository"].as_str().unwrap_or_default()),
-                    link["number"],
-                    encode(project),
-                    encode(&environment),
-                );
-                if let Some(host) = link["host"].as_str() {
-                    query.push_str(&format!("&selectedHost={}", encode(host)));
-                }
-                // A thread is beside the list, so the page opens in its right panel.
-                if let Some(tab) = pull_request_tab(&query) {
-                    self.context
-                        .update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
-                }
-            }
-            _ => cx.open_url(link["url"].as_str().unwrap_or_default()),
-        }
-    }
-
     fn render_request(
         &self,
         index: usize,
@@ -450,7 +421,9 @@ impl PullRequests {
         };
         let open = {
             let link = link.clone();
-            cx.listener(move |this, _: &ClickEvent, _, cx| this.open(&link, cx))
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                open_request(&this.context, this.project_id.as_deref(), &link, cx)
+            })
         };
         let watch = watched.then(|| {
             let link = link.clone();
@@ -551,8 +524,44 @@ impl PullRequests {
     }
 }
 
+/// `useOpenPrLink`: the pull request page, or the browser when the user wants that.
+pub(in crate::screens::thread::panel) fn open_request(
+    context: &Entity<ThreadContext>,
+    project_id: Option<&str>,
+    link: &Value,
+    cx: &mut App,
+) {
+    let in_app = Live::get(cx).is_none_or(|live| {
+        live.preferences().values()["pullRequestLinksOpenInApp"] != Value::Bool(false)
+    });
+    let environment = context.read(cx).environment_id().map(str::to_owned);
+    match (project_id, environment) {
+        (Some(project), Some(environment)) if in_app => {
+            let encode = crate::shell::sidebar::encode;
+            let mut query = format!(
+                "repository={}&number={}&selectedProjectId={}&selectedEnvironmentId={}",
+                encode(link["repository"].as_str().unwrap_or_default()),
+                link["number"],
+                encode(project),
+                encode(&environment),
+            );
+            if let Some(host) = link["host"].as_str() {
+                query.push_str(&format!("&selectedHost={}", encode(host)));
+            }
+            // A thread is beside the list, so the page opens in its right panel.
+            if let Some(tab) = pull_request_tab(&query) {
+                context.update(cx, |_, cx| cx.emit(ThreadEvent::OpenPanel(tab)));
+            }
+        }
+        _ => cx.open_url(link["url"].as_str().unwrap_or_default()),
+    }
+}
+
 /// `PULL_REQUEST_STATE_PRESENTATION`
-fn state_icon(state: &str, theme: &Theme) -> (IconName, Hsla) {
+pub(in crate::screens::thread::panel) fn state_icon(
+    state: &str,
+    theme: &Theme,
+) -> (IconName, Hsla) {
     match state {
         "draft" => (IconName::GitPullRequestDraft, theme.colors.muted_foreground),
         "closed" => (

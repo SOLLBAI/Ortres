@@ -195,18 +195,6 @@ jobs:
             --app rust/crates/ortres-app/target/release/ortres-app.exe `
             --out "$env:RUNNER_TEMP/native-memory"
 
-      # Before the app's job, so a failure there does not hide these.
-      - name: Peak memory of ortresd for each call
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        env:
-          TMP: ${{ runner.temp }}
-          TEMP: ${{ runner.temp }}
-        run: |
-          node rust/tools/native-memory/rpc.mjs `
-            --ortresd rust/target/release/ortresd.exe `
-            --out "$env:RUNNER_TEMP/native-memory"
-
       - name: Upload the numbers and the picture
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

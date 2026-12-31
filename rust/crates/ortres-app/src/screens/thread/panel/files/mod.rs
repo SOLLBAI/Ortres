@@ -21,8 +21,7 @@ use serde_json::json;
 use self::menu::{ShowsError, file_menu};
 use self::tree::{Entry, Row, Tree, read_entries, search_rows};
 use super::shared::{
-    Folder, READ_FILES, failure, folder, is_connected, is_sheet, loading, may, message,
-    tool_button, toolbar,
+    Folder, READ_FILES, failure, folder, is_connected, is_sheet, may, message, tool_button, toolbar,
 };
 use super::tree::{TreeRow, step, tree_row};
 use crate::live;
@@ -451,8 +450,12 @@ impl FileExplorer {
             };
             return match (&self.error, waits) {
                 (Some(_), _) => div().into_any_element(),
-                (None, true) => loading("files-loading", strings::LOADING),
-                (None, false) => message("files-empty", strings::NO_MATCHES, theme),
+                (None, true) => status("files-loading", strings::LOADING, px(4.), theme),
+                // An empty folder is an empty tree; only a search says that it found nothing.
+                (None, false) if self.search.is_some() => {
+                    status("files-empty", strings::NO_MATCHES, px(16.), theme)
+                }
+                (None, false) => div().into_any_element(),
             };
         }
         let theme = Rc::clone(theme);
@@ -470,12 +473,24 @@ impl FileExplorer {
                     }),
                 )
                 .track_scroll(&self.scroll)
-                .px_2()
+                .px_4()
                 .size_full(),
             )
             .vertical_scrollbar(&self.scroll)
             .into_any_element()
     }
+}
+
+/// A line under the search field that says what the tree is waiting for or lacks.
+fn status(id: &'static str, text: &'static str, py: Pixels, theme: &Theme) -> AnyElement {
+    div()
+        .id(id)
+        .px_3()
+        .py(py)
+        .text_xs()
+        .text_color(theme.colors.muted_foreground)
+        .child(text)
+        .into_any_element()
 }
 
 impl Render for FileExplorer {
@@ -520,7 +535,7 @@ impl Render for FileExplorer {
                                 .aria_label(strings::SEARCH),
                         ),
                     )
-                    .child(
+                    .children(self.rows.iter().any(|row| row.open.is_some()).then(|| {
                         tool_button(
                             "files-fold",
                             Icon::new(if self.expand_all {
@@ -535,8 +550,8 @@ impl Render for FileExplorer {
                             },
                             false,
                         )
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
-                    ),
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx)))
+                    })),
             )
             .when_some(self.error.clone(), |panel, error| {
                 panel.child(

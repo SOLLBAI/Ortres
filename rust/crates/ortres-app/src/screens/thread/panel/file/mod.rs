@@ -13,6 +13,8 @@ pub mod table;
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -25,7 +27,7 @@ use gpui_kit::*;
 use ortres_client::store::Rows;
 use serde_json::json;
 
-use self::comment::FileDraft;
+use self::comment::{FileDraft, Marked, Marks, Sent};
 use self::document::DocumentView;
 use self::lines::{Lines, LinesView};
 use self::load::{Content, Kind, Place, attachment, read, show};
@@ -106,6 +108,11 @@ pub struct FileView {
     request: u64,
     line: Option<u32>,
     comment: Option<FileDraft>,
+    sent: Vec<Sent>,
+    marked: Marked,
+    /// The editor's row under the pointer, and where the editor is.
+    pointed: Option<usize>,
+    editor_bounds: Rc<Cell<Bounds<Pixels>>>,
     /// Shows the text of a table, or the rendered form of Markdown.
     other_mode: bool,
     /// The text as the server has it.
@@ -161,6 +168,10 @@ impl FileView {
             request: 0,
             line,
             comment: None,
+            sent: Vec::new(),
+            marked: Marked::default(),
+            pointed: None,
+            editor_bounds: Rc::default(),
             other_mode: false,
             saved: String::new(),
             saves: Saves::default(),
@@ -193,7 +204,7 @@ impl FileView {
         let place = folder.and_then(|folder| {
             self.project = folder.project;
             Some(Place {
-                thread_id: context.thread_id()?.to_owned(),
+                thread_id: context.work_id()?.to_owned(),
                 cwd: folder.cwd,
                 path: self.path.clone(),
             })
@@ -328,12 +339,12 @@ impl FileView {
                 self.saved.clone_from(&text);
                 Body::Text(self.editor(text, window, cx))
             }
-            Content::Long(lines) => Body::Long(cx.new(|cx| LinesView::new(lines, cx))),
+            Content::Long(lines) => Body::Long(self.lines(lines, cx)),
             Content::Table { sheet, source } => {
                 let lines = Arc::new(Lines::new(source));
                 Body::Table {
                     table: cx.new(|cx| TableView::new(sheet, cx)),
-                    source: cx.new(|cx| LinesView::new(lines, cx)),
+                    source: self.lines(lines, cx),
                 }
             }
             Content::Notebook(notebook) => {
@@ -383,6 +394,8 @@ impl FileView {
                 .soft_wrap(wrap)
                 .default_value(text);
             editor.set_readonly(readonly, cx);
+            let marks = Rc::new(Marks(self.marked.clone()));
+            editor.create_line_decorations_collection(marks, cx);
             editor
         });
         self.typed = Some(cx.subscribe(&editor, |this, editor, event, cx| {
@@ -392,6 +405,11 @@ impl FileView {
             }
         }));
         editor
+    }
+
+    fn lines(&self, lines: Arc<Lines>, cx: &mut Context<Self>) -> Entity<LinesView> {
+        let (file, marked) = (cx.entity().downgrade(), self.marked.clone());
+        cx.new(|cx| LinesView::new(lines, cx).commented_by(file, marked))
     }
 
     /// The page of the thread in the web app.
@@ -738,7 +756,23 @@ impl FileView {
                     .into_any_element()
             }
             Body::Text(editor) => div()
+                .id("file-editor")
                 .size_full()
+                .relative()
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    this.point_at(Some(event.position), cx);
+                }))
+                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                    if !over {
+                        this.point_at(None, cx);
+                    }
+                }))
+                .child({
+                    let held = Rc::clone(&self.editor_bounds);
+                    canvas(move |bounds, _, _| held.set(bounds), |_, _, _, _| {})
+                        .absolute()
+                        .size_full()
+                })
                 .child(
                     Editor::new(editor)
                         .h(relative(1.))
@@ -746,6 +780,7 @@ impl FileView {
                         .bordered(false)
                         .aria_label(strings::CONTENTS),
                 )
+                .children(self.gutter_button(cx))
                 .into_any_element(),
             Body::Long(lines) => lines.clone().into_any_element(),
             Body::Table { source, .. } if self.other_mode => source.clone().into_any_element(),
@@ -776,6 +811,7 @@ impl Render for FileView {
             .flex_col()
             .child(self.render_toolbar(&theme, window, cx))
             .children(self.comment_box(cx))
+            .children(self.sent_comments(cx))
             .when(read_only, |view| {
                 view.child(notice(strings::READ_ONLY, &theme))
             })
@@ -805,7 +841,7 @@ impl Render for FileView {
                         row.child(
                             div()
                                 .flex_none()
-                                .w(px(220.))
+                                .w(px(256.))
                                 .h_full()
                                 .border_l_1()
                                 .border_color(theme.colors.border.opacity(0.6))

@@ -135,3 +135,12 @@ pub const UNSENT_DRAFT: &str = "Unsent draft";
 pub const DISCARD_DRAFT: &str = "Discard draft";
 pub const ATTACHMENT_ONE: &str = "1 attachment";
 pub const ATTACHMENTS: &str = "{count} attachments";
+
+pub const RECENT: &str = "Recent";
+pub const SETTLED_HINT: &str = "Settled by you or when idle.";
+pub const SHOW_MORE: &str = "Show {count} more";
+pub const SETTLE_SHORT: &str = "Settle";
+pub const SNOOZE_THREAD: &str = "Snooze thread";
+pub const TERMINAL_ONE: &str = "1 terminal process running. Open terminal";
+pub const TERMINALS: &str = "{count} terminal processes running. Open terminal";
+pub const DELETED_AGENT: &str = "Deleted agent";

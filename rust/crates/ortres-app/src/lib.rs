@@ -34,6 +34,8 @@ pub mod data;
 pub mod live;
 pub mod screens;
 pub mod shell;
+#[cfg(test)]
+mod start_test;
 pub mod teams;
 pub mod theme;
 pub mod ui;
@@ -64,13 +66,14 @@ pub(crate) fn run(
         gpui_kit::init(cx);
         theme::load_fonts(cx);
         // What the system files the app's notifications under.
-        cx.set_app_identity("com.sollbai.ortres", "Ortres");
+        cx.set_app_identity("com.sollbai.ortres.native", "Ortres Native");
         ortres_client::connection::trust_certificates(|| {
             rustls_native_certs::load_native_certs().certs
         });
         live::Live::start(&options, cx);
         teams::Teams::shared(cx);
         app::window::keep(cx);
+        app::menu::start(cx);
         app::tray::start(cx);
         if let Some(updates) = updates {
             app::update_offer::follow(updates, cx);
@@ -82,6 +85,8 @@ pub(crate) fn run(
                 Some(page) => app::window::open_at(page.clone(), cx),
                 None => app::window::open(cx),
             }
+        } else if app::tray::is_shown(cx) {
+            app::window::rest(cx);
         }
         app::update_offer::begin(plan, options.background, cx);
         cx.spawn(async move |cx| {
@@ -100,6 +105,7 @@ fn take(request: app::instance::Request, cx: &mut App) {
         Request::Open => app::window::open(cx),
         Request::Stay => {}
         Request::Quit => cx.quit(),
+        Request::Workspace(workspace) => app::activation::open(workspace, cx),
     }
 }
 

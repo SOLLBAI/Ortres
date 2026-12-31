@@ -46,6 +46,7 @@ use crate::source_control::source_control_provider_registry::SourceControlProvid
 use crate::vcs_driver_registry::VcsDriverRegistry;
 use crate::vcs_write::WorktreePlan;
 use crate::workspace::workspace_lease::outlive;
+use crate::worktree_checkout_cache::WorktreeCheckoutCache;
 
 const OPERATION: &str = "preparePullRequestThread";
 const WORKFLOW_OPERATION: &str = "GitWorkflowService.preparePullRequestThread";
@@ -159,6 +160,11 @@ pub trait PreparePullRequestInputs: Send + Sync {
         cwd: &'a str,
         thread_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<PullRequestWorktreePlan, Failure>>;
+
+    /// The clone cache of `fastWorktreeCheckout`, where checkouts can be cloned.
+    fn checkout_cache(&self) -> Option<Arc<WorktreeCheckoutCache>> {
+        None
+    }
 
     /// `ProjectSetupScriptRunner.runForThread`, its failure as text.
     fn run_for_thread<'a>(
@@ -855,7 +861,9 @@ impl Request {
             base_ref_name: None,
             path: None,
         };
-        let options = worktree_options(plan);
+        let cache = self.services.inputs.checkout_cache();
+        let mut options = worktree_options(plan);
+        options.checkout_cache = cache.as_ref().filter(|_| plan.fast_checkout);
         let lock = self.git().config_lock(cwd);
         let created =
             create_worktree_claimed(self.git().executable(), input, options, &lock, claim)
@@ -1072,7 +1080,7 @@ fn worktree_options(plan: &PullRequestWorktreePlan) -> CreateWorktreeOptions<'_>
         default_worktrees_dir: &plan.default_worktrees_dir,
         home: &plan.home,
         submodules: plan.submodules.as_deref(),
-        fast_checkout: plan.fast_checkout,
+        checkout_cache: None,
         on_checked_out: None,
         progress: None,
         attempt: None,
@@ -1102,7 +1110,6 @@ async fn prepare(
         if !ortres_fs::read_file::is_plain_root(&cwd)
             || has_project_vcs_config(&cwd)
             || !plans_plain_parent(&worktree_options(&plan))
-            || (plan.fast_checkout && cfg!(target_os = "macos"))
         {
             if ortres_fs::collation::alone() {
                 let error = manager_error(OPERATION, &cwd, NOT_AFTER_WRITES);

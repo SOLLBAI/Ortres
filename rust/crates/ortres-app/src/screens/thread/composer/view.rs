@@ -289,7 +289,9 @@ impl Composer {
     }
 
     fn escape(&mut self, _: &Escape, window: &mut Window, cx: &mut Context<Self>) {
-        if self.menu.is_open() {
+        if self.voice.is_busy() {
+            self.cancel_voice(cx);
+        } else if self.menu.is_open() {
             self.menu.dismiss();
             cx.notify();
         } else if self.queue.editing.is_some() {
@@ -470,9 +472,19 @@ impl Composer {
             .pb(px(11.))
             .when(is_answering, |footer| footer.pt_2())
             .child(attach)
-            .child(div().flex_1())
-            .children(pickers)
-            .children(self.draw_voice(cx))
+            // All the room in between, so that a long model name is cut only when that is full.
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .justify_end()
+                    .children(pickers),
+            )
+            .children({
+                self.voice.drawn = true;
+                self.draw_voice(cx)
+            })
             .child(actions)
             .into_any_element()
     }
@@ -595,8 +607,8 @@ impl Composer {
             is_disabled: is_busy
                 || refusal.is_some()
                 || self.is_loading()
-                || self.voice.is_busy()
-                || !has_content,
+                // While voice input runs, Send waits for its words.
+                || (!self.voice.takes_send() && (self.voice.is_busy() || !has_content)),
         }
     }
 
@@ -629,6 +641,7 @@ impl Composer {
         } else {
             Icon::new(primary.icon).size(size).into_any_element()
         })
+        .test_support()
         .into_any_element()
     }
 

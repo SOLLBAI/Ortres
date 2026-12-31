@@ -166,7 +166,7 @@ impl GitWorkflow for TestGitWorkflow {
                 default_worktrees_dir: &self.default_worktrees_dir,
                 home: "/nonexistent",
                 submodules: None,
-                fast_checkout: false,
+                checkout_cache: None,
                 on_checked_out: None,
                 progress: None,
                 attempt: None,

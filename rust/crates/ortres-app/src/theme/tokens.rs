@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use gpui_kit::{Hsla, Pixels, Rgba, hsla, px, rgb};
+use gpui_kit::{Hsla, Pixels, Rems, Rgba, hsla, px, rems, rgb};
 
 /// The colours a new agent or team can take (`ROLE_COLORS`). They are stored with it.
 pub const AGENT_COLORS: [&str; 8] = [
@@ -165,19 +165,20 @@ impl Default for FontPreferences {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Typography {
+    /// The lists of the web app. The text system takes one name: draw with the families below.
     pub sans_stack: String,
     pub mono_stack: String,
     pub interface_font_family: String,
     pub code_font_family: String,
     pub interface_size: Pixels,
-    pub prompt_size: Pixels,
+    pub prompt_size: Rems,
     pub prompt_touch_size: Pixels,
     pub code_size: Pixels,
     pub terminal_size: Pixels,
-    pub text_2xs: Pixels,
-    pub text_3xs: Pixels,
-    pub text_4xs: Pixels,
-    pub text_5xs: Pixels,
+    pub text_2xs: Rems,
+    pub text_3xs: Rems,
+    pub text_4xs: Rems,
+    pub text_5xs: Rems,
     pub line_height_2xs: f32,
     pub line_height_3xs: f32,
     pub line_height_4xs: f32,
@@ -211,14 +212,14 @@ impl Typography {
             interface_font_family: interface_family,
             code_font_family: code_family,
             interface_size: px(interface_size),
-            prompt_size: px(prompt_size),
+            prompt_size: rems(prompt_size / interface_size),
             prompt_touch_size: px(prompt_size.max(16.0)),
             code_size: px(code_size),
             terminal_size: px(terminal_size),
-            text_2xs: px(11.0),
-            text_3xs: px(10.0),
-            text_4xs: px(8.0),
-            text_5xs: px(7.0),
+            text_2xs: rems(0.6875),
+            text_3xs: rems(0.625),
+            text_4xs: rems(0.5),
+            text_5xs: rems(0.4375),
             line_height_2xs: 16.0,
             line_height_3xs: 14.0,
             line_height_4xs: 8.0,
@@ -235,12 +236,43 @@ impl Default for Typography {
 }
 
 /// The web app's stack: the font of the system on a Mac, elsewhere the Inter that comes along.
-fn platform_interface_font() -> &'static str {
+pub fn platform_interface_font() -> &'static str {
     if cfg!(target_os = "macos") {
         ".SystemUIFont"
     } else {
         "Inter"
     }
+}
+
+impl Theme {
+    /// Takes the first installed family of each list that the user wrote, such as
+    /// `Fira Code, Menlo`, or its last one. The text system takes one name, and draws one it does
+    /// not know with letters of unequal width.
+    #[must_use]
+    pub fn with_installed_fonts(mut self, cx: &gpui_kit::App) -> Self {
+        let fonts = &mut self.typography;
+        let families = [
+            &mut fonts.interface_font_family,
+            &mut fonts.code_font_family,
+        ];
+        if families.iter().any(|family| family.contains(',')) {
+            let installed = cx.text_system().all_font_names();
+            for family in families {
+                *family = first_installed(family, &installed);
+            }
+        }
+        self
+    }
+}
+
+pub(super) fn first_installed(list: &str, installed: &[String]) -> String {
+    let mut names = list
+        .split(',')
+        .map(|name| name.trim().trim_matches(['"', '\'']));
+    let last = names.clone().next_back().unwrap_or(list);
+    names
+        .find_map(|name| installed.iter().find(|it| it.eq_ignore_ascii_case(name)))
+        .map_or_else(|| last.to_owned(), Clone::clone)
 }
 
 /// Makes Inter known to the text system, before the first window is drawn. The files are the web
@@ -258,11 +290,12 @@ pub fn load_fonts(cx: &gpui_kit::App) {
     }
 }
 
-fn platform_code_font() -> &'static str {
+/// macOS keeps "SF Mono", the web app's first choice, to Apple's own apps.
+pub fn platform_code_font() -> &'static str {
     if cfg!(target_os = "windows") {
         "Consolas"
     } else if cfg!(target_os = "macos") {
-        "SF Mono"
+        "Menlo"
     } else {
         "monospace"
     }

@@ -231,14 +231,14 @@ impl ScriptsRow {
     }
 
     fn can_run(&self, cx: &App) -> bool {
-        self.context.read(cx).thread_id().is_some()
+        self.context.read(cx).work_id().is_some()
             && self.place.cwd().is_some()
             && holds(cx, TERMINAL_OPERATE)
     }
 
     /// Runs a script in a terminal of its own, and shows it.
     fn run(&mut self, script: &Value, window: &mut Window, cx: &mut Context<Self>) {
-        let thread_id = self.context.read(cx).thread_id().map(str::to_owned);
+        let thread_id = self.context.read(cx).work_id().map(str::to_owned);
         let (Some(thread_id), Some(cwd), Some(root)) =
             (thread_id, self.place.cwd(), self.place.project_root())
         else {

@@ -19,7 +19,9 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::super::file::document::save_as;
-use super::super::shared::{failure, is_connected, may, menu_button, message, notice, tool_button};
+use super::super::shared::{
+    failure, is_connected, may, menu_button, message, notice, tool_button, toolbar,
+};
 use super::frame::{Picture, decode};
 use super::history::{self, Visit};
 use super::keys::DomKey;
@@ -1199,15 +1201,8 @@ impl BrowserView {
                 this.send(json!({ "type": "history", "delta": delta }));
             })
         };
-        div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap_1()
-            .h(px(40.))
+        toolbar(theme, window)
             .px_2()
-            .border_b_1()
-            .border_color(theme.colors.border.opacity(0.6))
             .child(
                 tool_button("browser-back", AssetIcon::ArrowLeft, strings::BACK, false)
                     .disabled(locked || !session.is_some_and(|it| it.can_go_back))
@@ -1846,53 +1841,74 @@ impl BrowserView {
         };
         let host = model::host_of(url).to_owned();
         let has_control = self.has_control();
-        let button = |id: &'static str, label: &'static str| {
+        let button = |id: &'static str, label: &'static str, variant: ButtonVariant| {
             Button::new(id)
                 .label(label)
                 .size(ButtonSize::Sm)
-                .variant(ButtonVariant::Outline)
+                .variant(variant)
         };
-        let reload = button("browser-reload", strings::RELOAD)
-            .disabled(!has_control)
-            .on_click(cx.listener(|this, _, _, _| this.send(json!({ "type": "reload" }))));
-        let page = div()
-            .id("browser-failed")
-            .role(Role::Alert)
-            .size_full()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .justify_center()
-            .gap_3()
-            .px_8()
-            .text_sm();
-        let title = |text: &'static str| {
+        let muted = theme.colors.muted_foreground;
+        // `PreviewUnreachable.tsx`: the words at the top, the buttons at the bottom.
+        let page = |icon: AssetIcon, heading: &'static str| {
             div()
-                .text_base()
-                .font_weight(FontWeight::MEDIUM)
-                .child(text)
+                .id("browser-failed")
+                .role(Role::Alert)
+                .size_full()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .w_full()
+                .max_w(px(576.))
+                .mx_auto()
+                .px_8()
+                .py_16()
+                .child(
+                    Icon::new(icon)
+                        .size(px(48.))
+                        .flex_none()
+                        .mb_6()
+                        .text_color(muted.opacity(0.7)),
+                )
+                .child(
+                    div()
+                        .mb_3()
+                        .text_2xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(heading),
+                )
         };
+        let text = |words: String| div().text_sm().text_color(muted).child(words);
+        let actions = || div().flex().items_center().gap_2().mt_auto().pt_8();
         if let Some((id, file_name)) = download {
-            let text = strings::NOT_SHOWN_TEXT
+            let words = strings::NOT_SHOWN_TEXT
                 .replace("{fileName}", file_name)
                 .replace("{host}", &host);
             let (open, id, file_name) = (url.clone(), id.clone(), file_name.clone());
-            return page
-                .child(title(strings::NOT_SHOWN))
-                .child(div().text_color(theme.colors.muted_foreground).child(text))
+            return page(AssetIcon::FileText, strings::NOT_SHOWN)
+                .child(text(words))
                 .child(
-                    div()
-                        .flex()
-                        .gap_2()
+                    actions()
+                        .child(div().flex_1())
                         .child(
-                            button("browser-open-external", strings::OPEN_IN_BROWSER)
-                                .on_click(move |_, _, cx| cx.open_url(&open)),
+                            button(
+                                "browser-open-external",
+                                strings::OPEN_IN_BROWSER,
+                                ButtonVariant::Outline,
+                            )
+                            .on_click(move |_, _, cx| cx.open_url(&open)),
                         )
-                        .child(button("browser-download", strings::DOWNLOAD).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                this.save_download(id.clone(), file_name.clone(), cx);
-                            }),
-                        )),
+                        .child(
+                            button(
+                                "browser-download",
+                                strings::DOWNLOAD,
+                                ButtonVariant::Default,
+                            )
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    this.save_download(id.clone(), file_name.clone(), cx);
+                                },
+                            )),
+                        ),
                 )
                 .into_any_element();
         }
@@ -1914,34 +1930,41 @@ impl BrowserView {
             strings::CHECK_SERVER,
             strings::CHECK_PROXY,
         ];
-        page.child(title(strings::UNREACHABLE))
-            .child(
-                div()
-                    .text_color(theme.colors.muted_foreground)
-                    .child(reason),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .text_color(theme.colors.muted_foreground)
-                    .child(strings::TRY)
-                    .children(checks.map(|check| div().pl_3().child(format!("• {check}")))),
-            )
+        page(AssetIcon::CircleAlert, strings::UNREACHABLE)
+            .child(text(reason))
             .when(self.details, |page| {
                 page.child(
                     div()
-                        .text_xs()
-                        .font_family(super::super::shared::code_font(cx))
-                        .text_color(theme.colors.muted_foreground)
-                        .child(error),
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .mt_6()
+                        .p_4()
+                        .rounded(theme.sizes.radius_lg)
+                        .border_1()
+                        .border_color(theme.colors.border)
+                        .bg(theme.colors.muted.opacity(0.4))
+                        .text_sm()
+                        .text_color(muted)
+                        .child(
+                            div()
+                                .mb_1()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.colors.foreground)
+                                .child(strings::TRY),
+                        )
+                        .children(checks.map(|check| div().pl_3().child(format!("• {check}")))),
                 )
             })
             .child(
                 div()
-                    .flex()
-                    .gap_2()
+                    .mt_8()
+                    .text_xs()
+                    .text_color(muted.opacity(0.7))
+                    .child(error.to_uppercase()),
+            )
+            .child(
+                actions()
                     .child(
                         button(
                             "browser-details",
@@ -1950,13 +1973,21 @@ impl BrowserView {
                             } else {
                                 strings::DETAILS
                             },
+                            ButtonVariant::Outline,
                         )
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.details = !this.details;
                             cx.notify();
                         })),
                     )
-                    .child(reload),
+                    .child(div().flex_1())
+                    .child(
+                        button("browser-reload", strings::RELOAD, ButtonVariant::Default)
+                            .disabled(!has_control)
+                            .on_click(
+                                cx.listener(|this, _, _, _| this.send(json!({ "type": "reload" }))),
+                            ),
+                    ),
             )
             .into_any_element()
     }

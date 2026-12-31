@@ -29,7 +29,7 @@ pub mod toast;
 pub mod tooltip;
 
 pub use alert::{Alert, AlertSurface, AlertVariant, Failed};
-pub use assets::{Assets, snap_shot_icon, stop_icon};
+pub use assets::{Assets, gitlab_icon, slack_icon, snap_shot_icon, stop_icon};
 pub use badge::{Badge, BadgeSize, BadgeVariant};
 pub use brand::BrandIcon;
 pub use button::{
@@ -75,3 +75,46 @@ pub use toast::{
     layout_stack, should_hide_collapsed_content, should_show_for_thread,
 };
 pub use tooltip::{Tooltip, TooltipSide, TooltipVariant};
+
+/// Words in the middle of a place. A bare text in a centred flex box takes the width of its one
+/// line and runs over its neighbours; this one wraps inside the box.
+pub fn centered_words(text: impl Into<gpui_kit::SharedString>) -> gpui_kit::Div {
+    use gpui_kit::{ParentElement as _, Styled as _};
+    gpui_kit::div()
+        .w_full()
+        .min_w_0()
+        .text_center()
+        .child(text.into())
+}
+
+#[cfg(test)]
+mod tests {
+    // `gpui_kit::*` brings its own `test` macro.
+    use core::prelude::v1::test;
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::*;
+
+    use super::centered_words;
+
+    struct Narrow;
+
+    impl Render for Narrow {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let error = "Failed to fetch remote environment endpoint ".repeat(8);
+            let words = centered_words(error).id("words").test_support();
+            div().w(px(200.)).flex().justify_center().child(words)
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_long_error_wraps_inside_a_narrow_place(cx: &mut TestAppContext) {
+        let (_, window) = cx.add_window_view(|_, _| Narrow);
+        window.update(|window, cx| {
+            window.render_frame(cx);
+            let bounds = window.find("words").bounds();
+            assert!(bounds.left() >= px(0.), "{bounds:?}");
+            assert!(bounds.right() <= px(200.), "{bounds:?}");
+            assert!(bounds.size.height > px(40.), "{bounds:?}");
+        });
+    }
+}

@@ -39,7 +39,7 @@ const UNINSTALL_TRIES = 240;
 // The server makes its database and reads the machine's providers on the first start.
 const SERVER_TIMEOUT_MS = 4 * 60_000;
 const STOP_TIMEOUT_MS = 60_000;
-/** `HANDED_OVER` in rust/crates/ortres-desktop/src/instance.rs. */
+/** `HANDED_OVER` in rust/crates/ortres-app/src/app/instance.rs. */
 const HANDED_OVER = 75;
 const UNINSTALL_KEY = `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${NATIVE_APP.id}`;
 
@@ -130,6 +130,8 @@ async function whileOrtresdRuns(versionFolder: string, home: string, check: () =
     child.kill();
     await Promise.race([exited, NodeTimersPromises.setTimeout(20_000, undefined, { ref: false })]);
   }
+  // Its resource monitor ends after it, and what still runs would stop the uninstall that follows.
+  await until("every program to end", STOP_TIMEOUT_MS, () => !runningPrograms(versionFolder).size);
 }
 
 /** When a session of the app last connected, from the server's own database; "" for never. */
@@ -200,21 +202,22 @@ async function checkApp(root: string, versionFolder: string, home: string) {
     options = ["--background"];
     NodeAssert.ok((await start(options)) !== undefined, "the app ended without a window too");
   }
-  // The launcher and the server
-  // run from the version folder inside the install folder, so their paths are relative to it.
+  // The app
+  // and the server run from the version folder, so their paths are relative to it.
   const running = names();
+  /** The app, and the copy of it that keeps its server. */
+  const apps = () => names().filter((name) => name === "ortres-desktop.exe").length;
   console.log(`Programs running below ${root}: ${JSON.stringify(rootNames())}`);
-  for (const name of ["ortres-launcher.exe", "ortresd/ortresd.exe"]) {
-    NodeAssert.ok(
-      running.includes(name),
-      `${name} does not run; programs below ${root}: ${JSON.stringify(rootNames())}; of this version: ${JSON.stringify(running)}`,
-    );
-  }
+  NodeAssert.equal(apps(), 2, `the app and its keeper: ${JSON.stringify(running)}`);
+  NodeAssert.ok(
+    running.includes("ortresd/ortresd.exe"),
+    `ortresd does not run; programs below ${root}: ${JSON.stringify(rootNames())}; of this version: ${JSON.stringify(running)}`,
+  );
 
   console.log("A second start hands over to the first");
   const second = NodeChildProcess.spawnSync(app, ["--home", home, ...options]);
   NodeAssert.equal(second.status, HANDED_OVER);
-  NodeAssert.equal(names().filter((name) => name === "ortres-desktop.exe").length, 1);
+  NodeAssert.equal(apps(), 2);
 
   console.log("Nothing is left after it quits");
   const quit = NodeChildProcess.spawnSync(app, ["--quit", "--home", home], {
@@ -242,7 +245,7 @@ async function checkKeeper(root: string, versionFolder: string, home: string): P
   const names = () => [...runningPrograms(versionFolder).values()].toSorted();
   const start = () =>
     startKeeper({
-      command: [NodePath.join(versionFolder, "ortres-launcher.exe"), "--keep-server"],
+      command: [NodePath.join(versionFolder, "ortres-desktop.exe"), "--keep-server"],
       folder: versionFolder,
       home,
       startTimeout: SERVER_TIMEOUT_MS,
@@ -263,7 +266,7 @@ async function checkKeeper(root: string, versionFolder: string, home: string): P
       const { address } = keeper.first;
       // ortresd starts its own resource monitor, soon after it serves.
       const servers = names().filter((name) => !name.startsWith("resource-monitor/"));
-      NodeAssert.deepEqual(servers, ["ortres-launcher.exe", "ortresd/ortresd.exe"]);
+      NodeAssert.deepEqual(servers, ["ortres-desktop.exe", "ortresd/ortresd.exe"]);
       NodeAssert.ok(await servesWebApp(address), "the web app is not served");
       NodeAssert.equal(await isSignedIn(address), false);
       NodeAssert.equal(typeof (await signIn(address, "another secret")), "number");
@@ -410,10 +413,18 @@ NodeAssert.deepEqual(checkPackage(packageDir), []);
 const { version, arch, updates } = readJson(
   NodePath.join(packageDir, PACKAGE_FILE),
 ) as NativePackage;
+// The app starts without the speech engine's libraries. Whether to ship their runtime is open (#4069).
+const speechEngine = NodePath.join(packageDir, "ortresd/node_modules/@transcribe-cpp", NodePath.sep);
 for (const program of signableFiles(packageDir)) {
   // The runner has this library, and a fresh Windows does not: the program would not start there.
-  const needsRuntime = NodeFS.readFileSync(program).includes("VCRUNTIME140");
-  NodeAssert.ok(!needsRuntime, `${program} needs the Visual C++ Redistributable`);
+  if (!NodeFS.readFileSync(program).includes("VCRUNTIME140")) continue;
+  NodeAssert.ok(
+    program.startsWith(speechEngine),
+    `${program} needs the Visual C++ Redistributable`,
+  );
+  console.log(
+    `::notice::${program} needs the Visual C++ Redistributable: without it, voice input does not work (#4069).`,
+  );
 }
 const installer = NodePath.join(outputDir, nativeInstallerName(version, arch));
 NodeAssert.ok(NodeFS.existsSync(installer), `${installer} is missing`);

@@ -6,7 +6,6 @@
 //! Neither write can be handed to Node once git has written, so every case Rust does
 //! not own is answered with `GitFailure::HandBack` before the first write:
 //!
-//! - `fast_checkout` on macOS (Node's clonefile checkout cache stays in Node);
 //! - a `t3.json` at the ref that the Rust parser may read otherwise than Node's
 //!   (`parsers_may_differ`);
 //! - paths that are not a plain `C:\…` (Windows) or `/…` root, which `path.resolve`
@@ -56,6 +55,7 @@ use crate::git_worktree_remove::{
 use crate::list_refs::{remote_names, trim_ascii};
 use crate::project::project_service::blocking;
 use crate::workspace::workspace_lease::outlive;
+use crate::worktree_checkout_cache::{CacheCreate, WorktreeCheckoutCache};
 
 const CREATE_OPERATION: &str = "GitVcsDriver.createWorktree";
 const REMOVE_OPERATION: &str = "GitVcsDriver.removeWorktree";
@@ -108,8 +108,8 @@ pub struct CreateWorktreeOptions<'a> {
     pub home: &'a str,
     /// The resolved `worktreeSubmodules` setting; `None` defers to the checkout's `t3.json`.
     pub submodules: Option<&'a str>,
-    /// `settings.fastWorktreeCheckout`.
-    pub fast_checkout: bool,
+    /// Set where `settings.fastWorktreeCheckout` is on and the platform can clone a checkout.
+    pub checkout_cache: Option<&'a Arc<WorktreeCheckoutCache>>,
     /// Called once the files are checked out. What follows only adds to a worktree that is in use.
     pub on_checked_out: Option<&'a (dyn Fn() + Sync)>,
     pub progress: Option<&'a dyn CreateWorktreeProgress>,
@@ -724,9 +724,6 @@ where
     if !is_plain_root(cwd) {
         return Err(GitFailure::HandBack);
     }
-    if options.fast_checkout && cfg!(target_os = "macos") {
-        return Err(GitFailure::HandBack);
-    }
     let branch = target_branch(input.ref_name, input.new_ref_name);
     let resolved_cwd = resolve_absolute(cwd);
     let repo_name = basename(&resolved_cwd).to_string();
@@ -853,21 +850,47 @@ where
     let configured = trim_ascii(&configured.stdout);
     let workers = checkout_workers((!configured.is_empty()).then_some(configured));
 
-    let mut checked_out = stock_checkout(
-        git,
-        cwd,
-        &add_args(
-            &workers,
-            sparse_patterns.is_some(),
-            lock.as_deref(),
-            &worktree_path,
-            checkout_ref,
-        ),
-        &worktree_path,
-        wrote,
-        options.progress.filter(|_| sparse_patterns.is_none()),
-    )
-    .await;
+    // The cache clones a full checkout, so a sparse worktree uses Git's own checkout.
+    let cache = options
+        .checkout_cache
+        .filter(|_| sparse_patterns.is_none())
+        .map(|cache| (cache, cache.current_generation()));
+    let cloned = match cache {
+        Some((cache, _)) => {
+            let create = CacheCreate {
+                git,
+                cwd,
+                worktree_path: &worktree_path,
+                ref_name: checkout_ref,
+                checkout_workers: &workers,
+                lock_reason: lock.as_deref(),
+                clean_if_dropped: options.attempt.is_none(),
+            };
+            cache.create(create).await.map_err(GitFailure::Error)
+        }
+        None => Ok(false),
+    };
+    let mut checked_out = match cloned {
+        Ok(true) => Ok(()),
+        Err(error) => Err(error),
+        Ok(false) => {
+            stock_checkout(
+                git,
+                cwd,
+                &add_args(
+                    &workers,
+                    sparse_patterns.is_some(),
+                    lock.as_deref(),
+                    &worktree_path,
+                    checkout_ref,
+                ),
+                &worktree_path,
+                wrote,
+                options.progress.filter(|_| sparse_patterns.is_none()),
+            )
+            .await
+        }
+    };
     if checked_out.is_ok()
         && let Some(patterns) = &sparse_patterns
     {
@@ -900,6 +923,11 @@ where
             delete_local_branch(git, cwd, new_ref_name, true),
         )
         .await;
+    }
+    if checked_out.is_ok()
+        && let Some((cache, generation)) = cache
+    {
+        cache.schedule(git, &worktree_path, generation);
     }
     // Before the unlock: a cancel in between would leave a worktree that nobody claimed and that
     // its lock reason no longer names.
@@ -1935,7 +1963,7 @@ mod tests {
             default_worktrees_dir: default_dir,
             home: "",
             submodules: None,
-            fast_checkout: false,
+            checkout_cache: None,
             on_checked_out: None,
             progress: None,
             attempt: None,

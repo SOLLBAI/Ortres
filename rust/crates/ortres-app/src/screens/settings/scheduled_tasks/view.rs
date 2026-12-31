@@ -57,7 +57,7 @@ pub struct ScheduledTasksScreen {
     recorded: Option<Value>,
     tasks: Option<Vec<Value>>,
     failed: Option<String>,
-    stream: Option<Task<()>>,
+    stream: live::Following,
     /// `None` shows the tasks of every project.
     project: Option<String>,
     open: Option<Open>,
@@ -94,7 +94,7 @@ impl ScheduledTasksScreen {
             recorded: None,
             tasks: None,
             failed: None,
-            stream: None,
+            stream: live::Following::default(),
             project: None,
             open: None,
             form: Form::default(),
@@ -128,10 +128,10 @@ impl ScheduledTasksScreen {
 
     /// Follows the server's list while it is connected.
     fn follow(&mut self, cx: &mut Context<Self>) {
-        if self.recorded.is_some() || self.stream.is_some() || ready_config(cx).is_none() {
+        if self.recorded.is_some() || !self.stream.is_due(cx) || ready_config(cx).is_none() {
             return;
         }
-        self.stream = Some(live::follow(
+        let stream = live::follow(
             cx,
             "scheduledTasks.subscribe",
             json!({}),
@@ -141,11 +141,12 @@ impl ScheduledTasksScreen {
                 cx.notify();
             },
             |this, error: Option<DataError>, cx| {
-                this.stream = None;
+                this.stream.end();
                 this.failed = error.map(|error| reason(&error));
                 cx.notify();
             },
-        ));
+        );
+        self.stream.start(stream, cx);
     }
 
     fn config(&self, cx: &App) -> Option<Arc<Value>> {

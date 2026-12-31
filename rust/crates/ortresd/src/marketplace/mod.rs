@@ -9,6 +9,7 @@ use crate::methods::is_untrimmed;
 use ortres_fs::metadata::namespaced_path;
 use ortres_fs::read_file::separator;
 use serde_json::{Map, Value, json};
+use std::borrow::Cow;
 use std::io;
 
 const STATE_FILE_NAME: &str = "marketplace-state.json";
@@ -44,7 +45,7 @@ const INHERITED: [&str; 12] = [
 pub struct Marketplace {
     pub library_dir: String,
     /// `MARKETPLACE_CATALOG` as the RPC encodes it, each `installation` null; `None` defers.
-    pub catalog: Option<Vec<Value>>,
+    pub catalog: Option<Cow<'static, [Value]>>,
 }
 
 /// `MarketplaceListInput`; its `category` is decoded but not used.
@@ -215,10 +216,10 @@ mod tests {
         }
         let marketplace = Marketplace {
             library_dir: dir.path().to_string_lossy().into_owned(),
-            catalog: Some(vec![
+            catalog: Some(Cow::Owned(vec![
                 item("mcp:github", json!("1.1.0")),
                 item("skill:x", Value::Null),
-            ]),
+            ])),
         };
         (dir, marketplace)
     }
@@ -345,7 +346,7 @@ mod tests {
         for library in ["", "relative/library", " /library"] {
             let marketplace = Marketplace {
                 library_dir: library.into(),
-                catalog: Some(Vec::new()),
+                catalog: Some(Cow::default()),
             };
             assert_eq!(answer(&marketplace, NOW), None, "{library}");
         }

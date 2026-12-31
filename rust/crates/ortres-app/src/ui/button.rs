@@ -461,7 +461,7 @@ impl RenderOnce for InlineButton {
         {
             element = element.on_click(move |event, window, cx| handler(event, window, cx));
         }
-        element.into_any_element()
+        element.test_support().into_any_element()
     }
 }
 

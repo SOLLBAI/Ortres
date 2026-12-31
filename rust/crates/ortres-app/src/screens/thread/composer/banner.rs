@@ -113,6 +113,7 @@ pub fn dock(banners: Vec<Banner>, badge: Option<AnyElement>, cx: &App) -> Option
                 }
             })
             .child(banner.content)
+            .test_support()
     });
     let cards: Vec<_> = cards.collect();
     let dock = div()

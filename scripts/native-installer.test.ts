@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { LICENSE_FILES, renderCrateNotices } from "./lib/native-licenses.ts";
 import {
   checkFeed,
   checkPackage,
@@ -47,13 +48,14 @@ const write = (path: string, contents: string | Buffer) => {
 
 beforeEach(() => {
   temp = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "native-installer-"));
-  write("built/ortres-desktop.exe", program(0x8664));
+  write("built/ortres-app.exe", program(0x8664));
   write("built/ortres-launcher.exe", program(0x8664));
   write("built/ortresd.exe", program(0x8664));
   write("web/index.html", "<html>");
   write("helpers/m3-agent-host.exe", program(0x8664));
   write("helpers/t3-acp-mcp-bridge.exe", program(0x8664));
   write("helpers/t3-resource-monitor.exe", program(0x8664));
+  for (const name of LICENSE_FILES) write(`licenses/${name}`, name);
   write("helpers/js-helper/ortres-js-helper.mjs", "");
   for (const name of ["sdk", "sdk-win32-x64"]) {
     write(`helpers/js-helper/node_modules/@cursor/${name}/package.json`, "{}");
@@ -76,6 +78,7 @@ const stage = (folder = NodePath.join(temp, "out/package")) => {
       ortresd: NodePath.join(temp, "built/ortresd.exe"),
       webAppDir: NodePath.join(temp, "web"),
       helpersDir: NodePath.join(temp, "helpers"),
+      licensesDir: NodePath.join(temp, "licenses"),
     },
     package: { version: "1.2.3", arch: "x64", updates: null },
     ortresdVersion: "0.1.0",
@@ -92,6 +95,9 @@ describe("the native app's package", () => {
     expect(listed.map((file: { path: string }) => file.path)).toEqual([
       "acp-mcp-bridge/t3-acp-mcp-bridge.exe",
       "agent-host/m3-agent-host.exe",
+      "licenses/Crates.txt",
+      "licenses/Inter.txt",
+      "licenses/Ortres.txt",
       "ortres-desktop.exe",
       "ortres-launcher.exe",
       PACKAGE_FILE,
@@ -170,6 +176,31 @@ describe("the native app's package", () => {
   });
 });
 
+describe("the licences of the crates", () => {
+  it("shows each text once, and the standard one for a crate without", () => {
+    write("spdx/MIT.json", JSON.stringify({ licenseText: "the standard MIT text" }));
+    const crate = (name: string, license: string, texts: ReadonlyArray<string>) => ({
+      name,
+      version: "1.0.0",
+      license,
+      texts,
+    });
+    const notices = renderCrateNotices(
+      [
+        crate("first", "MIT", ["shared text"]),
+        crate("second", "MIT", ["shared text"]),
+        crate("bare", "MIT OR Apache-2.0", []),
+        crate("first", "MIT", ["shared text"]),
+      ],
+      NodePath.join(temp, "spdx"),
+    );
+    expect(notices.match(/shared text/g)).toHaveLength(1);
+    expect(notices).toContain("first 1.0.0, second 1.0.0\n\nshared text");
+    expect(notices).toContain("bare 1.0.0: MIT OR Apache-2.0");
+    expect(notices).toContain("the standard MIT text");
+  });
+});
+
 describe("the native app's feed", () => {
   it("describes the installer, and notices another one", () => {
     const folder = NodePath.join(temp, "release");
@@ -218,7 +249,7 @@ describe("the native app's feed", () => {
 
 describe("the parts written in other languages", () => {
   const installer = readSource("rust/crates/ortres-desktop/packaging/installer.nsi");
-  const root = readSource("rust/crates/ortres-desktop/src/update/root.rs");
+  const root = readSource("rust/crates/ortres-app/src/app/update/root.rs");
 
   it("agree on the files in an installed copy", () => {
     expect(installer).toContain('!define MARKER "ortres-native.marker"');
@@ -235,16 +266,16 @@ describe("the parts written in other languages", () => {
   });
 
   it("agree on where the app finds its servers", () => {
-    const servers = readSource("rust/crates/ortres-desktop/src/local_server/mod.rs");
+    const servers = readSource("rust/crates/ortres-app/src/app/local_server/mod.rs");
     const name = (path: string) => NodePath.posix.basename(path, ".exe");
     for (const { program: path } of NATIVE_PARTS) {
-      // ortresd finds the resource monitor itself, beside its own folder.
-      if (path === "ortres-desktop.exe" || path.startsWith("resource-monitor/")) continue;
+      // The app keeps its server itself, and starts no launcher for it. ortresd finds the
+      // resource monitor itself, beside its own folder.
+      if (!path.includes("/") || path.startsWith("resource-monitor/")) continue;
       expect(servers, path).toContain(`"${name(path)}")`);
       const folder = NodePath.posix.dirname(path);
       if (folder !== ".") expect(servers, path).toContain(`self.0.join("${folder}")`);
     }
-    expect(servers).toContain('"ortresd/ortresd-version.json"');
   });
 
   it("share no name with the Electron app and close no program", () => {
@@ -253,5 +284,10 @@ describe("the parts written in other languages", () => {
     expect(electron).not.toContain(`"${NATIVE_APP.productName}"`);
     expect(installer).not.toMatch(/taskkill|Stop-Process|TerminateProcess|KillProc|\bortres:/i);
     expect(installer).not.toMatch(/RMDir \/r "\$INSTDIR"/);
+    // What Windows files the app's notifications under, which the uninstaller takes away.
+    const app = readSource("rust/crates/ortres-app/src/lib.rs");
+    expect(app).toContain(`set_app_identity("${NATIVE_APP.id}", "${NATIVE_APP.productName}")`);
+    const key = String.raw`Software\Classes\AppUserModelId\$` + "{APP_ID}";
+    expect(installer).toContain(`DeleteRegKey HKCU "${key}"`);
   });
 });

@@ -14,7 +14,7 @@ use crate::supervisor::reducer::{
     ConnectionTargetKind, ConnectionWakeup, NetworkStatus, SupervisorConnectionState,
     SupervisorIntent, SupervisorSignal, initial_state, target_network,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::{mpsc, watch};
 
@@ -41,10 +41,37 @@ pub struct ConnectionOptions {
     pub on_change: ChangeCallback,
 }
 
-pub(super) struct Shared {
+/// Another address of the same server with its own token, used when the ones before it do not
+/// answer. The token goes there only once that address has described the same environment.
+pub struct StandbyRoute {
+    pub address: String,
+    pub token: AccessToken,
+}
+
+struct Route {
+    address: String,
     client: reqwest::Client,
-    pub endpoint: Endpoint,
+    endpoint: Endpoint,
     token: Mutex<AccessToken>,
+}
+
+impl Route {
+    fn new(address: String, token: AccessToken) -> Result<Self, EndpointError> {
+        let endpoint = Endpoint::parse(&address)?;
+        Ok(Self {
+            client: http_client(&endpoint)?,
+            address,
+            endpoint,
+            token: Mutex::new(token),
+        })
+    }
+}
+
+pub(super) struct Shared {
+    /// In preference order, never empty.
+    routes: Vec<Route>,
+    /// The route in use, or the one being tried.
+    active: AtomicUsize,
     pub environment_id: Mutex<Option<String>>,
     pub label: Mutex<String>,
     intent: Mutex<SupervisorIntent>,
@@ -65,11 +92,36 @@ impl Shared {
         *lock(&self.intent)
     }
 
-    pub fn http(&self) -> EnvironmentHttp {
+    pub fn route_count(&self) -> usize {
+        self.routes.len()
+    }
+
+    pub fn active_route(&self) -> usize {
+        self.active.load(Ordering::Acquire)
+    }
+
+    pub fn use_route(&self, index: usize) {
+        self.active.store(index, Ordering::Release);
+    }
+
+    fn route(&self, index: usize) -> &Route {
+        self.routes.get(index).unwrap_or(&self.routes[0])
+    }
+
+    pub fn endpoint(&self) -> &Endpoint {
+        &self.route(self.active_route()).endpoint
+    }
+
+    pub fn route_address(&self, index: usize) -> &str {
+        &self.route(index).address
+    }
+
+    pub fn route_http(&self, index: usize) -> EnvironmentHttp {
+        let route = self.route(index);
         EnvironmentHttp::new(
-            self.client.clone(),
-            self.endpoint.clone(),
-            lock(&self.token).clone(),
+            route.client.clone(),
+            route.endpoint.clone(),
+            lock(&route.token).clone(),
         )
     }
 
@@ -115,8 +167,25 @@ impl Connection {
         runtime: &tokio::runtime::Handle,
         options: ConnectionOptions,
     ) -> Result<Self, EndpointError> {
-        let endpoint = Endpoint::parse(&options.address)?;
-        let client = http_client(&endpoint)?;
+        Self::open_with_standby(runtime, options, Vec::new())
+    }
+
+    /// Like [`Self::open`], with further addresses in preference order. They are used only for a
+    /// saved environment (`environment_id` is set), since that is what each one has to prove.
+    pub fn open_with_standby(
+        runtime: &tokio::runtime::Handle,
+        options: ConnectionOptions,
+        standby: Vec<StandbyRoute>,
+    ) -> Result<Self, EndpointError> {
+        let mut routes = vec![Route::new(options.address, options.token)?];
+        if options.environment_id.is_some() {
+            // An address that cannot be used is left out, not a reason to lose the others.
+            routes.extend(
+                standby
+                    .into_iter()
+                    .filter_map(|route| Route::new(route.address, route.token).ok()),
+            );
+        }
         let intent = SupervisorIntent {
             desired: true,
             network: NetworkStatus::Unknown,
@@ -127,9 +196,8 @@ impl Connection {
             .clone()
             .unwrap_or_else(|| "The server".to_owned());
         let shared = Arc::new(Shared {
-            client,
-            endpoint,
-            token: Mutex::new(options.token),
+            routes,
+            active: AtomicUsize::new(0),
             environment_id: Mutex::new(options.environment_id),
             label: Mutex::new(label),
             intent: Mutex::new(intent),
@@ -175,7 +243,17 @@ impl Connection {
 
     /// Whether the server runs on this computer, so both see the same files.
     pub fn is_loopback(&self) -> bool {
-        self.shared.endpoint.target() == ConnectionTargetKind::Primary
+        self.shared.endpoint().target() == ConnectionTargetKind::Primary
+    }
+
+    /// The server's display name, as last heard.
+    pub fn label(&self) -> String {
+        lock(&self.shared.label).clone()
+    }
+
+    /// The address in use, or being tried.
+    pub fn address(&self) -> &str {
+        &self.shared.route(self.shared.active_route()).address
     }
 
     pub fn connect(&self) {
@@ -196,7 +274,7 @@ impl Connection {
 
     /// Uses a new token from the next attempt on, and ends a wait for authentication.
     pub fn set_token(&self, token: AccessToken) {
-        *lock(&self.shared.token) = token;
+        *lock(&self.shared.routes[0].token) = token;
         self.shared.wake(ConnectionWakeup::CredentialsChanged);
     }
 
@@ -205,7 +283,7 @@ impl Connection {
         self.shared
             .device_offline
             .store(network == NetworkStatus::Offline, Ordering::Release);
-        let next = target_network(network, self.shared.endpoint.target());
+        let next = target_network(network, self.shared.endpoint().target());
         let changed = {
             let mut intent = lock(&self.shared.intent);
             let changed = intent.network != next;

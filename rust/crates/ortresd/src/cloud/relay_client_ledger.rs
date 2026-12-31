@@ -63,9 +63,9 @@ pub struct ObservedProcess {
 }
 
 // ps lstart needs C locale and UTC for stable parsing.
-pub static DARWIN_PS_LINE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(r"^\s*(\d+)\s+(\S+)\s+(\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s+(.*)$").ok()
-});
+// Compiled where it is used: kept, it and its caches take most of a megabyte.
+pub const DARWIN_PS_LINE: &str =
+    r"^\s*(\d+)\s+(\S+)\s+(\w{3} \w{3} +\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s+(.*)$";
 
 #[cfg(unix)]
 mod sys {
@@ -188,7 +188,7 @@ fn observe_linux(pid: i32) -> Option<ObservedProcess> {
 }
 
 fn parse_darwin_ps_output(output: &str, pid: i32) -> Option<ObservedProcess> {
-    let pattern = DARWIN_PS_LINE.as_ref()?;
+    let pattern = Regex::new(DARWIN_PS_LINE).ok()?;
     for line in output.split('\n') {
         let Some(captures) = pattern.captures(line) else {
             continue;

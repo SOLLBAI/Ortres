@@ -14,7 +14,7 @@ pub struct ServerTarget {
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 #[error(
     "Usage: ortres-app [--server <address> --token-file <path>] [--page <path>]\n       \
-     ortres-app [--home <folder>] [--background] [--quit]"
+     ortres-app [--home <folder>] [--background] [--quit] [--open <folder>]"
 )]
 pub struct Usage;
 
@@ -28,6 +28,8 @@ pub struct Options {
     pub background: bool,
     /// Has the running app of the data folder quit, and starts none.
     pub quit: bool,
+    /// A folder that the app of the data folder shows as a project.
+    pub open: Option<PathBuf>,
     /// The page the window opens on, for a run that nobody clicks in.
     pub page: Option<String>,
 }
@@ -37,6 +39,7 @@ impl Options {
         let (mut address, mut token_file) = (None, None);
         let (mut home, mut quit, mut without_node) = (None, false, false);
         let (mut background, mut page) = (false, None);
+        let mut open = None;
         let mut args = args.into_iter();
         while let Some(name) = args.next() {
             let mut value = || args.next().ok_or(Usage);
@@ -49,6 +52,7 @@ impl Options {
                 "--background" => background = true,
                 "--quit" => quit = true,
                 "--page" => page = Some(value()?),
+                "--open" => open = Some(PathBuf::from(value()?)),
                 _ => return Err(Usage),
             }
         }
@@ -60,7 +64,9 @@ impl Options {
             }),
             _ => return Err(Usage),
         };
-        if target.is_some() && (home.is_some() || quit || without_node) {
+        if (target.is_some() && (home.is_some() || quit || without_node || open.is_some()))
+            || (quit && open.is_some())
+        {
             return Err(Usage);
         }
         Ok(Self {
@@ -69,6 +75,7 @@ impl Options {
             background,
             quit,
             page,
+            open,
         })
     }
 }

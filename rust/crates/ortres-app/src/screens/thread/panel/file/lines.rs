@@ -6,7 +6,9 @@ use std::sync::Arc;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 
-use super::strings;
+use super::comment::Marked;
+use super::{FileView, strings};
+use crate::screens::thread::panel::diff::strings as diff_strings;
 use crate::screens::thread::panel::shared::{code_column, code_font, count_label, size_label};
 use crate::screens::thread::panel::tree::step;
 use crate::theme::Theme;
@@ -62,6 +64,8 @@ pub struct LinesView {
     /// The other end of the marked lines.
     mark: Option<usize>,
     offset: f32,
+    /// The file these lines are of, which takes comments on them, and the commented ones.
+    file: Option<(WeakEntity<FileView>, Marked)>,
 }
 
 impl LinesView {
@@ -73,7 +77,13 @@ impl LinesView {
             at: None,
             mark: None,
             offset: 0.,
+            file: None,
         }
+    }
+
+    pub(super) fn commented_by(mut self, file: WeakEntity<FileView>, marked: Marked) -> Self {
+        self.file = Some((file, marked));
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -147,6 +157,41 @@ impl LinesView {
         let marked = self
             .selected()
             .is_some_and(|(first, last)| (first..=last).contains(&index));
+        let commented = self.file.as_ref().is_some_and(|(_, marked)| {
+            let marked = marked.borrow();
+            marked
+                .iter()
+                .any(|(first, last)| (*first..=*last).contains(&index))
+        });
+        let number = div()
+            .id(("long-text-number", index))
+            .flex_none()
+            .w(px(number_width))
+            .pr_3()
+            .text_right()
+            .text_color(theme.colors.muted_foreground)
+            .child((index + 1).to_string());
+        let number = match &self.file {
+            Some((file, _)) => {
+                let file = file.clone();
+                let label = diff_strings::COMMENT_ON_LINE;
+                number
+                    .role(Role::Button)
+                    .aria_label(label.replace("{line}", &(index + 1).to_string()))
+                    .cursor_pointer()
+                    .hover(|number| number.bg(theme.colors.accent))
+                    .on_click(move |_, window, cx| {
+                        let file = file.clone();
+                        // The file reads these lines, so not while they are being clicked.
+                        window.defer(cx, move |window, cx| {
+                            let _ = file.update(cx, |file, cx| {
+                                file.comment_on_row(index, window, cx);
+                            });
+                        });
+                    })
+            }
+            None => number,
+        };
         div()
             .id(("long-text-line", index))
             .flex()
@@ -157,18 +202,12 @@ impl LinesView {
             }))
             .bg(if marked {
                 theme.colors.accent
+            } else if commented {
+                theme.colors.primary.opacity(0.07)
             } else {
                 theme.colors.transparent
             })
-            .child(
-                div()
-                    .flex_none()
-                    .w(px(number_width))
-                    .pr_3()
-                    .text_right()
-                    .text_color(theme.colors.muted_foreground)
-                    .child((index + 1).to_string()),
-            )
+            .child(number)
             .child(
                 div().flex_1().min_w_0().overflow_hidden().child(
                     div()

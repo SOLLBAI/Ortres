@@ -236,12 +236,21 @@ impl Composer {
             cx,
         )
         .aria_label(said)
+        // The one button of the row that gives way (`max-w-56`, and its padding).
+        .flex_shrink_1()
+        .min_w_0()
+        .max_w(px(242.))
         .when(!is_loading, |button| {
             button.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.open_models(window, cx);
             }))
-        });
-        anchored(button, Edge::Right, popup).into_any_element()
+        })
+        .test_support();
+        anchored(button, Edge::Right, popup)
+            .flex()
+            .flex_shrink_1()
+            .min_w_0()
+            .into_any_element()
     }
 
     /// `ThinkingEffortPicker`
@@ -852,10 +861,10 @@ impl Composer {
         let theme = Theme::installed(cx);
         let (colors, sizes) = (theme.colors, theme.sizes);
         let shown = self.picks.tab.as_deref();
-        let tab = |index: usize, id: Option<String>, name: String, face: AnyElement, is_ready| {
+        let tab = |at: usize, id: Option<String>, name: String, face: AnyElement, ready: bool| {
             let is_shown = shown == id.as_deref();
             div()
-                .id(("model-tab", index))
+                .id(("model-tab", at))
                 .role(Role::Tab)
                 .aria_label(name.clone())
                 .aria_selected(is_shown)
@@ -875,7 +884,7 @@ impl Composer {
                 .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                     this.open_tab(id.clone(), cx);
                 }))
-                .child(div().when(!is_ready, |face| face.opacity(0.5)).child(face))
+                .child(div().when(!ready, |face| face.opacity(0.5)).child(face))
                 .when(is_shown, |tab| {
                     tab.child(
                         div()

@@ -3,6 +3,7 @@
 
 mod activity;
 mod details;
+mod offline;
 pub mod state;
 mod strings;
 #[cfg(test)]

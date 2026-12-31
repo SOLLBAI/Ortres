@@ -1,12 +1,24 @@
+use std::pin::Pin;
+use std::sync::Arc;
+
 use core::prelude::v1::test;
 use gpui_kit::component::input::Enter;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
+use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
+use ortres_client::supervisor::reducer::{
+    ConnectionAttemptError, ConnectionTransientReason, NetworkStatus, SupervisorConnectionPhase,
+    SupervisorConnectionState,
+};
 use serde_json::{Value, json};
 
 use super::recorded::{self, composer, config, connect, question, working, write};
 use super::state::{BoxId, Composer, Part};
 use super::submit::length_notice;
 use super::view::enter_sends;
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::live::Live;
+use crate::screens::thread::draft_id;
 use crate::theme::{Theme, apply_to_gpui_kit};
 
 /// Opens a window that draws `lists` with its message box.
@@ -73,6 +85,27 @@ fn a_prompt_over_the_limit_says_by_how_much() {
 }
 
 #[gpui_kit::test]
+fn a_long_model_name_stays_between_the_buttons_of_a_narrow_box(cx: &mut TestAppContext) {
+    let mut config = config();
+    config["providers"][0]["models"][0]["name"] =
+        json!("a-provider/with-a-very-long-name/of-a-model-v4.1-flash-1214-free");
+    cx.update(|cx| connect(config, cx).unwrap());
+    let (_composer, cx) = window(None, cx);
+    for width in [900., 420.] {
+        cx.simulate_resize(size(px(width), px(600.)));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let attach = window.find("composer-attach").bounds();
+            let model = window.find("composer-model").bounds();
+            let send = window.find("composer-send").bounds();
+            assert!(model.left() >= attach.right(), "{model:?} over {attach:?}");
+            assert!(model.right() <= send.left(), "{model:?} over {send:?}");
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn a_failed_send_keeps_the_text_and_says_why(cx: &mut TestAppContext) {
     cx.update(|cx| connect(config(), cx).unwrap());
     let (composer, cx) = window(Some(json!({})), cx);
@@ -110,6 +143,30 @@ fn a_new_thread_starts_with_the_first_message_and_empties_the_box(cx: &mut TestA
     assert!(launches[0].to_string().contains("build it"));
     assert!(launches[0].to_string().contains("\"opus\""));
     assert_eq!(text(&composer, cx), "");
+}
+
+#[gpui_kit::test]
+fn a_message_sent_again_makes_the_same_thread_and_the_next_one_another(cx: &mut TestAppContext) {
+    let server = cx.update(|cx| connect(config(), cx).unwrap());
+    let draft = cx.update(draft_id::current).unwrap();
+    server.refuse_once("orchestration.launchThread");
+    let (_composer, cx) = window(None, cx);
+    cx.simulate_input("build it");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_input("and another");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let launches = server.calls("orchestration.launchThread");
+    let ids: Vec<&str> = launches
+        .iter()
+        .filter_map(|launch| launch["threadId"].as_str())
+        .collect();
+    assert_eq!(ids.len(), 3, "{launches:?}");
+    assert_eq!(ids[..2], [draft.as_str(), draft.as_str()]);
+    assert_ne!(ids[2], draft);
 }
 
 #[gpui_kit::test]
@@ -190,4 +247,66 @@ fn a_handover_joins_what_the_box_holds() {
         handed_text(&first, "Explain this pull request.", &records),
         first
     );
+}
+
+type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+/// A server that is gone, with a name and an error far longer than a narrow window.
+struct Gone;
+
+impl EnvironmentTransport for Gone {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Offline {
+            reason: "refused ".repeat(60),
+            retry_at_ms: None,
+        }
+    }
+    fn connection_state(&self) -> Option<SupervisorConnectionState> {
+        Some(SupervisorConnectionState {
+            desired: true,
+            network: NetworkStatus::Offline,
+            phase: SupervisorConnectionPhase::Offline,
+            stage: None,
+            attempt: 3,
+            generation: 0,
+            last_failure: Some(ConnectionAttemptError::Transient {
+                reason: ConnectionTransientReason::Network,
+                detail: "refused ".repeat(60),
+            }),
+            retry_at: None,
+            refused_route_ids: Vec::new(),
+        })
+    }
+    fn label(&self) -> Option<String> {
+        Some("a-very-long-machine-name-".repeat(12))
+    }
+    fn call(&self, _: String, _: Value) -> Reply<Value> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+#[gpui_kit::test]
+fn a_server_that_is_gone_is_a_card_inside_a_narrow_window(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, Arc::new(Gone), None);
+    cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
+    let (_composer, cx) = window(None, cx);
+    cx.simulate_resize(size(px(420.), px(600.)));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        for id in ["environment-unavailable", "environment-retry"] {
+            let bounds = window.find(id).bounds();
+            assert!(
+                bounds.left() >= px(0.) && bounds.right() <= px(420.),
+                "{bounds:?}"
+            );
+        }
+    });
 }

@@ -838,6 +838,7 @@ mod workspace;
 mod workspace_document;
 #[path = "workspace/workspace_paths.rs"]
 mod workspace_paths;
+mod worktree_checkout_cache;
 mod worktree_thread_ids;
 mod worktrees_directory;
 

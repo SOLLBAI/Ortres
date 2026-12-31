@@ -4,6 +4,7 @@
 //! [`Connection`] owns the socket and every retry; the decisions live in
 //! [`crate::supervisor::reducer`]. It speaks to servers over `http` or `https` with a bearer
 //! session, which it trades for a single-use WebSocket ticket on each attempt.
+mod android_stream;
 mod device_hub;
 mod device_stream;
 mod driver;
@@ -18,16 +19,19 @@ mod session;
 mod status;
 mod tls;
 mod token;
+mod voice_stream;
 mod wake;
 
+pub use android_stream::{AndroidStream, AndroidVideo};
 pub use device_hub::{DeviceEventLog, LogBatch, LogEntry};
 pub use device_stream::{
     DeviceEvent, DeviceStream, DeviceStreamTarget, Frames, Orientation, ScreenConfig,
 };
 pub use endpoint::EndpointError;
-pub use handle::{ChangeCallback, Connection, ConnectionOptions};
+pub use endpoint::route_kind;
+pub use handle::{ChangeCallback, Connection, ConnectionOptions, StandbyRoute};
 pub use http::{EnvironmentHttp, HttpError};
-pub use pairing::{Paired, PairingError, PairingRequest, pair};
+pub use pairing::{Paired, PairingError, PairingRequest, pair, pair_new};
 pub use preview_stream::{
     Controller, HostNeed, PageDialog, PreviewControl, PreviewEvent, PreviewStream,
     PreviewStreamTarget, UploadError,
@@ -37,6 +41,7 @@ pub use session::Session;
 pub use status::ConnectionStatus;
 pub use tls::trust_certificates;
 pub use token::AccessToken;
+pub use voice_stream::{SpeechEvent, SpeechInput};
 
 pub(crate) use handle::{Link, now_ms};
 
