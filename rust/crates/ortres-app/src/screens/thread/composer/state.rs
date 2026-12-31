@@ -42,6 +42,46 @@ struct Composers(HashMap<(WindowId, Key), Entity<Composer>>);
 
 impl Global for Composers {}
 
+/// What was typed into boxes of a window that is closed, until a composer for it is made again.
+#[derive(Default)]
+struct Closed(HashMap<(Key, BoxId), Typed>);
+
+impl Global for Closed {}
+
+struct Typed {
+    text: SharedString,
+    attachments: Vec<DraftAttachment>,
+    next_attachment: u64,
+    contexts: Vec<Value>,
+    fresh_session: bool,
+    reply_to: Option<Value>,
+}
+
+/// Lets the composers of a closed window go, and keeps what was typed.
+pub fn release(cx: &mut App) {
+    let held = std::mem::take(&mut cx.default_global::<Composers>().0);
+    let mut closed = std::mem::take(&mut cx.default_global::<Closed>().0);
+    for ((_, key), composer) in held {
+        let composer = composer.read(cx);
+        for (id, draft) in &composer.drafts {
+            let text = draft.text(cx);
+            if text.is_empty() && draft.attachments.is_empty() && draft.reply_to.is_none() {
+                continue;
+            }
+            let typed = Typed {
+                text,
+                attachments: draft.attachments.clone(),
+                next_attachment: composer.next_attachment,
+                contexts: draft.contexts.clone(),
+                fresh_session: draft.fresh_session,
+                reply_to: draft.reply_to.clone(),
+            };
+            closed.insert((key.clone(), id.clone()), typed);
+        }
+    }
+    cx.set_global(Closed(closed));
+}
+
 /// The text the box shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum BoxId {
@@ -381,6 +421,8 @@ impl Composer {
     /// The draft of a box, made when it has none.
     pub fn draft(&mut self, id: &BoxId, window: &mut Window, cx: &mut Context<Self>) -> &mut Draft {
         self.drafts.entry(id.clone()).or_insert_with(|| {
+            let closed = cx.default_global::<Closed>();
+            let typed_before = closed.0.remove(&(self.key.clone(), id.clone()));
             let input = cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(2, 12)
@@ -392,7 +434,7 @@ impl Composer {
                     this.box_changed(&id, event, window, cx);
                 })
             };
-            Draft {
+            let mut draft = Draft {
                 input,
                 attachments: Vec::new(),
                 preparing: Vec::new(),
@@ -403,7 +445,18 @@ impl Composer {
                 reply_to: None,
                 notice: None,
                 _typed: typed,
+            };
+            if let Some(before) = typed_before {
+                draft
+                    .input
+                    .update(cx, |input, cx| input.set_value(before.text, window, cx));
+                draft.attachments = before.attachments;
+                draft.contexts = before.contexts;
+                draft.fresh_session = before.fresh_session;
+                draft.reply_to = before.reply_to;
+                self.next_attachment = self.next_attachment.max(before.next_attachment);
             }
+            draft
         })
     }
 

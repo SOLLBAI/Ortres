@@ -69,6 +69,13 @@ pub fn shared(theme: &Theme, window: &mut Window, cx: &mut App) -> Entity<Sideba
     sidebar
 }
 
+/// Lets the sidebar of a closed window go.
+pub fn release(cx: &mut App) {
+    if cx.has_global::<Shared>() {
+        cx.remove_global::<Shared>();
+    }
+}
+
 pub fn set_theme(theme: &Theme, cx: &mut App) {
     if let Some(Shared(sidebar)) = cx.try_global::<Shared>() {
         let theme = theme.clone();

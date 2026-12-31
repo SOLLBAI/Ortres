@@ -135,6 +135,7 @@ fn a_server_needs_an_address_and_a_token_file() {
     );
     assert_eq!(parse(&["--server", "http://127.0.0.1:1"]), Err(Usage));
     assert_eq!(parse(&["--other", "x"]), Err(Usage));
+    assert!(parse(&["--background"]).unwrap().background);
 }
 
 #[test]
