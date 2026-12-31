@@ -125,10 +125,7 @@ impl Composer {
         let is_refreshing = self.banners.refreshing;
         let (key, instance_id) = (status.key, status.instance_id);
         let setup = status.has_setup.then(|| {
-            Button::new("provider-setup")
-                .label(copy::OPEN_SETUP)
-                .size(ButtonSize::Xs)
-                .variant(ButtonVariant::Outline)
+            InlineButton::new("provider-setup", copy::OPEN_SETUP)
                 .on_click(|_, _, cx| crate::shell::navigate(copy::SETUP_PATH, cx))
         });
         let refresh = Button::new("provider-refresh")
@@ -164,15 +161,17 @@ impl Composer {
             .surface(AlertSurface::Glass)
             .title(status.title)
             .description(status.message)
-            .action(
+            .below(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap_2()
+                    .justify_end()
+                    .gap_3()
                     .children(setup)
-                    .child(refresh)
-                    .child(dismiss),
+                    .child(refresh),
             )
+            .action(dismiss)
             .into_any_element()
     }
 

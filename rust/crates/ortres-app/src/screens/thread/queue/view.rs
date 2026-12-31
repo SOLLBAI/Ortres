@@ -58,6 +58,7 @@ impl Composer {
                 .items_center()
                 .gap_1()
                 .pr_1()
+                .text_xs()
                 .text_color(theme.colors.muted_foreground)
                 .child(button)
                 .child(

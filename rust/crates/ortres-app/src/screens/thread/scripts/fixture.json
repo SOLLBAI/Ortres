@@ -1,0 +1,14 @@
+{
+  "scripts": [
+    { "id": "install", "name": "Install", "command": "npm install", "icon": "configure", "runOnWorktreeCreate": true, "async": false },
+    { "id": "dev-server", "name": "Dev server", "command": "npm run dev", "icon": "play", "runOnWorktreeCreate": false, "previewUrl": "http://localhost:5173", "autoOpenPreview": true },
+    { "id": "test", "name": "Test", "command": "npm test", "icon": "test", "runOnWorktreeCreate": false }
+  ],
+  "fileScripts": [
+    { "name": "test", "command": "npm test -- --run" },
+    { "name": "Lint", "command": "npm run lint", "icon": "lint" }
+  ],
+  "keybindings": [
+    { "command": "script.test.run", "shortcut": { "key": "t", "modKey": true, "shiftKey": true, "altKey": false, "ctrlKey": false, "metaKey": false } }
+  ]
+}

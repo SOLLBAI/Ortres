@@ -1,0 +1,8 @@
+{
+  "servers": [
+    { "host": "localhost", "port": 5173, "url": "http://localhost:5173", "processName": "node", "pid": 4120, "terminal": { "threadId": "thread-1", "terminalId": "term-1" }, "agent": null },
+    { "host": "localhost", "port": 8080, "url": "http://localhost:8080", "processName": "python3", "pid": 4188, "terminal": null, "agent": { "threadId": "thread-1" } },
+    { "host": "localhost", "port": 9000, "url": "http://localhost:9000", "processName": null, "pid": null, "terminal": null, "agent": { "threadId": "thread-2" } },
+    { "host": "localhost", "port": 5432, "url": "http://localhost:5432", "processName": "postgres", "pid": 900, "terminal": null }
+  ]
+}

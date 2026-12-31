@@ -96,7 +96,9 @@ fn time(row: &Row, key: &str) -> i64 {
 }
 
 /// `latestExecutedRun`: held queues can run out of order; unfinished runs count as latest.
-fn latest_executed_run(projection: &ThreadProjection) -> Option<&Row> {
+pub(in crate::screens::thread) fn latest_executed_run(
+    projection: &ThreadProjection,
+) -> Option<&Row> {
     let executed = projection.runs.iter().filter(|run| match run_status(run) {
         "queued" => false,
         "cancelled" => run.str("startedAt").is_some(),

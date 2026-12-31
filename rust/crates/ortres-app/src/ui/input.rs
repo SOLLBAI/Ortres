@@ -66,6 +66,7 @@ pub struct InputField {
     disabled: bool,
     readonly: bool,
     invalid: bool,
+    borderless: bool,
     aria_label: Option<SharedString>,
 }
 
@@ -79,8 +80,15 @@ impl InputField {
             disabled: false,
             readonly: false,
             invalid: false,
+            borderless: false,
             aria_label: None,
         }
+    }
+
+    /// Without the box around it, for a field inside another surface.
+    pub fn borderless(mut self) -> Self {
+        self.borderless = true;
+        self
     }
 
     pub fn size(mut self, size: InputSize) -> Self {
@@ -119,6 +127,9 @@ impl RenderOnce for InputField {
         let mut input = KitInput::new(&self.state)
             .disabled(self.disabled)
             .readonly(self.readonly);
+        if self.borderless {
+            input = input.appearance(false).bordered(false);
+        }
         if let Some(label) = self.aria_label {
             input = input.aria_label(label);
         }
