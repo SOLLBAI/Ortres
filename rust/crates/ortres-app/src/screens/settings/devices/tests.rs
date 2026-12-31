@@ -9,6 +9,10 @@ use serde_json::json;
 use core::prelude::v1::test;
 
 use super::*;
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::live::Live;
+use gpui_kit::{VisualTestContext, px, size};
+use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
 
 fn ready<T: 'static>(task: Task<T>) -> T {
     let mut task = std::pin::pin!(task);
@@ -226,6 +230,7 @@ fn source_copy_exists_in_the_web_device_files() {
         "apps/web/src/components/settings/EasDeviceHostEditor.tsx",
         "apps/web/src/components/settings/SimlockDeviceHostEditor.tsx",
         "apps/web/src/components/settings/deviceHostsSettings.logic.ts",
+        "apps/web/src/components/settings/useHostConnectionChecks.ts",
         "apps/web/src/components/settings/easDeviceHostsSettings.logic.ts",
         "apps/web/src/components/settings/simlockDeviceHostsSettings.logic.ts",
         "apps/web/src/components/settings/IntegrationsSettings.tsx",
@@ -254,6 +259,28 @@ fn source_copy_exists_in_the_web_device_files() {
         copy::GIVE_LABEL,
         copy::GATEWAY_ORIGIN,
         copy::KEEP_LIMITS,
+        copy::ADD_SOURCE,
+        copy::ADD_DEVICE_HOST,
+        copy::EDIT_DEVICE_HOST,
+        copy::SSH_TARGET,
+        copy::TARGET_PLACEHOLDER,
+        copy::SSH_OPTIONS,
+        copy::IDENTITY_FILE,
+        copy::IDENTITY_PLACEHOLDER,
+        copy::RESOLVED_SEPARATELY,
+        copy::SAME_MACHINE_SKIPPED,
+        copy::CHECK_BEFORE_SAVING,
+        copy::CHECKING_ENVIRONMENTS,
+        copy::CHECKS_PASSED,
+        copy::TEST_CONNECTION,
+        copy::TESTING_CONNECTION,
+        copy::ALREADY_LOCAL,
+        copy::SAVE_HOST,
+        copy::HOST_NOT_SAVED,
+        copy::HOST_NOT_SAVED_EVERYWHERE,
+        copy::SEVERAL_HOSTS_MATCH,
+        copy::CANNOT_TEST,
+        copy::HOST_PASSED_DETAIL,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -292,5 +319,137 @@ fn removing_a_host_keeps_the_other_entries_as_sent() {
         serde_json::json!({ "easDeviceHosts": [
             { "id": "a", "accessToken": { "valueRedacted": true } }
         ] })
+    );
+}
+
+/// A server with one saved SSH host that remembers what was asked of it.
+struct Recorded {
+    config: Arc<Value>,
+    calls: Mutex<Vec<(String, Value)>>,
+}
+
+type Reply<T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T, RpcError>> + Send>>;
+
+impl EnvironmentTransport for Recorded {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
+    }
+    fn server_config(&self) -> Option<Arc<Value>> {
+        Some(Arc::clone(&self.config))
+    }
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        self.calls.lock().unwrap().push((method, payload));
+        Box::pin(async { Ok(json!({ "kind": "ssh", "platforms": [] })) })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+fn click(id: &str, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(SharedString::from(id.to_owned()), cx);
+    });
+    cx.run_until_parked();
+}
+
+fn type_into(
+    screen: &gpui_kit::Entity<DevicesScreen>,
+    field: &str,
+    words: &str,
+    cx: &mut VisualTestContext,
+) {
+    screen.update_in(cx, |screen, window, cx| {
+        screen.type_in_editor(field, words, window, cx);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_device_host_is_added_tested_and_edited(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Recorded {
+        config: Arc::new(json!({
+            "environment": { "environmentId": "env-1", "label": "Studio" },
+            "settings": { "deviceHosts": [
+                { "kind": "ssh", "id": "a", "label": "Old", "target": "old.example.invalid" }
+            ] },
+        })),
+        calls: Mutex::new(Vec::new()),
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Live::with_data(Arc::new(data)));
+    });
+    let (screen, cx) = cx.add_window_view(|_, cx| DevicesScreen::connected(cx));
+    cx.simulate_resize(size(px(900.), px(1000.)));
+    cx.run_until_parked();
+    let last = |server: &Recorded| server.calls.lock().unwrap().last().cloned().unwrap();
+
+    click("devices-add-source", cx);
+    type_into(&screen, "name", "Build box", cx);
+    type_into(&screen, "target", "me@build.example.invalid", cx);
+    type_into(&screen, "port", "2222", cx);
+    click("device-host-test", cx);
+    let (method, host) = last(&server);
+    assert_eq!(method, "device.testHost");
+    assert_eq!(host["target"], "me@build.example.invalid");
+    assert_eq!(host["port"], 2222);
+    click("device-host-save", cx);
+    let (method, sent) = last(&server);
+    assert_eq!(method, "server.updateSettings");
+    let hosts = sent["patch"]["deviceHosts"].as_array().unwrap().clone();
+    assert_eq!(hosts.len(), 2);
+    assert_eq!(hosts[0]["id"], "a");
+    assert_eq!(hosts[1]["label"], "Build box");
+    assert_eq!(hosts[1].get("identityFile"), None);
+
+    click("devices-ssh-a-edit", cx);
+    type_into(&screen, "name", " box", cx);
+    click("device-host-save", cx);
+    let hosts = last(&server).1["patch"]["deviceHosts"].clone();
+    assert_eq!(hosts.as_array().unwrap().len(), 1);
+    assert_eq!(hosts[0]["id"], "a");
+    assert!(hosts[0]["label"].as_str().unwrap().contains("box"));
+    assert_eq!(hosts[0].get("port"), None);
+
+    click("devices-ssh-a-test", cx);
+    assert_eq!(last(&server).0, "device.testHost");
+}
+
+#[test]
+fn a_host_draft_follows_the_contract() {
+    use super::editor::{draft_host, with_host};
+    for (target, port) in [
+        ("", ""),
+        ("-oProxy", ""),
+        ("a b", ""),
+        ("h", "0"),
+        ("h", "70000"),
+    ] {
+        assert_eq!(
+            draft_host("a", "", target, "", port),
+            None,
+            "{target} {port}"
+        );
+    }
+    assert_eq!(
+        draft_host("a", " ", " h ", " ", "").unwrap(),
+        json!({ "kind": "ssh", "id": "a", "label": "h", "target": "h" })
+    );
+    let twins = [
+        json!({ "id": "x", "target": "h" }),
+        json!({ "id": "y", "target": "h" }),
+    ];
+    let added = draft_host("z", "n", "h", "", "").unwrap();
+    assert_eq!(
+        with_host(&twins, added, None),
+        Err(copy::SEVERAL_HOSTS_MATCH)
     );
 }
