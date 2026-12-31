@@ -3,14 +3,20 @@
 
 use std::collections::HashMap;
 
+use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::{Icon, Sizable as _, Size};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::super::connected::{Notice, TextField, list, text, update_settings};
+use super::super::inference::secret;
 use super::super::model_choice::offered;
 use super::strings as copy;
 use super::{ProvidersScreen, Question};
 use crate::live;
+use crate::ui::BrandIcon;
 use crate::ui::button::{Button, ButtonSize, ButtonVariant};
 use crate::ui::dialog::Dialog;
 use crate::ui::input::{InputField, InputSize};
@@ -81,12 +87,22 @@ const TASKS: [(&str, &str); 3] = [
     ),
 ];
 
+/// A longer model list gets a search field.
+const SEARCHED_ABOVE: usize = 8;
+
+/// Whether a model is one of those searched for; `needle` is in lower case.
+pub(super) fn matches_model(id: &str, name: &str, needle: &str) -> bool {
+    id.to_lowercase().contains(needle) || name.to_lowercase().contains(needle)
+}
+
 /// The open add or edit dialog.
 pub(super) struct Wizard {
     /// The saved generator being edited; a new one gets its id when it is first saved.
     id: Option<String>,
     existing: Option<Value>,
     preset: usize,
+    /// The secret provider the key is read from; `None` for a typed value.
+    source: Option<String>,
     /// "Use it", after the service answered.
     connected: Option<Vec<(String, String)>>,
     checking: bool,
@@ -99,6 +115,7 @@ pub(super) struct ModelList {
     name: String,
     models: Option<Result<Vec<(String, String)>, String>>,
     refreshing: bool,
+    search: Option<(Entity<InputState>, Subscription)>,
 }
 
 #[derive(Default)]
@@ -107,6 +124,42 @@ pub(super) struct Generators {
     pub viewing: Option<ModelList>,
     /// Per task, the model last tried and what it answered; `None` while it runs.
     tests: HashMap<&'static str, (String, Option<Result<(), String>>)>,
+}
+
+/// `textGeneratorBrand`: whose mark stands for a generator.
+pub(super) fn brand(kind: &str, base_url: &str) -> &'static str {
+    if kind == "anthropic" {
+        return "anthropic";
+    }
+    let authority = host(base_url);
+    let (name, port) = authority.split_once(':').unwrap_or((authority, ""));
+    let under = |domain: &str| {
+        name == domain
+            || name
+                .strip_suffix(domain)
+                .is_some_and(|it| it.ends_with('.'))
+    };
+    if under("openrouter.ai") {
+        "openrouter"
+    } else if under("llmgateway.io") {
+        "llmgateway"
+    } else if name == "api.openai.com" {
+        "openai"
+    } else if port == "11434" || name.contains("ollama") {
+        "ollama"
+    } else {
+        "openaiCompatible"
+    }
+}
+
+/// The brand's mark, or a server for an endpoint of no known brand.
+fn mark(brand: &str, size: f32) -> AnyElement {
+    match BrandIcon::of(brand) {
+        Some(icon) => icon.size(px(size)).into_any_element(),
+        None => Icon::new(IconName::Server)
+            .with_size(Size::Size(px(size)))
+            .into_any_element(),
+    }
 }
 
 fn host(base_url: &str) -> &str {
@@ -187,7 +240,12 @@ impl ProvidersScreen {
     fn open_wizard(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         self.form.forget("generator-");
         let existing = id.as_deref().and_then(|id| self.generator(id).cloned());
+        let source = existing
+            .as_ref()
+            .and_then(|it| text(&it["apiKey"], "provider"))
+            .map(str::to_owned);
         self.generators.wizard = Some(Wizard {
+            source,
             id,
             existing,
             preset: 0,
@@ -220,17 +278,29 @@ impl ProvidersScreen {
                 .to_owned()
         };
         let key = typed("generator-key");
+        let source = wizard.source.as_deref();
+        let held = existing.map(|it| &it["apiKey"]);
+        let had_reference = held.is_some_and(|it| it["provider"].is_string());
+        let reference = if self.form.has("generator-reference") {
+            typed("generator-reference")
+        } else {
+            held.and_then(|it| text(it, "reference"))
+                .unwrap_or_default()
+                .to_owned()
+        };
         if !accepts_base_url(&base_url)
-            || (existing.is_none() && preset.id != CUSTOM && key.is_empty())
+            || (source.is_some() && reference.is_empty())
+            || (existing.is_none() && preset.id != CUSTOM && source.is_none() && key.is_empty())
         {
             return None;
         }
         // A saved key arrives redacted; sending the marker back keeps it.
-        let api_key = if key.is_empty() {
-            existing.map_or_else(|| json!(""), |it| it["apiKey"].clone())
-        } else {
-            json!(key)
-        };
+        let typed_key = if source.is_some() { "" } else { key.as_str() };
+        let api_key = secret::key_override(source, &reference, typed_key, had_reference)
+            .unwrap_or_else(|| match (key.is_empty(), held) {
+                (true, Some(held)) => held.clone(),
+                _ => json!(key),
+            });
         let kind = existing
             .and_then(|it| text(it, "kind"))
             .unwrap_or(preset.kind);
@@ -300,6 +370,7 @@ impl ProvidersScreen {
             name,
             models: kept,
             refreshing: refresh,
+            search: None,
         });
         let input = json!({ "id": id, "refresh": refresh });
         live::call(
@@ -355,7 +426,7 @@ impl ProvidersScreen {
         if writes {
             section = section.header_action(
                 Button::new("generator-add")
-                    .icon(gpui_kit::assets::IconName::Plus)
+                    .icon(IconName::Plus)
                     .label(copy::ADD_GENERATOR)
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Xs)
@@ -377,7 +448,10 @@ impl ProvidersScreen {
             let address = text(config, "baseUrl").unwrap_or_default();
             let address = address.split_once("://").map_or(address, |it| it.1);
             let off = if enabled { "" } else { "Off · " };
+            let kind = text(config, "kind").unwrap_or_default();
+            let base_url = text(config, "baseUrl").unwrap_or_default();
             let mut row = SettingsRow::new(format!("generator-{id}"), name.clone())
+                .title_prefix(mark(brand(kind, base_url), 16.))
                 .description(format!("{off}{address}"));
             if writes {
                 let screen = cx.weak_entity();
@@ -438,28 +512,60 @@ impl ProvidersScreen {
         let (preset_at, existing, checking) =
             (wizard.preset, wizard.existing.clone(), wizard.checking);
         let error = wizard.error.clone();
+        let source = wizard.source.clone();
+        let reference = existing
+            .as_ref()
+            .and_then(|it| text(&it["apiKey"], "reference"))
+            .unwrap_or_default()
+            .to_owned();
         let Some(preset) = PRESETS.get(preset_at) else {
             return div();
         };
         let mut body = div().flex().flex_col().gap_4().px_6().pb_4().text_sm();
         if existing.is_none() {
+            let colors = &self.theme.colors;
+            let (primary, border, ring, hover) =
+                (colors.primary, colors.border, colors.ring, colors.accent);
             let services = PRESETS.iter().enumerate().map(|(at, service)| {
+                let selected = at == preset_at;
                 let label = if service.id == CUSTOM {
                     "Custom"
                 } else {
                     service.label
                 };
-                Button::new(format!("generator-service-{}", service.id))
-                    .label(label)
-                    .variant(if at == preset_at {
-                        ButtonVariant::Default
-                    } else {
-                        ButtonVariant::Outline
+                let logo = brand(service.kind, service.base_url);
+                div()
+                    .id(SharedString::from(format!(
+                        "generator-service-{}",
+                        service.id
+                    )))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_2()
+                    .w(px(104.))
+                    .px_2()
+                    .py_3()
+                    .rounded_lg()
+                    .border_1()
+                    .text_center()
+                    .border_color(if selected { primary } else { border })
+                    .when(selected, |it| it.bg(primary.opacity(0.05)))
+                    .when(!selected, |it| {
+                        it.text_color(colors.muted_foreground)
+                            .hover(move |style| style.bg(hover.opacity(0.5)))
                     })
-                    .size(ButtonSize::Sm)
-                    .disabled(checking)
+                    .cursor_pointer()
+                    .tab_index(0)
+                    .focus_visible(move |style| style.border_color(ring))
+                    .role(Role::RadioButton)
+                    .aria_label(label)
+                    .aria_selected(selected)
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         if let Some(wizard) = &mut this.generators.wizard {
+                            if wizard.checking {
+                                return;
+                            }
                             wizard.preset = at;
                             wizard.error = None;
                         }
@@ -467,6 +573,8 @@ impl ProvidersScreen {
                         this.form.forget("generator-url");
                         cx.notify();
                     }))
+                    .child(mark(logo, 20.))
+                    .child(label)
             });
             body = body.child(
                 div()
@@ -524,20 +632,58 @@ impl ProvidersScreen {
                 true,
             ),
         ];
+        let sources = secret::sources(self.config());
+        let held = source.clone().unwrap_or_default();
         for (key, label, field, shown) in fields {
             if !shown {
                 continue;
             }
+            let offers = key == "generator-key" && (!sources.is_empty() || !held.is_empty());
+            let choice = offers.then(|| {
+                let known = held.is_empty() || sources.iter().any(|(id, _)| *id == held);
+                let unknown = (!known).then(|| (held.clone(), held.clone()));
+                Choice::new("generator-key-source", held.clone())
+                    .options(
+                        std::iter::once((String::new(), copy::KEY_VALUE.to_owned()))
+                            .chain(sources.clone())
+                            .chain(unknown),
+                    )
+                    .aria_label(copy::KEY_SOURCE)
+                    .disabled(checking)
+                    .on_pick(cx.listener(|this, value: &SharedString, _, cx| {
+                        if let Some(wizard) = &mut this.generators.wizard {
+                            wizard.source = (!value.is_empty()).then(|| value.to_string());
+                            wizard.error = None;
+                            cx.notify();
+                        }
+                    }))
+            });
+            // With a provider picked, the field takes the reference instead of the key.
+            let (key, field) = match (key, source.is_some()) {
+                ("generator-key", true) => {
+                    ("generator-reference", TextField::new(reference.clone(), ""))
+                }
+                _ => (key, field),
+            };
             let state = self.form.draft(key, field, window, cx, |this, _, cx| {
                 this.connect_generator(cx);
             });
             body = body.child(
-                div().flex().flex_col().gap_1p5().child(label).child(
-                    InputField::new(key, state)
-                        .size(InputSize::Sm)
-                        .disabled(checking)
-                        .aria_label(label),
-                ),
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .gap_1p5()
+                    .child(label)
+                    .children(choice)
+                    .child(
+                        div().w_full().child(
+                            InputField::new(key, state)
+                                .size(InputSize::Sm)
+                                .disabled(checking)
+                                .aria_label(label),
+                        ),
+                    ),
             );
         }
         body.children(error.map(|error| div().text_color(cx.theme().danger).child(error)))
@@ -661,8 +807,8 @@ impl ProvidersScreen {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        if let Some(open) = &self.generators.viewing {
-            return Some(self.models_dialog(open, cx));
+        if self.generators.viewing.is_some() {
+            return self.models_dialog(window, cx);
         }
         let wizard = self.generators.wizard.as_ref()?;
         let title = match (&wizard.id, &wizard.existing) {
@@ -745,9 +891,37 @@ impl ProvidersScreen {
         )
     }
 
-    fn models_dialog(&self, open: &ModelList, cx: &mut Context<Self>) -> AnyElement {
+    fn models_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         use gpui_kit::component::ActiveTheme as _;
         let muted = cx.theme().muted_foreground;
+        let many = self
+            .generators
+            .viewing
+            .as_ref()
+            .and_then(|it| it.models.as_ref())
+            .is_some_and(|it| {
+                it.as_ref()
+                    .is_ok_and(|models| models.len() > SEARCHED_ABOVE)
+            });
+        if many && self.generators.viewing.as_ref()?.search.is_none() {
+            let state = cx.new(|cx| InputState::new(window, cx).placeholder(copy::SEARCH_MODELS));
+            let typed = cx.subscribe(&state, |_, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            });
+            state.update(cx, |state, cx| state.focus(window, cx));
+            self.generators.viewing.as_mut()?.search = Some((state, typed));
+        }
+        let open = self.generators.viewing.as_ref()?;
+        let search = open
+            .search
+            .as_ref()
+            .filter(|_| many)
+            .map(|(state, _)| state);
+        let needle = search.map_or_else(String::new, |state| {
+            state.read(cx).value().trim().to_lowercase()
+        });
         let description = match &open.models {
             None => copy::LOADING_MODELS.to_owned(),
             Some(Err(_)) => copy::MODELS_FAILED.to_owned(),
@@ -773,18 +947,28 @@ impl ProvidersScreen {
             Some(Err(error)) => {
                 body.child(div().text_color(cx.theme().danger).child(error.clone()))
             }
-            Some(Ok(models)) => body.children(models.iter().map(|(id, name)| {
-                div()
-                    .py_2()
-                    .child(div().truncate().child(name.clone()))
-                    .children((id != name).then(|| {
+            Some(Ok(models)) => {
+                let shown: Vec<_> = models
+                    .iter()
+                    .filter(|(id, name)| matches_model(id, name, &needle))
+                    .collect();
+                if shown.is_empty() {
+                    body.child(div().py_2().text_color(muted).child(copy::NO_MODELS_MATCH))
+                } else {
+                    body.children(shown.into_iter().map(|(id, name)| {
                         div()
-                            .truncate()
-                            .text_xs()
-                            .text_color(muted)
-                            .child(id.clone())
+                            .py_2()
+                            .child(div().truncate().child(name.clone()))
+                            .children((id != name).then(|| {
+                                div()
+                                    .truncate()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child(id.clone())
+                            }))
                     }))
-            })),
+                }
+            }
         };
         let id = open.id.clone();
         let close = cx.listener(|this, _: &bool, _, cx| this.close_generator_dialogs(cx));
@@ -811,13 +995,22 @@ impl ProvidersScreen {
                         this.close_generator_dialogs(cx);
                     })),
             );
-        Dialog::new("generator-model-list")
-            .open(true)
-            .title(format!("{} models", open.name))
-            .description(description)
-            .on_open_change(move |open, window, cx| close(&open, window, cx))
-            .child(body)
-            .footer(footer)
-            .into_any_element()
+        let field = search.map(|state| {
+            div().px_6().pb_2().child(
+                InputField::new("generator-model-search", state.clone())
+                    .size(InputSize::Sm)
+                    .aria_label(copy::SEARCH_MODELS),
+            )
+        });
+        Some(
+            Dialog::new("generator-model-list")
+                .open(true)
+                .title(format!("{} models", open.name))
+                .description(description)
+                .on_open_change(move |open, window, cx| close(&open, window, cx))
+                .child(div().children(field).child(body))
+                .footer(footer)
+                .into_any_element(),
+        )
     }
 }

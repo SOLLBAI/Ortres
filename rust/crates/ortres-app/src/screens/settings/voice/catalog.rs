@@ -9,7 +9,8 @@ use super::super::connected::Notice;
 use super::view::VoiceScreen;
 use super::{VoiceModel, copy};
 use crate::data::DataError;
-use crate::live::{self, Live};
+use crate::live;
+use crate::screens::thread::voice::destination::{self, Destination};
 use crate::screens::thread::voice::{DESTINATION, api};
 
 const POLL: Duration = Duration::from_secs(1);
@@ -51,39 +52,27 @@ pub fn row(model: &Value) -> Value {
     })
 }
 
-/// The chosen environment's id, unless voice input is off or nothing was chosen.
-fn chosen(cx: &App) -> Option<String> {
-    let preferences = Live::get(cx)?.preferences().values();
-    let chosen = preferences.get(DESTINATION)?.as_str()?;
-    (chosen != "off").then(|| chosen.to_owned())
-}
-
-/// The environments that can transcribe, as `(id, name)`.
-pub(super) fn environments(cx: &App) -> Vec<(String, String)> {
-    let held = Live::get(cx).map(Live::environments).unwrap_or_default();
-    held.into_iter()
-        .filter(|it| {
-            it.config.as_ref().is_some_and(|config| {
-                config["environment"]["capabilities"]["voiceTranscription"] == true
-            })
-        })
-        .map(|it| {
-            let name = it.label.unwrap_or_else(|| it.id.clone());
-            (it.id, name)
-        })
-        .collect()
-}
-
 impl VoiceScreen {
     /// Puts the destination and what its environment said into the page's model.
     pub(super) fn with_catalog(&mut self, model: &mut VoiceModel, cx: &mut Context<Self>) {
-        let environment = chosen(cx);
-        model.destination = if environment.is_some() {
-            "environment".to_owned()
-        } else {
-            "off".to_owned()
+        let chosen = destination::chosen(cx).unwrap_or(Destination::Off);
+        model.cloud_provider = None;
+        let environment = match chosen {
+            Destination::Off => {
+                model.destination = "off".to_owned();
+                String::new()
+            }
+            Destination::Environment(environment) => {
+                model.destination = "environment".to_owned();
+                environment
+            }
+            // A provider has no models of the environment's own.
+            Destination::Cloud { provider, .. } => {
+                model.destination = "cloud".to_owned();
+                model.cloud_provider = Some(provider.name().to_owned());
+                String::new()
+            }
         };
-        let environment = environment.unwrap_or_default();
         if self.catalog.environment != environment {
             self.catalog = Catalog {
                 environment: environment.clone(),
@@ -201,8 +190,8 @@ impl VoiceScreen {
         }
     }
 
-    pub(super) fn choose_destination(&mut self, value: &str, cx: &mut Context<Self>) {
-        let choice = [(DESTINATION, json!(value))];
+    pub(super) fn choose_destination(&mut self, value: &Destination, cx: &mut Context<Self>) {
+        let choice = [(DESTINATION, value.value())];
         if let Err(error) = live::save_preferences(cx, &choice) {
             self.alert = Some(Notice::error(copy::NOT_SAVED, error));
         }

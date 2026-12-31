@@ -1,9 +1,11 @@
 use core::prelude::v1::test;
 use serde_json::json;
 
+use super::destination::{Destination, Provider};
 use super::pcm::{self, Capture};
-use super::session::refusal;
+use super::session::{refusal, streams};
 use super::setup::{choose, models};
+use super::{cleanup, order};
 
 /// A made-up source: half a second of a tone at 48 kHz on two channels.
 fn tone() -> Vec<f32> {
@@ -79,4 +81,56 @@ fn setup_offers_the_model_the_server_would_use_or_one_for_the_language() {
     assert_eq!(chosen("en", "auto"), Some(("en".to_owned(), false)));
     assert_eq!(chosen("en", "de"), Some(("many".to_owned(), true)));
     assert_eq!(chosen("en", "vi"), None);
+}
+
+#[test]
+fn a_cloud_grant_keeps_its_environment_provider_and_model() {
+    let grant = Destination::Cloud {
+        environment: "env".to_owned(),
+        provider: Provider::OpenRouter,
+        model: Some("a/b".to_owned()),
+    };
+    assert_eq!(Destination::read(&grant.value()), Some(grant));
+    assert_eq!(Destination::read(&json!("off")), Some(Destination::Off));
+    assert_eq!(
+        Destination::read(&json!("env")),
+        Some(Destination::Environment("env".to_owned()))
+    );
+    assert_eq!(Destination::read(&json!(null)), None);
+}
+
+#[test]
+fn records_from_the_first_connected_microphone_of_the_order() {
+    let preferences = json!({ "voiceMicrophones": [
+        { "kind": "device", "deviceId": "gone", "label": "Gone" },
+    ] });
+    let mut saved = order::read(&preferences);
+    let devices = [("usb".to_owned(), "USB".to_owned())];
+    assert_eq!(order::preferred(&saved, &devices), "");
+    assert!(order::remember(&mut saved, &devices));
+    let ids: Vec<&str> = saved.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["gone", "", "usb"]);
+    assert!(!order::remember(&mut saved, &devices));
+    assert_eq!(order::value(&saved)[1], json!({ "kind": "default" }));
+}
+
+#[test]
+fn a_live_transcription_needs_the_model_or_the_server_to_write_along() {
+    let native = json!({ "supportsStreaming": true });
+    assert!(streams(&native, &json!({})));
+    assert!(!streams(&native, &json!({ "speechStreaming": false })));
+    assert!(streams(
+        &json!({ "supportsBufferedStreaming": true }),
+        &json!({})
+    ));
+    assert!(!streams(&json!({}), &json!({})));
+}
+
+#[test]
+fn cleanup_sees_what_is_around_the_selection() {
+    let context = cleanup::context("ab ", "cd", " ef");
+    assert_eq!(context["text"], "ab cd ef");
+    assert_eq!(context["selection"], json!({ "start": 3, "end": 5 }));
+    let long = cleanup::context(&"x".repeat(2_000), "", "");
+    assert_eq!(long["selection"]["start"], 1_024);
 }

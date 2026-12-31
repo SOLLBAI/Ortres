@@ -14,7 +14,7 @@ mod rewind;
 pub mod rows;
 mod split;
 mod status;
-mod strings;
+pub(super) mod strings;
 mod texts;
 pub mod tools;
 pub mod view;

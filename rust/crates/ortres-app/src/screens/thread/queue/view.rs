@@ -2,21 +2,31 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
+
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ortres_client::store::Row;
 use ortres_client::thread_commands::QueuedAction;
 use ortres_client::thread_workflows::QueuedRun;
+use ortres_shared::composer_trigger::is_slash_command;
+use ortres_shared::date_parse::date_parse;
 
 use super::stash::{Stash, snippet};
 use super::state::plain_words;
 use super::strings as copy;
+use crate::live::Live;
 use crate::screens::settings::archived::ago;
 use crate::screens::thread::composer::banner::{drawer, icon};
 use crate::screens::thread::composer::popup::{PopupKind, step};
 use crate::screens::thread::composer::state::{Composer, now_ms};
-use crate::shell::shortcuts;
+use crate::screens::thread::timeline::clock::Clock;
+use crate::screens::thread::timeline::rows::{Author, author};
+use crate::screens::thread::timeline::strings as timeline;
+use crate::shell::shortcuts::{self, ShortcutContext};
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone};
+use crate::ui::{
+    Button, ButtonSize, ButtonVariant, IconButton, InlineButton, InlineButtonTone, Tooltip,
+};
 
 /// A queued message while it is dragged.
 #[derive(Clone)]
@@ -40,6 +50,19 @@ impl Render for DraggedMessage {
             .truncate()
             .child(self.words.clone())
     }
+}
+
+fn group_of(run_id: &str) -> SharedString {
+    format!("queued-{run_id}").into()
+}
+
+/// The keys of `command` as they are where it applies.
+fn shortcut(command: &str, in_composer: bool, cx: &mut App) -> Option<String> {
+    let context = ShortcutContext {
+        composer_focus: in_composer,
+        ..ShortcutContext::default()
+    };
+    shortcuts::keymap(cx).label(command, context, cfg!(target_os = "macos"))
 }
 
 /// `QUEUE_VISIBLE_ROWS`; the last of them says how many more there are.
@@ -113,9 +136,17 @@ impl Composer {
                     .flex()
                     .flex_col()
                     .items_end()
-                    .gap_3()
+                    .gap_2()
                     .pb_4()
-                    .children(rows)
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .items_end()
+                            .gap_3()
+                            .children(rows),
+                    )
                     .children(more),
             )
             .into_any_element()
@@ -141,6 +172,46 @@ impl Composer {
             Some(name.to_owned())
         });
         let names: Vec<String> = names.collect();
+        let message = run.message.as_ref();
+        let by = message.map(author);
+        let fold = match &by {
+            Some(Author::Agent(sender)) => {
+                let title = sender.as_deref().and_then(|id| self.thread_title(id));
+                let title = title.unwrap_or(timeline::AGENT).to_owned();
+                Some((IconName::MessagesSquare, title))
+            }
+            Some(Author::Automation) => {
+                Some((IconName::CalendarClock, timeline::AUTOMATION.to_owned()))
+            }
+            _ => None,
+        };
+        let above = match &by {
+            Some(Author::Ortres) => Some(timeline::SENT_BY_ORTRES.to_owned()),
+            Some(Author::Guest(name)) => Some(timeline::guest(name)),
+            _ => None,
+        };
+        let is_guest = matches!(by, Some(Author::Guest(_)));
+        let goal = words.trim_start().strip_prefix("/goal");
+        let is_goal =
+            goal.is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace));
+        let send_tip = if queue.can_send_now {
+            copy::START_TURN
+        } else if queue.promote_skips_compaction {
+            copy::SKIP_COMPACTION
+        } else if is_slash_command(&words) && !is_goal {
+            copy::MOVE_TO_FRONT
+        } else {
+            copy::SEND_INTO_TURN
+        };
+        // The keys act on the first message to send and on the last to edit.
+        let steer = (index == 0).then(|| shortcut("thread.steerQueuedMessage", false, cx));
+        let edit_keys =
+            (index + 1 == total).then(|| shortcut("thread.editQueuedMessage", true, cx));
+        let with = |words: &str, keys: Option<Option<String>>| match keys.flatten() {
+            Some(keys) => format!("{words} ({keys})"),
+            None => words.to_owned(),
+        };
+        let (send_tip, edit_tip) = (with(send_tip, steer), with(copy::EDIT_TIP, edit_keys));
         let send = (queue.can_send(run) && !is_editing).then(|| {
             let run_id = run_id.clone();
             Button::new(format!("queue-send-{run_id}"))
@@ -148,13 +219,7 @@ impl Composer {
                 .icon(IconName::ArrowUp)
                 .size(ButtonSize::Xs)
                 .variant(ButtonVariant::GhostMuted)
-                .tooltip(if queue.can_send_now {
-                    copy::START_TURN
-                } else if queue.promote_skips_compaction {
-                    copy::SKIP_COMPACTION
-                } else {
-                    copy::SEND_INTO_TURN
-                })
+                .tooltip(send_tip)
                 .disabled(is_busy)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.send_queued(&run_id, window, cx);
@@ -167,6 +232,7 @@ impl Composer {
             .pr_1()
             .text_xs()
             .text_color(colors.muted_foreground)
+            .children(message.map(|message| self.queued_meta(run_id, message, cx)))
             .children(send);
         let actions = if is_editing {
             actions
@@ -191,7 +257,7 @@ impl Composer {
                 .child(
                     IconButton::new(format!("queue-edit-{run_id}"), IconName::Pencil)
                         .label(copy::EDIT)
-                        .tooltip(copy::EDIT_TIP)
+                        .tooltip(edit_tip)
                         .size(ButtonSize::IconXs)
                         .variant(ButtonVariant::GhostMuted)
                         .disabled(!can_edit || is_busy)
@@ -255,16 +321,107 @@ impl Composer {
                         this.move_queued(&moved, to, window, cx);
                     }))
             })
-            .child(
+            .group(group_of(run_id))
+            .children(above.map(|text| {
                 div()
+                    .mr_1()
+                    .text_size(small)
+                    .text_color(colors.muted_foreground.opacity(0.7))
+                    .child(text)
+            }))
+            .child({
+                let is_open = fold.is_none() || self.queue.open.contains(run_id);
+                let is_folded = fold.is_some();
+                let head = fold.map(|(icon, label)| {
+                    let mut lines = words.lines().map(str::trim);
+                    let summary = lines.find(|line| !line.is_empty()).unwrap_or_default();
+                    let toggled = run_id.clone();
+                    div()
+                        .id(SharedString::from(format!("queued-head-{run_id}")))
+                        .role(Role::Button)
+                        .aria_label(label.clone())
+                        .aria_expanded(is_open)
+                        .tab_index(0)
+                        .w_full()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_1p5()
+                        .px_3()
+                        .py_2()
+                        .rounded(sizes.radius_2xl)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            if !this.queue.open.remove(&toggled) {
+                                this.queue.open.insert(toggled.clone());
+                            }
+                            cx.notify();
+                        }))
+                        .child(
+                            Icon::new(icon)
+                                .size_4()
+                                .flex_shrink_0()
+                                .text_color(colors.muted_foreground),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_w(relative(0.5))
+                                .truncate()
+                                .text_color(colors.muted_foreground)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .child(summary.chars().take(300).collect::<String>()),
+                        )
+                        .child(
+                            Icon::new(if is_open {
+                                IconName::ChevronUp
+                            } else {
+                                IconName::ChevronDown
+                            })
+                            .size_3p5()
+                            .flex_shrink_0()
+                            .text_color(colors.muted_foreground),
+                        )
+                });
+                let body = is_open.then(|| {
+                    div()
+                        .id(SharedString::from(format!("queued-body-{run_id}")))
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .when(is_folded, |body| {
+                            body.max_h(px(384.)).overflow_y_scroll().px_3().pb_2()
+                        })
+                        .when(!words.is_empty(), |body| body.child(words.clone()))
+                        .children(names.into_iter().map(|name| {
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_size(small)
+                                .text_color(colors.secondary_label)
+                                .child(Icon::new(IconName::Paperclip).size(px(12.)))
+                                .child(div().min_w_0().truncate().child(name))
+                        }))
+                });
+                div()
+                    .min_w_0()
                     .max_w(relative(0.8))
-                    .px_3()
-                    .py_2()
+                    .flex()
+                    .flex_col()
                     .rounded(sizes.radius_2xl)
                     .border_1()
                     .border_dashed()
                     .border_color(if is_editing {
                         colors.primary.opacity(0.6)
+                    } else if is_guest {
+                        colors.guest.opacity(0.5)
                     } else {
                         colors.muted_foreground.opacity(0.4)
                     })
@@ -274,20 +431,69 @@ impl Composer {
                         colors.muted_foreground
                     })
                     .text_sm()
-                    .when(!words.is_empty(), |bubble| bubble.child(words.clone()))
-                    .children(names.into_iter().map(|name| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_1()
-                            .text_size(small)
-                            .text_color(colors.secondary_label)
-                            .child(Icon::new(IconName::Paperclip).size(px(12.)))
-                            .child(div().min_w_0().truncate().child(name))
-                    })),
-            )
+                    .when(!is_folded, |bubble| bubble.px_3().py_2())
+                    .when(is_folded && is_open, |bubble| bubble.w_full())
+                    .children(head)
+                    .children(body)
+            })
             .child(actions)
             .into_any_element()
+    }
+
+    fn thread_title(&self, id: &str) -> Option<&str> {
+        let snapshot = self.shell.as_ref()?.snapshot.as_ref()?;
+        let thread = snapshot.threads.iter().find(|row| row.id() == id)?;
+        thread.str("title")
+    }
+
+    /// What stands before the buttons and shows under the pointer: the way to the sender and
+    /// when the message was written.
+    fn queued_meta(&self, run_id: &str, message: &Row, cx: &mut Context<Self>) -> Div {
+        let environment = self.environment_id().to_owned();
+        let sender = match author(message) {
+            Author::Agent(sender) => sender,
+            _ => None,
+        };
+        let open = sender.map(|thread| {
+            let route = format!("/{environment}/{thread}");
+            InlineButton::new(format!("queued-thread-{run_id}"), timeline::OPEN_THREAD)
+                .tone(InlineButtonTone::Muted)
+                .on_click(move |_, _, cx| crate::shell::navigate(route.clone(), cx))
+        });
+        let automation = message.str("scheduledTaskId").map(|task| {
+            let route =
+                format!("/settings/scheduled-tasks?environmentId={environment}&taskId={task}");
+            InlineButton::new(
+                format!("queued-automation-{run_id}"),
+                timeline::OPEN_AUTOMATION,
+            )
+            .tone(InlineButtonTone::Muted)
+            .on_click(move |_, _, cx| crate::shell::navigate(route.clone(), cx))
+        });
+        let format = Live::get(cx).and_then(|live| {
+            let held = live.preferences().values().get("timestampFormat")?;
+            held.as_str().map(str::to_owned)
+        });
+        let clock = Clock::new(format.as_deref().unwrap_or_default());
+        let time = message.str("createdAt").and_then(date_parse).map(|time| {
+            let full: SharedString = clock.full(time).into();
+            div()
+                .id(SharedString::from(format!("queued-time-{run_id}")))
+                .child(clock.day_aware(time, now_ms()))
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+        });
+        div()
+            .mr_1()
+            .px_1()
+            .flex()
+            .items_center()
+            .gap_2()
+            .opacity(0.)
+            .group_hover(group_of(run_id), |style| style.opacity(1.))
+            .in_focus(|style| style.opacity(1.))
+            .children(open)
+            .children(automation)
+            .children(time)
     }
 
     /// `ComposerStashBadge`: how many prompts are set aside, at the right above the box.

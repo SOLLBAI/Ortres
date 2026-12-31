@@ -501,3 +501,34 @@ fn a_setup_waits_for_its_own_installation_and_sign_in_page() {
         "Downloading 1.5 of 3.0 MB."
     );
 }
+
+#[test]
+fn a_project_keeps_only_what_differs_from_the_machine() {
+    use super::project::{override_entry, override_of};
+    let settings = json!({ "projectSettingsOverrides": { "p": {
+        "providerInstances": { "codex": { "enabled": false } },
+    } } });
+    assert_eq!(override_of(&settings, "p", "codex"), Some(false));
+    assert_eq!(override_of(&settings, "p", "cursor"), None);
+    assert_eq!(override_entry(&settings, "p", "codex", None), json!(null));
+    assert_eq!(
+        override_entry(&settings, "p", "cursor", Some(true)),
+        json!({ "providerInstances": {
+            "codex": { "enabled": false }, "cursor": { "enabled": true },
+        } })
+    );
+}
+
+#[test]
+fn a_generator_shows_the_mark_of_its_service() {
+    use super::generators::{brand, matches_model};
+    let of = |url| brand("openaiCompatible", url);
+    assert_eq!(of("https://openrouter.ai/api/v1"), "openrouter");
+    assert_eq!(of("https://api.llmgateway.io/v1"), "llmgateway");
+    assert_eq!(of("https://api.openai.com/v1"), "openai");
+    assert_eq!(of("http://localhost:11434/v1"), "ollama");
+    assert_eq!(of("https://notopenrouter.ai/v1"), "openaiCompatible");
+    assert_eq!(brand("anthropic", ""), "anthropic");
+    assert!(matches_model("meta/llama-3", "Llama 3", "llama"));
+    assert!(!matches_model("meta/llama-3", "Llama 3", "qwen"));
+}

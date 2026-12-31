@@ -8,6 +8,7 @@ mod drivers;
 mod editor;
 mod generators;
 mod models;
+mod project;
 mod rules;
 mod setup;
 pub mod strings;
@@ -64,6 +65,9 @@ pub struct ProvidersScreen {
     question: Option<Question>,
     can_write: bool,
     can_manage: bool,
+    /// The project whose provider switches show; `None` for all projects.
+    project: Option<String>,
+    projects: Vec<(String, String)>,
     refreshing: bool,
     updating: HashSet<String>,
     held: HashMap<String, bool>,
@@ -92,6 +96,8 @@ impl ProvidersScreen {
             question: None,
             can_write: true,
             can_manage: true,
+            project: None,
+            projects: Vec::new(),
             refreshing: false,
             updating: HashSet::new(),
             held: HashMap::new(),
@@ -119,6 +125,7 @@ impl ProvidersScreen {
     pub fn live(theme: Theme, cx: &mut Context<Self>) -> Self {
         let mut screen = Self::new(theme, ServerState::read(cx), ready_config(cx));
         screen.read_scopes(cx);
+        screen.projects = project::projects(cx);
         screen.follow_auth(cx);
         screen.follow_setup(cx);
         screen.live = Some(cx.observe_global::<Live>(|this, cx| {
@@ -133,7 +140,13 @@ impl ProvidersScreen {
             if auth_changed || setup_changed {
                 this.advance_setup(cx);
             }
-            if state == this.state && same && !auth_changed && !setup_changed {
+            let projects = project::projects(cx);
+            if state == this.state
+                && same
+                && !auth_changed
+                && !setup_changed
+                && projects == this.projects
+            {
                 return;
             }
             // A scan belongs to the machine it ran on.
@@ -148,6 +161,7 @@ impl ProvidersScreen {
                 this.generators = generators::Generators::default();
             }
             this.state = state;
+            this.projects = projects;
             if !same {
                 this.config = config;
             }
@@ -485,7 +499,8 @@ impl ProvidersScreen {
     fn list_row(&self, row: &Row, selected: bool, cx: &mut Context<Self>) -> AnyElement {
         let colors = &self.theme.colors;
         let live = rules::live_provider(self.config(), &row.id);
-        let enabled = row.enabled();
+        let enabled = self.enabled_in_scope(row);
+        let scoped = self.active_project().is_some();
         let status = rules::status(live, enabled);
         let attention = matches!(status.key, StatusKey::Error | StatusKey::Warning);
         let line = if self.is_updating(&row.id, live) {
@@ -574,10 +589,11 @@ impl ProvidersScreen {
                             ),
                     ),
             )
+            .children(self.override_marks(row, cx))
             .child(
                 Switch::new(format!("provider-enabled-{}", row.id))
                     .checked(enabled)
-                    .disabled(!self.can_manage || blocked)
+                    .disabled(!self.can_manage || blocked || (scoped && !self.can_write))
                     .aria_label(format!("Enable {}", row.name()))
                     .when_some(
                         blocked.then(|| rules::managed_by(self.config())),
@@ -585,6 +601,9 @@ impl ProvidersScreen {
                     )
                     .on_change(cx.listener(move |this, on: &bool, _, cx| {
                         let on = *on;
+                        if this.active_project().is_some() {
+                            return this.write_override(&id, Some(on), cx);
+                        }
                         this.edit(
                             &id,
                             |row| rules::with_field(&row.instance, "enabled", Some(json!(on))),
@@ -872,6 +891,7 @@ impl ProvidersScreen {
             .pt_6()
             .pb_12()
             .children(notice)
+            .children(self.scope_sentence(cx))
             .children(detected)
             .child(
                 div()

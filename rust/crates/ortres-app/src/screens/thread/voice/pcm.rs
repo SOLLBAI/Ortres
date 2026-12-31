@@ -147,6 +147,18 @@ impl Capture {
         self.samples.is_empty()
     }
 
+    /// The samples from `start` on, as the server reads them.
+    pub fn since(&self, start: usize) -> (Vec<u8>, usize) {
+        let new = self.samples.get(start..).unwrap_or_default();
+        let bytes = new.iter().flat_map(|sample| sample.to_le_bytes()).collect();
+        (bytes, self.samples.len())
+    }
+
+    /// The samples as they are, for playing them back.
+    pub fn take_samples(&mut self) -> Vec<f32> {
+        std::mem::take(&mut self.samples)
+    }
+
     /// The samples as the server reads them: little-endian 32-bit floats.
     pub fn take(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.samples)
@@ -174,9 +186,13 @@ pub fn options(preferences: &Value, server: &Value, project: Option<&str>) -> Va
     if !cue.is_empty() {
         options["speechCorrectionWord"] = json!(cue);
     }
-    let name = project.map(|it| it.split_whitespace().collect::<Vec<_>>().join(" "));
-    if let Some(name) = name.filter(|it| !it.is_empty() && it.chars().count() <= 50) {
-        options["speechHints"] = json!([name]);
+    let hints: Vec<String> = [cue, project.unwrap_or_default()]
+        .into_iter()
+        .map(|it| it.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|it| !it.is_empty() && it.chars().count() <= 50)
+        .collect();
+    if !hints.is_empty() {
+        options["speechHints"] = json!(hints);
     }
     options
 }
