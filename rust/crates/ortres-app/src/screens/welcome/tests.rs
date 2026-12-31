@@ -369,7 +369,7 @@ fn renders_the_recorded_pictures(cx: &mut TestAppContext) {
         for theme in [crate::theme::Theme::light(), crate::theme::Theme::dark()] {
             let opening = cx.update(|cx| {
                 crate::theme::apply_to_gpui_kit(&theme, cx);
-                cx.open_window(WindowOptions::default(), |window, cx| {
+                cx.open_window(WindowOptions::default(), move |window, cx| {
                     let view = recorded(picture, window, cx);
                     cx.new(|cx| gpui_kit::component::Root::new(view, window, cx))
                 })

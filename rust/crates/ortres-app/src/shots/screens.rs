@@ -108,7 +108,7 @@ fn marketplace_picture(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    crate::theme::apply_to_gpui_kit(theme, cx);
+    ortres_app::theme::apply_to_gpui_kit(theme, cx);
     screens::marketplace::recorded(picture, window, cx).into()
 }
 
@@ -273,7 +273,7 @@ fn welcome_picture(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
-    crate::theme::apply_to_gpui_kit(theme, cx);
+    ortres_app::theme::apply_to_gpui_kit(theme, cx);
     screens::welcome::recorded(picture, window, cx)
 }
 
