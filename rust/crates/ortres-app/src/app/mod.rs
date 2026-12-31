@@ -7,6 +7,7 @@
 
 pub mod instance;
 pub mod local_server;
+pub mod menu;
 pub mod own_server;
 mod start;
 pub mod tray;

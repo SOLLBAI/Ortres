@@ -595,7 +595,7 @@ impl MarketplaceView {
             .size_full()
             .bg(colors.background)
             .text_color(colors.foreground)
-            .text_size(Theme::installed(cx).typography.interface_size)
+            .text_size(rems(1.))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .when(!narrow, |page| page.child(self.nav(cx)))

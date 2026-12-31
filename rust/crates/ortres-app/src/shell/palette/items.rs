@@ -13,6 +13,8 @@ use ortres_shared::thread_links::{ScopedThreadRef, hosted_thread_link};
 use serde_json::Value;
 
 use super::strings;
+use crate::screens::add_project::Start;
+use crate::screens::add_project::model::HOSTS;
 use crate::screens::pull_requests::detail::model::relative_time;
 use crate::screens::search::SearchMode;
 use crate::screens::worktrees::rules::Origin;
@@ -24,6 +26,14 @@ use crate::shell::sidebar::search::{opens, pull_requests};
 const RECENT_THREADS: usize = 12;
 /// `ACTION_PREVIEW_LIMIT`.
 const ACTION_PREVIEW: usize = 6;
+/// `PRIMARY_ACTION_VALUES`: the actions that lead the list.
+const PRIMARY_ACTIONS: [&str; 5] = [
+    "action:new-thread",
+    "action:new-thread-in",
+    "action:new-project",
+    "action:add-project",
+    "action:clone-project",
+];
 
 /// Everything the items are made from.
 #[derive(Clone, Copy)]
@@ -78,7 +88,7 @@ pub enum Run {
     },
     OpenChanges,
     Search(SearchMode),
-    NewProject,
+    AddProject(Start),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -331,7 +341,7 @@ impl<'a> Source<'a> {
             "action:new-project",
             strings::NEW_PROJECT,
             IconName::FolderGit2,
-            Run::NewProject,
+            Run::AddProject(Start::New),
             &[
                 "new project",
                 "create project",
@@ -341,6 +351,43 @@ impl<'a> Source<'a> {
                 "git init",
             ],
         ));
+        actions.push(item(
+            "action:add-project",
+            strings::ADD_PROJECT,
+            IconName::FolderPlus,
+            Run::AddProject(Start::Folder),
+            &[
+                "open",
+                "folder",
+                "directory",
+                "browse",
+                "ssh",
+                "remote",
+                "machine",
+            ],
+        ));
+        let mut clone = item(
+            "action:clone-project",
+            strings::CLONE_REPOSITORY,
+            IconName::FolderGit2,
+            Run::AddProject(Start::Sources),
+            &[
+                "add project",
+                "clone",
+                "repository",
+                "repo",
+                "git",
+                "url",
+                "environment",
+            ],
+        );
+        clone.terms.extend(HOSTS.iter().flat_map(|host| {
+            let label = host.picker_label.to_lowercase();
+            let words = label.split(|letter: char| !letter.is_ascii_alphanumeric());
+            let words = words.filter(|word| !word.is_empty()).map(str::to_owned);
+            words.collect::<Vec<_>>()
+        }));
+        actions.push(clone);
         actions.push(item(
             "action:pull-requests",
             strings::OPEN_PULL_REQUESTS,
@@ -543,6 +590,10 @@ impl<'a> Source<'a> {
     /// The first few actions with a row that shows the rest, and the reverse.
     fn previewed_actions(&self, expanded: bool) -> Vec<Item> {
         let mut actions = self.actions();
+        actions.sort_by_key(|action| {
+            let rank = PRIMARY_ACTIONS.iter().position(|it| *it == action.value);
+            rank.unwrap_or(PRIMARY_ACTIONS.len())
+        });
         if actions.len() <= ACTION_PREVIEW {
             return actions;
         }

@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use gpui_kit::{Hsla, Pixels, Rgba, hsla, px, rgb};
+use gpui_kit::{Hsla, Pixels, Rems, Rgba, hsla, px, rems, rgb};
 
 /// The colours a new agent or team can take (`ROLE_COLORS`). They are stored with it.
 pub const AGENT_COLORS: [&str; 8] = [
@@ -170,14 +170,14 @@ pub struct Typography {
     pub interface_font_family: String,
     pub code_font_family: String,
     pub interface_size: Pixels,
-    pub prompt_size: Pixels,
+    pub prompt_size: Rems,
     pub prompt_touch_size: Pixels,
     pub code_size: Pixels,
     pub terminal_size: Pixels,
-    pub text_2xs: Pixels,
-    pub text_3xs: Pixels,
-    pub text_4xs: Pixels,
-    pub text_5xs: Pixels,
+    pub text_2xs: Rems,
+    pub text_3xs: Rems,
+    pub text_4xs: Rems,
+    pub text_5xs: Rems,
     pub line_height_2xs: f32,
     pub line_height_3xs: f32,
     pub line_height_4xs: f32,
@@ -211,14 +211,14 @@ impl Typography {
             interface_font_family: interface_family,
             code_font_family: code_family,
             interface_size: px(interface_size),
-            prompt_size: px(prompt_size),
+            prompt_size: rems(prompt_size / interface_size),
             prompt_touch_size: px(prompt_size.max(16.0)),
             code_size: px(code_size),
             terminal_size: px(terminal_size),
-            text_2xs: px(11.0),
-            text_3xs: px(10.0),
-            text_4xs: px(8.0),
-            text_5xs: px(7.0),
+            text_2xs: rems(0.6875),
+            text_3xs: rems(0.625),
+            text_4xs: rems(0.5),
+            text_5xs: rems(0.4375),
             line_height_2xs: 16.0,
             line_height_3xs: 14.0,
             line_height_4xs: 8.0,

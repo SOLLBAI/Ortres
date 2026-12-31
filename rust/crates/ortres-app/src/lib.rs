@@ -71,6 +71,7 @@ pub(crate) fn run(
         live::Live::start(&options, cx);
         teams::Teams::shared(cx);
         app::window::keep(cx);
+        app::menu::start(cx);
         app::tray::start(cx);
         if let Some(updates) = updates {
             app::update_offer::follow(updates, cx);

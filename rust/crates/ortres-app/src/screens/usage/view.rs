@@ -1509,7 +1509,7 @@ impl Render for UsageScreen {
             .size_full()
             .bg(self.theme.colors.background)
             .text_color(self.theme.colors.foreground)
-            .text_size(self.theme.typography.interface_size)
+            .text_size(rems(1.))
             .child(self.header(narrow, cx))
             .child(body)
             .children(dialog)

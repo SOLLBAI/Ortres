@@ -8,6 +8,7 @@ use super::draft::Notice;
 use super::popup::{Choice, Edge, PopupKind, anchored, step};
 use super::state::Composer;
 use super::strings as copy;
+use crate::screens::add_project;
 use crate::screens::thread::page::NewThread;
 use crate::theme::Theme;
 use crate::theme::wordmark::wordmark;
@@ -42,7 +43,9 @@ impl Composer {
             let add = Button::new("new-thread-add-project")
                 .label(copy::ADD_PROJECT)
                 .size(ButtonSize::Sm)
-                .on_click(|_, _, cx| crate::shell::navigate(copy::PROJECT_SETTINGS_PATH, cx));
+                .on_click(|_, window, cx| {
+                    add_project::open(add_project::Start::Folder, window, cx);
+                });
             return row.child(add).into_any_element();
         }
         let name = self

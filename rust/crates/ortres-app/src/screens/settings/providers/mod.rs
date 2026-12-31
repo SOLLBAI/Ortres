@@ -908,7 +908,7 @@ impl Render for ProvidersScreen {
             .size_full()
             .bg(self.theme.colors.background)
             .text_color(self.theme.colors.foreground)
-            .text_size(self.theme.typography.interface_size)
+            .text_size(rems(1.))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" {
                     this.close_dialogs(cx);

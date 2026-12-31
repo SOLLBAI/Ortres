@@ -1,9 +1,12 @@
 use core::prelude::v1::test;
 
+use gpui_kit::TestAppContext;
+use gpui_kit::component::WindowExt as _;
 use serde_json::{Value, json};
 
 use super::model::*;
-use super::{clones, strings};
+use super::{Start, clones, request, strings};
+use crate::open_app_window;
 
 fn recorded() -> Value {
     serde_json::from_str(include_str!("fixture.json")).unwrap_or(Value::Null)
@@ -175,4 +178,20 @@ fn a_running_clone_says_how_far_it_is() {
     );
     let stalled = json!({ "stage": "receiving", "detail": "2 MiB/s", "stalled": true });
     assert_eq!(clones::progress(&stalled), "Receiving objects · Stalled");
+}
+
+#[gpui_kit::test]
+fn the_dialog_opens_while_another_app_is_in_front(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let _opening = cx.update(open_app_window);
+    cx.run_until_parked();
+    let window = cx.update(|cx| cx.windows().into_iter().next());
+    let window = window.expect("the window is open");
+    gpui_kit::VisualTestContext::from_window(window, cx).deactivate_window();
+    assert!(cx.update(|cx| cx.active_window().is_none()));
+
+    cx.update(|cx| request(Start::Folder, cx));
+    cx.run_until_parked();
+    let is_open = window.update(cx, |_, window, cx| window.has_active_dialog(cx));
+    assert!(is_open.expect("the window is still open"));
 }

@@ -131,7 +131,7 @@ impl Render for TimelineView {
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
-            .text_size(theme.typography.interface_size)
+            .text_size(rems(1.))
             .text_color(theme.colors.foreground)
             .child(body)
             .children(self.notices(cx))
