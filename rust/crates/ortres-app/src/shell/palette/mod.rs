@@ -356,7 +356,9 @@ impl Palette {
                 // After the palette has given the focus back, or it would take it again.
                 window.defer(cx, move |window, cx| {
                     let context = cx.new(|cx| ThreadContext::new(&route, cx));
-                    ParallelWorktrees::open(context.read(cx), window, cx);
+                    context.update(cx, |context, cx| {
+                        ParallelWorktrees::open(context, window, cx)
+                    });
                 });
             }
             Run::Pin { project_id, pinned } => {

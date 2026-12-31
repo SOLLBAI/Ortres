@@ -368,7 +368,7 @@ impl SnoozeForm {
                             .option("days", strings::DAYS)
                             .aria_label(strings::UNIT)
                             .on_pick(move |chosen, _, cx| {
-                                let unit = match chosen.as_ref() {
+                                let unit = match AsRef::<str>::as_ref(chosen) {
                                     "minutes" => Unit::Minutes,
                                     "days" => Unit::Days,
                                     _ => Unit::Hours,
@@ -412,7 +412,7 @@ impl Render for SnoozeForm {
                 SegmentedTabs::new("snooze-mode", tabs, chosen)
                     .aria_label(strings::SCHEDULE_TYPE)
                     .on_change(move |chosen, _, cx| {
-                        let mode = if chosen.as_ref() == "duration" {
+                        let mode = if AsRef::<str>::as_ref(chosen) == "duration" {
                             Mode::Duration
                         } else {
                             Mode::Date

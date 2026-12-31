@@ -13,7 +13,6 @@ mod older;
 pub(crate) mod picker;
 mod rows;
 pub(crate) mod search;
-pub(crate) use actions::encode;
 mod snooze;
 mod strings;
 #[cfg(test)]
