@@ -23,6 +23,60 @@ use super::groups::{SCRATCH, group_order, groups};
 use super::icon::ProjectIcon;
 use super::model::{self, Section, Status, field};
 use super::search::{opens, pull_requests};
+use crate::screens::settings::providers::driver_label;
+
+fn providers_of(config: Option<&Value>) -> impl Iterator<Item = &Value> {
+    config
+        .and_then(|config| config.get("providers")?.as_array())
+        .into_iter()
+        .flatten()
+}
+
+/// `humanizeSlug`
+fn humanize(slug: &str) -> String {
+    let mut name = String::new();
+    let mut previous = ' ';
+    for next in slug.chars() {
+        let next = if matches!(next, '_' | '-') { ' ' } else { next };
+        if previous.is_lowercase() && next.is_uppercase() {
+            name.push(' ');
+            previous = ' ';
+        }
+        if previous.is_alphanumeric() || next == ' ' {
+            name.push(next);
+        } else {
+            name.extend(next.to_uppercase());
+        }
+        previous = next;
+    }
+    name.trim().to_owned()
+}
+
+/// `resolveProviderInstanceDisplayName`: a provider without a name of its own goes by its
+/// harness, or by its id where it is not the harness's first.
+pub fn instance_name(provider: &Value) -> Option<String> {
+    let id = field(provider, "instanceId")?;
+    let driver = field(provider, "driver")?;
+    let own = field(provider, "displayName")
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    let known = driver_label(driver);
+    let kind = if known == driver {
+        humanize(driver)
+    } else {
+        known.to_owned()
+    };
+    if let Some(own) = own.filter(|own| *own != kind) {
+        return Some(own.to_owned());
+    }
+    if id != driver {
+        let name = humanize(id);
+        if !name.is_empty() {
+            return Some(name);
+        }
+    }
+    Some(own.map_or(kind, str::to_owned))
+}
 
 /// The server settings the list reads (`ServerConfig`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -60,13 +114,10 @@ impl Settings {
         Self {
             loaded: config.is_some(),
             hidden_tags,
-            providers: config
-                .and_then(|config| config.get("providers")?.as_array())
-                .into_iter()
-                .flatten()
+            providers: providers_of(config)
                 .filter_map(|provider| {
                     let id = field(provider, "instanceId")?;
-                    Some((id.to_owned(), field(provider, "displayName")?.to_owned()))
+                    Some((id.to_owned(), instance_name(provider)?))
                 })
                 .collect(),
             drivers: config
@@ -108,6 +159,9 @@ pub struct ThreadRow {
     /// `null` until the provider list is known.
     pub provider: Option<String>,
     pub driver: Option<String>,
+    /// The provider instance, and the name its session gave.
+    pub instance: Option<String>,
+    pub session_provider: Option<String>,
     pub section: Section,
     pub status: Status,
     pub unread: bool,
@@ -198,6 +252,21 @@ pub struct List {
     pub next_wake_ms: Option<i64>,
     /// Changes whenever the server's older counts can have.
     pub older_key: u64,
+}
+
+impl ThreadRow {
+    /// Names the provider from `config`, the settings of the environment the thread is on.
+    pub fn name_provider(&mut self, config: &Value) {
+        let Some(instance) = self.instance.as_deref() else {
+            return;
+        };
+        let provider = providers_of(Some(config))
+            .find(|provider| field(provider, "instanceId") == Some(instance));
+        self.provider = provider
+            .and_then(instance_name)
+            .or_else(|| self.session_provider.clone());
+        self.driver = provider.and_then(|provider| field(provider, "driver").map(str::to_owned));
+    }
 }
 
 /// `isOlderSettledThreadShell`, for a row the sidebar lists.
@@ -335,6 +404,9 @@ struct Builder<'a> {
 impl Builder<'_> {
     fn row(&self, thread: &Row, section: Section) -> ThreadRow {
         let request = self.requests.get(thread.id()).copied();
+        let session_provider = thread
+            .get("runtime")
+            .and_then(|runtime| field(runtime, "providerName"));
         let instance = thread
             .get("runtime")
             .and_then(|runtime| field(runtime, "providerInstanceId"))
@@ -372,8 +444,12 @@ impl Builder<'_> {
                 .str("title")
                 .unwrap_or_default()
                 .replace(['\n', '\r'], " "),
-            provider: instance.and_then(|id| self.providers.get(id).cloned()),
+            provider: instance
+                .and_then(|id| self.providers.get(id).cloned())
+                .or_else(|| session_provider.map(str::to_owned)),
             driver: instance.and_then(|id| self.drivers.get(id).cloned()),
+            instance: instance.map(str::to_owned),
+            session_provider: session_provider.map(str::to_owned),
             section,
             status: model::row_status(thread, request),
             unread: model::has_unseen_completion(thread),

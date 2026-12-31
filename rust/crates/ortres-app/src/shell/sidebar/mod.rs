@@ -345,6 +345,14 @@ impl SidebarView {
             ),
             None => List::default(),
         };
+        // Another machine has providers of its own.
+        for entry in &mut self.list.entries {
+            if let list::Entry::Thread { row, .. } = entry
+                && let Some(config) = self.sources.config_of(&row.id)
+            {
+                row.name_provider(config);
+            }
+        }
         let rows: HashSet<String> = self.list.entries.iter().map(rows::entry_key).collect();
         self.focus.retain(|key, _| rows.contains(key));
         let shown = &rows;

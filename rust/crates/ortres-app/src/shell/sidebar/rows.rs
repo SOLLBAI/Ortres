@@ -48,6 +48,8 @@ pub(super) fn entry_key(entry: &Entry) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Muted,
+    /// How old a thread is (`text-secondary-label`).
+    Age,
     Info,
     Warning,
     Guest,
@@ -60,6 +62,7 @@ impl Tone {
         let colors = &theme.colors;
         match self {
             Self::Muted => colors.sidebar_muted_foreground,
+            Self::Age => colors.sidebar_secondary_label,
             Self::Info => colors.info_foreground,
             Self::Warning => colors.warning_foreground,
             Self::Guest => colors.guest_foreground,
@@ -108,7 +111,7 @@ pub fn trailing_label(row: &ThreadRow, now_ms: i64) -> (String, Tone) {
             _ => format!("{}d", minutes / (24 * 60)),
         }
     });
-    (label, Tone::Muted)
+    (label, Tone::Age)
 }
 
 fn dot_color(dot: Dot, theme: &Theme) -> Hsla {
