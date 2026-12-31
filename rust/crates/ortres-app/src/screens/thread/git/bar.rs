@@ -803,18 +803,17 @@ impl BranchBar {
                             }))
                     }),
             )
-            .when_some(branch, |area, branch| {
-                area.context_menu(move |menu, _, _| {
-                    let branch = branch.clone();
-                    menu.item(
-                        PopupMenuItem::new(strings::COPY_BRANCH)
-                            .icon(IconName::Copy)
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(ClipboardItem::new_string(branch.clone()));
-                            }),
-                    )
-                })
-                .into_any_element()
+            .context_menu(move |menu, _, _| {
+                let Some(branch) = branch.clone() else {
+                    return menu;
+                };
+                menu.item(
+                    PopupMenuItem::new(strings::COPY_BRANCH)
+                        .icon(IconName::Copy)
+                        .on_click(move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(branch.clone()));
+                        }),
+                )
             })
     }
 }
