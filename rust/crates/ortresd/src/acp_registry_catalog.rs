@@ -180,7 +180,7 @@ impl AcpRegistryCatalog {
     ) -> Result<Value, Failure> {
         let index = match self.recent_index(now_ms).await {
             Some(index) => index,
-            None => self.cached_index(node).await?,
+            None => self.cached_index().await?,
         };
         let host = self
             .host(node, &index)
@@ -268,10 +268,7 @@ impl AcpRegistryCatalog {
     }
 
     /// After a failed download. The next request downloads again, as this index is not kept.
-    async fn cached_index(&self, node: &NodeCalls) -> Result<Index, Failure> {
-        if !node.answers_here() {
-            return Err(hand_back_because(HandBack::Io));
-        }
+    async fn cached_index(&self) -> Result<Index, Failure> {
         let cache_file = self.cache_file.clone();
         let cached = tokio::task::spawn_blocking(move || {
             decode_index(&std::fs::read_to_string(cache_file).ok()?)
@@ -312,11 +309,9 @@ impl AcpRegistryCatalog {
         let agent_root = self.tools_dir.join(&agent_id);
         let node = node.clone();
         tokio::spawn(async move {
-            let is_alone = node.answers_here();
             let lease = NodeLease::ask(&node, &UNINSTALL_TAGS, json!({ "agentId": agent_id }));
             let lease = match lease.await {
                 Ok(lease) => lease,
-                Err(_) if !is_alone => return Err(hand_back_because(HandBack::Lease)),
                 Err(refusal) => return not_removed(&agent_id, &refusal),
             };
             let held = lease.held.clone();
@@ -332,10 +327,10 @@ impl AcpRegistryCatalog {
             lease.release().await;
             match removed {
                 Ok(Ok(removed)) => Ok(json!({ "agentId": agent_id, "removed": removed })),
-                Ok(Err(failed)) if is_alone => Err(prepare::failure(&install::install_failed(
-                    format!("{failed} ACP Registry agent {agent_id}."),
-                ))),
-                _ => Err(hand_back_because(HandBack::Io)),
+                Ok(Err(failed)) => Err(prepare::failure(&install::install_failed(format!(
+                    "{failed} ACP Registry agent {agent_id}."
+                )))),
+                Err(_) => Err(hand_back_because(HandBack::Io)),
             }
         })
         .await

@@ -2,6 +2,7 @@
 
 //! `TaskFolders.testkit.ts`: the service and its record over real Git.
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::future::Future;
 use std::path::Path;
 use std::sync::{Arc, Mutex};

@@ -11,6 +11,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::Row;
 use ortres_client::timeline::{Fold, FoldLabel};
+use ortres_shared::prompt_links::prompt_link;
 use serde_json::Value;
 
 use super::clock::working_for;
@@ -332,6 +333,12 @@ impl TimelineView {
             RowKind::Agents(agents) => self.agents(row, agents, cx),
             RowKind::Agent(agent) => self.agent(row, agent, cx),
             RowKind::Live(label) => self.live(&row.key, label),
+            RowKind::Approval(approval) => match &self.composer {
+                Some(composer) => {
+                    composer.update(cx, |composer, cx| composer.own_approval(approval, cx))
+                }
+                None => return Empty.into_any_element(),
+            },
         };
         // The space that `WorkLogBlock` leaves below a part of the log.
         let is_nested = matches!(&row.kind, RowKind::Step(step) if step.nested);
@@ -535,6 +542,7 @@ impl TimelineView {
             .items_center()
             .gap_2()
             .h_6()
+            .text_xs()
             .opacity(0.)
             .group_hover(group, |style| style.opacity(1.))
             .in_focus(|style| style.opacity(1.))
@@ -684,10 +692,32 @@ impl TimelineView {
                 .tone(InlineButtonTone::Muted)
                 .on_click(cx.listener(move |this, _, _, cx| this.open_thread(None, &thread, cx)))
         });
+        let task = matches!(author, Author::Automation)
+            .then(|| row.item.str("scheduledTaskId"))
+            .flatten()
+            .filter(|_| is_open)
+            .map(str::to_owned);
+        let automation = task.map(|task| {
+            InlineButton::new(id(&row.key, "automation"), strings::OPEN_AUTOMATION)
+                .tone(InlineButtonTone::Muted)
+                .on_click(cx.listener(move |this, _, _, cx| this.open_automation(&task, cx)))
+        });
+        let link = prompt_link(row.whole_text()).map(|link| {
+            IconButton::new(id(&row.key, "prompt-link"), IconName::Link)
+                .label(strings::COPY_PROMPT_LINK)
+                .tooltip(strings::COPY_PROMPT_LINK)
+                .variant(ButtonVariant::GhostMuted)
+                .size(ButtonSize::IconXs)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                })
+        });
         let actions = Self::actions(group.clone())
             .children(open)
+            .children(automation)
             .children(self.timestamp(row))
-            .child(self.copy_button(row));
+            .child(self.copy_button(row))
+            .children(link);
         // Between messages of one person the actions stand beside the message, where they fit.
         let is_floating = around.own_after && self.width >= FLOATING_ACTIONS;
         let (beside, below) = if is_floating {
@@ -923,13 +953,14 @@ impl TimelineView {
         let frame = div().rounded(radius).overflow_hidden();
         if let [(file, name)] = pictures[..] {
             return Some(match self.picture(file, cx) {
-                Picture::Ready(image) => frame.child(
-                    img(image)
+                Picture::Ready(image) => {
+                    let picture = img(image)
                         .h(PICTURE_HEIGHT)
                         .min_w(px(96.))
                         .max_w_full()
-                        .object_fit(ObjectFit::Contain),
-                ),
+                        .object_fit(ObjectFit::Contain);
+                    frame.child(enlarging(file, name, &files_of(&pictures), picture, cx))
+                }
                 other => frame.child(self.no_picture(&other, name).h(PICTURE_HEIGHT).w(px(256.))),
             });
         }
@@ -943,6 +974,7 @@ impl TimelineView {
         };
         let half = (PICTURES_WIDTH - px(1.)) / 2.;
         let mut cells = Vec::new();
+        let files = files_of(&pictures);
         for (at, (file, name)) in pictures.into_iter().enumerate() {
             let is_wide = count % 2 == 1 && at + 1 == count;
             let cell = div()
@@ -952,7 +984,8 @@ impl TimelineView {
                 .bg(colors.background);
             cells.push(match self.picture(file, cx) {
                 Picture::Ready(image) => {
-                    cell.child(img(image).size_full().object_fit(ObjectFit::Cover))
+                    let picture = img(image).size_full().object_fit(ObjectFit::Cover);
+                    cell.child(enlarging(file, name, &files, picture, cx).size_full())
                 }
                 other => cell.child(self.no_picture(&other, name).size_full()),
             });
@@ -1118,6 +1151,33 @@ fn file_size(bytes: u64) -> String {
         unit = next;
     }
     format!("{} {unit}", scaled(value))
+}
+
+fn files_of(pictures: &[(&str, &str)]) -> Vec<(String, String)> {
+    let owned = pictures
+        .iter()
+        .map(|(file, name)| ((*file).to_owned(), (*name).to_owned()));
+    owned.collect()
+}
+
+/// `picture`, which a click shows large.
+fn enlarging(
+    file: &str,
+    name: &str,
+    files: &[(String, String)],
+    picture: Img,
+    cx: &mut Context<TimelineView>,
+) -> Stateful<Div> {
+    let (id, files) = (file.to_owned(), files.to_vec());
+    div()
+        .id(SharedString::from(format!("picture-{file}")))
+        .cursor_pointer()
+        .role(Role::Button)
+        .aria_label(format!("Preview {name}"))
+        .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.view_picture(&files, &id, window, cx);
+        }))
+        .child(picture)
 }
 
 #[cfg(test)]

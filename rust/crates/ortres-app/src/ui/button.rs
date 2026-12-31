@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
-use gpui_kit::component::button::{
-    Button as KitButton, ButtonVariant as KitButtonVariant, ButtonVariants as _,
-};
+use gpui_kit::component::button::{Button as KitButton, ButtonCustomVariant, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use crate::theme::Theme;
 
 /// A button style from the web app's `Button`.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -161,13 +161,29 @@ impl Button {
         self
     }
 
-    fn apply_variant(mut button: KitButton, variant: ButtonVariant) -> KitButton {
-        button = match variant {
+    /// Muted words that take the text colour, or that of danger, under the pointer.
+    fn muted_ghost(variant: ButtonVariant, cx: &App) -> ButtonCustomVariant {
+        let colors = Theme::installed(cx).colors;
+        let hover = if variant == ButtonVariant::GhostDestructive {
+            colors.destructive
+        } else {
+            colors.foreground
+        };
+        ButtonCustomVariant::new(cx)
+            .foreground(colors.muted_foreground)
+            .hover_foreground(hover)
+            .hover(colors.accent)
+            .active(colors.accent)
+    }
+
+    fn apply_variant(button: KitButton, variant: ButtonVariant, cx: &App) -> KitButton {
+        match variant {
             ButtonVariant::Default => button.primary(),
             ButtonVariant::Destructive => button.danger(),
             ButtonVariant::DestructiveOutline => button.danger().outline(),
-            ButtonVariant::Ghost | ButtonVariant::GhostMuted | ButtonVariant::GhostDestructive => {
-                button.ghost()
+            ButtonVariant::Ghost => button.ghost(),
+            ButtonVariant::GhostMuted | ButtonVariant::GhostDestructive => {
+                button.custom(Self::muted_ghost(variant, cx))
             }
             ButtonVariant::Glass | ButtonVariant::Overlay => button.secondary(),
             ButtonVariant::Link => button.link(),
@@ -175,18 +191,14 @@ impl Button {
             ButtonVariant::Outline => button.secondary().outline(),
             ButtonVariant::Secondary => button.secondary(),
             ButtonVariant::WarningOutline => button.warning().outline(),
-        };
-        if matches!(variant, ButtonVariant::GhostMuted) {
-            button = button.with_variant(KitButtonVariant::Text);
         }
-        button
     }
 }
 
 impl RenderOnce for Button {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut button = KitButton::new(ElementId::Name(self.id));
-        button = Self::apply_variant(button, self.variant)
+        button = Self::apply_variant(button, self.variant, cx)
             .with_size(self.size.kit_size())
             .disabled(self.disabled)
             .loading(self.loading);
@@ -288,13 +300,15 @@ pub enum InlineTouchTarget {
     Padded,
 }
 
-/// A text button that behaves like the web app's `InlineButton`.
+/// A text button that behaves like the web app's `InlineButton`: it takes the size of the text
+/// around it.
 #[derive(IntoElement)]
 pub struct InlineButton {
     id: SharedString,
     label: SharedString,
     tone: InlineButtonTone,
     touch_target: InlineTouchTarget,
+    icon: Option<Icon>,
     disabled: bool,
     on_click: Option<ClickHandler>,
 }
@@ -306,6 +320,7 @@ impl InlineButton {
             label: label.into(),
             tone: InlineButtonTone::Default,
             touch_target: InlineTouchTarget::None,
+            icon: None,
             disabled: false,
             on_click: None,
         }
@@ -318,6 +333,11 @@ impl InlineButton {
 
     pub fn touch_target(mut self, touch_target: InlineTouchTarget) -> Self {
         self.touch_target = touch_target;
+        self
+    }
+
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
         self
     }
 
@@ -335,9 +355,6 @@ impl InlineButton {
     }
 
     fn color(&self, cx: &App) -> Hsla {
-        if self.disabled {
-            return cx.theme().muted_foreground.opacity(0.5);
-        }
         match self.tone {
             InlineButtonTone::Default | InlineButtonTone::Picker => cx.theme().foreground,
             InlineButtonTone::Muted => cx.theme().muted_foreground,
@@ -349,19 +366,45 @@ impl InlineButton {
 impl RenderOnce for InlineButton {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let color = self.color(cx);
+        let foreground = cx.theme().foreground;
+        let ring = BoxShadow {
+            color: cx.theme().ring,
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(2.),
+            inset: false,
+        };
+        let is_muted = self.tone == InlineButtonTone::Muted;
         let mut element = div()
             .id(ElementId::Name(self.id))
+            .role(Role::Button)
+            .aria_label(self.label.clone())
+            .flex_none()
             .flex()
             .items_center()
-            .gap_1()
-            .text_sm()
+            .gap(px(2.))
+            .rounded(Theme::installed(cx).sizes.radius_sm)
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
             .text_color(color)
             .when(self.touch_target == InlineTouchTarget::Padded, |this| {
                 this.px_2().py_1()
             })
+            .when(self.disabled, |this| this.opacity(0.64))
             .when(!self.disabled, |this| {
-                this.hover(|style| style.text_color(cx.theme().foreground))
+                this.tab_index(0)
+                    .cursor_pointer()
+                    .hover(move |style| {
+                        let style = style.text_decoration_1();
+                        if is_muted {
+                            style.text_color(foreground)
+                        } else {
+                            style
+                        }
+                    })
+                    .focus_visible(move |style| style.shadow(vec![ring.clone()]))
             })
+            .children(self.icon.map(|icon| icon.size(px(12.))))
             .child(self.label);
         if let Some(handler) = self.on_click
             && !self.disabled

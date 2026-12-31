@@ -13,13 +13,12 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::{Algorithm, Rest, negotiate, serve};
+use super::{Algorithm, negotiate, serve};
 use crate::assets::asset_access::contracts::AssetResource;
 use crate::assets::asset_access::issue_asset_url::IssueAssetUrlInput;
 use crate::assets::asset_access::resolve_canonical_file::{AssetFileSystem, AssetFiles};
 use crate::assets::asset_access::{AssetAccess, GetTurnItem};
 use crate::assets::{asset_signer, native_app_icon_resolver, workspace_preview_revisions};
-use crate::auth_server_secret_store::SecretStoreError;
 use crate::auth_utils::base64_url_encode;
 use crate::project::project_favicon_resolver::ProjectFaviconResolver;
 use crate::project::t3_project_file_loader;
@@ -142,13 +141,7 @@ impl Fixture {
     }
 
     async fn request(&self, method: Method, path: &str) -> Option<Response<Body>> {
-        serve(&self.access, Rest::Node, &method, path, &HeaderMap::new()).await
-    }
-
-    async fn get_without_node(&self, path: &str) -> Response<Body> {
-        let rest = Rest::Here(None);
-        let answer = serve(&self.access, rest, &Method::GET, path, &HeaderMap::new()).await;
-        answer.unwrap()
+        serve(&self.access, None, &method, path, &HeaderMap::new()).await
     }
 
     async fn get(&self, path: &str) -> Option<Response<Body>> {
@@ -164,13 +157,13 @@ async fn body(response: Response<Body>) -> Vec<u8> {
 }
 
 async fn assert_not_found(response: Option<Response<Body>>, path: &str) {
-    let response = response.unwrap_or_else(|| panic!("left to Node: {path}"));
+    let response = response.unwrap_or_else(|| panic!("not answered: {path}"));
     assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
     assert_eq!(body(response).await, b"Not Found", "{path}");
 }
 
 #[tokio::test]
-async fn leaves_other_methods_and_paths_to_node() {
+async fn leaves_other_methods_and_paths_to_other_routes() {
     let fixture = fixture();
     let url = fixture.media_url().await;
     for method in [Method::POST, Method::PUT, Method::DELETE, Method::OPTIONS] {
@@ -186,7 +179,7 @@ async fn leaves_other_methods_and_paths_to_node() {
 }
 
 #[tokio::test]
-async fn leaves_a_path_that_new_url_would_rewrite_to_node() {
+async fn leaves_a_path_that_new_url_would_rewrite_to_other_routes() {
     let fixture = fixture();
     let url = fixture.media_url().await;
     let (folder, name) = url.rsplit_once('/').unwrap();
@@ -220,26 +213,6 @@ async fn answers_not_found_for_a_url_that_opens_nothing() {
 }
 
 #[tokio::test]
-async fn leaves_what_only_node_can_open_to_node() {
-    let fixture = fixture();
-    let project = text(Path::new(&fixture.root).join("project"));
-    fixture.write("project/page.html", "<p>page</p>");
-    for claims in [
-        json!({ "kind": "github-media", "url": "https://github.com/a.png", "cwd": project }),
-        json!({ "kind": "native-app-icon",
-            "app": { "_tag": "app-id", "appId": "com.example.a" } }),
-        json!({ "kind": "tool-output-image", "threadId": "thread-1", "itemId": "unread",
-            "index": 0 }),
-        // A page another process issued.
-        json!({ "kind": "workspace-file", "workspaceRoot": project, "baseRelativePath": ".",
-            "entryFileName": "page.html" }),
-    ] {
-        let path = fixture.signed(claims.clone());
-        assert!(fixture.get(&path).await.is_none(), "{claims}");
-    }
-}
-
-#[tokio::test]
 async fn opens_what_node_would_when_there_is_none() {
     let fixture = fixture();
     let project = text(Path::new(&fixture.root).join("project"));
@@ -248,7 +221,7 @@ async fn opens_what_node_would_when_there_is_none() {
         "baseRelativePath": ".", "entryFileName": "page.html" });
     // Its name has to be the page's.
     let page = fixture.signed(page).replace("/file.png", "/page.html");
-    let answer = fixture.get_without_node(&page).await;
+    let answer = fixture.get(&page).await.unwrap();
     assert_eq!(answer.status(), StatusCode::OK);
     assert!(body(answer).await.starts_with(b"<p>page</p>"));
     for claims in [
@@ -258,23 +231,10 @@ async fn opens_what_node_would_when_there_is_none() {
         json!({ "kind": "tool-output-image", "threadId": "thread-1", "itemId": "unread",
             "index": 0 }),
     ] {
-        let answer = fixture
-            .get_without_node(&fixture.signed(claims.clone()))
-            .await;
+        let answer = fixture.get(&fixture.signed(claims.clone())).await;
+        let answer = answer.unwrap();
         assert_eq!(answer.status(), StatusCode::NOT_FOUND, "{claims}");
     }
-}
-
-#[tokio::test]
-async fn leaves_every_url_to_node_when_the_signing_key_is_unreadable() {
-    let mut fixture = fixture();
-    let url = fixture.media_url().await;
-    fixture.access.signer = asset_signer::layer(|_, _| {
-        Err(SecretStoreError::Name {
-            resource: "secret asset-access-signing-key".to_owned(),
-        })
-    });
-    assert!(fixture.get(&url).await.is_none());
 }
 
 #[tokio::test]

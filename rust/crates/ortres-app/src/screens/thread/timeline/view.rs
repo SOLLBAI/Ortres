@@ -23,12 +23,15 @@ use super::images::Images;
 use super::rows::{Edit, RowKind, Rows, TimelineRow};
 use super::texts::Texts;
 use super::tools::detail::{Fetch, Fetched};
+use super::visits::Visits;
 use super::words::I18n;
 use super::{status, strings};
 use crate::live::{self, Live};
+use crate::screens::thread::composer::state::Composer;
 use crate::screens::thread::find::FindMatch;
 use crate::screens::thread::find::minimap::Minimap;
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::requests::ApprovalsShown;
 use crate::shell::navigate;
 use crate::theme::Theme;
 use crate::ui::markdown::{MarkdownLinkKind, MarkdownOptions, markdown_extensions};
@@ -55,7 +58,7 @@ pub(super) enum WorkLoad {
 
 pub struct TimelineView {
     context: Option<Entity<ThreadContext>>,
-    _subscriptions: Vec<Subscription>,
+    pub(super) _subscriptions: Vec<Subscription>,
     pub(in crate::screens::thread) theme: Rc<Theme>,
     pub(super) focus: FocusHandle,
     pub(in crate::screens::thread) rows: Rows,
@@ -76,6 +79,7 @@ pub struct TimelineView {
     pub(super) details: HashMap<Fetch, Fetched>,
     pub(super) work: HashMap<String, WorkLoad>,
     pub(super) images: Images,
+    pub(super) visits: Visits,
     pub(super) open_messages: HashSet<Arc<str>>,
     pub(in crate::screens::thread) minimap: Minimap,
     pub(super) matched: Option<FindMatch>,
@@ -85,6 +89,9 @@ pub struct TimelineView {
     revealing: Option<String>,
     pub(super) forking: Option<String>,
     pub(super) problem: Option<String>,
+    /// Answers the approval rows.
+    pub(super) composer: Option<Entity<Composer>>,
+    approvals: ApprovalsShown,
     sync_status: Option<DelayedStatusState<String>>,
     sync_wait: Option<Task<()>>,
     /// Moves the time on the row that says how long the agent works.
@@ -178,12 +185,39 @@ impl TimelineView {
             revealing: None,
             forking: None,
             problem: None,
+            composer: None,
+            approvals: ApprovalsShown::default(),
+            visits: Visits::default(),
             sync_status: None,
             sync_wait: None,
             timer: None,
         };
         view.read_links(cx);
         view
+    }
+
+    /// Lets `composer`, which shows the same thread, answer the approvals.
+    pub fn answer_with(&mut self, composer: Entity<Composer>, cx: &mut Context<Self>) {
+        self._subscriptions
+            .push(cx.observe(&composer, |this, _, cx| this.follow_composer(cx)));
+        self.composer = Some(composer);
+        self.follow_composer(cx);
+    }
+
+    /// The composer changes with each typed letter; the rows care about little of it.
+    fn follow_composer(&mut self, cx: &mut Context<Self>) {
+        let Some(composer) = &self.composer else {
+            return;
+        };
+        let shown = composer.read(cx).approvals_shown(cx);
+        if shown == self.approvals {
+            return;
+        }
+        if self.rows.hold(&shown.held) {
+            self.sync(cx);
+        }
+        self.approvals = shown;
+        cx.notify();
     }
 
     /// Links in messages are read from the workspace.
@@ -219,6 +253,16 @@ impl TimelineView {
         let snapshot = shell.as_ref().and_then(|shell| shell.snapshot.as_ref());
         let state = state.unwrap_or_else(|| Arc::clone(&self.shown));
         self.show(state, snapshot, cx);
+        self.visit(cx);
+    }
+
+    #[cfg(test)]
+    pub(in crate::screens::thread) fn show_recorded(
+        &mut self,
+        state: Arc<ThreadState>,
+        cx: &mut Context<Self>,
+    ) {
+        self.show(state, None, cx);
     }
 
     pub(super) fn show(
@@ -532,6 +576,16 @@ impl TimelineView {
         if let Some(environment) = environment {
             navigate(format!("/{environment}/{id}"), cx);
         }
+    }
+
+    pub(super) fn open_automation(&mut self, task: &str, cx: &mut App) {
+        let own = self.context.as_ref().map(|context| context.read(cx));
+        let environment = own.and_then(|context| context.environment_id());
+        let environment = environment.unwrap_or_default().to_owned();
+        navigate(
+            format!("/settings/scheduled-tasks?environmentId={environment}&taskId={task}"),
+            cx,
+        );
     }
 
     pub(super) fn open_panel(&mut self, tab: PanelTab, cx: &mut App) {

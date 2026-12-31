@@ -9,7 +9,7 @@ import * as NodeReadline from "node:readline";
 
 const UPDATE = "server.updateServer";
 const UPDATE_WITH_PROGRESS = "server.updateServerWithProgress";
-const windows = process.platform === "win32";
+const windows = NodePath.sep === "\\";
 
 /** Asks for the update of a stream, and answers its events and how it ended. */
 function progressOf(client, payload) {
@@ -75,7 +75,8 @@ async function startReleases(folder, answers) {
   for (const [version, answer] of Object.entries(answers)) {
     const archive = makeArchive(folder, version, answer);
     const digest = NodeCrypto.hash("sha256", NodeFS.readFileSync(archive));
-    const name = `t3-${version}-${process.platform}-${process.arch}.${windows ? "zip" : "tar.gz"}`;
+    // oxlint-disable-next-line t3code/no-global-process-runtime -- a script with no Effect runtime
+    const name = `t3-${version}-${NodeOS.platform()}-${NodeOS.arch()}.${windows ? "zip" : "tar.gz"}`;
     files.set(`/v${version}/SHA256SUMS`, Buffer.from(`${digest}  ${name}\n`));
     files.set(`/v${version}/${name}`, archive);
   }
@@ -108,7 +109,7 @@ async function startReleases(folder, answers) {
 /** The updates of a server that a service launcher started, over a fake launcher and release. */
 export const serviceUpdateFlow = {
   name: "service-update",
-  async run({ backend: { backend }, startPeer, repoRoot }, record) {
+  async run({ startPeer, repoRoot }, record) {
     const { version } = JSON.parse(
       NodeFS.readFileSync(NodePath.join(repoRoot, "apps/server/package.json"), "utf8"),
     );
@@ -124,7 +125,7 @@ export const serviceUpdateFlow = {
       NodeFS.writeFileSync(preload, PRELOAD);
       server = await startPeer({
         // Only Node's own process can have the launcher's channel.
-        backend: backend === "node" ? "node" : "t3",
+        backend: "node",
         launcher: true,
         prepare: () => ({
           env: {
@@ -208,9 +209,9 @@ const state = (status, extra = {}) => ({
 /** The updates of a server that the desktop app started, over a fake app. */
 export const desktopUpdateFlow = {
   name: "desktop-update",
-  async run({ backend: { backend }, startPeer }, record) {
+  async run({ startPeer }, record) {
     const server = await startPeer({
-      backend: backend === "node" ? "node" : "desktop",
+      backend: "node",
       desktopHost: true,
     });
     try {

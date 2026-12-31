@@ -6,8 +6,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use futures::FutureExt as _;
-use ortres_protocol::{Failure, Router};
+use ortres_protocol::Failure;
 use ortres_shared::host_process;
 use serde_json::{Value, json};
 
@@ -25,9 +24,6 @@ pub static SECRETS: OnceLock<Arc<SecretHost>> = OnceLock::new();
 
 pub const CHECK: &str = "server.checkSecretSource";
 pub const CHECK_SCOPE: &str = "settings:write";
-
-const READ: &str = "internal.secrets.read";
-const INVALIDATE: &str = "internal.secrets.invalidate";
 
 /// Rebuilds and probes the provider instances that read a secret, which Node runs.
 const APPLY: &str = "applySecret";
@@ -103,24 +99,6 @@ impl SecretHost {
         let mut sent = self.sent.lock().unwrap_or_else(PoisonError::into_inner);
         *sent = Some(json!({ "secretProviders": providers }));
     }
-
-    async fn read(&self, payload: &Value) -> Option<Value> {
-        let references = references(payload.get("references")?)?;
-        let fresh = payload.get("fresh")?.as_bool()?;
-        let providers = payload.get("secretProviders")?;
-        providers.is_object().then_some(())?;
-        self.remember(providers);
-        Some(json!(self.resolver.read(&references, fresh).await))
-    }
-
-    async fn invalidate(&self, payload: &Value) -> Option<Value> {
-        let forgotten = match payload.get("references")? {
-            Value::Null => None,
-            listed => Some(references(listed)?),
-        };
-        self.resolver.invalidate(forgotten.as_deref()).await;
-        Some(Value::Null)
-    }
 }
 
 /// `op`, with the environment of now: Node repairs the PATH after this process has started.
@@ -145,10 +123,6 @@ fn wire(reference: &SecretReference) -> Value {
     json!({ "provider": reference.provider, "reference": reference.reference })
 }
 
-fn references(listed: &Value) -> Option<Vec<SecretReference>> {
-    listed.as_array()?.iter().map(read_reference).collect()
-}
-
 fn check_input(payload: &Value) -> Option<SecretReference> {
     read_reference(payload.get("source")?)
 }
@@ -164,29 +138,6 @@ pub async fn check_for_client(
 ) -> Result<Value, Failure> {
     let host = host.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
     host.check(payload).await
-}
-
-async fn answer(
-    host: Option<Arc<SecretHost>>,
-    tag: &str,
-    payload: &Value,
-) -> Result<Value, Failure> {
-    let host = host.ok_or_else(|| Failure::Die(json!("Secrets are not served yet")))?;
-    let answer = match tag {
-        READ => host.read(payload).await,
-        INVALIDATE => host.invalidate(payload).await,
-        _ => None,
-    };
-    answer.ok_or_else(|| Failure::Die(json!(format!("Invalid payload for {tag}"))))
-}
-
-/// What Node calls.
-pub fn routes(router: Router) -> Router {
-    [READ, INVALIDATE].into_iter().fold(router, |router, tag| {
-        router.unary(tag, move |payload, _| {
-            async move { answer(SECRETS.get().cloned(), tag, &payload).await }.boxed()
-        })
-    })
 }
 
 #[cfg(test)]

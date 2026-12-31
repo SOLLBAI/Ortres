@@ -4,11 +4,11 @@
   "desktop": true,
   "settings": {
     "snapShotEnabled": true,
-    "snapShotIncludeAppText": true,
     "snapShotPlaySound": true,
-    "snapShotSound": "whoosh",
+    "snapShotSound": "soft-pop",
     "snapShotFlash": true,
-    "snapShotAnimate": true
+    "snapShotIncludeAccessibility": true,
+    "snapShotAnimations": true
   },
   "state": {
     "mode": "direct",

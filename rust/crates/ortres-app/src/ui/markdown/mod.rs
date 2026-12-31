@@ -212,6 +212,8 @@ pub fn chat_markdown(
                 .flex()
                 .items_center()
                 .gap_1()
+                // The kit paints a backing behind this, so the name keeps off its edge.
+                .pl_2()
                 .text_xs()
                 .text_color(colors.muted_foreground)
                 .child(heading)

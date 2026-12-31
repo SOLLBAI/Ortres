@@ -224,16 +224,6 @@ async fn prepares_like_node_in_the_recorded_cases() {
             .catalog
             .prepare_in(&node.calls, &case["payload"], empty)
             .await;
-        if case.get("handedBack").is_some() {
-            assert_eq!(
-                prepared,
-                Err(hand_back_because(HandBack::Unsupported)),
-                "{}",
-                case["name"]
-            );
-            assert_eq!(node.tags(), [SEARCH_HOST], "{}", case["name"]);
-            continue;
-        }
         let mut expected = answer["exit"].clone();
         // The library error behind a registry error is Node's own.
         if let Some(cause) = expected.pointer_mut("/err/cause") {
@@ -245,6 +235,11 @@ async fn prepares_like_node_in_the_recorded_cases() {
             Err(Failure::Die(defect)) => json!({ "die": defect }),
         };
         assert_eq!(exit, expected, "{}", case["name"]);
+        // Refused before there is anything to lease.
+        if case.get("handedBack").is_some() {
+            assert_eq!(node.tags(), [SEARCH_HOST], "{}", case["name"]);
+            continue;
+        }
         let reserved = released(&node).unwrap();
         assert_eq!(
             reserved.get("preparedAgentId"),
@@ -370,10 +365,14 @@ async fn waits_for_another_server_and_takes_over_its_stale_lock() {
 async fn hands_back_before_anything_is_written() {
     let raw = || binary("agent.bin", "agent");
     let down = fixture_opening(None, serving(b"agent"));
-    assert_eq!(
-        down.prepare(&node()).await,
-        Err(hand_back_because(HandBack::Io))
-    );
+    let unavailable = super::failure(&AcpRegistryError {
+        reason: "registry_unavailable".to_owned(),
+        detail: format!(
+            "Could not fetch ACP Registry index from {}.",
+            ortres_provider::provider_acp_registry::server_acp_registry_support::ACP_REGISTRY_URL
+        ),
+    });
+    assert_eq!(down.prepare(&node()).await, Err(unavailable));
     let f = fixture(raw(), b"agent");
     let silent = fake_node(|_, _| None);
     assert_eq!(
@@ -445,32 +444,6 @@ async fn stops_with_nodes_words_when_node_no_longer_has_the_lease() {
     // Not handed back: files had been written.
     assert_eq!(
         error_of(f.prepare(&node).await),
-        failed(
-            "install_failed",
-            "Could not install ACP Registry agent example-agent."
-        )
-    );
-    assert_eq!(leftovers(&f), Vec::<String>::new());
-}
-
-#[tokio::test]
-async fn stops_when_node_is_gone() {
-    let f = fixture_opening(Some(index(binary("agent.bin", "agent"))), stalled());
-    let node = node();
-    let prepare = f.prepare(&node);
-    tokio::pin!(prepare);
-    let started = until("the download starts", || {
-        f.version_root().exists() && !leftovers(&f).is_empty()
-    });
-    tokio::select! {
-        result = &mut prepare => panic!("{result:?}"),
-        () = started => {}
-    }
-    // Replaces Node's subscription, and answers nothing.
-    let silent = node.calls.subscribe();
-    drop(silent);
-    assert_eq!(
-        error_of(prepare.await),
         failed(
             "install_failed",
             "Could not install ACP Registry agent example-agent."

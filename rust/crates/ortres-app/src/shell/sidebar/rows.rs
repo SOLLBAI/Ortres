@@ -1,0 +1,596 @@
+//! The rows of the sidebar (`SidebarThreadRow.tsx`, `SidebarProjectFolderHeader.tsx`).
+
+use std::rc::Rc;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::h_flex;
+use gpui_kit::component::button::{Button as KitButton, ButtonVariants as _};
+use gpui_kit::component::input::Escape;
+use gpui_kit::component::menu::{ContextMenuExt as _, DropdownMenu as _};
+use gpui_kit::component::{Icon, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::commands::Op;
+use super::list::{Dot, Entry, ThreadRow};
+use super::menu::{OnPick, Pick, fill, project_entries};
+use super::model::{Section, Status};
+use super::{MINUTE_MS, SidebarView, strings};
+use crate::theme::Theme;
+use crate::ui::{
+    ButtonSize, ButtonVariant, IconButton, InlineButton, InputField, InputSize, Tooltip,
+};
+
+const ROW_HEIGHT: f32 = 36.0;
+/// Lines a title up with the folder's name, past its icon.
+const NESTED_INSET: f32 = 36.0;
+/// Shorter than its place in the list, whose rows are all as high as a thread.
+const FOLDER_HEIGHT: f32 = 32.0;
+
+pub(super) fn thread_key(id: &str) -> String {
+    format!("thread:{id}")
+}
+
+/// Names an entry across rebuilds, for its focus.
+pub(super) fn entry_key(entry: &Entry) -> String {
+    match entry {
+        Entry::Project { key, .. } => format!("folder:{key}"),
+        Entry::Snoozed { .. } => "snoozed".to_owned(),
+        Entry::Older { scope, .. } => format!("older:{scope}"),
+        Entry::Thread { row, .. } => thread_key(&row.id),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Muted,
+    Info,
+    Warning,
+    Guest,
+    Error,
+    Success,
+}
+
+impl Tone {
+    fn color(self, theme: &Theme) -> Hsla {
+        let colors = &theme.colors;
+        match self {
+            Self::Muted => colors.sidebar_muted_foreground,
+            Self::Info => colors.info_foreground,
+            Self::Warning => colors.warning_foreground,
+            Self::Guest => colors.guest_foreground,
+            Self::Error => colors.error_foreground,
+            Self::Success => colors.success_foreground,
+        }
+    }
+}
+
+/// The end of a row: when it wakes, what it is doing, or how old it is.
+pub fn trailing_label(row: &ThreadRow, now_ms: i64) -> (String, Tone) {
+    if let Some(wake) = row.wake_ms {
+        let minutes = (wake / MINUTE_MS - now_ms / MINUTE_MS).max(1);
+        let label = if minutes < 60 {
+            format!("{minutes}m")
+        } else if minutes < 24 * 60 {
+            format!("{}h", (minutes + 59) / 60)
+        } else {
+            format!("{}d", (minutes + 24 * 60 - 1) / (24 * 60))
+        };
+        return (label, Tone::Info);
+    }
+    let status = match row.status {
+        Status::Preparing => Some((strings::SETTING_UP, Tone::Info)),
+        Status::Working if row.goal => Some((strings::GOAL, Tone::Info)),
+        Status::Working => Some((strings::WORKING, Tone::Info)),
+        Status::Waiting => Some((strings::WAITING, Tone::Muted)),
+        Status::Approval => Some((strings::APPROVAL, Tone::Warning)),
+        Status::Input => Some((strings::INPUT, Tone::Info)),
+        Status::Request => Some((strings::REQUEST, Tone::Guest)),
+        Status::Limited => Some((strings::LIMITED, Tone::Warning)),
+        Status::Failed => Some((strings::FAILED, Tone::Error)),
+        Status::Ready if row.woke => Some((strings::WOKE, Tone::Warning)),
+        Status::Ready if row.unread => Some((strings::DONE, Tone::Success)),
+        Status::Ready => None,
+    };
+    if let Some((label, tone)) = status {
+        return (label.to_owned(), tone);
+    }
+    let label = row.activity_ms.map_or_else(String::new, |at| {
+        let minutes = (now_ms - at).max(0) / MINUTE_MS;
+        match minutes {
+            0 => strings::NOW.to_owned(),
+            1..60 => format!("{minutes}m"),
+            60..1440 => format!("{}h", minutes / 60),
+            _ => format!("{}d", minutes / (24 * 60)),
+        }
+    });
+    (label, Tone::Muted)
+}
+
+fn dot_color(dot: Dot, theme: &Theme) -> Hsla {
+    match dot {
+        Dot::Attention => theme.colors.warning,
+        Dot::Failed => theme.colors.error,
+        Dot::Unread => theme.colors.success,
+        Dot::Working => theme.colors.info,
+    }
+}
+
+fn dot_label(dot: Dot) -> &'static str {
+    match dot {
+        Dot::Attention => strings::NEEDS_YOU,
+        Dot::Failed => strings::DOT_FAILED,
+        Dot::Unread => strings::DOT_DONE,
+        Dot::Working => strings::DOT_WORKING,
+    }
+}
+
+impl SidebarView {
+    fn focus_of(&mut self, key: &str, cx: &mut Context<Self>) -> FocusHandle {
+        self.focus
+            .entry(key.to_owned())
+            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .clone()
+    }
+
+    /// Up and down move between rows, also to one that is not drawn yet; F2 renames.
+    pub(super) fn on_list_key(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.rename.is_some() {
+            return;
+        }
+        let at = self.list.entries.iter().position(|entry| {
+            let focus = self.focus.get(&entry_key(entry));
+            focus.is_some_and(|focus| focus.is_focused(window))
+        });
+        let Some(at) = at else {
+            return;
+        };
+        let last = self.list.entries.len() - 1;
+        let next = match event.keystroke.key.as_str() {
+            "down" => (at + 1).min(last),
+            "up" => at.saturating_sub(1),
+            "home" => 0,
+            "end" => last,
+            "f2" => {
+                if let Some(id) = self.result(at) {
+                    self.start_rename(&id, window, cx);
+                }
+                return;
+            }
+            "escape" if !self.selected.is_empty() => {
+                self.selected.clear();
+                cx.notify();
+                return;
+            }
+            _ => return,
+        };
+        cx.stop_propagation();
+        self.scroll.scroll_to_item(next, ScrollStrategy::Nearest);
+        let key = self.list.entries.get(next).map(entry_key);
+        if let Some(key) = key {
+            let focus = self.focus_of(&key, cx);
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn render_entry(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let entry = self.list.entries.get(index)?.clone();
+        let focus = self.focus_of(&entry_key(&entry), cx);
+        let theme = self.theme.clone();
+        let row = h_flex()
+            .id(SharedString::from(entry_key(&entry)))
+            .group("sidebar-row")
+            .track_focus(&focus)
+            .h(px(ROW_HEIGHT))
+            .w_full()
+            .gap_2p5()
+            .px(theme.sizes.sidebar_row_content_inset)
+            .rounded(theme.sizes.control_radius)
+            .cursor_pointer()
+            .hover(|row| row.bg(theme.colors.sidebar_row_hover))
+            .focus_visible(|row| row.border_1().border_color(theme.colors.ring));
+        Some(match entry {
+            Entry::Project { .. } => self.render_folder(row, entry, cx),
+            Entry::Snoozed { count, expanded } => row
+                .text_color(theme.colors.sidebar_muted_foreground)
+                .aria_expanded(expanded)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.snoozed_expanded = !this.snoozed_expanded;
+                    this.rebuild(cx);
+                }))
+                .child(div().flex_1().child(strings::SNOOZED_SHELF))
+                .child(count.to_string())
+                .child(chevron(expanded))
+                .into_any_element(),
+            Entry::Older {
+                scope,
+                project_ids,
+                count,
+            } => {
+                let loading = self.older.loading.contains(&scope);
+                let text = if loading {
+                    strings::LOADING.to_owned()
+                } else if self.older.failed.contains(&scope) {
+                    strings::OLDER_FAILED.to_owned()
+                } else if count == 1 {
+                    strings::OLDER_ONE.to_owned()
+                } else {
+                    strings::OLDER.replace("{count}", &count.to_string())
+                };
+                row.pl(px(NESTED_INSET))
+                    .text_color(theme.colors.sidebar_muted_foreground)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.load_older(scope.clone(), &project_ids, cx);
+                    }))
+                    .child(div().flex_1().truncate().child(text))
+                    .child(chevron(true))
+                    .into_any_element()
+            }
+            Entry::Thread {
+                row: thread,
+                nested,
+            } => self.render_thread(row, index, &thread, nested, window, cx),
+        })
+    }
+
+    fn render_folder(
+        &self,
+        row: Stateful<Div>,
+        entry: Entry,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Entry::Project {
+            key,
+            title,
+            collapsed,
+            pinned,
+            can_pin,
+            project_ids,
+            root,
+            hidden,
+            dot,
+        } = entry
+        else {
+            return row.into_any_element();
+        };
+        let theme = &self.theme;
+        let name = match dot {
+            Some(dot) => format!("{title}{}", dot_label(dot)),
+            None => title.clone(),
+        };
+        let new_thread = strings::NEW_THREAD_IN.replace("{project}", &title);
+        let first = project_ids.clone();
+        let entries = project_entries(
+            (can_pin && self.can_pin_projects(cx)).then_some(pinned),
+            can_pin,
+        );
+        let view = cx.weak_entity();
+        let on_pick: OnPick = Rc::new(move |pick, window, cx| {
+            let _ = view.update(cx, |this, cx| {
+                this.pick_project(&project_ids, &root, &pick, window, cx);
+            });
+        });
+        row.h(px(FOLDER_HEIGHT))
+            .aria_label(name)
+            .aria_expanded(!collapsed)
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(&key, cx)))
+            .child(
+                Icon::new(IconName::Folder)
+                    .size(px(16.))
+                    .text_color(theme.colors.sidebar_icon_color),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title),
+            )
+            .children(dot.map(|dot| div().size(px(6.)).rounded_full().bg(dot_color(dot, theme))))
+            .when(collapsed && hidden > 0, |row| {
+                row.child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.colors.sidebar_muted_foreground)
+                        .group_hover("sidebar-row", |count| count.invisible())
+                        .child(hidden.to_string()),
+                )
+            })
+            .child(
+                div()
+                    .invisible()
+                    .group_hover("sidebar-row", |button| button.visible())
+                    .child(
+                        IconButton::new("folder-new-thread", IconName::SquarePen)
+                            .label(new_thread.clone())
+                            .tooltip(new_thread)
+                            .variant(ButtonVariant::GhostMuted)
+                            .size(ButtonSize::IconXs)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.pick_project(&first, "", &Pick::NewThread, window, cx);
+                            })),
+                    ),
+            )
+            .child(chevron(!collapsed))
+            .context_menu(move |menu, window, cx| fill(menu, &entries, &on_pick, window, cx))
+            .into_any_element()
+    }
+
+    fn render_thread(
+        &self,
+        row: Stateful<Div>,
+        index: usize,
+        thread: &ThreadRow,
+        nested: bool,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        let id = thread.id.clone();
+        let open = self.open_thread.as_deref() == Some(id.as_str());
+        let searching = !self.query(cx).is_empty();
+        let chosen = self.selected.contains(&id) || (searching && index == self.highlighted);
+        let row = row
+            .when(nested, |row| row.pl(px(NESTED_INSET)))
+            .when(open, |row| row.bg(theme.colors.sidebar_row_active))
+            .when(chosen && !open, |row| {
+                row.bg(theme.colors.sidebar_row_selected)
+            });
+        if let Some(rename) = self.rename.as_ref().filter(|rename| rename.thread_id == id) {
+            return row
+                .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                    this.rename = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .child(
+                    div().flex_1().child(
+                        InputField::new("sidebar-rename", rename.input.clone())
+                            .size(InputSize::Compact)
+                            .aria_label(strings::THREAD_TITLE),
+                    ),
+                )
+                .into_any_element();
+        }
+        let (label, tone) = trailing_label(thread, self.now_ms);
+        // Threads that need nothing step back, so the ones that do stand out.
+        let receded = !open
+            && !thread.unread
+            && !thread.woke
+            && thread.section == Section::Settled
+            && matches!(
+                thread.status,
+                Status::Preparing | Status::Working | Status::Waiting | Status::Ready
+            );
+        let view = cx.weak_entity();
+        let on_pick: OnPick = {
+            let (view, id) = (view.clone(), id.clone());
+            Rc::new(move |pick, window, cx| {
+                let _ = view.update(cx, |this, cx| this.pick(&id, pick, window, cx));
+            })
+        };
+        let menu = {
+            let id = id.clone();
+            move |menu, window: &mut Window, cx: &mut Context<_>| {
+                let entries = view
+                    .read_with(cx, |this, cx| this.thread_menu(&id, cx))
+                    .unwrap_or_default();
+                fill(menu, &entries, &on_pick, window, cx)
+            }
+        };
+        let click = id.clone();
+        row.aria_label(format!("{}, {label}", thread.title))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.on_thread_click(&click, event, window, cx);
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(!receded, |title| title.font_weight(FontWeight::MEDIUM))
+                    .when(receded, |title| {
+                        title.text_color(theme.colors.sidebar_muted_foreground)
+                    })
+                    .child(thread.title.clone()),
+            )
+            .when(thread.pinned && thread.section != Section::Snoozed, |row| {
+                row.child(self.icon_button(
+                    "unpin",
+                    IconName::Pin,
+                    strings::UNPIN,
+                    id.clone(),
+                    Pick::Unpin,
+                    cx,
+                ))
+            })
+            .child(self.render_status(thread, label, tone, cx))
+            .child(
+                h_flex()
+                    .hidden()
+                    .gap_1()
+                    .group_hover("sidebar-row", |actions| actions.flex())
+                    .children(self.quick_action(thread, cx))
+                    .child(
+                        KitButton::new("thread-actions")
+                            .icon(IconName::Ellipsis)
+                            .ghost()
+                            .xsmall()
+                            .tab_stop(false)
+                            .accessibility_label(strings::THREAD_ACTIONS)
+                            .tooltip(strings::THREAD_ACTIONS)
+                            .dropdown_menu(menu.clone()),
+                    ),
+            )
+            .context_menu(menu)
+            .into_any_element()
+    }
+
+    fn render_status(
+        &self,
+        thread: &ThreadRow,
+        label: String,
+        tone: Tone,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = &self.theme;
+        if thread.woke && thread.status == Status::Ready {
+            let id = thread.id.clone();
+            return div()
+                .id("woke")
+                .tooltip(|window, cx| Tooltip::new(strings::DISMISS_WOKE).build(window, cx))
+                .child(
+                    InlineButton::new("dismiss-woke", label).on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            let at = crate::screens::snooze::iso_from_ms(this.now_ms);
+                            this.send(&id, Op::Visit { at }, window.window_handle(), cx);
+                        },
+                    )),
+                )
+                .into_any_element();
+        }
+        h_flex()
+            .flex_shrink_0()
+            .gap_1()
+            .text_xs()
+            .text_color(tone.color(theme))
+            .group_hover("sidebar-row", |label| label.hidden())
+            .when(thread.wake_ms.is_some(), |row| {
+                row.child(Icon::new(IconName::AlarmClock).size(px(12.)))
+            })
+            .children(thread.provider.clone().map(|provider| {
+                div()
+                    .max_w(px(96.))
+                    .truncate()
+                    .text_color(theme.colors.sidebar_muted_foreground)
+                    .child(provider)
+            }))
+            .child(label)
+            .into_any_element()
+    }
+
+    fn icon_button(
+        &self,
+        name: &'static str,
+        icon: IconName,
+        label: &'static str,
+        id: String,
+        pick: Pick,
+        cx: &mut Context<Self>,
+    ) -> IconButton {
+        IconButton::new(name, icon)
+            .label(label)
+            .tooltip(label)
+            .variant(ButtonVariant::GhostMuted)
+            .size(ButtonSize::IconXs)
+            .disabled(!self.can_operate(cx))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.pick(&id, pick.clone(), window, cx);
+            }))
+    }
+
+    fn quick_action(&self, thread: &ThreadRow, cx: &mut Context<Self>) -> Option<IconButton> {
+        let id = thread.id.clone();
+        if !self.settings.loaded {
+            return None;
+        }
+        Some(match thread.section {
+            Section::Snoozed => self.icon_button(
+                "wake",
+                IconName::AlarmClockOff,
+                strings::WAKE_NOW,
+                id,
+                Pick::Wake,
+                cx,
+            ),
+            Section::Settled => self.icon_button(
+                "unsettle",
+                IconName::Undo2,
+                strings::UNSETTLE,
+                id,
+                Pick::Unsettle,
+                cx,
+            ),
+            Section::Pinned | Section::Active => self.icon_button(
+                "settle",
+                IconName::Check,
+                strings::SETTLE,
+                id,
+                Pick::Settle,
+                cx,
+            ),
+        })
+    }
+
+    /// Ctrl or Command adds a thread to the chosen ones, Shift takes a range, a second click
+    /// renames.
+    fn on_thread_click(
+        &mut self,
+        id: &str,
+        event: &ClickEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let modifiers = event.modifiers();
+        if modifiers.secondary(cx) {
+            match self.selected.iter().position(|held| held == id) {
+                Some(at) => {
+                    self.selected.remove(at);
+                }
+                None => self.selected.push(id.to_owned()),
+            }
+            self.anchor = Some(id.to_owned());
+            cx.notify();
+        } else if modifiers.shift {
+            self.choose_range(id);
+            cx.notify();
+        } else if event.click_count() == 2 {
+            self.start_rename(id, window, cx);
+        } else {
+            self.open(id, cx);
+        }
+    }
+
+    fn choose_range(&mut self, id: &str) {
+        let threads: Vec<&str> = self
+            .list
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Thread { row, .. } => Some(row.id.as_str()),
+                _ => None,
+            })
+            .collect();
+        let at = |id: &str| threads.iter().position(|held| *held == id);
+        let anchor = self.anchor.as_deref().or(self.open_thread.as_deref());
+        let (Some(from), Some(to)) = (anchor.and_then(at).or_else(|| at(id)), at(id)) else {
+            return;
+        };
+        let range = from.min(to)..=from.max(to);
+        self.selected = threads[range].iter().map(|id| (*id).to_owned()).collect();
+    }
+}
+
+fn chevron(open: bool) -> Icon {
+    let icon = if open {
+        IconName::ChevronDown
+    } else {
+        IconName::ChevronRight
+    };
+    Icon::new(icon).size(px(12.))
+}

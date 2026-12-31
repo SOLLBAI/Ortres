@@ -1,6 +1,6 @@
 /**
- * What Node still does for a client while ortresd runs the threads: it resolves files, profiles and
- * folders, and then leaves the write to ortresd.
+ * What the server does for a client beside running a turn: it resolves files, profiles and
+ * folders, and then writes them to the thread.
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

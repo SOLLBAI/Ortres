@@ -47,7 +47,6 @@ function follow(client, tag, payload) {
 function codexThread(name, settings, text, run) {
   return {
     name,
-    threads: true,
     async run({ startPeer, repoRoot }, record) {
       const ids = makeIds();
       const { threadId } = ids;

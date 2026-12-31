@@ -51,7 +51,7 @@ impl Events {
         let routes = Arc::new(routes);
         let time = Time::default();
         let hub = milestone_hub::make(time.clock());
-        let mut door = Door::alone();
+        let mut door = Door::new();
         door.sign_in = Answering::Ortresd(Arc::clone(&routes));
         let hosts = ["127.0.0.1".to_owned()];
         door.endpoint.events = McpEvents::for_test(hub.clone(), time.clock(), time.sleep(), &hosts);
@@ -95,11 +95,8 @@ impl Events {
             ("mcp-method", method),
         ];
         headers.extend(name.map(|name| ("mcp-name", name)));
-        let forward = |_: Parts, _: Body| -> BoxFuture<'static, Response<Body>> {
-            panic!("nothing goes to Node")
-        };
         self.door
-            .serve(Method::POST, &headers, &body.to_string(), &forward)
+            .serve(Method::POST, &headers, &body.to_string())
             .await
     }
 
@@ -114,11 +111,8 @@ impl Events {
             ("mcp-protocol-version", "2026-07-28"),
         ];
         headers.extend_from_slice(more);
-        let forward = |_: Parts, _: Body| -> BoxFuture<'static, Response<Body>> {
-            panic!("nothing goes to Node")
-        };
         self.door
-            .serve(Method::POST, &headers, &body.to_string(), &forward)
+            .serve(Method::POST, &headers, &body.to_string())
             .await
     }
 

@@ -1,10 +1,14 @@
 #![allow(clippy::expect_used, clippy::panic)]
+use crate::node_calls::test_link::FakeLink as _;
+use futures::stream::StreamExt as _;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use super::*;
 use crate::owned_tables::testing::{HEAD, tables_expecting};
+use crate::scheduled_tasks::scheduled_task_service::rpc;
 use ortres_forge::node_calls::ChunkStream;
+use ortres_protocol::Router;
 use ortres_protocol::message::{Exit, FromServer};
 use ortres_protocol::server::Session;
 use ortres_store::migrations::{MIGRATION_ENTRIES, run_migration_module};
@@ -181,19 +185,6 @@ async fn leaves_a_newer_database_to_node() {
     assert!(host.get().is_none());
 }
 
-#[test]
-fn reads_the_webhook_request_node_sends() {
-    let request = webhook_request(&json!({
-        "hookId": "h", "token": "t", "method": "POST", "path": "/api/hooks/h",
-        "query": "a=1", "headers": { "content-type": "text/plain" },
-        "body": "aGk", "bodyText": "hi", "relayDeliveryId": "d",
-    }))
-    .expect("request");
-    assert_eq!(request.body, b"hi");
-    assert_eq!(request.relay_delivery_id.as_deref(), Some("d"));
-    assert_eq!(request.received_at, None);
-}
-
 /// Node's end of the socket, answered by hand so that a test decides when a tick runs.
 struct StandIn {
     calls: Arc<NodeCalls>,
@@ -213,13 +204,6 @@ impl StandIn {
             queued: VecDeque::new(),
             waiting_ticks: Vec::new(),
         }
-    }
-
-    /// Subscribes again, which fails what was waiting on the old socket.
-    fn reconnect(&mut self) {
-        self.requests = self.calls.subscribe();
-        self.queued.clear();
-        self.waiting_ticks.clear();
     }
 
     async fn next(&mut self) -> Value {
@@ -458,31 +442,6 @@ async fn a_launch_node_never_answers_is_recorded_once_at_the_next_start() {
         .expect("the start after it");
     assert_eq!(last_run(&database), interrupted);
     assert_eq!(updated_at(), recorded_at);
-}
-
-#[tokio::test]
-async fn a_launch_whose_answer_is_lost_is_asked_again_and_recorded_once() {
-    let (_folder, owned, database) = database();
-    let mut node = StandIn::new();
-    let _host = host_with_a_due_task(&mut node, &owned, &database, threads_in_node()).await;
-    node.let_ticks_run();
-    let first = node.dispatched().await;
-
-    // The socket goes before the answer, and Node comes back.
-    node.reconnect();
-    let again = node.dispatched().await;
-    assert_eq!(again["payload"], first["payload"]);
-    node.answer(
-        again["id"].as_u64().expect("id"),
-        json!({ "ok": { "threadId": "thread-1" } }),
-    );
-
-    for _ in 0..2 {
-        node.both_ticks_waiting().await;
-        node.let_ticks_run();
-    }
-    node.both_ticks_waiting().await;
-    assert_eq!(last_run(&database), ("succeeded".to_owned(), None, 1));
 }
 
 /// Lets the ticks run until none of them can still be about to start something.

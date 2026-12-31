@@ -25,7 +25,6 @@ export async function startFakeOpenai() {
   const problems = [];
   const signOuts = [];
   let clients = 0;
-  let held;
 
   const secret = (kind) => {
     const value = `scenario-${kind}-${NodeCrypto.randomBytes(18).toString("hex")}`;
@@ -148,20 +147,7 @@ export async function startFakeOpenai() {
       case "POST /api/accounts/oauth/token": {
         const form = new URLSearchParams(body);
         if (form.get("grant_type") !== "refresh_token") return answer(...signIn(form, from));
-        const pause = held;
-        held = undefined;
-        if (pause?.point === "before") {
-          pause.enter(from);
-          await pause.lost;
-          return;
-        }
-        const renewed = renew(form, from);
-        if (pause !== undefined) {
-          pause.enter(from);
-          await pause.lost;
-          return;
-        }
-        return answer(...renewed);
+        return answer(...renew(form, from));
       }
       case "POST /revoke": {
         const known = refreshTokens.get(new URLSearchParams(body).get("token"));
@@ -198,18 +184,6 @@ export async function startFakeOpenai() {
     problems,
     accessTokens,
     isLive: (refreshToken) => refreshTokens.get(refreshToken)?.spent === false,
-    /**
-     * The next renewal gets no answer. "before" loses the request, "after" the answer to it, for
-     * which its refresh token is spent.
-     */
-    loseNextRenewal(point) {
-      let enter;
-      let lose;
-      const entered = new Promise((resolve) => (enter = resolve));
-      const lost = new Promise((resolve) => (lose = resolve));
-      held = { point, enter, lost };
-      return { entered, lose };
-    },
     /** What a browser does with the address of a sign-in, up to the page it ends on. */
     async browse(address) {
       const url = new URL(address);

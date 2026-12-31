@@ -8,6 +8,8 @@ mod strings;
 mod tests;
 mod view;
 
+pub use view::ApprovalsShown;
+
 use gpui_kit::{AnyElement, AnyView, App, Context, Entity, Window};
 
 use super::composer::state::{Composer, Part};
@@ -24,7 +26,8 @@ pub fn render(
     super::page::render(shell, window, cx)
 }
 
-/// What the agent waits for the user to decide or answer, above the message box.
+/// What threads that this one started wait for, above the message box. The requests of this
+/// thread are rows of the timeline.
 pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
     Some(Part::view(context, Composer::draw_requests, window, cx))
 }

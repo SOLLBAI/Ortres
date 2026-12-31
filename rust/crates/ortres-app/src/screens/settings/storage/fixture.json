@@ -8,30 +8,50 @@
     "storageCleanup": {
       "browserArtifactsAfterDays": 30,
       "logsAfterDays": 14,
-      "worktreeOnDelete": false,
+      "worktreeOnDelete": true,
       "worktreeOnMerge": false,
       "worktreeAfterDays": null,
       "worktreeSettledAfterDays": null,
-      "worktreeUnchanged": false
+      "worktreeUnchanged": false,
+      "worktreeKeepWhen": "uncommitted-changes"
+    },
+    "keepAwakeWhileAgentsWork": true,
+    "worktreesDirectory": "",
+    "backgroundActivity": {
+      "schemaVersion": 1,
+      "profile": "balanced",
+      "overrides": {}
     }
   },
   "environmentLabel": "This machine",
   "cleanupReport": {
     "bytesFreed": 1048576,
-    "counts": { "removed": 2, "kept": 1, "failed": 0 },
+    "counts": {
+      "removed": 2,
+      "kept": 1,
+      "failed": 0
+    },
     "finishedAt": "2026-01-01T10:00:00Z",
     "entries": [
-      { "kind": "worktree", "name": "feature/old", "outcome": "removed", "bytes": 1048576 }
-    ]
+      {
+        "kind": "worktree",
+        "outcome": "removed",
+        "reason": "Its pull request is merged.",
+        "path": "/srv/worktrees/example-old",
+        "projectPath": "/srv/projects/example",
+        "threadId": "thread-1",
+        "threadTitle": "Tidy the cache",
+        "bytes": 1048576,
+        "files": null
+      }
+    ],
+    "omittedCount": 0
   },
   "database": {
-    "amountBytes": 2097152,
-    "compactCommand": "sqlite3 statev2.sqlite VACUUM",
+    "amountBytes": 3221225472,
+    "compactCommand": "t3 database compact",
     "restartMinutes": 1,
-    "reclaimFailure": null
-  },
-  "uninstall": {
-    "cliCommandPath": "/usr/local/bin/t3",
-    "confirmationPhrase": "uninstall ortres"
+    "reclaimFailure": null,
+    "canReclaim": true
   }
 }

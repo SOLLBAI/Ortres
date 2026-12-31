@@ -207,20 +207,6 @@ fn not_promised(
         && card.is_none_or(|card| !promised.contains_key(&card))
 }
 
-/// Whether a key names a card that is neither on the board nor promised.
-pub fn names_unknown_card(
-    doc: &TeamDocument,
-    group: &TeamDocumentGroup,
-    keys: &[&str],
-    promised: &PromisedCards,
-) -> bool {
-    let promised_keys = promised_key_set(promised);
-    keys.iter().any(|key| {
-        let (card, tasks) = removal_target(doc, group, key);
-        tasks.is_empty() && not_promised(promised, &promised_keys, key, card)
-    })
-}
-
 /// Why `team_queue_remove` would leave cards on the board, or `None` when all of them can go.
 pub fn remove_refusal(
     doc: &TeamDocument,

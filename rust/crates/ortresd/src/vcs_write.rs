@@ -63,7 +63,7 @@ use crate::methods::{HandBack, hand_back_because, is_untrimmed};
 use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::owned_tables::OwnedTables;
 use crate::vcs_branch::VcsState;
-use crate::vcs_driver_registry::{VcsError, check_requested_kind, init_repository};
+use crate::vcs_driver_registry::{check_requested_kind, init_repository};
 use crate::vcs_pull::{read_cwd, without_lease};
 use crate::workspace::task_folders::ProjectFolderWorktree;
 use crate::workspace::task_folders::live::LiveTaskFolders;
@@ -246,7 +246,7 @@ pub enum NotGiven {
 }
 
 impl NotGiven {
-    fn of(node: &NodeCalls, error: &NodeCallError) -> Self {
+    fn of(error: &NodeCallError) -> Self {
         let is_timeout = |reason: &CauseReason| match reason {
             CauseReason::Die(Value::String(message)) => message.ends_with(LOCK_TIMED_OUT),
             _ => false,
@@ -256,11 +256,7 @@ impl NotGiven {
             NodeCallError::Failed(reasons) => reasons.iter().any(is_timeout),
             _ => false,
         };
-        if timed_out && node.answers_here() {
-            Self::Busy
-        } else {
-            Self::Refused
-        }
+        if timed_out { Self::Busy } else { Self::Refused }
     }
 }
 
@@ -294,7 +290,7 @@ impl WriteLease {
             answered: false,
         };
         let answer = node.call(WRITE_LEASE, payload, ACQUIRE_TIMEOUT).await;
-        let refusal = answer.err().map(|error| NotGiven::of(node, &error));
+        let refusal = answer.err().map(|error| NotGiven::of(&error));
         let given = refusal.is_none();
         asked.answered = true;
         drop(asked);
@@ -550,14 +546,7 @@ pub async fn init(vcs: &Arc<VcsState>, payload: &Value) -> Result<Value, Failure
         .ok_or_else(lease_refused)?;
     let result = init_repository(cwd).await;
     lease.release().await;
-    result.map_err(|error| match error {
-        VcsError::ProcessSpawn { .. } | VcsError::ProcessOutputRead { .. }
-            if !vcs.node().answers_here() =>
-        {
-            unsupported()
-        }
-        error => Failure::Fail(error.encode()),
-    })?;
+    result.map_err(|error| Failure::Fail(error.encode()))?;
     refresh_status_after(vcs, cwd);
     Ok(Value::Null)
 }
@@ -898,6 +887,7 @@ pub async fn pull(vcs: &Arc<VcsState>, git: &str, payload: &Value) -> Result<Val
 mod tests {
     use super::*;
     use crate::methods::hand_back;
+    use crate::node_calls::test_link::FakeLink as _;
     use futures::StreamExt;
     use pretty_assertions::assert_eq;
     use std::path::Path;

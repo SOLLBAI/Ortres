@@ -907,17 +907,6 @@ impl ProjectCloneTracker {
         self.claim(action, input, prepared, hooks).await
     }
 
-    /// `start` with a clone Node prepared.
-    pub async fn start_prepared(
-        &self,
-        input: ProjectCloneStartInput,
-        prepared: PreparedProjectClone,
-        hooks: Arc<dyn ProjectCloneHooks>,
-    ) -> Result<ProjectCloneStartResult, ProjectCloneStartError> {
-        let action = self.action().await;
-        self.claim(action, input, prepared, hooks).await
-    }
-
     async fn claim(
         &self,
         action: OwnedMutexGuard<()>,

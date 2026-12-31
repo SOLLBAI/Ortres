@@ -1,18 +1,12 @@
-//! The one background policy of a server ortresd started. ortresd holds the leases of every
-//! client, those Node serves itself included, and Node asks here before its polls
-//! (apps/server/src/ortresd/OrtresdBackgroundPolicy.ts). Node sends what only it knows: the
-//! host's power state, which the desktop reports to it, and the resolved settings.
+//! The one background policy of this server, which holds the leases of every client.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use futures::FutureExt as _;
 use jiff::Timestamp;
-use ortres_protocol::{Failure, Router};
-use ortres_shared::background_activity_settings::{
-    BackgroundActivityProfile, ResolvedBackgroundActivitySettings,
-    get_background_activity_preset_settings,
-};
+use ortres_protocol::Failure;
+use ortres_shared::background_activity_settings::ResolvedBackgroundActivitySettings;
 use ortres_shared::js_text::js_trim;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -25,59 +19,10 @@ use crate::methods::{HandBack, hand_back_because, is_untrimmed};
 use crate::server_settings_codec::schema::{is_slug, longer_than};
 use crate::usage::usage_limit_sources::ShouldRunScopeWork;
 
-const CONFIGURE: &str = "internal.background.configure";
-const REPORT: &str = "internal.background.report";
-const REMOVE_CLIENT: &str = "internal.background.removeClient";
-const SNAPSHOT: &str = "internal.background.snapshot";
-const SHOULD_RUN: &str = "internal.background.shouldRun";
-
-/// Above every client id Node gives, which counts up from 0.
+/// Above every client id that counts up from 0.
 const FIRST_CLIENT_ID: u64 = 1 << 40;
-/// Node keys leases by session too; here the client id alone is unique.
+/// Leases are keyed by session too; here the client id alone is unique.
 const SESSION_ID: &str = "ortresd";
-
-/// The part of `ResolvedBackgroundActivitySettings` the policy reads.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WireSettings {
-    profile: String,
-    pause_when_host_locked: bool,
-    pause_when_host_low_power: bool,
-    pause_when_client_low_power: bool,
-    pause_when_on_battery: bool,
-}
-
-impl WireSettings {
-    fn resolved(&self) -> Option<ResolvedBackgroundActivitySettings> {
-        let profile = match self.profile.as_str() {
-            "balanced" => BackgroundActivityProfile::Balanced,
-            "performance" => BackgroundActivityProfile::Performance,
-            "battery-saver" => BackgroundActivityProfile::BatterySaver,
-            _ => return None,
-        };
-        Some(ResolvedBackgroundActivitySettings {
-            pause_when_host_locked: self.pause_when_host_locked,
-            pause_when_host_low_power: self.pause_when_host_low_power,
-            pause_when_client_low_power: self.pause_when_client_low_power,
-            pause_when_on_battery: self.pause_when_on_battery,
-            ..get_background_activity_preset_settings(profile)
-        })
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Configuration {
-    host_power: HostPowerSnapshot,
-    settings: WireSettings,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NodeClient {
-    session_id: String,
-    rpc_client_id: u64,
-}
 
 pub struct LivePolicy {
     policy: BackgroundPolicy,
@@ -87,14 +32,14 @@ pub struct LivePolicy {
 }
 
 impl LivePolicy {
-    /// Until Node has sent its state: the balanced profile on a host whose power is unknown.
+    /// Until the settings and power state are read: the balanced profile on a host whose power is unknown.
     pub fn new() -> Arc<Self> {
         Self::with_clock(Arc::new(|| Timestamp::now().as_millisecond()))
     }
 
     fn with_clock(now_ms: super::Clock) -> Arc<Self> {
-        // The monitor drops states older than its own, and what Node knows can be older than this
-        // process: the desktop reports only changes.
+        // The monitor drops states older than its own, and what the desktop reports can be older
+        // than this process: it reports only changes.
         let unknown = HostPowerSnapshot {
             updated_at: "1970-01-01T00:00:00.000Z".to_owned(),
             ..host_power_monitor::make(None).snapshot()
@@ -143,71 +88,12 @@ impl LivePolicy {
         })
     }
 
-    fn configure(&self, payload: Value) -> Option<Value> {
-        let configuration: Configuration = serde_json::from_value(payload).ok()?;
-        self.apply_settings(configuration.settings.resolved()?);
-        self.report_host_power(configuration.host_power);
-        Some(Value::Null)
-    }
-
     pub fn apply_settings(&self, settings: ResolvedBackgroundActivitySettings) {
         *self.settings.lock().unwrap_or_else(PoisonError::into_inner) = Some(settings);
     }
 
     pub fn report_host_power(&self, power: HostPowerSnapshot) {
         self.host_power.report(power);
-    }
-
-    fn report_for_node(&self, payload: &Value) -> Option<Value> {
-        let client = NodeClient::deserialize(payload).ok()?;
-        let input = ClientActivityReportInput::deserialize(payload.get("input")?).ok()?;
-        self.policy
-            .report_client_activity(&client.session_id, client.rpc_client_id, input);
-        Some(Value::Null)
-    }
-
-    fn remove_client(&self, payload: &Value) -> Option<Value> {
-        let client = NodeClient::deserialize(payload).ok()?;
-        self.policy
-            .remove_rpc_client(&client.session_id, client.rpc_client_id);
-        Some(Value::Null)
-    }
-
-    /// Scope work when a scope is given, opportunistic work otherwise.
-    async fn should_run(&self, payload: &Value) -> Option<Value> {
-        let run = match payload.get("scope") {
-            None => self.policy.should_run_opportunistic_work().await,
-            Some(scope) => {
-                let scope = BackgroundScope::deserialize(scope).ok()?;
-                self.policy.should_run_scope_work(&scope).await
-            }
-        };
-        Some(json!(run))
-    }
-
-    async fn answer(&self, tag: &str, payload: Value) -> Result<Value, Failure> {
-        let answer = match tag {
-            CONFIGURE => self.configure(payload),
-            REPORT => self.report_for_node(&payload),
-            REMOVE_CLIENT => self.remove_client(&payload),
-            SHOULD_RUN => self.should_run(&payload).await,
-            SNAPSHOT => serde_json::to_value(self.policy.snapshot().await).ok(),
-            _ => None,
-        };
-        answer.ok_or_else(|| Failure::Die(json!(format!("Invalid payload for {tag}"))))
-    }
-
-    /// What Node calls.
-    pub fn routes(self: &Arc<Self>, router: Router) -> Router {
-        [CONFIGURE, REPORT, REMOVE_CLIENT, SNAPSHOT, SHOULD_RUN]
-            .into_iter()
-            .fold(router, |router, tag| {
-                let live = self.clone();
-                router.unary(tag, move |payload, _| {
-                    let live = live.clone();
-                    async move { live.answer(tag, payload).await }.boxed()
-                })
-            })
     }
 }
 
@@ -218,9 +104,8 @@ pub struct ClientConnection {
 }
 
 impl ClientConnection {
-    /// `server.reportClientActivity`. Node reads what [`is_valid_report`] does not take, and from
-    /// then on every report of this connection: Node keeps its lease under another id, so one here
-    /// beside it would go on counting a client that has since been hidden.
+    /// `server.reportClientActivity`. A report that [`is_valid_report`] does not take ends the lease
+    /// of this connection, and every report after it is refused.
     pub fn report(&self, payload: &Value) -> Result<Value, Failure> {
         if !is_valid_report(payload) {
             self.reports_to_node.store(true, Ordering::SeqCst);
@@ -282,6 +167,9 @@ fn is_valid_report(payload: &Value) -> bool {
 mod tests {
     use std::sync::atomic::AtomicI64;
 
+    use ortres_shared::background_activity_settings::{
+        BackgroundActivityProfile, get_background_activity_preset_settings,
+    };
     use pretty_assertions::assert_eq;
 
     use super::*;
@@ -321,8 +209,43 @@ mod tests {
     }
 
     async fn asks(live: &LivePolicy, payload: Value) -> bool {
-        let answer = live.answer(SHOULD_RUN, payload).await.unwrap();
-        answer.as_bool().unwrap()
+        match payload.get("scope") {
+            None => live.policy.should_run_opportunistic_work().await,
+            Some(scope) => {
+                let scope = BackgroundScope::deserialize(scope).unwrap();
+                live.policy.should_run_scope_work(&scope).await
+            }
+        }
+    }
+
+    fn configure(live: &LivePolicy, configuration: &Value) {
+        let settings = &configuration["settings"];
+        let profile = match settings["profile"].as_str().unwrap() {
+            "balanced" => BackgroundActivityProfile::Balanced,
+            "performance" => BackgroundActivityProfile::Performance,
+            "battery-saver" => BackgroundActivityProfile::BatterySaver,
+            other => panic!("unknown profile {other}"),
+        };
+        let flag = |name: &str| settings[name].as_bool().unwrap();
+        live.apply_settings(ResolvedBackgroundActivitySettings {
+            pause_when_host_locked: flag("pauseWhenHostLocked"),
+            pause_when_host_low_power: flag("pauseWhenHostLowPower"),
+            pause_when_client_low_power: flag("pauseWhenClientLowPower"),
+            pause_when_on_battery: flag("pauseWhenOnBattery"),
+            ..get_background_activity_preset_settings(profile)
+        });
+        let power = HostPowerSnapshot::deserialize(&configuration["hostPower"]).unwrap();
+        live.report_host_power(power);
+    }
+
+    fn report_of(live: &LivePolicy, session_id: &str, client_id: u64, input: &Value) {
+        let input = ClientActivityReportInput::deserialize(input).unwrap();
+        live.policy
+            .report_client_activity(session_id, client_id, input);
+    }
+
+    async fn snapshot_of(live: &LivePolicy) -> Value {
+        serde_json::to_value(live.policy.snapshot().await).unwrap()
     }
 
     fn vcs() -> Value {
@@ -330,7 +253,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn node_and_ortresd_ask_the_same_leases_until_the_connection_closes() {
+    async fn leases_last_until_the_connection_closes() {
         let live = LivePolicy::new();
         let may_poll = live.should_run_opportunistic_work();
         assert!(!may_poll().await);
@@ -353,26 +276,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn holds_the_leases_of_the_clients_node_serves() {
-        let live = LivePolicy::new();
-        let here = live.connection();
-        here.report(&report()).unwrap();
-        let client = json!({ "sessionId": "session-1", "rpcClientId": 0 });
-        let mut reported = client.clone();
-        reported["input"] = report();
-        reported["input"]["ttlMs"] = json!("Infinity");
-        live.answer(REPORT, reported).await.unwrap();
-        let snapshot = live.answer(SNAPSHOT, json!({})).await.unwrap();
-        assert_eq!(snapshot["activeForegroundLeaseCount"], 2);
-
-        live.answer(REMOVE_CLIENT, client).await.unwrap();
-        let snapshot = live.answer(SNAPSHOT, json!({})).await.unwrap();
-        assert_eq!(snapshot["activeForegroundLeaseCount"], 1);
-        assert_eq!(snapshot["leases"][0]["sessionId"], SESSION_ID);
-    }
-
-    #[tokio::test]
-    async fn follows_the_power_state_and_settings_node_sends() {
+    async fn follows_the_power_state_and_settings() {
         let live = LivePolicy::new();
         let connection = live.connection();
         connection.report(&report()).unwrap();
@@ -382,9 +286,7 @@ mod tests {
             (false, "performance", true),
             (false, "battery-saver", false),
         ] {
-            live.answer(CONFIGURE, configuration(suspended, profile))
-                .await
-                .unwrap();
+            configure(&live, &configuration(suspended, profile));
             assert_eq!(asks(&live, json!({})).await, runs, "{suspended} {profile}");
             assert_eq!(asks(&live, vcs()).await, runs, "{suspended} {profile}");
         }
@@ -393,19 +295,13 @@ mod tests {
         hidden["visible"] = json!(false);
         connection.report(&hidden).unwrap();
         for (profile, runs) in [("balanced", false), ("performance", true)] {
-            live.answer(CONFIGURE, configuration(false, profile))
-                .await
-                .unwrap();
+            configure(&live, &configuration(false, profile));
             assert_eq!(asks(&live, vcs()).await, runs, "{profile}");
         }
-        for broken in [json!({}), configuration(false, "other")] {
-            assert!(live.answer(CONFIGURE, broken).await.is_err());
-        }
-        assert!(asks(&live, vcs()).await);
     }
 
     #[tokio::test]
-    async fn a_client_whose_report_node_reads_has_no_second_lease() {
+    async fn a_client_with_a_refused_report_has_no_lease() {
         let live = LivePolicy::new();
         let connection = live.connection();
         connection.report(&report()).unwrap();
@@ -416,19 +312,8 @@ mod tests {
         unusual["observedAt"] = json!("2026-05-13");
         assert_eq!(connection.report(&unusual), handed_back);
         assert!(!asks(&live, json!({})).await);
-
-        // Node's lease stands for the client until Node hears that it is hidden.
-        let client = json!({ "sessionId": "session-1", "rpcClientId": 0, "input": report() });
-        live.answer(REPORT, client.clone()).await.unwrap();
-        let mut hidden = report();
-        hidden["visible"] = json!(false);
-        assert_eq!(connection.report(&hidden), handed_back);
-        let mut told = client;
-        told["input"] = hidden;
-        live.answer(REPORT, told).await.unwrap();
+        assert_eq!(connection.report(&report()), handed_back);
         assert!(!asks(&live, json!({})).await);
-        let snapshot = live.answer(SNAPSHOT, json!({})).await.unwrap();
-        assert_eq!(snapshot["leases"].as_array().unwrap().len(), 1);
 
         // Another connection still reports here.
         assert_eq!(live.connection().report(&report()), Ok(Value::Null));
@@ -442,9 +327,9 @@ mod tests {
         assert!(asks(&live, json!({})).await);
         let mut older = configuration(true, "balanced");
         older["hostPower"]["updatedAt"] = json!("2026-05-13T00:00:00.000Z");
-        live.answer(CONFIGURE, older).await.unwrap();
+        configure(&live, &older);
         assert!(!asks(&live, json!({})).await);
-        let snapshot = live.answer(SNAPSHOT, json!({})).await.unwrap();
+        let snapshot = snapshot_of(&live).await;
         assert_eq!(snapshot["hostPower"]["suspended"], true);
         assert_eq!(snapshot["hostPower"]["stale"], false);
     }
@@ -502,34 +387,25 @@ mod tests {
         let clock = now.clone();
         let live = LivePolicy::with_clock(Arc::new(move || clock.load(Ordering::SeqCst)));
         // The recording starts at 1970, before the time an unknown power state is given.
-        let configure = |mut configuration: Value| {
+        let recorded = |mut configuration: Value| {
             configuration["hostPower"]["updatedAt"] = json!("2999-01-01T00:00:00.000Z");
             configuration
         };
-        live.answer(CONFIGURE, configure(node["start"].clone()))
-            .await
-            .unwrap();
+        configure(&live, &recorded(node["start"].clone()));
         let steps = cases["steps"].as_array().unwrap();
         let answers = node["steps"].as_array().unwrap();
         assert_eq!(steps.len(), answers.len());
         for (step, expected) in steps.iter().zip(answers) {
             now.store(step["at"].as_i64().unwrap(), Ordering::SeqCst);
             if let Some(report) = step["report"].as_array() {
-                let payload = json!({
-                    "sessionId": "session-1",
-                    "rpcClientId": report[0],
-                    "input": overridden(&report[1])
-                });
-                live.answer(REPORT, payload).await.unwrap();
+                let client = report[0].as_u64().unwrap();
+                report_of(&live, "session-1", client, &overridden(&report[1]));
             }
-            if step["remove"].is_u64() {
-                let payload = json!({ "sessionId": "session-1", "rpcClientId": step["remove"] });
-                live.answer(REMOVE_CLIENT, payload).await.unwrap();
+            if let Some(client) = step["remove"].as_u64() {
+                live.policy.remove_rpc_client("session-1", client);
             }
             if expected["configuration"].is_object() {
-                live.answer(CONFIGURE, configure(expected["configuration"].clone()))
-                    .await
-                    .unwrap();
+                configure(&live, &recorded(expected["configuration"].clone()));
             }
             assert_eq!(
                 asks(&live, json!({})).await,
@@ -545,7 +421,7 @@ mod tests {
                 let answer = asks(&live, json!({ "scope": scope })).await;
                 assert_eq!(&json!(answer), runs, "{step} {scope}");
             }
-            let mut snapshot = live.answer(SNAPSHOT, json!({})).await.unwrap();
+            let mut snapshot = snapshot_of(&live).await;
             snapshot["hostPower"]["updatedAt"] =
                 expected["snapshot"]["hostPower"]["updatedAt"].clone();
             assert_eq!(snapshot, expected["snapshot"], "{step}");

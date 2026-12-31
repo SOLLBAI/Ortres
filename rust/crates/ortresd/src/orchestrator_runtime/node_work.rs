@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! What a turn has Node do: write a thread's title with one of its providers, and refresh what it
 //! keeps of a checkout and its pull requests (apps/server/src/ortresd/OrtresdThreadTitles.ts).
 
@@ -131,6 +129,7 @@ impl RunFinalizationCaches for NodeCaches {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use crate::node_calls::test_link::FakeLink as _;
     use futures::StreamExt as _;
     use ortres_protocol::message::Exit;
     use pretty_assertions::assert_eq;

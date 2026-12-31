@@ -1,5 +1,6 @@
 //! The other side is `apps/server/src/ortresd/OrtresdCodexInstances.test.ts`.
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::sync::Mutex as SyncMutex;
 
 use futures::StreamExt as _;

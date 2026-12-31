@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! The `pull_requests` methods ortresd answers, over the server's own GitHub clients and, without a
 //! Node, over the other forges of `forge_adapters`.
 //!
@@ -178,7 +176,6 @@ fn store_error(operation: &str, detail: &str) -> PullRequestFilesViewedRepositor
 /// pull requests are Node's, so there Node is the only writer.
 struct ViewedMarks {
     database_path: String,
-    node: Arc<NodeCalls>,
 }
 
 impl ViewedMarks {
@@ -217,10 +214,6 @@ impl FilesViewedStore for ViewedMarks {
 
     fn set(&self, input: SetPullRequestFilesViewedInput) -> BoxFuture<'static, StoreAnswer<()>> {
         const OPERATION: &str = "PullRequestFilesViewedRepository.set";
-        if !self.node.answers_here() {
-            let error = store_error(OPERATION, "Only the Node server writes this table.");
-            return std::future::ready(Err(error)).boxed();
-        }
         let path = self.database_path.clone();
         async move {
             tokio::task::spawn_blocking(move || Self::write(&path, &input))
@@ -283,7 +276,6 @@ pub struct PullRequestLive {
 
 fn pull_requests(
     services: &Arc<SourceControlServices>,
-    node: &Arc<NodeCalls>,
     database_path: &str,
 ) -> Result<PullRequestService, String> {
     let github = &services.github;
@@ -316,13 +308,11 @@ fn pull_requests(
     let github: Arc<dyn PullRequestProviderApi> =
         Arc::new(GitHubApi::new(GitHubPullRequestProvider::make(api))?);
     let mut providers = vec![("github".to_owned(), github)];
-    if node.answers_here() {
-        providers.extend(forge_adapters::adapters(
-            &services.drivers,
-            &services.gitcafe_pull_requests,
-            &services.host,
-        )?);
-    }
+    providers.extend(forge_adapters::adapters(
+        &services.drivers,
+        &services.gitcafe_pull_requests,
+        &services.host,
+    )?);
     let settings = Arc::clone(services);
     let identities: Arc<RepositoryIdentityResolver> = Arc::clone(&services.repository_identities);
     Ok(make(PullRequestServiceDependencies {
@@ -350,7 +340,6 @@ fn pull_requests(
         rate_limits: Arc::clone(&services.limits),
         files_viewed_store: Arc::new(ViewedMarks {
             database_path: database_path.to_owned(),
-            node: Arc::clone(node),
         }),
         // Not Node's folder: each server holds its revisions in memory and would undo the other's.
         read_cache: Arc::new(PullRequestReadCache::new(Arc::new(
@@ -375,7 +364,7 @@ impl PullRequestLive {
         database_path: &str,
     ) -> Result<Self, String> {
         let rpc = PullRequestRpc {
-            pull_requests: pull_requests(&services, &node, database_path)?,
+            pull_requests: pull_requests(&services, database_path)?,
             review_guides: None,
             // Node asks for it on the report of an action, once its own reads are gone.
             sync: None,
@@ -466,13 +455,7 @@ impl PullRequestLive {
         reference: &Value,
     ) -> Result<SupportedProject, Failure> {
         let project = self.rpc.pull_requests.require_project(reference).await;
-        project.map_err(|error| {
-            if self.node.answers_here() {
-                Failure::Fail(wire_error(error))
-            } else {
-                hand_back()
-            }
-        })
+        project.map_err(|error| Failure::Fail(wire_error(error)))
     }
 
     /// Whether the schema of the diff takes `payload`.

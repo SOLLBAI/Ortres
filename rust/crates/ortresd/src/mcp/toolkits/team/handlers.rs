@@ -23,9 +23,8 @@ use crate::mcp::mcp_tool_access::{Access, check_here};
 use crate::mcp::thread_access::{ThreadAccessReads, read_caller, unavailable};
 use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
 use crate::team_document::board_and_rules::{
-    PromisedCards, move_refusal, names_unknown_card, number_new_cards, remove_refusal,
-    rule_add_refusal, rule_remove_refusal, rule_update_refusal, running_handoff_task,
-    unknown_member_refusal,
+    PromisedCards, move_refusal, number_new_cards, remove_refusal, rule_add_refusal,
+    rule_remove_refusal, rule_update_refusal, running_handoff_task, unknown_member_refusal,
 };
 use crate::team_document::build_member_brief::{
     PlanTasksInput, add_tasks_to_document, apply_workflow_preview, build_member_brief, plan_tasks,
@@ -90,9 +89,6 @@ pub trait TeamHost: ThreadAccessReads {
     ) -> BoxFuture<'a, Option<String>>;
 
     fn promised(&self) -> &PromisedTeamCards;
-
-    /// Whether Node may have promised a card that is unknown here.
-    fn node_promises(&self) -> bool;
 
     /// The time now, as `DateTime.formatIso` writes it.
     fn now(&self) -> String;
@@ -707,13 +703,6 @@ fn with_promised<H: TeamHost, T>(
     read(all.entry(key.to_string()).or_default())
 }
 
-/// The team chat of each process promises its own card numbers, so while some calls of this kind
-/// are Node's, all of them are.
-fn node_promises_cards<H: TeamHost>(host: &H) -> Result<(), Stop> {
-    let here = host.reads_issues() || !host.node_promises();
-    here.then_some(()).ok_or(Stop::ToNode)
-}
-
 /// The manager's team, for calls that check cards; the failure says why the call did nothing.
 async fn manager_team<H: TeamHost>(
     host: &H,
@@ -749,11 +738,7 @@ async fn issue_mix_up_refusal<H: TeamHost>(
         return Ok(None);
     }
     if !host.reads_issues() {
-        return if host.node_promises() {
-            Err(Stop::ToNode)
-        } else {
-            Ok(None)
-        };
+        return Ok(None);
     }
     let mut titles: HashMap<String, Option<String>> = HashMap::new();
     for (to, found) in references {
@@ -783,7 +768,6 @@ async fn issue_mix_up_refusal<H: TeamHost>(
 }
 
 async fn queue_add<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: QueueAdd) -> Answer {
-    node_promises_cards(host)?;
     let team = manager_team(host, scope).await?;
     let tasks: Vec<(Option<String>, String)> = input
         .tasks
@@ -825,7 +809,6 @@ fn card_names(cards: &[u64]) -> String {
 }
 
 async fn queue_move<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: QueueMove) -> Answer {
-    node_promises_cards(host)?;
     let team = manager_team(host, scope).await?;
     if input.position.is_some() && input.before.is_some() {
         return Err(invalid(
@@ -842,15 +825,9 @@ async fn queue_move<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Qu
     }
     let mut named = input.cards.clone();
     named.extend(input.before);
-    // Node may have promised a card that this process does not know.
     let refusal = with_promised(host, &team.promised_key, |promised| {
-        if host.node_promises()
-            && missing_card_refusal(&team.doc, &team.group, "hand", &named, promised).is_some()
-        {
-            return Err(Stop::ToNode);
-        }
-        Ok(move_refusal(&team.doc, &team.group, &named, promised))
-    })?;
+        move_refusal(&team.doc, &team.group, &named, promised)
+    });
     refuse(refusal)?;
     let place = match input.before {
         None => format!("to number {} in To do", input.position.unwrap_or(1)),
@@ -996,7 +973,6 @@ fn reply_refusal(doc: &TeamDocument, group_id: &str, reply: &str) -> Option<Stri
 }
 
 async fn send<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Send) -> Answer {
-    node_promises_cards(host)?;
     let cards = input.tasks.unwrap_or_default();
     let checked = async {
         let (caller, workspace, _, group) = match calling_member(host, scope, "team_send").await? {
@@ -1008,10 +984,6 @@ async fn send<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Send) ->
         let missing = with_promised(host, &key, |promised| {
             missing_card_refusal(&workspace.doc, &group, "hand", &numbers, promised)
         });
-        // Node may have promised it; it refuses one that nobody did.
-        if missing.is_some() && host.node_promises() {
-            return Err(Stop::ToNode);
-        }
         if missing.is_some() {
             return Ok(missing);
         }
@@ -1179,15 +1151,11 @@ async fn queue_remove<H: TeamHost>(
     scope: &McpInvocationScope,
     input: QueueRemove,
 ) -> Answer {
-    node_promises_cards(host)?;
     let team = manager_team(host, scope).await?;
     let keys: Vec<&str> = input.keys.iter().map(String::as_str).collect();
     let refusal = with_promised(host, &team.promised_key, |promised| {
-        if host.node_promises() && names_unknown_card(&team.doc, &team.group, &keys, promised) {
-            return Err(Stop::ToNode);
-        }
-        Ok(remove_refusal(&team.doc, &team.group, &keys, promised))
-    })?;
+        remove_refusal(&team.doc, &team.group, &keys, promised)
+    });
     refuse(refusal)?;
     Ok(json!({
         "message": format!("{} card(s) leave the board when your turn ends.", keys.len()),

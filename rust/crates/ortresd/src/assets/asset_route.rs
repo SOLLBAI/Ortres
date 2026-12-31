@@ -51,18 +51,11 @@ pub fn request_header(headers: &HeaderMap, name: &str) -> Option<String> {
     (!values.is_empty()).then(|| values.join(", "))
 }
 
-/// Who opens what `AssetAccess::served_by_node` names.
-#[derive(Clone, Copy)]
-pub enum Rest<'a> {
-    Node,
-    /// There is no Node. Without `SourceControlMedia` this server can ask no host.
-    Here(Option<&'a SourceControlMedia>),
-}
-
-/// Answers `GET` and `HEAD` under `/api/assets/`; `path` is the request's, still encoded.
+/// Answers `GET` and `HEAD` under `/api/assets/`; `path` is the request's, still encoded. Without
+/// `media` this server can ask no host.
 pub async fn serve(
     access: &AssetAccess,
-    rest: Rest<'_>,
+    media: Option<&SourceControlMedia>,
     method: &Method,
     path: &str,
     headers: &HeaderMap,
@@ -77,43 +70,34 @@ pub async fn serve(
         .filter(|(token, _)| !token.is_empty())
     {
         None => AssetResponse::text(404, "Not Found"),
-        Some((token, relative_path)) => {
-            if matches!(rest, Rest::Node) && access.served_by_node(token).await {
-                return None;
-            }
-            match access.resolve_asset(token, relative_path).await {
-                None => AssetResponse::text(404, "Not Found"),
-                Some(ResolvedAsset::Bytes { bytes, mime_type }) => bytes_response(bytes, mime_type),
-                Some(ResolvedAsset::SourceControlMedia {
+        Some((token, relative_path)) => match access.resolve_asset(token, relative_path).await {
+            None => AssetResponse::text(404, "Not Found"),
+            Some(ResolvedAsset::Bytes { bytes, mime_type }) => bytes_response(bytes, mime_type),
+            Some(ResolvedAsset::SourceControlMedia {
+                url,
+                cwd,
+                repository,
+                expires_at,
+            }) => {
+                let asset = MediaAsset {
                     url,
                     cwd,
                     repository,
-                    expires_at,
-                }) => {
-                    // `served_by_node` keeps these from here.
-                    let Rest::Here(media) = rest else {
-                        return None;
-                    };
-                    let asset = MediaAsset {
-                        url,
-                        cwd,
-                        repository,
-                        remaining_ms: expires_at.saturating_sub((access.now_ms)()),
-                    };
-                    let range = MediaRange {
-                        range: request_header(headers, "range"),
-                        if_range: request_header(headers, "if-range"),
-                    };
-                    let definitions = &access.source_control_definitions;
-                    source_control_media::respond(media, definitions, asset, range).await
-                }
-                Some(ResolvedAsset::File(file)) => {
-                    let range = request_header(headers, "range");
-                    let if_range = request_header(headers, "if-range");
-                    asset_file_response(file, head, range.as_deref(), if_range.as_deref()).await
-                }
+                    remaining_ms: expires_at.saturating_sub((access.now_ms)()),
+                };
+                let range = MediaRange {
+                    range: request_header(headers, "range"),
+                    if_range: request_header(headers, "if-range"),
+                };
+                let definitions = &access.source_control_definitions;
+                source_control_media::respond(media, definitions, asset, range).await
             }
-        }
+            Some(ResolvedAsset::File(file)) => {
+                let range = request_header(headers, "range");
+                let if_range = request_header(headers, "if-range");
+                asset_file_response(file, head, range.as_deref(), if_range.as_deref()).await
+            }
+        },
     };
     let accept_encoding = request_header(headers, "accept-encoding");
     Some(send(response, head, accept_encoding.as_deref()))

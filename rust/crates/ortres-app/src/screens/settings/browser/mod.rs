@@ -1,21 +1,19 @@
-//! Settings → Browser (S9, #4173): agent access, browsing profile/link/preview/sleep/search/viewport/
-//! zoom/appearance/recordings and the cookie import wizard from `BrowserSettingsPanel` and
-//! `BrowserImportWizard.tsx`. Cookie import opens the web app; the desktop-only rows are disabled
-//! on the web client as in the panel. State is recorded fixture data, mutations are one callback
-//! (F4 `server.updateSettings`), and colours come from F2 `Theme`. Controls are private per F3
-//! #4145 until F3 lands.
+//! Settings → Browser: `BrowserSettingsPanel` and the rules of `BrowserImportWizard.tsx`. Cookie
+//! import is not implemented. The desktop-only rows are unavailable on the web client, as in the
+//! panel. State is recorded fixture data and mutations are one callback.
 
 pub mod strings;
+mod view;
 
 use std::sync::Arc;
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::theme::Theme;
 
 pub use strings as copy;
+pub use view::BrowserScreen;
 
 type OnMutation = Arc<dyn Fn(&[(&str, Value)]) + Send + Sync>;
 
@@ -39,12 +37,16 @@ pub struct BrowserModel {
     pub state: LoadState,
     pub desktop: bool,
     pub can_write: bool,
-    pub agent_browser_access: String,
+    pub agent_browser_access: bool,
     pub profiles: Vec<BrowserProfile>,
+    pub default_profile_id: String,
     pub link_target: String,
     pub auto_show_floating_preview: bool,
     pub sleep_after_minutes: u32,
     pub search_engine: String,
+    pub custom_search_url: String,
+    pub viewport: Viewport,
+    pub advanced_open: bool,
     pub default_zoom: f32,
     pub appearance: String,
     pub recording_frame_rate: u32,
@@ -113,12 +115,16 @@ impl Default for BrowserModel {
             state: LoadState::Ready,
             desktop: true,
             can_write: true,
-            agent_browser_access: "allow".to_owned(),
-            profiles: Vec::new(),
-            link_target: "preview".to_owned(),
+            agent_browser_access: true,
+            profiles: built_in_profiles(Vec::new()),
+            default_profile_id: DEFAULT_PROFILE_ID.to_owned(),
+            link_target: "system".to_owned(),
             auto_show_floating_preview: true,
-            sleep_after_minutes: 30,
+            sleep_after_minutes: 10,
             search_engine: "duckduckgo".to_owned(),
+            custom_search_url: String::new(),
+            viewport: Viewport::Fill,
+            advanced_open: false,
             default_zoom: 1.0,
             appearance: "system".to_owned(),
             recording_frame_rate: 30,
@@ -222,14 +228,19 @@ impl BrowserModel {
                 .get("canWrite")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
-            agent_browser_access: text("agentBrowserAccess", "allow"),
-            profiles: profiles(settings.get("browserProfiles")),
-            link_target: text("browserLinkTarget", "preview"),
+            agent_browser_access: flag("enableAgentBrowserAccess", true),
+            profiles: built_in_profiles(profiles(settings.get("browserProfiles"))),
+            default_profile_id: text("browserDefaultProfileId", DEFAULT_PROFILE_ID),
+            custom_search_url: text("browserCustomSearchUrl", ""),
+            viewport: settings
+                .get("browserDefaultViewport")
+                .map_or(Viewport::Fill, Viewport::from_value),
+            link_target: text("browserLinkTarget", "system"),
             auto_show_floating_preview: flag("browserAutoShowFloatingPreview", true),
             sleep_after_minutes: settings
                 .get("browserSleepAfterMinutes")
                 .and_then(Value::as_u64)
-                .unwrap_or(30) as u32,
+                .unwrap_or(10) as u32,
             search_engine: text("browserSearchEngine", "duckduckgo"),
             default_zoom: settings
                 .get("browserDefaultZoomFactor")
@@ -261,58 +272,33 @@ impl BrowserModel {
             return;
         }
         for (key, value) in changes {
+            let text = value.as_str().map(str::to_owned);
+            let number = value.as_u64().map(|number| number as u32);
+            let flag = value.as_bool();
             match *key {
+                "enableAgentBrowserAccess" => set(&mut self.agent_browser_access, flag),
                 "browserAutoShowFloatingPreview" => {
-                    if let Some(v) = value.as_bool() {
-                        self.auto_show_floating_preview = v;
-                    }
+                    set(&mut self.auto_show_floating_preview, flag);
                 }
-                "browserSleepAfterMinutes" => {
-                    if let Some(v) = value.as_u64() {
-                        self.sleep_after_minutes = v as u32;
-                    }
-                }
+                "browserSleepAfterMinutes" => set(&mut self.sleep_after_minutes, number),
                 "browserRecordingShowKeyPresses" => {
-                    if let Some(v) = value.as_bool() {
-                        self.recording_show_key_presses = v;
-                    }
+                    set(&mut self.recording_show_key_presses, flag);
                 }
                 "browserRecordingShowMousePresses" => {
-                    if let Some(v) = value.as_bool() {
-                        self.recording_show_mouse_presses = v;
-                    }
+                    set(&mut self.recording_show_mouse_presses, flag);
                 }
-                "browserRecordingFrameRate" => {
-                    if let Some(v) = value.as_u64() {
-                        self.recording_frame_rate = v as u32;
-                    }
-                }
-                "agentBrowserAccess" => {
-                    if let Some(v) = value.as_str() {
-                        self.agent_browser_access = v.to_owned();
-                    }
-                }
-                "browserLinkTarget" => {
-                    if let Some(v) = value.as_str() {
-                        self.link_target = v.to_owned();
-                    }
-                }
-                "browserSearchEngine" => {
-                    if let Some(v) = value.as_str() {
-                        self.search_engine = v.to_owned();
-                    }
-                }
-                "browserDefaultAppearance" => {
-                    if let Some(v) = value.as_str() {
-                        self.appearance = v.to_owned();
-                    }
-                }
-                "browserDefaultZoomFactor" => {
-                    if let Some(v) = value.as_f64() {
-                        self.default_zoom = (v as f32).clamp(0.5, 2.0);
-                    }
-                }
-                _ => continue,
+                "browserRecordingFrameRate" => set(&mut self.recording_frame_rate, number),
+                "browserLinkTarget" => set(&mut self.link_target, text),
+                "browserSearchEngine" => set(&mut self.search_engine, text),
+                "browserCustomSearchUrl" => set(&mut self.custom_search_url, text),
+                "browserDefaultProfileId" => set(&mut self.default_profile_id, text),
+                "browserDefaultAppearance" => set(&mut self.appearance, text),
+                "browserDefaultViewport" => self.viewport = Viewport::from_value(value),
+                "browserDefaultZoomFactor" => set(
+                    &mut self.default_zoom,
+                    value.as_f64().map(|zoom| zoom as f32),
+                ),
+                _ => {}
             }
         }
         on_mutation(changes);
@@ -368,6 +354,165 @@ pub struct WizardTarget {
     pub name: Option<String>,
 }
 
+fn set<T>(field: &mut T, value: Option<T>) {
+    if let Some(value) = value {
+        *field = value;
+    }
+}
+
+pub const DEFAULT_PROFILE_ID: &str = "default";
+const INCOGNITO_PROFILE_ID: &str = "incognito";
+
+/// `resolveBrowserProfiles`: the built-in profiles, then the user's own.
+fn built_in_profiles(own: Vec<BrowserProfile>) -> Vec<BrowserProfile> {
+    let built_in = |id: &str, name: &str| BrowserProfile {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    };
+    let mut profiles = vec![
+        built_in(DEFAULT_PROFILE_ID, copy::DEFAULT),
+        built_in(INCOGNITO_PROFILE_ID, copy::INCOGNITO),
+    ];
+    for profile in own {
+        if !profiles.iter().any(|known| known.id == profile.id) {
+            profiles.push(profile);
+        }
+    }
+    profiles
+}
+
+/// `PREVIEW_VIEWPORT_PRESETS`: id, name, width and height.
+pub const VIEWPORT_PRESETS: &[(&str, &str, u32, u32)] = &[
+    ("iphone-se", "iPhone SE", 375, 667),
+    ("iphone-xr", "iPhone XR", 414, 896),
+    ("iphone-12-pro", "iPhone 12 Pro", 390, 844),
+    ("iphone-14-pro-max", "iPhone 14 Pro Max", 430, 932),
+    ("pixel-7", "Pixel 7", 412, 915),
+    ("samsung-galaxy-s8-plus", "Samsung Galaxy S8+", 360, 740),
+    (
+        "samsung-galaxy-s20-ultra",
+        "Samsung Galaxy S20 Ultra",
+        412,
+        915,
+    ),
+    ("ipad-mini", "iPad Mini", 768, 1024),
+    ("ipad-air", "iPad Air", 820, 1180),
+    ("ipad-pro", "iPad Pro", 1024, 1366),
+    ("surface-pro-7", "Surface Pro 7", 912, 1368),
+    ("surface-duo", "Surface Duo", 540, 720),
+    ("galaxy-z-fold-5", "Galaxy Z Fold 5", 344, 882),
+    ("asus-zenbook-fold", "Asus Zenbook Fold", 853, 1280),
+    ("samsung-galaxy-a51-71", "Samsung Galaxy A51/71", 412, 914),
+    ("nest-hub", "Nest Hub", 1024, 600),
+    ("nest-hub-max", "Nest Hub Max", 1280, 800),
+];
+
+/// The smallest and largest side, and the largest area, a viewport may have.
+const VIEWPORT_SIDE: std::ops::RangeInclusive<u32> = 240..=3840;
+const VIEWPORT_MAX_AREA: u32 = 3840 * 2160;
+
+/// `browserDefaultViewport`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Viewport {
+    Fill,
+    Sized {
+        preset: Option<String>,
+        width: u32,
+        height: u32,
+    },
+}
+
+impl Viewport {
+    pub fn from_value(value: &Value) -> Self {
+        let side = |key: &str| {
+            value
+                .get(key)
+                .and_then(Value::as_u64)
+                .map(|side| side as u32)
+        };
+        match (side("width"), side("height")) {
+            (Some(width), Some(height)) => Self::Sized {
+                preset: value
+                    .get("presetId")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                width,
+                height,
+            },
+            _ => Self::Fill,
+        }
+    }
+
+    pub fn to_value(&self) -> Value {
+        match self {
+            Self::Fill => json!({ "_tag": "fill" }),
+            Self::Sized {
+                preset: Some(preset),
+                width,
+                height,
+            } => json!({ "_tag": "preset", "width": width, "height": height, "presetId": preset }),
+            Self::Sized { width, height, .. } => {
+                json!({ "_tag": "freeform", "width": width, "height": height })
+            }
+        }
+    }
+
+    /// The value of the menu: `fill`, `responsive` or a preset's id.
+    pub fn selection(&self) -> &str {
+        match self {
+            Self::Fill => "fill",
+            Self::Sized { preset, .. } => preset.as_deref().unwrap_or("responsive"),
+        }
+    }
+
+    pub fn size(&self) -> Option<(u32, u32)> {
+        match self {
+            Self::Fill => None,
+            Self::Sized { width, height, .. } => Some((*width, *height)),
+        }
+    }
+
+    /// What picking `selection` in the menu stores.
+    pub fn picked(&self, selection: &str) -> Option<Self> {
+        if selection == "fill" {
+            return Some(Self::Fill);
+        }
+        if selection == "responsive" {
+            let (width, height) = self.size().unwrap_or((1280, 800));
+            return Some(Self::Sized {
+                preset: None,
+                width,
+                height,
+            });
+        }
+        VIEWPORT_PRESETS
+            .iter()
+            .find(|(id, ..)| *id == selection)
+            .map(|(id, _, width, height)| Self::Sized {
+                preset: Some((*id).to_owned()),
+                width: *width,
+                height: *height,
+            })
+    }
+
+    /// A freeform size, or nothing when a side or the area is out of range.
+    pub fn freeform(width: u32, height: u32) -> Option<Self> {
+        (VIEWPORT_SIDE.contains(&width)
+            && VIEWPORT_SIDE.contains(&height)
+            && width * height <= VIEWPORT_MAX_AREA)
+            .then_some(Self::Sized {
+                preset: None,
+                width,
+                height,
+            })
+    }
+}
+
+/// `isValidSearchUrlTemplate`.
+pub fn is_search_url_template(url: &str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://")) && url.contains("%s")
+}
+
 /// `canCloseWizard`.
 pub fn can_close_wizard(step: &WizardStep) -> bool {
     !matches!(step, WizardStep::Importing)
@@ -420,318 +565,6 @@ pub fn format_skipped_domains(domains: &[String]) -> String {
             domains[2],
             domains.len() - 3
         ),
-    }
-}
-
-pub struct BrowserScreen {
-    theme: Theme,
-    model: BrowserModel,
-    on_mutation: OnMutation,
-}
-
-impl BrowserScreen {
-    pub fn new(theme: Theme, model: BrowserModel, on_mutation: OnMutation) -> Self {
-        Self {
-            theme,
-            model,
-            on_mutation,
-        }
-    }
-
-    pub fn model(&self) -> &BrowserModel {
-        &self.model
-    }
-
-    fn patch(&mut self, changes: Vec<(&'static str, Value)>, cx: &mut Context<Self>) {
-        let pairs: Vec<(&str, Value)> = changes;
-        self.model.mutate(&pairs, &self.on_mutation);
-        cx.notify();
-    }
-}
-
-impl Render for BrowserScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme.clone();
-        let muted = theme.colors.muted_foreground;
-        let enabled = self.model.can_mutate();
-        let desktop = self.model.desktop;
-        let heading = |text: &'static str| {
-            div()
-                .text_size(theme.typography.text_2xs)
-                .text_color(muted)
-                .child(text)
-        };
-        let row = |title: String,
-                   description: String,
-                   control: AnyElement,
-                   _disabled: bool|
-         -> AnyElement {
-            div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .gap_4()
-                .py_3()
-                .border_b_1()
-                .border_color(theme.colors.border)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().child(title))
-                        .when(!description.is_empty(), |el| {
-                            el.child(
-                                div()
-                                    .text_size(theme.typography.text_2xs)
-                                    .text_color(muted)
-                                    .child(description),
-                            )
-                        }),
-                )
-                .child(control)
-                .into_any_element()
-        };
-        let toggle = |key: &'static str, value: bool, disabled: bool, cx: &mut Context<Self>| {
-            div()
-                .id(SharedString::from(format!("browser-toggle-{key}")))
-                .px_2()
-                .py_1()
-                .rounded(theme.sizes.radius_sm)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(if value {
-                    theme.colors.accent
-                } else {
-                    theme.colors.muted
-                })
-                .text_color(if value {
-                    theme.colors.accent_foreground
-                } else {
-                    theme.colors.muted_foreground
-                })
-                .when(!disabled && enabled, |el| {
-                    el.cursor_pointer().on_click(cx.listener(
-                        move |this, _: &ClickEvent, _: &mut Window, cx| {
-                            this.patch(vec![(key, json!(!value))], cx);
-                        },
-                    ))
-                })
-                .child(if value { "On" } else { "Off" })
-                .into_any_element()
-        };
-        let button = |id: String,
-                      label: &'static str,
-                      changes: Vec<(&'static str, Value)>,
-                      disabled: bool,
-                      cx: &mut Context<Self>| {
-            div()
-                .id(SharedString::from(id))
-                .px_2()
-                .py_1()
-                .rounded(theme.sizes.radius_sm)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.secondary)
-                .text_color(theme.colors.secondary_foreground)
-                .when(!disabled && enabled, |el| {
-                    el.cursor_pointer().on_click(cx.listener(
-                        move |this, _: &ClickEvent, _: &mut Window, cx| {
-                            this.patch(changes.clone(), cx);
-                        },
-                    ))
-                })
-                .child(label)
-                .into_any_element()
-        };
-
-        let header = div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .child(div().text_size(px(20.0)).child(copy::BROWSING))
-            .child(button(
-                "browser-import-cookies".to_owned(),
-                copy::IMPORT_COOKIES,
-                vec![],
-                !enabled,
-                cx,
-            ));
-
-        let content: AnyElement = match self.model.state {
-            LoadState::Loading => div().text_color(muted).child("Loading…").into_any_element(),
-            LoadState::Failed => div()
-                .text_color(muted)
-                .child("An error occurred.")
-                .into_any_element(),
-            LoadState::Disconnected => div()
-                .text_color(muted)
-                .child("Disconnected")
-                .into_any_element(),
-            LoadState::NoPermission => div()
-                .text_color(muted)
-                .child(copy::DESKTOP_ONLY)
-                .into_any_element(),
-            LoadState::Ready => {
-                let agent = row(
-                    copy::AGENT_BROWSER_ACCESS.to_owned(),
-                    copy::AGENT_BROWSER_ACCESS_DESCRIPTION.to_owned(),
-                    toggle(
-                        "agentBrowserAccess",
-                        self.model.agent_browser_access != "blocked",
-                        false,
-                        cx,
-                    ),
-                    false,
-                );
-
-                let desktop_message = (!desktop).then_some(copy::DESKTOP_ONLY);
-                let mut browsing = vec![
-                    row(
-                        copy::AUTO_SHOW_FLOATING_PREVIEW.to_owned(),
-                        desktop_message.unwrap_or_default().to_owned(),
-                        toggle(
-                            "browserAutoShowFloatingPreview",
-                            self.model.auto_show_floating_preview,
-                            !desktop,
-                            cx,
-                        ),
-                        !desktop,
-                    ),
-                    row(
-                        copy::SLEEP_HIDDEN_TABS.to_owned(),
-                        format!("{} min", self.model.sleep_after_minutes),
-                        div()
-                            .px_2()
-                            .py_1()
-                            .rounded(theme.sizes.radius_sm)
-                            .border_1()
-                            .border_color(theme.colors.border)
-                            .child(format!("{} min", self.model.sleep_after_minutes))
-                            .into_any_element(),
-                        !desktop,
-                    ),
-                    row(
-                        "Search engine".to_owned(),
-                        String::new(),
-                        div()
-                            .child(self.model.search_engine.clone())
-                            .into_any_element(),
-                        false,
-                    ),
-                ];
-                for profile in &self.model.profiles {
-                    browsing.push(row(
-                        profile.name.clone(),
-                        if profile.id == "profile-default" {
-                            copy::DEFAULT.to_owned()
-                        } else {
-                            String::new()
-                        },
-                        button(
-                            format!("browser-remove-{}", profile.id),
-                            copy::REMOVE_PROFILE,
-                            vec![],
-                            !desktop,
-                            cx,
-                        ),
-                        !desktop,
-                    ));
-                }
-                let mut recordings = vec![
-                    row(
-                        "Frame rate".to_owned(),
-                        format!("{} fps", self.model.recording_frame_rate),
-                        div()
-                            .child(format!("{} fps", self.model.recording_frame_rate))
-                            .into_any_element(),
-                        !desktop,
-                    ),
-                    row(
-                        "Show key presses".to_owned(),
-                        String::new(),
-                        toggle(
-                            "browserRecordingShowKeyPresses",
-                            self.model.recording_show_key_presses,
-                            !desktop,
-                            cx,
-                        ),
-                        !desktop,
-                    ),
-                    row(
-                        "Show mouse presses".to_owned(),
-                        String::new(),
-                        toggle(
-                            "browserRecordingShowMousePresses",
-                            self.model.recording_show_mouse_presses,
-                            !desktop,
-                            cx,
-                        ),
-                        !desktop,
-                    ),
-                ];
-                let card = |rows: Vec<AnyElement>| {
-                    div()
-                        .flex()
-                        .flex_col()
-                        .rounded(theme.sizes.radius_xl)
-                        .border_1()
-                        .border_color(theme.colors.border)
-                        .bg(theme.colors.card)
-                        .px_4()
-                        .children(rows)
-                        .into_any_element()
-                };
-                let _ = &mut recordings;
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading(copy::AGENT_ACCESS))
-                            .child(card(vec![agent])),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading(copy::BROWSING))
-                            .child(card(browsing)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading(copy::RECORDINGS))
-                            .child(card(recordings)),
-                    )
-                    .into_any_element()
-            }
-        };
-
-        div()
-            .id("settings-browser")
-            .size_full()
-            .bg(theme.colors.background)
-            .text_color(theme.colors.foreground)
-            .text_size(theme.typography.interface_size)
-            .child(
-                div()
-                    .max_w(px(900.0))
-                    .mx_auto()
-                    .p_8()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(header)
-                    .child(content),
-            )
     }
 }
 

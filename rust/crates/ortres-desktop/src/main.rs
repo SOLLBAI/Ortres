@@ -44,7 +44,6 @@ fn run() -> Result<ExitCode, Box<dyn Error>> {
     };
     let plan = match programs {
         Some(programs) => Some(Plan {
-            without_node: options.without_node || !programs.have_node(),
             programs,
             home: Home::of_user(options.home.as_deref())?,
         }),

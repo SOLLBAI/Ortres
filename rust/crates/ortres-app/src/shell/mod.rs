@@ -44,7 +44,7 @@ use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
 use navigator::Navigator;
 use rail::RailCapabilities;
-use route::Route;
+use route::{Route, ThreadRouteTarget};
 use shortcuts::{CommandAction, ModifierState as KeyModifiers};
 use titlebar::{MenuAction, MenuId, MenuRow};
 
@@ -84,6 +84,16 @@ pub fn navigate(path: impl Into<String>, cx: &mut App) {
         let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
         if let Some(shell) = shell {
             let _ = shell.update(cx, |shell, cx| shell.navigate_to_path(&path, cx));
+        }
+    });
+}
+
+/// Closes the page that lies over another one and goes back to that one.
+pub fn close_modal(cx: &mut App) {
+    cx.defer(|cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| shell.close_modal(cx));
         }
     });
 }
@@ -149,6 +159,7 @@ impl Shell {
 
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         crate::theme::apply_to_gpui_kit(&theme, cx);
+        sidebar::set_theme(&theme, cx);
         self.theme = theme;
         self.views.clear();
         cx.notify();
@@ -710,39 +721,49 @@ impl Shell {
             .into_any_element()
     }
 
-    fn render_sidebar(&mut self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let threads = sidebar::shared(theme, window, cx);
+        // Behind Settings and the like, the thread underneath stays the open one.
+        let behind = self.navigator.modal_return_thread_target().cloned();
+        let open = match self.route().thread_target().or(behind) {
+            Some(ThreadRouteTarget::Server { thread_id, .. }) => Some(thread_id),
+            _ => None,
+        };
+        threads.update(cx, |threads, cx| {
+            threads.set_open_thread(open.as_deref(), cx);
+        });
         let can_back = self.navigator.can_go_back();
         let can_forward = self.navigator.can_go_forward();
-        let capabilities = self.capabilities;
-        let pr_label = if capabilities.issues_supported {
-            "Pull requests and issues"
-        } else {
-            "Pull requests"
-        };
-
         let new_thread = Button::new("sidebar-new-thread")
+            .icon(IconName::SquarePen)
             .label("New thread")
             .variant(ButtonVariant::Secondary)
-            .size(ButtonSize::Sm)
+            .size(ButtonSize::Compact)
             .on_click(cx.listener(
                 |shell: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
                     shell.navigate_to_path("/new", cx)
                 },
             ));
         let new_project = Button::new("sidebar-new-project")
+            .icon(IconName::FolderPlus)
             .label("New project")
             .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::Sm)
+            .size(ButtonSize::Compact)
             .on_click(cx.listener(
                 |shell: &mut Shell, _: &ClickEvent, _: &mut Window, cx: &mut Context<Shell>| {
                     shell.navigate_to_screen("U7", cx)
                 },
             ));
         let back = IconButton::new("sidebar-back", IconName::ArrowLeft)
-            .label("Back")
+            .label("Go back")
             .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconXs)
-            .tooltip("Back")
+            .size(ButtonSize::IconSm)
+            .tooltip("Go back")
             .disabled(!can_back)
             .on_click(cx.listener(
                 |shell: &mut Shell,
@@ -755,10 +776,10 @@ impl Shell {
                 },
             ));
         let forward = IconButton::new("sidebar-forward", IconName::ArrowRight)
-            .label("Forward")
+            .label("Go forward")
             .variant(ButtonVariant::Ghost)
-            .size(ButtonSize::IconXs)
-            .tooltip("Forward")
+            .size(ButtonSize::IconSm)
+            .tooltip("Go forward")
             .disabled(!can_forward)
             .on_click(cx.listener(
                 |shell: &mut Shell,
@@ -770,55 +791,6 @@ impl Shell {
                     }
                 },
             ));
-
-        let footer = h_flex()
-            .p_2()
-            .gap_1()
-            .flex_wrap()
-            .border_t_1()
-            .border_color(theme.colors.sidebar_border)
-            .child(
-                Button::new("sidebar-settings")
-                    .label("Settings")
-                    .variant(ButtonVariant::GhostMuted)
-                    .size(ButtonSize::Xs)
-                    .on_click(cx.listener(
-                        |shell: &mut Shell,
-                         _: &ClickEvent,
-                         _: &mut Window,
-                         cx: &mut Context<Shell>| {
-                            shell.navigate_to_screen("F8", cx)
-                        },
-                    )),
-            )
-            .child(
-                Button::new("sidebar-pull-requests")
-                    .label(pr_label)
-                    .variant(ButtonVariant::GhostMuted)
-                    .size(ButtonSize::Xs)
-                    .on_click(cx.listener(
-                        |shell: &mut Shell,
-                         _: &ClickEvent,
-                         _: &mut Window,
-                         cx: &mut Context<Shell>| {
-                            shell.navigate_to_screen("P3", cx)
-                        },
-                    )),
-            )
-            .child(
-                Button::new("sidebar-usage")
-                    .label("Usage")
-                    .variant(ButtonVariant::GhostMuted)
-                    .size(ButtonSize::Xs)
-                    .on_click(cx.listener(
-                        |shell: &mut Shell,
-                         _: &ClickEvent,
-                         _: &mut Window,
-                         cx: &mut Context<Shell>| {
-                            shell.navigate_to_screen("U1", cx)
-                        },
-                    )),
-            );
 
         v_flex()
             .w(px(self.sidebar_width.get()))
@@ -844,8 +816,7 @@ impl Shell {
                     .child(new_thread)
                     .child(new_project),
             )
-            .child(div().id("sidebar-threads").flex_1().min_h_0().w_full())
-            .child(footer)
+            .child(div().flex_1().min_h_0().w_full().child(threads))
             .into_any_element()
     }
 
@@ -969,7 +940,7 @@ impl Render for Shell {
             let show_sidebar = self.sidebar_open;
             let show_thread_sidebar = show_sidebar && route.shows_thread_sidebar();
             let rail = show_rail_sidebar.then(|| self.render_rail(&theme, cx));
-            let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, cx));
+            let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, window, cx));
             let screen = registry::screen_for_route(&route);
             let main = match screen {
                 Some(spec) => (spec.render)(self, window, cx),

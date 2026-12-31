@@ -146,21 +146,6 @@ async fn knows_every_workspace_that_node_knows() {
     }
 }
 
-#[tokio::test]
-async fn leaves_what_is_no_project_to_node() {
-    let server = server(false);
-    let (web, beside) = (server.path("web"), server.path("beside"));
-    assert_eq!(server.bounds.review(DIFF_CONTENTS, &web).await, Ok(()));
-    let handed_back = Err(hand_back_because(HandBack::NotInProject));
-    assert_eq!(
-        server.bounds.review(DIFF_CONTENTS, &beside).await,
-        handed_back
-    );
-    assert_eq!(server.bounds.write(&file(&beside)).await, handed_back);
-    let unread = server.bounds.not_read(&file(&web), ReadFailure::Binary);
-    assert_eq!(unread, hand_back_because(HandBack::Io));
-}
-
 #[test]
 fn says_why_a_file_is_not_shown() {
     let server = server(true);

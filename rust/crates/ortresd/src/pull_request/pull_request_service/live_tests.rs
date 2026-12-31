@@ -1,5 +1,6 @@
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
+use crate::node_calls::test_link::FakeLink as _;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Command;
@@ -419,15 +420,6 @@ async fn resolving_a_conversation_is_reported_to_node() {
             "succeeded": true,
         })]
     );
-}
-
-#[tokio::test]
-async fn another_hosts_project_goes_back_to_node_unasked() {
-    let server = server_with("https://gitlab.com/acme/web.git", None).await;
-    for method in ["stack", "filesViewed"] {
-        assert_eq!(server.call(method, json!({})).await, Err(hand_back()));
-    }
-    assert_eq!(lock(&server.asked).len(), 0);
 }
 
 #[tokio::test]

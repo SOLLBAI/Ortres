@@ -16,17 +16,18 @@ use ortres_client::connection::ConnectionStatus;
 use ortres_client::store::{Row, ShellState, ThreadState};
 use serde_json::Value;
 
-use super::draft::{Draft, Notice};
+use super::draft::{Draft, DraftAttachment, Notice};
 use super::history::Recalled;
 use super::menu::Menu;
 use super::model::Picks;
 use super::popup::{Popup, PopupKind};
 use super::strings as copy;
+use super::suggestion::Suggestion;
 use super::thread_info::ThreadInfo;
 use crate::data::{ORCHESTRATION_OPERATE, PermissionStatus};
 use crate::live::Live;
 use crate::screens::thread::banners::state::Banners;
-use crate::screens::thread::page::{ThreadContext, ThreadEvent};
+use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
 use crate::screens::thread::queue::state::Queue;
 use crate::screens::thread::requests::state::Requests;
 
@@ -91,6 +92,9 @@ pub struct Composer {
     pub stopping: Option<String>,
     pub picks: Picks,
     pub popup: Option<Popup>,
+    /// The pictures of a sent message while the large view shows them.
+    pub viewed: Vec<DraftAttachment>,
+    pub(super) suggestion: Suggestion,
     /// The list that a click outside it closed, and when.
     pub closed_popup: Option<(PopupKind, Instant)>,
     pub menu: Menu,
@@ -117,6 +121,8 @@ impl Composer {
             stopping: None,
             picks: Picks::default(),
             popup: None,
+            viewed: Vec::new(),
+            suggestion: Suggestion::default(),
             closed_popup: None,
             menu: Menu::default(),
             requests: Requests::default(),
@@ -168,6 +174,45 @@ impl Composer {
         });
         let shell = Live::get(cx).and_then(Live::shell);
         self.read(state, shell, window, cx);
+        self.follow_project(cx);
+    }
+
+    /// A new thread is about one project, which the branch bar and the header can change too.
+    fn follow_project(&mut self, cx: &mut Context<Self>) {
+        if self.thread_id().is_some() {
+            return;
+        }
+        let context = self.context.upgrade();
+        let asked = context.and_then(|context| context.read(cx).new_thread().project_id.clone());
+        let Some(asked) = asked else {
+            return;
+        };
+        if self.project.as_ref().map(Row::id) == Some(asked.as_str()) {
+            return;
+        }
+        if let Some(project) = self
+            .projects()
+            .iter()
+            .find(|row| row.id() == asked)
+            .cloned()
+        {
+            self.project = Some(project);
+            self.picks = Default::default();
+            cx.notify();
+        }
+    }
+
+    /// Tells the rest of the page which project was picked here. Its folder and branch start
+    /// over.
+    pub fn tell_project(&self, cx: &mut Context<Self>) {
+        let (Some(context), Some(project)) = (self.context.upgrade(), &self.project) else {
+            return;
+        };
+        let next = NewThread {
+            project_id: Some(project.id().to_owned()),
+            ..NewThread::default()
+        };
+        context.update(cx, |context, cx| context.set_new_thread(next, cx));
     }
 
     pub fn read(
@@ -206,6 +251,7 @@ impl Composer {
         self.settle_requests(window, cx);
         self.settle_edit(window, cx);
         self.follow_banners(cx);
+        self.follow_suggestion(cx);
         cx.notify();
     }
 
@@ -381,6 +427,13 @@ impl Composer {
         self.track_menu(window, cx);
         self.settle_requests(window, cx);
         cx.notify();
+    }
+
+    pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        let input = self
+            .active_draft()
+            .map(|draft| draft.input.focus_handle(cx));
+        input.is_some_and(|focus| focus.is_focused(window))
     }
 
     /// Writes over the selection of the box on screen.

@@ -14,6 +14,8 @@ use super::draft::{DraftAttachment, Notice};
 use super::state::{BoxId, Composer, Part};
 use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT, RpcFuture};
 use crate::live::Live;
+use crate::screens::thread::timeline::recorded::NOW;
+use crate::screens::thread::timeline::view::TimelineView;
 use crate::theme::Theme;
 
 /// A server that keeps what it is asked and answers `{}`.
@@ -274,6 +276,9 @@ pub enum Scene {
     Menu,
     Stash,
     Banners,
+    Page,
+    /// A new thread with its list of projects open.
+    Projects,
 }
 
 fn draw_setup(composer: &mut Composer, _: &mut Window, cx: &mut Context<Composer>) -> AnyElement {
@@ -294,7 +299,48 @@ fn draw_setup(composer: &mut Composer, _: &mut Window, cx: &mut Context<Composer
         .into_any_element()
 }
 
+/// A turn that asks to run a command, with two messages queued behind it.
+pub fn asking_page() -> Value {
+    let mut lists = working();
+    let step = |id: &str, kind: &str, more: Value| {
+        let mut item = json!({ "id": id, "type": kind, "status": "completed", "runId": "r",
+            "updatedAt": "2026-06-20T00:00:05.000Z" });
+        if let (Some(item), Some(more)) = (item.as_object_mut(), more.as_object()) {
+            item.extend(more.clone());
+        }
+        item
+    };
+    lists["turnItems"] = json!([
+        step(
+            "u",
+            "user_message",
+            json!({ "createdBy": "user",
+            "text": "Update the dependencies of the workspace" })
+        ),
+        step(
+            "m",
+            "assistant_message",
+            json!({
+            "text": "I will look at what is outdated first, then update the lock file." })
+        ),
+        step(
+            "c",
+            "command_execution",
+            json!({ "input": "cargo tree --depth 1" })
+        ),
+        step(
+            "i",
+            "approval_request",
+            json!({ "status": "waiting", "requestId": "a",
+            "prompt": "cargo update --workspace", "reason": "Needs the network" })
+        ),
+    ]);
+    lists["runtimeRequests"] = approval()["runtimeRequests"].clone();
+    lists
+}
+
 struct Page {
+    timeline: Option<Entity<TimelineView>>,
     parts: Vec<AnyView>,
 }
 
@@ -308,6 +354,11 @@ impl Render for Page {
             .justify_end()
             .bg(colors.background)
             .text_color(colors.foreground)
+            .children(
+                self.timeline
+                    .clone()
+                    .map(|timeline| div().flex_1().min_h_0().w_full().child(timeline)),
+            )
             .children(self.parts.iter().cloned())
     }
 }
@@ -317,9 +368,10 @@ pub fn scene(scene: Scene, window: &mut Window, cx: &mut App) -> AnyView {
     // Without a server the picture still shows, as not connected.
     let _ = connect(config(), cx);
     let lists = match scene {
-        Scene::NewThread => None,
+        Scene::NewThread | Scene::Projects => None,
         Scene::Working | Scene::Stash => Some(working()),
         Scene::Approval => Some(approval()),
+        Scene::Page => Some(asking_page()),
         Scene::Question => Some(question()),
         Scene::Banners => Some(failed()),
         Scene::Message | Scene::Models | Scene::Menu => Some(json!({})),
@@ -361,8 +413,24 @@ pub fn scene(scene: Scene, window: &mut Window, cx: &mut App) -> AnyView {
                 composer.toggle_popup(super::popup::PopupKind::Stash, None, window, cx);
             });
         }
+        Scene::Projects => composer.update(cx, |composer, cx| {
+            let search = Some(super::strings::SEARCH_PROJECTS);
+            composer.toggle_popup(super::popup::PopupKind::Projects, search, window, cx);
+        }),
         _ => {}
     }
+    let timeline = lists
+        .as_ref()
+        .filter(|_| scene == Scene::Page)
+        .map(|lists| {
+            let state = Arc::unwrap_or_clone(thread(lists));
+            let composer = composer.clone();
+            cx.new(|cx| {
+                let mut view = TimelineView::recorded(state, NOW, cx);
+                view.answer_with(composer, cx);
+                view
+            })
+        });
     let mut draws: Vec<super::state::Draw> = vec![Composer::draw_banners];
     if scene == Scene::Banners {
         draws.push(draw_setup);
@@ -376,5 +444,5 @@ pub fn scene(scene: Scene, window: &mut Window, cx: &mut App) -> AnyView {
         .into_iter()
         .map(|draw| Part::of(composer.clone(), draw, cx));
     let parts = parts.collect();
-    cx.new(|_| Page { parts }).into()
+    cx.new(|_| Page { timeline, parts }).into()
 }

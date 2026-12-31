@@ -1,13 +1,704 @@
-//! Placeholder for screen C3 (Sidebar: projects and threads).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+//! The sidebar: every project and thread of the server (`Sidebar.tsx`, folder layout).
+//!
+//! The rows are worked out in `list.rs` only when the server's data, a preference or a choice made
+//! here changed, and drawn by a `uniform_list`, so only the visible ones cost anything.
 
-pub const SCREEN_ID: &str = "C3";
-pub const IMPLEMENTED: bool = false;
+mod actions;
+pub(crate) mod commands;
+mod groups;
+mod list;
+pub(crate) mod menu;
+mod model;
+mod older;
+pub(crate) mod picker;
+mod rows;
+mod search;
+mod snooze;
+mod strings;
+#[cfg(test)]
+mod tests;
 
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use gpui_kit::assets::IconName;
+use gpui_kit::base::{h_flex, v_flex};
+use gpui_kit::component::input::{InputEvent, InputState, MoveDown, MoveUp};
+use gpui_kit::component::popover::Popover;
+use gpui_kit::component::{Icon, Sizable as _, button::ButtonVariants as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use ortres_client::connection::ConnectionStatus;
+use ortres_client::store::{OlderSettled, Row, ShellSnapshot, ShellState, ShellStatus};
+use serde_json::Value;
+
+use crate::data::{LOCAL_ENVIRONMENT, ORCHESTRATION_READ};
+use crate::live::commands::{holds, now_ms};
+use crate::live::{Live, save_preferences};
+use crate::shell::navigate;
+use crate::theme::Theme;
+use crate::ui::input::input_state;
+use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, Spinner};
+pub(crate) use actions::{encode, worktree_name};
+use list::{Entry, List, Settings, View};
+use picker::{Item, Picker, PickerEvent};
+
+/// The main area of a page with no other screen; the sidebar itself is drawn by the shell.
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
     crate::shell::render_placeholder(shell, window, cx)
+}
+
+struct Shared(Entity<SidebarView>);
+
+impl Global for Shared {}
+
+/// The one sidebar. The header of a thread uses its menu too, also while the list is hidden.
+pub fn shared(theme: &Theme, window: &mut Window, cx: &mut App) -> Entity<SidebarView> {
+    if let Some(Shared(sidebar)) = cx.try_global::<Shared>() {
+        return sidebar.clone();
+    }
+    let theme = theme.clone();
+    let sidebar = cx.new(|cx| SidebarView::live(theme, window, cx));
+    cx.set_global(Shared(sidebar.clone()));
+    sidebar
+}
+
+pub fn set_theme(theme: &Theme, cx: &mut App) {
+    if let Some(Shared(sidebar)) = cx.try_global::<Shared>() {
+        let theme = theme.clone();
+        sidebar.clone().update(cx, |sidebar, cx| {
+            sidebar.theme = theme;
+            cx.notify();
+        });
+    }
+}
+
+pub const SCREEN_ID: &str = "C3";
+pub const IMPLEMENTED: bool = true;
+
+const MINUTE_MS: i64 = 60_000;
+const COLLAPSED_KEY: &str = "sidebarCollapsedProjects";
+const ALL: &str = "all";
+const ADD: &str = "add";
+
+struct Rename {
+    thread_id: String,
+    input: Entity<InputState>,
+    _input: Subscription,
+}
+
+/// The changes the footer still offers to take back.
+struct Undo {
+    word: &'static str,
+    steps: Vec<(String, commands::Op)>,
+    _expiry: Task<()>,
+}
+
+pub struct SidebarView {
+    theme: Theme,
+    shell: Option<Arc<ShellState>>,
+    config: Option<Arc<Value>>,
+    preferences: Value,
+    connection: Option<ConnectionStatus>,
+    environment_id: String,
+    can_read: bool,
+    settings: Settings,
+    list: List,
+    now_ms: i64,
+    /// Recorded data keeps its own time.
+    fixed_time: bool,
+    open_thread: Option<String>,
+    collapsed: HashSet<String>,
+    scope: Vec<String>,
+    snoozed_expanded: bool,
+    search: Entity<InputState>,
+    /// The search result that Enter opens.
+    highlighted: usize,
+    rename: Option<Rename>,
+    selected: Vec<String>,
+    /// Where a Shift+click starts from.
+    anchor: Option<String>,
+    older: older::Older,
+    undo: Option<Undo>,
+    picker: Option<(Entity<Picker>, Subscription)>,
+    scroll: UniformListScrollHandle,
+    focus: HashMap<String, FocusHandle>,
+    _subscriptions: Vec<Subscription>,
+    _tick: Option<Task<()>>,
+}
+
+fn same<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+impl SidebarView {
+    fn empty(theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = input_state(window, cx, strings::SEARCH);
+        let typed = cx.subscribe(&search, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                this.highlighted = 0;
+                this.rebuild(cx);
+            }
+            InputEvent::PressEnter { .. } => {
+                if let Some(id) = this.result(this.highlighted) {
+                    this.open(&id, cx);
+                }
+            }
+            InputEvent::Focus | InputEvent::Blur => {}
+        });
+        Self {
+            theme,
+            shell: None,
+            config: None,
+            preferences: Value::Null,
+            connection: None,
+            environment_id: LOCAL_ENVIRONMENT.to_owned(),
+            can_read: true,
+            settings: Settings::default(),
+            list: List::default(),
+            now_ms: now_ms(),
+            fixed_time: false,
+            open_thread: None,
+            collapsed: HashSet::new(),
+            scope: Vec::new(),
+            snoozed_expanded: false,
+            search,
+            highlighted: 0,
+            rename: None,
+            selected: Vec::new(),
+            anchor: None,
+            older: older::Older::default(),
+            undo: None,
+            picker: None,
+            scroll: UniformListScrollHandle::new(),
+            focus: HashMap::new(),
+            _subscriptions: vec![typed],
+            _tick: None,
+        }
+    }
+
+    pub fn live(theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::empty(theme, window, cx);
+        this._subscriptions
+            .push(cx.observe_global::<Live>(Self::follow));
+        this._tick = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let now = now_ms();
+                let minute = MINUTE_MS - now.rem_euclid(MINUTE_MS);
+                // A snoozed thread comes back on its second, not on the next whole minute.
+                let Ok(wake) = this.read_with(cx, |this, _| this.list.next_wake_ms) else {
+                    return;
+                };
+                let wake = wake.map_or(minute, |wake| (wake - now).clamp(1, minute));
+                let wait = Duration::from_millis(wake.unsigned_abs());
+                cx.background_executor().timer(wait).await;
+                // Ages, wake times and "today" move with the minute.
+                if this.update(cx, |this, cx| this.rebuild(cx)).is_err() {
+                    return;
+                }
+            }
+        }));
+        this.follow(cx);
+        this
+    }
+
+    /// The sidebar on recorded data, for pictures and tests.
+    pub fn recorded(theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let recorded: Value =
+            serde_json::from_str(include_str!("fixture.json")).unwrap_or(Value::Null);
+        let rows = |name: &str| -> Arc<Vec<Row>> {
+            let rows = recorded.get(name).and_then(Value::as_array);
+            Arc::new(rows.into_iter().flatten().cloned().map(Row::from).collect())
+        };
+        let older = recorded.get("olderSettled").map(|older| {
+            let counts = older.get("counts").and_then(Value::as_object);
+            Arc::new(OlderSettled {
+                before: model::field(older, "before").unwrap_or_default().to_owned(),
+                counts: counts
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(project, count)| Some((project.clone(), count.as_u64()?)))
+                    .collect(),
+                ..OlderSettled::default()
+            })
+        });
+        let snapshot = ShellSnapshot {
+            projects: rows("projects"),
+            threads: rows("threads"),
+            older_settled: older,
+            ..ShellSnapshot::default()
+        };
+        let mut this = Self::empty(theme, window, cx);
+        this.shell = Some(Arc::new(ShellState {
+            snapshot: Some(snapshot),
+            status: ShellStatus::Live,
+            error: None,
+        }));
+        this.config = recorded.get("config").cloned().map(Arc::new);
+        this.connection = Some(ConnectionStatus::Connected);
+        this.now_ms = recorded
+            .get("nowMs")
+            .and_then(Value::as_i64)
+            .unwrap_or_default();
+        this.open_thread = model::field(&recorded, "openThread").map(str::to_owned);
+        let collapsed = recorded.get("collapsed").cloned().unwrap_or_default();
+        this.preferences = serde_json::json!({ COLLAPSED_KEY: collapsed });
+        this.fixed_time = true;
+        this.read_settings();
+        this.rebuild(cx);
+        this
+    }
+
+    /// Reads what [`Live`] has now; nothing is worked out again when none of it is new.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let Some(live) = Live::get(cx) else {
+            return;
+        };
+        let (shell, config) = (live.shell(), live.server_config());
+        let connection = live.connection();
+        let preferences = live.preferences().values();
+        let new_preferences = (*preferences != self.preferences).then(|| preferences.clone());
+        let can_read = self.connection.is_none() || holds(cx, ORCHESTRATION_READ);
+        let changed = !same(&shell, &self.shell)
+            || (config.is_some() && !same(&config, &self.config))
+            || new_preferences.is_some();
+        if !changed && connection == self.connection && can_read == self.can_read {
+            return;
+        }
+        self.connection = connection;
+        self.can_read = can_read;
+        if changed {
+            self.shell = shell;
+            // Settings stay while the connection is away, as the rows do.
+            self.config = config.or_else(|| self.config.take());
+            if let Some(preferences) = new_preferences {
+                self.preferences = preferences;
+            }
+            self.read_settings();
+            self.rebuild(cx);
+        }
+        cx.notify();
+    }
+
+    fn read_settings(&mut self) {
+        self.settings = Settings::read(self.config.as_deref(), &self.preferences);
+        self.collapsed = self
+            .preferences
+            .get(COLLAPSED_KEY)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|key| key.as_str().map(str::to_owned))
+            .collect();
+        if let Some(id) = self
+            .config
+            .as_ref()
+            .and_then(|config| config.get("environment")?.get("environmentId")?.as_str())
+        {
+            self.environment_id = id.to_owned();
+        }
+    }
+
+    fn query(&self, cx: &App) -> SharedString {
+        self.search.read(cx).value()
+    }
+
+    fn rebuild(&mut self, cx: &mut Context<Self>) {
+        if !self.fixed_time {
+            self.now_ms = now_ms();
+        }
+        self.list = match self.snapshot() {
+            Some(snapshot) => list::build(
+                snapshot,
+                &self.environment_id,
+                &self.settings,
+                &View {
+                    collapsed: Some(&self.collapsed),
+                    scope: &self.scope,
+                    snoozed_expanded: self.snoozed_expanded,
+                    query: &self.query(cx),
+                    open_thread: self.open_thread.as_deref(),
+                },
+                self.now_ms,
+                strings::NO_PROJECT,
+            ),
+            None => List::default(),
+        };
+        let rows: HashSet<String> = self.list.entries.iter().map(rows::entry_key).collect();
+        self.focus.retain(|key, _| rows.contains(key));
+        let shown = &rows;
+        self.selected
+            .retain(|id| shown.contains(&rows::thread_key(id)));
+        let last = self.list.entries.len().saturating_sub(1);
+        self.highlighted = self.highlighted.min(last);
+        self.recount_older(cx);
+        cx.notify();
+    }
+
+    fn snapshot(&self) -> Option<&ShellSnapshot> {
+        self.shell.as_ref()?.snapshot.as_ref()
+    }
+
+    fn thread(&self, id: &str) -> Option<&Row> {
+        self.snapshot()?.threads.iter().find(|row| row.id() == id)
+    }
+
+    fn project(&self, id: &str) -> Option<&Row> {
+        self.snapshot()?.projects.iter().find(|row| row.id() == id)
+    }
+
+    /// Which thread the page beside the sidebar shows.
+    pub fn set_open_thread(&mut self, thread_id: Option<&str>, cx: &mut Context<Self>) {
+        if self.open_thread.as_deref() != thread_id {
+            self.open_thread = thread_id.map(str::to_owned);
+            self.rebuild(cx);
+        }
+    }
+
+    /// The thread of a search result.
+    fn result(&self, index: usize) -> Option<String> {
+        match self.list.entries.get(index)? {
+            Entry::Thread { row, .. } => Some(row.id.clone()),
+            _ => None,
+        }
+    }
+
+    fn open(&mut self, thread_id: &str, cx: &mut Context<Self>) {
+        self.selected.clear();
+        self.anchor = Some(thread_id.to_owned());
+        navigate(format!("/{}/{thread_id}", self.environment_id), cx);
+        cx.notify();
+    }
+
+    fn preference(&self, key: &str, default: bool) -> bool {
+        self.preferences
+            .get(key)
+            .and_then(Value::as_bool)
+            .unwrap_or(default)
+    }
+
+    fn toggle_folder(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !self.collapsed.remove(key) {
+            self.collapsed.insert(key.to_owned());
+        }
+        let mut keys: Vec<&String> = self.collapsed.iter().collect();
+        keys.sort_unstable();
+        let keys = serde_json::json!(keys);
+        self.rebuild(cx);
+        // The folder also closes when the file cannot be written; it only opens again next time.
+        if !self.fixed_time {
+            let _ = save_preferences(cx, &[(COLLAPSED_KEY, keys)]);
+        }
+    }
+
+    fn set_scope(&mut self, scope: Vec<String>, cx: &mut Context<Self>) {
+        self.scope = scope;
+        self.rebuild(cx);
+        self.refresh_picker(cx);
+    }
+
+    fn scope_items(&self) -> Vec<Item> {
+        let mut items = vec![
+            Item::new(ALL, strings::ALL_PROJECTS)
+                .icon(IconName::Folders)
+                .selected(self.scope.is_empty()),
+        ];
+        items.extend(self.list.projects.iter().map(|(key, title)| {
+            Item::new(key.clone(), title.clone())
+                .icon(IconName::Folder)
+                .selected(self.scope.contains(key))
+        }));
+        items.push(
+            Item::new(ADD, strings::ADD_PROJECT)
+                .icon(IconName::FolderPlus)
+                .always(),
+        );
+        items
+    }
+
+    fn refresh_picker(&mut self, cx: &mut Context<Self>) {
+        if let Some((picker, _)) = &self.picker {
+            let items = self.scope_items();
+            picker.update(cx, |picker, cx| picker.set_items(items, cx));
+        }
+    }
+
+    fn open_picker(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        cx.notify();
+        if !open {
+            self.picker = None;
+            return;
+        }
+        let items = self.scope_items();
+        let picker = cx.new(|cx| {
+            Picker::new(
+                strings::SEARCH_PROJECTS,
+                strings::NO_MATCHING_PROJECTS,
+                items,
+                window,
+                cx,
+            )
+        });
+        let picked = cx.subscribe(&picker, |this, _, event: &PickerEvent, cx| {
+            let PickerEvent::Picked { value, shift } = event else {
+                return;
+            };
+            let key = value.to_string();
+            match (key.as_str(), *shift) {
+                (ALL, _) => this.set_scope(Vec::new(), cx),
+                (ADD, _) => navigate("/settings/projects", cx),
+                (_, false) => this.set_scope(vec![key], cx),
+                (_, true) => {
+                    let mut scope = this.scope.clone();
+                    match scope.iter().position(|held| *held == key) {
+                        Some(at) => {
+                            scope.remove(at);
+                        }
+                        None => scope.push(key),
+                    }
+                    this.set_scope(scope, cx);
+                    return;
+                }
+            }
+            this.picker = None;
+            cx.notify();
+        });
+        self.picker = Some((picker, picked));
+    }
+
+    fn scope_names(&self) -> Vec<&str> {
+        self.list
+            .projects
+            .iter()
+            .filter(|(key, _)| self.scope.contains(key))
+            .map(|(_, title)| title.as_str())
+            .collect()
+    }
+
+    fn step_result(&mut self, down: bool, cx: &mut Context<Self>) {
+        let last = self.list.entries.len().saturating_sub(1);
+        self.highlighted = if down {
+            (self.highlighted + 1).min(last)
+        } else {
+            self.highlighted.saturating_sub(1)
+        };
+        cx.stop_propagation();
+        self.scroll
+            .scroll_to_item(self.highlighted, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let searching = !self.query(cx).is_empty();
+        let names = self.scope_names();
+        let projects = if names.is_empty() {
+            strings::PROJECTS.to_owned()
+        } else {
+            strings::PROJECTS_CHOSEN.replace("{projects}", &names.join(", "))
+        };
+        let picker = self.picker.as_ref().map(|(picker, _)| picker.clone());
+        let search = h_flex()
+            .id("sidebar-search")
+            .flex_1()
+            .min_w_0()
+            .gap_1()
+            .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step_result(false, cx)))
+            .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step_result(true, cx)))
+            .child(
+                div().flex_1().min_w_0().child(
+                    InputField::new("sidebar-search-field", self.search.clone())
+                        .size(InputSize::Compact)
+                        .aria_label(strings::SEARCH_THREADS),
+                ),
+            )
+            .when(searching, |row| {
+                row.child(
+                    IconButton::new("sidebar-search-clear", IconName::X)
+                        .label(strings::CLEAR_SEARCH)
+                        .tooltip(strings::CLEAR_SEARCH)
+                        .variant(ButtonVariant::GhostMuted)
+                        .size(ButtonSize::IconXs)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.search
+                                .update(cx, |search, cx| search.set_value("", window, cx));
+                            this.rebuild(cx);
+                        })),
+                )
+            });
+        h_flex()
+            .px_2()
+            .pb_1()
+            .gap_1()
+            .child(search)
+            .child(
+                Popover::new("sidebar-projects")
+                    .anchor(Anchor::TopRight)
+                    .trigger(
+                        gpui_kit::component::button::Button::new("sidebar-projects-button")
+                            .icon(IconName::ListFilter)
+                            .ghost()
+                            .xsmall()
+                            .accessibility_label(projects.clone())
+                            .tooltip(projects),
+                    )
+                    .open(picker.is_some())
+                    .on_open_change(cx.listener(|this, open: &bool, window, cx| {
+                        this.open_picker(*open, window, cx);
+                    }))
+                    .content(move |_, _, _| div().children(picker.clone())),
+            )
+            .child(
+                IconButton::new("sidebar-new-thread-icon", IconName::SquarePen)
+                    .label(strings::NEW_THREAD)
+                    .tooltip(strings::NEW_THREAD)
+                    .variant(ButtonVariant::GhostMuted)
+                    .size(ButtonSize::IconXs)
+                    .disabled(self.list.projects.is_empty())
+                    .on_click(cx.listener(|this, _, _, cx| this.new_thread(None, cx))),
+            )
+    }
+
+    /// What stands in for the rows; `None` when there are some.
+    fn vacant(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let muted = self.theme.colors.sidebar_muted_foreground;
+        let note = |text: String| {
+            v_flex()
+                .w_full()
+                .px_3()
+                .py_6()
+                .gap_2()
+                .items_center()
+                .text_center()
+                .text_color(muted)
+                .child(text)
+        };
+        let text = |text: &str| Some(note(text.to_owned()).into_any_element());
+        if !self.can_read {
+            return text(strings::NO_PERMISSION);
+        }
+        let Some(shell) = &self.shell else {
+            return text(strings::NOT_CONNECTED);
+        };
+        let Some(snapshot) = &shell.snapshot else {
+            if let Some(error) = &shell.error {
+                return text(error);
+            }
+            if !matches!(
+                self.connection,
+                Some(ConnectionStatus::Connected | ConnectionStatus::Connecting { .. })
+            ) {
+                return text(strings::NOT_CONNECTED);
+            }
+            let loading = note(strings::LOADING.to_owned()).child(Spinner::new("sidebar-loading"));
+            return Some(loading.into_any_element());
+        };
+        if !self.list.entries.is_empty() {
+            return None;
+        }
+        if !self.query(cx).trim().is_empty() {
+            return text(strings::NO_THREADS_FOUND);
+        }
+        if snapshot.projects.is_empty() {
+            let add = Button::new("sidebar-add-project")
+                .label(strings::ADD_PROJECT)
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .on_click(|_, _, cx| navigate("/settings/projects", cx));
+            let empty = note(strings::NO_PROJECTS_YET.to_owned()).child(add);
+            return Some(empty.into_any_element());
+        }
+        let names = self.scope_names();
+        let message = match names.as_slice() {
+            [] => return text(strings::NO_THREADS_YET),
+            [one] => strings::NO_THREADS_IN.replace("{project}", one),
+            _ => strings::NO_THREADS_IN_THESE.to_owned(),
+        };
+        let all = Button::new("sidebar-all-projects")
+            .label(strings::SHOW_ALL_PROJECTS)
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .on_click(cx.listener(|this, _, _, cx| this.set_scope(Vec::new(), cx)));
+        Some(note(message).child(all).into_any_element())
+    }
+
+    fn render_undo(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let undo = self.undo.as_ref()?;
+        let text = match undo.steps.len() {
+            1 => strings::UNDO_ONE.replace("{action}", undo.word),
+            count => strings::UNDO_MANY
+                .replace("{action}", undo.word)
+                .replace("{count}", &count.to_string()),
+        };
+        Some(
+            h_flex()
+                .px_3()
+                .py_1()
+                .gap_2()
+                .justify_between()
+                .border_t_1()
+                .border_color(self.theme.colors.sidebar_border)
+                .text_xs()
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(Icon::new(IconName::Check).size(px(12.)))
+                        .child(text),
+                )
+                .child(
+                    Button::new("sidebar-undo")
+                        .label(strings::UNDO)
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Xs)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.take_back(window.window_handle(), cx);
+                        })),
+                ),
+        )
+    }
+}
+
+impl Render for SidebarView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = match self.vacant(cx) {
+            Some(vacant) => vacant,
+            None => uniform_list(
+                "sidebar-rows",
+                self.list.entries.len(),
+                cx.processor(|this, range: std::ops::Range<usize>, window, cx| {
+                    range
+                        .filter_map(|index| this.render_entry(index, window, cx))
+                        .collect::<Vec<_>>()
+                }),
+            )
+            .track_scroll(&self.scroll)
+            .size_full()
+            .px(self.theme.sizes.sidebar_content_inset)
+            .into_any_element(),
+        };
+        v_flex()
+            .id("sidebar-threads")
+            .size_full()
+            .text_color(self.theme.colors.sidebar_foreground)
+            .text_sm()
+            .child(self.render_header(cx))
+            .child(
+                div()
+                    .id("sidebar-list")
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .on_key_down(cx.listener(Self::on_list_key))
+                    .child(body),
+            )
+            .children(self.render_undo(cx))
+    }
 }

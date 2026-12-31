@@ -174,3 +174,5 @@ pub const PAUSE_HOST_LOCKED: &str = "Pause when host is locked";
 pub const PAUSE_HOST_LOW_POWER: &str = "Pause on host low power";
 pub const PAUSE_CLIENT_LOW_POWER: &str = "Pause on client low power";
 pub const PAUSE_ON_BATTERY: &str = "Pause on battery";
+pub const EXPAND: &str = "Expand {name}";
+pub const COLLAPSE: &str = "Collapse {name}";

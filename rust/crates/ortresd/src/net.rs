@@ -1,14 +1,9 @@
-//! What the Node server must still see about the client once ortresd sits in
-//! front of it: its address (apps/server/src/auth/transportSecurity.ts) and,
-//! for `--lan`, the private-network filter (apps/server/src/startupAccess.ts).
+//! What a route is told about the client: its address (apps/server/src/auth/transportSecurity.ts)
+//! and, for `--lan`, the private-network filter (apps/server/src/startupAccess.ts).
 
 use axum::http::{HeaderMap, HeaderName, HeaderValue};
 use ortres_shared::host_classification::{format_host_for_url, is_wildcard_host};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-
-pub const SIDECAR_HEADER: &str = "x-ortres-sidecar";
-/// `SIDECAR_E2EE_HEADER` of apps/server/src/sidecar.ts: ortresd ends this socket's encryption.
-pub const SIDECAR_E2EE_HEADER: &str = "x-ortres-sidecar-e2ee";
 
 const HOP_BY_HOP: &[&str] = &[
     "connection",
@@ -22,7 +17,7 @@ const HOP_BY_HOP: &[&str] = &[
     "upgrade",
 ];
 
-/// Headers the WebSocket client library sets itself on the upstream handshake.
+/// The headers of a WebSocket handshake, which the web app is not told.
 const WEBSOCKET_HANDSHAKE: &[&str] = &[
     "sec-websocket-key",
     "sec-websocket-version",
@@ -34,20 +29,13 @@ pub fn is_hop_by_hop(name: &HeaderName) -> bool {
     HOP_BY_HOP.contains(&name.as_str())
 }
 
-/// Request headers for the Node server. Node trusts `x-forwarded-for` only
+/// The headers of a request as the web app's routes read them. `x-forwarded-for` is trusted only
 /// from a loopback peer, so a remote client's own value is replaced by its
 /// address, and a local reverse proxy's value (Tailscale Serve) passes on.
-pub fn upstream_headers(
-    incoming: &HeaderMap,
-    peer: IpAddr,
-    secret: &str,
-    websocket: bool,
-) -> HeaderMap {
+pub fn client_headers(incoming: &HeaderMap, peer: IpAddr, websocket: bool) -> HeaderMap {
     let mut headers = HeaderMap::with_capacity(incoming.len() + 2);
     for (name, value) in incoming {
         let skip = is_hop_by_hop(name)
-            || name == SIDECAR_HEADER
-            || name == SIDECAR_E2EE_HEADER
             || name == "x-forwarded-for"
             || (websocket && WEBSOCKET_HANDSHAKE.contains(&name.as_str()));
         if !skip {
@@ -62,20 +50,7 @@ pub fn upstream_headers(
     } else if let Ok(value) = HeaderValue::from_str(&peer.to_string()) {
         headers.insert("x-forwarded-for", value);
     }
-    if let Ok(value) = HeaderValue::from_str(secret) {
-        headers.insert(SIDECAR_HEADER, value);
-    }
     headers
-}
-
-/// Constant time, so a secret cannot be guessed one byte at a time.
-pub fn secret_matches(presented: &[u8], expected: &[u8]) -> bool {
-    presented.len() == expected.len()
-        && presented
-            .iter()
-            .zip(expected)
-            .fold(0u8, |difference, (a, b)| difference | (a ^ b))
-            == 0
 }
 
 /// `::ffff:1.2.3.4` as `1.2.3.4`, the form Node compares.
@@ -155,19 +130,12 @@ mod tests {
     fn remote_client_cannot_forge_its_address() {
         let mut incoming = HeaderMap::new();
         incoming.insert("x-forwarded-for", HeaderValue::from_static("127.0.0.1"));
-        incoming.insert(SIDECAR_HEADER, HeaderValue::from_static("guess"));
-        incoming.insert(SIDECAR_E2EE_HEADER, HeaderValue::from_static("1"));
         incoming.insert("cookie", HeaderValue::from_static("a=b"));
-        let headers = upstream_headers(&incoming, ip("192.168.1.20"), "secret", false);
+        let headers = client_headers(&incoming, ip("192.168.1.20"), false);
         assert_eq!(
             headers.get("x-forwarded-for").map(|v| v.as_bytes()),
             Some(&b"192.168.1.20"[..])
         );
-        assert_eq!(
-            headers.get(SIDECAR_HEADER).map(|v| v.as_bytes()),
-            Some(&b"secret"[..])
-        );
-        assert_eq!(headers.get(SIDECAR_E2EE_HEADER), None);
         assert_eq!(
             headers.get("cookie").map(|v| v.as_bytes()),
             Some(&b"a=b"[..])
@@ -178,18 +146,18 @@ mod tests {
     fn local_proxy_address_passes_on() {
         let mut incoming = HeaderMap::new();
         incoming.insert("x-forwarded-for", HeaderValue::from_static("100.101.1.2"));
-        let headers = upstream_headers(&incoming, ip("::ffff:127.0.0.1"), "s", false);
+        let headers = client_headers(&incoming, ip("::ffff:127.0.0.1"), false);
         assert_eq!(
             headers.get("x-forwarded-for").map(|v| v.as_bytes()),
             Some(&b"100.101.1.2"[..])
         );
-        let direct = upstream_headers(&HeaderMap::new(), ip("127.0.0.1"), "s", false);
+        let direct = client_headers(&HeaderMap::new(), ip("127.0.0.1"), false);
         assert!(direct.get("x-forwarded-for").is_none());
     }
 
     #[test]
     fn mapped_ipv6_is_written_as_ipv4() {
-        let headers = upstream_headers(&HeaderMap::new(), ip("::ffff:10.0.0.5"), "s", false);
+        let headers = client_headers(&HeaderMap::new(), ip("::ffff:10.0.0.5"), false);
         assert_eq!(
             headers.get("x-forwarded-for").map(|v| v.as_bytes()),
             Some(&b"10.0.0.5"[..])
@@ -202,7 +170,7 @@ mod tests {
         incoming.insert("sec-websocket-key", HeaderValue::from_static("k"));
         incoming.insert("sec-websocket-protocol", HeaderValue::from_static("p"));
         incoming.insert("upgrade", HeaderValue::from_static("websocket"));
-        let headers = upstream_headers(&incoming, ip("127.0.0.1"), "s", true);
+        let headers = client_headers(&incoming, ip("127.0.0.1"), true);
         assert!(headers.get("sec-websocket-key").is_none());
         assert!(headers.get("upgrade").is_none());
         assert!(headers.get("sec-websocket-protocol").is_some());

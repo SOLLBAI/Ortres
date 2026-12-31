@@ -278,7 +278,7 @@ export const socketE2eeFlow = {
       const answerTo = async (parameters, headers = {}) =>
         upgradeAnswer((await socketUrl(parameters)).replace(/^ws/, "http"), headers);
       const remote = { "x-forwarded-for": "100.101.1.2" };
-      // Only ortresd may say this, and it alone knows the secret.
+      // A client that claims its socket is encrypted already is not believed.
       const forged = { "x-ortres-sidecar-e2ee": "1", "x-ortres-sidecar": "ab".repeat(32) };
       record("preferred: a remote client in the clear", await answerTo({}, remote));
       await setMode("require");

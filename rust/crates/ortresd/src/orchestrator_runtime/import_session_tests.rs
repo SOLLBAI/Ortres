@@ -1,3 +1,4 @@
+use crate::node_calls::test_link::FakeLink as _;
 use std::sync::Mutex;
 
 use futures::StreamExt as _;
@@ -5,7 +6,7 @@ use ortres_protocol::{Exit, Session};
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::methods::{is_local, may_hand_back};
+use crate::methods::is_local;
 use crate::provider::acp_registry_sessions::tests::{fixture, input};
 
 fn payload() -> Value {
@@ -45,7 +46,6 @@ fn node_answers_while_it_runs_the_threads() {
     assert!(!is_here(&payload()));
     let request = json!({ "_tag": "Request", "id": "1", "tag": IMPORT, "payload": payload() });
     assert!(!is_local(&request, &session));
-    assert!(may_hand_back(IMPORT));
 }
 
 #[test]
@@ -152,12 +152,13 @@ async fn imports_under_nodes_permit_and_gives_it_back() {
 }
 
 #[tokio::test]
-async fn goes_to_node_before_any_write_without_the_permit() {
+async fn refuses_before_any_write_without_the_permit() {
     let fixture = fixture();
     let node = Arc::new(NodeCalls::default());
     let asked = permits(&node, false);
     let imported = import(fixture.sessions, Arc::clone(&node), input()).await;
-    assert_eq!(imported, Err(hand_back_because(HandBack::Lease)));
+    let refused = crate::acp_registry_management::no_turn("session_import_failed");
+    assert_eq!(imported, Err(refused));
     assert!(fixture.world.launches.lock().unwrap().is_empty());
     assert_eq!(asked.lock().unwrap().last().unwrap(), DELETE_TAGS.release);
 }

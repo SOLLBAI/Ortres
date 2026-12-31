@@ -78,14 +78,6 @@ fn node_gets_what_its_schema_may_refuse() {
 }
 
 #[test]
-fn only_what_changed_nothing_yet_goes_back_to_node() {
-    for (tag, _) in payloads() {
-        let expected = matches!(tag, ANSWER_SECRET | ACCEPT_URL_AUTH);
-        assert_eq!(methods::may_hand_back(tag), expected, "{tag}");
-    }
-}
-
-#[test]
 fn each_method_wants_the_scope_node_wants() {
     for (tag, payload) in payloads() {
         let scope = match tag {

@@ -92,11 +92,6 @@ pub fn is_here(tag: &str, payload: &Value) -> bool {
     run::running().is_ok() && is_valid_input(tag, payload)
 }
 
-/// The two that can find, before they change anything, that only Node can answer.
-pub fn may_hand_back(tag: &str) -> bool {
-    matches!(tag, ANSWER_SECRET | ACCEPT_URL_AUTH)
-}
-
 fn invalid(tag: &str) -> Failure {
     Failure::Die(json!(format!("Invalid input for {tag}")))
 }

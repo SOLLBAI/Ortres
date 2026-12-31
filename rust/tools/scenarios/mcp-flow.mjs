@@ -24,7 +24,6 @@ const withoutIds = (value) =>
 /** What an agent did through the MCP servers of its thread, as the user sees it in the chat. */
 export const mcpFlow = {
   name: "mcp-tools",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const ids = makeIds();
     let step = 100;

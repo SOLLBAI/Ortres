@@ -81,7 +81,6 @@ pub struct NodeDriversInput {
 }
 
 pub fn make_adapters(input: NodeDriversInput) -> Vec<(String, MakeAdapter)> {
-    let answers_here = input.node.answers_here();
     let shared = Arc::new(Shared {
         input,
         runtime: OnceCell::new(),
@@ -93,7 +92,7 @@ pub fn make_adapters(input: NodeDriversInput) -> Vec<(String, MakeAdapter)> {
         let make = kept(move |input| make(Arc::clone(&shared), input));
         (kind.to_owned(), make)
     };
-    let mut made = vec![
+    vec![
         driver("opencode", |shared, input| open_code(shared, input).boxed()),
         driver("kiro", |shared, input| make_kiro(shared, input).boxed()),
         driver("grok", |shared, input| make_grok(shared, input).boxed()),
@@ -122,14 +121,10 @@ pub fn make_adapters(input: NodeDriversInput) -> Vec<(String, MakeAdapter)> {
         driver("antigravity", |shared, input| {
             async move { make_antigravity(&shared.input, input.instance_id).await }.boxed()
         }),
-    ];
-    // Node keeps the threads while a No Name instance is on, and does not send how to start one.
-    if answers_here {
-        made.push(driver(NONAME_DRIVER_KIND, |shared, input| {
+        driver(NONAME_DRIVER_KIND, |shared, input| {
             make_no_name(shared, input).boxed()
-        }));
-    }
-    made
+        }),
+    ]
 }
 
 struct Shared {

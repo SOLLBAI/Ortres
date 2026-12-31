@@ -39,7 +39,6 @@ async function waitForIcon(backend, folder, icon) {
 
 export const projectDoorsFlow = {
   name: "project-doors",
-  threads: true,
   async run({ backend, client }, record) {
     const make = (folder) => {
       const workspaceRoot = NodePath.join(backend.tmp, folder);
