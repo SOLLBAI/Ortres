@@ -6,6 +6,7 @@ mod auth;
 mod detected;
 mod drivers;
 mod editor;
+mod generators;
 mod models;
 mod rules;
 pub mod strings;
@@ -46,6 +47,7 @@ enum Question {
     Reset(String),
     RemoveSource(rules::UsageSource),
     SignOut(String),
+    RemoveGenerator(String),
 }
 
 pub struct ProvidersScreen {
@@ -69,6 +71,7 @@ pub struct ProvidersScreen {
     add: Option<AddProvider>,
     add_source: Option<AddSource>,
     detected: detected::Detected,
+    generators: generators::Generators,
     live: Option<Subscription>,
 }
 
@@ -95,6 +98,7 @@ impl ProvidersScreen {
             add: None,
             add_source: None,
             detected: detected::Detected::default(),
+            generators: generators::Generators::default(),
             live: None,
         }
     }
@@ -130,6 +134,7 @@ impl ProvidersScreen {
             };
             if machine(&this.config) != machine(&config) {
                 this.detected = detected::Detected::default();
+                this.generators = generators::Generators::default();
             }
             this.state = state;
             if !same {
@@ -347,6 +352,7 @@ impl ProvidersScreen {
                 self.patch(json!({ "usageLimitSources": { source.id: null } }), cx);
             }
             Some(Question::SignOut(id)) => self.sign_out(id, cx),
+            Some(Question::RemoveGenerator(id)) => self.save_generator(&id, Value::Null, cx),
             None => {}
         }
         cx.notify();
@@ -383,6 +389,14 @@ impl ProvidersScreen {
                     .to_owned(),
                 copy::SIGN_OUT,
             ),
+            Question::RemoveGenerator(id) => (
+                format!("Remove {}?", self.generator_name(id)),
+                format!(
+                    "This deletes the API key stored on {}. Anything set to use this generator falls back to the text generation model.",
+                    self.environment_label()
+                ),
+                copy::REMOVE,
+            ),
         };
         let close = cx.listener(|this, _: &bool, _, cx| {
             this.question = None;
@@ -405,6 +419,7 @@ impl ProvidersScreen {
         self.question = None;
         self.close_add(cx);
         self.close_source(cx);
+        self.close_generator_dialogs(cx);
     }
 
     /// Whether an update runs, was asked for here, or is queued on the server.
@@ -799,6 +814,9 @@ impl ProvidersScreen {
         if self.live.is_some() && self.can_manage && self.detected.scan.is_none() {
             self.scan(false, cx);
         }
+        let restricted =
+            self.config()["managedPolicy"]["limits"]["providers"]["allowedDrivers"].is_array();
+        let generators = (!restricted).then(|| self.generators_section(cx));
         let detected = self.can_manage.then(|| self.detected_section(window, cx));
         div()
             .flex()
@@ -837,6 +855,7 @@ impl ProvidersScreen {
                     ),
             )
             .child(self.usage_section(cx))
+            .children(generators)
             .child(self.advanced_section(window, cx))
     }
 }
@@ -851,7 +870,8 @@ impl Render for ProvidersScreen {
             .question_dialog(cx)
             .map(IntoElement::into_any_element)
             .or_else(|| self.add_dialog(window, cx))
-            .or_else(|| self.source_dialog(window, cx));
+            .or_else(|| self.source_dialog(window, cx))
+            .or_else(|| self.generator_dialog(window, cx));
         div()
             .relative()
             .size_full()

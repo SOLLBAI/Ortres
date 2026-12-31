@@ -244,3 +244,25 @@ pub const NOT_FOUND_HERE: &str = "Not found on this machine";
 pub const ONLY_SETTINGS_FOUND: &str = "Only its settings folder was found; the program itself was not. Install it, or choose its executable.";
 pub const EXECUTABLE_PLACEHOLDER: &str =
     "Full path, e.g. C:\\Users\\you\\AppData\\Roaming\\npm\\opencode.cmd";
+
+pub const TEXT_GENERATORS: &str = "Text generators";
+pub const ADD_GENERATOR: &str = "Add generator";
+pub const NO_GENERATORS: &str = "No text generators yet";
+pub const NO_GENERATORS_DESCRIPTION: &str = "Add a model API to write thread titles, commit messages, and other short text without starting a coding agent.";
+pub const EDIT: &str = "Edit";
+pub const SHOW_MODELS: &str = "Show models";
+pub const SERVICE: &str = "Service";
+pub const BASE_URL: &str = "Base URL";
+pub const API_KEY: &str = "API key";
+pub const API_KEY_OPTIONAL: &str = "API key (optional)";
+pub const NAME_OPTIONAL: &str = "Name (optional)";
+pub const ADD_GENERATOR_TITLE: &str = "Add a text generator";
+pub const GENERATOR_DIALOG_DESCRIPTION: &str = "Writes thread titles, commit messages, and other short text without starting a coding agent. Your API key is stored on this environment.";
+pub const CONNECTING_GENERATOR: &str = "Connecting";
+pub const SAVE_AND_CONTINUE: &str = "Save and continue";
+pub const DONE: &str = "Done";
+pub const TEST: &str = "Test";
+pub const FOLLOWS_TEXT_MODEL: &str = "Follows the text generation model";
+pub const LOADING_MODELS: &str = "Loading the model list.";
+pub const MODELS_FAILED: &str = "The model list couldn't load.";
+pub const REFRESH_MODELS: &str = "Refresh";

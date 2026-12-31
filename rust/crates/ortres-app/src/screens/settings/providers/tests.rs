@@ -454,3 +454,23 @@ fn a_detected_program_is_checked_against_the_saved_path() {
         json!({ "driver": "codex", "enabled": true, "config": { "binaryPath": "/found" } })
     );
 }
+
+#[test]
+fn a_text_generator_gets_its_name_address_and_id_like_the_web() {
+    use super::generators::{accepts_base_url, display_name, next_id};
+    assert!(accepts_base_url("http://localhost:11434/v1"));
+    for url in [
+        "ftp://host",
+        "https://",
+        "https://me@host/v1",
+        "https://host/v1?key=1",
+    ] {
+        assert!(!accepts_base_url(url), "{url}");
+    }
+    let known = json!({ "kind": "anthropic", "baseUrl": "https://api.anthropic.com/v1" });
+    assert_eq!(display_name(&known), "Anthropic");
+    let own = json!({ "kind": "openaiCompatible", "baseUrl": "http://localhost:11434/v1" });
+    assert_eq!(display_name(&own), "localhost:11434");
+    let config = json!({ "settings": { "textGenerators": { "openai": {} } } });
+    assert_eq!(next_id(&config, "openai"), "openai-2");
+}
