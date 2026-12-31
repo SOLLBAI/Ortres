@@ -179,7 +179,9 @@ it("keeps advanced manager settings collapsed with a one-line summary", async ()
   await userEvent.click(page.getByRole("button", { name: /Advanced settings/ }));
   await expect.element(page.getByText("Decisions")).toBeVisible();
   await expect.element(page.getByText("What the manager always does")).toBeVisible();
-  await expect.element(page.getByText("Each member works in its own git worktree")).toBeVisible();
+  await expect
+    .element(page.getByText("Each member works in its own copy of the project"))
+    .toBeVisible();
 });
 
 it("reads one AI member, not one AI members, for a team with a single member", async () => {

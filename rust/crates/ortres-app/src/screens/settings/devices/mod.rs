@@ -2,6 +2,7 @@
 //! sources from `DeviceSourcesSettings.tsx` and the `*DeviceHostsSettings.logic.ts` files. State
 //! is recorded fixture data and mutations go through one callback.
 
+mod editor;
 pub mod strings;
 mod versions;
 mod view;

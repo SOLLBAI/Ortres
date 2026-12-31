@@ -2,6 +2,7 @@
 //! (`browserLinkTarget.ts` and `useOpenLink.ts`).
 
 use gpui_kit::*;
+use serde_json::Value;
 
 use super::view::{open_payload, project, record_visit, server_browser};
 use crate::data::PREVIEW_OPERATE;
@@ -10,10 +11,18 @@ use crate::screens::thread::page::ThreadContext;
 
 use super::super::shared::may;
 
-/// The thread for which a link last opened a page, so that its browser tab comes forward.
-pub(super) struct Opened(pub String);
+/// The page a link last opened and its thread, so that the page's tab comes forward.
+pub(super) struct Opened {
+    pub thread: String,
+    pub page: Value,
+}
 
 impl Global for Opened {}
+
+/// Brings the page that `preview.open` answered with to the front of its thread's panel.
+pub fn show_page(thread: String, page: Value, cx: &mut App) {
+    cx.set_global(Opened { thread, page });
+}
 
 /// Holds the call that opens the page until the server has answered.
 struct Opening;
@@ -66,9 +75,9 @@ fn go(url: String, thread: Option<String>, modified: bool, cx: &mut App) {
         live::call(cx, "preview.open", payload, move |_, result, cx| {
             let _opening = opening;
             match result {
-                Ok(_) => {
+                Ok(page) => {
                     record_visit(&thread, &url, cx);
-                    cx.set_global(Opened(thread));
+                    show_page(thread, page, cx);
                 }
                 Err(_) => cx.open_url(&url),
             }

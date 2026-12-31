@@ -85,3 +85,112 @@ fn the_recorded_page_and_dialog_draw_light_and_dark(cx: &mut TestAppContext) {
         window.update(|window, cx| window.render_frame(cx));
     }
 }
+
+#[test]
+fn a_row_says_why_the_last_run_failed() {
+    let mut task = tasks()[0].clone();
+    task["lastRunError"] = json!("The model is not available.");
+    assert_eq!(
+        status_line(&task, 0, true),
+        "Weekdays at 9:00 AM · Not scheduled · The model is not available."
+    );
+}
+
+#[test]
+fn a_webhooks_limits_keys_and_signature_are_edited() {
+    let mut task = tasks()[1].clone();
+    task["schedule"] = json!({
+        "type": "webhook",
+        "signature": { "header": "x-signature", "encoding": "base64", "prefix": "" },
+        "maxDeliveryAgeMinutes": 30,
+        "dedupe": { "replayKey": "{{headers.delivery-id}}", "coalesceWindowSeconds": 60 },
+    });
+    task["webhook"]["hasSecret"] = json!(true);
+    let mut draft = Draft::of(&task);
+    assert_eq!(draft.max_age, "30");
+    assert_eq!(draft.signature_secret, "");
+    // Left alone, everything goes back as it came, and the stored secret is not sent.
+    assert_eq!(draft.upsert().unwrap()["schedule"], task["schedule"]);
+
+    draft.max_age.clear();
+    draft.coalesce_key = "{{ body.issue.id }}".to_owned();
+    draft.coalesce_window.clear();
+    draft.signature_header = "x-new".to_owned();
+    draft.signature_secret = "example-secret".to_owned();
+    let schedule = draft.upsert().unwrap()["schedule"].clone();
+    assert_eq!(schedule["maxDeliveryAgeMinutes"], json!(null));
+    assert_eq!(
+        schedule["dedupe"],
+        json!({ "replayKey": "{{headers.delivery-id}}", "coalesceKey": "{{ body.issue.id }}" })
+    );
+    assert_eq!(schedule["signature"]["header"], "x-new");
+    assert_eq!(schedule["signature"]["secret"], "example-secret");
+
+    draft.replay_key = "no placeholder".to_owned();
+    assert_eq!(
+        draft.upsert(),
+        Err((copy::INVALID_WEBHOOK, copy::REPLAY_PLACEHOLDER))
+    );
+    draft.replay_key = "{{request}} {{other}}".to_owned();
+    assert!(draft.upsert().is_err());
+    draft.replay_key.clear();
+    draft.coalesce_window = "5".to_owned();
+    assert_eq!(
+        draft.upsert(),
+        Err((copy::INVALID_WEBHOOK, copy::WINDOW_RANGE))
+    );
+    draft.coalesce_window.clear();
+    draft.max_age = "1441".to_owned();
+    assert_eq!(draft.upsert(), Err((copy::INVALID_AGE, copy::AGE_RANGE)));
+    draft.max_age.clear();
+    draft.task["webhook"]["hasSecret"] = json!(false);
+    draft.signature_secret.clear();
+    assert_eq!(
+        draft.upsert(),
+        Err((copy::SECRET_REQUIRED, copy::HEADER_AND_SECRET))
+    );
+    draft.signature_enabled = false;
+    assert_eq!(
+        draft.upsert().unwrap()["schedule"]["signature"],
+        json!(null)
+    );
+}
+
+#[gpui_kit::test]
+fn what_is_typed_in_a_webhooks_dialog_is_kept(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| crate::theme::apply_to_gpui_kit(&crate::theme::Theme::light(), cx));
+    let (screen, window) = cx.add_window_view(|_, cx| ScheduledTasksScreen::recorded(cx));
+    window.simulate_resize(size(px(900.), px(2400.)));
+    screen.update_in(window, |screen, window, cx| {
+        screen.open_recorded(window, cx)
+    });
+    screen.update(window, |screen, cx| screen.require_signature(cx));
+    window.run_until_parked();
+    window.update(|window, cx| window.render_frame(cx));
+    let typed = [
+        ("task-max-age", "15"),
+        ("task-replay-key", "{{request}}"),
+        ("task-coalesce-key", "{{body.id}}"),
+        ("task-coalesce-window", "90"),
+        ("task-signature-header", "x-example"),
+        ("task-signature-prefix", "v1="),
+        ("task-signature-secret", "example-secret"),
+    ];
+    let draft = screen
+        .update_in(window, |screen, window, cx| {
+            screen.typed_draft(&typed, window, cx)
+        })
+        .unwrap();
+    assert!(draft.signature_enabled);
+    let kept = [
+        draft.max_age,
+        draft.replay_key,
+        draft.coalesce_key,
+        draft.coalesce_window,
+        draft.signature_header,
+        draft.signature_prefix,
+        draft.signature_secret,
+    ];
+    assert_eq!(kept, typed.map(|(_, value)| value.to_owned()));
+}

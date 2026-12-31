@@ -2,11 +2,13 @@ use core::prelude::v1::test;
 
 use gpui_kit::TestAppContext;
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::test::TestWindowExt as _;
 use serde_json::{Value, json};
 
 use super::model::*;
 use super::{Start, clones, request, strings};
 use crate::open_app_window;
+use crate::ui::test_server::Desk;
 
 fn recorded() -> Value {
     serde_json::from_str(include_str!("fixture.json")).unwrap_or(Value::Null)
@@ -194,4 +196,78 @@ fn the_dialog_opens_while_another_app_is_in_front(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let is_open = window.update(cx, |_, window, cx| window.has_active_dialog(cx));
     assert!(is_open.expect("the window is still open"));
+}
+
+/// Folders for any path, and a source control answer with no hosts.
+fn folders(method: &str, asked: &Value) -> Option<Value> {
+    match method {
+        "filesystem.browse" => {
+            let path = asked["partialPath"].as_str().unwrap_or_default();
+            Some(json!({
+                "parentPath": path,
+                "entries": [{"name": "site", "fullPath": format!("{path}site")}],
+            }))
+        }
+        "server.discoverSourceControl" => Some(json!({})),
+        _ => Some(json!({})),
+    }
+}
+
+fn browsed(desk: &Desk) -> Vec<String> {
+    let asked = desk.sent("filesystem.browse");
+    let path = |it: &Value| it["partialPath"].as_str().unwrap_or_default().to_owned();
+    asked.iter().map(path).collect()
+}
+
+#[gpui_kit::test]
+fn enter_after_a_git_address_goes_on_to_the_folder(cx: &mut TestAppContext) {
+    let desk = Desk::open(&[], folders, cx);
+    cx.update(|cx| request(Start::Sources, cx));
+    desk.settle(cx);
+    // New project, a folder, then a Git URL.
+    // The search leaves one source.
+    desk.input("git url", cx);
+    desk.press("enter", cx);
+    desk.input("https://example.test/octo/website.git", cx);
+    desk.press("enter", cx);
+
+    assert!(desk.has_dialog(cx), "Enter closed the dialog");
+    assert_eq!(browsed(&desk), ["~/"], "the folder step lists its parent");
+    desk.press("enter", cx);
+    assert_eq!(desk.sent("projectClone.start").len(), 1, "it clones");
+}
+
+#[gpui_kit::test]
+fn enter_opens_the_marked_folder_and_the_dialog_stays(cx: &mut TestAppContext) {
+    let desk = Desk::open(&[], folders, cx);
+    cx.update(|cx| request(Start::Folder, cx));
+    desk.settle(cx);
+    desk.press("down", cx);
+    desk.press("enter", cx);
+
+    assert!(desk.has_dialog(cx), "Enter closed the dialog");
+    assert_eq!(browsed(&desk).last().map(String::as_str), Some("~/site/"));
+}
+
+#[gpui_kit::test]
+fn enter_picks_the_marked_machine(cx: &mut TestAppContext) {
+    let desk = Desk::open(&["laptop"], folders, cx);
+    cx.update(|cx| request(Start::Folder, cx));
+    desk.settle(cx);
+    let shown = |desk: &Desk, id: &'static str, cx: &mut TestAppContext| {
+        desk.on(cx, |window, _| window.try_find(id).is_some())
+    };
+    desk.click("add-project-back", cx);
+    assert!(
+        shown(&desk, "add-project-sources", cx),
+        "the machines are listed"
+    );
+    desk.press("down", cx);
+    desk.press("enter", cx);
+
+    assert!(desk.has_dialog(cx), "Enter closed the dialog");
+    assert!(
+        desk.on(cx, |window, _| window.try_find("add-project-add").is_some()),
+        "the folder step is shown"
+    );
 }

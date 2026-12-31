@@ -1,13 +1,14 @@
 //! The page on the active server: the settings' model servers and `localEngines.*`.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use gpui_kit::*;
 use serde_json::{Map, Value, json};
 
 use super::super::connected::{Notice, ServerState, holds_scope, ready_config, update_settings};
 use super::view::{Found, InferenceScreen, Open};
-use super::{InferenceModel, OnMutation, copy};
+use super::{InferenceModel, OnMutation, copy, health};
 use crate::data::required_scopes;
 use crate::live::{self, Live};
 use crate::theme::Theme;
@@ -110,6 +111,18 @@ impl InferenceScreen {
         let model = InferenceModel::from_fixture(&json!({ "loading": true }));
         let mut screen = Self::new(theme, model, Arc::new(|_| {}), Arc::new(|_, _| {}));
         screen.live = Some(cx.observe_global::<Live>(Self::follow));
+        // "Checked 2m ago" grows older while the server sends nothing.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(60))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         screen.follow(cx);
         screen
     }
@@ -125,6 +138,7 @@ impl InferenceScreen {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        self.probe_interval = health::probe_interval(&config["settings"]);
         let mut model = server_model(&config);
         model.can_write = can("server.updateSettings", cx) || holds_scope("providers:manage", cx);
         model.can_refresh = can("server.refreshInferenceServers", cx);
@@ -340,6 +354,33 @@ impl InferenceScreen {
                             server_model(&json!({ "inferenceServers": value["inferenceServers"] }))
                                 .snapshots;
                     }
+                    Err(error) => this.fail(copy::REQUEST_FAILED, error),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// Sends a model test images. The verdict arrives with the server's next snapshot, so only
+    /// a check that could not finish needs words.
+    pub(super) fn check_images(&mut self, key: (String, String), cx: &mut Context<Self>) {
+        if self.live.is_none() {
+            return;
+        }
+        self.image_notes.remove(&key);
+        self.checking_images.insert(key.clone());
+        live::call(
+            cx,
+            "server.checkInferenceModelImages",
+            json!({ "serverId": key.0, "model": key.1 }),
+            move |this: &mut Self, result, cx| {
+                this.checking_images.remove(&key);
+                match result {
+                    Ok(value) if value["outcome"] == "unknown" => {
+                        let detail = value["detail"].as_str().unwrap_or_default().to_owned();
+                        this.image_notes.insert(key, detail);
+                    }
+                    Ok(_) => {}
                     Err(error) => this.fail(copy::REQUEST_FAILED, error),
                 }
                 cx.notify();

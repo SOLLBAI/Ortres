@@ -55,6 +55,8 @@ fn dialog(
                 .border_t_1()
                 .border_color(theme.colors.border)
                 .bg(theme.colors.muted.opacity(0.72))
+                // The dialog does not clip its children to its corners.
+                .rounded_b(theme.sizes.radius_2xl - px(1.))
                 .children(footer),
         )
 }
@@ -216,6 +218,7 @@ fn hints(theme: &Theme, action: Option<&'static str>, back: bool) -> Div {
         .border_t_1()
         .border_color(theme.colors.foreground.opacity(0.07))
         .bg(theme.colors.foreground.opacity(0.025))
+        .rounded_b(theme.sizes.radius_2xl - px(1.))
         .text_sm()
         .font_weight(FontWeight::MEDIUM)
         .text_color(muted(theme))

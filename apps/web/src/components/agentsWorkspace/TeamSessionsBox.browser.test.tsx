@@ -91,6 +91,8 @@ it("shows the model for an idle member instead of the default thread title", asy
   // The provider's name is the logo's accessible label; the row itself shows only the model.
   await expect.element(screen.getByLabelText("Kilo Code")).toBeVisible();
   await expect.element(screen.getByText("muse-ember-1.1")).toBeVisible();
+  // The state is said in words, before the model.
+  await expect.element(screen.getByText("Idle ·")).toBeVisible();
   // The generic role label no longer repeats on every member row.
   expect(screen.getByText("Member").query()).toBeNull();
   expect(screen.getByText(/Develop Team .* Kilo Code 2/).query()).toBeNull();

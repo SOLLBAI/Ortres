@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
-use gpui_kit::component::{ActiveTheme as _, IconName};
+use gpui_kit::component::dialog as library;
+use gpui_kit::component::{ActiveTheme as _, IconName, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -9,6 +10,21 @@ use crate::theme::dialog_backdrop;
 
 type OpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// Opens a dialog of the component library with content of its own. Enter never closes it: a
+/// one-line field reports Enter and passes the key on, and without `on_ok` the library takes it for
+/// its OK button and closes. A form submits from its field and closes itself when it has worked.
+///
+/// A question uses `open_dialog` itself. The web puts the focus on its Cancel, so Enter cancels.
+pub fn open_with_content(
+    window: &mut Window,
+    cx: &mut App,
+    build: impl Fn(library::Dialog, &mut Window, &mut App) -> library::Dialog + 'static,
+) {
+    window.open_dialog(cx, move |dialog, window, cx| {
+        build(dialog, window, cx).on_ok(|_, _, _| false)
+    });
+}
 
 /// Lays a dialog over the whole window. Its first focus is `focus`, and Escape closes it.
 pub fn over_window(

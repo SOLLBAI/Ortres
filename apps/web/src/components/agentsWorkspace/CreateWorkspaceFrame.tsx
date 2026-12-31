@@ -63,6 +63,7 @@ import {
 } from "./WorkspaceWindow";
 import { ROLE_COLORS, type WorkspaceAgent } from "./types";
 import { ColorField } from "./ColorField";
+import { SettingsGroup } from "./SettingsGroup";
 import { draftAgentFromDescription, executionModeOptions, roleTemplates } from "./workspaceData";
 import { findWorkspaceTemplate, installedAgentTemplateFields } from "./workspaceTemplates";
 
@@ -71,7 +72,7 @@ type StepId = "basics" | "model" | "skills" | "behaviour" | "team";
 
 const STEPS: ReadonlyArray<{ id: StepId; label: ReactNode }> = [
   { id: "basics", label: <T>Basics</T> },
-  { id: "model", label: <T>Model & harness</T> },
+  { id: "model", label: <T>Model</T> },
   { id: "skills", label: <T>Skills & MCP</T> },
   { id: "behaviour", label: <T>Behaviour</T> },
   { id: "team", label: <T>Placement</T> },
@@ -229,8 +230,8 @@ export function CreateWorkspaceFrame({
     issue === "name"
       ? gt("Name is missing (Basics)")
       : issue === "provider"
-        ? gt("Choose a provider (Model & harness)")
-        : gt("Choose a model (Model & harness)");
+        ? gt("Choose a provider (Model)")
+        : gt("Choose a model (Model)");
 
   const focusField = (field: "name" | "provider" | "model") => {
     requestAnimationFrame(() => {
@@ -800,27 +801,35 @@ export function CreateWorkspaceFrame({
                       </Select>
                     </label>
                   )}
-                  <label className="grid gap-1">
-                    <span className="text-xs font-medium text-foreground">
-                      <T>Harness</T>
-                    </span>
-                    <Input
-                      size="sm"
-                      value={draft.harness}
-                      onValueChange={(value) => update({ harness: value })}
-                    />
-                  </label>
-                  <label className="grid gap-1">
-                    <span className="text-xs font-medium text-foreground">
-                      <T>Worktree</T>
-                    </span>
-                    <Input
-                      size="sm"
-                      value={draft.worktree}
-                      placeholder={gt("Optional worktree path")}
-                      onValueChange={(value) => update({ worktree: value })}
-                    />
-                  </label>
+                  <div className="sm:col-span-2">
+                    <SettingsGroup
+                      title={gt("Advanced")}
+                      hint={gt("Most agents never need these.")}
+                      collapsible
+                    >
+                      <label className="grid gap-1">
+                        <span className="text-xs font-medium text-foreground">
+                          <T>Harness</T>
+                        </span>
+                        <Input
+                          size="sm"
+                          value={draft.harness}
+                          onValueChange={(value) => update({ harness: value })}
+                        />
+                      </label>
+                      <label className="grid gap-1">
+                        <span className="text-xs font-medium text-foreground">
+                          <T>Worktree</T>
+                        </span>
+                        <Input
+                          size="sm"
+                          value={draft.worktree}
+                          placeholder={gt("Optional worktree path")}
+                          onValueChange={(value) => update({ worktree: value })}
+                        />
+                      </label>
+                    </SettingsGroup>
+                  </div>
                 </div>
               ) : null}
 
@@ -975,21 +984,29 @@ export function CreateWorkspaceFrame({
                         </SelectPopup>
                       </Select>
                     </label>
-                    <label className="grid gap-1">
-                      <span className="text-xs font-medium text-foreground">
-                        <T>Delegation depth</T>
-                      </span>
-                      <Input
-                        size="sm"
-                        type="number"
-                        min={0}
-                        max={8}
-                        value={draft.maxDelegationDepth}
-                        onValueChange={(value) =>
-                          update({ maxDelegationDepth: Number(value) || 0 })
-                        }
-                      />
-                    </label>
+                    <div className="sm:col-span-2">
+                      <SettingsGroup
+                        title={gt("Advanced")}
+                        hint={gt("Most agents never need these.")}
+                        collapsible
+                      >
+                        <label className="grid gap-1">
+                          <span className="text-xs font-medium text-foreground">
+                            <T>Delegation depth</T>
+                          </span>
+                          <Input
+                            size="sm"
+                            type="number"
+                            min={0}
+                            max={8}
+                            value={draft.maxDelegationDepth}
+                            onValueChange={(value) =>
+                              update({ maxDelegationDepth: Number(value) || 0 })
+                            }
+                          />
+                        </label>
+                      </SettingsGroup>
+                    </div>
                   </div>
                 </div>
               ) : null}

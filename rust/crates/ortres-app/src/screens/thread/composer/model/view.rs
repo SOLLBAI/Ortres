@@ -15,9 +15,10 @@ use ortres_client::provider_skills::text;
 use serde_json::{Value, json};
 
 use super::catalog::{Model, find_model, models, providers};
-use super::options::summary;
+use super::options::{effort_bars, summary};
 use super::state::RUNTIME_MODES;
 use super::strings as copy;
+use crate::live::Live;
 use crate::screens::thread::composer::control::control;
 use crate::screens::thread::composer::popup::{Choice, Edge, PopupKind, anchored};
 use crate::screens::thread::composer::state::Composer;
@@ -32,6 +33,23 @@ const ROW_HEIGHT: Pixels = px(32.);
 const LISTS_HEIGHT: Pixels = px(400.);
 const LISTS_WIDTH: Pixels = px(480.);
 pub(super) const COLUMN_WIDTH: Pixels = px(192.);
+
+/// `EffortGlyph`: rising bars on whole pixels, the ones past the current level dimmed.
+fn glyph(count: usize, filled: usize, cx: &App) -> Div {
+    let color = Theme::installed(cx).colors.foreground;
+    let step = (6. / count.saturating_sub(1).max(1) as f32).round().max(1.);
+    let bars = (0..count).map(|index| {
+        let height = 12. - (count - 1 - index) as f32 * step;
+        let opacity = if index < filled { 0.8 } else { 0.32 };
+        div().w(px(2.)).h(px(height)).bg(color.opacity(opacity))
+    });
+    div()
+        .h(px(12.))
+        .flex()
+        .items_end()
+        .gap(px(2.))
+        .children(bars)
+}
 
 /// The favourites as (instance id, slug).
 pub fn favorites(config: &Value) -> impl Iterator<Item = (&str, &str)> {
@@ -272,8 +290,14 @@ impl Composer {
             )
         });
         let said = format!("{}: {label}", effort.label);
-        let icon = Some(IconName::Gauge);
+        let preferences = Live::get(cx).map(|live| live.preferences().values());
+        let bars = preferences.and_then(|held| effort_bars(&effort, held));
+        let (icon, label) = match bars {
+            Some(_) => (None, String::new()),
+            None => (Some(IconName::Gauge), label),
+        };
         let button = control("composer-effort", icon, label.into(), is_open, false, cx)
+            .children(bars.map(|(count, filled)| glyph(count, filled, cx)))
             .aria_label(said)
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.toggle_popup_at(PopupKind::Effort, current, window, cx);

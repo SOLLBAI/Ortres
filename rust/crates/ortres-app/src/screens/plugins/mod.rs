@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use crate::data::Data;
 use crate::live::Live;
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::input::input_state;
 
 pub use strings::PLUGINS;
@@ -86,7 +87,7 @@ pub fn global(window: &mut Window, cx: &mut App) -> Entity<Plugins> {
 pub fn open(window: &mut Window, cx: &mut App) {
     let body = global(window, cx);
     body.update(cx, |this, cx| this.fetch(cx));
-    window.open_dialog(cx, move |dialog, _, cx| {
+    open_with_content(window, cx, move |dialog, _, cx| {
         let theme = Theme::installed(cx);
         dialog
             .w(px(672.))

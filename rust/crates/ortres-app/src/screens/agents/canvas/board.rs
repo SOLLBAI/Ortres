@@ -646,7 +646,7 @@ impl Board {
                             .text_size(small)
                             .line_height(z(14.))
                             .text_color(muted)
-                            .child(text(agent, "role").to_uppercase()),
+                            .child(text(agent, "role").to_owned()),
                     ),
             )
             .child(

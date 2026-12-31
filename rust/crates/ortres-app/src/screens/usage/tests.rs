@@ -231,19 +231,23 @@ fn formatting_matches_the_rust_usage_format() {
     assert_eq!(format_count(1_234.6), "1,235");
     assert_eq!(format_count(0.0), "0");
     assert_eq!(format_usd(1.5), "$1.50");
+    assert_eq!(format_usd(1_234_567.891), "$1,234,567.89");
+    assert_eq!(format_usd(999.999), "$1,000.00");
+    assert_eq!(format_usd(-1_200.0), "-$1,200.00");
     assert_eq!(format_usage_cost(0.0, Some(1.5)), "~$1.50");
     assert_eq!(format_usage_cost(2.0, Some(1.5)), "$2.00 + ~$1.50");
     assert_eq!(format_usage_cost(2.0, None), "$2.00");
     assert_eq!(format_tokens(999.0), "999");
     assert_eq!(format_tokens(1_250.0), "1.25K");
+    assert_eq!(format_tokens(1_500.0), "1.50K");
+    assert_eq!(format_tokens(120_000.0), "120K");
     assert_eq!(format_tokens(2_000_000.0), "2M");
     assert_eq!(format_percent(0.1234, 1), "12.3%");
     assert_eq!(format_percent(0.00001, 1), "<0.1%");
     assert_eq!(format_day_short("2026-12-30"), "Dec 30");
-    assert_eq!(
-        format_hour_short("2026-12-30T10:00:00.000Z", "UTC"),
-        "10:00"
-    );
+    let hour = "2026-12-30T14:00:00.000Z";
+    assert_eq!(format_hour_short(hour, "UTC", true), "2 PM");
+    assert_eq!(format_hour_short(hour, "UTC", false), "14:00");
     assert_eq!(format_measured_seconds(Some(320.0)), "0.3 s");
     assert_eq!(format_measured_seconds(Some(1_200.0)), "1.2 s");
     assert_eq!(format_measured_seconds(None), MISSING_MEASUREMENT);
@@ -752,4 +756,63 @@ fn a_directory_two_environments_read_counts_once() {
     assert_eq!(combined["buckets"], new["buckets"]);
     assert_eq!(combined["sources"], new["sources"]);
     assert_eq!(duplicates, ["Laptop: /a"]);
+}
+
+#[gpui_kit::test]
+fn hours_are_named_by_the_clock_the_settings_pick(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+
+    cx.update(|cx| {
+        cx.set_global(crate::theme::Theme::light());
+        cx.set_global(crate::live::Live::offline());
+    });
+    let screen = cx.update(|cx| cx.new(super::UsageScreen::connected));
+    let twelve_hour = |cx: &mut gpui_kit::TestAppContext| {
+        cx.run_until_parked();
+        screen.read_with(cx, |screen, _| screen.model().twelve_hour)
+    };
+    assert!(twelve_hour(cx));
+    cx.update(|cx| {
+        let format = [("timestampFormat", serde_json::json!("24-hour"))];
+        // There is no file to write, and the choice holds all the same.
+        let _ = crate::live::save_preferences(cx, &format);
+    });
+    assert!(!twelve_hour(cx));
+}
+
+#[gpui_kit::test]
+fn a_wide_header_says_which_dates_are_counted(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    let mut model = UsageModel::recorded();
+    // Limits are always current, so that tab says no dates.
+    model.has_limits = false;
+    model.window.since_day = "2026-12-01".into();
+    model.window.until_day = "2026-12-30".into();
+    assert_eq!(model.window_text(true), "Dec 1 to Dec 30");
+    let mut day = model.clone();
+    day.window.resolution = "hour".into();
+    day.window.time_zone = "UTC".into();
+    day.window.since_time = Some("2026-12-29T14:00:00.000Z".into());
+    day.window.until_time = Some("2026-12-30T14:00:00.000Z".into());
+    assert_eq!(day.window_text(true), "Dec 29, 2 PM to Dec 30, 2 PM");
+    assert_eq!(day.window_text(false), "Dec 29, 14:00 to Dec 30, 14:00");
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Theme::light());
+    });
+    let (_, cx) = cx.add_window_view(|_, _| {
+        UsageScreen::new(Theme::light(), model, Arc::new(|_| ActionOutcome::Success))
+    });
+    for (width, shown) in [(1600., true), (1000., false)] {
+        cx.simulate_resize(gpui_kit::size(gpui_kit::px(width), gpui_kit::px(900.)));
+        cx.run_until_parked();
+        let found = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find("usage-window-label").is_some()
+        });
+        assert_eq!(found, shown, "at {width}");
+    }
 }

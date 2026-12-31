@@ -113,6 +113,8 @@ pub struct BranchBar {
     looking_for_base: bool,
     recorded: bool,
     pub(super) machines: Machines,
+    /// The project the choices of a new thread were filled in for.
+    settled: Option<String>,
     /// The project whose machines were asked for their room.
     pub(super) balanced: Option<String>,
     /// For a project that tracks repositories, before its thread is sent.
@@ -146,6 +148,7 @@ impl BranchBar {
             recorded: false,
             machines: Machines::default(),
             balanced: None,
+            settled: None,
             repositories: None,
             _checkout: None,
             workspaces: None,
@@ -257,8 +260,15 @@ impl BranchBar {
             return;
         };
         let held = self.context.read(cx).new_thread().clone();
+        let shown = Some(project.id().to_owned());
+        // A project that was just added is asked for before the list has it, and another one
+        // stands in for it. One that was here before and is not any more was removed.
+        if held.project_id.is_some() && held.project_id != shown && held.project_id != self.settled
+        {
+            return;
+        }
         let mut next = held.clone();
-        next.project_id = Some(project.id().to_owned());
+        next.project_id.clone_from(&shown);
         if next.new_worktree.is_none()
             && let Some(live) = Live::get(cx)
             && let (Some(config), Some(shell)) = (live.server_config(), live.shell())
@@ -280,6 +290,7 @@ impl BranchBar {
         } else if next.branch.is_none() {
             self.look_for_base(cx);
         }
+        self.settled = shown;
         if next != held {
             self.context
                 .update(cx, |context, cx| context.set_new_thread(next, cx));

@@ -19,7 +19,6 @@ use ortres_shared::preview_viewport::PREVIEW_VIEWPORT_PRESET_DEFINITIONS;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::super::file::document::save_as;
 use super::super::shared::{
     failure, is_connected, may, menu_button, message, notice, tool_button, toolbar,
 };
@@ -48,6 +47,7 @@ const MULTI_CLICK: Duration = Duration::from_millis(500);
 const WHEEL_LINE: f32 = 16.;
 const MAX_DOWNLOAD: usize = 256 * 1024 * 1024;
 const CONTEXT: &str = "BrowserPage";
+const INCOGNITO: &str = "incognito";
 
 /// The way input goes back to a running stream.
 pub trait Wire {
@@ -96,7 +96,6 @@ struct Page {
     control: Option<PreviewControl>,
     pointer: Option<(f64, f64)>,
     chooser: Option<(String, bool)>,
-    download: Option<(String, String)>,
     stalled: bool,
     ended: Option<Ended>,
 }
@@ -114,15 +113,35 @@ struct Pointer {
 
 struct KeysBound;
 
+/// The pages of the thread or what they are called may have changed.
+pub struct PagesChanged;
+
+impl EventEmitter<PagesChanged> for BrowserView {}
+
+/// A file a page gave, until it is saved or dismissed.
+#[derive(Clone)]
+pub(super) struct Download {
+    pub tab_id: String,
+    pub id: String,
+    pub file_name: String,
+}
+
 impl Global for KeysBound {}
 
 pub struct BrowserView {
     thread_id: String,
-    present: bool,
     shown: bool,
+    /// The page of the panel's tab in front; without one, the latest.
+    front: Option<String>,
+    /// A page to bring forward once the server has told of it.
+    wanted: Option<String>,
+    /// The closed pages, as `preview.open` takes them.
+    closed: Vec<(String, Value)>,
+    /// They outlive the page's tab, as the web's notices do.
+    pub(super) downloads: Vec<Download>,
     /// Shows a recorded state and asks no server.
     pub(super) recorded: bool,
-    pub(super) sessions: Sessions,
+    pub(in crate::screens::thread::panel) sessions: Sessions,
     pub(super) servers: Vec<LocalServer>,
     /// The addresses of the project's scripts that the servers were last asked for.
     server_urls: Vec<String>,
@@ -144,7 +163,15 @@ pub struct BrowserView {
     address: Entity<InputState>,
     address_url: String,
     prompt: Entity<InputState>,
-    dialog_text: Option<String>,
+    /// The page's box that this viewer can answer: its words and the answer it starts with.
+    asked: Option<(String, String)>,
+    /// Holds the keyboard while the box is open: all of it, and its main button.
+    dialog_focus: FocusHandle,
+    accept_focus: FocusHandle,
+    /// What had the keyboard when the box opened, to give it back.
+    returns: Option<FocusHandle>,
+    /// The keys whose press went to the page, so that only their release follows.
+    pressed: Vec<String>,
     width: Entity<InputState>,
     height: Entity<InputState>,
     toolbar_size: Option<(u32, u32)>,
@@ -170,7 +197,7 @@ pub(super) fn server_browser(cx: &App) -> bool {
 }
 
 /// `preview.open` of `url` with the Browser settings' choices.
-pub(super) fn open_payload(thread_id: &str, url: &str, cx: &App) -> Value {
+pub fn open_payload(thread_id: &str, url: &str, cx: &App) -> Value {
     let values = Live::get(cx).map(|live| live.preferences().values());
     let value = |key: &str, default: Value| {
         values
@@ -188,8 +215,18 @@ pub(super) fn open_payload(thread_id: &str, url: &str, cx: &App) -> Value {
     })
 }
 
+/// Whether new pages take the profile that keeps nothing.
+fn opens_incognito(cx: &App) -> bool {
+    Live::get(cx).is_some_and(|live| {
+        live.preferences().values()["browserDefaultProfileId"].as_str() == Some(INCOGNITO)
+    })
+}
+
 /// Puts a page that was opened from outside the tab into the project's visits.
 pub(super) fn record_visit(thread_id: &str, url: &str, cx: &mut App) {
+    if opens_incognito(cx) {
+        return;
+    }
     let (Some(project), _) = project(thread_id, cx) else {
         return;
     };
@@ -246,8 +283,10 @@ impl BrowserView {
             cx.observe_global::<Live>(|this, cx| this.sync(cx)),
             // A link of this thread opened a page in this tab.
             cx.observe_global::<Opened>(|this, cx| {
-                if cx.global::<Opened>().0 == this.thread_id {
-                    this.reveal(cx);
+                let opened = cx.global::<Opened>();
+                if opened.thread == this.thread_id {
+                    let page = opened.page.clone();
+                    this.take_opened(&page, cx);
                 }
             }),
             cx.subscribe_in(
@@ -264,6 +303,11 @@ impl BrowserView {
                 },
             ),
         ];
+        subscriptions.push(cx.subscribe(&prompt, |this, _, event, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.answer_dialog(true, cx);
+            }
+        }));
         for input in [&width, &height] {
             subscriptions.push(cx.subscribe(input, |this, _, event, cx| {
                 if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
@@ -275,8 +319,11 @@ impl BrowserView {
             .detach();
         let mut view = Self {
             thread_id,
-            present: false,
             shown: false,
+            front: None,
+            wanted: None,
+            closed: Vec::new(),
+            downloads: Vec::new(),
             recorded: false,
             sessions: Sessions::default(),
             servers: Vec::new(),
@@ -295,7 +342,11 @@ impl BrowserView {
             address,
             address_url: String::new(),
             prompt,
-            dialog_text: None,
+            asked: None,
+            dialog_focus: cx.focus_handle(),
+            accept_focus: cx.focus_handle(),
+            returns: None,
+            pressed: Vec::new(),
             width,
             height,
             toolbar_size: None,
@@ -316,19 +367,45 @@ impl BrowserView {
         self.connect = connect;
     }
 
-    /// Whether the panel holds the tab, and whether the tab is the one that is looked at. Closing
-    /// the tab closes the page on the server; hiding it ends every stream.
-    pub fn set_panel(&mut self, present: bool, shown: bool, cx: &mut Context<Self>) {
-        if self.present && !present {
-            self.close(cx);
-        }
-        self.present = present;
+    /// Whether the tab is the one that is looked at; hiding it ends the stream.
+    pub fn set_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.shown == shown {
             return;
         }
         self.shown = shown;
+        self.listed &= shown;
         self.sync(cx);
         cx.notify();
+    }
+
+    /// Shows the page whose tab is in front. The one before it gets no more frames.
+    pub fn select(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        if self.front.as_deref() == Some(tab_id) {
+            return;
+        }
+        self.front = Some(tab_id.to_owned());
+        self.running = None;
+        self.reset_page();
+        self.page.ended = None;
+        self.page.viewport = None;
+        self.page.picture.clear(cx);
+        self.details = false;
+        self.address_url = String::from("\0");
+        self.sync(cx);
+    }
+
+    /// What the tab of a page is called; `None` leaves it the browser's name.
+    pub fn page_title(&self, tab_id: &str) -> Option<&str> {
+        let label = self.sessions.get(tab_id)?.label();
+        (!label.is_empty()).then_some(label)
+    }
+
+    /// The page the tab shows.
+    fn current(&self) -> Option<&Session> {
+        match &self.front {
+            Some(tab_id) => self.sessions.get(tab_id),
+            None => self.sessions.active(),
+        }
     }
 
     #[cfg(test)]
@@ -336,17 +413,93 @@ impl BrowserView {
         self.page.picture.size()
     }
 
-    fn close(&mut self, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.tab_id() else {
+    /// Closes a page on the server, as its panel tab goes.
+    pub fn close_page(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        if !self.is_allowed(cx) {
             return;
-        };
-        self.sessions.remove(&tab_id);
+        }
+        if let Some(session) = self.sessions.get(tab_id).filter(|it| it.on_server) {
+            let mut again = json!({
+                "threadId": self.thread_id,
+                "viewport": session.viewport,
+                "profileId": session.profile_id,
+                "runtime": "server",
+                "zoomFactor": session.zoom,
+                "colorScheme": session.color_scheme,
+            });
+            if session.nav != Nav::Idle {
+                again["url"] = session.nav.url().into();
+            }
+            self.closed.push((tab_id.to_owned(), again));
+        }
+        self.sessions.remove(tab_id);
         let payload = json!({ "threadId": self.thread_id, "tabId": tab_id });
-        live::call(cx, "preview.close", payload, |_, _, _| {});
+        live::call(cx, "preview.close", payload, |this, result, cx| {
+            // The page is still there: list it, so that its tab comes back.
+            if let Err(error) = result {
+                this.error = Some((strings::CHANGE_FAILED, failure(&error)));
+                this.list(cx);
+            }
+        });
+    }
+
+    /// Whether this viewer may have a new page here.
+    pub fn can_open(&self, cx: &App) -> bool {
+        (self.recorded || is_connected(cx)) && self.has_server_browser(cx) && self.is_allowed(cx)
+    }
+
+    /// A new, empty page in a tab of its own.
+    pub fn new_page(&mut self, cx: &mut Context<Self>) {
+        let mut payload = open_payload(&self.thread_id, "", cx);
+        if let Some(fields) = payload.as_object_mut() {
+            fields.remove("url");
+        }
+        self.open(payload, cx);
+    }
+
+    /// Opens a closed page again, at the address it had.
+    pub fn reopen(&mut self, tab_id: &str, cx: &mut Context<Self>) {
+        match self.closed.iter().position(|(held, _)| held == tab_id) {
+            Some(index) => {
+                let (_, payload) = self.closed.remove(index);
+                self.open(payload, cx);
+            }
+            None => self.new_page(cx),
+        }
+    }
+
+    fn open(&mut self, payload: Value, cx: &mut Context<Self>) {
+        live::call(cx, "preview.open", payload, |this, result, cx| {
+            match result {
+                Ok(page) => this.take_opened(&page, cx),
+                Err(error) => this.error = Some((strings::OPEN_FAILED, failure(&error))),
+            }
+            this.sync(cx);
+        });
+    }
+
+    /// Takes a page that was just opened and brings its tab forward.
+    fn take_opened(&mut self, page: &Value, cx: &mut Context<Self>) {
+        self.sessions.put(page);
+        match Session::read(page) {
+            Some(session) => {
+                self.wanted = Some(session.tab_id);
+                self.show_wanted(cx);
+            }
+            None => self.reveal(PanelTab::Browser, cx),
+        }
+        self.sync(cx);
+    }
+
+    fn show_wanted(&mut self, cx: &mut Context<Self>) {
+        let known = |id: &String| self.sessions.get(id).is_some();
+        if let Some(id) = self.wanted.take_if(|id| known(id)) {
+            self.reveal(PanelTab::Page { id }, cx);
+        }
     }
 
     fn tab_id(&self) -> Option<String> {
-        self.sessions.active().map(|session| session.tab_id.clone())
+        self.current().map(|session| session.tab_id.clone())
     }
 
     fn has_server_browser(&self, cx: &App) -> bool {
@@ -373,9 +526,14 @@ impl BrowserView {
                 );
                 self.listed = false;
             }
+            // Asked also while hidden: every page has a tab in the panel.
+            if connected && !self.listed && self.events.is_some() {
+                self.listed = true;
+                self.list(cx);
+            }
         }
+        cx.emit(PagesChanged);
         if !self.shown {
-            self.listed = false;
             self.server_events = None;
             self.stop(cx);
             self.page.picture.clear(cx);
@@ -387,13 +545,8 @@ impl BrowserView {
                 cx.notify();
                 return;
             }
-            if !self.listed && self.events.is_some() {
-                self.listed = true;
-                self.list(cx);
-            }
             let empty = self
-                .sessions
-                .active()
+                .current()
                 .is_none_or(|session| session.nav == Nav::Idle);
             let (project, urls) = project(&self.thread_id, cx);
             if let Some(project) = project {
@@ -424,21 +577,26 @@ impl BrowserView {
     }
 
     pub(super) fn take_event(&mut self, event: &Value, cx: &mut Context<Self>) {
-        let revealed = self.sessions.reveals(event, &self.thread_id);
+        let revealed = self
+            .sessions
+            .reveals(event, &self.thread_id)
+            .then(|| event["snapshot"]["tabId"].as_str().map(str::to_owned))
+            .flatten();
         self.sessions.apply(event, &self.thread_id);
         if self.shown {
             self.name_visit(cx);
-        } else if revealed {
-            self.reveal(cx);
+        } else if let Some(id) = revealed {
+            self.wanted = Some(id);
         }
+        self.show_wanted(cx);
         self.sync(cx);
     }
 
     /// Asks the panel to bring this tab to the front.
-    fn reveal(&mut self, cx: &mut Context<Self>) {
+    fn reveal(&mut self, tab: PanelTab, cx: &mut Context<Self>) {
         if let Some(context) = &self.context {
             let _ = context.update(cx, |_, cx| {
-                cx.emit(ThreadEvent::OpenPanel(PanelTab::Browser));
+                cx.emit(ThreadEvent::OpenPanel(tab));
             });
         }
     }
@@ -456,7 +614,7 @@ impl BrowserView {
 
     /// The stream that should run now.
     fn target(&self) -> Option<PreviewStreamTarget> {
-        let session = self.sessions.active().filter(|session| session.on_server)?;
+        let session = self.current().filter(|session| session.on_server)?;
         let (max_width, max_height) = self.size?;
         Some(PreviewStreamTarget {
             thread_id: self.thread_id.clone(),
@@ -482,7 +640,7 @@ impl BrowserView {
         self.grow = None;
         self.resize = None;
         self.reset_page();
-        if self.sessions.active().is_none() {
+        if self.current().is_none() {
             self.page.picture.clear(cx);
         }
     }
@@ -494,6 +652,7 @@ impl BrowserView {
         self.page.pointer = None;
         self.page.stalled = false;
         self.pointer = Pointer::default();
+        self.pressed.clear();
         self.stall = None;
     }
 
@@ -580,7 +739,14 @@ impl BrowserView {
                 cx.write_to_clipboard(ClipboardItem::new_string(text));
             }
             PreviewEvent::Download { id, file_name } => {
-                self.page.download = Some((id, file_name));
+                if let Some(tab_id) = self.tab_id() {
+                    self.downloads.retain(|held| held.id != id);
+                    self.downloads.push(Download {
+                        tab_id,
+                        id,
+                        file_name,
+                    });
+                }
             }
             PreviewEvent::FileChooser { id, multiple } => {
                 self.page.chooser = Some((id, multiple));
@@ -592,6 +758,8 @@ impl BrowserView {
             }
             PreviewEvent::Popup(tab_id) => {
                 self.sessions.show(&tab_id);
+                self.wanted = Some(tab_id);
+                self.show_wanted(cx);
                 self.sync(cx);
             }
             PreviewEvent::HostSetup { need, command } => {
@@ -642,7 +810,7 @@ impl BrowserView {
 
     /// A viewport that fills the panel follows the size of the stage.
     fn send_size(&self) {
-        if self.sessions.active().is_some_and(Session::fills) && self.stage.size.width > px(0.) {
+        if self.current().is_some_and(Session::fills) && self.stage.size.width > px(0.) {
             self.send(json!({
                 "type": "resize",
                 "width": f32::from(self.stage.size.width).round(),
@@ -711,20 +879,31 @@ impl BrowserView {
     /// Loads `url` in the tab, or in a new one.
     pub(super) fn navigate(&mut self, url: String, cx: &mut Context<Self>) {
         self.error = None;
-        self.change_history(|visits| history::record(visits, &url, now_ms()), cx);
-        if self.sessions.active().is_some() {
+        // Nothing moves without control, and an incognito visit is not kept.
+        let moves = self.current().is_none() || self.has_control();
+        if moves && !self.is_incognito(cx) {
+            self.change_history(|visits| history::record(visits, &url, now_ms()), cx);
+        }
+        if self.current().is_some() {
             self.send(json!({ "type": "navigate", "url": url }));
             return;
         }
         let payload = open_payload(&self.thread_id, &url, cx);
-        live::call(cx, "preview.open", payload, |this, result, cx| {
-            this.changed(strings::OPEN_FAILED, result, cx);
-        });
+        self.open(payload, cx);
+    }
+
+    /// Whether the page in front, or the one that would be opened, leaves no traces.
+    fn is_incognito(&self, cx: &App) -> bool {
+        match self.current() {
+            Some(session) => session.profile_id == INCOGNITO,
+            None => opens_incognito(cx),
+        }
     }
 
     /// Names the visit after the page that was loaded.
     fn name_visit(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.sessions.active() else {
+        let incognito = self.is_incognito(cx);
+        let Some(session) = self.current().filter(|_| !incognito) else {
             return;
         };
         let (url, title) = (session.nav.url().to_owned(), session.title.clone());
@@ -797,7 +976,7 @@ impl BrowserView {
     }
 
     fn toggle_toolbar(&mut self, cx: &mut Context<Self>) {
-        let Some(session) = self.sessions.active() else {
+        let Some(session) = self.current() else {
             return;
         };
         if !session.fills() {
@@ -833,7 +1012,7 @@ impl BrowserView {
     }
 
     fn apply_size(&mut self, cx: &mut Context<Self>) {
-        let Some(held) = self.sessions.active().and_then(Session::fixed_size) else {
+        let Some(held) = self.current().and_then(Session::fixed_size) else {
             return;
         };
         let read = |input: &Entity<InputState>| input.read(cx).value().trim().parse::<u32>().ok();
@@ -986,6 +1165,16 @@ impl BrowserView {
             return;
         }
         let held = &keystroke.modifiers;
+        if action == "up" {
+            let Some(index) = self.pressed.iter().position(|key| *key == keystroke.key) else {
+                return;
+            };
+            self.pressed.remove(index);
+        }
+        // A key typed now would wait in the page and act once its box is answered.
+        if self.dialog_open() {
+            return;
+        }
         if keystroke.key == "escape" && held.shift {
             cx.stop_propagation();
             window.blur(cx);
@@ -1021,7 +1210,48 @@ impl BrowserView {
         if !shortcut {
             cx.stop_propagation();
         }
+        if action == "down" && !self.pressed.contains(&keystroke.key) {
+            self.pressed.push(keystroke.key.clone());
+        }
         self.send(input);
+    }
+
+    fn dialog_open(&self) -> bool {
+        let control = self.page.control.as_ref();
+        control.is_some_and(|control| control.dialog.is_some())
+    }
+
+    fn answer_dialog(&mut self, accept: bool, cx: &App) {
+        let control = self.page.control.as_ref();
+        let Some(dialog) = control.and_then(|control| control.dialog.as_ref()) else {
+            return;
+        };
+        let mut input = json!({ "type": "dialog", "accept": accept });
+        if accept && dialog.prompts {
+            input["promptText"] = self.prompt.read(cx).value().to_string().into();
+        }
+        self.send(input);
+    }
+
+    /// Enter accepts and Escape dismisses the page's box. Whether the key was one of them.
+    fn dialog_key(
+        &mut self,
+        keystroke: &Keystroke,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.dialog_open() || !self.has_control() || keystroke.modifiers.modified() {
+            return false;
+        }
+        match keystroke.key.as_str() {
+            "escape" => self.answer_dialog(false, cx),
+            // The field tells of its own Enter, and a focused button is pressed by it.
+            "enter" if self.accept_focus.is_focused(window) || self.focus.is_focused(window) => {
+                self.answer_dialog(true, cx);
+            }
+            _ => return false,
+        }
+        true
     }
 
     /// The keys that are about the browser itself and so do not reach the page.
@@ -1046,7 +1276,7 @@ impl BrowserView {
         let keymap = shortcuts::keymap(cx);
         let command =
             keymap.command_for(&keystroke.key, pressed, context, cfg!(target_os = "macos"));
-        let zoom = self.sessions.active().map_or(1., |session| session.zoom);
+        let zoom = self.current().map_or(1., |session| session.zoom);
         let zoom = match command {
             Some("preview.refresh") => {
                 self.send(json!({ "type": "reload" }));
@@ -1131,13 +1361,10 @@ impl BrowserView {
         );
     }
 
-    fn save_download(&mut self, id: String, file_name: String, cx: &mut Context<Self>) {
-        let Some(tab_id) = self.tab_id() else {
-            return;
-        };
-        self.page.download = None;
-        cx.notify();
+    /// Fetches the file and asks where to keep it. The notice stays until that worked.
+    fn save_download(&mut self, download: Download, cx: &mut Context<Self>) {
         let thread_id = self.thread_id.clone();
+        let Download { tab_id, id, .. } = download.clone();
         wire::request(
             cx,
             move |session| async move {
@@ -1148,7 +1375,7 @@ impl BrowserView {
                     .map_err(|error| error.to_string())
             },
             move |this, result: Result<Vec<u8>, String>, cx| match result {
-                Ok(bytes) => save_as(&file_name, Arc::new(bytes), cx),
+                Ok(bytes) => this.keep_download(download, bytes, cx),
                 Err(error) => {
                     this.error = Some((strings::DOWNLOAD_FAILED, error));
                     cx.notify();
@@ -1157,11 +1384,47 @@ impl BrowserView {
         );
     }
 
+    pub(super) fn keep_download(
+        &mut self,
+        download: Download,
+        bytes: Vec<u8>,
+        cx: &mut Context<Self>,
+    ) {
+        let folder = std::env::home_dir().unwrap_or_default();
+        let chosen = cx.prompt_for_new_path(&folder, Some(&download.file_name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else {
+                return;
+            };
+            let written = cx
+                .background_executor()
+                .spawn(async move { std::fs::write(path, bytes) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match written {
+                    Ok(()) => this.downloads.retain(|held| held.id != download.id),
+                    Err(error) => {
+                        this.error = Some((strings::DOWNLOAD_FAILED, error.to_string()));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn focus_box(&self, prompts: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if prompts {
+            self.prompt.update(cx, |input, cx| input.focus(window, cx));
+        } else {
+            window.focus(&self.accept_focus, cx);
+        }
+    }
+
     /// Writes into the fields what the server said last.
     fn fill_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let url = self
-            .sessions
-            .active()
+            .current()
             .map(|session| session.nav.url().to_owned())
             .unwrap_or_default();
         if url != self.address_url {
@@ -1169,19 +1432,41 @@ impl BrowserView {
             self.address
                 .update(cx, |input, cx| input.set_value(url, window, cx));
         }
-        let dialog = self
+        let asked = self
             .page
             .control
             .as_ref()
-            .and_then(|control| control.dialog.as_ref())
-            .map(|dialog| dialog.default_value.clone());
-        if dialog != self.dialog_text {
-            self.dialog_text.clone_from(&dialog);
-            let value = dialog.unwrap_or_default();
+            .filter(|_| self.has_control())
+            .and_then(|control| control.dialog.as_ref());
+        let prompts = asked.is_some_and(|dialog| dialog.prompts);
+        let asked = asked.map(|dialog| (dialog.message.clone(), dialog.default_value.clone()));
+        if asked != self.asked {
+            self.asked.clone_from(&asked);
+            let opened = asked.is_some();
+            let value = asked.map(|(_, value)| value).unwrap_or_default();
             self.prompt
                 .update(cx, |input, cx| input.set_value(value, window, cx));
+            // The box takes the keyboard from the page only, so that no words typed elsewhere
+            // go into it, and gives it back to where it was.
+            let inside = self.dialog_focus.contains_focused(window, cx);
+            if opened {
+                let ours = inside
+                    || self.focus.is_focused(window)
+                    || self.address.focus_handle(cx).is_focused(window);
+                if !inside {
+                    self.returns = window.focused(cx);
+                }
+                if ours {
+                    cx.defer_in(window, move |this, window, cx| {
+                        this.focus_box(prompts, window, cx);
+                    });
+                }
+            } else if inside {
+                let back = self.returns.take().unwrap_or_else(|| self.focus.clone());
+                window.focus(&back, cx);
+            }
         }
-        let size = self.sessions.active().and_then(Session::fixed_size);
+        let size = self.current().and_then(Session::fixed_size);
         if size != self.toolbar_size {
             self.toolbar_size = size;
             if let Some((width, height)) = size {
@@ -1198,7 +1483,7 @@ impl BrowserView {
     fn profile_name(&self, id: &str, cx: &App) -> String {
         match id {
             "default" => strings::DEFAULT_PROFILE.to_owned(),
-            "incognito" => strings::INCOGNITO_PROFILE.to_owned(),
+            INCOGNITO => strings::INCOGNITO_PROFILE.to_owned(),
             id => Live::get(cx)
                 .and_then(|live| {
                     live.preferences()
@@ -1221,7 +1506,7 @@ impl BrowserView {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let session = self.sessions.active();
+        let session = self.current();
         // A tab on the server moves only for the viewer who has control.
         let locked = session.is_some() && !self.has_control();
         let loading = session.is_some_and(|it| matches!(it.nav, Nav::Loading { .. }));
@@ -1381,7 +1666,7 @@ impl BrowserView {
     }
 
     fn render_device_toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let session = self.sessions.active()?;
+        let session = self.current()?;
         let (width, height) = session.fixed_size()?;
         let preset = session
             .viewport
@@ -1526,6 +1811,10 @@ impl BrowserView {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll(cx.listener(Self::wheel))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                if this.dialog_key(&event.keystroke, window, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 // A field of a box over the page has its keys to itself.
                 if !this.focus.is_focused(window) {
                     return;
@@ -1702,6 +1991,7 @@ impl BrowserView {
             .and_then(|control| control.dialog.as_ref())
         {
             let mut children = vec![line(dialog.message.clone().into())];
+            let prompts = dialog.prompts;
             if self.has_control() {
                 if dialog.prompts {
                     children.push(
@@ -1717,18 +2007,11 @@ impl BrowserView {
                             .into_any_element(),
                     );
                 }
-                let prompts = dialog.prompts;
-                let answer = move |accept: bool| {
+                let answer = |accept: bool| {
                     move |this: &mut Self,
                           _: &ClickEvent,
                           _: &mut Window,
-                          cx: &mut Context<Self>| {
-                        let mut input = json!({ "type": "dialog", "accept": accept });
-                        if accept && prompts {
-                            input["promptText"] = this.prompt.read(cx).value().to_string().into();
-                        }
-                        this.send(input);
-                    }
+                          cx: &mut Context<Self>| this.answer_dialog(accept, cx)
                 };
                 children.push(
                     div()
@@ -1739,8 +2022,20 @@ impl BrowserView {
                                 .on_click(cx.listener(answer(false))),
                         )
                         .child(
-                            button("browser-accept", strings::ACCEPT, ButtonVariant::Default)
-                                .on_click(cx.listener(answer(true))),
+                            div()
+                                .track_focus(&self.accept_focus)
+                                .rounded(theme.sizes.radius_md)
+                                .border_1()
+                                .border_color(transparent_black())
+                                .focus(|button| button.border_color(theme.colors.ring))
+                                .child(
+                                    button(
+                                        "browser-accept",
+                                        strings::ACCEPT,
+                                        ButtonVariant::Default,
+                                    )
+                                    .on_click(cx.listener(answer(true))),
+                                ),
                         )
                         .into_any_element(),
                 );
@@ -1752,6 +2047,13 @@ impl BrowserView {
                     .id("browser-dialog-box")
                     .role(Role::Dialog)
                     .aria_label(strings::DIALOG)
+                    .track_focus(&self.dialog_focus)
+                    // A click into a box that did not get the keyboard gives it to the box.
+                    .capture_any_mouse_down(cx.listener(move |this, _, window, cx| {
+                        if this.has_control() && !this.dialog_focus.contains_focused(window, cx) {
+                            this.focus_box(prompts, window, cx);
+                        }
+                    }))
                     .absolute()
                     .inset_0()
                     .child(cover("browser-dialog", children))
@@ -1771,7 +2073,7 @@ impl BrowserView {
                 .into_any_element();
         }
         // A tab on the server moves only for the viewer who has control.
-        let locked = self.sessions.active().is_some() && !self.has_control();
+        let locked = self.current().is_some() && !self.has_control();
         let rows = self
             .servers
             .iter()
@@ -1960,7 +2262,14 @@ impl BrowserView {
                             )
                             .on_click(cx.listener(
                                 move |this, _, _, cx| {
-                                    this.save_download(id.clone(), file_name.clone(), cx);
+                                    if let Some(tab_id) = this.tab_id() {
+                                        let download = Download {
+                                            tab_id,
+                                            id: id.clone(),
+                                            file_name: file_name.clone(),
+                                        };
+                                        this.save_download(download, cx);
+                                    }
                                 },
                             )),
                         ),
@@ -2062,22 +2371,36 @@ impl BrowserView {
                     .into_any_element(),
             );
         }
-        if let Some((id, file_name)) = self.page.download.clone() {
-            let words = strings::DOWNLOADED.replace("{fileName}", &file_name);
+        for (index, download) in self.downloads.iter().enumerate() {
+            let words = strings::DOWNLOADED.replace("{fileName}", &download.file_name);
+            let (save, dismissed) = (download.clone(), download.id.clone());
             notices.push(
                 notice(words, theme)
                     .flex()
                     .items_center()
                     .justify_between()
                     .gap_2()
+                    .child(div().flex_1())
                     .child(
-                        Button::new("browser-save")
+                        Button::new(format!("browser-save-{index}"))
                             .label(strings::SAVE)
                             .size(ButtonSize::Xs)
                             .variant(ButtonVariant::Outline)
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                this.save_download(id.clone(), file_name.clone(), cx);
+                                this.save_download(save.clone(), cx);
                             })),
+                    )
+                    .child(
+                        tool_button(
+                            format!("browser-download-dismiss-{index}"),
+                            AssetIcon::X,
+                            strings::DISMISS,
+                            false,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.downloads.retain(|held| held.id != dismissed);
+                            cx.notify();
+                        })),
                     )
                     .into_any_element(),
             );
@@ -2228,7 +2551,7 @@ impl Render for BrowserView {
             return root.child(message(id, words, &theme));
         }
         self.fill_fields(window, cx);
-        let session = self.sessions.active();
+        let session = self.current();
         if session.is_some_and(|session| !session.on_server) {
             return root.child(message("browser-desktop", strings::DESKTOP_TAB, &theme));
         }

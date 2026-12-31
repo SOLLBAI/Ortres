@@ -49,9 +49,10 @@ pub struct ProjectsScreen {
     recorded: Option<Data>,
     selected: Option<String>,
     form: Form,
-    notice: Option<Notice>,
+    pub(super) notice: Option<Notice>,
     open: Option<Open>,
     scripts: Option<(String, Entity<ScriptsRow>, Subscription)>,
+    pub(super) layout: super::layout::Layout,
     _live: Subscription,
 }
 
@@ -74,6 +75,7 @@ impl ProjectsScreen {
             notice: None,
             open: None,
             scripts: None,
+            layout: Default::default(),
             _live: cx.observe_global::<Live>(|_, cx| cx.notify()),
         }
     }
@@ -718,8 +720,11 @@ impl Render for ProjectsScreen {
                     .child(self.overview(&project, window, cx))
                     .child(self.new_threads(&data, &project, window, cx))
                     .child(self.actions(&project, cx))
-                    .child(self.repositories(&data, &project, cx))
-                    .child(self.danger(&data, &project, cx));
+                    .child(self.repositories(&data, &project, cx));
+                if let Some(layout) = self.worktree_layout(&project.id, project.is_scratch, cx) {
+                    page = page.child(layout);
+                }
+                page = page.child(self.danger(&data, &project, cx));
             }
             (data, _) => {
                 let state = ServerState::read(cx);

@@ -310,3 +310,47 @@ fn a_server_that_is_gone_is_a_card_inside_a_narrow_window(cx: &mut TestAppContex
         }
     });
 }
+
+#[gpui_kit::test]
+fn a_sent_thread_keeps_its_branch_only_when_settings_say_so(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(Some(json!({})), cx);
+    let shown = |cx: &mut VisualTestContext| {
+        composer.update(cx, |composer, cx| composer.draw_strip(cx).is_some())
+    };
+    cx.update(|_, cx| {
+        let strip = crate::screens::thread::git::recorded_strip(false, cx);
+        composer.update(cx, |composer, _| composer.strip = Some(strip));
+    });
+    assert!(!shown(cx));
+    cx.update(|_, cx| {
+        let chosen = [("persistComposerContextStrip", json!(true))];
+        crate::live::save_preferences(cx, &chosen).unwrap();
+    });
+    assert!(shown(cx));
+}
+
+#[gpui_kit::test]
+fn what_was_typed_is_there_after_the_app_quits_and_starts_again(
+    cx: &mut TestAppContext,
+    restarted: &mut TestAppContext,
+) {
+    let folder =
+        std::env::temp_dir().join(format!("ortres-composer-drafts-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("composer-drafts.json");
+    let _ = std::fs::remove_file(&path);
+
+    cx.update(|cx| super::state::keep_drafts(path.clone(), cx));
+    let (first, window_of_first) = window(None, cx);
+    window_of_first.update(|window, cx| {
+        super::state::hold(&first, window, cx);
+        write(&first, "half a thought", window, cx);
+    });
+    cx.update(|cx| cx.shutdown());
+
+    restarted.update(|cx| super::state::keep_drafts(path.clone(), cx));
+    let (second, window_of_second) = window(None, restarted);
+    assert_eq!(text(&second, window_of_second), "half a thought");
+    std::fs::remove_dir_all(&folder).unwrap();
+}

@@ -14,9 +14,10 @@ use crate::screens::settings::connected::{
 };
 use crate::screens::settings::outbox::Outbox;
 
+use super::editor::HostEditor;
 use super::versions::Tool;
 use super::{
-    DeviceEnvironment, DevicesModel, LoadState, OnMutation, copy, eas_session_limits,
+    DeviceEnvironment, DevicesModel, LoadState, OnMutation, SshHost, copy, eas_session_limits,
     simlock_host_problem, simlock_lease_limits,
 };
 use crate::theme::Theme;
@@ -31,10 +32,14 @@ pub struct DevicesScreen {
     on_mutation: OnMutation,
     /// Present in the running app, which reads the server; the pictures have none.
     server: Option<Server>,
-    notice: Option<Notice>,
+    pub(super) notice: Option<Notice>,
     /// An update, a version check or a retry is on its way.
     pub(super) tool_pending: bool,
     pub(super) tool_error: Option<(Tool, String)>,
+    /// The SSH host being added or changed.
+    pub(super) editor: Option<HostEditor>,
+    /// The saved host whose connection is being tested.
+    pub(super) testing: Option<String>,
 }
 
 struct Server {
@@ -87,6 +92,8 @@ impl DevicesScreen {
             notice: None,
             tool_pending: false,
             tool_error: None,
+            editor: None,
+            testing: None,
         }
     }
 
@@ -198,7 +205,11 @@ impl DevicesScreen {
         &self.model
     }
 
-    fn dispatch(&mut self, action: Value, cx: &mut Context<Self>) {
+    pub(super) fn is_connected(&self) -> bool {
+        self.server.is_some()
+    }
+
+    pub(super) fn dispatch(&mut self, action: Value, cx: &mut Context<Self>) {
         self.model.mutate(action, &self.on_mutation);
         self.flush(cx);
         cx.notify();
@@ -335,18 +346,59 @@ impl DevicesScreen {
             .control(self.remove_button(format!("{id}-remove"), remove, cx))
     }
 
+    /// A machine over SSH: it can also be changed and its connection tested.
+    fn ssh_row(&self, host: &SshHost, cx: &mut Context<Self>) -> SettingsRow {
+        let id = format!("devices-ssh-{}", host.id);
+        let (edited, tested) = (host.clone(), host.clone());
+        let button = |suffix: &str, label: &'static str| {
+            Button::new(SharedString::from(format!("{id}-{suffix}")))
+                .label(label)
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Sm)
+                .disabled(!self.model.can_mutate())
+        };
+        let edit = button("edit", copy::EDIT).on_click(cx.listener(
+            move |this, _: &ClickEvent, window, cx| {
+                this.open_host_editor(Some(&edited), window, cx);
+            },
+        ));
+        let test = button("test", copy::TEST_CONNECTION)
+            .disabled(!self.model.can_mutate() || self.testing.is_some() || !self.is_connected())
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.test_saved_host(&tested, cx);
+            }));
+        let remove = self.remove_button(
+            format!("{id}-remove"),
+            json!({ "type": "removeSshHost", "id": host.id }),
+            cx,
+        );
+        let row = SettingsRow::new(format!("{id}-row"), host.label.clone())
+            .title_suffix(
+                Badge::new(format!("{id}-kind"), copy::SSH).variant(BadgeVariant::Outline),
+            )
+            .description(host.target.clone())
+            .control(div().flex().gap_2().child(edit).child(test).child(remove));
+        if self.testing.as_ref() == Some(&host.id) {
+            row.status(copy::TESTING_CONNECTION)
+        } else {
+            row
+        }
+    }
+
     fn sources_section(&self, cx: &mut Context<Self>) -> SettingsSection {
-        let mut section =
-            SettingsSection::new("device-sources", copy::DEVICE_SOURCES).child(self.local_row());
+        let add = Button::new("devices-add-source")
+            .label(copy::ADD_SOURCE)
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .disabled(!self.model.can_mutate())
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.open_host_editor(None, window, cx);
+            }));
+        let mut section = SettingsSection::new("device-sources", copy::DEVICE_SOURCES)
+            .header_action(add)
+            .child(self.local_row());
         for host in self.model.environments.iter().flat_map(|env| &env.hosts) {
-            section = section.child(self.source_row(
-                format!("devices-ssh-{}", host.id),
-                host.label.clone(),
-                copy::SSH,
-                host.target.clone(),
-                json!({ "type": "removeSshHost", "id": host.id }),
-                cx,
-            ));
+            section = section.child(self.ssh_row(host, cx));
         }
         for host in &self.model.eas_hosts {
             section = section.child(self.source_row(
@@ -417,6 +469,7 @@ impl Render for DevicesScreen {
                 cx.notify();
             })));
         }
+        let dialog = self.host_dialog(cx);
         div()
             .id("settings-devices")
             .size_full()
@@ -424,5 +477,6 @@ impl Render for DevicesScreen {
             .bg(self.theme.colors.background)
             .text_color(self.theme.colors.foreground)
             .child(page)
+            .children(dialog)
     }
 }

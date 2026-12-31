@@ -165,6 +165,40 @@ impl Screen {
         self.parser.screen_mut().set_scrollback(0);
     }
 
+    /// How many lines are held above the first one on screen.
+    pub fn lines_above(&mut self) -> usize {
+        let at = self.vt().scrollback();
+        self.parser.screen_mut().set_scrollback(usize::MAX);
+        let held = self.vt().scrollback();
+        self.parser.screen_mut().set_scrollback(at);
+        held.saturating_sub(at)
+    }
+
+    /// Everything that is held, also what is scrolled out of view.
+    pub fn all_text(&mut self) -> String {
+        let (rows, cols) = self.size;
+        let at = self.vt().scrollback();
+        self.parser.screen_mut().set_scrollback(usize::MAX);
+        let held = self.vt().scrollback();
+        let mut text = String::new();
+        let mut read = 0;
+        while read < held + usize::from(rows) {
+            let offset = held.saturating_sub(read);
+            self.parser.screen_mut().set_scrollback(offset);
+            let vt = self.vt();
+            let seen = read.saturating_sub(held - offset);
+            for (row, line) in (0..rows).zip(vt.rows(0, cols)).skip(seen) {
+                text.push_str(&line);
+                if !vt.row_wrapped(row) {
+                    text.push('\n');
+                }
+                read += 1;
+            }
+        }
+        self.parser.screen_mut().set_scrollback(at);
+        text
+    }
+
     /// The text from one cell to another, both included, in either order.
     pub fn text_between(&self, one: At, other: At) -> String {
         let (start, end) = (one.min(other), one.max(other));

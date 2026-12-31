@@ -18,6 +18,7 @@ use super::*;
 use crate::data::PermissionStatus;
 use crate::live::commands::now_ms;
 use crate::live::{self, Live};
+use crate::screens::thread::timeline::clock::Clock;
 use crate::shell::Kept;
 use crate::ui::BrandIcon;
 use crate::ui::Control as _;
@@ -37,6 +38,8 @@ struct Server {
     summary: Option<Value>,
     /// Counts requests, so a late answer for another period is dropped.
     asked: u64,
+    /// The first and last instant of the past day that was asked for.
+    times: Option<(String, String)>,
 }
 
 #[derive(Default)]
@@ -69,12 +72,16 @@ fn may_read(environment_id: &str, cx: &App) -> bool {
     }
 }
 
+/// The window width from which the header has room for the dates (the web's `@7xl`).
+const WIDE: f32 = 1336.;
+
 pub struct UsageScreen {
     theme: Theme,
     model: UsageModel,
     on_command: OnUsageCommand,
     pub(super) scroll_top: f32,
     viewport_height: f32,
+    viewport_width: f32,
     server: Option<(Server, Subscription)>,
     /// Made when the tab or the price dialog is first shown: it asks the providers for limits.
     limits: Option<(Entity<LimitsScreen>, Subscription)>,
@@ -92,6 +99,7 @@ impl UsageScreen {
             on_command,
             scroll_top: 0.0,
             viewport_height: 720.0,
+            viewport_width: 0.0,
             server: None,
             limits: None,
             hovered: None,
@@ -200,6 +208,7 @@ impl UsageScreen {
             "timeZone": window.time_zone,
             "resolution": window.resolution,
         });
+        server.times = window.since_time.clone().zip(window.until_time.clone());
         if let (Some(since), Some(until)) = (window.since_time, window.until_time) {
             payload["sinceTime"] = json!(since);
             payload["untilTime"] = json!(until);
@@ -306,6 +315,12 @@ impl UsageScreen {
                 }),
             );
         }
+        if let Some((since, until)) = &server.times
+            && let Some(window) = data.get_mut("window")
+        {
+            window["sinceTime"] = json!(since);
+            window["untilTime"] = json!(until);
+        }
         data.insert("savedPreferences".to_owned(), stored);
         let has_limits = selected.iter().any(|source| {
             source
@@ -322,6 +337,8 @@ impl UsageScreen {
             .selected_model_key
             .clone_from(&self.model.selected_model_key);
         model.refresh_pending = pending;
+        let format = live.and_then(|live| live.preferences().values()["timestampFormat"].as_str());
+        model.twelve_hour = Clock::new(format.unwrap_or_default()).is_twelve_hour();
         self.model = model;
         if let Some((server, _)) = &mut self.server {
             server.summary = answered.then_some(summary);
@@ -696,6 +713,16 @@ impl UsageScreen {
             .border_b_1()
             .border_color(self.theme.colors.border)
             .child(breadcrumb)
+            // As the web app, only where there is room for it beside the controls.
+            .when(!limits && self.viewport_width >= WIDE, |header| {
+                let text = self.model.window_text(self.model.twelve_hour);
+                header.child(
+                    div()
+                        .id("usage-window-label")
+                        .test_support()
+                        .child(self.small(text)),
+                )
+            })
             .child(
                 h_flex()
                     .flex_wrap()
@@ -937,7 +964,7 @@ impl UsageScreen {
         let hourly = model.window.hourly();
         let named = |period: &String| {
             if hourly {
-                format_hour_short(period, &model.window.time_zone)
+                format_hour_short(period, &model.window.time_zone, model.twelve_hour)
             } else {
                 format_day_short(period)
             }
@@ -1371,7 +1398,9 @@ impl UsageScreen {
                 )
             });
             let name = match &period.hour_start {
-                Some(hour) => format_hour_short(hour, &self.model.window.time_zone),
+                Some(hour) => {
+                    format_hour_short(hour, &self.model.window.time_zone, self.model.twelve_hour)
+                }
                 None => format_day_short(period.day.as_deref().unwrap_or_default()),
             };
             row(
@@ -1697,6 +1726,7 @@ impl Render for UsageScreen {
         }
         let size = window.viewport_size();
         self.viewport_height = f32::from(size.height);
+        self.viewport_width = f32::from(size.width);
         let narrow = size.width < px(900.);
         let limits = (self.model.metric() == UsageMetric::Limits).then(|| self.limits_screen(cx));
         let body = match limits {

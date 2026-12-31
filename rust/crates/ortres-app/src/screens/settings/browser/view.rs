@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -14,19 +13,27 @@ use crate::data::SETTINGS_WRITE;
 use crate::live::commands::reason;
 use crate::live::{self, Live};
 use crate::screens::settings::connected::{
-    Notice, ServerState, holds_scope, ready_config, update_settings,
+    Form, Notice, ServerState, holds_scope, ready_config, update_settings,
 };
 use crate::screens::settings::outbox::Outbox;
 
+use super::profiles::Question;
 use super::{
     BrowserModel, LoadState, OnMutation, VIEWPORT_PRESETS, Viewport, copy, is_search_url_template,
 };
 use crate::theme::Theme;
 use crate::ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, IconButton, InputField,
-    InputSize, SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection,
-    SettingsUnavailableGroup, Switch,
+    Button, ButtonSize, ButtonVariant, Choice, IconButton, InputField, InputSize,
+    SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection,
+    SettingsUnavailableGroup, Switch, settings_target,
 };
+
+/// Search results whose rows lie behind "Advanced".
+const ADVANCED: &[&str] = &[
+    "browser-default-appearance",
+    "browser-default-viewport",
+    "browser-default-zoom",
+];
 
 const URL: &str = "browser-search-url";
 const WIDTH: &str = "browser-viewport-width";
@@ -39,7 +46,10 @@ pub struct BrowserScreen {
     inputs: HashMap<&'static str, (Entity<InputState>, Subscription)>,
     /// Present in the running app, which reads the server; the pictures have none.
     server: Option<Server>,
-    notice: Option<Notice>,
+    pub(super) notice: Option<Notice>,
+    /// The fields that rename profiles.
+    pub(super) form: Form,
+    pub(super) question: Option<Question>,
 }
 
 struct Server {
@@ -75,6 +85,8 @@ impl BrowserScreen {
             inputs: HashMap::new(),
             server: None,
             notice: None,
+            form: Form::default(),
+            question: None,
         }
     }
 
@@ -137,6 +149,10 @@ impl BrowserScreen {
         }
     }
 
+    pub(super) fn theme(&self) -> &Theme {
+        &self.theme
+    }
+
     pub fn model(&self) -> &BrowserModel {
         &self.model
     }
@@ -148,7 +164,7 @@ impl BrowserScreen {
     }
 
     /// Whether the setting cannot be changed here: read only, or the desktop app's to change.
-    fn blocked(&self, key: &str) -> bool {
+    pub(super) fn blocked(&self, key: &str) -> bool {
         let anywhere = matches!(
             key,
             "enableAgentBrowserAccess" | "browserSearchEngine" | "browserCustomSearchUrl"
@@ -279,63 +295,6 @@ impl BrowserScreen {
                 }
             }),
         )
-    }
-
-    fn profiles_row(&self, cx: &mut Context<Self>) -> SettingsRow {
-        let colors = &self.theme.colors;
-        let disabled = !self.model.desktop || !self.model.can_mutate();
-        let mut list = div()
-            .mt_2()
-            .mb_2()
-            .rounded(self.theme.sizes.radius_lg)
-            .border_1()
-            .border_color(colors.border)
-            .flex()
-            .flex_col();
-        for (index, profile) in self.model.profiles.iter().enumerate() {
-            let is_default = profile.id == self.model.default_profile_id;
-            let id = profile.id.clone();
-            let set_default = Button::new(SharedString::from(format!("browser-default-{id}")))
-                .label(copy::SET_AS_DEFAULT)
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Xs)
-                .disabled(disabled)
-                .on_click(
-                    cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                        this.patch(&[("browserDefaultProfileId", json!(id))], cx);
-                    }),
-                );
-            list = list.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_3()
-                    .px_3()
-                    .py_2()
-                    .when(index > 0, |row| {
-                        row.border_t_1().border_color(colors.border)
-                    })
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(div().text_sm().child(profile.name.clone()))
-                            .when(is_default, |name| {
-                                name.child(
-                                    Badge::new("browser-default-badge", copy::DEFAULT)
-                                        .variant(BadgeVariant::Secondary),
-                                )
-                            }),
-                    )
-                    .when(!is_default, |row| row.child(set_default)),
-            );
-        }
-        SettingsRow::new("browser-profiles-row", copy::BROWSER_PROFILES)
-            .description(copy::PROFILES_DESCRIPTION)
-            .child(list)
     }
 
     fn link_row(&self, cx: &mut Context<Self>) -> SettingsRow {
@@ -663,7 +622,7 @@ impl BrowserScreen {
     }
 
     fn browsing_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsSection {
-        let mut rows = vec![self.profiles_row(cx), self.link_row(cx)];
+        let mut rows = vec![self.profiles_row(window, cx), self.link_row(cx)];
         // The running app has no floating preview and cannot put a page to sleep.
         if self.server.is_none() {
             rows.extend([self.preview_row(cx), self.sleep_row(cx)]);
@@ -715,6 +674,7 @@ impl Render for BrowserScreen {
         if self.server.is_some() {
             self.theme = Theme::installed(cx).clone();
         }
+        self.model.advanced_open |= settings_target::wants(ADVANCED, cx);
         let blocked = ServerState::read(cx)
             .notice()
             .filter(|_| self.server.is_some());
@@ -783,6 +743,7 @@ impl Render for BrowserScreen {
                 cx.notify();
             })));
         }
+        let question = self.profile_question(cx);
         div()
             .id("settings-browser")
             .size_full()
@@ -790,5 +751,6 @@ impl Render for BrowserScreen {
             .bg(self.theme.colors.background)
             .text_color(self.theme.colors.foreground)
             .child(page)
+            .children(question)
     }
 }

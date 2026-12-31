@@ -4,6 +4,8 @@ mod grid;
 mod groups;
 mod home;
 mod keys;
+mod menu;
+mod path_link;
 mod screen;
 mod strings;
 mod tabs;
@@ -44,7 +46,7 @@ struct Shared(Vec<(WeakEntity<ThreadContext>, WeakEntity<TerminalTabs>)>);
 
 impl Global for Shared {}
 
-fn shared(context: &Entity<ThreadContext>, cx: &mut App) -> Entity<TerminalTabs> {
+pub(super) fn shared(context: &Entity<ThreadContext>, cx: &mut App) -> Entity<TerminalTabs> {
     let held = &mut cx.default_global::<Shared>().0;
     held.retain(|(context, tabs)| context.upgrade().is_some() && tabs.upgrade().is_some());
     let found = held

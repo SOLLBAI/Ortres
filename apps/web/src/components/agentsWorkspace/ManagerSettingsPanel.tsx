@@ -278,13 +278,13 @@ export function ManagerSettingsPanel({
             />
           </Field>
           <Field
-            label={gt("Rounds")}
+            label={gt("Times work is passed on")}
             hint={gt(
-              "How many rounds of hand-offs one message may start. A hand-off to another member is one round; after this many, the team stops passing work on and reports back.",
+              "How many times members may pass work on to each other for one message of yours. After that the team stops and reports back.",
             )}
           >
             <Choices
-              label={gt("Rounds")}
+              label={gt("Times work is passed on")}
               value={value.handoffLimit}
               options={HANDOFF_LIMIT_CHOICES}
               onChange={(handoffLimit) => onChange({ handoffLimit })}
@@ -292,13 +292,13 @@ export function ManagerSettingsPanel({
             />
           </Field>
           <Field
-            label={gt("Wake the manager after a member replies")}
+            label={gt("Tell the manager about replies")}
             hint={gt(
-              "While other members still work, replies that come in within this wait wake the manager once. Right away tells it about each reply as it comes in. The last reply always wakes it right away.",
+              "While other members still work, replies that come in within this wait reach the manager together. Right away tells it about each reply as it comes in. The last reply always reaches it right away.",
             )}
           >
             <Choices
-              label={gt("Wake the manager after a member replies")}
+              label={gt("Tell the manager about replies")}
               value={value.managerWakeDelaySeconds}
               options={MANAGER_WAKE_DELAY_CHOICES}
               onChange={(managerWakeDelaySeconds) => onChange({ managerWakeDelaySeconds })}
@@ -306,11 +306,11 @@ export function ManagerSettingsPanel({
             />
           </Field>
           <Field
-            label={gt("Wake the manager for queued tasks")}
-            hint={gt("Waking it more often checks results sooner and costs more tokens.")}
+            label={gt("When the manager checks waiting tasks")}
+            hint={gt("Checking more often finds results sooner and costs more.")}
           >
             <Choices
-              label={gt("Wake the manager for queued tasks")}
+              label={gt("When the manager checks waiting tasks")}
               value={value.managerInvolvement}
               options={MANAGER_INVOLVEMENT_CHOICES}
               onChange={(managerInvolvement) => onChange({ managerInvolvement })}
@@ -367,9 +367,9 @@ export function ManagerSettingsPanel({
       {shows("code") ? (
         <SettingsGroup title={gt("Code")} hint={gt("How members share the project's files.")}>
           <ToggleRow
-            title={gt("Each member works in its own git worktree")}
+            title={gt("Each member works in its own copy of the project")}
             hint={gt(
-              "Off: the manager and deputy share the project folder; members still get a worktree unless the manager marks a task worktree: false for a review, question or research. Git projects only.",
+              "Off: the members who lead the team work directly in the project folder; other members still get their own copy, unless the manager says a review, question or research needs none. Git projects only.",
             )}
             checked={value.memberWorktrees}
             onChange={(memberWorktrees) => onChange({ memberWorktrees })}

@@ -86,7 +86,7 @@ impl Step {
     fn label(self) -> &'static str {
         match self {
             Self::Basics => "Basics",
-            Self::Model => "Model & harness",
+            Self::Model => "Model",
             Self::Skills => "Skills & MCP",
             Self::Behaviour => "Behaviour",
             Self::Placement => "Placement",
@@ -96,7 +96,7 @@ impl Step {
     fn hint(self) -> &'static str {
         match self {
             Self::Basics => "Name the workspace and describe its job.",
-            Self::Model => "Choose the provider, model, and harness.",
+            Self::Model => "Choose the provider and model.",
             Self::Skills => "Equip installed marketplace resources.",
             Self::Behaviour => "Set instructions and autonomy.",
             Self::Placement => "Place the agent in the org chart.",
@@ -631,12 +631,23 @@ impl CreateAgent {
             if let Some(effort) = fields.effort(window, cx) {
                 parts.push(labelled(f::EFFORT, None, effort, cx));
             }
-            let harness = fields.line("harness", f::HARNESS, "", false, window, cx);
-            parts.push(labelled(f::HARNESS, None, harness, cx));
-            let worktree =
-                fields.line("worktree", f::WORKTREE, f::WORKTREE_PATH, false, window, cx);
-            parts.push(labelled(f::WORKTREE, None, worktree, cx));
-            columns(narrow, parts)
+            let advanced = fields.group(
+                "new-agent-advanced-model",
+                s::ADVANCED,
+                s::ADVANCED_HINT,
+                None,
+                cx,
+                |fields, cx| {
+                    let harness = fields.line("harness", f::HARNESS, "", false, window, cx);
+                    let worktree =
+                        fields.line("worktree", f::WORKTREE, f::WORKTREE_PATH, false, window, cx);
+                    vec![
+                        labelled(f::HARNESS, None, harness, cx),
+                        labelled(f::WORKTREE, None, worktree, cx),
+                    ]
+                },
+            );
+            stack().child(columns(narrow, parts)).child(advanced)
         })
     }
 
@@ -662,21 +673,25 @@ impl CreateAgent {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let narrow = frame::is_narrow(window);
         fields.update(cx, |fields, cx| {
             let instructions =
                 fields.block("instructions", f::INSTRUCTIONS, "", px(128.), window, cx);
             let access = fields.access(None, window, cx);
-            let depth = fields.depth(window, cx);
+            let advanced = fields.group(
+                "new-agent-advanced-behaviour",
+                s::ADVANCED,
+                s::ADVANCED_HINT,
+                None,
+                cx,
+                |fields, cx| {
+                    let depth = fields.depth(window, cx);
+                    vec![labelled(f::DEPTH, None, depth, cx)]
+                },
+            );
             stack()
                 .child(labelled(f::INSTRUCTIONS, None, instructions, cx))
-                .child(columns(
-                    narrow,
-                    [
-                        labelled(f::ACCESS_MODE, None, access, cx),
-                        labelled(f::DEPTH, None, depth, cx),
-                    ],
-                ))
+                .child(labelled(f::ACCESS_MODE, None, access, cx))
+                .child(advanced)
         })
     }
 

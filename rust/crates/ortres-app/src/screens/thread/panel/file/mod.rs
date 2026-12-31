@@ -15,8 +15,10 @@ mod tests;
 
 use std::cell::Cell;
 use std::collections::HashMap;
+use std::pin::Pin;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use gpui_kit::assets::IconName as AssetIcon;
@@ -141,6 +143,108 @@ struct Drafts(HashMap<DraftKey, String>);
 
 impl Global for Drafts {}
 
+/// The open files, so that quitting can wait for their writes.
+#[derive(Default)]
+struct Views(Vec<WeakEntity<FileView>>);
+
+impl Global for Views {}
+
+/// How long a quit waits for files to reach the server.
+const QUIT_WAIT: Duration = Duration::from_secs(3);
+const QUIT_LOOK: Duration = Duration::from_millis(50);
+
+fn views(cx: &mut App) -> Vec<Entity<FileView>> {
+    let views = &mut cx.default_global::<Views>().0;
+    views.retain(|view| view.upgrade().is_some());
+    views.iter().filter_map(WeakEntity::upgrade).collect()
+}
+
+/// Whether an edit of some file is not on its server yet.
+pub fn pending(cx: &mut App) -> bool {
+    let left = cx.try_global::<Drafts>().is_some_and(|it| !it.0.is_empty());
+    left || views(cx).iter().any(|view| view.read(cx).saves.is_dirty())
+}
+
+/// Writes every edit now. `false` when one could not be written, or takes too long.
+pub fn flush(cx: &mut App) -> Task<bool> {
+    for view in views(cx) {
+        view.update(cx, |view, cx| {
+            view.save = None;
+            view.write(cx);
+        });
+    }
+    let drafts = cx.default_global::<Drafts>().0.clone();
+    let mut sent = drafts.into_iter();
+    let sent: Vec<Task<bool>> = sent
+        .by_ref()
+        .map(|(key, text)| send(key, text, cx))
+        .collect();
+    cx.spawn(async move |cx| {
+        let mut written = true;
+        let mut waited = Duration::ZERO;
+        loop {
+            // A view writes the next text by itself once the one before is there.
+            let (mut is_busy, mut has_failed) = (false, false);
+            cx.update(|cx| {
+                for view in views(cx) {
+                    let saves = &view.read(cx).saves;
+                    is_busy |= saves.is_writing();
+                    has_failed |= saves.is_dirty() && !saves.is_writing();
+                }
+            });
+            if has_failed {
+                return false;
+            }
+            if !is_busy {
+                break;
+            }
+            if waited >= QUIT_WAIT {
+                return false;
+            }
+            cx.background_executor().timer(QUIT_LOOK).await;
+            waited += QUIT_LOOK;
+        }
+        for sent in sent {
+            let limit = cx.background_executor().timer(QUIT_WAIT);
+            written &= first(sent, limit).await;
+        }
+        written
+    })
+}
+
+/// `false` when `limit` ends before `sent` does.
+async fn first(mut sent: Task<bool>, mut limit: Task<()>) -> bool {
+    std::future::poll_fn(|cx| {
+        if let Poll::Ready(written) = Pin::new(&mut sent).poll(cx) {
+            return Poll::Ready(written);
+        }
+        Pin::new(&mut limit).poll(cx).map(|()| false)
+    })
+    .await
+}
+
+/// Writes the text of a file that is not open, and forgets it once the server has it.
+fn send(key: DraftKey, text: String, cx: &mut App) -> Task<bool> {
+    let (environment, cwd, path) = key.clone();
+    let payload = write_request(&cwd, &path, &text);
+    let written = live::request(cx, move |data| async move {
+        let environment = environment.as_deref();
+        data.call(environment, "projects.writeFile", payload).await
+    });
+    cx.spawn(async move |cx| {
+        if written.await.is_err() {
+            return false;
+        }
+        cx.update(|cx| {
+            let drafts = &mut cx.default_global::<Drafts>().0;
+            if drafts.get(&key) == Some(&text) {
+                drafts.remove(&key);
+            }
+        });
+        true
+    })
+}
+
 /// The server, the folder and the path in it.
 type DraftKey = (Option<String>, String, String);
 
@@ -185,6 +289,8 @@ impl FileView {
             _subscriptions: [follow, closed],
         };
         this.follow(window, cx);
+        let view = cx.weak_entity();
+        cx.default_global::<Views>().0.push(view);
         this
     }
 
@@ -251,30 +357,13 @@ impl FileView {
         let Some(key) = self.draft_key() else {
             return;
         };
-        let (Some(text), Some(place)) = (self.saves.close(), &self.place) else {
+        let Some(text) = self.saves.close() else {
             return;
         };
-        let payload = write_request(place, &text);
         cx.default_global::<Drafts>()
             .0
             .insert(key.clone(), text.clone());
-        let environment = key.0.clone();
-        let written = live::request(cx, move |data| async move {
-            let environment = environment.as_deref();
-            data.call(environment, "projects.writeFile", payload).await
-        });
-        cx.spawn(async move |cx| {
-            if written.await.is_err() {
-                return;
-            }
-            cx.update(|cx| {
-                let drafts = &mut cx.default_global::<Drafts>().0;
-                if drafts.get(&key) == Some(&text) {
-                    drafts.remove(&key);
-                }
-            });
-        })
-        .detach();
+        send(key, text, cx).detach();
     }
 
     /// Shows a recorded file, for pictures.
@@ -529,7 +618,7 @@ impl FileView {
             cx,
             self.environment.clone(),
             "projects.writeFile",
-            write_request(&place, &text),
+            write_request(&place.cwd, &place.path, &text),
             move |this: &mut Self, answer, cx| {
                 // The view moved on to another folder, and `leave` took the text with it.
                 if this.place.as_ref() != Some(&place) {
@@ -853,8 +942,8 @@ fn wraps(cx: &App) -> bool {
     preference("wordWrap", true, cx)
 }
 
-fn write_request(place: &Place, text: &str) -> serde_json::Value {
-    json!({ "cwd": place.cwd, "relativePath": place.path, "contents": text })
+fn write_request(cwd: &str, path: &str, text: &str) -> serde_json::Value {
+    json!({ "cwd": cwd, "relativePath": path, "contents": text })
 }
 
 impl Render for FileView {

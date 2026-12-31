@@ -2,6 +2,12 @@
 
 use serde_json::Value;
 
+use super::copy;
+use ortres_shared::background_activity_settings::{
+    BackgroundActivityProfile, DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+    get_background_activity_preset_settings,
+};
+
 use crate::live::commands::from_local;
 use crate::screens::settings::access::minute;
 
@@ -35,6 +41,73 @@ pub fn model_context(model: &Value) -> Option<String> {
 }
 
 /// `describeInferenceServerLoad`
+/// Whether the model reads images, once the server says or a check has found out.
+pub fn image_words(model: &Value) -> Option<&'static str> {
+    let supported = model["capabilities"]["image"]["supported"].as_bool()?;
+    Some(if supported {
+        copy::READS_IMAGES
+    } else {
+        copy::TEXT_ONLY
+    })
+}
+
+/// The words of the button that checks a model, when a check is worth offering. A server can
+/// swap the weights behind a model id, so a day-old check is offered again.
+pub fn image_check(model: &Value, now: i64) -> Option<&'static str> {
+    let image = &model["capabilities"]["image"];
+    if image.is_null() {
+        return Some(copy::CHECK_IMAGES);
+    }
+    let checked = image["checkedAt"].as_str()?;
+    let checked = ortres_shared::date_parse::date_parse(checked)?;
+    (now - checked > 24 * 60 * 60_000).then_some(copy::CHECK_IMAGES_AGAIN)
+}
+
+/// `providerHealthRefreshInterval` of `resolveServerBackgroundActivitySettings`, in
+/// milliseconds: how often the server checks its model servers.
+pub fn probe_interval(settings: &Value) -> f64 {
+    let activity = &settings["backgroundActivity"];
+    let chosen = activity["profile"].as_str().unwrap_or("balanced");
+    let has_overrides = activity["overrides"]
+        .as_object()
+        .is_some_and(|overrides| !overrides.is_empty());
+    // With nothing chosen in the newer setting, the older one still holds.
+    if chosen == "balanced" && activity["baseProfile"].is_null() && !has_overrides {
+        return settings["providerHealthRefreshInterval"]
+            .as_f64()
+            .unwrap_or(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL);
+    }
+    let is_custom = chosen == "custom";
+    let base = if is_custom {
+        activity["baseProfile"].as_str().unwrap_or("balanced")
+    } else {
+        chosen
+    };
+    let own = activity["overrides"]["providerHealthRefreshInterval"]
+        .as_f64()
+        .filter(|_| is_custom);
+    let preset = match base {
+        "performance" => BackgroundActivityProfile::Performance,
+        "battery-saver" => BackgroundActivityProfile::BatterySaver,
+        _ => BackgroundActivityProfile::Balanced,
+    };
+    own.unwrap_or_else(|| {
+        get_background_activity_preset_settings(preset).provider_health_refresh_interval
+    })
+}
+
+/// `describeInferenceServerProbeFreshness`: when the server was last checked, and whether two
+/// checks have been missed since. An interval of zero means no check is due.
+pub fn freshness(snapshot: &Value, interval: f64, now: i64) -> Option<String> {
+    let checked = snapshot["checkedAt"].as_str()?;
+    let checked = ortres_shared::date_parse::date_parse(checked)?;
+    let elapsed = (now - checked).max(0);
+    let ago = crate::screens::settings::archived::ago(elapsed);
+    let is_overdue = interval > 0.0 && elapsed as f64 >= 2.0 * interval;
+    let overdue = if is_overdue { ", overdue" } else { "" };
+    Some(format!("Checked {ago}{overdue}"))
+}
+
 pub fn load(snapshot: &Value) -> Option<String> {
     let mut parts = Vec::new();
     let load = &snapshot["load"];

@@ -17,6 +17,7 @@ use crate::live;
 use crate::screens::settings::connected::holds_scope;
 use crate::screens::settings::voice::language_label;
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Choice};
 
 const POLL: Duration = Duration::from_secs(1);
@@ -131,7 +132,7 @@ pub fn open(
         setup.load(cx);
         setup
     });
-    window.open_dialog(cx, move |dialog, _, cx| {
+    open_with_content(window, cx, move |dialog, _, cx| {
         let theme = Theme::installed(cx);
         dialog
             .w(px(480.))

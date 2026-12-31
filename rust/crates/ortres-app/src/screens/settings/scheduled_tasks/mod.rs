@@ -125,7 +125,11 @@ pub fn status_line(task: &Value, now: i64, twelve_hour: bool) -> String {
     } else {
         copy::NOT_SCHEDULED.to_owned()
     };
-    format!("{} · {state}", schedule_label(schedule, twelve_hour))
+    let line = format!("{} · {state}", schedule_label(schedule, twelve_hour));
+    match text(task, "lastRunError") {
+        Some(error) => format!("{line} · {error}"),
+        None => line,
+    }
 }
 
 /// `webhookDeliveryLabel`
@@ -224,6 +228,52 @@ pub struct Draft {
     pub checkout: String,
     pub model: Value,
     pub filters: Vec<Filter>,
+    pub max_age: String,
+    pub replay_key: String,
+    pub coalesce_key: String,
+    pub coalesce_window: String,
+    pub signature_enabled: bool,
+    pub signature_header: String,
+    /// `hex` or `base64`.
+    pub signature_encoding: String,
+    pub signature_prefix: String,
+    /// Write only: empty keeps the secret the server has.
+    pub signature_secret: String,
+}
+
+/// `isWebhookDedupeTemplate`: at least one `{{body…}}`, `{{headers…}}`, `{{query…}}` or
+/// `{{request}}`, and no other braces pair.
+fn is_dedupe_template(template: &str) -> bool {
+    let is_placeholder = |inner: &str| {
+        let mut parts = inner.trim().split('.');
+        let root = parts.next().unwrap_or_default();
+        let is_word = |part: &str| {
+            !part.is_empty()
+                && !part.contains(|it: char| it == '{' || it == '}' || it.is_whitespace())
+        };
+        match root {
+            "request" => parts.next().is_none(),
+            "body" | "headers" | "query" => parts.all(is_word),
+            _ => false,
+        }
+    };
+    let (mut rest, mut found) = (template, false);
+    let mut remainder = String::new();
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        match after
+            .find("}}")
+            .filter(|end| is_placeholder(&after[..*end]))
+        {
+            Some(end) => {
+                remainder.push_str(&rest[..start]);
+                (rest, found) = (&after[end + 2..], true);
+            }
+            None => return false,
+        }
+    }
+    remainder.push_str(rest);
+    found && !remainder.contains("{{") && !remainder.contains("}}")
 }
 
 /// The stored filters of a task.
@@ -255,6 +305,15 @@ impl Draft {
             checkout: String::new(),
             model,
             filters: Vec::new(),
+            max_age: String::new(),
+            replay_key: String::new(),
+            coalesce_key: String::new(),
+            coalesce_window: String::new(),
+            signature_enabled: false,
+            signature_header: "x-hub-signature-256".to_owned(),
+            signature_encoding: "hex".to_owned(),
+            signature_prefix: "sha256=".to_owned(),
+            signature_secret: String::new(),
         }
     }
 
@@ -304,6 +363,18 @@ impl Draft {
         };
         draft.checkout = string(workspace, "worktreePath");
         draft.filters = saved_filters(task);
+        let number = |value: &Value| value.as_u64().map(|it| it.to_string()).unwrap_or_default();
+        draft.max_age = number(&schedule["maxDeliveryAgeMinutes"]);
+        draft.replay_key = string(&schedule["dedupe"], "replayKey");
+        draft.coalesce_key = string(&schedule["dedupe"], "coalesceKey");
+        draft.coalesce_window = number(&schedule["dedupe"]["coalesceWindowSeconds"]);
+        let signature = &schedule["signature"];
+        if signature.is_object() {
+            draft.signature_enabled = true;
+            draft.signature_header = string(signature, "header");
+            draft.signature_encoding = string(signature, "encoding");
+            draft.signature_prefix = string(signature, "prefix");
+        }
         draft.task = task.clone();
         draft
     }
@@ -334,27 +405,7 @@ impl Draft {
                 }
                 Ok(json!({ "type": "interval", "everyMs": every as u64 }))
             }
-            "webhook" => {
-                // The signature, the age limit and the deduplication stay as stored.
-                let stored = &self.task["schedule"];
-                let was_webhook = text(stored, "type") == Some("webhook");
-                let mut schedule = json!({ "type": "webhook", "signature": null });
-                if was_webhook {
-                    for key in ["signature", "maxDeliveryAgeMinutes", "dedupe"] {
-                        if let Some(value) = stored.get(key) {
-                            schedule[key] = value.clone();
-                        }
-                    }
-                }
-                if self.filters != saved_filters(&self.task) || !was_webhook {
-                    let filters: Result<Vec<Value>, _> =
-                        self.filters.iter().map(Filter::write).collect();
-                    schedule["filters"] = filters
-                        .map_err(|error| (copy::INVALID_FILTER, error))?
-                        .into();
-                }
-                Ok(schedule)
-            }
+            "webhook" => self.webhook_schedule(),
             _ => {
                 let valid = self.time.trim().split_once(':').filter(|(hour, minute)| {
                     minute.len() == 2
@@ -373,6 +424,87 @@ impl Draft {
                 Ok(schedule)
             }
         }
+    }
+
+    /// Whether the server holds a signing secret for this task.
+    fn has_secret(&self) -> bool {
+        text(&self.task["schedule"], "type") == Some("webhook")
+            && flag(&self.task["webhook"], "hasSecret") == Some(true)
+    }
+
+    fn webhook_schedule(&self) -> Result<Value, (&'static str, &'static str)> {
+        let whole =
+            |typed: &str, from: u64, to: u64, wrong: (&'static str, &'static str)| match typed
+                .trim()
+            {
+                "" => Ok(None),
+                typed => typed
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|it| (from..=to).contains(it))
+                    .map(Some)
+                    .ok_or(wrong),
+            };
+        let max_age = whole(
+            &self.max_age,
+            1,
+            24 * 60,
+            (copy::INVALID_AGE, copy::AGE_RANGE),
+        )?;
+        let (replay, coalesce) = (self.replay_key.trim(), self.coalesce_key.trim());
+        let mut dedupe = json!({});
+        for (key, template, wrong) in [
+            ("replayKey", replay, copy::REPLAY_PLACEHOLDER),
+            ("coalesceKey", coalesce, copy::COALESCE_PLACEHOLDER),
+        ] {
+            if template.is_empty() {
+                continue;
+            }
+            if !is_dedupe_template(template) {
+                return Err((copy::INVALID_WEBHOOK, wrong));
+            }
+            dedupe[key] = template.into();
+        }
+        let window = whole(
+            &self.coalesce_window,
+            10,
+            3600,
+            (copy::INVALID_WEBHOOK, copy::WINDOW_RANGE),
+        )?;
+        if let Some(window) = window {
+            dedupe["coalesceWindowSeconds"] = window.into();
+        }
+        let mut signature = Value::Null;
+        if self.signature_enabled {
+            let header = self.signature_header.trim();
+            let secret = self.signature_secret.trim();
+            if header.is_empty() || (secret.is_empty() && !self.has_secret()) {
+                return Err((copy::SECRET_REQUIRED, copy::HEADER_AND_SECRET));
+            }
+            signature = json!({
+                "header": header,
+                "encoding": self.signature_encoding,
+                "prefix": self.signature_prefix,
+            });
+            if !secret.is_empty() {
+                signature["secret"] = secret.into();
+            }
+        }
+        let mut schedule = json!({
+            "type": "webhook",
+            "signature": signature,
+            "maxDeliveryAgeMinutes": max_age,
+            "dedupe": dedupe,
+        });
+        // Filters that were not edited are left out, so the server keeps them.
+        let was_webhook = text(&self.task["schedule"], "type") == Some("webhook");
+        if self.filters != saved_filters(&self.task) || !was_webhook {
+            let filters: Result<Vec<Value>, _> = self.filters.iter().map(Filter::write).collect();
+            schedule["filters"] = filters
+                .map_err(|error| (copy::INVALID_FILTER, error))?
+                .into();
+        }
+        Ok(schedule)
     }
 
     /// The input of `scheduledTasks.upsert`, or the title and the text of what is missing.

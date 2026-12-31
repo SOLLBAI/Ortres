@@ -1,0 +1,180 @@
+//! A file path in the output, as the web app finds one (`terminal-links.ts`): what an editor
+//! opens, with its line and column. Paths in quotes that hold spaces are not found.
+
+use ortres_shared::file_links::split_file_path_position;
+
+use super::screen::{At, Screen};
+
+/// The path under `at` as an editor of the server takes it, seen from `cwd`.
+pub fn path_at(screen: &Screen, at: At, cwd: &str) -> Option<String> {
+    let (rows, cols) = screen.size();
+    let vt = screen.vt();
+    // A long path runs on over the next lines.
+    let (mut first, mut last) = (at.0, at.0);
+    while first > 0 && vt.row_wrapped(first - 1) {
+        first -= 1;
+    }
+    while last + 1 < rows && vt.row_wrapped(last) {
+        last += 1;
+    }
+    let mut line = Vec::new();
+    let mut clicked = 0;
+    for row in first..=last {
+        for col in 0..cols {
+            let cell = vt.cell(row, col)?;
+            if (row, col) == at {
+                clicked = line.len();
+            }
+            if !cell.is_wide_continuation() {
+                line.push(cell.contents().chars().next().unwrap_or(' '));
+            }
+        }
+    }
+    Some(resolve(&path_around(&line, clicked)?, cwd))
+}
+
+fn path_around(line: &[char], at: usize) -> Option<String> {
+    let ends = |c: char| c.is_whitespace() || "\"'<>`|=".contains(c);
+    if line.get(at).is_none_or(|c| ends(*c)) {
+        return None;
+    }
+    let start = line[..at]
+        .iter()
+        .rposition(|c| ends(*c))
+        .map_or(0, |i| i + 1);
+    let end = line[at..]
+        .iter()
+        .position(|c| ends(*c))
+        .map_or(line.len(), |i| at + i);
+    let token: String = line[start..end].iter().collect();
+    // An address is opened as one, and the end of it is no path.
+    if token.contains("://") {
+        return None;
+    }
+    let mut text = token.trim_start_matches(['(', '[', '{', ',', ':']);
+    // Compilers end `file:line:col:` with a colon, and sentences end with their marks.
+    text = text.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+    for (open, close) in [('(', ')'), ('[', ']'), ('{', '}')] {
+        while text.ends_with(close) && text.matches(close).count() > text.matches(open).count() {
+            text = &text[..text.len() - 1];
+            text = text.trim_end_matches(['.', ',', ';', ':', '!', '?']);
+        }
+    }
+    // TypeScript writes `file(12,3)`.
+    let typescript = text.strip_suffix(')').and_then(|text| {
+        let (path, position) = text.rsplit_once('(')?;
+        let (row, col) = position.split_once(',')?;
+        let is_number = |it: &str| !it.is_empty() && it.bytes().all(|b| b.is_ascii_digit());
+        (is_number(row) && is_number(col)).then(|| format!("{path}:{row}:{col}"))
+    });
+    let text = typescript.unwrap_or_else(|| text.to_owned());
+    let position = split_file_path_position(&text, "");
+    let path = position.path.as_str();
+    let rooted = ["/", "~/", "./", "../"]
+        .iter()
+        .any(|start| path.starts_with(start))
+        || is_drive(path);
+    // A name alone is a path only with a line: `main.rs:3`, not `example.com`.
+    let named = path.contains('/')
+        || (position.line.is_some()
+            && path.rsplit_once('.').is_some_and(|(name, ending)| {
+                !name.is_empty() && ending.starts_with(char::is_alphabetic)
+            }));
+    // `user@host:repo/name` is a remote of Git.
+    let remote = path
+        .split_once(':')
+        .is_some_and(|(host, _)| host.contains('@'));
+    // Slashes and dots alone name no file.
+    let holds_a_name = path.chars().any(char::is_alphanumeric);
+    ((rooted || named) && holds_a_name && !remote).then_some(text)
+}
+
+fn is_drive(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    bytes.len() > 2
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && matches!(bytes[2], b'/' | b'\\')
+}
+
+/// `resolvePathLinkTarget`
+fn resolve(text: &str, cwd: &str) -> String {
+    let position = split_file_path_position(text, "");
+    let path = position.path.as_str();
+    let join = |base: &str, next: &str| format!("{}/{next}", base.trim_end_matches(['/', '\\']));
+    let resolved = if let Some(below) = path.strip_prefix("~/") {
+        home(cwd).map_or_else(|| path.to_owned(), |home| join(&home, below))
+    } else if path.starts_with('/') || path.starts_with("\\\\") || is_drive(path) {
+        path.to_owned()
+    } else {
+        let mut below = path;
+        while let Some(rest) = below.strip_prefix("./") {
+            below = rest;
+        }
+        join(cwd, below)
+    };
+    match (position.line, position.column) {
+        (Some(line), Some(column)) => format!("{resolved}:{line}:{column}"),
+        (Some(line), None) => format!("{resolved}:{line}"),
+        _ => resolved,
+    }
+}
+
+/// The home folder that `cwd` is below (`inferHomeFromCwd`).
+fn home(cwd: &str) -> Option<String> {
+    let mut parts = cwd.split('/');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(""), Some(root @ ("Users" | "home")), Some(user)) if !user.is_empty() => {
+            Some(format!("/{root}/{user}"))
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    fn found(line: &str, clicked: &str) -> Option<String> {
+        let at = line[..line.find(clicked).unwrap()].chars().count();
+        let line: Vec<char> = line.chars().collect();
+        Some(resolve(&path_around(&line, at)?, "/Users/a/shop"))
+    }
+
+    #[test]
+    fn finds_paths_with_their_line_and_column() {
+        for (line, clicked, path) in [
+            (
+                "error in src/main.rs:12:5: x",
+                "main",
+                "/Users/a/shop/src/main.rs:12:5",
+            ),
+            ("  --> ./src/lib.rs:3", "lib", "/Users/a/shop/src/lib.rs:3"),
+            ("at run (/tmp/a.js:1:2)", "tmp", "/tmp/a.js:1:2"),
+            (
+                "src/a.ts(4,7): error TS1: x",
+                "a.ts",
+                "/Users/a/shop/src/a.ts:4:7",
+            ),
+            ("see ~/notes.md.", "notes", "/Users/a/notes.md"),
+            ("main.rs:9", "main", "/Users/a/shop/main.rs:9"),
+        ] {
+            assert_eq!(found(line, clicked).as_deref(), Some(path), "{line}");
+        }
+    }
+
+    #[test]
+    fn leaves_words_addresses_and_remotes() {
+        for (line, clicked) in [
+            ("open example.com now", "example"),
+            ("on localhost:3000", "localhost"),
+            ("see https://a.dev/x.js:1", "a.dev"),
+            ("git@github.com:acme/shop.git", "acme"),
+            ("a / b", "/"),
+        ] {
+            assert_eq!(found(line, clicked), None, "{line}");
+        }
+    }
+}

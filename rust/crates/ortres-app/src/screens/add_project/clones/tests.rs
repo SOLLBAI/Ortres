@@ -1,5 +1,4 @@
 use core::prelude::v1::test;
-use std::collections::HashMap;
 use std::time::Duration;
 
 use gpui_kit::component::WindowExt as _;
@@ -7,8 +6,9 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::Watcher;
+use super::{Clones, Watcher};
 use crate::open_app_window;
+use crate::ui::test_server::Desk;
 
 struct Notices {
     window: AnyWindowHandle,
@@ -22,18 +22,13 @@ impl Notices {
         cx.run_until_parked();
         let window = cx.update(|cx| cx.windows().into_iter().next());
         let window = window.expect("the window is open");
-        let watcher = cx.new(|_| Watcher {
-            window,
-            shown: HashMap::new(),
-            closed: HashMap::new(),
-            follow: None,
-        });
+        let watcher = cx.new(|cx| Watcher::new(window, cx));
         Self { window, watcher }
     }
 
     fn hear(&self, clones: Value, cx: &mut TestAppContext) {
         self.watcher
-            .update(cx, |watcher, cx| watcher.show(&clones, cx));
+            .update(cx, |watcher, cx| watcher.show("local", &clones, cx));
         self.pass(cx);
     }
 
@@ -83,4 +78,56 @@ fn a_notice_that_stays_has_a_close_button_in_sight(cx: &mut TestAppContext) {
     .expect("the window is open");
     notices.pass(cx);
     assert_eq!(notices.count(cx), 0);
+}
+
+/// The app with a paired environment, and its watcher of clones started as on a connection.
+fn watching(cx: &mut TestAppContext) -> Desk {
+    let desk = Desk::open(&["laptop"], |_, _| Some(json!({})), cx);
+    desk.on(cx, super::watch);
+    desk.settle(cx);
+    desk
+}
+
+/// The app's own watcher hears `clone` from the paired environment.
+fn heard_from_the_laptop(clone: Value, cx: &mut TestAppContext) -> Desk {
+    let desk = watching(cx);
+    cx.update(|cx| {
+        let watcher = cx.global::<Clones>().0.clone();
+        watcher.update(cx, |watcher, cx| {
+            watcher.show("laptop", &json!([clone]), cx);
+        });
+    });
+    desk.settle(cx);
+    desk
+}
+
+#[gpui_kit::test]
+fn every_connected_environment_is_followed(cx: &mut TestAppContext) {
+    let desk = watching(cx);
+    let mut followed = desk.asked_of("subscribeProjectClones");
+    followed.sort();
+    assert_eq!(followed, ["laptop", "local"]);
+}
+
+#[gpui_kit::test]
+fn a_notice_acts_on_the_environment_of_its_clone(cx: &mut TestAppContext) {
+    let desk = heard_from_the_laptop(failed("p1"), cx);
+    desk.click("clone-retry", cx);
+    assert_eq!(desk.asked_of("projectClone.retry"), ["laptop"]);
+}
+
+#[gpui_kit::test]
+fn a_running_clone_is_cancelled_where_it_runs(cx: &mut TestAppContext) {
+    let mut clone = failed("p1");
+    clone["phase"] = json!("running");
+    let desk = heard_from_the_laptop(clone, cx);
+    desk.click("clone-cancel", cx);
+    assert_eq!(desk.asked_of("projectClone.cancel"), ["laptop"]);
+}
+
+#[gpui_kit::test]
+fn the_project_of_a_failed_clone_is_removed_where_it_is(cx: &mut TestAppContext) {
+    let desk = heard_from_the_laptop(failed("p1"), cx);
+    desk.click("clone-remove", cx);
+    assert_eq!(desk.asked_of("projects.mutate"), ["laptop"]);
 }

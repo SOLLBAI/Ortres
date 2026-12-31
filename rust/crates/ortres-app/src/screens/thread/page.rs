@@ -101,7 +101,12 @@ pub enum PanelTab {
         line: Option<u32>,
     },
     Terminal,
+    /// The browser before it has a page.
     Browser,
+    /// A page of the thread's browser, by its tab id on the server.
+    Page {
+        id: String,
+    },
     Device,
     Servers,
     Related,
@@ -364,7 +369,7 @@ impl Render for ThreadPage {
             && !Layout::panel_open(&thread, cx)
             && self.card.read(cx).has_project();
         // The lane moves aside only as far as the card would cover it.
-        let lane = f32::from(sizes.chat_content_max_width);
+        let lane = f32::from(sizes.chat_content_max_width).min(width);
         let overlap = width / 2. + lane / 2. - (width - CARD_ROOM);
         let aside = if card {
             (2. * overlap).clamp(0., CARD_ROOM)

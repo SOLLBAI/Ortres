@@ -21,6 +21,7 @@ use super::draft::Notice;
 use super::popup::PopupKind;
 use super::state::{BoxId, Composer, preference};
 use super::strings as copy;
+use crate::live::Live;
 use crate::screens::thread::attachments::ATTACH;
 use crate::screens::thread::panel::files::DraggedFile;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
@@ -166,9 +167,14 @@ impl Composer {
     }
 
     /// The row under the box; a new thread also names its permissions there.
-    fn draw_strip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn draw_strip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let bar = self.strip.clone()?;
         let is_new = self.thread_id().is_none();
+        // A sent thread keeps it only where Settings asks ("Composer context").
+        let preferences = Live::get(cx).map(|live| live.preferences().values());
+        if !is_new && !preferences.is_some_and(|held| held["persistComposerContextStrip"] == true) {
+            return None;
+        }
         let mode = is_new.then(|| self.mode_button(true, cx)).flatten();
         let row = div()
             .w_full()

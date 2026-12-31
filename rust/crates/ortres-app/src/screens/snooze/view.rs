@@ -16,6 +16,7 @@ use super::{
 use crate::live::commands::{from_local, now_ms, offset_minutes};
 use crate::theme::Theme;
 use crate::ui::Control as _;
+use crate::ui::dialog::open_with_content;
 use crate::ui::input::input_state;
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, Choice, IconButton, InputField, InputSize, SegmentedTab,
@@ -75,12 +76,11 @@ impl SnoozeForm {
     ) {
         let now = now_ms();
         let form = cx.new(|cx| Self::new(now, offset_minutes(now), on_snooze, window, cx));
-        window.open_dialog(cx, move |dialog, _, _| {
+        open_with_content(window, cx, move |dialog, _, _| {
             dialog
                 .title(strings::TITLE)
                 .w(px(WIDTH))
                 // Enter is the form's to read.
-                .on_ok(|_, _, _| false)
                 .child(form.clone())
         });
     }

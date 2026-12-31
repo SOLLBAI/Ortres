@@ -2,7 +2,7 @@
 //! part of `themePalette.ts`. The web app keeps this in the browser's local storage; here it is in
 //! the preferences file under the same names.
 
-use gpui_kit::{App, WindowAppearance};
+use gpui_kit::{App, Pixels, WindowAppearance, px};
 use serde_json::{Map, Value, json};
 
 use super::color;
@@ -364,12 +364,22 @@ impl Library {
             diff,
             &fonts,
         );
-        match colors {
+        let mut theme = match colors {
             Some(colors) => theme.with_palette(&palette(colors)),
             None => theme,
-        }
+        };
+        // The lane of the messages and the message box (`data-chat-width`).
+        theme.sizes.chat_content_max_width = match values["chatWidth"].as_str() {
+            Some("wide") => theme.sizes.chat_content_wide_max_width,
+            Some("full") => FULL_WIDTH,
+            _ => theme.sizes.chat_content_max_width,
+        };
+        theme
     }
 }
+
+/// Wider than any window.
+const FULL_WIDTH: Pixels = px(100_000.);
 
 /// The roles the native theme knows, by their names there.
 fn palette(colors: &Colors) -> ThemeIdPalette {

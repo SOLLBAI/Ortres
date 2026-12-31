@@ -2,17 +2,19 @@
 //! GPUI draws at most once a frame and never a view that is not on the window, so output is
 //! only fed to the screen as it comes.
 
+use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 use vt100::MouseProtocolMode;
 
 use super::grid::{self, Cells, Frame};
 use super::screen::{At, Screen, Status};
-use super::{keys, strings};
+use super::{keys, menu, path_link, strings};
 use crate::data::TERMINAL_OPERATE;
-use crate::live::commands::{holds, reason};
+use crate::live::commands::{holds, new_id, reason};
 use crate::live::{self, Live};
 use crate::screens::thread::panel::browser::open_terminal_link;
+use crate::screens::thread::panel::details::open_favorite;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::Theme;
 
@@ -35,6 +37,9 @@ pub struct Launch {
 /// A shortcut of the terminal, for the tabs around it.
 pub struct TerminalCommand(pub &'static str);
 
+/// Selected output for the message box, as a context record.
+pub struct Quoted(pub Value);
+
 /// What a relayed terminal has for the program behind it.
 pub enum Typed {
     Data(String),
@@ -51,6 +56,8 @@ pub struct TerminalView {
     /// The first and the last cell selected, and whether the mouse is still down.
     selection: Option<(At, At)>,
     dragging: bool,
+    /// The selection stands for everything held, not only the cells on screen.
+    all: bool,
     /// The button a program that asked for the mouse was told is down, and the cell it
     /// heard of last.
     pressed: Option<u8>,
@@ -70,6 +77,7 @@ pub struct TerminalView {
 }
 
 impl EventEmitter<TerminalCommand> for TerminalView {}
+impl EventEmitter<Quoted> for TerminalView {}
 impl EventEmitter<Typed> for TerminalView {}
 
 /// Takes `Tab` from the window's focus order while a terminal has the keyboard.
@@ -101,6 +109,7 @@ impl TerminalView {
             cells: Cells::default(),
             selection: None,
             dragging: false,
+            all: false,
             pressed: None,
             hovered: (0, 0),
             pending: String::new(),
@@ -167,6 +176,99 @@ impl TerminalView {
         self.screen
             .apply(&json!({ "type": "output", "data": output }));
         cx.notify();
+    }
+
+    pub(super) fn has_selection(&self) -> bool {
+        self.selection.is_some()
+    }
+
+    pub(super) fn is_relayed(&self) -> bool {
+        self.relayed
+    }
+
+    /// Whether the right button that is down went to the program.
+    fn program_has_right_button(&self) -> bool {
+        self.pressed == Some(2)
+    }
+
+    pub(super) fn select_all(&mut self, cx: &mut Context<Self>) {
+        let (rows, cols) = self.screen.size();
+        let last = (rows.saturating_sub(1), cols.saturating_sub(1));
+        self.selection = Some(((0, 0), last));
+        self.all = true;
+        cx.notify();
+    }
+
+    /// Hands the selected output to the message box.
+    pub(super) fn quote(&mut self, cx: &mut Context<Self>) {
+        let Some((start, end)) = self.selection.take() else {
+            return;
+        };
+        cx.notify();
+        let (text, first, last) = if self.all {
+            let text = self.screen.all_text();
+            let first = 1 + text.len() - text.trim_start_matches('\n').len();
+            let text = text.trim_matches('\n').to_owned();
+            let last = first + text.matches('\n').count();
+            (text, first, last)
+        } else {
+            let above = self.screen.lines_above() + 1;
+            let text = self.screen.text_between(start, end);
+            let text = text.trim_matches('\n').to_owned();
+            let first = above + usize::from(start.0.min(end.0));
+            (text, first, above + usize::from(start.0.max(end.0)))
+        };
+        if text.is_empty() {
+            return;
+        }
+        let terminal = super::screen::label(&self.launch.terminal_id);
+        let label = if first == last {
+            strings::QUOTED_LINE
+        } else {
+            strings::QUOTED_LINES
+        };
+        let label = label
+            .replace("{terminal}", &terminal)
+            .replace("{start}", &first.to_string())
+            .replace("{end}", &last.to_string());
+        cx.emit(Quoted(json!({
+            "version": 1,
+            "contextId": format!("terminal_{}", new_id()),
+            "kind": "terminal",
+            "label": label,
+            "terminalId": self.launch.terminal_id,
+            "terminalLabel": terminal,
+            "lineStart": first,
+            "lineEnd": last,
+            "text": text,
+        })));
+    }
+
+    pub(super) fn takes_input(&self) -> bool {
+        !matches!(self.screen.status, Status::Exited | Status::Closed)
+    }
+
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+    }
+
+    pub(super) fn jump_to_latest(&mut self, cx: &mut Context<Self>) {
+        self.screen.scroll_to_end();
+        self.selection = None;
+        cx.notify();
+    }
+
+    /// Opens the file whose path is at `at` in the preferred editor. `false` where there is none.
+    fn open_path(&mut self, at: At, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        // A sign-in has no folder to name files from.
+        if self.relayed {
+            return false;
+        }
+        let Some(path) = path_link::path_at(&self.screen, at, &self.launch.cwd) else {
+            return false;
+        };
+        open_favorite(&path, window, cx);
+        true
     }
 
     pub fn take_focus(&mut self, cx: &mut Context<Self>) {
@@ -346,17 +448,21 @@ impl TerminalView {
         self.cells.at(position, rows, cols)
     }
 
-    fn copy(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(super) fn copy(&mut self, cx: &mut Context<Self>) -> bool {
         let Some((start, end)) = self.selection.take() else {
             return false;
         };
-        let text = self.screen.text_between(start, end);
+        let text = if self.all {
+            self.screen.all_text().trim_matches('\n').to_owned()
+        } else {
+            self.screen.text_between(start, end)
+        };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         cx.notify();
         true
     }
 
-    fn paste(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) else {
             return;
         };
@@ -528,6 +634,9 @@ impl TerminalView {
     ) {
         window.focus(&self.focus, cx);
         let at = self.cell_at(event.position);
+        if event.modifiers.secondary(cx) && self.open_path(at, window, cx) {
+            return;
+        }
         if event.modifiers.secondary(cx)
             && let Some(link) = self.screen.link_at(at)
         {
@@ -538,6 +647,7 @@ impl TerminalView {
             return;
         }
         self.selection = Some((at, at));
+        self.all = false;
         self.dragging = true;
         cx.notify();
     }
@@ -724,6 +834,17 @@ impl Render for TerminalView {
             .on_mouse_up(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .child(surface)
+            .context_menu({
+                let view = cx.entity();
+                move |popup, _, cx| {
+                    // An empty menu is not shown.
+                    if view.read(cx).program_has_right_button() {
+                        popup
+                    } else {
+                        menu::items(popup, &view, cx)
+                    }
+                }
+            })
     }
 }
 

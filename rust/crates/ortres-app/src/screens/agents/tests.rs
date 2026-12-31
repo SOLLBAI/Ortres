@@ -1,7 +1,8 @@
 use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt as _;
+use serde_json::Value;
 
-use super::workspace::{Phase, document};
+use super::workspace::{Phase, Workspace, document};
 use super::*;
 use crate::theme::apply_to_gpui_kit;
 
@@ -34,6 +35,42 @@ fn a_team_opens_with_the_keyboard_and_closes_its_panel_with_escape(cx: &mut Test
         window.render_frame(cx);
     });
     page.read_with(cx, |page, _| assert!(page.overview.is_none()));
+}
+
+/// Stands for the shell, which chooses what its route asks for while it draws.
+struct Routed {
+    page: Entity<AgentsPage>,
+    asked: Option<Conversation>,
+}
+
+impl Render for Routed {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let workspace = self.page.read(cx).workspace.clone();
+        let asked = self.asked.clone();
+        workspace.update(cx, |workspace, cx| workspace.select(asked, cx));
+        div().size_full().child(self.page.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn going_back_shows_the_team_that_was_open_before(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let (routed, cx) = cx.add_window_view(|window, cx| Routed {
+        page: cx.new(|cx| AgentsPage::recorded(team(), window, cx)),
+        asked: team(),
+    });
+    for asked in [None, team()] {
+        routed.update(cx, |routed, cx| {
+            routed.asked = asked.clone();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let shown = routed.read_with(cx, |routed, cx| routed.page.read(cx).selection.clone());
+        assert_eq!(shown, asked);
+    }
 }
 
 #[gpui_kit::test]
@@ -101,4 +138,63 @@ fn the_recorded_workspace_holds_no_secrets_or_machine_paths() {
     for forbidden in ["/home/", "/Users/", "C:\\\\", "sk-", "ghp_", "Bearer "] {
         assert!(!fixture.contains(forbidden));
     }
+}
+
+fn page_with(
+    cx: &mut TestAppContext,
+    change: impl FnOnce(&mut Value),
+) -> (Entity<AgentsPage>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let mut data = recorded();
+    change(&mut data);
+    let workspace = cx.new(|_| {
+        let mut workspace = Workspace::recorded(&data);
+        workspace.show(team());
+        workspace
+    });
+    cx.add_window_view(|window, cx| AgentsPage::new(workspace, window, cx))
+}
+
+#[gpui_kit::test]
+fn a_plan_that_waits_shows_on_its_team_and_opens_from_the_top(cx: &mut TestAppContext) {
+    // The recorded team also has an open question, which would come before its plan.
+    let (page, cx) = page_with(cx, |data| {
+        for thread in data["threads"].as_array_mut().unwrap() {
+            thread["pendingRuntimeRequest"] = Value::Null;
+        }
+    });
+    page.read_with(cx, |page, cx| {
+        let workspace = page.workspace.read(cx);
+        let (rows, _) = rows::all_rows(workspace);
+        let row = rows.iter().find(|row| row.id == "team-shop").unwrap();
+        assert!(AgentsPage::needs_you(workspace, row).0);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("agents-status", cx);
+        window.render_frame(cx);
+    });
+    page.read_with(cx, |page, _| {
+        assert_eq!(page.tab, Tab::Tasks);
+        assert!(page.overview.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn a_question_is_answered_in_the_chat_from_the_top(cx: &mut TestAppContext) {
+    // The recorded team has a member's question open, and a plan.
+    let (page, cx) = page_with(cx, |_| {});
+    page.update(cx, |page, _| page.tab = Tab::Workflow);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("agents-status", cx);
+        window.render_frame(cx);
+    });
+    page.read_with(cx, |page, _| {
+        assert_eq!(page.tab, Tab::Chat);
+        assert!(page.overview.is_none());
+    });
 }

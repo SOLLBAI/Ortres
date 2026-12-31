@@ -1,15 +1,18 @@
 use core::prelude::v1::test;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::bar::{Ref, RefPage, badge, local_name, new_ref_name, read_page};
+use super::checkout::Checkout;
 use super::checkout::{Progress, step};
 use super::header::{Renamed, parent_id, renamed};
 use super::place::{previous_worktree, target};
+use super::publish::PublishDialog;
 use super::publish::{Ready, is_repository, offered, readiness};
 use super::rules::{Action, Quick, Status, default_branch_copy, elapsed, menu_items};
 use super::rules::{no_feature_branch, quick_action};
 use super::*;
+use crate::ui::test_server::Desk;
 
 fn status(change: impl FnOnce(&mut Status)) -> Status {
     let mut status: Status = serde_json::from_value(recorded()["status"].clone()).unwrap();
@@ -266,24 +269,29 @@ fn the_recorded_bar_draws(cx: &mut TestAppContext) {
 /// A server with one Git project and no thread.
 mod new_thread {
     use std::pin::Pin;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, TestAppContext, px, size};
+    use gpui_kit::{AppContext as _, BorrowAppContext as _, TestAppContext, px, size};
     use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
     use ortres_client::store::{Row, ShellSnapshot, ShellState};
     use serde_json::{Value, json};
 
     use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
     use crate::live::Live;
+    use crate::screens::thread::composer;
+    use crate::screens::thread::git::bar::{BranchBar, Shows};
     use crate::screens::thread::git::checkout::Checkout;
-    use crate::screens::thread::page::ThreadPage;
+    use crate::screens::thread::git::commit::CommitDialog;
+    use crate::screens::thread::page::{ThreadContext, ThreadPage};
     use crate::shell::route::Route;
     use crate::theme::{Theme, apply_to_gpui_kit};
 
     type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
-    struct Server;
+    /// What it was asked, and a project that was added to its list since.
+    #[derive(Default)]
+    struct Server(Mutex<Vec<(String, Value)>>, Mutex<Option<&'static str>>);
 
     impl EnvironmentTransport for Server {
         fn status(&self) -> ConnectionStatus {
@@ -292,16 +300,18 @@ mod new_thread {
         fn server_config(&self) -> Option<Arc<Value>> {
             Some(Arc::new(json!({
                 "environment": {"label": "Work laptop"},
-                "availableEditors": ["vscode"],
+                "availableEditors": ["vscode", "zed"],
                 "settings": {},
             })))
         }
         fn shell(&self) -> Option<Arc<ShellState>> {
-            let project = json!({"id": "p", "title": "Shop", "workspaceRoot": "/work"});
+            let project =
+                |id: &str| Row::from(json!({"id": id, "title": "Shop", "workspaceRoot": "/work"}));
+            let added = *self.1.lock().unwrap();
             Some(Arc::new(ShellState {
                 snapshot: Some(ShellSnapshot {
                     sequence: 1,
-                    projects: Arc::new(vec![Row::from(project)]),
+                    projects: Arc::new(["p"].into_iter().chain(added).map(project).collect()),
                     threads: Arc::new(Vec::new()),
                     older_settled: None,
                     removals: 0,
@@ -309,7 +319,8 @@ mod new_thread {
                 ..ShellState::default()
             }))
         }
-        fn call(&self, method: String, _: Value) -> Reply<Value> {
+        fn call(&self, method: String, payload: Value) -> Reply<Value> {
+            self.0.lock().unwrap().push((method.clone(), payload));
             Box::pin(async move { Err(RpcError::Fail(json!({ "message": method }))) })
         }
         fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
@@ -318,12 +329,62 @@ mod new_thread {
     }
 
     #[gpui_kit::test]
+    fn a_new_thread_waits_for_a_project_that_was_just_added(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let server = Arc::new(Server::default());
+        let data = Data::new(runtime.handle(), || {});
+        data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+        let context = cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(Live::with_data(Arc::new(data)));
+            cx.new(|cx| ThreadContext::new(&Route::parse("/new?project=added"), cx))
+        });
+        let _bar = cx.update(|cx| cx.new(|cx| BranchBar::new(context.clone(), Shows::Strip, cx)));
+        // The list gets the project after the page is there, and loses it again later.
+        for (added, shown) in [(None, "added"), (Some("added"), "added"), (None, "p")] {
+            *server.1.lock().unwrap() = added;
+            cx.update(|cx| cx.update_global::<Live, _>(|_, _| {}));
+            cx.run_until_parked();
+            let asked = context.read_with(cx, |it, _| it.new_thread().project_id.clone());
+            assert_eq!(asked.as_deref(), Some(shown), "{added:?}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_row_under_a_kept_message_box_is_that_of_the_open_page(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let data = Data::new(runtime.handle(), || {});
+        data.add_transport(LOCAL_ENVIRONMENT, Arc::new(Server::default()), None);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            cx.set_global(Live::with_data(Arc::new(data)));
+        });
+        let route = Route::parse("/new?project=p");
+        let pages = [(); 2].map(|()| cx.update(|cx| cx.new(|cx| ThreadContext::new(&route, cx))));
+        let window = cx.add_window(|_, _| gpui_kit::Empty);
+        let strips = [&pages[0], &pages[0], &pages[1]].map(|page| {
+            cx.update_window(window.into(), |_, window, cx| {
+                composer::part(page, window, cx);
+                let held = composer::state::for_context(page, window, cx);
+                held.read(cx).strip.as_ref().unwrap().entity_id()
+            })
+            .unwrap()
+        });
+        assert_eq!(strips[0], strips[1]);
+        assert_ne!(strips[1], strips[2]);
+    }
+
+    #[gpui_kit::test]
     fn the_details_of_a_new_thread_in_a_git_project_have_every_row(cx: &mut TestAppContext) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
         let data = Data::new(runtime.handle(), || {});
-        data.add_transport(LOCAL_ENVIRONMENT, Arc::new(Server), None);
+        data.add_transport(LOCAL_ENVIRONMENT, Arc::new(Server::default()), None);
         cx.update(|cx| {
             gpui_kit::init(cx);
             apply_to_gpui_kit(&Theme::dark(), cx);
@@ -368,4 +429,85 @@ mod new_thread {
         })
         .unwrap();
     }
+
+    #[gpui_kit::test]
+    fn a_file_of_the_commit_opens_in_the_editor_used_last(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let data = Data::new(runtime.handle(), || {});
+        let server = Arc::new(Server::default());
+        data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_to_gpui_kit(&Theme::dark(), cx);
+            cx.set_global(Live::with_data(Arc::new(data)));
+            crate::live::save_preferences(cx, &[("lastEditor", json!("zed"))]).unwrap();
+        });
+        let checkout = cx.update(|cx| Checkout::of("/work", cx));
+        checkout.update(cx, |checkout, cx| {
+            checkout.take_in(json!({
+                "_tag": "snapshot",
+                "local": {
+                    "isRepo": true,
+                    "hasPrimaryRemote": true,
+                    "isDefaultRef": false,
+                    "refName": "feature/wind",
+                    "hasWorkingTreeChanges": true,
+                    "workingTree": {"files": [], "insertions": 0, "deletions": 0,
+                        "rootPath": "/work"},
+                },
+                "remote": {"hasUpstream": true, "aheadCount": 0, "behindCount": 0},
+            }));
+            cx.notify();
+        });
+        let mut held = None;
+        let window = cx.add_window(|window, cx| {
+            let none = gpui_kit::WeakEntity::new_invalid();
+            let dialog = cx.new(|cx| CommitDialog::new(none, checkout.clone(), false, window, cx));
+            held = Some(dialog.clone());
+            gpui_kit::component::Root::new(dialog, window, cx)
+        });
+        let dialog = held.unwrap();
+        cx.update_window(window.into(), |_, window, cx| {
+            dialog.update(cx, |dialog, cx| dialog.open_file("a.rs", window, cx));
+        })
+        .unwrap();
+        cx.run_until_parked();
+        let calls = server.0.lock().unwrap();
+        let opened = calls
+            .iter()
+            .find(|(method, _)| method == "shell.openInEditor");
+        assert_eq!(
+            opened.map(|(_, payload)| payload.clone()),
+            Some(json!({"cwd": "/work/a.rs", "editor": "zed"}))
+        );
+    }
+}
+
+/// GitHub, signed in; publishing is refused.
+fn signed_in(method: &str, _: &Value) -> Option<Value> {
+    (method == "server.discoverSourceControl").then(|| {
+        json!({"sourceControlProviders": [
+            {"kind": "github", "status": "available", "auth": {"status": "authenticated"}},
+        ]})
+    })
+}
+
+#[gpui_kit::test]
+fn enter_publishes_and_a_refusal_keeps_the_dialog(cx: &mut TestAppContext) {
+    let desk = Desk::open(&[], signed_in, cx);
+    desk.on(cx, |window, cx| {
+        let checkout = Checkout::of("/work", cx);
+        PublishDialog::open(checkout, window, cx);
+    });
+    desk.settle(cx);
+    desk.click("publish-next", cx);
+    desk.input("octo/shop", cx);
+    desk.press("enter", cx);
+
+    assert!(desk.has_dialog(cx), "Enter closed the dialog");
+    let sent = desk.sent("sourceControl.publishRepository");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["repository"], "octo/shop");
 }

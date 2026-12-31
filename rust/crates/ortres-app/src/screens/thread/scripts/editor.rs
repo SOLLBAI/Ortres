@@ -3,7 +3,7 @@
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::Button as KitButton;
-use gpui_kit::component::input::{InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,6 +14,7 @@ use super::{ScriptsRow, strings};
 use crate::data::{ORCHESTRATION_OPERATE, SETTINGS_WRITE};
 use crate::live::commands::{Question, ask, holds, reason};
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::input::{input_state, textarea_state};
 use crate::ui::{Button, ButtonVariant, InputField, Switch, TextareaField};
 
@@ -42,6 +43,7 @@ pub struct Editor {
     error: Option<String>,
     _keys: Subscription,
     _typed: Subscription,
+    _submits: [Subscription; 2],
 }
 
 impl Editor {
@@ -59,7 +61,7 @@ impl Editor {
         };
         let body = cx.new(|cx| Self::new(owner, id, draft, window, cx));
         let name = body.read(cx).name.clone();
-        window.open_dialog(cx, move |dialog, _, _| {
+        open_with_content(window, cx, move |dialog, _, _| {
             dialog
                 .title(title)
                 .w(px(512.))
@@ -98,6 +100,13 @@ impl Editor {
         });
         // The last switch depends on whether there is an address.
         let typed = cx.observe(&preview_url, |_, _, cx| cx.notify());
+        let submits = [&name, &preview_url].map(|field| {
+            cx.subscribe_in(field, window, |this, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    this.submit(window, cx);
+                }
+            })
+        });
         Self {
             owner,
             id,
@@ -111,6 +120,7 @@ impl Editor {
             error: None,
             _keys: keys,
             _typed: typed,
+            _submits: submits,
         }
     }
 

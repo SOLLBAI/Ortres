@@ -54,6 +54,15 @@ pub fn same_tab(left: &PanelTab, right: &PanelTab) -> bool {
     }
 }
 
+/// Whether the browser fills the tab.
+pub fn is_browser(tab: &PanelTab) -> bool {
+    *tab == PanelTab::Browser || is_page(tab)
+}
+
+fn is_page(tab: &PanelTab) -> bool {
+    matches!(tab, PanelTab::Page { .. })
+}
+
 pub fn title(tab: &PanelTab) -> &str {
     match tab {
         PanelTab::Details => strings::DETAILS,
@@ -61,7 +70,7 @@ pub fn title(tab: &PanelTab) -> &str {
         PanelTab::Files => strings::FILES,
         PanelTab::File { path, .. } => super::shared::file_name(path),
         PanelTab::Terminal => strings::TERMINAL,
-        PanelTab::Browser => strings::BROWSER,
+        PanelTab::Browser | PanelTab::Page { .. } => strings::BROWSER,
         PanelTab::Device => strings::DEVICE,
         PanelTab::Servers => strings::SERVERS,
         PanelTab::Related => strings::RELATED,
@@ -78,6 +87,7 @@ fn name(tab: &PanelTab) -> String {
         PanelTab::File { path, .. } => format!("file:{path}"),
         PanelTab::Terminal => "terminal".into(),
         PanelTab::Browser => "browser".into(),
+        PanelTab::Page { id } => format!("browser:{id}"),
         PanelTab::Device => "device".into(),
         PanelTab::Servers => "servers".into(),
         PanelTab::Related => "related".into(),
@@ -104,6 +114,9 @@ fn tab_named(name: &str) -> Option<PanelTab> {
         "files" => PanelTab::Files,
         "terminal" => PanelTab::Terminal,
         "browser" => PanelTab::Browser,
+        name if name.starts_with("browser:") => PanelTab::Page {
+            id: Some(&name[8..]).filter(|it| !it.is_empty())?.to_owned(),
+        },
         "device" => PanelTab::Device,
         "servers" => PanelTab::Servers,
         "related" => PanelTab::Related,
@@ -127,8 +140,19 @@ impl Tabs {
     }
 
     /// Opens the panel on `tab`, which is added at the end when it is not there yet.
-    pub fn show(&mut self, tab: PanelTab) {
+    pub fn show(&mut self, mut tab: PanelTab) {
         self.open = true;
+        // The browser is its latest page once it has one, and a page takes the empty tab's place.
+        if tab == PanelTab::Browser {
+            let page = self.current().filter(|it| is_page(it));
+            if let Some(page) = page.or_else(|| self.tabs.iter().rfind(|it| is_page(it))) {
+                tab = page.clone();
+            }
+        } else if is_page(&tab)
+            && let Some(index) = self.tabs.iter().position(|it| *it == PanelTab::Browser)
+        {
+            self.close(index);
+        }
         match self.tabs.iter().position(|held| same_tab(held, &tab)) {
             Some(index) => {
                 self.tabs[index] = tab;
@@ -138,6 +162,38 @@ impl Tabs {
                 self.tabs.push(tab);
                 self.active = self.tabs.len() - 1;
             }
+        }
+    }
+
+    /// Keeps a tab for every page of the thread (`reconcileBrowserSurfaces`): `all` are the
+    /// pages the server has, `shown` those it wants a tab for.
+    pub fn follow_pages(&mut self, all: &[String], shown: &[String]) {
+        let current = self.current().cloned();
+        let had_pages = self.tabs.iter().any(is_page);
+        self.tabs
+            .retain(|tab| !matches!(tab, PanelTab::Page { id } if !all.contains(id)));
+        let added: Vec<PanelTab> = shown
+            .iter()
+            .map(|id| PanelTab::Page { id: id.clone() })
+            .filter(|tab| !self.tabs.contains(tab))
+            .collect();
+        if !added.is_empty() {
+            self.tabs.retain(|tab| *tab != PanelTab::Browser);
+            self.tabs.extend(added);
+        }
+        let held = |tab: &PanelTab| self.tabs.iter().position(|it| it == tab);
+        self.active = match current {
+            // The list of what can be opened stays.
+            None => self.tabs.len(),
+            Some(PanelTab::Browser) => {
+                held(&PanelTab::Browser).unwrap_or_else(|| self.tabs.len().saturating_sub(1))
+            }
+            Some(tab) => held(&tab)
+                .or_else(|| self.tabs.iter().position(is_page))
+                .unwrap_or(0),
+        };
+        if had_pages && self.tabs.is_empty() {
+            self.open = false;
         }
     }
 
@@ -273,6 +329,48 @@ mod tests {
             tabs.show(tab);
         }
         tabs
+    }
+
+    fn page(id: &str) -> PanelTab {
+        PanelTab::Page { id: id.to_owned() }
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|&id| id.to_owned()).collect()
+    }
+
+    #[test]
+    fn every_page_of_the_thread_has_a_tab() {
+        let mut tabs = Tabs::default();
+        tabs.show(PanelTab::Files);
+        tabs.show(PanelTab::Browser);
+        tabs.follow_pages(&ids(&["a", "b", "quiet"]), &ids(&["a", "b"]));
+        assert_eq!(tabs.tabs, [PanelTab::Files, page("a"), page("b")]);
+        assert_eq!(tabs.current(), Some(&page("b")));
+        tabs.active = 0;
+        tabs.follow_pages(&ids(&["a", "b", "c"]), &ids(&["a", "b", "c"]));
+        assert_eq!(tabs.current(), Some(&PanelTab::Files));
+        assert_eq!(tabs.tabs.len(), 4);
+        tabs.show(PanelTab::Browser);
+        assert_eq!(tabs.current(), Some(&page("c")));
+        tabs.follow_pages(&ids(&["a"]), &ids(&["a"]));
+        assert_eq!(tabs.current(), Some(&page("a")));
+        tabs.close(0);
+        tabs.follow_pages(&[], &[]);
+        assert_eq!(tabs.tabs, []);
+        assert!(!tabs.open);
+    }
+
+    #[test]
+    fn the_empty_browser_tab_gives_way_to_a_page() {
+        let mut tabs = Tabs::default();
+        tabs.show(PanelTab::Browser);
+        tabs.follow_pages(&[], &[]);
+        assert_eq!(tabs.tabs, [PanelTab::Browser]);
+        tabs.show(page("a"));
+        assert_eq!(tabs.tabs, [page("a")]);
+        let stored = tabs.write(None, "env/one");
+        assert_eq!(Tabs::read(Some(&stored), "env/one", |_| true), tabs);
     }
 
     #[test]

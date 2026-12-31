@@ -36,7 +36,7 @@ pub fn start(cx: &mut App) {
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
-    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.on_action(|_: &Quit, cx| super::quit::request(cx));
     cx.on_action(|_: &CloseWindow, cx| shell::perform(MenuAction::CloseWindow, cx));
     cx.on_action(|_: &Reload, cx| shell::perform(MenuAction::Reload, cx));
     cx.on_action(|_: &ActualSize, cx| shell::perform(MenuAction::ActualSize, cx));

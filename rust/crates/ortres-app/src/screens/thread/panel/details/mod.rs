@@ -4,7 +4,7 @@
 pub(super) mod issues;
 pub mod items;
 mod open_in;
-pub use open_in::open_favorite;
+pub use open_in::{open_favorite, preferred_editor};
 pub(super) mod pull_requests;
 pub(super) mod request_rules;
 pub mod row;

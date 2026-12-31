@@ -179,7 +179,8 @@ fn every_search_result_finds_its_row(cx: &mut TestAppContext) {
         let id = entry["id"].as_str().unwrap_or_default();
         let path = entry["to"].as_str().unwrap_or_default();
         let target = entry["targetId"].as_str().unwrap_or(id);
-        if !arrives(path, target, cx) {
+        let left_out = model::NOT_BUILT.iter().any(|(held, _)| *held == id);
+        if !left_out && !arrives(path, target, cx) {
             missing.push(id);
         }
     }
@@ -190,29 +191,10 @@ fn every_search_result_finds_its_row(cx: &mut TestAppContext) {
     assert!(unexpected.is_empty(), "no row on the page: {unexpected:?}");
 }
 
-/// Results the recorded pages do not show: rows the native app does not have, rows behind the
-/// browser page's own "Advanced", and rows only a connected app or a chosen setting brings.
+/// Results the recorded pages do not show, as only a connected app or a chosen setting brings
+/// their rows.
 const NOT_NATIVE: &[&str] = &[
-    // No such row yet.
-    "chat-width",
-    "cli-command",
-    "composer-context",
-    "effort-display",
-    "font-smoothing",
-    "html-preview-width",
     "keep-running-in-background",
-    "math-rendering",
-    "panel-animations",
-    "setting-glass-opacity",
-    "thread-details-items",
-    "transcription-test",
-    "update-track",
-    "wsl-backend",
-    // Behind "Advanced".
-    "browser-default-appearance",
-    "browser-default-viewport",
-    "browser-default-zoom",
-    // Only with a connected app or a chosen setting.
     "linked-environments",
     "local-environment",
     "quit-confirmation",
@@ -238,5 +220,21 @@ fn a_result_on_the_open_page_is_marked_when_it_is_chosen(cx: &mut TestAppContext
         window.update(|_, cx| {
             assert_eq!(settings_target::found(cx).as_deref(), Some("row-language"))
         });
+    }
+}
+
+#[test]
+fn a_setting_without_a_row_is_not_a_search_result() {
+    let all = Availability {
+        environment: true,
+        secret_providers: true,
+        fast_worktree_checkout: true,
+        text_generators: true,
+    };
+    for (id, _) in model::NOT_BUILT {
+        let title = model::title(id).unwrap_or_default();
+        assert!(!title.is_empty(), "{id} is not in search.json");
+        let found = model::search(title, all);
+        assert!(found.iter().all(|entry| entry.target != *id), "{id}");
     }
 }

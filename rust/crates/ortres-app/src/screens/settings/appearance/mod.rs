@@ -6,7 +6,10 @@ pub mod strings;
 #[cfg(test)]
 mod tests;
 
+use gpui_kit::component::button::Button as KitButton;
+use gpui_kit::component::menu::DropdownMenu as _;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
+use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -14,6 +17,7 @@ use super::connected::{Form, Notice, TextField, reset_button, row_input};
 use super::fields::{self, Page, Place, Setting, Stored};
 use super::themes;
 use crate::live::Live;
+use crate::screens::thread::panel::details::items;
 use crate::shell::Shell;
 use crate::theme::{MAX_CONTRAST, MIN_CONTRAST, Theme};
 use crate::ui::settings_target;
@@ -99,6 +103,7 @@ pub struct AppearanceScreen {
     notice: Option<Notice>,
     contrast: Option<(Entity<SliderState>, Subscription)>,
     is_advanced_open: bool,
+    is_interface_open: bool,
     _live: Subscription,
 }
 
@@ -154,6 +159,7 @@ impl AppearanceScreen {
             notice: None,
             contrast: None,
             is_advanced_open: false,
+            is_interface_open: false,
             _live: cx.observe_global::<Live>(|_, cx| cx.notify()),
         }
     }
@@ -299,6 +305,13 @@ impl AppearanceScreen {
         fields::save(self, Place::Device, themes::SEPARATE_FONTS, value, cx);
     }
 
+    fn reset_thread_details(&mut self, cx: &mut Context<Self>) {
+        let off = json!(false);
+        let usage = "threadDetailsUsageEnabled";
+        fields::save(self, Place::Device, "threadDetailsItems", json!({}), cx);
+        fields::save(self, Place::Device, usage, off, cx);
+    }
+
     fn stored(&self, cx: &App) -> Stored {
         self.recorded.clone().unwrap_or_else(|| Stored::read(cx))
     }
@@ -354,6 +367,76 @@ impl AppearanceScreen {
     }
 }
 
+fn chat_width_row(stored: &Stored, cx: &mut Context<AppearanceScreen>) -> SettingsRow {
+    let setting = setting(
+        "chatWidth",
+        copy::CHAT_WIDTH,
+        copy::CHAT_WIDTH_DESCRIPTION,
+        json!("comfortable"),
+        copy::RESET_CHAT_WIDTH,
+    );
+    let options = [
+        ("comfortable", copy::COMFORTABLE_DEFAULT.into()),
+        ("wide", copy::WIDE.into()),
+        ("full", copy::FULL.into()),
+    ];
+    fields::choice(&setting, &options, stored, cx)
+}
+
+fn effort_row(stored: &Stored, cx: &mut Context<AppearanceScreen>) -> SettingsRow {
+    let setting = setting(
+        "effortDisplay",
+        copy::EFFORT_DISPLAY,
+        copy::EFFORT_DISPLAY_DESCRIPTION,
+        json!("label"),
+        copy::RESET_EFFORT_DISPLAY,
+    );
+    let options = [
+        ("label", copy::WORD_DEFAULT.into()),
+        ("bars", copy::BARS.into()),
+    ];
+    fields::choice(&setting, &options, stored, cx)
+}
+
+/// `ThreadDetailsItemsRow`: the menu of the card itself, reached from Settings.
+fn thread_details_row(stored: &Stored, cx: &mut Context<AppearanceScreen>) -> SettingsRow {
+    let shown = items::ITEMS
+        .iter()
+        .filter(|(item, _, _)| items::is_shown(*item, &stored.device));
+    let label = copy::THREAD_DETAILS_ON
+        .replace("{enabled}", &shown.count().to_string())
+        .replace("{total}", &items::ITEMS.len().to_string());
+    let menu = KitButton::new("appearance-thread-details")
+        .outline()
+        .small()
+        .label(label)
+        .dropdown_caret(true)
+        .disabled(stored.is_locked(Place::Device))
+        .dropdown_menu(|menu, _, cx| items::menu(menu, cx));
+    let row = SettingsRow::new("thread-details-items", copy::THREAD_DETAILS)
+        .description(copy::THREAD_DETAILS_DESCRIPTION)
+        .control(menu);
+    if items::is_default(&stored.device) || stored.is_locked(Place::Device) {
+        return row;
+    }
+    row.reset_action(reset_button(
+        "reset-threadDetailsItems".to_owned(),
+        copy::RESET_THREAD_DETAILS,
+        cx.listener(|this, _: &ClickEvent, _, cx| this.reset_thread_details(cx)),
+    ))
+}
+
+fn composer_context_row(stored: &Stored, cx: &mut Context<AppearanceScreen>) -> SettingsRow {
+    let setting = setting(
+        "persistComposerContextStrip",
+        copy::COMPOSER_CONTEXT,
+        copy::COMPOSER_CONTEXT_DESCRIPTION,
+        json!(false),
+        copy::RESET_COMPOSER_CONTEXT,
+    );
+    fields::switch(&setting, stored, cx)
+}
+
 impl Render for AppearanceScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut stored = self.stored(cx);
@@ -376,7 +459,24 @@ impl Render for AppearanceScreen {
                 cx.notify();
             })));
         }
-        page.child(SettingsSection::new("appearance-interface", copy::INTERFACE).child(contrast))
+        let interface = SettingsSection::new("appearance-interface", copy::INTERFACE)
+            .child(contrast)
+            .child(chat_width_row(&stored, cx))
+            .child(thread_details_row(&stored, cx))
+            .child(effort_row(&stored, cx));
+        let advanced = if self.is_interface_open {
+            vec![composer_context_row(&stored, cx).into_any_element()]
+        } else {
+            Vec::new()
+        };
+        let interface = interface.child(fields::advanced(
+            "appearance-advanced-interface",
+            advanced,
+            self.is_interface_open,
+            cx,
+            |this| this.is_interface_open = !this.is_interface_open,
+        ));
+        page.child(interface)
             .child(self.typography(&stored, window, cx))
     }
 }

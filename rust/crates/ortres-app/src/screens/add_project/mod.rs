@@ -21,6 +21,7 @@ use crate::live::{self, Live};
 use crate::screens::snooze::iso_from_ms;
 use crate::shell::{Shell, navigate, render_placeholder};
 use crate::theme::Theme;
+use crate::ui::dialog::open_with_content;
 use crate::ui::input::input_state;
 
 use model::Host;
@@ -68,7 +69,7 @@ fn show(start: Start, added: Option<Added>, window: &mut Window, cx: &mut App) {
         }
         dialog
     });
-    window.open_dialog(cx, move |dialog, _, cx| {
+    open_with_content(window, cx, move |dialog, _, cx| {
         let theme = Theme::installed(cx);
         // The palette's views have no close button.
         let close = matches!(body.read(cx).step, Step::Machine | Step::Folder);

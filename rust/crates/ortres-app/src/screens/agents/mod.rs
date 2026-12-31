@@ -687,6 +687,24 @@ impl AgentsPage {
         )
     }
 
+    /// Goes where the team's wait is answered: a question or an approval in the chat, a plan
+    /// on the board, a failed member in the panel.
+    fn answer_team(
+        &mut self,
+        asks: bool,
+        proposes: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if asks || proposes {
+            self.member_session = None;
+            self.tab = if asks { Tab::Chat } else { Tab::Tasks };
+            cx.notify();
+        } else {
+            self.show_panel(window, cx, |panel, _, cx| panel.show_failed(true, cx));
+        }
+    }
+
     fn header(
         &mut self,
         conversation: &Conversation,
@@ -703,7 +721,7 @@ impl AgentsPage {
             Conversation::Agent(id) => document::agent(doc, id)?,
         };
         let members = document::members(doc, &id);
-        let (status, failed, waiting, detail) = if is_team {
+        let (status, failed, (asks, proposes), detail) = if is_team {
             let count = s::count(members.len(), "member");
             let has_workflow = items(doc, "edges").iter().any(|edge| {
                 let inside = |end: &str| {
@@ -719,7 +737,13 @@ impl AgentsPage {
                     .iter()
                     .filter(|member| document::shown_status(doc, member) == Status::Failed)
                     .count(),
-                members.iter().any(|member| workspace.waits_for_you(member)),
+                (
+                    members.iter().any(|member| workspace.waits_for_you(member)),
+                    document::waits_for_approval(
+                        doc,
+                        members.iter().map(|member| text(member, "id")),
+                    ),
+                ),
                 if has_workflow {
                     s::with(s::FOLLOWS_WORKFLOW, "members", &count)
                 } else {
@@ -730,7 +754,7 @@ impl AgentsPage {
             (
                 document::shown_status(doc, shown),
                 0,
-                workspace.waits_for_you(shown),
+                (workspace.waits_for_you(shown), false),
                 rows::agent_subtitle(shown),
             )
         };
@@ -745,6 +769,7 @@ impl AgentsPage {
             is_team,
             theme,
         );
+        let waiting = asks || proposes;
         let pill = kit::status_pill(status, failed, waiting, theme);
         let pill = if is_team && (failed > 0 || waiting) {
             kit::pressable("agents-status", theme)
@@ -756,7 +781,7 @@ impl AgentsPage {
                 })
                 .child(pill)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.show_panel(window, cx, |panel, _, cx| panel.show_failed(!waiting, cx));
+                    this.answer_team(asks, proposes, window, cx);
                 }))
                 .into_any_element()
         } else {
@@ -951,6 +976,8 @@ impl Kept for AgentsPage {
 
 impl Render for AgentsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The shell selects while it draws, and GPUI tells no observer of a change made then.
+        self.follow_selection(cx);
         let theme = Theme::installed(cx).clone();
         let page = div()
             .relative()
