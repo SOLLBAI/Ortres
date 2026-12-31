@@ -220,7 +220,7 @@ pub fn modal(
     focus: &FocusHandle,
     window: &Window,
     on_escape: impl Fn(&mut Window, &mut App) + 'static,
-) -> impl IntoElement + use<> {
+) -> Deferred {
     let size = window.viewport_size();
     let layer = div()
         .relative()
