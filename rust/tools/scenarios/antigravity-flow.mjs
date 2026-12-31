@@ -102,7 +102,6 @@ async function beginSignIn(client) {
  */
 export const antigravityFlow = {
   name: NAME,
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const ids = makeIds();
     let fake;

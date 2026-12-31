@@ -16,7 +16,7 @@ use crate::auth::environment_auth::bootstrap_exchange_result::parse_bearer_token
 use crate::auth::environment_auth::http_routes::McpRefusal;
 use crate::auth::node_request::node_request;
 use crate::auth::owner::Answering;
-use crate::net::{SIDECAR_HEADER, upstream_headers};
+use crate::net::client_headers;
 use crate::node_calls::NodeCalls;
 use crate::proxy::status;
 
@@ -38,7 +38,7 @@ impl Caller {
         }
     }
 
-    /// Without Node nobody else could word the refusal, so the caller is settled here at once.
+    /// Settles the caller at once, so that the refusal is worded here.
     pub async fn without_node(
         self,
         node: &NodeCalls,
@@ -47,9 +47,6 @@ impl Caller {
         let Self::Asked(peer) = self else {
             return Ok(self);
         };
-        if !node.answers_here() {
-            return Ok(self);
-        }
         if let Some(scope) = self.scope(node, parts).await {
             return Ok(Self::Known(Box::new(scope)));
         }
@@ -130,8 +127,7 @@ async fn refused(refusal: McpRefusal, asked: &HeaderMap) -> Response<Body> {
 
 /// The headers as Node reads them from a forwarded request: repeats are joined.
 fn forwarded(headers: &HeaderMap, peer: IpAddr) -> Option<Map<String, Value>> {
-    let mut headers = upstream_headers(headers, peer, "", false);
-    headers.remove(SIDECAR_HEADER);
+    let headers = client_headers(headers, peer, false);
     headers
         .keys()
         .map(|name| {
@@ -165,6 +161,7 @@ async fn ask(
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use crate::node_calls::test_link::FakeLink as _;
     use std::net::Ipv4Addr;
     use std::sync::Arc;
 
@@ -187,7 +184,6 @@ mod tests {
             ("accept", "application/json"),
             ("accept", "text/event-stream"),
             ("x-forwarded-for", "10.0.0.1"),
-            (SIDECAR_HEADER, "guess"),
         ] {
             headers.append(name, value.parse().unwrap());
         }

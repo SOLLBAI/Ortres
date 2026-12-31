@@ -129,7 +129,7 @@ const settingsOwnersFlow = threadFlow("settings-owners", async (flow, record) =>
       .sort((a, b) => (a.id < b.id ? -1 : 1));
   };
   const theme = async () => {
-    const t3 = commandsOf(flow.context.backend, flow.context.repoRoot);
+    const t3 = commandsOf(flow.context.backend);
     const folder = NodePath.join(userdata(), "themes");
     const files = NodeFS.existsSync(folder)
       ? NodeFS.readdirSync(folder)
@@ -231,7 +231,7 @@ const settingsOwnersFlow = threadFlow("settings-owners", async (flow, record) =>
   };
 
   const thread = await flow.thread("owners", ANSWERS);
-  const t3Rust = commandsOf(flow.context.backend, flow.context.repoRoot);
+  const t3Rust = commandsOf(flow.context.backend);
   const rustTheme = NodePath.join(flow.context.backend.tmp, "owners-rust.json");
   NodeFS.writeFileSync(rustTheme, THEME_RUST);
 
@@ -293,7 +293,7 @@ const settingsOwnersFlow = threadFlow("settings-owners", async (flow, record) =>
   );
 
   // Node writes its own values and changes the Rust ones.
-  const t3Node = commandsOf(flow.context.backend, flow.context.repoRoot);
+  const t3Node = commandsOf(flow.context.backend);
   const nodeTheme = NodePath.join(flow.context.backend.tmp, "owners-node.json");
   NodeFS.writeFileSync(nodeTheme, THEME_NODE);
   await updateSettings({

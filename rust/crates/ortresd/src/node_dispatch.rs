@@ -78,7 +78,7 @@ pub async fn dispatch_within(
     let payload = json!({ "op": op, "input": input });
     match node.call(TAG, payload, timeout).await {
         Ok(answer) => NodeRefusal::read(&answer),
-        Err(NodeCallError::NotConnected | NodeCallError::Busy) => Err(NodeRefusal::unanswered(
+        Err(NodeCallError::NotConnected) => Err(NodeRefusal::unanswered(
             "The server could not be reached.",
             false,
         )),

@@ -1,12 +1,10 @@
 #!/usr/bin/env node
-// The ChatGPT sign-in of managed Codex, with a real Node and a real ortresd on one home. ortresd
-// starts as the desktop starts it (`--attach`) and must be a debug build with `fake-openai`.
-// OpenAI and Codex are fakes: no request leaves this machine.
+// The ChatGPT sign-in of managed Codex, with a real ortresd, which must be a debug build with
+// `fake-openai`, or with a real Node. OpenAI and Codex are fakes: no request leaves this machine.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeReadline from "node:readline";
 import * as NodeURL from "node:url";
 
 import { startFakeOpenai } from "./fake-openai.mjs";
@@ -143,31 +141,10 @@ const env = prepare();
 const exitOf = (child) =>
   new Promise((resolve) => child.once("exit", (code, signal) => resolve(signal ?? code)));
 
-async function startOrtresd() {
-  const child = NodeChildProcess.spawn(options.ortresd, ["--attach"], {
-    cwd: repoRoot,
-    env,
-    stdio: ["pipe", "pipe", "pipe"],
-    windowsHide: true,
-  });
-  const exited = exitOf(child);
-  // It may be killed while Node still prints.
-  child.stdin.on("error", () => {});
-  child.stderr.on("data", (data) => note("ortresd stderr", String(data)));
-  let attach;
-  let isReady = false;
-  NodeReadline.createInterface({ input: child.stdout }).on("line", (line) => {
-    if (line.startsWith("ORTRESD_ATTACH ")) attach = JSON.parse(line.slice(15));
-    else if (line.startsWith("ORTRESD_READY ")) isReady = true;
-    else note("ortresd", `${line}\n`);
-  });
-  await until("ortresd to attach", () => attach, START_TIMEOUT_MS);
-  return { child, exited, attach, isReady: () => isReady };
-}
-
 let sessionToken;
 async function connect(origin) {
-  sessionToken ??= await issueToken(repoRoot, home, env, START_TIMEOUT_MS);
+  const t3 = options.nodeOnly ? undefined : [options.ortresd];
+  sessionToken ??= await issueToken(repoRoot, home, env, START_TIMEOUT_MS, t3);
   const ticket = await until("a WebSocket ticket", async () => {
     try {
       const response = await fetch(`${origin}/api/auth/websocket-ticket/rpc`, {
@@ -186,75 +163,40 @@ async function connect(origin) {
   return client;
 }
 
-/** A server on the one home of this run: ortresd in front of Node, or Node alone. */
-async function startServer({ withOrtresd }) {
-  const ortresd = withOrtresd ? await startOrtresd() : undefined;
+/** The server on the one home of this run: ortresd, or Node. */
+async function startServer() {
   const port = await reservePort();
   NodeFS.rmSync(NodePath.join(userdata, "server-runtime.json"), { force: true });
   const reroute = NodePath.join(repoRoot, "rust/tools/scenarios/fake-openai-reroute.mjs");
-  const node = NodeChildProcess.spawn(
-    process.execPath,
-    [
-      "--import",
-      NodeURL.pathToFileURL(reroute).href,
-      nodeBin,
-      "--base-dir",
-      home,
-      "--port",
-      String(port),
-      "--host",
-      "127.0.0.1",
-      "--no-browser",
-    ],
-    {
-      cwd: repoRoot,
-      env: {
-        ...env,
-        ...(ortresd === undefined
-          ? {}
-          : {
-              ORTRES_SIDECAR_PORT: String(ortresd.attach.internalPort),
-              ORTRES_SIDECAR_SECRET: ortresd.attach.secret,
-              ORTRES_ORTRESD_URL: ortresd.attach.ortresdUrl,
-            }),
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-      detached: NodePath.sep !== "\\",
-    },
-  );
-  const nodeExited = exitOf(node);
-  node.stdout.on("data", (data) => {
-    note("node", String(data));
-    if (ortresd?.child.stdin.writable) ortresd.child.stdin.write(data);
+  const flags = ["--base-dir", home, "--port", String(port), "--host", "127.0.0.1", "--no-browser"];
+  const [program, ...first] = options.nodeOnly
+    ? [process.execPath, "--import", NodeURL.pathToFileURL(reroute).href, nodeBin]
+    : [options.ortresd, "serve"];
+  const source = options.nodeOnly ? "node" : "ortresd";
+  const child = NodeChildProcess.spawn(program, [...first, ...flags], {
+    cwd: repoRoot,
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+    detached: NodePath.sep !== "\\",
   });
-  node.stderr.on("data", (data) => note("node stderr", String(data)));
+  const exited = exitOf(child);
+  child.stdout.on("data", (data) => note(source, String(data)));
+  child.stderr.on("data", (data) => note(`${source} stderr`, String(data)));
   const server = {
     client: undefined,
-    async killOrtresd() {
-      ortresd.child.kill("SIGKILL");
-      await within("ortresd to die", ortresd.exited);
-    },
     async stop() {
       server.client?.close();
-      killTree(node);
-      await Promise.race([nodeExited, sleep(10_000)]);
-      if (ortresd !== undefined && ortresd.child.exitCode === null) {
-        ortresd.child.stdin.end();
-        await Promise.race([ortresd.exited, sleep(10_000)]);
-        if (ortresd.child.exitCode === null) ortresd.child.kill("SIGKILL");
-      }
+      killTree(child);
+      await Promise.race([exited, sleep(10_000)]);
     },
   };
   running = server;
-  const died = nodeExited.then((code) => {
-    throw new Error(`Node ended before it was ready (${code})`);
+  const died = exited.then((code) => {
+    throw new Error(`The server ended before it was ready (${code})`);
   });
   died.catch(() => {});
   await Promise.race([waitForRuntime(home, START_TIMEOUT_MS), died]);
-  if (ortresd !== undefined) {
-    await Promise.race([until("ortresd to listen", ortresd.isReady, START_TIMEOUT_MS), died]);
-  }
   server.client = await connect(`http://127.0.0.1:${port}`);
   return server;
 }
@@ -398,19 +340,7 @@ const savedRefreshToken = () =>
     .map((record) => /"refreshToken":"([^"]+)"/u.exec(record)?.[1])
     .find((token) => token !== undefined);
 
-/**
- * A server that is killed leaves its lock, which the next one takes over once it is two minutes
- * old. Makes it that old.
- */
-function ageLock() {
-  const locks = NodeFS.readdirSync(secretsDirectory).filter((name) => name.endsWith(".bin.lock"));
-  expect("The locks of a killed server", locks.length, 1);
-  const longAgo = new Date(Date.now() - 180_000);
-  NodeFS.utimesSync(NodePath.join(secretsDirectory, locks[0]), longAgo, longAgo);
-}
-
 const front = options.nodeOnly ? "node" : "ortresd";
-const startBoth = () => startServer({ withOrtresd: !options.nodeOnly });
 let server;
 let codex;
 let ordinal = 0;
@@ -419,7 +349,7 @@ const flows = [
   [
     "sign in",
     async () => {
-      server = await startBoth();
+      server = await startServer();
       await signIn(server.client);
       expect("The sign-in is by", openai.signIns.join(), front);
     },
@@ -461,36 +391,11 @@ const flows = [
       await ended(server.client, ordinal, "interrupted");
     },
   ],
-  ...(options.nodeOnly
-    ? []
-    : [
-        [
-          "kill ortresd while it renews, and go on with Node",
-          async () => {
-            const renewal = openai.loseNextRenewal("before");
-            const asked = askForToken(codex);
-            expect("The renewal is by", await within("a renewal", renewal.entered), "ortresd");
-            await server.killOrtresd();
-            renewal.lose();
-            ageLock();
-            const token = await asked;
-            if (!openai.accessTokens.has(token)) throw new Error("The session got no token");
-            expect("The last renewal is by", openai.renewals.at(-1), "node");
-            await server.stop();
-
-            server = await startServer({ withOrtresd: false });
-            await isSignedIn(server.client);
-            codex = await send(server.client, "Say hello to Node alone");
-            await ended(server.client, ++ordinal, "completed");
-            await expectRenewedToken(codex, "node");
-          },
-        ],
-      ]),
   [
     "restart",
     async () => {
       await server.stop();
-      server = await startBoth();
+      server = await startServer();
       await isSignedIn(server.client);
       codex = await send(server.client, "Say hello after the restart");
       await ended(server.client, ++ordinal, "completed");
@@ -526,34 +431,6 @@ const flows = [
       await expectRenewedToken(codex, front);
     },
   ],
-  ...(options.nodeOnly
-    ? []
-    : [
-        [
-          "kill ortresd after OpenAI's answer, which ends the sign-in",
-          async () => {
-            const renewal = openai.loseNextRenewal("after");
-            const asked = askForToken(codex);
-            await within("a renewal", renewal.entered);
-            await server.killOrtresd();
-            renewal.lose();
-            ageLock();
-            expect("A token of the lost renewal", await asked, undefined);
-            await server.stop();
-            const [reused, ...others] = openai.problems.splice(0);
-            expect("OpenAI refused", reused, "a spent refresh token, from node");
-            expect("Other refusals", others.join(), "");
-
-            server = await startServer({ withOrtresd: false });
-            await isSignedIn(server.client, "unauthenticated");
-            await signIn(server.client);
-            expect("The sign-in is by", openai.signIns.at(-1), "node");
-            codex = await send(server.client, "Say hello after the lost renewal");
-            await ended(server.client, ++ordinal, "completed");
-            await expectRenewedToken(codex, "node");
-          },
-        ],
-      ]),
   [
     "keep every token out of output, logs and files",
     async () => {

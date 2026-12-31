@@ -14,12 +14,12 @@ use serde_json::{Value, json};
 use tokio::time::sleep;
 
 use super::discovery::{
-    AgentCommand, AgentCommandStopWatcher, CommandStop, GroupSignal, NodeRegistrations,
-    OtherServerState, PortDiscovery, SignalError, StopFailure, TerminalProcesses, WebAnswer,
+    AgentCommand, AgentCommandStopWatcher, CommandStop, GroupSignal, OtherServerState,
+    PortDiscovery, SignalError, StopFailure, WebAnswer,
 };
 use super::parse::{
     self, AGENT_THREAD_ENV, CONFIGURED_URLS_MAX_ITEMS, PREVIEW_URL_MAX_LENGTH, ProcessTable,
-    ProcessTableRow, Server, TerminalOwner, Variables,
+    ProcessTableRow, Server, Variables,
 };
 use super::rpc::{self, for_tests as rpc_for_tests};
 use super::testkit::{Host, NODE, SERVER, page, printed};
@@ -1041,54 +1041,6 @@ async fn a_stopped_server_leaves_the_list_at_once() {
     );
 }
 
-#[tokio::test(start_paused = true)]
-async fn node_registrations_replace_only_nodes_own() {
-    let (discovery, host) = lsof_host().discover();
-    let node = |pid: Option<i64>, running_agents, ended_agents| NodeRegistrations {
-        terminals: pid
-            .map(|pid| TerminalProcesses {
-                owner: TerminalOwner {
-                    thread_id: "node-thread".to_owned(),
-                    terminal_id: "node-terminal".to_owned(),
-                },
-                process_ids: vec![pid],
-            })
-            .into_iter()
-            .collect(),
-        running_agents,
-        ended_agents,
-    };
-    let thread = |servers: &[Server]| {
-        let terminal = servers.first()?.terminal.as_ref()?;
-        Some(terminal.thread_id.clone())
-    };
-    discovery.set_node_registrations(node(Some(1234), 0, 0));
-    assert_eq!(
-        thread(&discovery.scan(&[]).await).as_deref(),
-        Some("node-thread")
-    );
-    own(&discovery, &[1234]);
-    discovery.set_node_registrations(node(None, 0, 0));
-    assert_eq!(
-        thread(&discovery.scan(&[]).await).as_deref(),
-        Some("scanner-thread")
-    );
-    discovery.unregister_terminal("scanner-thread", "scanner-terminal");
-
-    let ran = host.ran("lsof");
-    discovery.scan(&[]).await;
-    assert_eq!(host.ran("lsof"), ran, "nothing can own a listener");
-    // An agent that ran and ended between two sends.
-    discovery.set_node_registrations(node(None, 0, 1));
-    discovery.scan(&[]).await;
-    discovery.scan(&[]).await;
-    assert_eq!(host.ran("lsof"), ran + 1);
-    discovery.set_node_registrations(node(None, 1, 1));
-    discovery.scan(&[]).await;
-    discovery.scan(&[]).await;
-    assert_eq!(host.ran("lsof"), ran + 3);
-}
-
 #[test]
 fn takes_the_inputs_the_contract_takes() {
     for valid in [
@@ -1183,126 +1135,6 @@ async fn a_client_reads_why_a_server_was_not_stopped() {
     assert_eq!(stop(1).await, Err(Failure::Fail(not_found)));
     assert_eq!(stop(4242).await, Ok(Value::Null));
     assert_eq!(host.signals.lock().unwrap().len(), 1);
-}
-
-/// A client connected to the internal methods over two in-memory pipes.
-fn node_client(discovery: &Arc<PortDiscovery>) -> ortres_protocol::Client {
-    use futures::channel::mpsc;
-    use ortres_protocol::{Client, ClientOptions, ServerOptions, serve_connection};
-
-    let (to_server, from_client) = mpsc::unbounded::<String>();
-    let (to_client, from_server) = mpsc::unbounded::<String>();
-    let router = Arc::new(rpc_for_tests::routes(Arc::clone(discovery)));
-    let options = ServerOptions::default();
-    tokio::spawn(serve_connection(
-        from_client.boxed(),
-        Box::pin(to_client),
-        router,
-        options,
-    ));
-    let (client, driver) = Client::connect(
-        from_server.boxed(),
-        Box::pin(to_server),
-        ClientOptions::default(),
-    );
-    tokio::spawn(driver);
-    client
-}
-
-#[tokio::test(start_paused = true)]
-async fn node_reaches_the_same_scanner() {
-    let (discovery, host) = lsof_host().discover();
-    let client = node_client(&discovery);
-    let terminals = json!([{ "threadId": "t", "terminalId": "x", "processIds": [1234] }]);
-    let register = json!({ "terminals": terminals, "runningAgents": 0, "endedAgents": 0 });
-    let registered = client
-        .call("internal.previewPorts.register", register)
-        .await;
-    assert_eq!(registered, Ok(Value::Null));
-    let scanned = client.call(
-        "internal.previewPorts.scan",
-        json!({ "configuredUrls": [] }),
-    );
-    let scanned = scanned.await.unwrap();
-    assert_eq!(
-        scanned[0]["terminal"],
-        json!({ "threadId": "t", "terminalId": "x" })
-    );
-
-    let mut retained = client.subscribe("internal.previewPorts.retain", json!({}));
-    assert_eq!(retained.next().await, Some(Ok(Value::Null)));
-    let input = json!({ "configuredUrls": [], "initialSnapshot": scanned });
-    let mut changes = client.subscribe("internal.previewPorts.subscribe", input);
-    let nothing = json!({ "terminals": [], "runningAgents": 0, "endedAgents": 0 });
-    // Subscribed before the next poll, which finds the list unchanged.
-    sleep(POLL).await;
-    let registered = client.call("internal.previewPorts.register", nothing).await;
-    assert_eq!(registered, Ok(Value::Null));
-    assert_eq!(changes.next().await, Some(Ok(json!([]))));
-
-    let stop = json!({ "pid": 1234, "port": PORT });
-    let refused = client.call("internal.previewPorts.stop", stop).await;
-    let error = json!({ "_tag": "PreviewStopLocalServerError", "reason": "not-found" });
-    assert_eq!(refused, Err(ortres_protocol::CallError::Fail(error)));
-    for (tag, payload) in [
-        ("register", json!({ "terminals": [] })),
-        ("scan", json!({ "configuredUrls": 1 })),
-        ("stop", json!({ "pid": 0, "port": 1 })),
-    ] {
-        let answer = client
-            .call(&format!("internal.previewPorts.{tag}"), payload)
-            .await;
-        assert!(
-            matches!(answer, Err(ortres_protocol::CallError::Die(_))),
-            "{tag}"
-        );
-    }
-
-    drop(changes);
-    drop(retained);
-    sleep(POLL).await;
-    own(&discovery, &[1234]);
-    let ran = host.ran("lsof");
-    sleep(PROBE_EXPIRY).await;
-    assert_eq!(
-        host.ran("lsof"),
-        ran,
-        "Node's streams keep nothing polling once they end"
-    );
-}
-
-#[test]
-fn a_server_survives_its_json() {
-    let base = Server {
-        host: "[::1]".to_owned(),
-        port: 1,
-        url: "http://[::1]:1/".to_owned(),
-        process_name: None,
-        pid: None,
-        terminal: None,
-        agent: None,
-    };
-    let owner = TerminalOwner {
-        thread_id: "t".to_owned(),
-        terminal_id: "x".to_owned(),
-    };
-    for server in [
-        base.clone(),
-        Server {
-            pid: Some(5),
-            process_name: Some("node".to_owned()),
-            terminal: Some(owner),
-            agent: Some(None),
-            ..base.clone()
-        },
-        Server {
-            agent: Some(Some("thread".to_owned())),
-            ..base
-        },
-    ] {
-        assert_eq!(Server::from_json(&server.to_json()), Some(server));
-    }
-    assert_eq!(Server::from_json(&json!({ "host": "localhost" })), None);
 }
 
 /// Counts what `signal_group` is asked for, whatever the answer.

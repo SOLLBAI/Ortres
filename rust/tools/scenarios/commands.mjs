@@ -51,7 +51,7 @@ export function requireMadeUpHome(env, tmp) {
 }
 
 /** The program and first arguments that are `t3` on this backend. */
-export function programOf({ backend, child }, repoRoot) {
+export function programOf({ backend, child }) {
   return backend === "without-node"
     ? [child.spawnfile, "--without-node"]
     : [process.execPath, nodeBin];
@@ -67,13 +67,13 @@ function messageOf({ stdout, stderr }) {
  * `t3 ...` for one server. `home: false` names no home, which is then the made-up user's own.
  * The answer has `message` in place of the two outputs where the command failed.
  */
-export function commandsOf(server, repoRoot, { home = server.home } = {}) {
+export function commandsOf(server, { home = server.home } = {}) {
   const { user, env: homes } = madeUpUser(server.tmp);
   const env = keepClosed(sanitizedEnv({ ...offlineEnv(server.tmp), ...homes, NO_COLOR: "1" }), {
     throughProxy: server.backend !== "node",
   });
   requireMadeUpHome(env, server.tmp);
-  const [program, ...first] = programOf(server, repoRoot);
+  const [program, ...first] = programOf(server);
 
   const run = async (args, { cwd = user, input = "", extra = {}, named = home } = {}) => {
     const location = named === false ? [] : ["--base-dir", named];
@@ -94,8 +94,8 @@ export function commandsOf(server, repoRoot, { home = server.home } = {}) {
       child.once("error", reject);
       child.once("close", resolve);
     }).finally(() => clearTimeout(limit));
-    // Without Node a hint names this program with its option, where Node's says `t3`.
-    const own = [`${program} --without-node`, `"${program}" --without-node`];
+    // Without Node a hint names this program, where Node's says `t3`.
+    const own = server.backend === "without-node" ? [`"${program}"`, program] : [];
     const plain = (text) =>
       own.reduce(
         (said, command) => said.replaceAll(command, "t3"),

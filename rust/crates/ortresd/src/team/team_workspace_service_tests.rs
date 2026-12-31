@@ -3,6 +3,7 @@
 //! teamLiveWork.test.ts, and what only ortresd has to hold.
 
 use super::*;
+use crate::node_calls::test_link::FakeLink as _;
 use crate::owned_tables::testing::{HEAD, TestTables, tables, tables_expecting};
 use futures::StreamExt;
 use ortres_protocol::Exit;

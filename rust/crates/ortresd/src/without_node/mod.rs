@@ -1,9 +1,7 @@
 //! `ortresd --without-node`: an Ortres home and the web app with no Node server behind them (#1454).
 //!
-//! Off unless asked for, and only a part of the server: nobody can sign in yet (#1137). It listens
-//! on this machine unless told otherwise and refuses what it cannot apply, such as a managed policy.
-//! What `proxy.rs` hands to Node goes to a listener of this process instead, so no
-//! other program can take that port and read the secret in those requests.
+//! It listens on this machine unless told otherwise and refuses what it cannot apply, such as a
+//! managed policy.
 
 mod access_feed;
 pub mod acp_registry_answers;
@@ -79,8 +77,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, anyhow, bail};
-use axum::Router;
-use axum::middleware::from_fn_with_state;
 use futures::stream;
 use futures::{FutureExt as _, StreamExt as _};
 use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::{
@@ -103,7 +99,6 @@ use ortres_shared::shell::resolve_command_path::{SpawnCommandOptions, resolve_sp
 use ortres_store::database_storage::{BoxFuture, ServerRestart};
 use ortres_store::migrations::LATEST_MIGRATION_ID;
 use serde_json::{Value, json};
-use tokio::net::TcpListener;
 use tokio::sync::{Notify, oneshot, watch};
 
 use self::acp_registry_catalog::{AgentRuntimes, Catalog};
@@ -123,6 +118,7 @@ use crate::auth_mtls_pki::ensure_local_mtls_pki::{EnsureLocalMtlsPkiHost, ensure
 use crate::auth_server_secret_store::{ServerSecretStore, chmod};
 use crate::database_storage_host::{Activation, DATABASE_STORAGE};
 use crate::device_test_host::DeviceTestHost;
+use crate::listen::{Listen, TlsFiles};
 use crate::marketplace::catalog::product_template_instructions::MARKETPLACE_CATALOG;
 use crate::milestones::orchestration_milestones;
 use crate::no_copy_on_write::mark_no_copy_on_write;
@@ -136,7 +132,6 @@ use crate::provider::provider_instance_registry::Scope;
 use crate::resource_monitor::desktop_host_channel::record_desktop_host_sample_health::DesktopHostChannel;
 use crate::resource_monitor::resource_monitor::bridge::{RESOURCES, own_binary, own_sampler};
 use crate::resource_monitor::resource_monitor_binary::ResourceMonitorBinary;
-use crate::scheduled_tasks::webhook_route;
 use crate::server_ownership::{
     AcquireServerOwnershipError, OwnershipHostProcess, ServerOwnership, acquire_server_ownership,
     is_state_dir_owned,
@@ -144,16 +139,17 @@ use crate::server_ownership::{
 use crate::server_settings_codec::patch::decode_server_patch;
 use crate::server_update_settings::Update;
 use crate::service_launcher::trial_server;
-use crate::sidecar::{Listen, TlsFiles};
 use crate::source_control::source_control_definitions::source_control_definitions;
 use crate::speech::cloud_speech::{self, CloudSpeech};
 use crate::subscribe_server_config::{KEYBINDINGS_CHANGES, SETTINGS_CHANGES};
 use crate::terminal_without_node::{self, Devices};
 use crate::texts_without_node::{self, GetWriter, Writer};
 use crate::watch_directory_replacements::AbortOnDrop;
-use crate::{forge_without_node, git_without_node, process_runner, provider_sign_in, shutdown};
+use crate::{
+    forge_without_node, git_without_node, process_runner, provider_sign_in, proxy, shutdown,
+};
 
-/// Has to come first, so that no command of Node's can carry it by chance.
+/// Has no effect. Installed shims, services and launch agents name it, always first.
 pub const ARGUMENT: &str = "--without-node";
 /// For the providers' programs to end.
 const CLOSE_WAIT: Duration = Duration::from_secs(5);
@@ -162,12 +158,13 @@ const CLOSE_WAIT: Duration = Duration::from_secs(5);
 const AFTER_THREADS: Duration = Duration::from_millis(1250);
 const AFTER_PROVIDERS: Duration = Duration::from_millis(750);
 
-/// `argv` starts with [`ARGUMENT`]. Returns the exit code.
+/// `argv` may start with [`ARGUMENT`]. Returns the exit code.
 pub fn main(argv: Vec<String>) -> i32 {
     let launcher = Launcher::of_this_process();
     // Held until nothing of this server writes any more.
     let mut held = None;
-    let given = Given::parse(argv.into_iter().skip(1), host_process::environment());
+    let named = usize::from(argv.first().is_some_and(|first| first == ARGUMENT));
+    let given = Given::parse(argv.into_iter().skip(named), host_process::environment());
     let result = given.and_then(|given| {
         let runtime = crate::runtime()?;
         let serving = crate::close_agents_after(run(&given, launcher, &mut held));
@@ -778,35 +775,24 @@ async fn own_settings(
     Ok((settings, credentials, devices, (desktop, shell, watches)))
 }
 
-/// Opens the public listener, with the web app where `proxy.rs` expects Node. Returns its address.
+/// Opens the public listener, with the web app behind the other routes. Returns its address.
 async fn serve(
     listen: &Listen,
     static_dir: Option<PathBuf>,
     prepared: &mut crate::Prepared,
 ) -> anyhow::Result<SocketAddr> {
-    stand_in_nodes_place(listen, static_dir, prepared).await?;
-    let addresses = crate::serve(listen, prepared).await?;
+    let web = web_of(listen, static_dir)?;
+    let addresses = crate::serve(listen, prepared, web).await?;
     crate::http_without_node::live::listens_on(&addresses);
     addresses.first().copied().context("no public listener")
 }
 
-async fn stand_in_nodes_place(
-    listen: &Listen,
-    static_dir: Option<PathBuf>,
-    prepared: &mut crate::Prepared,
-) -> anyhow::Result<()> {
-    let in_nodes_place = TcpListener::bind("127.0.0.1:0").await?;
-    prepared.internal_port = in_nodes_place.local_addr()?.port();
-    prepared.socket = crate::socket::Behind::Nothing;
+fn web_of(listen: &Listen, static_dir: Option<PathBuf>) -> anyhow::Result<proxy::Web> {
     let hooks = Arc::new(work_start::webhook_route(Path::new(&listen.secrets_dir))?);
-    let app = Router::new()
-        .fallback(web_app::answer)
-        .with_state(Arc::new(web_app::WebApp::open(static_dir)))
-        .layer(from_fn_with_state(hooks, webhook_route::layer));
-    prepared
-        .servers
-        .spawn(axum::serve(in_nodes_place, app).into_future());
-    Ok(())
+    Ok(proxy::Web {
+        app: Arc::new(web_app::WebApp::open(static_dir)),
+        hooks,
+    })
 }
 
 /// A machine without a Git has the bare name, as with Node: each use fails, and the threads, the
@@ -878,38 +864,35 @@ async fn prepare_home(
         ensure_certificates(files, host, text(&mtls_dir)?).await?;
     }
     let git = resolve_spawn_command("git", &[], &SpawnCommandOptions::default());
-    // The same line Node sends, so that what is left out here reads as it does from an older Node.
-    let listen = json!({
-        "host": host,
-        "port": port,
-        "privateNetworkOnly": options.private_network_only,
-        "mtls": options.mtls.is_some(),
-        "tls": options.mtls.as_ref().map(|files| json!({
-            "certPath": files.cert_path,
-            "keyPath": files.key_path,
-            "caPath": files.ca_path,
-        })),
-        "homeDir": host_process::home_directory(),
-        "stateDir": text(&state_dir)?,
-        "secretsDir": text(&secrets_dir)?,
-        "mtlsDir": text(&mtls_dir)?,
-        "dbPath": text(&database)?,
-        "migrationHead": LATEST_MIGRATION_ID,
-        "gitCommand": git_command(git),
-        "collationLocale": facts::collation_locale(),
-        "managedPolicy": false,
-        "marketplaceLibraryDir": text(&base_dir.join("library"))?,
-        "marketplaceCatalog": MARKETPLACE_CATALOG.as_slice(),
-        "cwd": text(&options.cwd)?,
-        "serverSelfUpdate": if options.is_supervised {
-            json!("boot-service")
-        } else {
-            Value::Null
+    let mut server_facts = facts::server_facts(options);
+    server_facts["serverSelfUpdate"] = if options.is_supervised {
+        json!("boot-service")
+    } else {
+        Value::Null
+    };
+    Ok(Listen {
+        host: Some(host.to_owned()),
+        port,
+        private_network_only: options.private_network_only,
+        mtls: options.mtls.is_some(),
+        tls: options.mtls.clone(),
+        home_dir: host_process::home_directory(),
+        state_dir: text(&state_dir)?.to_owned(),
+        secrets_dir: text(&secrets_dir)?.to_owned(),
+        mtls_dir: text(&mtls_dir)?.to_owned(),
+        db_path: text(&database)?.to_owned(),
+        migration_head: LATEST_MIGRATION_ID,
+        git_command: Some(git_command(git)),
+        collation_locale: facts::collation_locale(),
+        managed_policy: false,
+        marketplace: crate::marketplace::Marketplace {
+            library_dir: text(&base_dir.join("library"))?.to_owned(),
+            catalog: Some(MARKETPLACE_CATALOG.to_vec()),
         },
-        "serverFacts": facts::server_facts(options),
-    });
-    Listen::parse(&format!("ORTRES_SIDECAR_LISTEN {listen}"))
-        .context("ortresd does not read its own listen line")
+        cwd: Some(text(&options.cwd)?.to_owned()),
+        no_self_update: !options.is_supervised,
+        server_facts: Some(server_facts),
+    })
 }
 
 fn ownership_host() -> (OwnershipHostProcess, process_runner::ProcessRunner) {

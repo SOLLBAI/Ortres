@@ -261,9 +261,9 @@ impl Updates {
         let mut again = 0;
         loop {
             match self.node.call(FINISH, finished.clone(), WAIT).await {
-                Err(
-                    NodeCallError::NotConnected | NodeCallError::Busy | NodeCallError::Disconnected,
-                ) if again < FINISH_AGAIN_TIMES => {
+                Err(NodeCallError::NotConnected | NodeCallError::Disconnected)
+                    if again < FINISH_AGAIN_TIMES =>
+                {
                     again += 1;
                     tokio::time::sleep(self.finish_again_every).await;
                 }
@@ -282,7 +282,7 @@ impl Updates {
         let mut answer = match self.renewing(&lease_id, start).await {
             Ok(answer) => answer,
             // Node did not take the update up.
-            Err(NodeCallError::NotConnected | NodeCallError::Busy | NodeCallError::Failed(_)) => {
+            Err(NodeCallError::NotConnected | NodeCallError::Failed(_)) => {
                 return Err(if self.installations.active_keys().is_empty() {
                     hand_back_because(HandBack::NodeCall)
                 } else {

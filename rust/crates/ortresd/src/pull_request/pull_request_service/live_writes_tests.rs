@@ -169,22 +169,10 @@ async fn a_write_the_host_breaks_off_is_neither_repeated_nor_handed_back() {
 }
 
 #[tokio::test]
-async fn what_ortresd_does_not_answer_goes_back_to_node_unasked() {
-    let elsewhere = server_with("https://gitlab.com/acme/web.git", None).await;
-    let alone = server_with(
-        "https://github.com/acme/web.git",
-        Some(Arc::new(NodeCalls::default())),
-    )
-    .await;
+async fn a_body_its_schema_refuses_is_handed_back_before_anything_is_asked() {
     let here = server().await;
     for (method, _) in RECORDED {
-        let payload = cases(method).remove(0)["payload"].take();
-        assert_eq!(
-            elsewhere.call(method, payload.clone()).await,
-            Err(hand_back())
-        );
-        assert_eq!(alone.call(method, payload).await, Err(hand_back()));
-        // Not a pull request number, which Node refuses in its own words.
+        // Not a pull request number.
         let malformed = here.call(method, json!({ "number": "7" })).await;
         assert_eq!(malformed, Err(hand_back()), "{method}");
     }
@@ -214,10 +202,8 @@ async fn what_ortresd_does_not_answer_goes_back_to_node_unasked() {
             "{method}"
         );
     }
-    for server in [&elsewhere, &alone, &here] {
-        assert_eq!(lock(&server.asked).len(), 0);
-        assert_eq!(lock(&server.told).len(), 0);
-    }
+    assert_eq!(lock(&here.asked).len(), 0);
+    assert_eq!(lock(&here.told).len(), 0);
 }
 
 #[tokio::test]

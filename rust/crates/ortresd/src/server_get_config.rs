@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::OnceCell;
 
 use crate::agent_sessions::SettingsSource;
+use crate::listen::Listen;
 use crate::methods::{hand_back, require_scope};
 use crate::project::node_projects::{NodeProjectFolders, Sources};
 use crate::server_config_parts::{
@@ -21,7 +22,6 @@ use crate::server_config_parts::{
 };
 use crate::server_keybindings::KEYBINDINGS_STATE;
 use crate::server_settings::{GET_SETTINGS, SettingsClient, ask_owner, get_settings};
-use crate::sidecar::Listen;
 
 pub const SERVER_GET_CONFIG: &str = "server.getConfig";
 /// Node's answer to `OrtresdServerConfig.makeHandlers`.

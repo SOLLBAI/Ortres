@@ -3,8 +3,7 @@ import * as NodePath from "node:path";
 
 import { createProject, launchThread, makeIds } from "./flows.mjs";
 import { createPathMask, makeGitRepository, sleep } from "./harness.mjs";
-import { AGENT, call, door, holderProvider, noteNodeCalls } from "./mcp-endpoint-flow.mjs";
-import { wordedHere } from "./mcp-protocol-flow.mjs";
+import { AGENT, call, door, holderProvider } from "./mcp-endpoint-flow.mjs";
 
 const WAIT_MS = 30_000;
 /** The random part of an attachment's name. */
@@ -41,7 +40,6 @@ function plantBrowser(repoRoot, home, executable) {
  */
 export const mcpHtmlToolsFlow = {
   name: "mcp-html-tools",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const browser = process.env.ORTRES_TEST_HEADLESS_SHELL;
     const ids = makeIds();
@@ -54,11 +52,9 @@ export const mcpHtmlToolsFlow = {
         files = {
           door: NodePath.join(folder, "door.json"),
           release: NodePath.join(folder, "release"),
-          inNode: NodePath.join(folder, "node-calls.txt"),
         };
         if (browser) plantBrowser(repoRoot, NodePath.join(folder, "home"), browser);
         return {
-          env: noteNodeCalls(files.inNode),
           settings: {
             projectSettingsFolded: true,
             defaultModelSelection: AGENT,
@@ -69,27 +65,14 @@ export const mcpHtmlToolsFlow = {
     });
     const { client } = server;
     const userdata = NodePath.join(server.home, "userdata");
-    const hasNode = server.backend !== "without-node";
-    const takenOver =
-      hasNode &&
-      server.backend !== "node" &&
-      NodeFS.existsSync(NodePath.join(userdata, "orchestration-backups", "current.json"));
     const mask = createPathMask([["TMP", server.tmp]]);
     const even = (value) => JSON.parse(mask(JSON.stringify(value)).replaceAll(PAGE_ID, "<PAGE>"));
-    const misplaced = [];
     let requests = 0;
 
-    /** One `tools/call`. `node`: ortresd leaves it to Node. */
-    const ask = async (who, name, args, as, node = false) => {
+    /** One `tools/call`. */
+    const ask = async (who, name, args, as) => {
       const id = ++requests;
       const answer = await who.session.post(call(id, name, args));
-      const reached =
-        NodeFS.existsSync(files.inNode) &&
-        NodeFS.readFileSync(files.inNode, "utf8").includes(`${who.session.id} ${id} `);
-      const goesToNode = takenOver ? node && !wordedHere(answer.body) : hasNode;
-      if (reached !== goesToNode) {
-        misplaced.push(`${as} (${who.name}): answered by ${reached ? "Node" : "ortresd"}`);
-      }
       // STATUS_BREAKPOINT, with which Chrome gives up when its sandbox may not start.
       if (answer.body.includes("exit code 2147483651")) {
         throw new Error(
@@ -220,10 +203,5 @@ export const mcpHtmlToolsFlow = {
       NodeFS.writeFileSync(files.release, "");
       await server.stop();
     }
-    // Were the witness to see nothing, ortresd would seem to have answered everything.
-    if (server.backend === "node" && misplaced.length > 0) {
-      throw new Error(`The witness missed calls: ${misplaced.join("; ")}`);
-    }
-    record("calls that ran in the wrong server", misplaced);
   },
 };

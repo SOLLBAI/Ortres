@@ -129,11 +129,6 @@ pub trait Lease: Send {
 
 /// What Node still owns around this method.
 pub trait PreparePullRequestInputs: Send + Sync {
-    /// Whether this process answers in place of Node.
-    fn answers_here(&self) -> bool {
-        false
-    }
-
     /// `assertCheckoutIdle` of `sharedCheckoutGuard.ts`; a hand-back where it does not pass.
     fn assert_checkout_idle<'a>(
         &'a self,
@@ -1097,12 +1092,6 @@ async fn prepare(
     };
     let root = canonicalize_existing_path(&cwd);
     let handle = (services.providers.resolve_handle(&cwd, None).await).map_err(provider_failure)?;
-    // As `git.resolvePullRequest`: only what Node remembers of an unclaimed server is current.
-    if !services.inputs.answers_here()
-        && (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown")
-    {
-        return Err(hand_back_because(HandBack::Unsupported));
-    }
     // Asked before anything is written, so Node can still answer the whole request.
     let mut plan = PullRequestWorktreePlan::default();
     if !input.local {

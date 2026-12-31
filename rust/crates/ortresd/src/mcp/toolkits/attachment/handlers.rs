@@ -39,9 +39,6 @@ pub trait AttachmentSends: Send + Sync {
         &'a self,
         input: &'a ThreadManagementSendInput,
     ) -> BoxFuture<'a, Result<ThreadManagementSendResult, ThreadMessageIntakeError>>;
-
-    /// Whether every document of the send has its text, which only Node extracts.
-    fn has_texts(&self, send: &Value) -> bool;
 }
 
 impl AttachmentSends for RunningThreads {
@@ -50,10 +47,6 @@ impl AttachmentSends for RunningThreads {
         input: &'a ThreadManagementSendInput,
     ) -> BoxFuture<'a, Result<ThreadManagementSendResult, ThreadMessageIntakeError>> {
         self.files.intake.send_to_thread(input).boxed()
-    }
-
-    fn has_texts(&self, send: &Value) -> bool {
-        self.files.has_texts(send)
     }
 }
 
@@ -89,8 +82,6 @@ pub struct AttachmentTools {
     /// `ServerConfig.attachmentsDir` is `attachments` under it.
     pub state_dir: PathBuf,
     pub secrets_dir: PathBuf,
-    /// Whether Node may have prepared an upload that is unknown here.
-    pub node_prepares: bool,
 }
 
 /// The caller that prepared a pending upload, and when.
@@ -136,7 +127,6 @@ fn answer(call: ToolCall, tool: &'static str) -> BoxFuture<'static, ToolOutcome>
             teams: Arc::new(StoredTeams(store)),
             state_dir: PathBuf::from(&call.host.state_dir),
             secrets_dir,
-            node_prepares: !call.host.node.answers_here(),
         };
         run(services, tool, call.scope, call.arguments).await
     }
@@ -347,9 +337,6 @@ async fn discard(
     {
         let uploads = UPLOADS.lock().unwrap_or_else(PoisonError::into_inner);
         let upload = uploads.get(attachment_id);
-        if upload.is_none() && services.node_prepares {
-            return Err(Stop::ToNode);
-        }
         if upload.is_none_or(|upload| upload.owner != upload_owner(scope)) {
             return Err(refused(
                 "invalid_request",
@@ -421,12 +408,6 @@ async fn send(
         ));
     }
     let attachments = resolve_references(attachments, &records.messages)?;
-    if !services
-        .intake
-        .has_texts(&json!({ "attachments": attachments }))
-    {
-        return Err(Stop::ToNode);
-    }
     let command_id = new_command_id();
     let input = ThreadManagementSendInput {
         project_id: thread["projectId"]

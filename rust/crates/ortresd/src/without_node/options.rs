@@ -17,12 +17,12 @@ use serde_json::{Map, Value};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 use tracing::level_filters::LevelFilter;
 
-use super::{ARGUMENT, text};
+use super::text;
 use crate::forge::source_control_github::server_git_hub_credentials::Redacted;
 use crate::forge::tailscale::tailscale::DEFAULT_TAILSCALE_SERVE_PORT;
+use crate::listen::TlsFiles;
 use crate::net::resolve_local_origin;
 use crate::resource_monitor::desktop_host_channel::host_descriptor::open_desktop_host;
-use crate::sidecar::TlsFiles;
 
 /// `DEFAULT_PORT` of config.ts.
 pub const DEFAULT_PORT: u16 = 3773;
@@ -199,7 +199,7 @@ impl Given {
             }
             let long = arg
                 .strip_prefix("--")
-                .with_context(|| format!("{ARGUMENT} does not know {arg}"))?;
+                .with_context(|| format!("ortresd does not know {arg}"))?;
             let (name, inline) = match long.split_once('=') {
                 Some((name, value)) => (name, Some(value.to_owned())),
                 None => (long, None),
@@ -228,14 +228,14 @@ impl Given {
                 }
                 (name, "false".to_owned())
             } else {
-                bail!("{ARGUMENT} does not know --{name}");
+                bail!("ortresd does not know --{name}");
             };
             if flags.insert(name.to_owned(), value).is_some() {
                 bail!("--{name} was given more than once");
             }
         }
         if operands.len() > 1 {
-            bail!("{ARGUMENT} takes one working folder");
+            bail!("ortresd takes one working folder");
         }
         Ok(Self {
             flags,
@@ -345,7 +345,7 @@ impl Given {
             .filter(|folder| !folder.trim().is_empty())
             .or(envelope.home.as_deref())
             .filter(|folder| !folder.trim().is_empty())
-            .with_context(|| format!("{ARGUMENT} needs --base-dir"))?;
+            .with_context(|| "ortresd needs --base-dir".to_string())?;
         let host = self
             .flag("host")
             .or_else(|| self.variable("ORTRES_HOST"))

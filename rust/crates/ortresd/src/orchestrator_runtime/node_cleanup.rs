@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 //! `ResourceOwners` of the orchestrator. Which process holds a terminal, a tab or a device is
 //! Node's to know, so Node's own services close them (apps/server/src/ortresd/OrtresdThreadCleanup.ts).
 
@@ -81,6 +79,7 @@ impl ResourceOwners for NodeCleanup {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use crate::node_calls::test_link::FakeLink as _;
     use futures::StreamExt as _;
     use ortres_protocol::message::Exit;
     use pretty_assertions::assert_eq;

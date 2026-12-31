@@ -3,7 +3,6 @@
 //! `layer` is `GitHubAppSignIn::make`. HTTP, clock and sleep are passed in.
 //! `through_node` leaves the refresh, and every write of a session, to the Node server, as ortresd
 //! must.
-#![allow(dead_code)]
 
 use super::server_git_hub_rest::{self, HttpRequest};
 use crate::node_calls::{NodeCallError, NodeCalls};
@@ -353,7 +352,6 @@ impl ThroughNode {
             .map_err(|error| {
                 failed(match error {
                     NodeCallError::NotConnected => "the Node server is not connected",
-                    NodeCallError::Busy => "the Node server is busy",
                     NodeCallError::Disconnected => "the Node server disconnected",
                     NodeCallError::TimedOut => "the Node server did not answer in time",
                     NodeCallError::Failed(_) => "the Node server could not read the sign-in",
@@ -951,6 +949,7 @@ mod tests {
 
     use super::*;
     use crate::node_calls::ChunkStream;
+    use crate::node_calls::test_link::FakeLink as _;
     use futures::{FutureExt, StreamExt};
     use ortres_protocol::Exit;
     use std::sync::atomic::{AtomicU64, Ordering};

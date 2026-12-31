@@ -10,7 +10,6 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeReadline from "node:readline";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
@@ -92,29 +91,6 @@ const registryValue = (name: string): string | undefined => {
   return powershell(script, { ORTRES_KEY: key, ORTRES_NAME: name }) || undefined;
 };
 
-/** Starts ortresd as `t3` does and checks the version it says; it ends with its stdin. */
-async function whileOrtresdRuns(versionFolder: string, check: () => void) {
-  const program = NodePath.join(versionFolder, "ortresd/ortresd.exe");
-  const child = NodeChildProcess.spawn(program, ["--attach"], {
-    stdio: ["pipe", "pipe", "inherit"],
-  });
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  try {
-    for await (const line of NodeReadline.createInterface({ input: child.stdout })) {
-      const { version } = JSON.parse(line.replace("ORTRESD_ATTACH ", "")) as { version: string };
-      NodeAssert.deepEqual(readJson(NodePath.join(versionFolder, "ortresd/ortresd-version.json")), {
-        version,
-      });
-      check();
-      break;
-    }
-  } finally {
-    child.stdin.end();
-    await Promise.race([exited, NodeTimersPromises.setTimeout(20_000, undefined, { ref: false })]);
-    child.kill();
-  }
-}
-
 /** Every process whose program is in the installed copy, by its id. */
 function runningPrograms(root: string): ReadonlyMap<number, string> {
   const script =
@@ -137,6 +113,22 @@ async function until(what: string, timeout: number, done: () => boolean) {
   while (!done()) {
     NodeAssert.ok(performance.now() < deadline, `waited too long for ${what}`);
     await NodeTimersPromises.setTimeout(500);
+  }
+}
+
+/** Starts the installed ortresd with a data folder of its own and ends it after `check`. */
+async function whileOrtresdRuns(versionFolder: string, home: string, check: () => void) {
+  const program = NodePath.join(versionFolder, "ortresd/ortresd.exe");
+  const options = ["serve", "--base-dir", home, "--host", "127.0.0.1", "--no-browser"];
+  const child = NodeChildProcess.spawn(program, options, { stdio: "ignore" });
+  const exited = new Promise((resolve) => child.once("exit", resolve));
+  try {
+    const runtime = NodePath.join(home, "userdata/server-runtime.json");
+    await until("ortresd", SERVER_TIMEOUT_MS, () => NodeFS.existsSync(runtime));
+    check();
+  } finally {
+    child.kill();
+    await Promise.race([exited, NodeTimersPromises.setTimeout(20_000, undefined, { ref: false })]);
   }
 }
 
@@ -169,7 +161,8 @@ async function checkApp(root: string, versionFolder: string, home: string) {
   const address = NodePath.join(home, "app.json");
   const names = () => [...runningPrograms(versionFolder).values()].toSorted();
   const rootNames = () => [...runningPrograms(root).values()].toSorted();
-  const nothingIsLeft = () => until("every program to end", STOP_TIMEOUT_MS, () => !rootNames().length);
+  const nothingIsLeft = () =>
+    until("every program to end", STOP_TIMEOUT_MS, () => !rootNames().length);
 
   /** The app's process id once it is connected to its server, or undefined if it ended before. */
   const start = async (options: ReadonlyArray<string>): Promise<number | undefined> => {
@@ -377,7 +370,7 @@ async function checkInstall(installer: string, version: string) {
   }
 
   console.log("Neither an install nor an uninstall touches a version that runs");
-  await whileOrtresdRuns(versionFolder, () => {
+  await whileOrtresdRuns(versionFolder, NodePath.join(temp, "home-running"), () => {
     NodeAssert.notEqual(runNsis(installer, `/S /D=${root}`), 0);
     // `_?=` keeps the uninstaller in place, so that its answer can be read.
     NodeAssert.notEqual(runNsis(uninstaller, `/S _?=${root}`), 0);
@@ -414,11 +407,9 @@ const { values } = NodeUtil.parseArgs({
 const outputDir = NodePath.resolve(values["output-dir"]);
 const packageDir = NodePath.join(outputDir, "package");
 NodeAssert.deepEqual(checkPackage(packageDir), []);
-const {
-  version,
-  arch,
-  updates,
-} = readJson(NodePath.join(packageDir, PACKAGE_FILE)) as NativePackage;
+const { version, arch, updates } = readJson(
+  NodePath.join(packageDir, PACKAGE_FILE),
+) as NativePackage;
 for (const program of signableFiles(packageDir)) {
   // The runner has this library, and a fresh Windows does not: the program would not start there.
   const needsRuntime = NodeFS.readFileSync(program).includes("VCRUNTIME140");

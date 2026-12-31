@@ -107,15 +107,6 @@ where
             .map_err(|_| E2eeError::Closed)
     }
 
-    pub async fn close(mut self) {
-        match self.failure {
-            Some(error) => refuse(&mut self.socket, error).await,
-            None => {
-                let _ = self.socket.send(Message::Close(None)).await;
-            }
-        }
-    }
-
     /// Ends the socket with the code Node uses: for what the client did wrong, or else for a
     /// session that is over.
     pub async fn end(mut self) {

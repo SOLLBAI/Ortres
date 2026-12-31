@@ -5,10 +5,11 @@ import * as NodePath from "node:path";
 
 import { authClient } from "./auth-requests.mjs";
 import { commandsOf } from "./commands.mjs";
-import { makeGitRepository, unwrapExit } from "./harness.mjs";
+import { makeGitRepository, sleep, unwrapExit } from "./harness.mjs";
 import { expect, expectEqual } from "./thread-flows.mjs";
 
 const REPLAY = ["--provider", "devReplay", "--model"];
+const ITEMS_OF_THREE_RUNS = 10;
 const NIGHTFALL =
   '{"name":"Nightfall","appearance":"dark","canvas":"#1a1b26","accent":"#7aa2f7"}\n';
 
@@ -27,7 +28,8 @@ async function projectOf(client, id) {
       "orchestration.subscribeShell",
       {},
       (item) => {
-        if (item.kind !== "snapshot") return;
+        // A second one, with these roots, holds only the projects whose repository is known now.
+        if (item.kind !== "snapshot" || item.resolvedRepositoryIdentityRoots) return;
         found = item.snapshot.projects.find((project) => project.id === id);
         subscription.interrupt();
         resolve();
@@ -42,8 +44,8 @@ async function projectOf(client, id) {
 
 const project = {
   name: "command-project",
-  async run({ backend, client, repoRoot }, record) {
-    const t3 = commandsOf(backend, repoRoot);
+  async run({ backend, client }, record) {
+    const t3 = commandsOf(backend);
     const folder = makeGitRepository(NodePath.join(backend.tmp, "command-project"));
     const other = NodePath.join(backend.tmp, "command-project-docs");
     NodeFS.mkdirSync(other, { recursive: true });
@@ -63,10 +65,22 @@ const project = {
   },
 };
 
+/** The thread once each run has its checkpoint, which follows after `--wait` has returned. */
+async function shownWithCheckpoints(t3, threadId) {
+  const show = () => t3.json(["thread", "show", threadId, "--json"]);
+  let shown = await show();
+  const deadline = Date.now() + 20_000;
+  while (shown.thread.itemCount < ITEMS_OF_THREE_RUNS && Date.now() < deadline) {
+    await sleep(100);
+    shown = await show();
+  }
+  return shown;
+}
+
 const thread = {
   name: "command-thread",
-  async run({ backend, repoRoot }, record) {
-    const t3 = commandsOf(backend, repoRoot);
+  async run({ backend }, record) {
+    const t3 = commandsOf(backend);
     const folder = makeGitRepository(NodePath.join(backend.tmp, "command-thread"));
     const { id: projectId } = await addProject(t3, folder);
     const inFolder = { cwd: folder };
@@ -94,7 +108,7 @@ const thread = {
       );
       record("show", await t3.ok(["thread", "show", first.threadId]));
       record("showLast", await t3.ok(["thread", "show", first.threadId, "--messages", "1"]));
-      record("showJson", await t3.json(["thread", "show", first.threadId, "--json"]));
+      record("showJson", await shownWithCheckpoints(t3, first.threadId));
 
       const asking = [...start, "Ask me", ...REPLAY, "question", "--wait"];
       const waits = await t3.ended(2, [...asking, "--json"]);
@@ -122,8 +136,8 @@ const thread = {
 
 const theme = {
   name: "command-theme",
-  async run({ backend, client, repoRoot }, record) {
-    const t3 = commandsOf(backend, repoRoot);
+  async run({ backend, client }, record) {
+    const t3 = commandsOf(backend);
     const userdata = NodePath.join(backend.home, "userdata");
     const file = NodePath.join(t3.user, "nightfall.json");
     const published = NodePath.join(userdata, "themes", "nightfall.json");
@@ -154,8 +168,8 @@ const theme = {
 
 const status = {
   name: "command-status",
-  async run({ backend, repoRoot }, record) {
-    const t3 = commandsOf(backend, repoRoot);
+  async run({ backend }, record) {
+    const t3 = commandsOf(backend);
     const json = ["status", "--json"];
     record("text", await t3.ok(["status"]));
     record("json", await t3.json(json));
@@ -169,7 +183,7 @@ const status = {
 const pair = {
   name: "command-pair",
   async run({ backend, repoRoot }, record) {
-    const t3 = commandsOf(backend, repoRoot);
+    const t3 = commandsOf(backend);
     const { exchange } = authClient(backend, repoRoot, record);
     const label = "Scenario phone";
     const printed = await t3.ok(["pair", "--label", label, "--scope", "orchestration:read"]);
@@ -201,8 +215,8 @@ const pair = {
 
 const environment = {
   name: "command-environment",
-  async run({ backend, client, repoRoot, startPeer }, record) {
-    const t3 = commandsOf(backend, repoRoot);
+  async run({ backend, client, startPeer }, record) {
+    const t3 = commandsOf(backend);
     const allow = async (server, linkedEnvironmentsEnabled) =>
       unwrapExit(
         await server.request("server.updateSettings", { patch: { linkedEnvironmentsEnabled } }),
@@ -216,7 +230,7 @@ const environment = {
     try {
       await allow(client, true);
       await allow(peer.client, true);
-      const there = commandsOf(peer, repoRoot);
+      const there = commandsOf(peer);
       const { credential } = await there.json(["auth", "pairing", "create", "--json"]);
       const link = ["environment", "link", peer.origin, "--access", "read-only"];
       const linked = await t3.ok([...link, "--pairing-code", credential]);
@@ -250,8 +264,8 @@ const environment = {
 /** Neither program is a standalone `t3`, so it only says so: nothing is installed. */
 const install = {
   name: "command-install",
-  async run({ backend, repoRoot }, record) {
-    const t3 = commandsOf(backend, repoRoot, { home: false });
+  async run({ backend }, record) {
+    const t3 = commandsOf(backend, { home: false });
     // Node keeps its compiled code in the user's cache folder.
     const files = () =>
       NodeFS.readdirSync(t3.user, { recursive: true })

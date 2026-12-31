@@ -25,7 +25,6 @@ use ortres_orchestration::thread_settlement_service::{
 use ortres_orchestration::usage_limit_recovery_worker::UsageLimitRecoveryWorker;
 use ortres_orchestration::worktree_branch_sync::WorktreeBranchSync;
 use ortres_provider::provider_core::server_random_uuid::random_uuid_v4;
-use serde_json::Value;
 use tokio::task::JoinSet;
 
 use super::background::{
@@ -58,17 +57,10 @@ pub struct RunningReactors {
     _compaction: IdleCompactionService,
     _questions: DelegatedTaskQuestionReactor,
     _watches: PullRequestWatchReactor,
-    syncs: PullRequestSyncReactor,
+    _syncs: PullRequestSyncReactor,
     _settlement: ThreadSettlementServiceV2,
     _limit_recovery: Box<dyn Send>,
     _loops: JoinSet<()>,
-}
-
-impl RunningReactors {
-    /// `PullRequestSyncReactor.requestSync` of a `ThreadPullRequestKey`.
-    pub fn sync_pull_request(&self, key: &Value) {
-        self.syncs.request_sync(key);
-    }
 }
 
 /// Call it inside a tokio runtime, after `OrchestrationRuntime::start`. It asks Node for the
@@ -178,7 +170,7 @@ pub async fn start(
         _compaction: compaction,
         _questions: questions,
         _watches: watches,
-        syncs,
+        _syncs: syncs,
         _settlement: settlement,
         _limit_recovery: limit_recovery,
         _loops: loops,

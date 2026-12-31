@@ -215,28 +215,10 @@ pub(crate) fn failure(error: &AcpRegistryOperationError) -> Failure {
     serde_json::to_value(error).map_or_else(|_| hand_back_because(HandBack::Other), Failure::Fail)
 }
 
-/// The failure of an agent that was asked to change nothing: Node words one that did not come from
-/// the agent's own answer, such as a process that would not start, where there is one.
-fn read_failure(node: &NodeCalls, error: &AcpRegistryOperationError) -> Failure {
-    let answered = error
-        .cause
-        .as_ref()
-        .is_none_or(|cause| cause["name"] == "AcpRequestError");
-    if answered || node.answers_here() {
-        failure(error)
-    } else {
-        hand_back_because(HandBack::Io)
-    }
-}
-
-/// For a change of a session that did not get its turn. Node waits for one as long as it takes.
-pub(crate) fn no_turn(node: &NodeCalls, reason: &str) -> Failure {
-    if node.answers_here() {
-        let message = "Another change of an agent's sessions is still running. Try again later.";
-        refusal(reason, message)
-    } else {
-        hand_back_because(HandBack::Lease)
-    }
+/// For a change of a session that did not get its turn.
+pub(crate) fn no_turn(reason: &str) -> Failure {
+    let message = "Another change of an agent's sessions is still running. Try again later.";
+    refusal(reason, message)
 }
 
 /// `acpManagementInstance`: the driver, and what the last probe found the agent can do.
@@ -424,14 +406,10 @@ impl AcpManagement {
     ) -> Result<T, Failure> {
         let answer = self.node.call(tag, payload, timeout).await;
         let mut answer = answer.map_err(|_| {
-            if self.node.answers_here() {
-                refusal(
-                    "probe_failed",
-                    "The ACP agent was not ready in time. Try again.",
-                )
-            } else {
-                hand_back_because(HandBack::NodeCall)
-            }
+            refusal(
+                "probe_failed",
+                "The ACP agent was not ready in time. Try again.",
+            )
         })?;
         if let Some(refused) = answer.get_mut("refused") {
             return Err(Failure::Fail(refused.take()));
@@ -499,7 +477,7 @@ impl AcpManagement {
     async fn listed_providers(&self, target: &Target, root: &str) -> Result<Value, Failure> {
         let agent = self.open(target, root).await?;
         let listed = list_acp_registry_providers(&agent.services, &agent.input).await;
-        serde_json::to_value(listed.map_err(|error| read_failure(&self.node, &error))?)
+        serde_json::to_value(listed.map_err(|error| failure(&error))?)
             .map_err(|_| hand_back_because(HandBack::Other))
     }
 
@@ -607,7 +585,7 @@ impl AcpManagement {
         let agent = self.open(target, &root).await?;
         let listed = list_acp_registry_sessions(&agent.services, &agent.input, cursor)
             .await
-            .map_err(|error| read_failure(&self.node, &error))?;
+            .map_err(|error| failure(&error))?;
         drop(agent);
         let instance_id = target.instance_id.clone();
         self.read(move |connection| {
@@ -619,7 +597,7 @@ impl AcpManagement {
     async fn delete_session(&self, target: &Target, session_id: String) -> Result<Value, Failure> {
         let lease = NodeLease::acquire(&self.node, &DELETE_TAGS, json!({}))
             .await
-            .ok_or_else(|| no_turn(&self.node, "session_delete_failed"))?;
+            .ok_or_else(|| no_turn("session_delete_failed"))?;
         let deleted = self.delete_while_held(target, session_id, &lease).await;
         lease.release().await;
         deleted
@@ -654,7 +632,7 @@ impl AcpManagement {
         let agent = self.open(target, &root).await?;
         // Without it, an import could have made a thread of the session meanwhile.
         if !lease.held.is_held() {
-            return Err(no_turn(&self.node, "session_delete_failed"));
+            return Err(no_turn("session_delete_failed"));
         }
         delete_acp_registry_session(&agent.services, &agent.input, &session_id)
             .await

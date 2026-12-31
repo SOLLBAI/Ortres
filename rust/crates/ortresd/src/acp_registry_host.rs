@@ -1,4 +1,4 @@
-#![allow(dead_code, clippy::result_large_err, clippy::type_complexity)]
+#![allow(clippy::result_large_err, clippy::type_complexity)]
 
 //! `AcpRegistryAdapterV2Driver` of `packages/provider-acp-registry/src/server/adapter.ts` with the
 //! services of this process, and the sessions its adapters have open. An instance that runs on
@@ -9,11 +9,11 @@ pub(crate) mod kilo_serve_host;
 
 use self::kilo_serve_host::{KiloProcess, KiloServeHost, KiloServeHostInput};
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use futures::future::{BoxFuture, join_all};
-use futures::{FutureExt as _, StreamExt as _, stream};
+use futures::FutureExt as _;
+use futures::future::BoxFuture;
 use ortres_provider::provider_acp::server_adapter::AcpCallback;
 use ortres_provider::provider_acp::server_adapter::acp_driver_services::AcpDriverServices;
 use ortres_provider::provider_acp::server_adapter::acp_mcp_call_launcher::AcpMcpContext;
@@ -22,26 +22,20 @@ use ortres_provider::provider_acp::server_adapter::acp_session::{
     AcpSessionHost, T3AcpInstructionState,
 };
 use ortres_provider::provider_acp::server_adapter::acp_session_runtime_options::AcpSessionRuntimeLayer;
-use ortres_provider::provider_acp::server_adapter::acp_session_scope::{AcpScope, lock};
 use ortres_provider::provider_acp::server_adapter::make_acp_adapter_v2::{
     AcpAdapterV2, AcpAdapterV2Services,
 };
-use ortres_provider::provider_acp::server_adapter::node_status::AcpDeferred;
 use ortres_provider::provider_acp::server_client_terminals::AcpClientTerminalsServices;
 use ortres_provider::provider_acp::server_native_logging::NativeEventWrite;
 use ortres_provider::provider_acp_registry::server_acp_registry_runtime_coordinator::AcpRegistryRuntimeCoordinator;
 use ortres_provider::provider_acp_registry::server_adapter::acp_registry_adapter::{
-    ACP_REGISTRY_PROVIDER, AcpRegistryAdapterServices, KiloAcp, create_acp_registry_adapter_v2,
+    AcpRegistryAdapterServices, KiloAcp, create_acp_registry_adapter_v2,
 };
 use ortres_provider::provider_acp_registry::server_kilo_serve::runs_kilo_serve;
 use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_result::AcpRegistryCatalog;
-use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
-use ortres_provider::provider_adapter_input::ProviderAdapterV2OpenSessionInput;
 use ortres_provider::provider_core::server_driver::ProviderDriverCreateInput;
 use ortres_provider::provider_core::server_id_allocator::IdAllocatorV2;
-use ortres_provider::provider_core::server_provider_adapter::{
-    ProviderAdapterV2, ProviderAdapterV2EventStream, ProviderAdapterV2SessionRuntime,
-};
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequest;
 use ortres_provider::provider_core::server_provider_host::ProviderHostPaths;
 use ortres_provider::provider_opencode::server_adapter::task_session_id::OpenCodeProviderHost;
@@ -58,14 +52,12 @@ use ortres_shared::host_process;
 use ortres_shared::node_runtime::SelfInvocation;
 use ortres_shared::ortres_env::apply_ortres_env_aliases;
 use serde_json::Value;
-use tokio::sync::oneshot;
 
 use crate::process::agent_guard::watch_agents;
 use crate::process::new_session::NEW_SESSION_ARGUMENT;
 use crate::provider::document_text;
 use crate::provider::user_input_attachments::{ChatAttachment, resolve_attachment_path};
 
-pub type AcpRegistrySession = Arc<dyn ProviderAdapterV2SessionRuntime>;
 pub type AcpRegistryInstance = ProviderDriverCreateInput<AcpRegistrySettings>;
 
 /// Starts the agents that `catalog` resolved, on the given host.
@@ -202,11 +194,6 @@ impl AcpSessionHost for SessionHost {
     }
 }
 
-enum Opener {
-    Acp(Arc<AcpAdapterV2>),
-    Kilo(Arc<dyn ProviderAdapterV2>),
-}
-
 pub(crate) fn open_code_host(paths: &ProviderHostPaths) -> OpenCodeProviderHost {
     let attachments = SessionHost {
         attachments_dir: paths.attachments_dir.clone(),
@@ -223,34 +210,6 @@ pub(crate) fn open_code_host(paths: &ProviderHostPaths) -> OpenCodeProviderHost 
                 .now_or_never()
                 .flatten()
         })),
-    }
-}
-
-struct OpenSession {
-    stop: AcpDeferred,
-    ended: AcpDeferred,
-    /// `None` until the agent has answered.
-    runtime: Option<AcpRegistrySession>,
-}
-
-#[derive(Default)]
-struct Sessions {
-    closed: bool,
-    by_id: HashMap<String, OpenSession>,
-}
-
-/// Takes the session out of the table and wakes those that close it, also after a panic.
-struct SessionEnd {
-    sessions: Arc<Mutex<Sessions>>,
-    id: String,
-    ended: AcpDeferred,
-}
-
-impl Drop for SessionEnd {
-    fn drop(&mut self) {
-        let removed = lock(&self.sessions).by_id.remove(&self.id);
-        drop(removed);
-        self.ended.succeed(());
     }
 }
 
@@ -291,33 +250,10 @@ pub struct AcpRegistryHost {
     kilo: KiloServeHost,
     continuation_requests: AcpCallback<ProviderContinuationRequest>,
     adapters: tokio::sync::Mutex<HashMap<String, (AcpRegistryInstance, Arc<AcpAdapterV2>)>>,
-    sessions: Arc<Mutex<Sessions>>,
-}
-
-fn refused(detail: String) -> ProviderAdapterV2Error {
-    ProviderAdapterV2Error::Protocol {
-        driver: ACP_REGISTRY_PROVIDER.to_owned(),
-        detail,
-        reason: None,
-        payload: None,
-        cause: None,
-    }
-}
-
-fn stopped() -> ProviderAdapterV2Error {
-    ProviderAdapterV2Error::SessionStopped {
-        driver: ACP_REGISTRY_PROVIDER.to_owned(),
-    }
 }
 
 impl AcpRegistryHost {
     pub fn new(input: AcpRegistryHostInput) -> Self {
-        let sessions = Arc::<Mutex<Sessions>>::default();
-        {
-            let mut tables = lock(&TABLES);
-            tables.retain(|table| table.strong_count() > 0);
-            tables.push(Arc::downgrade(&sessions));
-        }
         let kilo = KiloServeHost::new(KiloServeHostInput {
             paths: input.paths.clone(),
             id_allocator: input.id_allocator.clone(),
@@ -350,7 +286,6 @@ impl AcpRegistryHost {
             driver,
             continuation_requests: input.continuation_requests,
             adapters: tokio::sync::Mutex::default(),
-            sessions,
         }
     }
 
@@ -384,8 +319,7 @@ impl AcpRegistryHost {
         adapter
     }
 
-    /// The adapter of a provider instance for the orchestrator, which holds the sessions itself:
-    /// they are not in this table.
+    /// The adapter of a provider instance for the orchestrator, which holds the sessions itself.
     pub async fn provider_adapter(
         &self,
         instance: &AcpRegistryInstance,
@@ -395,170 +329,11 @@ impl AcpRegistryHost {
         }
         Ok(self.adapter(instance).await)
     }
-
-    /// Opens a session, which stays open until `close_session` or `close`. A caller that stops
-    /// waiting closes it.
-    pub async fn open_session(
-        &self,
-        instance: &AcpRegistryInstance,
-        input: ProviderAdapterV2OpenSessionInput,
-    ) -> Result<AcpRegistrySession, ProviderAdapterV2Error> {
-        let opener = if runs_kilo_serve(&instance.config, &instance.environment) {
-            let adapter = self.kilo.adapter(instance).await;
-            Opener::Kilo(adapter.map_err(refused)?)
-        } else {
-            Opener::Acp(self.adapter(instance).await)
-        };
-        let id = input.provider_session_id.clone();
-        let (stop, ended) = (AcpDeferred::new(), AcpDeferred::new());
-        {
-            let mut sessions = lock(&self.sessions);
-            if sessions.closed {
-                return Err(stopped());
-            }
-            if sessions.by_id.contains_key(&id) {
-                return Err(refused(format!("session {id} is already open")));
-            }
-            let session = OpenSession {
-                stop: stop.clone(),
-                ended: ended.clone(),
-                runtime: None,
-            };
-            sessions.by_id.insert(id.clone(), session);
-        }
-        let end = SessionEnd {
-            sessions: Arc::clone(&self.sessions),
-            id,
-            ended,
-        };
-        let (reply, opened) = oneshot::channel();
-        // The task owns the session, so a caller that goes away cannot leave a process behind.
-        tokio::spawn(async move {
-            let scope = AcpScope::make();
-            let opening = async {
-                match &opener {
-                    Opener::Acp(adapter) => adapter.open_session_in(input, scope.clone()).await,
-                    Opener::Kilo(adapter) => adapter.open_session(input).await,
-                }
-            };
-            let result = tokio::select! {
-                result = opening => result,
-                () = stop.wait() => Err(stopped()),
-            };
-            let mut open = None;
-            let error = match result {
-                Ok(runtime) => {
-                    open = Some(Arc::clone(&runtime));
-                    if let Some(session) = lock(&end.sessions).by_id.get_mut(&end.id) {
-                        session.runtime = Some(Arc::clone(&runtime));
-                    }
-                    if reply.send(Ok(runtime)).is_ok() {
-                        stop.wait().await;
-                    }
-                    None
-                }
-                Err(error) => Some((reply, error)),
-            };
-            // A session that ends with its runtime, not with `scope`.
-            if let Some(closing) = open.and_then(|runtime| runtime.close()) {
-                closing.await;
-            }
-            scope.close().await;
-            drop(end);
-            if let Some((reply, error)) = error {
-                // A caller that went away needs no answer.
-                let _ = reply.send(Err(error));
-            }
-        });
-        opened.await.unwrap_or_else(|_| Err(stopped()))
-    }
-
-    /// `None` when no session has this id or it is still opening.
-    pub fn session(&self, provider_session_id: &str) -> Option<AcpRegistrySession> {
-        let sessions = lock(&self.sessions);
-        sessions.by_id.get(provider_session_id)?.runtime.clone()
-    }
-
-    /// Stops the session and waits until its process is gone. `false` when it is not open.
-    pub async fn close_session(&self, provider_session_id: &str) -> bool {
-        let ended = {
-            let sessions = lock(&self.sessions);
-            let Some(session) = sessions.by_id.get(provider_session_id) else {
-                return false;
-            };
-            session.stop.succeed(());
-            session.ended.clone()
-        };
-        ended.wait().await;
-        true
-    }
-
-    /// The events of an open session, up to the last one it sent before it was closed.
-    pub fn events(&self, provider_session_id: &str) -> Option<ProviderAdapterV2EventStream> {
-        let (events, ended) = {
-            let sessions = lock(&self.sessions);
-            let session = sessions.by_id.get(provider_session_id)?;
-            (session.runtime.as_ref()?.events(), session.ended.clone())
-        };
-        let events = stream::unfold((events, ended), |(mut events, ended)| async move {
-            let event = tokio::select! {
-                biased;
-                event = events.next() => event,
-                () = ended.wait() => events.next().now_or_never().flatten(),
-            };
-            Some((event?, (events, ended)))
-        });
-        Some(events.boxed())
-    }
-
-    /// Starts to stop every session, also those that are opening, and opens no more.
-    pub fn stop(&self) {
-        stop_sessions(&self.sessions);
-    }
-
-    /// `stop`, and waits until every process is gone.
-    pub async fn close(&self) {
-        wait_all(&stop_sessions(&self.sessions)).await;
-        self.kilo.close().await;
-    }
 }
 
-impl Drop for AcpRegistryHost {
-    fn drop(&mut self) {
-        self.stop();
-    }
-}
-
-fn stop_sessions(sessions: &Mutex<Sessions>) -> Vec<AcpDeferred> {
-    let mut sessions = lock(sessions);
-    sessions.closed = true;
-    let open = sessions.by_id.values();
-    open.map(|session| {
-        session.stop.succeed(());
-        session.ended.clone()
-    })
-    .collect()
-}
-
-async fn wait_all(ended: &[AcpDeferred]) {
-    join_all(ended.iter().map(AcpDeferred::wait)).await;
-}
-
-/// The session tables of this process. A table lives as long as one of its sessions.
-static TABLES: Mutex<Vec<Weak<Mutex<Sessions>>>> = Mutex::new(Vec::new());
-
-/// Stops every ACP Registry session of this process and waits until their agents are gone. Call it
-/// before the process ends: the tasks that stop agents end with the runtime.
+/// Stops every `kilo serve` of this process and waits until it is gone. Call it before the process
+/// ends: the tasks that stop agents end with the runtime.
 pub async fn close_all() {
-    let tables: Vec<_> = lock(&TABLES).iter().filter_map(Weak::upgrade).collect();
-    let ended: Vec<AcpDeferred> = tables
-        .iter()
-        .flat_map(|sessions| stop_sessions(sessions))
-        .collect();
-    tokio::join!(
-        wait_all(&ended),
-        crate::acp_registry_routes::close_sign_ins()
-    );
     kilo_serve_host::close_all().await;
 }
 

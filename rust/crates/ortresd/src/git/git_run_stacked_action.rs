@@ -274,17 +274,14 @@ async fn run(
     let lease = match WriteLease::ask(vcs.node(), &input.cwd, WriteLock::Checkout).await {
         Ok(lease) => lease,
         Err(why) => {
-            let refusal = without_lease(why, &input.cwd, vcs.node().answers_here());
+            let refusal = without_lease(why, &input.cwd);
             let _ = events.send(Err(refusal));
             return;
         }
     };
     let planned = async {
         if input.kind.commits() && !input.is_in_work_tree(&git).await {
-            if vcs.node().answers_here() {
-                return Err(no_work_tree(&input.cwd));
-            }
-            return Err(hand_back_because(HandBack::Unsupported));
+            return Err(no_work_tree(&input.cwd));
         }
         if input.kind == Kind::Commit {
             return Ok(None);
@@ -344,11 +341,10 @@ async fn run(
     }
 }
 
-fn without_lease(why: NotGiven, cwd: &str, is_alone: bool) -> Failure {
+fn without_lease(why: NotGiven, cwd: &str) -> Failure {
     match why {
         NotGiven::Busy => Failure::Fail(StepError::manager("runStackedAction", cwd, BUSY).error),
-        NotGiven::Refused if is_alone => no_work_tree(cwd),
-        NotGiven::Refused => hand_back_because(HandBack::Lease),
+        NotGiven::Refused => no_work_tree(cwd),
     }
 }
 
@@ -374,24 +370,10 @@ impl Published {
         kind: Kind,
         cwd: &str,
     ) -> Result<Self, Failure> {
-        let unsupported = || hand_back_because(HandBack::Unsupported);
         services.require_settings_for(GIT_RUN_STACKED_ACTION, &json!({ "cwd": cwd }))?;
         crate::node_dispatch::ready_for_git(vcs.node()).await?;
         let handle = services.providers.resolve_handle(cwd, None).await;
-        let is_alone = vcs.node().answers_here();
-        let handle = handle.map_err(|error| {
-            if is_alone {
-                provider_failure(error)
-            } else {
-                unsupported()
-            }
-        })?;
-        // A rescan of the hosts may still name it, and Node, if there is one, answers those.
-        if !is_alone
-            && (handle.context.as_ref()).is_some_and(|context| context.provider.kind == "unknown")
-        {
-            return Err(unsupported());
-        }
+        handle.map_err(provider_failure)?;
         let host = HostGit::new(git.to_owned(), Arc::clone(&services.definitions))
             .locked_by(Arc::clone(vcs.node()));
         let git = StackedGit {
@@ -402,13 +384,7 @@ impl Published {
         git.refresh_upstream().await;
         let details = git.details().await;
         let details = details.filter(|details| details.is_repo);
-        let details = details.ok_or_else(|| {
-            if is_alone {
-                no_work_tree(cwd)
-            } else {
-                unsupported()
-            }
-        })?;
+        let details = details.ok_or_else(|| no_work_tree(cwd))?;
         let needs_push = match kind {
             Kind::CreatePr => needs_push(&git, &details).await,
             _ => true,

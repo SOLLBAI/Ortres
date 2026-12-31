@@ -29,16 +29,6 @@ pub struct AssetDirs {
     pub mtls_dir: String,
 }
 
-/// Beside Node: a development server answers for another origin, with credentials, and Node knows
-/// which.
-pub fn served_here() -> bool {
-    !std::env::var_os("VITE_DEV_SERVER_URL").is_some_and(|url| !url.is_empty())
-        && !std::env::args_os().any(|argument| {
-            let argument = argument.to_string_lossy();
-            argument == "--dev-url" || argument.starts_with("--dev-url=")
-        })
-}
-
 /// The stored item, or `Err` where only Node reads it: an unread database, or a thread whose
 /// old transcript Node imports first.
 fn stored_item(connection: &Connection, thread_id: &str, item_id: &str) -> Option<Option<Value>> {

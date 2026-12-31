@@ -120,15 +120,15 @@ fn resolves_what_node_resolves() {
 #[test]
 fn refuses_what_it_cannot_do() {
     let home = ["--base-dir", "home"];
-    assert_eq!(refusal(&[], &[]), "--without-node needs --base-dir");
+    assert_eq!(refusal(&[], &[]), "ortresd needs --base-dir");
     assert_eq!(refusal(&["--base-dir"], &[]), "--base-dir needs a value");
     assert_eq!(
         refusal(&["--base-dir", "home", "--unknown"], &[]),
-        "--without-node does not know --unknown"
+        "ortresd does not know --unknown"
     );
     assert_eq!(
         refusal(&["--base-dir", "home", "-v"], &[]),
-        "--without-node does not know -v"
+        "ortresd does not know -v"
     );
     assert_eq!(
         refusal(&home, &[("VITE_DEV_SERVER_URL", "nowhere")]),

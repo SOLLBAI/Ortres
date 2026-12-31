@@ -98,54 +98,6 @@ fn preview_document(
 }
 
 impl AssetAccess {
-    /// Whether Node answers this URL: what it opens needs a service only Node runs, or a state
-    /// only Node holds. Asked before `resolve_asset`, which records what a page loaded.
-    pub async fn served_by_node(&self, token: &str) -> bool {
-        let mut parts = token.split('.');
-        let (Some(payload), Some(signature)) = (parts.next(), parts.next()) else {
-            return false;
-        };
-        match self.signer.verify(payload, signature) {
-            Ok(true) => {}
-            Ok(false) => return false,
-            // The key is not readable here; Node holds the one it loaded.
-            Err(_) => return true,
-        }
-        // Signed by this key but not read here: a kind or field only Node knows.
-        let Some(claims) = decode_claims(payload) else {
-            return true;
-        };
-        if claims.expires_at <= (self.now_ms)() {
-            return false;
-        }
-        match claims.kind {
-            // Fetched with a source control driver, or drawn by the host's icon tools.
-            AssetClaimsKind::SourceControlMedia { .. } | AssetClaimsKind::NativeAppIcon { .. } => {
-                true
-            }
-            // A page Node issued: only Node records what it loads.
-            AssetClaimsKind::WorkspaceFile {
-                workspace_root,
-                base_relative_path,
-                entry_file_name: Some(entry_file_name),
-            } => !self.preview_revisions.tracks(&preview_document(
-                &workspace_root,
-                &base_relative_path,
-                entry_file_name,
-            )),
-            AssetClaimsKind::ToolOutputImage {
-                thread_id,
-                item_id,
-                index,
-            } => !matches!(
-                self.read_tool_output_image(&thread_id, &item_id, index)
-                    .await,
-                Ok(Some(_))
-            ),
-            _ => false,
-        }
-    }
-
     async fn resolve_attachment(
         &self,
         attachment_id: String,

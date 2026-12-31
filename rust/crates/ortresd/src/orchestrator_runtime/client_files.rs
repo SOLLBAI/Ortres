@@ -1,55 +1,26 @@
-//! The files that clients send with a message, an answer or a launch. Clients upload them to Node,
-//! which also extracts the text of a document then. ortresd has an extractor for notebooks only, so
-//! Node answers a request with a document whose text is missing. Without Node such a document is
-//! sent as one whose text cannot be extracted: the message names its file alone.
+//! The files that clients send with a message, an answer or a launch. ortresd has a text extractor
+//! for notebooks only: any other document is sent as one whose text cannot be extracted, so the
+//! message names its file alone.
 
 use std::sync::Arc;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use ortres_orchestration::attachment_claims::{
-    ChatAttachment, ClaimFsDeps, ServerConfigLike, resolve_attachment_path,
-};
-use ortres_orchestration::runtime_layer::named_attachments;
+use ortres_orchestration::attachment_claims::{ChatAttachment, ClaimFsDeps, ServerConfigLike};
 use ortres_orchestration::thread_launch_service::ThreadLaunchService;
 use ortres_orchestration::thread_management_service::ThreadManagement;
 use ortres_orchestration::thread_message_intake::{
     AnswerAttachmentPaths, ThreadMessageIntake, ThreadMessageIntakeServices, layer,
 };
-use serde::Deserialize as _;
 use serde_json::{Value, json};
 
-use crate::provider::document_text::{DocumentText, EXTENSIONS, stored_only, without_node};
+use crate::provider::document_text::{DocumentText, without_node};
 use crate::provider::user_input_attachments::{
     UserInputAttachments, append_user_input_attachment_paths,
 };
 
 pub struct ClientFiles {
     pub intake: ThreadMessageIntake,
-    attachments_dir: String,
-    is_alone: bool,
-}
-
-/// Whether a document at `path` waits for its text.
-fn lacks_text(path: &str) -> bool {
-    let extension = path.rsplit('.').next().unwrap_or_default();
-    EXTENSIONS.contains(extension.to_lowercase().as_str())
-        && !std::path::Path::new(&format!("{path}.txt")).exists()
-}
-
-fn has_texts(attachments_dir: &str, payload: &Value) -> bool {
-    let mut paths = named_attachments(payload)
-        .into_iter()
-        .filter_map(|attachment| ChatAttachment::deserialize(attachment).ok())
-        .filter_map(|attachment| resolve_attachment_path(attachments_dir, &attachment));
-    paths.all(|path| !lacks_text(&path))
-}
-
-impl ClientFiles {
-    /// Whether ortresd can answer a request with these documents.
-    pub fn has_texts(&self, payload: &Value) -> bool {
-        self.is_alone || has_texts(&self.attachments_dir, payload)
-    }
 }
 
 struct AnswerPaths(DocumentText);
@@ -110,89 +81,18 @@ pub fn make(
     threads: Arc<ThreadManagement>,
     launches: Arc<ThreadLaunchService>,
     attachments_dir: String,
-    is_alone: bool,
 ) -> ClientFiles {
-    let documents = if is_alone {
-        without_node()
-    } else {
-        stored_only()
-    };
+    let documents = without_node();
     let intake = layer(ThreadMessageIntakeServices {
         threads,
         launches,
         answer_paths: Arc::new(AnswerPaths(documents.clone())),
-        config: ServerConfigLike {
-            attachments_dir: attachments_dir.clone(),
-        },
+        config: ServerConfigLike { attachments_dir },
         fs: Arc::new(claim_files()),
         ensure_extracted: Arc::new(move |path| {
             let documents = documents.clone();
             async move { documents.ensure(&path).await }.boxed()
         }),
     });
-    ClientFiles {
-        intake,
-        attachments_dir,
-        is_alone,
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests {
-    use pretty_assertions::assert_eq;
-
-    use super::*;
-
-    fn document(id: &str) -> Value {
-        json!({ "type": "file", "id": id, "name": "a.ipynb", "mimeType": "text/plain",
-            "sizeBytes": 1 })
-    }
-
-    #[test]
-    fn a_document_waits_for_its_text() {
-        let folder = tempfile::tempdir().unwrap();
-        let dir = folder.path().to_str().unwrap();
-        let command = json!({ "attachments": [document("a")] });
-        let answer = json!({ "attachmentsByQuestionId": { "q": [document("a")] } });
-        assert!(!has_texts(dir, &command));
-        assert!(!has_texts(dir, &answer));
-        std::fs::write(folder.path().join("a.ipynb.txt"), "Text").unwrap();
-        assert!(has_texts(dir, &command));
-        assert!(has_texts(dir, &answer));
-        let mut notes = document("b");
-        notes["name"] = json!("b.txt");
-        assert!(has_texts(dir, &json!({ "attachments": [notes] })));
-    }
-
-    #[tokio::test]
-    async fn an_answer_names_its_files_and_keeps_its_order() {
-        let folder = tempfile::tempdir().unwrap();
-        let dir = folder.path().to_str().unwrap();
-        let path = folder.path().join("a.ipynb");
-        std::fs::write(&path, "1").unwrap();
-        std::fs::write(folder.path().join("a.ipynb.txt"), "Text").unwrap();
-        let file: ChatAttachment = serde_json::from_value(document("a")).unwrap();
-        let named = |question: &str| vec![(question.to_owned(), vec![file.clone()])];
-
-        let answers = json!({ "z": "Yes", "a": ["One"] });
-        let by_question = named("a");
-        let paths = AnswerPaths(stored_only());
-        let answered = paths
-            .append_user_input_attachment_paths(answers, &by_question, dir)
-            .await
-            .unwrap();
-        assert_eq!(answered["z"], "Yes");
-        assert_eq!(answered["a"][0], "One");
-        let text = answered["a"][1].as_str().unwrap();
-        assert!(text.starts_with("Attached file \"a.ipynb\": "), "{text}");
-        assert!(text.contains("(text extracted to: "), "{text}");
-
-        std::fs::remove_file(path).unwrap();
-        let refused = paths
-            .append_user_input_attachment_paths(json!({}), &by_question, dir)
-            .await;
-        let gone = "Attachment 'a.ipynb' is no longer available. Attach it again.";
-        assert_eq!(refused, Err(gone.to_owned()));
-    }
+    ClientFiles { intake }
 }

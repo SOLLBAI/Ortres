@@ -13,7 +13,7 @@ use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 
 use super::*;
-use crate::methods::{is_local, may_hand_back};
+use crate::methods::is_local;
 use crate::provider::codex_chat_gpt_auth::address::test_harness::{
     Harness, INSTANCE, ORIGIN, Pause, fetch, param, within,
 };
@@ -289,7 +289,6 @@ async fn takes_only_what_the_contract_takes_unchanged() {
     notification["isNotification"] = json!(true);
     assert!(!is_local(&notification, &session));
 
-    assert!(may_hand_back(TAG));
     let refused = within(answer(&json!({}), None, ChatGptAuthClient::live()).collect::<Vec<_>>());
     assert_eq!(refused.await, [Err(hand_back_because(HandBack::Gate))]);
 }

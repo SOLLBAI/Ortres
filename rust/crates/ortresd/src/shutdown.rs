@@ -1,4 +1,4 @@
-//! How ortresd stops: what asks it to, how Node goes, and a limit on what is left.
+//! How ortresd stops: what asks it to, how a child of its own goes, and a limit on what is left.
 
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
@@ -6,8 +6,6 @@ use std::time::{Duration, Instant};
 use tokio::process::Child;
 use tokio::runtime::Runtime;
 
-/// As long as the desktop app gives Node (`DEFAULT_BACKEND_TERMINATE_GRACE`).
-pub const NODE_GRACE: Duration = Duration::from_secs(5);
 /// For blocking work still running when everything else has ended.
 pub const RUNTIME_GRACE: Duration = Duration::from_secs(2);
 
@@ -151,10 +149,10 @@ impl StopRequests {
     }
 }
 
-/// SIGTERM, so Node ends the agents it started, then SIGKILL after `grace` or once `asked_again`
+/// SIGTERM, so the child ends what it started, then SIGKILL after `grace` or once `asked_again`
 /// is done, which this returns. Windows has only the latter signal.
-pub async fn stop_node(
-    node: &mut Child,
+pub async fn stop_child(
+    child: &mut Child,
     grace: Duration,
     asked_again: impl Future<Output = ()>,
 ) -> bool {
@@ -164,18 +162,18 @@ pub async fn stop_node(
     let (hurried, _) = (false, (grace, asked_again));
     #[cfg(unix)]
     {
-        let pid = node.id().and_then(|pid| i32::try_from(pid).ok());
+        let pid = child.id().and_then(|pid| i32::try_from(pid).ok());
         if let Some(pid) = pid.and_then(rustix::process::Pid::from_raw)
             && rustix::process::kill_process(pid, rustix::process::Signal::TERM).is_ok()
         {
             tokio::select! {
-                _ = node.wait() => return false,
+                _ = child.wait() => return false,
                 () = tokio::time::sleep(grace) => {}
                 () = asked_again => hurried = true,
             }
         }
     }
-    let _ = node.kill().await;
+    let _ = child.kill().await;
     hurried
 }
 
@@ -264,7 +262,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn stops_a_node_that_does_not_go_by_itself() {
+    async fn stops_a_child_that_does_not_go_by_itself() {
         let mut command = if cfg!(windows) {
             let mut command = tokio::process::Command::new("ping");
             command.args(["-n", "60", "127.0.0.1"]);
@@ -275,42 +273,42 @@ mod tests {
             command
         };
         command.stdout(std::process::Stdio::null());
-        let mut node = command.kill_on_drop(true).spawn().unwrap();
+        let mut child = command.kill_on_drop(true).spawn().unwrap();
         let asked_again = std::future::pending();
-        stop_node(&mut node, Duration::from_millis(50), asked_again).await;
-        assert!(!node.wait().await.unwrap().success());
+        stop_child(&mut child, Duration::from_millis(50), asked_again).await;
+        assert!(!child.wait().await.unwrap().success());
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn lets_node_end_itself() {
+    async fn lets_a_child_end_itself() {
         use tokio::io::AsyncReadExt;
         let script = "trap 'exit 7' TERM; echo ready; while :; do sleep 0.1; done";
-        let mut node = tokio::process::Command::new("/bin/sh")
+        let mut child = tokio::process::Command::new("/bin/sh")
             .args(["-c", script])
             .stdout(std::process::Stdio::piped())
             .kill_on_drop(true)
             .spawn()
             .unwrap();
         let mut ready = [0; 6];
-        let stdout = node.stdout.as_mut().unwrap();
+        let stdout = child.stdout.as_mut().unwrap();
         stdout.read_exact(&mut ready).await.unwrap();
         let asked_again = std::future::pending();
-        assert!(!stop_node(&mut node, Duration::from_secs(60), asked_again).await);
-        assert_eq!(node.wait().await.unwrap().code(), Some(7));
+        assert!(!stop_child(&mut child, Duration::from_secs(60), asked_again).await);
+        assert_eq!(child.wait().await.unwrap().code(), Some(7));
     }
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn asking_again_ends_the_wait_for_node() {
-        let mut node = tokio::process::Command::new("/bin/sh")
+    async fn asking_again_ends_the_wait_for_a_child() {
+        let mut child = tokio::process::Command::new("/bin/sh")
             .args(["-c", "trap '' TERM; while :; do sleep 1; done"])
             .kill_on_drop(true)
             .spawn()
             .unwrap();
         let asked_again = std::future::ready(());
-        assert!(stop_node(&mut node, Duration::from_secs(3600), asked_again).await);
-        assert!(!node.wait().await.unwrap().success());
+        assert!(stop_child(&mut child, Duration::from_secs(3600), asked_again).await);
+        assert!(!child.wait().await.unwrap().success());
     }
 
     #[cfg(unix)]

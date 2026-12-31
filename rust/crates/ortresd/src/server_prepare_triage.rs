@@ -128,21 +128,21 @@ pub async fn handler(
     let input = read_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
     let git = git.ok_or_else(|| hand_back_because(HandBack::NoGit))?;
     let triage = TRIAGE.get_or_try_init(|| make(node, git)).await?;
-    prepare(triage, &input, node.answers_here()).await
+    prepare(triage, &input).await
 }
 
 async fn prepare(
     triage: &TriageService,
     input: &ServerPrepareTriageInput,
-    is_alone: bool,
 ) -> Result<Value, Failure> {
-    let prepared = triage.prepare(input).await.map_err(|error| {
-        // Files that could not be written: Node, if there is one, tries again.
-        match serde_json::to_value(error) {
-            Ok(error) if is_alone => Failure::Fail(error),
-            _ => hand_back_because(HandBack::Io),
-        }
-    })?;
+    let prepared =
+        triage
+            .prepare(input)
+            .await
+            .map_err(|error| match serde_json::to_value(error) {
+                Ok(error) => Failure::Fail(error),
+                _ => hand_back_because(HandBack::Io),
+            })?;
     serde_json::to_value(prepared).map_err(|error| Failure::Die(json!(error.to_string())))
 }
 

@@ -7,7 +7,7 @@ use ortres_protocol::Session;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::methods::{is_local, may_hand_back};
+use crate::methods::is_local;
 use crate::shared_file_turn::tests::FakeNode;
 use crate::vcs_write::WRITE_RELEASE;
 
@@ -326,15 +326,6 @@ async fn leaves_a_managed_server_to_node() {
 }
 
 #[test]
-fn knows_an_update_that_names_device_hosts() {
-    let of = |hosts: Value| json!({ "patch": { "deviceHosts": hosts } });
-    let host = json!({ "kind": "ssh", "id": "a", "label": "A", "target": "a.test" });
-    assert!(update(&of(json!([host]))).names_device_hosts());
-    assert!(!update(&of(json!([]))).names_device_hosts());
-    assert!(!update(&json!({ "patch": {} })).names_device_hosts());
-}
-
-#[test]
 fn takes_only_what_node_decodes_and_this_build_knows() {
     let session = Session::new(Arc::new(Router::new()), Vec::new());
     let taken = |payload: Value| {
@@ -343,7 +334,6 @@ fn takes_only_what_node_decodes_and_this_build_knows() {
         });
         is_local(&request, &session)
     };
-    assert!(may_hand_back(UPDATE_SETTINGS));
     assert!(taken(json!({ "patch": {} })));
     assert!(taken(
         json!({ "patch": { "deviceHosts": [], "environmentIcon": null } })

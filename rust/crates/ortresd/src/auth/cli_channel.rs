@@ -1,8 +1,6 @@
-#![allow(dead_code)]
-
 //! How the `t3` commands reach sign-in while ortresd owns it (`apps/server/src/cli/cliAuth.ts`).
 //!
-//! One route on the loopback listener that Node dials back into, never on a public one. Its secret
+//! One route on a loopback listener of its own, never on a public one. Its secret
 //! is new for each run, allows only the calls below, and is given out in a file in the owner-only
 //! secrets directory. The commands decide by the lock in `owner.rs`, so a file that outlives its
 //! run is not trusted for who owns sign-in.
@@ -26,7 +24,6 @@ use super::environment_auth::{
 };
 use super::pairing_grant_store::{AuthMcpClientAccess, IssueOneTimeTokenInput};
 use crate::auth_server_secret_store::ServerSecretStore;
-use crate::net::SIDECAR_HEADER;
 
 pub const PATH: &str = "/internal/cli";
 const SECRET_HEADER: &str = "x-ortres-cli";
@@ -35,7 +32,7 @@ const FILE: &str = "ortresd-cli";
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const MAX_TTL_MS: u64 = 100 * 366 * 24 * 60 * 60 * 1000;
 /// A browser or a proxy sends one of these; a command sends none.
-const FOREIGN_HEADERS: [&str; 8] = [
+const FOREIGN_HEADERS: [&str; 7] = [
     "origin",
     "cookie",
     "sec-fetch-site",
@@ -43,7 +40,6 @@ const FOREIGN_HEADERS: [&str; 8] = [
     "via",
     "x-forwarded-for",
     "x-forwarded-host",
-    SIDECAR_HEADER,
 ];
 
 static CHANNEL: LazyLock<Arc<CliChannel>> = LazyLock::new(Arc::default);

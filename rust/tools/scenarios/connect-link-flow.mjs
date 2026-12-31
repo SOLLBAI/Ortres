@@ -1,7 +1,6 @@
 /**
  * A server that is linked with Ortres Connect, against a relay and a cloudflared of its own on this
- * machine: linked, restarted, killed while it links, given a new tunnel, unlinked. With
- * `--rust-auth` ortresd does all of it, else Node.
+ * machine: linked, restarted, killed while it links, given a new tunnel, unlinked.
  */
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

@@ -64,10 +64,6 @@ impl ClientBounds {
         }
     }
 
-    fn answers_here(&self) -> bool {
-        self.vcs.node().answers_here()
-    }
-
     async fn read<T: Send + 'static>(
         &self,
         read: impl FnOnce(&Connection) -> Option<T> + Send + 'static,
@@ -86,9 +82,6 @@ impl ClientBounds {
     pub async fn review(&self, review: Review, cwd: &str) -> Result<(), Failure> {
         if self.is_in_project(cwd).await {
             return Ok(());
-        }
-        if !self.answers_here() {
-            return Err(hand_back_because(HandBack::NotInProject));
         }
         let canonical = |path: &str| {
             let path = path_resolve(&[path]);
@@ -118,12 +111,9 @@ impl ClientBounds {
         Err(review.failure(cwd, &detail))
     }
 
-    /// For a review that Git did not answer: Node words why, and nobody else can.
+    /// For a review that Git did not answer.
     pub fn unread(&self, review: Review, cwd: &str) -> Failure {
-        if self.answers_here() {
-            return review.failure(cwd, "Git could not read the changes of this folder.");
-        }
-        hand_back_because(HandBack::Unsupported)
+        review.failure(cwd, "Git could not read the changes of this folder.")
     }
 
     pub async fn write(&self, payload: &Value) -> Result<(), Failure> {
@@ -131,18 +121,12 @@ impl ClientBounds {
         if self.is_in_project(cwd).await {
             return Ok(());
         }
-        if !self.answers_here() {
-            return Err(hand_back_because(HandBack::NotInProject));
-        }
         let known = self.known_workspaces().await?;
         let known = known.assert_contains(cwd).await;
         known.map_err(|_| write_error(payload, OUTSIDE, None))
     }
 
     pub fn unwritten(&self, payload: &Value, failure: WriteFailure) -> Failure {
-        if !self.answers_here() {
-            return hand_back_because(HandBack::Unsupported);
-        }
         match failure {
             WriteFailure::OutsideWorkspace => write_error(payload, OUTSIDE, None),
             WriteFailure::ResolvesOutsideWorkspace => write_error(payload, RESOLVES_OUTSIDE, None),
@@ -151,9 +135,6 @@ impl ClientBounds {
     }
 
     pub fn not_read(&self, payload: &Value, failure: ReadFailure) -> Failure {
-        if !self.answers_here() {
-            return hand_back_because(HandBack::Io);
-        }
         let (failure, operation) = match failure {
             ReadFailure::OutsideWorkspace => (OUTSIDE, None),
             ReadFailure::ResolvesOutsideWorkspace => (RESOLVES_OUTSIDE, None),

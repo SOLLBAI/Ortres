@@ -88,13 +88,9 @@ fn is_valid_input(tag: &str, payload: &Value) -> bool {
     }
 }
 
-/// Asked for each request: Node can leave the threads to ortresd while a client is connected.
+/// Asked for each request: the threads may not be up yet.
 pub fn is_here(tag: &str, payload: &Value) -> bool {
-    let Ok(threads) = run::running() else {
-        return false;
-    };
-    is_valid_input(tag, payload)
-        && (!matches!(tag, DISPATCH_COMMAND | LAUNCH_THREAD) || threads.files.has_texts(payload))
+    run::running().is_ok() && is_valid_input(tag, payload)
 }
 
 /// `requiredScopesForRpcCall`.

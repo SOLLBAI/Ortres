@@ -4,7 +4,7 @@ use ortres_protocol::Session;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::methods::{is_local, may_hand_back};
+use crate::methods::is_local;
 use crate::shared_file_turn::tests::FakeNode;
 use crate::vcs_write::WRITE_RELEASE;
 
@@ -147,7 +147,6 @@ fn takes_only_what_node_decodes() {
         is_local(&request, &session)
     };
     for tag in [UPSERT_KEYBINDING, REMOVE_KEYBINDING] {
-        assert!(may_hand_back(tag));
         assert!(taken(
             tag,
             json!({ "key": " k ", "command": "chat.new", "when": " a " })

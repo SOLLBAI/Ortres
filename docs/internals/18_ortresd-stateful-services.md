@@ -15,7 +15,7 @@ One server owns a home at a time. It holds a lock on `server-owner.sqlite`
 
 ## First start without Node
 
-Before the first `ortresd --without-node` start changes a home that the Node server used, it takes one full
+Before the first `ortresd` start changes a home that the Node server used, it takes one full
 copy beside the database under `userdata/without-node-backups/first-start-<time>/`. It copies
 `statev2.sqlite` through the SQLite backup API of `ortres-db` (not as a file copy), `settings.json`,
 `keybindings.json`, `secrets/`, `environment-id`, `mtls/`, `themes/` and `agent-profiles/`. It does

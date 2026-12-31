@@ -106,12 +106,6 @@ export const holderProvider = (repoRoot, files) => ({
   },
 });
 
-/** What makes the server's Node process note in `file` each tool call that reaches it, one line `<session> <id> <tool>`. */
-export const noteNodeCalls = (file) => ({
-  NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${new URL("./note-mcp-calls.mjs", import.meta.url).href}`,
-  SCENARIO_MCP_CALLS: file,
-});
-
 export const namesIn = ({ body }) => JSON.parse(body).result.tools.map(({ name }) => name);
 
 /** The `authorization` header of a new outside client: its access, and `link` for a peer. */
@@ -137,7 +131,6 @@ export async function mintClient(repoRoot, server, access, kind) {
 /** The server's `/mcp` itself, spoken to as a running agent and as outside clients. */
 export const mcpEndpointFlow = {
   name: "mcp-endpoint",
-  threads: true,
   async run({ startPeer, repoRoot }, record) {
     const ids = makeIds();
     let step = 200;

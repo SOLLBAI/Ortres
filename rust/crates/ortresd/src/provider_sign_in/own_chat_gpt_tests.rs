@@ -1,27 +1,24 @@
+use crate::methods::{HandBack, hand_back_because};
 use futures::future::{BoxFuture, ready};
 use ortres_orchestration::provider_session_manager::{
     ProviderSessionManagerV2Result, ReleaseProviderSessionInput,
 };
-use ortres_protocol::{Router, Session};
+use ortres_protocol::{Exit, Failure, Router, Session};
 use ortres_store::recovery_thread_ids::RecoveryKind;
 use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
-use super::super::tests::{handed_back, request};
-use super::super::{
-    CANCEL, COMPLETE, LOGOUT, ProviderAuthInstance, ProviderAuthInstances, RECONNECT_PROFILE,
-    SCOPE, START, SignIns,
-};
+use super::super::{CANCEL, COMPLETE, LOGOUT, RECONNECT_PROFILE, SCOPE, START, SignIns};
 use super::*;
-use crate::acp_registry_host::tests::test_process_host;
 use crate::node_calls::NodeCalls;
 use crate::peer::rpc::SessionClient;
 use crate::provider::codex_chat_gpt_auth::address::test_harness::{
     Harness, INSTANCE, ORIGIN, Storage, phase_of, within,
 };
 use crate::provider::provider_auth_service::{
-    ProviderAuthProjections, ProviderAuthSessions, make_auth_service_before_sessions,
+    ProviderAuthInstance, ProviderAuthInstances, ProviderAuthProjections, ProviderAuthSessions,
+    make_auth_service_before_sessions,
 };
 
 const ENVIRONMENT: &str = "00000000-0000-4000-8000-000000000001";
@@ -29,6 +26,17 @@ const ENVIRONMENT: &str = "00000000-0000-4000-8000-000000000001";
 const OWNER: &str = "owner";
 const HOME: &str = "codex";
 const WORK: &str = "codex_work";
+
+fn request(tag: &str, payload: &Value) -> Value {
+    json!({ "_tag": "Request", "id": "1", "tag": tag, "payload": payload, "headers": [] })
+}
+
+fn handed_back() -> Value {
+    let Failure::Die(defect) = hand_back_because(HandBack::Unsupported) else {
+        panic!("a hand-back dies");
+    };
+    Exit::die(defect).encode()
+}
 
 struct Instances {
     owners: ChatGptOwners,
@@ -130,7 +138,7 @@ impl Server {
         let service = make_auth_service_before_sessions(Arc::new(instances));
         let threads = Threads::default();
         assert!(service.run_sessions(Arc::new(threads.clone()), Arc::new(threads.clone())));
-        let sign_ins = SignIns::new(test_process_host);
+        let sign_ins = SignIns::default();
         assert!(sign_ins.own.service.set(service).is_ok());
         Self {
             openai,

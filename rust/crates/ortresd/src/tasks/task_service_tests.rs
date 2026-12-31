@@ -594,22 +594,9 @@ async fn a_subscriber_sees_its_project_change_whoever_writes() {
 }
 
 #[tokio::test]
-async fn change_streams_start_at_once_and_follow_their_project() {
-    let tables = tables();
-    let mut changes = stream_changes(tables.owned.clone(), PROJECT.into());
-    assert_eq!(changes.next().await, Some(Ok(vec![Value::Null])));
-    create_with(&tables, "mine", json!({})).await;
-    assert_eq!(changes.next().await, Some(Ok(vec![Value::Null])));
-    assert!(futures::poll!(changes.next()).is_pending());
-}
-
-#[tokio::test]
 async fn a_newer_databases_tasks_are_nodes() {
     let tables = tables_expecting(HEAD - 1);
     let deferred = hand_back_because(HandBack::Db);
-    let mut changes = stream_changes(tables.owned.clone(), PROJECT.into());
-    assert_eq!(changes.next().await, Some(Err(deferred.clone())));
-    assert!(changes.next().await.is_none());
     let input = list_input(&json!({ "projectId": PROJECT })).expect("input");
     let mut lists = subscribe_list(tables.owned.clone(), tables.store(), input);
     assert_eq!(lists.next().await, Some(Err(deferred.clone())));

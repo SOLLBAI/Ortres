@@ -822,34 +822,6 @@ pub fn subscribe_list(
     .boxed()
 }
 
-/// `internal.tasks.streamChanges`: one `null` once subscribed, then one after each write to
-/// `project_id`, for Node to read the list again.
-pub fn stream_changes(tables: Arc<OwnedTables>, project_id: String) -> ChunkStream {
-    enum Next {
-        Owned,
-        Change,
-        End,
-    }
-    let changes = tables.subscribe();
-    stream::unfold((changes, Next::Owned), move |(mut changes, next)| {
-        let (tables, project_id) = (tables.clone(), project_id.clone());
-        async move {
-            let ready = match next {
-                Next::Owned => tables.ensure_owned(Caller::Node).await,
-                Next::Change if changes.next(&project_id).await => Ok(()),
-                Next::Change | Next::End => return None,
-            };
-            let next = if ready.is_ok() {
-                Next::Change
-            } else {
-                Next::End
-            };
-            Some((ready.map(|()| vec![Value::Null]), (changes, next)))
-        }
-    })
-    .boxed()
-}
-
 #[cfg(test)]
 #[path = "task_service_tests.rs"]
 mod tests;

@@ -111,7 +111,6 @@ function emptyHome(tmp) {
 export const noNameFlow = {
   name: NAME,
   // Node keeps the threads of a server on which a NoName instance is on.
-  nodeKeepsThreads: true,
   async run({ startPeer }, record) {
     const noName = await serveNoName();
     const start = (extra) =>

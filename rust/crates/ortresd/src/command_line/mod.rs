@@ -1,6 +1,5 @@
-//! The commands of `t3` that ortresd runs itself, for the time without Node:
-//! `ortresd --without-node <command>`, or `t3 <command>` where this program is installed under that
-//! name. A command word in the first place still goes to Node otherwise.
+//! The commands of `t3`: `ortresd <command>`, with or without `--without-node` before it, or
+//! `t3 <command>` where this program is installed under that name.
 //!
 //! A failure prints Effect's `ERROR` frame; Node logs most of them with a stack instead.
 
@@ -70,17 +69,19 @@ impl From<AcquireServerOwnershipError> for Failure {
 
 /// The part of `argv` that [`main`] runs, if any. `program` is the path of this executable.
 pub fn taken<'a>(argv: &'a [String], program: &str) -> Option<&'a [String]> {
-    let is_command = |word: &String| spec::ROOT.subcommand(word).is_some();
+    let is_command = |word: &String| {
+        spec::ROOT.subcommand(word).is_some()
+            || ["--help", "-h", "--version", "-v"].contains(&word.as_str())
+    };
     match argv {
         [first, args @ ..]
             if first == without_node::ARGUMENT && args.first().is_some_and(is_command) =>
         {
             Some(args)
         }
-        // These are for the server itself.
-        [first, ..] if [without_node::ARGUMENT, "--node", "--node-entry"].contains(&&**first) => {
-            None
-        }
+        // This is for the server itself.
+        [first, ..] if first == without_node::ARGUMENT => None,
+        [first, ..] if is_command(first) => Some(argv),
         _ => {
             let name = Path::new(program).file_stem()?;
             name.eq_ignore_ascii_case("t3").then_some(argv)

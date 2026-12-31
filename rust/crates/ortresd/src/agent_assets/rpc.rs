@@ -6,14 +6,11 @@
 //! the listing. An edit is checked before it runs, because a request handed back after the edit
 //! would run it twice.
 
-use std::path::{MAIN_SEPARATOR, Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock};
+use std::path::{MAIN_SEPARATOR, Path};
+use std::sync::Arc;
 
-use ortres_fs::collation::ascii_sortable;
 use ortres_paths::normalize_project_path_for_comparison;
 use ortres_protocol::Failure;
-use regex::Regex;
 use serde_json::{Value, json};
 
 use super::agent_assets_scanner::is_offered_skill_directory::{
@@ -22,7 +19,6 @@ use super::agent_assets_scanner::is_offered_skill_directory::{
 use super::agent_assets_scanner::{
     AgentAssetsProjectRoot, AgentAssetsResult, AgentAssetsScanInput, scan_agent_assets,
 };
-use super::skill_library::{SKILL_FILE_NAME, TURN_LOST, parse_skill_frontmatter};
 use crate::methods::{HandBack, hand_back_because, is_untrimmed};
 use crate::node_calls::NodeCalls;
 use crate::shared_file_turn::{SharedFileTurn, SharedFiles, take_turn};
@@ -149,7 +145,6 @@ pub async fn answer(tag: &str, host: &AgentAssetsHost, payload: Value) -> Result
     let scan = Scan::new(host, projects, requested)?;
     if tag == LIST_AGENT_ASSETS {
         let result = scan.run().await;
-        scan.check(&result).await?;
         return encode(&result);
     }
     let edit = Edit::read(tag, &payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
@@ -185,28 +180,8 @@ fn encode(result: &AgentAssetsResult) -> Result<Value, Failure> {
     serde_json::to_value(result).map_err(|_| unsupported())
 }
 
-/// The scanner's own refusals. Any other failure is the file system's, which Node words its own
-/// way, unless it is not to be asked: the edit had begun to write, and Node would run it a second
-/// time, or there is no Node.
-fn failure(error: AgentAssetsError, is_final: bool) -> Failure {
-    let detail = &error.detail;
-    let refused = [
-        "That folder was not offered by this environment.",
-        "That is the library copy itself.",
-        "No skill named ",
-        "Could not remove ",
-        "No MCP server named ",
-        "The library's mcp.json is unreadable",
-        TURN_LOST,
-    ]
-    .iter()
-    .any(|start| detail.starts_with(start))
-        || detail.ends_with(" already exists. Replace it or remove it first.");
-    if refused || is_final {
-        Failure::Fail(json!({ "_tag": "AgentAssetsError", "detail": detail }))
-    } else {
-        hand_back_because(HandBack::Io)
-    }
+fn failure(error: AgentAssetsError) -> Failure {
+    Failure::Fail(json!({ "_tag": "AgentAssetsError", "detail": error.detail }))
 }
 
 enum Edit {
@@ -251,8 +226,6 @@ impl ProjectShells for Projects {
 }
 
 struct Scan {
-    /// No Node to agree with, so what was read here is the answer.
-    is_alone: bool,
     home: String,
     data_directory: String,
     projects: Vec<AgentAssetsProjectRoot>,
@@ -274,14 +247,6 @@ impl Scan {
             .and_then(Path::to_str)
             .ok_or_else(unsupported)?
             .to_string();
-        let is_alone = host.node.as_ref().is_some_and(|node| node.answers_here());
-        let plain = [host.home.as_str(), &data_directory]
-            .into_iter()
-            .chain(projects.iter().map(|project| project.path.as_str()))
-            .all(is_plain_path);
-        if !plain && !is_alone {
-            return Err(unsupported());
-        }
         let listed = requested
             .iter()
             .filter_map(|root| {
@@ -294,7 +259,6 @@ impl Scan {
             .cloned()
             .collect();
         Ok(Self {
-            is_alone,
             home: host.home.clone(),
             data_directory,
             projects,
@@ -316,13 +280,6 @@ impl Scan {
     }
 
     async fn edit(self, edit: Edit, turn: &SharedFileTurn) -> Result<Value, Failure> {
-        self.check(&self.run().await).await?;
-        match &edit {
-            Edit::Install { directory } | Edit::Update { directory, .. } => {
-                self.check_source(directory).await?;
-            }
-            _ => {}
-        }
         if !turn.is_held() {
             return Err(hand_back_because(HandBack::Lease));
         }
@@ -332,15 +289,8 @@ impl Scan {
             Arc::new(Projects(self.projects)),
         )
         .await;
-        let is_alone = self.is_alone;
-        let wrote = Arc::new(AtomicBool::new(false));
-        let (still_held, writes) = (turn.still_held(), Arc::clone(&wrote));
         // Asked right before each write.
-        let scanner = scanner.under(Arc::new(move || {
-            let held = still_held();
-            writes.fetch_or(held, Ordering::SeqCst);
-            held
-        }));
+        let scanner = scanner.under(turn.still_held());
         let roots = &self.requested;
         let result = match &edit {
             Edit::Install { directory } => scanner.install_skill(directory, roots).await,
@@ -351,315 +301,16 @@ impl Scan {
                 scanner.set_mcp_server_enabled(name, *enabled, roots).await
             }
         };
-        let result =
-            result.map_err(|error| failure(error, is_alone || wrote.load(Ordering::SeqCst)));
+        let result = result.map_err(failure);
         encode(&result?)
     }
-
-    /// Whether Node would read the same listing from the same files.
-    async fn check(&self, result: &AgentAssetsResult) -> Result<(), Failure> {
-        if self.is_alone {
-            return Ok(());
-        }
-        let names = (result.skills.iter().map(|skill| &skill.name))
-            .chain(result.mcp_servers.iter().map(|server| &server.name));
-        if !names.into_iter().all(|name| ascii_sortable(name)) {
-            return Err(hand_back_because(HandBack::Locale));
-        }
-        let skills_encode = result.skills.iter().all(|skill| {
-            [&skill.name, &skill.slug, &skill.directory, &skill.source]
-                .into_iter()
-                .chain(&skill.description)
-                .all(|text| encodes(text))
-        });
-        let servers_encode = result.mcp_servers.iter().all(|server| {
-            [&server.name, &server.source, &server.path]
-                .into_iter()
-                .chain(&server.transport)
-                .chain(&server.command)
-                .chain(&server.url)
-                .all(|text| encodes(text))
-        });
-        if !skills_encode || !servers_encode {
-            return Err(unsupported());
-        }
-        for skill in &result.skills {
-            let contents = tokio::fs::read(Path::new(&skill.directory).join(SKILL_FILE_NAME)).await;
-            if !contents.is_ok_and(|contents| reads_alike(&contents)) {
-                return Err(unsupported());
-            }
-        }
-        for (path, comments) in self.config_files() {
-            if let Ok(contents) = tokio::fs::read(&path).await
-                && !config_reads_alike(&contents, comments)
-            {
-                return Err(unsupported());
-            }
-        }
-        Ok(())
-    }
-
-    /// Every MCP configuration file the scan reads, and whether it may hold comments.
-    fn config_files(&self) -> Vec<(PathBuf, bool)> {
-        let home = Path::new(&self.home);
-        let config = home.join(".config");
-        let mut files = vec![
-            (
-                Path::new(&self.data_directory)
-                    .join("library")
-                    .join("mcp.json"),
-                false,
-            ),
-            (config.join("kilo").join("kilo.jsonc"), true),
-            (config.join("opencode").join("opencode.json"), true),
-            (home.join(".claude.json"), true),
-        ];
-        files.extend(
-            self.listed
-                .iter()
-                .map(|root| (Path::new(&root.path).join(".mcp.json"), false)),
-        );
-        files
-    }
-
-    /// The folders whose children `isOfferedSkillDirectory` accepts.
-    fn offered_parents(&self) -> Vec<PathBuf> {
-        let home = Path::new(&self.home);
-        let config = home.join(".config");
-        let mut parents = vec![
-            Path::new(&self.data_directory)
-                .join("library")
-                .join("skills"),
-            config.join("kilo").join("skills"),
-            config.join("opencode").join("skills"),
-            home.join(".agents").join("skills"),
-            home.join(".claude").join("skills"),
-        ];
-        parents.extend(
-            self.projects
-                .iter()
-                .map(|project| Path::new(&project.path).join(".claude").join("skills")),
-        );
-        parents
-    }
-
-    /// Whether Node would import the skill in `directory` under the same name and list it alike.
-    /// A folder the environment does not offer is never read; the scanner refuses it.
-    async fn check_source(&self, directory: &str) -> Result<(), Failure> {
-        if self.is_alone {
-            return Ok(());
-        }
-        let directory = Path::new(directory);
-        let comparable =
-            |path: &Path| normalize_project_path_for_comparison(&path.to_string_lossy());
-        let Some(parent) = directory.parent().map(comparable) else {
-            return Ok(());
-        };
-        if !self
-            .offered_parents()
-            .iter()
-            .any(|offered| comparable(offered) == parent)
-        {
-            return Ok(());
-        }
-        let Ok(contents) = tokio::fs::read(directory.join(SKILL_FILE_NAME)).await else {
-            return Ok(());
-        };
-        if !reads_alike(&contents) {
-            return Err(unsupported());
-        }
-        let frontmatter = parse_skill_frontmatter(&String::from_utf8_lossy(&contents));
-        let named = frontmatter.name.as_deref();
-        if !named.is_none_or(ascii_sortable) {
-            return Err(hand_back_because(HandBack::Locale));
-        }
-        if named.is_some_and(|name| !encodes(name))
-            || frontmatter
-                .description
-                .is_some_and(|description| !encodes(&description))
-        {
-            return Err(unsupported());
-        }
-        Ok(())
-    }
-}
-
-/// A `TrimmedNonEmptyString` that encodes as it is. One cut at the 200th unit may end in a space
-/// or in half a surrogate pair.
-fn encodes(text: &str) -> bool {
-    !text.is_empty() && is_untrimmed(text) && !text.contains('\u{fffd}')
-}
-
-/// Whether both readers find the same servers in a configuration file.
-fn config_reads_alike(contents: &[u8], comments: bool) -> bool {
-    static HALF_PAIR: LazyLock<Option<Regex>> =
-        LazyLock::new(|| Regex::new(r"\\u[dD][89a-fA-F]").ok());
-    let Ok(text) = std::str::from_utf8(contents) else {
-        return false;
-    };
-    let parses = serde_json::from_str::<Value>(text).is_ok();
-    if !comments {
-        return parses;
-    }
-    // Rust ends a `//` comment only at `\n`, and rejects the half surrogate pairs JavaScript
-    // writes when it cuts a string.
-    !text.contains(['\u{2028}', '\u{2029}'])
-        && !text.replace("\r\n", "\n").contains('\r')
-        && (parses
-            || HALF_PAIR
-                .as_ref()
-                .is_some_and(|half_pair| !half_pair.is_match(text)))
-}
-
-/// Whether `parse_skill_frontmatter` reads a SKILL.md like Node's YAML parser: every line of the
-/// frontmatter is a plain or simply quoted `key: value`, a flat list or map below a key, or an
-/// evenly indented block scalar.
-fn reads_alike(contents: &[u8]) -> bool {
-    static FRONTMATTER: LazyLock<Option<Regex>> =
-        LazyLock::new(|| Regex::new(r"(?s)^---\r?\n(.*?)\r?\n---(?:\r?\n|$)").ok());
-    let Ok(contents) = std::str::from_utf8(contents) else {
-        return false;
-    };
-    let contents = contents.strip_prefix('\u{feff}').unwrap_or(contents);
-    if contents.starts_with('\u{feff}') {
-        return false;
-    }
-    let Some(pattern) = FRONTMATTER.as_ref() else {
-        return false;
-    };
-    let Some(yaml) = pattern.captures(contents).and_then(|found| found.get(1)) else {
-        return true;
-    };
-    is_flat_yaml(&yaml.as_str().replace("\r\n", "\n"))
-}
-
-fn is_flat_yaml(yaml: &str) -> bool {
-    if yaml.chars().any(|character| {
-        (character.is_control() && character != '\n')
-            || matches!(character, '\u{2028}' | '\u{2029}' | '\u{feff}')
-    }) {
-        return false;
-    }
-    let mut keys = Vec::new();
-    // The indent and kind of the lines below the last key, once it has any.
-    let mut nested: Option<(usize, bool)> = None;
-    let mut nested_keys = Vec::new();
-    let mut opens_block = false;
-    // Inside a block scalar, with its indent once a line has shown it.
-    let mut scalar: Option<Option<usize>> = None;
-    for line in yaml.split('\n') {
-        if let Some(seen) = &mut scalar {
-            if line.is_empty() {
-                continue;
-            }
-            let body = line.trim_start_matches(' ');
-            let indent = line.len() - body.len();
-            if indent > 0 {
-                if body.is_empty() || *seen.get_or_insert(indent) != indent {
-                    return false;
-                }
-                continue;
-            }
-            scalar = None;
-        }
-        let body = line.trim_start_matches(' ');
-        let indent = line.len() - body.len();
-        if body.is_empty() || (indent == 0 && body.starts_with('#')) {
-            continue;
-        }
-        let item = body.strip_prefix("- ");
-        if indent == 0 && item.is_none() {
-            let Some((key, value)) = key_value(body) else {
-                return false;
-            };
-            let block_scalar = matches!(value, ">" | ">-" | "|" | "|-");
-            if keys.contains(&key)
-                || !(block_scalar || is_plain_value(value, matches!(key, "name" | "description")))
-            {
-                return false;
-            }
-            scalar = block_scalar.then_some(None);
-            keys.push(key);
-            opens_block = value.is_empty() && !matches!(key, "name" | "description");
-            nested = None;
-            nested_keys.clear();
-            continue;
-        }
-        if !opens_block || nested.is_some_and(|block| block != (indent, item.is_some())) {
-            return false;
-        }
-        nested = Some((indent, item.is_some()));
-        let plain = match item {
-            Some(item) => !item.is_empty() && is_plain_value(item, false),
-            None => key_value(body).is_some_and(|(key, value)| {
-                let new = !nested_keys.contains(&key);
-                nested_keys.push(key);
-                new && !value.is_empty() && is_plain_value(value, false)
-            }),
-        };
-        if !plain {
-            return false;
-        }
-    }
-    true
-}
-
-fn key_value(line: &str) -> Option<(&str, &str)> {
-    let (key, value) = line.split_once(':')?;
-    let is_key = key.starts_with(|first: char| first.is_ascii_alphabetic())
-        && key
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'));
-    let value = if value.is_empty() {
-        value
-    } else {
-        value.strip_prefix(' ')?.trim_matches(' ')
-    };
-    is_key.then_some((key, value))
-}
-
-/// A value on its key's line that YAML and the line reader take alike. `text` values must also be
-/// strings to YAML, because Node ignores a name that is a number.
-fn is_plain_value(value: &str, text: bool) -> bool {
-    let is_quote = |character: char| matches!(character, '"' | '\'');
-    let edges = |inner: &str| {
-        !inner.starts_with(is_quote) && !inner.ends_with(is_quote) && inner.trim() == inner
-    };
-    if value.is_empty() {
-        return true;
-    }
-    for quote in ['"', '\''] {
-        if let Some(rest) = value.strip_prefix(quote) {
-            return rest
-                .strip_suffix(quote)
-                .is_some_and(|inner| !inner.contains([quote, '\\']) && edges(inner));
-        }
-    }
-    if let Some(list) = value.strip_prefix('[') {
-        return !text
-            && list.strip_suffix(']').is_some_and(|items| {
-                items.split(',').all(|item| {
-                    let item = item.trim_matches(' ');
-                    item.starts_with(|first: char| first.is_ascii_alphabetic())
-                        && item.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || matches!(byte, b' ' | b'-' | b'_')
-                        })
-                })
-            });
-    }
-    let is_string = value.starts_with(char::is_alphabetic)
-        && !["true", "false", "null"].contains(&value.to_ascii_lowercase().as_str());
-    (is_string || (!text && value.starts_with(|first: char| first.is_ascii_alphanumeric())))
-        && !value.contains(": ")
-        && !value.contains(" #")
-        && !value.ends_with(':')
-        && edges(value)
 }
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::path::PathBuf;
 
     use pretty_assertions::assert_eq;
 
@@ -769,7 +420,6 @@ mod tests {
             let scan = Scan::new(&self.host, self.projects.clone(), requested)?;
             let answer = if tag == LIST_AGENT_ASSETS {
                 let result = scan.run().await;
-                scan.check(&result).await?;
                 encode(&result)?
             } else {
                 let turn = take_turn(None, SharedFiles::Library).await.unwrap();
@@ -894,71 +544,6 @@ mod tests {
         }
     }
 
-    /// Each of these is read differently by the ported scanner, so nothing may be answered, and
-    /// an edit must not have started.
-    #[tokio::test]
-    async fn hands_back_before_editing_when_a_file_may_read_differently() {
-        let folded = "---\nname: &x Folded\n---\n";
-        for (file, contents) in [
-            ("home/.ortres/library/skills/folded/SKILL.md", folded),
-            (
-                "home/.claude/skills/named/SKILL.md",
-                "---\nname: Kỹ năng\n---\n",
-            ),
-            ("project/.claude/skills/folded/SKILL.md", folded),
-            ("project/.mcp.json", "{ // comment\n}"),
-            ("home/.claude.json", r#"{"history":"\ud83d"}"#),
-        ] {
-            let fixture = Fixture::new();
-            write(&fixture.path(file), contents);
-            let before = fixture.tree();
-            let roots = json!([{ "path": "<root>/project", "title": "Demo" }]);
-            let listed = fixture
-                .call(LIST_AGENT_ASSETS, &json!({ "projectRoots": roots }))
-                .await;
-            let reason = if file.contains("named") {
-                HandBack::Locale
-            } else {
-                HandBack::Unsupported
-            };
-            assert_eq!(listed, Err(hand_back_because(reason)), "{file}");
-            let removed = fixture
-                .call(
-                    REMOVE_AGENT_SKILL,
-                    &json!({ "slug": "alpha", "projectRoots": roots }),
-                )
-                .await;
-            assert_eq!(removed, Err(hand_back_because(reason)), "{file}");
-            assert_eq!(fixture.tree(), before, "{file}");
-        }
-    }
-
-    #[tokio::test]
-    async fn hands_back_a_source_skill_node_would_name_or_read_differently() {
-        for (tag, contents) in [
-            (INSTALL_AGENT_SKILL, "---\nname: |\n  Block\n---\n"),
-            (
-                UPDATE_AGENT_SKILL,
-                "---\nname: One\ndescription: a: b\n---\n",
-            ),
-        ] {
-            let fixture = Fixture::new();
-            write(
-                &fixture.path("project/.claude/skills/new/SKILL.md"),
-                contents,
-            );
-            let before = fixture.tree();
-            let answer = fixture
-                .call(
-                    tag,
-                    &json!({ "slug": "alpha", "directory": "<root>/project/.claude/skills/new" }),
-                )
-                .await;
-            assert_eq!(answer, Err(unsupported()), "{contents}");
-            assert_eq!(fixture.tree(), before, "{contents}");
-        }
-    }
-
     #[tokio::test]
     async fn listing_does_not_link_the_library() {
         let fixture = Fixture::new();
@@ -988,52 +573,6 @@ mod tests {
     }
 
     #[test]
-    fn takes_only_frontmatter_both_readers_agree_on() {
-        for yaml in [
-            "",
-            "name: Alpha",
-            "name: 'Alpha'\ndescription: \"Uses a: b # c\"",
-            "# note\nname: Alpha\n\nlicense: MIT",
-            "name: Alpha\nallowed-tools:\n  - Read\n  - Bash(git log)",
-            "name: Alpha\ntags:\n- one\nmetadata:\n  version: 2",
-            "name: Alpha\nallowed-tools: [Read, Grep]\nversion: 1.2",
-            "description: Kỹ năng thử",
-            "description: >-\n  folded\n\n  more\nname: Alpha",
-            "description: |\n  # text: kept",
-            "metadata:\n  name: Other",
-        ] {
-            assert!(is_flat_yaml(yaml), "{yaml}");
-        }
-        for yaml in [
-            "name: 12",
-            "name: true",
-            "name: 'it''s'",
-            "name: \"a\\tb\"",
-            "name: Say \"hi\"",
-            "name:Alpha",
-            "name: Alpha # note",
-            "name: a: b",
-            "name: &x Alpha",
-            "name: [Alpha]",
-            "name: Alpha\nname: Beta",
-            "name: Alpha\n  more",
-            "name:\n  nested: 1",
-            "description: >-\n  folded\n    deeper",
-            "description: >+\n  folded",
-            "description: >-\n  folded\n  \nname: Alpha",
-            "metadata:\n  a: 1\n    b: 2",
-            "metadata:\n  a: 1\n  - b",
-            "tags: [one,,two]",
-            "tags: [one",
-            "name: Alpha\n---\nx: 1",
-            "name: Alpha\r",
-            "just text",
-        ] {
-            assert!(!is_flat_yaml(yaml), "{yaml}");
-        }
-    }
-
-    #[test]
     fn a_plain_path_is_absolute_and_already_normal() {
         let (plain, not): (&[&str], &[&str]) = if cfg!(windows) {
             (
@@ -1060,16 +599,6 @@ mod tests {
         for path in not {
             assert!(!is_plain_path(path), "{path}");
         }
-    }
-
-    #[test]
-    fn hands_back_a_file_error_only_before_the_first_write() {
-        let error = || AgentAssetsError {
-            detail: "Access is denied. (os error 5)".to_owned(),
-        };
-        assert_eq!(failure(error(), false), hand_back_because(HandBack::Io));
-        let failed = json!({ "_tag": "AgentAssetsError", "detail": error().detail });
-        assert_eq!(failure(error(), true), Failure::Fail(failed));
     }
 
     #[tokio::test]

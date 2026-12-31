@@ -1,17 +1,16 @@
 //! The keeper: starts the servers, starts them again after a crash, and ends them with its owner.
 //!
-//! It follows the Electron app (apps/desktop/src/backend/DesktopBackendManager.ts and
-//! packages/shared/src/ortresdAttach.ts): ortresd attaches first, Node gets what it says and the
-//! bootstrap envelope, and a start that ortresd fails goes on with Node alone.
+//! It follows the Electron app (apps/desktop/src/backend/DesktopBackendManager.ts): ortresd gets
+//! the bootstrap envelope and is the whole server.
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
-use std::io::{BufRead as _, BufReader, PipeReader, PipeWriter, Write as _};
+use std::io::{BufRead as _, BufReader, PipeReader, Write as _};
 use std::net::{Ipv4Addr, TcpListener};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{ExitCode, ExitStatus};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
-use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 
 use ortres_shared::database_migration_log::{
@@ -19,22 +18,17 @@ use ortres_shared::database_migration_log::{
     DATABASE_MIGRATIONS_STARTED_MESSAGE,
 };
 use ortres_shared::startup_progress::parse_startup_progress;
-use serde::Deserialize;
 use serde_json::json;
 
 use super::Programs;
-use super::child::{Child, ENVELOPE_DESCRIPTOR, Launch, STOP_GRACE};
+use super::child::{Child, ENVELOPE_DESCRIPTOR, Launch};
 use super::home::Home;
 use super::log::Log;
 use super::protocol::{Event, Start};
 use super::sign_in::Proof;
 
-const ATTACH_TIMEOUT: Duration = Duration::from_secs(5);
-/// From Node's listener to ortresd's.
-const FRONT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Without the time a database migration takes.
 const READY_TIMEOUT: Duration = Duration::from_secs(3 * 60);
-const CRASH_WINDOW: Duration = Duration::from_secs(10 * 60);
 const FIRST_DELAY: Duration = Duration::from_millis(500);
 const LONGEST_DELAY: Duration = Duration::from_secs(10);
 /// Starts in a row that fail before the user is told.
@@ -85,52 +79,23 @@ enum Signal {
 }
 
 enum Said {
-    Attached(Attached),
-    /// Node listens for ortresd.
-    Listening,
-    /// The public port of ortresd in front of Node.
-    FrontReady(u16),
-    /// ortresd alone listens. Its providers start before anybody can sign in.
+    /// ortresd listens. Its providers start before anybody can sign in.
     Serving,
-    /// ortresd alone runs, and this version of it signs nobody in.
+    /// ortresd runs, and this version of it signs nobody in.
     NobodySignsIn,
     Migrating,
     /// The server is still copying or checking its data before it is ready.
     Progress(String),
 }
 
-/// ortresd's attach line (rust/crates/ortresd/src/attach.rs).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Attached {
-    internal_port: u16,
-    ortresd_url: String,
-    secret: String,
-    #[serde(default)]
-    version: String,
-}
-
-#[derive(Deserialize)]
-struct FrontPort {
-    port: u16,
-}
-
-#[derive(Deserialize)]
-struct FrontVersion {
-    version: String,
-}
-
-/// Why the servers of one start are not running any more.
+/// Why the server of one start is not running any more.
 enum Ended {
     OwnerGone,
     /// Starting again cannot help.
     ForGood(String),
-    /// ortresd did not get in front of Node, which can serve alone.
-    FrontFailed(String),
     Crashed {
         reason: String,
         was_ready: bool,
-        front: bool,
     },
 }
 
@@ -139,48 +104,20 @@ impl Ended {
         Self::Crashed {
             reason: reason.into(),
             was_ready: false,
-            front: false,
         }
     }
 }
 
-type FrontInput = Arc<Mutex<Option<PipeWriter>>>;
-
 /// The processes of one start.
 #[derive(Default)]
 struct Servers {
-    front: Option<(Child, FrontInput)>,
     server: Option<Child>,
 }
 
 impl Servers {
-    /// ortresd ends with its stdin, after it has ended the paid device sessions. Node goes first,
-    /// so that both have their time at once.
     fn stop(&mut self) {
-        let (mut server, front) = (self.server.take(), self.front.take());
-        if let Some(server) = &mut server {
+        if let Some(mut server) = self.server.take() {
             server.end_tree();
-        }
-        if let Some((mut front, input)) = front {
-            let deadline = Instant::now() + STOP_GRACE;
-            loop {
-                match input.try_lock() {
-                    Ok(mut input) => {
-                        input.take();
-                        break;
-                    }
-                    Err(TryLockError::Poisoned(input)) => {
-                        input.into_inner().take();
-                        break;
-                    }
-                    // A write is stuck: ortresd does not read, and only its end frees the pipe.
-                    Err(TryLockError::WouldBlock) if Instant::now() >= deadline => break,
-                    Err(TryLockError::WouldBlock) => std::thread::sleep(STARTING_POLL),
-                }
-            }
-            front.finish();
-        }
-        if let Some(mut server) = server {
             server.finish();
         }
     }
@@ -204,8 +141,6 @@ struct Keeper {
     attempt: u32,
     /// Kept over restarts, so that connections come back by themselves.
     port: Option<u16>,
-    /// ortresd has failed here. The marker file says so to later keepers.
-    front_off: bool,
 }
 
 /// Runs until the process that started this one closes the pipe.
@@ -265,7 +200,6 @@ fn run() -> std::io::Result<()> {
         owner_gone: false,
         attempt: 0,
         port: None,
-        front_off: false,
     };
     let Some(_lock) = keeper.take_home()? else {
         return Ok(());
@@ -303,12 +237,11 @@ impl Keeper {
 
     fn keep_running(&mut self) {
         let mut failures = 0;
-        let mut front_crashes: Vec<Instant> = Vec::new();
         loop {
             let mut servers = Servers::default();
             let ended = self.run_once(&mut servers);
             servers.stop();
-            let (reason, was_ready, front) = match ended {
+            let (reason, was_ready) = match ended {
                 Ended::OwnerGone => return,
                 Ended::ForGood(reason) => {
                     self.log.write("app", &reason);
@@ -318,30 +251,12 @@ impl Keeper {
                     }
                     return;
                 }
-                Ended::FrontFailed(reason) => {
-                    self.log.write("app", &format!("ortresd is off: {reason}"));
-                    self.give_up_front();
-                    continue;
-                }
-                Ended::Crashed {
-                    reason,
-                    was_ready,
-                    front,
-                } => (reason, was_ready, front),
+                Ended::Crashed { reason, was_ready } => (reason, was_ready),
             };
             let tail = self.log.take_tail();
             self.log.write("app", &reason);
             if was_ready {
                 failures = 0;
-            }
-            if front {
-                front_crashes.retain(|crash| crash.elapsed() < CRASH_WINDOW);
-                front_crashes.push(Instant::now());
-                if front_crashes.len() >= 2 {
-                    self.log
-                        .write("app", "ortresd is off: it crashed a second time");
-                    self.give_up_front();
-                }
             }
             failures += 1;
             if failures > QUIET_FAILURES {
@@ -390,73 +305,16 @@ impl Keeper {
         }
     }
 
-    fn uses_front(&self) -> bool {
-        !self.start.without_node
-            && !self.front_off
-            && self.programs.ortresd().is_file()
-            && !self.front_marker().is_some_and(|marker| marker.exists())
-    }
-
-    /// What the build says ortresd's version is.
-    fn front_version(&self) -> Option<String> {
-        let text = std::fs::read_to_string(self.programs.ortresd_version()).ok()?;
-        let version: FrontVersion = serde_json::from_str(&text).ok()?;
-        Some(version.version).filter(|version| !version.is_empty())
-    }
-
-    /// Exists once this version of ortresd has failed here.
-    fn front_marker(&self) -> Option<PathBuf> {
-        let version = self.front_version()?;
-        let name: String = version
-            .chars()
-            .map(|c| match c {
-                '.' | '-' | '+' => c,
-                c if c.is_ascii_alphanumeric() => c,
-                _ => '_',
-            })
-            .collect();
-        Some(
-            self.home
-                .user_data()
-                .join(format!("ortresd-fallback-{name}")),
-        )
-    }
-
-    fn give_up_front(&mut self) {
-        self.front_off = true;
-        let made = self
-            .front_marker()
-            .map(|marker| std::fs::write(marker, ""))
-            .unwrap_or_else(|| Err(std::io::Error::other("its version is not known")));
-        if let Err(error) = made {
-            self.log
-                .write("app", &format!("Could not turn ortresd off: {error}"));
-        }
-    }
-
     /// Starts everything and waits until it answers; the address it answers at.
     fn start_servers(&mut self, servers: &mut Servers) -> Result<String, Ended> {
         let port = self
             .free_port()
             .map_err(|error| Ended::start_failed(format!("Could not find a port: {error}")))?;
         let address = format!("http://{}:{port}", Ipv4Addr::LOCALHOST);
-        let attached = if self.uses_front() {
-            Some(self.attach_front(servers)?)
-        } else {
-            None
-        };
-        let program = if self.start.without_node {
-            self.programs.ortresd()
-        } else {
-            self.programs.node_server()
-        };
-        let input = servers.front.as_ref().map(|(_, input)| Arc::clone(input));
-        servers.server = Some(
-            self.start_server(&program, port, attached.as_ref(), input)
-                .map_err(|error| {
-                    Ended::start_failed(format!("Could not start {}: {error}", program.display()))
-                })?,
-        );
+        let program = self.programs.ortresd();
+        servers.server = Some(self.start_server(port).map_err(|error| {
+            Ended::start_failed(format!("Could not start {}: {error}", program.display()))
+        })?);
         self.wait_until_ready(servers, &address)?;
         Ok(address)
     }
@@ -471,67 +329,13 @@ impl Keeper {
         Ok(port)
     }
 
-    fn start_front(&self) -> std::io::Result<(Child, FrontInput)> {
-        let (stdin, input) = std::io::pipe()?;
-        let child = self.launch(
-            "ortresd",
-            &self.programs.ortresd(),
-            &["--attach".into()],
-            &self.environment(),
-            (Some(stdin), None),
-            None,
-        )?;
-        Ok((child, Arc::new(Mutex::new(Some(input)))))
-    }
-
-    fn attach_front(&mut self, servers: &mut Servers) -> Result<Attached, Ended> {
-        let failed = Ended::FrontFailed;
-        let Some(expected) = self.front_version() else {
-            return Err(failed("the package does not say its version".to_owned()));
-        };
-        let started = self
-            .start_front()
-            .map_err(|error| failed(format!("it did not start: {error}")))?;
-        let (front, _) = servers.front.insert(started);
-
-        let deadline = Instant::now() + ATTACH_TIMEOUT;
-        loop {
-            match self.listen(STARTING_POLL) {
-                Some(Said::Attached(attached)) if attached.version == expected => {
-                    self.log.hide(&attached.secret);
-                    return Ok(attached);
-                }
-                Some(Said::Attached(attached)) => {
-                    return Err(failed(format!(
-                        "it is version {}, not {expected}",
-                        attached.version
-                    )));
-                }
-                _ if self.owner_gone => return Err(Ended::OwnerGone),
-                _ if front.has_ended() => return Err(failed("it ended at once".to_owned())),
-                _ if Instant::now() >= deadline => {
-                    return Err(failed("it did not attach in time".to_owned()));
-                }
-                _ => {}
-            }
-        }
-    }
-
-    fn start_server(
-        &self,
-        program: &Path,
-        port: u16,
-        attached: Option<&Attached>,
-        input: Option<FrontInput>,
-    ) -> std::io::Result<Child> {
+    fn start_server(&self, port: u16) -> std::io::Result<Child> {
         let mut arguments: Vec<OsString> = Vec::new();
         let mut environment = self.environment();
-        if self.start.without_node {
-            arguments.push("--without-node".into());
-            if self.programs.web_app().is_dir() {
-                arguments.push("--static-dir".into());
-                arguments.push(self.programs.web_app().into());
-            }
+        arguments.push("--without-node".into());
+        if self.programs.web_app().is_dir() {
+            arguments.push("--static-dir".into());
+            arguments.push(self.programs.web_app().into());
         }
         let always: [OsString; 4] = [
             "--bootstrap-fd".into(),
@@ -549,24 +353,6 @@ impl Keeper {
             if !is_set && helper.is_file() {
                 environment.push((name.into(), helper.into()));
             }
-        }
-        if let Some(attached) = attached {
-            // Node reads these three only here, and removes them before it starts anything.
-            let sidecar: [(OsString, OsString); 3] = [
-                (
-                    "ORTRES_SIDECAR_PORT".into(),
-                    attached.internal_port.to_string().into(),
-                ),
-                (
-                    "ORTRES_SIDECAR_SECRET".into(),
-                    attached.secret.clone().into(),
-                ),
-                (
-                    "ORTRES_ORTRESD_URL".into(),
-                    attached.ortresd_url.clone().into(),
-                ),
-            ];
-            environment.extend(sidecar);
         }
         let secrets = &self.start.secrets;
         // `DesktopBackendBootstrap` in packages/contracts.
@@ -586,14 +372,7 @@ impl Keeper {
         // It fits in the pipe's buffer, and the server waits only a second for it.
         writeln!(ours, "{envelope}")?;
         drop(ours);
-        self.launch(
-            "server",
-            program,
-            &arguments,
-            &environment,
-            (None, Some(theirs)),
-            input,
-        )
+        self.launch(&arguments, &environment, theirs)
     }
 
     fn environment(&self) -> Vec<(OsString, OsString)> {
@@ -614,60 +393,41 @@ impl Keeper {
 
     fn launch(
         &self,
-        name: &'static str,
-        program: &Path,
         arguments: &[OsString],
         environment: &[(OsString, OsString)],
-        (stdin, envelope): (Option<PipeReader>, Option<PipeReader>),
-        copy_to: Option<FrontInput>,
+        envelope: PipeReader,
     ) -> std::io::Result<Child> {
         let (output, stdout) = std::io::pipe()?;
         let (errors, stderr) = std::io::pipe()?;
         let user_home = ortres_shared::host_process::home_directory();
         // Before the server, which nothing would hold if one of these failed after it.
-        self.read(name, output, copy_to)?;
-        self.read(name, errors, None)?;
+        self.read(output)?;
+        self.read(errors)?;
         Launch {
-            program,
+            program: &self.programs.ortresd(),
             arguments,
             environment,
             // As the Electron app does: agents without a project start there.
             folder: Path::new(&user_home),
-            stdin,
-            envelope,
+            envelope: Some(envelope),
             stdout,
             stderr,
         }
         .spawn()
     }
 
-    /// Logs what a server prints, passes it on to ortresd and picks out what matters here.
-    fn read(
-        &self,
-        name: &'static str,
-        output: PipeReader,
-        copy_to: Option<FrontInput>,
-    ) -> std::io::Result<()> {
+    /// Logs what the server prints and picks out what matters here.
+    fn read(&self, output: PipeReader) -> std::io::Result<()> {
         let (log, sender, attempt) = (Arc::clone(&self.log), self.sender.clone(), self.attempt);
         std::thread::Builder::new()
-            .name(format!("{name} output"))
+            .name("server output".to_owned())
             .spawn(move || {
                 let mut output = BufReader::new(output);
                 let mut bytes = Vec::new();
                 while matches!(output.read_until(b'\n', &mut bytes), Ok(read) if read > 0) {
-                    if let Some(input) = &copy_to
-                        && let Ok(mut input) = input.lock()
-                        && let Some(input) = input.as_mut()
-                    {
-                        // ortresd has ended, which the keeper sees by itself.
-                        let _ = input.write_all(&bytes);
-                    }
                     let line = String::from_utf8_lossy(&bytes);
                     let said = understand(line.trim_end());
-                    if let Some(Said::Attached(attached)) = &said {
-                        log.hide(&attached.secret);
-                    }
-                    log.write(name, &line);
+                    log.write("server", &line);
                     if let Some(said) = said {
                         let _ = sender.send(Signal::Said(attempt, said));
                     }
@@ -680,22 +440,11 @@ impl Keeper {
     fn wait_until_ready(&mut self, servers: &mut Servers, address: &str) -> Result<(), Ended> {
         let proof = Proof::new(address, &self.start.secrets.readiness)
             .map_err(|error| Ended::start_failed(error.to_string()))?;
-        let has_front = servers.front.is_some();
-        let (mut front_ready, mut serving) = (!has_front, false);
+        let mut serving = false;
         let mut deadline = Instant::now() + READY_TIMEOUT;
-        let mut front_deadline = None;
         let mut last_progress: Option<String> = None;
         loop {
             match self.listen(STARTING_POLL) {
-                Some(Said::Listening) if !front_ready => {
-                    front_deadline = Some(Instant::now() + FRONT_TIMEOUT);
-                }
-                Some(Said::FrontReady(port)) => {
-                    if Some(port) != self.port {
-                        return Err(Ended::FrontFailed(format!("it took port {port}")));
-                    }
-                    front_ready = true;
-                }
                 Some(Said::Serving) => {
                     serving = true;
                     deadline = Instant::now() + READY_TIMEOUT;
@@ -726,20 +475,7 @@ impl Keeper {
             if let Some(ended) = server_ended(servers, false) {
                 return Err(ended);
             }
-            if let Some((front, _)) = &mut servers.front {
-                if front.has_ended() {
-                    return Err(Ended::FrontFailed("it ended before it served".to_owned()));
-                }
-                if !front_ready && front_deadline.is_some_and(|end| Instant::now() >= end) {
-                    return Err(Ended::FrontFailed("it did not serve in time".to_owned()));
-                }
-            }
-            let ready = if self.start.without_node {
-                serving && proof.is_given() && proof.sign_in_is_open()
-            } else {
-                front_ready && proof.is_given()
-            };
-            if ready {
+            if serving && proof.is_given() && proof.sign_in_is_open() {
                 return Ok(());
             }
             if Instant::now() >= deadline {
@@ -759,15 +495,6 @@ impl Keeper {
             }
             if let Some(ended) = server_ended(servers, true) {
                 return ended;
-            }
-            if let Some((front, _)) = &mut servers.front
-                && front.has_ended()
-            {
-                return Ended::Crashed {
-                    reason: "ortresd ended".to_owned(),
-                    was_ready: true,
-                    front: true,
-                };
             }
         }
     }
@@ -792,7 +519,6 @@ fn server_ended(servers: &mut Servers, was_ready: bool) -> Option<Ended> {
                 |code| format!("The server ended with code {code}"),
             ),
             was_ready,
-            front: false,
         },
     })
 }
@@ -800,16 +526,6 @@ fn server_ended(servers: &mut Servers, was_ready: bool) -> Option<Ended> {
 fn understand(line: &str) -> Option<Said> {
     if let Some(progress) = parse_startup_progress(line) {
         return Some(Said::Progress(progress.message));
-    }
-    if let Some(attached) = line.strip_prefix("ORTRESD_ATTACH ") {
-        return serde_json::from_str(attached).ok().map(Said::Attached);
-    }
-    if let Some(port) = line.strip_prefix("ORTRESD_READY ") {
-        let port: FrontPort = serde_json::from_str(port).ok()?;
-        return Some(Said::FrontReady(port.port));
-    }
-    if line.starts_with("ORTRES_SIDECAR_LISTEN ") {
-        return Some(Said::Listening);
     }
     if line.starts_with("Serving the web app at ") {
         return Some(Said::Serving);
@@ -823,7 +539,7 @@ fn understand(line: &str) -> Option<Said> {
     [
         DATABASE_MIGRATIONS_STARTED_MESSAGE,
         DATABASE_MIGRATION_PROGRESS_MESSAGE,
-        // Of ortresd alone, which says no end of it.
+        // ortresd says no end of it.
         "Reclaiming database space",
     ]
     .iter()
@@ -837,17 +553,6 @@ mod tests {
 
     #[test]
     fn picks_out_what_the_servers_say() {
-        let attach = r#"ORTRESD_ATTACH {"internalPort":7,"ortresdUrl":"ws://127.0.0.1:8/x","secret":"s","version":"0.1.0","mtls":false}"#;
-        assert!(matches!(understand(attach), Some(Said::Attached(it))
-            if it.internal_port == 7 && it.secret == "s" && it.version == "0.1.0"));
-        assert!(matches!(
-            understand(r#"ORTRESD_READY {"port":9}"#),
-            Some(Said::FrontReady(9))
-        ));
-        assert!(matches!(
-            understand("ORTRES_SIDECAR_LISTEN {}"),
-            Some(Said::Listening)
-        ));
         assert!(matches!(
             understand("Serving the web app at http://127.0.0.1:1 without Node."),
             Some(Said::Serving)
@@ -876,7 +581,6 @@ mod tests {
             understand(&line),
             Some(Said::Progress(message)) if message == ortres_shared::startup_progress::STARTUP_COPYING_MESSAGE
         ));
-        assert!(understand("ORTRESD_READY {}").is_none());
         assert!(understand("hello").is_none());
     }
 }

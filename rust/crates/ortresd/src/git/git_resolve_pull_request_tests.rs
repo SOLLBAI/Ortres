@@ -240,7 +240,7 @@ async fn resolve(
     payload: Value,
 ) -> Result<Value, Failure> {
     let input = ResolvePullRequestInput::read(&payload).expect("payload");
-    resolve_pull_request(&crate::vcs_driver_registry::layer(), registry, input, false).await
+    resolve_pull_request(&crate::vcs_driver_registry::layer(), registry, input).await
 }
 
 #[tokio::test]
@@ -279,45 +279,6 @@ async fn answers_a_recorded_merge_request_as_node_does() {
 
     assert_eq!(answer.as_ref(), Ok(&case["exit"]["ok"]));
     assert_eq!(glab.asked(), ["mr view --output json -- 42"]);
-}
-
-/// Node was asked signed out, again after `glab` signed in, and once more after a rescan, which
-/// `server.discoverSourceControl` is and ortresd does not see.
-#[tokio::test]
-async fn leaves_a_server_nobody_claimed_to_node_whose_rescan_forgets_it() {
-    let repositories = Repositories::new();
-    let cases = repositories.recorded("resolve.selfHosted.");
-    let [signed_out, signed_in, rescanned] = cases.as_slice() else {
-        panic!("three cases are recorded: {cases:?}");
-    };
-    let glab = Glab::default();
-    let origin = "https://git.example.internal/o/r.git";
-    let registry = glab.registry(origin).await;
-    let to_node = || Err(hand_back_because(HandBack::Unsupported));
-    let ask = "auth status --hostname git.example.internal";
-
-    assert!(signed_out["exit"]["err"].is_object());
-    let answer = resolve(&registry, signed_out["payload"].clone()).await;
-    assert_eq!(answer, to_node());
-    assert_eq!(glab.asked(), [ask]);
-
-    glab.signed_in.store(true, Ordering::SeqCst);
-    for case in [signed_in, rescanned] {
-        // Past the seconds a checkout's remotes are remembered, within the minute of its server.
-        glab.seconds.fetch_add(6, Ordering::SeqCst);
-        let answer = resolve(&registry, case["payload"].clone()).await;
-        assert_eq!(answer, to_node(), "{}", case["name"]);
-    }
-    // ortresd never asked again, so its own answer to the last would have been the first one.
-    assert_eq!(glab.asked(), [""; 0]);
-    let found = &rescanned["exit"]["ok"];
-    assert!(found.is_object());
-
-    // Claimed from the start, the server is ortresd's to answer.
-    let registry = glab.registry(origin).await;
-    let answer = resolve(&registry, rescanned["payload"].clone()).await;
-    assert_eq!(answer.as_ref(), Ok(found));
-    assert_eq!(glab.asked(), [ask, "mr view --output json -- 42"]);
 }
 
 #[tokio::test]
