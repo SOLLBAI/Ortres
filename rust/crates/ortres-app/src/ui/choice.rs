@@ -21,6 +21,7 @@ pub struct Choice {
     several: Option<(SharedString, Vec<SharedString>)>,
     disabled: bool,
     tall: bool,
+    width: f32,
     aria_label: Option<SharedString>,
     on_pick: Option<PickHandler>,
 }
@@ -34,12 +35,19 @@ impl Choice {
             several: None,
             disabled: false,
             tall: false,
+            width: 160.,
             aria_label: None,
             on_pick: None,
         }
     }
 
     /// As high as a field and an icon button, to stand in one row with them.
+    /// The trigger's width in pixels, where the web's is wider than 160.
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = width;
+        self
+    }
+
     pub fn tall(mut self) -> Self {
         self.tall = true;
         self
@@ -129,7 +137,7 @@ impl RenderOnce for Choice {
             .accessibility_label(self.aria_label.unwrap_or(label))
             .disabled(self.disabled)
             .h(px(if self.tall { 32. } else { 28. }))
-            .min_w(px(160.))
+            .w(px(self.width))
             .px(px(9.))
             .rounded(px(8.))
             .child(content);
