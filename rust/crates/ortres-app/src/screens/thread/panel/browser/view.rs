@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{InputEvent, InputState, SelectAll};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -1522,6 +1523,10 @@ impl BrowserView {
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_scroll(cx.listener(Self::wheel))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                // A field of a box over the page has its keys to itself.
+                if !this.focus.is_focused(window) {
+                    return;
+                }
                 if this.shortcut(&event.keystroke, window, cx) {
                     cx.stop_propagation();
                     return;
@@ -1529,6 +1534,9 @@ impl BrowserView {
                 this.key("down", &event.keystroke, window, cx);
             }))
             .on_key_up(cx.listener(|this, event: &KeyUpEvent, window, cx| {
+                if !this.focus.is_focused(window) {
+                    return;
+                }
                 this.key("up", &event.keystroke, window, cx);
             }));
         for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
@@ -1547,6 +1555,7 @@ impl BrowserView {
             .children(picture)
             .children(self.render_agent_pointer(theme))
             .children(self.render_over(theme, cx))
+            .test_support()
             .into_any_element()
     }
 
@@ -1594,6 +1603,10 @@ impl BrowserView {
                 .absolute()
                 .inset_0()
                 .occlude()
+                // What is done to it is not done to the page under it.
+                .on_any_mouse_down(|_, _, cx| cx.stop_propagation())
+                .on_mouse_move(|_, _, cx| cx.stop_propagation())
+                .on_scroll(|_, _, cx| cx.stop_propagation())
                 .flex()
                 .flex_col()
                 .items_center()
@@ -1690,6 +1703,8 @@ impl BrowserView {
                 if dialog.prompts {
                     children.push(
                         div()
+                            .id("browser-prompt-field")
+                            .test_support()
                             .w(px(256.))
                             .child(
                                 InputField::new("browser-prompt", self.prompt.clone())

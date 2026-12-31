@@ -4,9 +4,10 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
 use core::prelude::v1::test;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Modifiers, TestAppContext};
 use ortres_client::connection::{
-    ConnectionStatus, Controller, PreviewControl, PreviewEvent, RpcError, RpcStream,
+    ConnectionStatus, Controller, PageDialog, PreviewControl, PreviewEvent, RpcError, RpcStream,
 };
 use ortres_client::store::{Row, ShellSnapshot, ShellState, ShellStatus};
 use serde_json::{Value, json};
@@ -449,4 +450,39 @@ fn a_page_opened_for_a_link_brings_the_browser_tab_forward(cx: &mut TestAppConte
     });
     app.click("https://example.com/a", cx);
     assert_eq!(shown.get(), 1);
+}
+
+#[gpui_kit::test]
+fn what_lies_over_the_page_keeps_its_clicks_and_typing(cx: &mut TestAppContext) {
+    let (server, _, window) = open(cx);
+    server.emit(PreviewEvent::Control(PreviewControl {
+        can_operate: true,
+        controller: Controller::You,
+        dialog: Some(PageDialog {
+            prompts: true,
+            message: "Your name?".to_owned(),
+            default_value: String::new(),
+        }),
+    }));
+    server.emit(PreviewEvent::Viewport {
+        width: 800.,
+        height: 600.,
+    });
+    server.emit(PreviewEvent::Frame(include_bytes!("fixture.jpg").to_vec()));
+    cx.run_until_parked();
+    server.sent.borrow_mut().clear();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("browser-prompt-field", cx);
+        window.render_frame(cx);
+        window.input("Ada", cx);
+        window.render_frame(cx);
+        window.click("browser-accept", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        *server.sent.borrow(),
+        [json!({ "type": "dialog", "accept": true, "promptText": "Ada" })]
+    );
 }
