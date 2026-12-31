@@ -1,5 +1,6 @@
 //! Pictures in messages. The server signs a short-lived URL for each (`assets.createUrl`).
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -58,6 +59,19 @@ pub(crate) fn format(bytes: &[u8]) -> Option<ImageFormat> {
     } else {
         let head = String::from_utf8_lossy(bytes.get(..256).unwrap_or(bytes));
         head.contains("<svg").then_some(ImageFormat::Svg)
+    }
+}
+
+impl Images {
+    /// Drops the pictures of attachments that are not of `files`.
+    pub fn retain(&mut self, files: &HashSet<&str>, cx: &mut App) {
+        self.0.retain(|(id, picture)| {
+            let is_kept = files.contains(id.as_str());
+            if let (false, Picture::Ready(image)) = (is_kept, picture) {
+                image.clone().remove_asset(cx);
+            }
+            is_kept
+        });
     }
 }
 

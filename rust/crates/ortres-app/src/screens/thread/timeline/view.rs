@@ -12,13 +12,15 @@ use ortres_client::delayed_status::{
     step_delayed_status,
 };
 use ortres_client::store::{
-    HistoryRequest, HistoryResult, OpenThread, Row, Rows as Table, ShellSnapshot, ThreadState,
+    HistoryHold, HistoryRequest, HistoryResult, OpenThread, Row, Rows as Table, ShellSnapshot,
+    ThreadState,
 };
 use ortres_client::thread_commands::uuid_v4;
 use ortres_client::timeline::ToolCallVisibility;
 use serde_json::{Value, json};
 
 use super::clock::{Clock, now_ms};
+use super::draw::{attached, text};
 use super::failure::Recoveries;
 use super::images::Images;
 use super::rewind::{Restore, Rewinding, Targets};
@@ -91,7 +93,13 @@ pub struct TimelineView {
     /// Counts the search results shown.
     pub(super) mark: u64,
     /// The item to scroll to once it is loaded.
-    revealing: Option<String>,
+    pub(super) revealing: Option<String>,
+    /// The search over the thread is open.
+    pub(super) finding: bool,
+    /// Loads that were asked for and have not answered.
+    pub(super) loads: usize,
+    /// Keeps the rows while the reader needs them ([`Self::follow_hold`]).
+    pub(super) hold: Option<HistoryHold>,
     pub(super) forking: Option<String>,
     pub(super) targets: Targets,
     pub(super) rewinding: Option<Rewinding>,
@@ -133,6 +141,10 @@ impl TimelineView {
             cx.subscribe(context, |this, _, event, cx| match event {
                 ThreadEvent::Reveal(item) => this.reveal(item.clone(), cx),
                 ThreadEvent::Match(found) => this.show_match(found.clone(), cx),
+                ThreadEvent::Finding(finding) => {
+                    this.finding = *finding;
+                    this.follow_hold(cx);
+                }
                 _ => {}
             }),
         ];
@@ -192,6 +204,9 @@ impl TimelineView {
             matched: None,
             mark: 0,
             revealing: None,
+            finding: false,
+            loads: 0,
+            hold: None,
             forking: None,
             problem: None,
             targets: Targets::default(),
@@ -247,7 +262,7 @@ impl TimelineView {
         self.markdown = (markdown_extensions(options.clone()), options);
     }
 
-    fn thread(&self, cx: &App) -> Option<OpenThread> {
+    pub(super) fn thread(&self, cx: &App) -> Option<OpenThread> {
         self.context.as_ref()?.read(cx).timeline().cloned()
     }
 
@@ -345,6 +360,10 @@ impl TimelineView {
             .rows
             .sync(projection, self.visibility, workspace, &I18n);
         let Some(edits) = edits else { return };
+        let is_gone = |edit: &Edit| matches!(edit, Edit::Replace(range, _) if !range.is_empty());
+        if edits.iter().any(is_gone) {
+            self.forget_gone(cx);
+        }
         for edit in edits {
             match edit {
                 Edit::Replace(range, count) => {
@@ -365,6 +384,26 @@ impl TimelineView {
         }
         self.follow_minimap();
         cx.notify();
+    }
+
+    /// Drops what is kept for items whose rows are no longer loaded.
+    fn forget_gone(&mut self, cx: &mut Context<Self>) {
+        let Some(projection) = &self.shown.projection else {
+            return;
+        };
+        let loaded = || projection.visible_turn_items.iter();
+        let mut items: HashSet<&str> = loaded().map(|row| &*row.source_item_id).collect();
+        // The rows that stand for no item, as a request that waits.
+        items.extend(self.rows.items.iter().map(|row| &*row.key.item));
+        self.details.retain(|fetch, _| items.contains(&*fetch.item));
+        self.work.retain(|item, _| items.contains(item.as_str()));
+        self.open_messages.retain(|item| items.contains(&**item));
+        self.texts.retain(&items);
+        let files: HashSet<&str> = loaded()
+            .flat_map(|row| attached(&row.item))
+            .map(|file| text(file, "id"))
+            .collect();
+        self.images.retain(&files, cx);
     }
 
     pub(in crate::screens::thread) fn follow_minimap(&mut self) {
@@ -499,6 +538,9 @@ impl TimelineView {
         let Some(thread) = self.thread(cx) else {
             return;
         };
+        // Before the load, so that no row goes while it is on its way.
+        self.loads += 1;
+        self.follow_hold(cx);
         let work = match &request {
             HistoryRequest::Work(item) => Some(item.clone()),
             _ => None,
@@ -507,6 +549,7 @@ impl TimelineView {
             cx,
             move |_| async move { Ok(thread.load_earlier(request).await) },
             move |this, result, cx| {
+                this.loads -= 1;
                 let loaded = matches!(result, Ok(HistoryResult::Loaded));
                 match work {
                     Some(item) if loaded || matches!(result, Ok(HistoryResult::Nothing)) => {
@@ -550,6 +593,7 @@ impl TimelineView {
     /// Scrolls to an item, which loads the turns back to it first when needed.
     pub(super) fn reveal(&mut self, item: String, cx: &mut Context<Self>) {
         self.revealing = Some(item);
+        self.follow_hold(cx);
         self.try_reveal(cx);
     }
 

@@ -9,6 +9,7 @@ use ortres_client::store::{ThreadState, ThreadStatus};
 use ortres_client::timeline::ToolCallVisibility;
 use serde_json::{Value, json};
 
+use super::holding::Reader;
 use super::recorded::{NOW, conversation, open_everything, thread};
 use super::rows::{Author, Edit, NotHeld, RowKind, Rows};
 use super::status::{Instead, instead, syncing, unreachable};
@@ -319,4 +320,128 @@ fn a_match_brings_its_message_into_view(cx: &mut TestAppContext) {
         assert!(view.visible_rows().contains(&at));
         assert_eq!(view.texts.marked(&view.rows.items[at].key), view.mark);
     });
+}
+
+#[test]
+fn a_reader_at_the_end_needs_no_history_and_any_use_of_it_does() {
+    assert!(!Reader::default().needs_history());
+    let uses: [fn(&mut Reader); 9] = [
+        |reader| reader.away = true,
+        |reader| reader.at_start = true,
+        |reader| reader.loading = true,
+        |reader| reader.revealing = true,
+        |reader| reader.finding = true,
+        |reader| reader.selected = true,
+        |reader| reader.opened = true,
+        |reader| reader.rewinding = true,
+        |reader| reader.at_minimap = true,
+    ];
+    for used in uses {
+        let mut reader = Reader::default();
+        used(&mut reader);
+        assert!(reader.needs_history(), "{reader:?}");
+    }
+}
+
+fn reader(view: &Entity<TimelineView>, cx: &mut TestAppContext) -> Reader {
+    view.read_with(cx, |view, cx| view.reader(cx))
+}
+
+#[gpui_kit::test]
+fn the_view_sees_what_the_reader_does(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..300), cx);
+    draw(window, cx);
+    assert_eq!(reader(&view, cx), Reader::default());
+
+    view.update(cx, |view, cx| view.scroll_to_row(100, cx));
+    draw(window, cx);
+    assert!(reader(&view, cx).away);
+    view.update(cx, |view, cx| view.scroll_to_end(cx));
+    draw(window, cx);
+    assert_eq!(reader(&view, cx), Reader::default());
+
+    let selected = view.update(cx, |view, cx| {
+        let row = view.rows.items.last().unwrap().clone();
+        view.texts.state(&row.key, row.text(), cx)
+    });
+    selected.update(cx, |state, cx| state.select_all(cx));
+    cx.run_until_parked();
+    assert!(reader(&view, cx).selected);
+    selected.update(cx, |state, cx| state.clear_selection(cx));
+    assert!(!reader(&view, cx).selected);
+
+    let found = crate::screens::thread::find::FindMatch {
+        entry: "i299".into(),
+        query: "wrap".into(),
+        occurrence: 0,
+    };
+    view.update(cx, |view, cx| view.show_match(Some(found), cx));
+    assert!(reader(&view, cx).finding);
+    view.update(cx, |view, cx| view.show_match(None, cx));
+    assert!(!reader(&view, cx).finding);
+}
+
+#[gpui_kit::test]
+fn a_fold_the_reader_opened_counts_until_it_is_closed_or_gone(cx: &mut TestAppContext) {
+    let (view, _) = open(conversation(), cx);
+    let fold = view.read_with(cx, |view, _| {
+        view.rows.items.iter().find_map(|row| match &row.kind {
+            RowKind::Fold { fold, .. } => Some(fold.key.to_string()),
+            _ => None,
+        })
+    });
+    let fold = fold.expect("a fold");
+    view.update(cx, |view, cx| view.toggle(&fold, cx));
+    assert!(reader(&view, cx).opened);
+    view.update(cx, |view, cx| view.toggle(&fold, cx));
+    assert!(!reader(&view, cx).opened);
+
+    view.update(cx, |view, cx| view.toggle(&fold, cx));
+    show(&view, messages(0..3), cx);
+    assert!(!reader(&view, cx).opened);
+}
+
+#[gpui_kit::test]
+fn rows_that_leave_at_the_end_do_not_move_the_reader(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..150), cx);
+    view.update(cx, |view, cx| view.scroll_to_row(0, cx));
+    draw(window, cx);
+    view.update(cx, |view, cx| view.scroll_to_end(cx));
+    draw(window, cx);
+    let gone = view.read_with(cx, |view, _| view.rows.items[0].key.clone());
+    assert!(view.read_with(cx, |view, _| view.texts.holds(&gone)));
+    view.update(cx, |view, _| {
+        view.open_messages.insert(Arc::clone(&gone.item));
+    });
+
+    show(&view, messages(100..150), cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.list.is_following_tail());
+        assert_eq!(view.visible_rows().end, view.rows.items.len());
+        assert!(!view.texts.holds(&gone));
+        assert!(view.open_messages.is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn a_turn_that_streams_at_the_end_drops_front_rows_without_a_step(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..150), cx);
+    draw(window, cx);
+    let end = |view: &TimelineView| {
+        let last = view.list.bounds_for_item(view.rows.items.len() - 1 + LEAD);
+        (view.list.viewport_bounds().bottom() - last.expect("the last row").bottom()).abs()
+    };
+    let before = view.read_with(cx, |view, _| end(view));
+    for from in 1..4 {
+        show(&view, messages(from * 20..150 + from), cx);
+        // Also before the list is laid out again, which the button reads.
+        view.read_with(cx, |view, _| assert!(!view.is_away_from_end()));
+        draw(window, cx);
+        view.read_with(cx, |view, _| {
+            assert!(view.list.is_following_tail());
+            assert!(!view.is_away_from_end());
+            assert_eq!(end(view), before);
+        });
+    }
 }
