@@ -178,6 +178,24 @@ impl Session {
         }
     }
 
+    /// `handle_value` for a message that nothing else needs: its payload moves into the
+    /// request. A save carries a whole document, which would else be in memory twice.
+    pub fn handle_owned(&mut self, mut message: Value) -> Vec<FromServer> {
+        let payload = message.get_mut("payload").map(Value::take);
+        match FromClient::decode(&message, &mut self.notification_index) {
+            Ok(FromClient::Request(mut request)) => {
+                request.payload = payload.unwrap_or(Value::Null);
+                self.handle(FromClient::Request(request))
+            }
+            _ => {
+                if let (Some(payload), Some(held)) = (payload, message.get_mut("payload")) {
+                    *held = payload;
+                }
+                self.handle_value(&message)
+            }
+        }
+    }
+
     pub fn handle(&mut self, message: FromClient) -> Vec<FromServer> {
         let mut out = Vec::new();
         match message {
@@ -346,7 +364,7 @@ pub async fn serve_connection<I, O>(
 
 /// The text frames for one message, split into parts when the client asked.
 pub fn encode_frames(message: &FromServer, split: bool) -> Vec<String> {
-    let text = message.encode().to_string();
+    let text = message.encode_text();
     if split {
         split_frame(&text, FRAME_PART_BYTES)
     } else {
