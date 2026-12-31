@@ -42,6 +42,7 @@ use serde_json::Value;
 use crate::live::Live;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
+use crate::screens::thread::page::ThreadEvent;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
@@ -92,6 +93,30 @@ pub fn navigate(path: impl Into<String>, cx: &mut App) {
         let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
         if let Some(shell) = shell {
             let _ = shell.update(cx, |shell, cx| shell.navigate_to_path(&path, cx));
+        }
+    });
+}
+
+/// Opens the file picker or the content search over the page, after the current update.
+pub fn open_search(mode: SearchMode, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| shell.toggle_search(mode, window, cx));
+        }
+    });
+}
+
+/// Asks the thread on screen for something, after the current update.
+pub fn tell_thread(event: ThreadEvent, window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |_, cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| {
+                let main = shell.views.get("main").map(|(_, view)| view.clone());
+                let at = shell.route().pathname().to_owned();
+                search::tell_thread(main, &at, event, cx);
+            });
         }
     });
 }
@@ -1030,7 +1055,7 @@ impl Render for Shell {
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_not_found(&theme, cx),
             };
-            let mut body = h_flex().flex_1().min_h_0().w_full();
+            let mut body = h_flex().items_stretch().flex_1().min_h_0().w_full();
             if let Some(rail) = rail {
                 body = body.child(rail);
             }

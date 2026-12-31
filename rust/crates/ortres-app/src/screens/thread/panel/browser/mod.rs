@@ -33,5 +33,11 @@ pub fn render(
 
 pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
     let thread_id = context.read(cx).thread_id()?.to_owned();
-    Some(cx.new(|cx| BrowserView::new(thread_id, window, cx)).into())
+    let asked = context.downgrade();
+    let view = cx.new(|cx| {
+        let mut view = BrowserView::new(thread_id, window, cx);
+        view.context = Some(asked);
+        view
+    });
+    Some(view.into())
 }

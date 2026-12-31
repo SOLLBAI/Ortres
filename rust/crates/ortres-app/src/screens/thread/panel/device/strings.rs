@@ -83,4 +83,20 @@ pub const MORE: &str = "More device actions";
 pub const POWER_OFF: &str = "Power off device";
 pub const RETURN_TO_POOL: &str = "Return device to the pool";
 
+pub const CANCEL: &str = "Cancel";
+pub const TO_LIGHT: &str = "Switch device to light mode";
+pub const TO_DARK: &str = "Switch device to dark mode";
+pub const TEXT_SIZE: &str = "Device text size";
+pub const TEXT_SIZES: [(&str, &str); 4] = [
+    ("small", "Small"),
+    ("default", "Default"),
+    ("large", "Large"),
+    ("extra-large", "Extra large"),
+];
+pub const CAPTURING: &str = "Capturing screenshot";
+pub const SCREENSHOT: &str = "Save screenshot";
+pub const SCREENSHOT_STATUS: &str = "Screenshot capture failed ({status}). Try again.";
+pub const SCREENSHOT_CUT: &str = "The device returned an incomplete screenshot. Try again.";
+pub const SCREENSHOT_FAILED: &str = "Screenshot capture failed. Try again.";
+
 pub const NOT_CONNECTED: &str = "This environment is not connected.";
