@@ -39,7 +39,7 @@ pub fn tree_row(id: impl Into<ElementId>, row: TreeRow, theme: &Theme) -> Statef
         .flex_none()
         .items_center()
         .gap_1p5()
-        .mx_2()
+        .w_full()
         .h(px(ROW_HEIGHT))
         .pl(px(8. + row.depth as f32 * INDENT))
         .pr_2()

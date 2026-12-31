@@ -127,6 +127,10 @@ impl FileExplorer {
         folders: &[(&str, serde_json::Value)],
         cx: &mut Context<Self>,
     ) {
+        self.folder = Some(Folder {
+            cwd: "/work/shop".to_owned(),
+            project: "shop".to_owned(),
+        });
         for (folder, reply) in folders {
             if let Some((entries, _)) = read_entries(reply) {
                 self.tree.read(folder, entries);
@@ -441,6 +445,7 @@ impl FileExplorer {
                     }),
                 )
                 .track_scroll(&self.scroll)
+                .px_2()
                 .size_full(),
             )
             .vertical_scrollbar(&self.scroll)

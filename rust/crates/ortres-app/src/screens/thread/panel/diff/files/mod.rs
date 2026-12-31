@@ -241,6 +241,7 @@ impl Render for ChangedFiles {
                             }),
                         )
                         .track_scroll(&self.scroll)
+                        .px_2()
                         .size_full(),
                     )
                     .vertical_scrollbar(&self.scroll),

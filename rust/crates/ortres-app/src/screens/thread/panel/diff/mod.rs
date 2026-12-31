@@ -477,8 +477,14 @@ impl DiffPanel {
             (true, 1) => strings::SHOW_TEST.to_owned(),
             (true, count) => strings::SHOW_TESTS.replace("{count}", &count.to_string()),
         };
-        toolbar(theme, window)
-            .px_4()
+        // Where there is little room the names give way, not the buttons.
+        let refs = div()
+            .flex()
+            .flex_1()
+            .items_center()
+            .gap_2()
+            .min_w_0()
+            .overflow_hidden()
             .child(self.scope_menu(cx))
             .when(self.selection == Selection::Branch, |bar| {
                 let head = self.loaded.head.clone();
@@ -500,8 +506,10 @@ impl DiffPanel {
                     )
                 })
                 .child(self.base_menu(cx))
-            })
-            .child(div().flex_1())
+            });
+        toolbar(theme, window)
+            .px_4()
+            .child(refs)
             .when(!document.files.is_empty(), |bar| {
                 bar.child(stat(document.added, document.removed, code_font(cx), theme))
             })

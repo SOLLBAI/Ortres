@@ -216,6 +216,7 @@ impl NotebookView {
             ),
         });
         div()
+            .w_full()
             .px_5()
             .pt_5()
             .flex()

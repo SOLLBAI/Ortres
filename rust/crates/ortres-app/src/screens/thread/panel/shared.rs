@@ -154,7 +154,7 @@ pub fn tool_button(
 
 /// A quiet button that opens a menu. The shared button cannot hold one.
 pub fn menu_button(id: impl Into<ElementId>) -> KitButton {
-    KitButton::new(id).ghost().small()
+    KitButton::new(id).ghost().xsmall().h(px(24.))
 }
 
 /// Whether the panel lies over the chat instead of beside it (`rightPanelLayout.ts`).

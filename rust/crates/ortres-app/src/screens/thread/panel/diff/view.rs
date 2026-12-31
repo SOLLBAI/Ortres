@@ -723,7 +723,7 @@ impl DiffView {
                     }),
             )
             .child(div().flex_1())
-            .child(stat(file.added, file.removed, look.font.clone(), theme))
+            .child(file_stat(file, look))
             .into_any_element()
     }
 
@@ -823,6 +823,25 @@ fn change_icon(change: Change) -> AssetIcon {
         Change::Modified => AssetIcon::SquareDot,
         Change::Renamed => AssetIcon::SquareArrowRight,
     }
+}
+
+/// The counts at the end of a file's row, in the order of the web's diff library.
+fn file_stat(file: &File, look: &Look) -> Div {
+    let (added, removed) = (file.added, file.removed);
+    let count = |color: Hsla, text: String| div().text_color(color).child(text);
+    let diff = &look.theme.diff;
+    div()
+        .flex()
+        .flex_none()
+        .gap_1()
+        .font_family(look.font.clone())
+        .text_size(look.theme.typography.text_2xs)
+        .when(removed > 0 || added == 0, |counts| {
+            counts.child(count(diff.deletion_foreground, format!("-{removed}")))
+        })
+        .when(added > 0 || removed == 0, |counts| {
+            counts.child(count(diff.addition_foreground, format!("+{added}")))
+        })
 }
 
 /// `+12 -3`
