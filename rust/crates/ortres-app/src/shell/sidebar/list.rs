@@ -19,6 +19,7 @@ use ortres_shared::palette_search::{
 };
 use serde_json::Value;
 
+use super::flat::{self, Inbox};
 use super::groups::{SCRATCH, group_order, groups};
 use super::icon::ProjectIcon;
 use super::model::{self, Section, Status, field};
@@ -93,6 +94,10 @@ pub struct Settings {
     pub models: HashMap<(String, String), String>,
     /// `sidebarProjectGroupingMode` is "separate".
     pub separate_projects: bool,
+    /// `boringSidebarEnabled` is off: no project folders.
+    pub flat: bool,
+    /// `boringSidebarMultilineRows`: folder rows carry the card's second line.
+    pub multiline_rows: bool,
 }
 
 impl Settings {
@@ -148,6 +153,11 @@ impl Settings {
                 .get("sidebarProjectGroupingMode")
                 .and_then(Value::as_str)
                 == Some("separate"),
+            // The web turns folders on once for settings saved before they were the default.
+            flat: preferences.get("boringSidebarEnabled") == Some(&Value::Bool(false))
+                && preferences.get("projectFoldersDefaultApplied") != Some(&Value::Bool(false)),
+            multiline_rows: preferences.get("boringSidebarMultilineRows")
+                == Some(&Value::Bool(true)),
         }
     }
 }
@@ -174,6 +184,13 @@ pub struct ThreadRow {
     pub pinned: bool,
     pub activity_ms: Option<i64>,
     pub wake_ms: Option<i64>,
+    /// Since when it has been working or waiting.
+    pub since_ms: Option<i64>,
+    pub project_icon: ProjectIcon,
+    pub profile: Option<String>,
+    /// The linked issues and pull requests, as the server lists them.
+    pub issues: Vec<Value>,
+    pub pull_requests: Vec<Value>,
     pub card: Card,
 }
 
@@ -195,6 +212,23 @@ pub enum Dot {
     Failed,
     Unread,
     Working,
+}
+
+/// How a thread's row is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// One line: in a project folder, or a search result.
+    Plain,
+    /// One line behind the project's icon (`slim`).
+    Slim,
+    /// Project, title and checkout on their own lines (`card`).
+    Card,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Shelf {
+    Working,
+    Settled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -228,7 +262,33 @@ pub enum Entry {
         row: ThreadRow,
         /// Inside a project, indented under it.
         nested: bool,
+        kind: Kind,
     },
+    Shelf {
+        shelf: Shelf,
+        count: usize,
+        expanded: bool,
+    },
+    Recent {
+        count: usize,
+    },
+    /// Shows more settled threads.
+    More {
+        count: usize,
+        /// The projects whose older threads the server holds back.
+        project_ids: Vec<String>,
+    },
+}
+
+/// What only the list without folders reads.
+#[derive(Default)]
+pub struct Flat<'a> {
+    /// `sidebarWorkingShelfEnabled`
+    pub working_shelf: bool,
+    pub working_expanded: bool,
+    pub settled_expanded: bool,
+    pub settled_count: usize,
+    pub inbox: Option<&'a Inbox>,
 }
 
 #[derive(Default)]
@@ -241,6 +301,7 @@ pub struct View<'a> {
     pub open_thread: Option<&'a str>,
     /// Every connected environment, when there are several.
     pub machines: &'a [String],
+    pub flat: Flat<'a>,
 }
 
 #[derive(Default)]
@@ -252,6 +313,8 @@ pub struct List {
     pub next_wake_ms: Option<i64>,
     /// Changes whenever the server's older counts can have.
     pub older_key: u64,
+    /// The cards use different providers, so each names its own.
+    pub shows_card_providers: bool,
 }
 
 impl ThreadRow {
@@ -392,17 +455,17 @@ fn visible_threads<'a>(
         .collect()
 }
 
-struct Builder<'a> {
+pub struct Builder<'a> {
     providers: &'a HashMap<String, String>,
     drivers: &'a HashMap<String, String>,
     models: &'a HashMap<(String, String), String>,
     projects: &'a [Row],
-    requests: HashMap<&'a str, model::SubagentRequest>,
+    pub requests: HashMap<&'a str, model::SubagentRequest>,
     now_ms: i64,
 }
 
 impl Builder<'_> {
-    fn row(&self, thread: &Row, section: Section) -> ThreadRow {
+    pub fn row(&self, thread: &Row, section: Section) -> ThreadRow {
         let request = self.requests.get(thread.id()).copied();
         let session_provider = thread
             .get("runtime")
@@ -411,12 +474,23 @@ impl Builder<'_> {
             .get("runtime")
             .and_then(|runtime| field(runtime, "providerInstanceId"))
             .or_else(|| field(thread.get("modelSelection")?, "instanceId"));
-        let project = thread.str("projectId").and_then(|id| {
-            self.projects
-                .iter()
-                .find(|project| project.id() == id)
-                .and_then(|project| project.str("title"))
-        });
+        let held = thread
+            .str("projectId")
+            .and_then(|id| self.projects.iter().find(|project| project.id() == id));
+        let project = held.and_then(|project| project.str("title"));
+        let status = model::row_status(thread, request);
+        let run = model::latest_run(thread);
+        let since = match status {
+            Status::Preparing | Status::Working => run
+                .as_ref()
+                .and_then(|run| run.started_at.or(run.requested_at)),
+            Status::Waiting => run.as_ref().and_then(|run| run.completed_at),
+            _ => None,
+        };
+        let list = |key: &str| {
+            let list = thread.get(key).and_then(Value::as_array);
+            list.cloned().unwrap_or_default()
+        };
         let model = thread
             .get("modelSelection")
             .and_then(|selection| field(selection, "model"))
@@ -451,7 +525,12 @@ impl Builder<'_> {
             instance: instance.map(str::to_owned),
             session_provider: session_provider.map(str::to_owned),
             section,
-            status: model::row_status(thread, request),
+            status,
+            since_ms: to_sortable_timestamp(since),
+            project_icon: held.map(ProjectIcon::of).unwrap_or_default(),
+            profile: thread.str("agentProfileId").map(str::to_owned),
+            issues: list("issues"),
+            pull_requests: list("pullRequests"),
             unread: model::has_unseen_completion(thread),
             woke: model::is_woke(thread, request, self.now_ms),
             goal: thread.get("goal").and_then(|goal| field(goal, "status")) == Some("active"),
@@ -573,6 +652,7 @@ pub fn build(
             projects,
             next_wake_ms,
             older_key,
+            ..List::default()
         };
     }
 
@@ -588,10 +668,52 @@ pub fn build(
         }
     }
 
-    let thread_entry = |row| Entry::Thread { row, nested: false };
+    if settings.flat {
+        let section_of = |wanted: Section| {
+            let rows = sectioned
+                .iter()
+                .filter(move |(_, section)| *section == wanted);
+            rows.map(|&(thread, _)| thread).collect::<Vec<_>>()
+        };
+        let scoped = older
+            .iter()
+            .zip(&groups)
+            .filter(|(_, group)| in_scope(&group.key));
+        let unloaded = scoped.clone().map(|((count, _), _)| *count).sum();
+        let older_projects = scoped
+            .flat_map(|((_, projects), _)| projects.clone())
+            .collect();
+        let entries = flat::entries(flat::Input {
+            builder: &builder,
+            view,
+            environment_id,
+            pinned: sort_pinned_threads_by_order_key(&pinned, |(input, _)| input)
+                .into_iter()
+                .map(|&(_, thread)| thread)
+                .collect(),
+            snoozed: snoozed.iter().map(|&(_, thread)| thread).collect(),
+            active: section_of(Section::Active),
+            settled: section_of(Section::Settled),
+            unloaded,
+            older_projects,
+        });
+        return List {
+            entries,
+            projects,
+            next_wake_ms,
+            older_key,
+            ..List::default()
+        };
+    }
+
+    let thread_entry = |row, kind| Entry::Thread {
+        row,
+        nested: false,
+        kind,
+    };
     let mut entries: Vec<Entry> = sort_pinned_threads_by_order_key(&pinned, |(input, _)| input)
         .into_iter()
-        .map(|&(_, thread)| thread_entry(builder.row(thread, Section::Pinned)))
+        .map(|&(_, thread)| thread_entry(builder.row(thread, Section::Pinned), Kind::Card))
         .collect();
 
     let mut groups: Vec<_> = groups.into_iter().zip(older).collect();
@@ -657,10 +779,11 @@ pub fn build(
             hidden,
             dot,
         });
-        entries.extend(
-            rows.into_iter()
-                .map(|row| Entry::Thread { row, nested: true }),
-        );
+        entries.extend(rows.into_iter().map(|row| Entry::Thread {
+            row,
+            nested: true,
+            kind: Kind::Plain,
+        }));
         if !collapsed && older_count > 0 {
             entries.push(Entry::Older {
                 scope: project_ids.join("\n"),
@@ -681,7 +804,9 @@ pub fn build(
                 .filter(|(_, thread)| {
                     view.snoozed_expanded || view.open_thread == Some(thread.id())
                 })
-                .map(|&(_, thread)| thread_entry(builder.row(thread, Section::Snoozed))),
+                .map(|&(_, thread)| {
+                    thread_entry(builder.row(thread, Section::Snoozed), Kind::Slim)
+                }),
         );
     }
     List {
@@ -689,6 +814,7 @@ pub fn build(
         projects,
         next_wake_ms,
         older_key,
+        ..List::default()
     }
 }
 
@@ -733,6 +859,7 @@ fn search(
         Entry::Thread {
             row: builder.row(thread, section),
             nested: false,
+            kind: Kind::Plain,
         }
     })
     .collect()
