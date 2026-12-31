@@ -30,7 +30,7 @@ use crate::registry::{self, ScreenShot};
 
 /// The two themes and two widths the issue asks for.
 pub const THEMES: [&str; 2] = ["light", "dark"];
-pub const SIZES: [(&str, f32, f32); 2] = [("wide", 1280.0, 800.0), ("narrow", 720.0, 800.0)];
+pub const SIZES: [(&str, f32, f32); 2] = [("wide", 1280.0, 2000.0), ("narrow", 720.0, 2000.0)];
 
 fn theme_for(name: &str) -> Result<Theme, String> {
     match name {
@@ -392,8 +392,8 @@ mod tests {
         assert!(theme_for("light").is_ok());
         assert!(theme_for("dark").is_ok());
         assert!(theme_for("blue").is_err());
-        assert_eq!(size_for("wide").expect("wide").1, 800.0);
-        assert_eq!(size_for("narrow").expect("narrow").1, 800.0);
+        assert_eq!(size_for("wide").expect("wide").1, 2000.0);
+        assert_eq!(size_for("narrow").expect("narrow").1, 2000.0);
         assert!(size_for("tiny").is_err());
     }
 
