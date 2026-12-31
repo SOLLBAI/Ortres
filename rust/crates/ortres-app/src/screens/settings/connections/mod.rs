@@ -30,6 +30,7 @@ use ortres_client::supervisor::reducer::{
 use serde_json::{Value, json};
 
 use super::connected::Notice;
+use crate::app::own_server;
 use crate::data::{ACCESS_WRITE, DataError, LOCAL_ENVIRONMENT, PermissionStatus, SETTINGS_WRITE};
 use crate::live::{self, Live};
 use crate::theme::Theme;
@@ -253,6 +254,10 @@ const MAP_WIDTH: f32 = 768.;
 /// What a person is asked before it happens.
 #[derive(Clone)]
 enum Question {
+    /// Turning the server of this computer off or on restarts the app.
+    LocalEnvironment {
+        turns_on: bool,
+    },
     Remove {
         key: String,
         label: String,
@@ -501,6 +506,11 @@ impl ConnectionsScreen {
         cx.notify();
         match self.question.take() {
             None => {}
+            Some(Question::LocalEnvironment { turns_on }) => {
+                if let Err(error) = own_server::set_local_environment(turns_on, cx) {
+                    self.notice = Some(Notice::error(copy::LOCAL_FAILED, error));
+                }
+            }
             Some(Question::Remove { key, .. }) => {
                 if let Err(error) = live::remove_environment(cx, &key) {
                     self.notice = Some(Notice::error(copy::REMOVE_FAILED, error));
@@ -783,6 +793,33 @@ impl ConnectionsScreen {
             self.notice = Some(Notice::error(copy::BALANCE_FAILED, error));
         }
         cx.notify();
+    }
+
+    /// "This app": whether agents run on this computer.
+    fn this_app(&self, is_on: bool, cx: &mut Context<Self>) -> SettingsSection {
+        let this = cx.weak_entity();
+        let note = if is_on {
+            copy::LOCAL_ON_NOTE
+        } else {
+            copy::LOCAL_OFF_NOTE
+        };
+        SettingsSection::new("this-app", copy::THIS_APP).child(
+            SettingsRow::new("local-environment", copy::LOCAL_ENVIRONMENT)
+                .description(note)
+                .control(
+                    Switch::new("local-environment-switch")
+                        .size(SwitchSize::Sm)
+                        .checked(is_on)
+                        .aria_label(copy::LOCAL_ENVIRONMENT)
+                        .on_change(move |turns_on, _, cx| {
+                            let turns_on = *turns_on;
+                            let _ = this.update(cx, |this, cx| {
+                                this.question = Some(Question::LocalEnvironment { turns_on });
+                                cx.notify();
+                            });
+                        }),
+                ),
+        )
     }
 
     fn environments(
@@ -1406,18 +1443,35 @@ impl ConnectionsScreen {
 
     fn question(&self, question: &Question, cx: &mut Context<Self>) -> AlertDialog {
         let this = cx.weak_entity();
-        let (title, note) = match question {
-            Question::Remove { label, .. } => {
-                (copy::remove_question(label), Some(copy::REMOVE_NOTE))
+        let (title, note, confirm, is_destructive) = match question {
+            Question::LocalEnvironment { turns_on: false } => (
+                copy::TURN_OFF_QUESTION.to_owned(),
+                Some(copy::TURN_OFF_NOTE),
+                copy::TURN_OFF,
+                true,
+            ),
+            Question::LocalEnvironment { turns_on: true } => (
+                copy::TURN_ON_QUESTION.to_owned(),
+                Some(copy::TURN_ON_NOTE),
+                copy::TURN_ON,
+                false,
+            ),
+            Question::Remove { label, .. } => (
+                copy::remove_question(label),
+                Some(copy::REMOVE_NOTE),
+                copy::CONFIRM,
+                true,
+            ),
+            Question::Forget { label, .. } => {
+                (copy::forget_question(label), None, copy::CONFIRM, true)
             }
-            Question::Forget { label, .. } => (copy::forget_question(label), None),
         };
         let mut dialog = AlertDialog::new("connections-question")
             .open(true)
             .title(title)
             .cancel_label(copy::CANCEL)
-            .confirm_label(copy::CONFIRM)
-            .destructive(true)
+            .confirm_label(confirm)
+            .destructive(is_destructive)
             .on_open_change(move |is_open, _, cx| {
                 let _ = this.update(cx, |this, cx| {
                     if !is_open {
@@ -1629,6 +1683,9 @@ impl Render for ConnectionsScreen {
                 this.notice = None;
                 cx.notify();
             })));
+        }
+        if let Some(is_on) = own_server::local_environment(cx) {
+            page = page.child(self.this_app(is_on, cx));
         }
         page = page.child(self.environments(&places, has_room, &theme, cx));
         let sources: Vec<&Place> = places.iter().filter(|it| it.shows_links()).collect();

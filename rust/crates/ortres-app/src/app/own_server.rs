@@ -7,11 +7,51 @@ use ortres_client::connection::ConnectionStatus;
 use tokio::sync::Notify;
 
 use super::local_server::{LocalServer, Plan, Status};
-use crate::live::{self, Live};
+use super::update_offer;
+use crate::live::{self, Live, PreferencesError};
 
 pub const STARTING: &str = "Connecting…";
 pub const FAILED: &str = "Ortres could not start";
 pub const RETRY: &str = "Retry";
+pub const OFF_TITLE: &str = "This computer is off";
+pub const OFF_NOTE: &str = "Turn it back on, or connect a different computer.";
+pub const OFF_ACTION: &str = "Open Environments";
+
+/// Whether this computer runs a server (`localEnvironmentEnabled`), read once at start.
+pub const PREFERENCE: &str = "localEnvironmentEnabled";
+
+/// What this start did about a server of its own. Missing for a copy that brings none.
+struct LocalEnvironment {
+    is_on: bool,
+}
+
+impl Global for LocalEnvironment {}
+
+/// Whether the app runs its own server; `None` for a copy that brings none.
+pub fn local_environment(cx: &App) -> Option<bool> {
+    cx.try_global::<LocalEnvironment>().map(|it| it.is_on)
+}
+
+/// What the next start reads; the user who never chose has the server on.
+fn is_chosen(cx: &App) -> bool {
+    let live = Live::get(cx);
+    let chosen = live.and_then(|live| live.preferences().values().get(PREFERENCE));
+    chosen.and_then(serde_json::Value::as_bool) != Some(false)
+}
+
+/// Keeps the choice and starts the app again, as the desktop app does.
+pub fn set_local_environment(is_on: bool, cx: &mut App) -> Result<(), PreferencesError> {
+    live::save_preferences(cx, &[(PREFERENCE, is_on.into())])?;
+    update_offer::restart(cx);
+    Ok(())
+}
+
+/// Nothing to show: this computer is off and no other one is saved or connected.
+pub fn is_off_and_alone(cx: &App) -> bool {
+    local_environment(cx) == Some(false)
+        && Live::get(cx)
+            .is_none_or(|live| live.saved().is_empty() && live.environments().is_empty())
+}
 
 pub struct OwnServer {
     plan: Plan,
@@ -40,6 +80,11 @@ fn launch(plan: &Plan, changed: &Arc<Notify>) -> (Option<LocalServer>, Status) {
 
 /// Starts the server of `plan` and connects [`Live`] to it once it is ready.
 pub fn start(plan: Plan, cx: &mut App) {
+    let is_on = is_chosen(cx);
+    cx.set_global(LocalEnvironment { is_on });
+    if !is_on {
+        return;
+    }
     let changed = Arc::new(Notify::new());
     let (server, status) = launch(&plan, &changed);
     cx.set_global(OwnServer {
@@ -120,4 +165,29 @@ pub fn retry(cx: &mut App) {
         (own.server, own.status) = launch(&own.plan, &own.changed);
         own.session = None;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn the_server_goes_off_and_comes_back(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Live::offline());
+            assert_eq!(local_environment(cx), None);
+            assert!(!is_off_and_alone(cx));
+            assert!(is_chosen(cx));
+            live::save_preferences(cx, &[(PREFERENCE, false.into())]).unwrap();
+            assert!(!is_chosen(cx));
+            cx.set_global(LocalEnvironment { is_on: false });
+            assert!(is_off_and_alone(cx));
+            live::save_preferences(cx, &[(PREFERENCE, true.into())]).unwrap();
+            assert!(is_chosen(cx));
+        });
+    }
 }

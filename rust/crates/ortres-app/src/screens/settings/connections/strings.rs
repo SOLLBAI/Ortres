@@ -399,3 +399,17 @@ pub fn back_no_codes(source: &str, target: &str) -> String {
 pub fn back_no_address(source: &str, target: &str) -> String {
     format!("{target} cannot link back: this app has no address for {source} it can reach.")
 }
+
+pub const THIS_APP: &str = "This app";
+pub const LOCAL_ENVIRONMENT: &str = "Local environment";
+pub const LOCAL_ON_NOTE: &str =
+    "Run agents on this computer. Turn off to use Ortres only with remote environments.";
+pub const LOCAL_OFF_NOTE: &str = "Turned off. Agents only run in remote environments.";
+pub const TURN_OFF_QUESTION: &str = "Turn off local environment?";
+pub const TURN_ON_QUESTION: &str = "Turn on local environment?";
+pub const TURN_OFF_NOTE: &str = "Ortres will restart without running a server on this computer. Any agents and terminals running here will stop, and other devices will no longer be able to connect to this computer. Your projects, history, and remote environments are unaffected.";
+pub const TURN_ON_NOTE: &str =
+    "Ortres will restart and start running a server on this computer again.";
+pub const TURN_OFF: &str = "Restart and turn off";
+pub const TURN_ON: &str = "Restart and turn on";
+pub const LOCAL_FAILED: &str = "Couldn't change this setting.";

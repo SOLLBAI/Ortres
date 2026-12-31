@@ -1558,6 +1558,10 @@ impl Render for Shell {
             let show_thread_sidebar = show_sidebar && shown.shows_thread_sidebar();
             let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, window, cx));
             let main = match registry::screen_for_route(&shown) {
+                // The home screen has nothing to work with while no computer is connected.
+                _ if shown.pathname() == "/" && own_server::is_off_and_alone(cx) => {
+                    render_off(&theme)
+                }
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_not_found(&theme, cx),
             };
@@ -1637,6 +1641,28 @@ fn render_waiting(waiting: Waiting, theme: &Theme) -> AnyElement {
                     .on_click(|_, _, cx| own_server::retry(cx)),
             ),
     };
+    v_flex()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .items_center()
+        .justify_center()
+        .bg(theme.colors.background)
+        .child(empty)
+        .into_any_element()
+}
+
+/// The user turned this computer's server off and has no other one.
+fn render_off(theme: &Theme) -> AnyElement {
+    let empty = Empty::new("own-server-off")
+        .title(own_server::OFF_TITLE)
+        .description(own_server::OFF_NOTE)
+        .action(
+            Button::new("own-server-off-open")
+                .label(own_server::OFF_ACTION)
+                .size(ButtonSize::Sm)
+                .on_click(|_, _, cx| navigate("/settings/connections", cx)),
+        );
     v_flex()
         .flex_1()
         .min_h_0()
