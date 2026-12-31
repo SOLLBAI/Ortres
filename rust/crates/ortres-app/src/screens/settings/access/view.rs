@@ -50,7 +50,7 @@ pub struct AccessScreen {
     recorded: Option<Value>,
     access: Option<Access>,
     failed: Option<String>,
-    stream: Option<Task<()>>,
+    stream: live::Following,
     /// The code of each link made here, by the link's id. The server does not give it again.
     codes: HashMap<String, String>,
     open: Option<Open>,
@@ -66,7 +66,7 @@ impl AccessScreen {
             recorded: None,
             access: None,
             failed: None,
-            stream: None,
+            stream: live::Following::default(),
             codes: HashMap::new(),
             open: None,
             copied: false,
@@ -96,13 +96,13 @@ impl AccessScreen {
 
     fn follow(&mut self, cx: &mut Context<Self>) {
         if self.recorded.is_some()
-            || self.stream.is_some()
+            || !self.stream.is_due(cx)
             || ready_config(cx).is_none()
             || !holds_scope(ACCESS_READ, cx)
         {
             return;
         }
-        self.stream = Some(live::follow(
+        let stream = live::follow(
             cx,
             "subscribeAuthAccess",
             json!({}),
@@ -112,11 +112,12 @@ impl AccessScreen {
                 cx.notify();
             },
             |this, error, cx| {
-                this.stream = None;
+                this.stream.end();
                 this.failed = error.map(|error| reason(&error));
                 cx.notify();
             },
-        ));
+        );
+        self.stream.start(stream, cx);
     }
 
     fn can_write(&self, cx: &App) -> bool {

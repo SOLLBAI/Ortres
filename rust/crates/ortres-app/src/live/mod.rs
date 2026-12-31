@@ -17,10 +17,10 @@ pub use routing::set_routing_permission;
 pub use saved::SavedEnvironment;
 
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use gpui_kit::*;
-use ortres_client::connection::{ConnectionStatus, Paired, PairingError, PairingRequest};
+use ortres_client::connection::{ConnectionStatus, Paired, PairingError, PairingRequest, Session};
 use ortres_client::store::{OpenThread, ShellState};
 use serde_json::Value;
 
@@ -503,6 +503,38 @@ pub fn follow<V: 'static>(
         .await;
         let _ = this.update(cx, |this, cx| ended(this, end.err(), cx));
     })
+}
+
+/// A stream that a screen keeps open while it is shown. One that ended is asked for again on a
+/// new connection, as in the web: what the server refused it would refuse at every change.
+#[derive(Default)]
+pub struct Following {
+    task: Option<Task<()>>,
+    asked_on: Option<Weak<Session>>,
+}
+
+impl Following {
+    pub fn is_due(&self, cx: &App) -> bool {
+        let asked_on = self.asked_on.as_ref();
+        self.task.is_none() && asked_on.is_none_or(|it| !it.ptr_eq(&connection(cx)))
+    }
+
+    pub fn start(&mut self, task: Task<()>, cx: &App) {
+        self.task = Some(task);
+        self.asked_on = Some(connection(cx));
+    }
+
+    pub fn end(&mut self) {
+        self.task = None;
+    }
+}
+
+fn connection(cx: &App) -> Weak<Session> {
+    let environment = Live::get(cx)
+        .and_then(Live::data)
+        .and_then(|data| data.environment(None).ok());
+    let session = environment.and_then(|environment| environment.session());
+    session.as_ref().map(Arc::downgrade).unwrap_or_default()
 }
 
 /// Connects to the server this app runs itself, or signs in to it again.

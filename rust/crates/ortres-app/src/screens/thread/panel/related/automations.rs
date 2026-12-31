@@ -25,7 +25,9 @@ pub struct Automations {
     tasks: Vec<Value>,
     error: Option<String>,
     busy: bool,
-    following: Option<(String, Task<()>)>,
+    /// The thread whose list is followed.
+    thread: Option<String>,
+    following: live::Following,
     recorded: bool,
     _context: Subscription,
 }
@@ -41,7 +43,8 @@ impl Automations {
             tasks: Vec::new(),
             error: None,
             busy: false,
-            following: None,
+            thread: None,
+            following: live::Following::default(),
             recorded: false,
             _context: changed,
         };
@@ -60,9 +63,9 @@ impl Automations {
 
     fn follow(&mut self, cx: &mut Context<Self>) {
         let thread = self.context.read(cx).thread_id().map(str::to_owned);
-        let followed = self.following.as_ref().map(|(id, _)| id);
         let connected = Live::get(cx).is_some_and(|live| live.data().is_some());
-        let Some(thread) = thread.filter(|id| connected && Some(id) != followed) else {
+        let is_due = connected && (thread != self.thread || self.following.is_due(cx));
+        let Some(thread) = thread.filter(|_| is_due) else {
             return;
         };
         let own = thread.clone();
@@ -79,11 +82,12 @@ impl Automations {
             },
             |this, error, cx| {
                 this.error = error.as_ref().map(reason);
-                this.following = None;
+                this.following.end();
                 cx.notify();
             },
         );
-        self.following = Some((thread, task));
+        self.thread = Some(thread);
+        self.following.start(task, cx);
     }
 
     fn change(

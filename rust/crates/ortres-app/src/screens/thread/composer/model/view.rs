@@ -244,7 +244,8 @@ impl Composer {
             button.on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.open_models(window, cx);
             }))
-        });
+        })
+        .test_support();
         anchored(button, Edge::Right, popup)
             .flex()
             .flex_shrink_1()
