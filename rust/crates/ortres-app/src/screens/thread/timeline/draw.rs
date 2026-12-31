@@ -579,6 +579,18 @@ impl TimelineView {
                 .disabled(self.forking.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| this.fork(&forked, cx)))
         });
+        let can_reply = has_meta && !is_streaming && !is_blank && self.composer.is_some();
+        let reply = can_reply.then(|| {
+            let answered = row.clone();
+            IconButton::new(id(&row.key, "reply"), IconName::Reply)
+                .label(strings::REPLY)
+                .tooltip(strings::REPLY)
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconXs)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.reply(&answered, window, cx);
+                }))
+        });
         div()
             .id(group.clone())
             .group(group.clone())
@@ -598,6 +610,7 @@ impl TimelineView {
                             .children(badge)
                             .child(self.copy_button(row))
                             .children(fork)
+                            .children(reply)
                             .children(self.timestamp(row)),
                     )
                 } else {
@@ -712,11 +725,27 @@ impl TimelineView {
                     cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
                 })
         });
+        let target = matches!(author, Author::You)
+            .then(|| self.rewind_target(&row.item, cx))
+            .flatten();
+        let edit = target.map(|(turns, is_ready)| {
+            let message = row.item.clone();
+            IconButton::new(id(&row.key, "edit"), IconName::Pencil)
+                .label(strings::EDIT_FROM_HERE)
+                .tooltip(strings::EDIT_FROM_HERE)
+                .variant(ButtonVariant::GhostMuted)
+                .size(ButtonSize::IconXs)
+                .disabled(!is_ready)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.ask_rewind(message.clone(), turns, window, cx);
+                }))
+        });
         let actions = Self::actions(group.clone())
             .children(open)
             .children(automation)
             .children(self.timestamp(row))
             .child(self.copy_button(row))
+            .children(edit)
             .children(link);
         // Between messages of one person the actions stand beside the message, where they fit.
         let is_floating = around.own_after && self.width >= FLOATING_ACTIONS;

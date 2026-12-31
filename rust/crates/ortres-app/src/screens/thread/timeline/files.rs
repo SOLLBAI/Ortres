@@ -19,7 +19,7 @@ use crate::screens::thread::panel::file::{attachment_path, document};
 use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 
 /// The largest file a message can hold.
-const MOST_BYTES: usize = 256 * 1024 * 1024;
+pub(super) const MOST_BYTES: usize = 256 * 1024 * 1024;
 
 impl TimelineView {
     /// Lines in the bubble, or cards when nothing else was sent.

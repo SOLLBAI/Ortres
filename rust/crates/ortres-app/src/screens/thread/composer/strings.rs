@@ -64,3 +64,5 @@ pub const SEARCH_PROJECTS: &str = "Search projects...";
 pub const NO_MATCHING_PROJECTS: &str = "No matching projects.";
 pub const ADD_PROJECT: &str = "Add project";
 pub const PROJECT_SETTINGS_PATH: &str = "/settings/projects";
+pub const REPLYING_TO: &str = "Replying to";
+pub const CANCEL_REPLY: &str = "Cancel reply";

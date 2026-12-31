@@ -8,6 +8,7 @@ mod images;
 mod lines;
 mod marks;
 pub mod recorded;
+mod rewind;
 pub mod rows;
 mod split;
 mod status;

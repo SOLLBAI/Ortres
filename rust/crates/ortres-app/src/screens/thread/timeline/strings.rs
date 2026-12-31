@@ -85,3 +85,25 @@ pub fn download_failed(name: &str) -> String {
 }
 
 pub const ATTACHMENT_UNAVAILABLE: &str = "The attachment is unavailable.";
+pub const REPLY: &str = "Reply to this response";
+pub const EDIT_FROM_HERE: &str = "Edit from here";
+pub const REWIND_TITLE: &str = "Edit from here?";
+pub const REWIND_DESCRIPTION: &str = "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert files too” also undoes your own edits.";
+pub const CANCEL: &str = "Cancel";
+pub const REVERT_FILES: &str = "Revert files too";
+pub const REVERT_KEEP: &str = "Revert and keep changes";
+pub const THREAD_CHANGED: &str = "The thread has changed. Select a message to rewind again.";
+pub const REWIND_TIMED_OUT: &str = "Timed out waiting for the thread to rewind.";
+pub const ATTACHMENT_UNRESTORABLE: &str = "This message has an attachment that cannot be restored.";
+
+pub fn unrestored(repositories: &[&str]) -> String {
+    let keeps = if repositories.len() == 1 {
+        "it keeps"
+    } else {
+        "they keep"
+    };
+    format!(
+        "Some repositories were not rewound. {} had no snapshot from before these turns, so {keeps} the changes. Check the uncommitted changes there.",
+        repositories.join(", ")
+    )
+}
