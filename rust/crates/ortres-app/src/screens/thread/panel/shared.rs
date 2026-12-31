@@ -208,7 +208,7 @@ pub fn message(id: &'static str, text: impl Into<SharedString>, theme: &Theme) -
         .text_xs()
         .text_center()
         .text_color(theme.colors.muted_foreground.opacity(0.7))
-        .child(text.into())
+        .child(crate::ui::centered_words(text))
         .into_any_element()
 }
 
@@ -231,11 +231,7 @@ pub fn failed(
         .px_6()
         .text_xs()
         .text_center()
-        .child(
-            div()
-                .text_color(theme.colors.destructive)
-                .child(text.into()),
-        )
+        .child(crate::ui::centered_words(text).text_color(theme.colors.destructive))
         .child(
             Button::new(format!("{id}-retry"))
                 .label("Try again")

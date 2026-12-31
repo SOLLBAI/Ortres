@@ -169,9 +169,8 @@ impl Render for Plugins {
                 .py_6()
                 .text_xs()
                 .child(
-                    div()
-                        .text_color(theme.colors.error_foreground)
-                        .child(error.clone()),
+                    crate::ui::centered_words(error.clone())
+                        .text_color(theme.colors.error_foreground),
                 )
                 .child(
                     outline("plugins-retry", strings::RETRY, self.busy)

@@ -313,6 +313,7 @@ pub fn centered(
         .when_some(detail, |this, detail| {
             this.child(
                 div()
+                    .w_full()
                     .max_w(px(384.))
                     .text_sm()
                     .line_height(px(20.))
