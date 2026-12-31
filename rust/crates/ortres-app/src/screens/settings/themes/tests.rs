@@ -302,3 +302,15 @@ fn asks_before_a_collection_goes(cx: &mut TestAppContext) {
     window.run_until_parked();
     screen.update(window, |screen, cx| assert!(screen.close_dialogs(cx)));
 }
+
+#[test]
+fn the_chat_width_sets_how_wide_the_messages_grow() {
+    let lane = |chosen: &str| {
+        let values = serde_json::json!({ "chatWidth": chosen });
+        let library = Library::new(values, None, Appearance::Light);
+        f32::from(library.theme().sizes.chat_content_max_width)
+    };
+    assert_eq!(lane("comfortable"), 736.);
+    assert_eq!(lane("wide"), 1152.);
+    assert!(lane("full") > 10_000.);
+}

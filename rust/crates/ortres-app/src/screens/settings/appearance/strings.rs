@@ -5,6 +5,13 @@ pub const CONTRAST: &str = "Contrast";
 pub const CONTRAST_DESCRIPTION: &str =
     "Adjust the contrast of colors and borders across the interface.";
 pub const RESET_CONTRAST: &str = "Reset contrast to default";
+pub const CHAT_WIDTH: &str = "Chat width";
+pub const CHAT_WIDTH_DESCRIPTION: &str =
+    "Set how wide messages and the composer can grow on large screens.";
+pub const RESET_CHAT_WIDTH: &str = "Reset chat width to default";
+pub const COMFORTABLE_DEFAULT: &str = "Comfortable (default)";
+pub const WIDE: &str = "Wide";
+pub const FULL: &str = "Full";
 pub const ADVANCED: &str = "Advanced";
 pub const TYPOGRAPHY: &str = "Typography";
 pub const USE_MONOSPACE_FONT: &str = "Use monospace font";

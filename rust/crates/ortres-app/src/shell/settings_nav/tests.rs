@@ -194,7 +194,6 @@ fn every_search_result_finds_its_row(cx: &mut TestAppContext) {
 /// browser page's own "Advanced", and rows only a connected app or a chosen setting brings.
 const NOT_NATIVE: &[&str] = &[
     // No such row yet.
-    "chat-width",
     "cli-command",
     "composer-context",
     "effort-display",

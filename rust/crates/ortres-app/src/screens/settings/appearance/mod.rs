@@ -354,6 +354,22 @@ impl AppearanceScreen {
     }
 }
 
+fn chat_width_row(stored: &Stored, cx: &mut Context<AppearanceScreen>) -> SettingsRow {
+    let setting = setting(
+        "chatWidth",
+        copy::CHAT_WIDTH,
+        copy::CHAT_WIDTH_DESCRIPTION,
+        json!("comfortable"),
+        copy::RESET_CHAT_WIDTH,
+    );
+    let options = [
+        ("comfortable", copy::COMFORTABLE_DEFAULT.into()),
+        ("wide", copy::WIDE.into()),
+        ("full", copy::FULL.into()),
+    ];
+    fields::choice(&setting, &options, stored, cx)
+}
+
 impl Render for AppearanceScreen {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut stored = self.stored(cx);
@@ -376,7 +392,10 @@ impl Render for AppearanceScreen {
                 cx.notify();
             })));
         }
-        page.child(SettingsSection::new("appearance-interface", copy::INTERFACE).child(contrast))
+        let interface = SettingsSection::new("appearance-interface", copy::INTERFACE)
+            .child(contrast)
+            .child(chat_width_row(&stored, cx));
+        page.child(interface)
             .child(self.typography(&stored, window, cx))
     }
 }
