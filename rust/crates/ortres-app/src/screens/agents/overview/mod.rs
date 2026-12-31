@@ -255,6 +255,7 @@ impl Overview {
                 .py_1()
                 .rounded(theme.sizes.radius_lg)
                 .text_size(theme.typography.text_3xs)
+                .line_height(px(14.))
                 .text_color(theme.colors.muted_foreground)
         };
         if disabled {
@@ -393,6 +394,7 @@ impl Overview {
                 div()
                     .text_center()
                     .text_size(theme.typography.text_3xs)
+                    .line_height(px(14.))
                     .text_color(theme.colors.muted_foreground)
                     .child(lock),
             )
@@ -526,6 +528,7 @@ impl Overview {
                                 div()
                                     .truncate()
                                     .text_xs()
+                                    .line_height(px(16.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(name),
                             )
@@ -552,25 +555,25 @@ impl Overview {
                             .gap(px(6.))
                             .min_w_0()
                             .text_size(theme.typography.text_3xs)
+                            .line_height(px(14.))
                             .text_color(muted)
-                            .child(kit::status_pill(
-                                status,
-                                0,
-                                workspace.waits_for_you(member),
-                                theme,
-                            ))
                             .when(!matches!(role, "" | "Member" | "Manager"), |this| {
                                 this.child(div().min_w_0().truncate().child(role.to_owned()))
-                            }),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(theme.typography.text_4xs)
-                            .text_color(muted)
-                            .child(kit::provider_model(workspace.providers(), member)),
+                            })
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(kit::provider_model(workspace.providers(), member)),
+                            ),
                     ),
-            );
+            )
+            .child(kit::status_pill(
+                status,
+                0,
+                workspace.waits_for_you(member),
+                theme,
+            ));
         let change = (status == Status::Failed && can_edit)
             .then(|| {
                 menus::model(
