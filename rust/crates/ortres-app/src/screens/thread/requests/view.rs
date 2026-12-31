@@ -341,19 +341,15 @@ impl Composer {
                     let (thread_id, request_id) = ids.clone();
                     this.decide(thread_id, request_id, decision.clone(), window, cx);
                 }));
-            let warning = option.warning.clone().map(SharedString::from);
-            let button = div()
-                .id(SharedString::from(format!("{id}-tip")))
-                .flex()
-                .items_center()
-                .gap_1()
-                .when_some(warning, |button, warning| {
-                    button
-                        .child(Icon::new(IconName::TriangleAlert).size(px(12.)))
-                        .tooltip(move |window, cx| Tooltip::new(warning.clone()).build(window, cx))
-                })
-                .child(button);
-            buttons.push(button.into_any_element());
+            let button = match option.warning.clone().map(SharedString::from) {
+                Some(warning) => div()
+                    .id(SharedString::from(format!("{id}-tip")))
+                    .tooltip(move |window, cx| Tooltip::new(warning.clone()).build(window, cx))
+                    .child(button.icon(IconName::TriangleAlert))
+                    .into_any_element(),
+                None => button.into_any_element(),
+            };
+            buttons.push(button);
         }
         if options.iter().any(|option| !is_primary(option)) {
             let kind = PopupKind::MoreAnswers(request_id.clone());
@@ -362,7 +358,7 @@ impl Composer {
                 let rows = rows.map(|option| {
                     let row = Choice::new(option.label.clone()).disabled(disabled);
                     match &option.warning {
-                        Some(warning) => row.tip(warning.clone()),
+                        Some(warning) => row.warning(warning.clone()),
                         None => row,
                     }
                 });

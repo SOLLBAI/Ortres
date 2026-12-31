@@ -52,6 +52,7 @@ impl Popup {
 pub struct Choice {
     label: SharedString,
     tip: Option<SharedString>,
+    warning: Option<SharedString>,
     /// Whether it is the current one, in a list where one is.
     is_checked: Option<bool>,
     has_no_mark: bool,
@@ -63,6 +64,7 @@ impl Choice {
         Self {
             label: label.into(),
             tip: None,
+            warning: None,
             is_checked: None,
             has_no_mark: false,
             is_disabled: false,
@@ -71,6 +73,12 @@ impl Choice {
 
     pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
         self.tip = Some(tip.into());
+        self
+    }
+
+    /// Marks the row with a warning sign, which says why under the pointer.
+    pub fn warning(mut self, warning: impl Into<SharedString>) -> Self {
+        self.warning = Some(warning.into());
         self
     }
 
@@ -318,10 +326,17 @@ impl Composer {
                     .disabled(row.is_disabled)
                     .on_click(click)
                     .into_any_element(),
-                None => MenuItem::new(name, row.label)
-                    .disabled(row.is_disabled)
-                    .on_click(click)
-                    .into_any_element(),
+                None => {
+                    let item = MenuItem::new(name, row.label)
+                        .selected(index == highlighted)
+                        .disabled(row.is_disabled)
+                        .on_click(click);
+                    match row.warning {
+                        Some(warning) => item.warning(warning),
+                        None => item,
+                    }
+                    .into_any_element()
+                }
             };
             list = list.child(
                 div()

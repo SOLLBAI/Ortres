@@ -122,7 +122,11 @@ fn a_pending_approval_shows_once_in_the_timeline(cx: &mut TestAppContext) {
     answered["runtimeRequests"][0]["status"] = "resolved".into();
     let state = thread(&answered);
     view.update(cx, |view, cx| view.show_recorded(state, cx));
-    view.read_with(cx, |view, _| assert_eq!(rows_of_the_request(view), [false]));
+    // Answered, it is a step like any other, which folds with the command before it.
+    view.read_with(cx, |view, _| {
+        let mut rows = view.rows.items.iter();
+        assert!(!rows.any(|row| matches!(row.kind, RowKind::Approval(_))));
+    });
 }
 
 #[test]

@@ -541,6 +541,7 @@ impl TimelineView {
             .items_center()
             .gap_2()
             .h_6()
+            .text_xs()
             .opacity(0.)
             .group_hover(group, |style| style.opacity(1.))
             .in_focus(|style| style.opacity(1.))
