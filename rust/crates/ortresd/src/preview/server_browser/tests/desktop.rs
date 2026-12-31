@@ -263,7 +263,7 @@ struct ResizedTab {
     harness: Harness,
     tab_id: String,
     context: Arc<FakeContext>,
-    events: broadcast::Receiver<PreviewEvent>,
+    events: PreviewEvents,
 }
 
 impl ResizedTab {
@@ -564,7 +564,7 @@ async fn the_tab_the_desktop_shows_is_visible_and_picked_for_agents_without_a_ta
 }
 
 /// Reveals wait for the client, which acts only once the reveal request reaches it.
-async fn reveal_requested(events: &mut broadcast::Receiver<PreviewEvent>) -> String {
+async fn reveal_requested(events: &mut PreviewEvents) -> String {
     event_where(events, |event| match event {
         PreviewEvent::Navigated { snapshot, .. } => {
             snapshot.reveal_request.map(|_| snapshot.tab_id)
