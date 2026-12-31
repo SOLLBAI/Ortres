@@ -474,7 +474,7 @@ impl DiffView {
                     return self.hunk_row(index, held, line, marked, look);
                 }
                 self.code_row(index, marked, look)
-                    .child(self.gutter(index, line, shown, look, cx))
+                    .child(self.gutter(index, line, shown, false, look, cx))
                     .child(self.code(held, shown, look))
                     .into_any_element()
             }
@@ -484,10 +484,10 @@ impl DiffView {
                     let Some((line, (held, shown))) =
                         line.and_then(|line| Some((line, self.line(file, line)?)))
                     else {
-                        return half.bg(look.theme.colors.foreground.opacity(0.05));
+                        return half.bg(look.theme.colors.foreground.opacity(0.1));
                     };
                     let id = index * 2 + usize::from(!before);
-                    half.child(self.gutter(id, line, shown, look, cx))
+                    half.child(self.gutter(id, line, shown, before, look, cx))
                         .child(self.code(held, shown, look))
                 };
                 self.code_row(index, marked, look)
@@ -575,6 +575,7 @@ impl DiffView {
         id: usize,
         line: usize,
         shown: &Line,
+        before: bool,
         look: &Look,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -594,7 +595,7 @@ impl DiffView {
         };
         let can_comment = self.on_comment.is_some() && !self.document.raw;
         let row = if self.options.split { id / 2 } else { id };
-        let number = if shown.new > 0 { shown.new } else { shown.old };
+        let number = shown.number(before);
         let label = strings::COMMENT_ON_LINE.replace("{line}", &number.to_string());
         div()
             .id(("diff-gutter", id))
