@@ -981,8 +981,11 @@ impl Render for ThemesScreen {
                     .children(cards)
                     .child(filler())
                     .child(filler()),
-            )
-            .children(self.rows.clone());
+            );
+        let page = match &self.rows {
+            Some(rows) => page.child(rows.clone()),
+            None => page,
+        };
         let dialog = self
             .removal_dialog(&theme, cx)
             .map(IntoElement::into_any_element)
