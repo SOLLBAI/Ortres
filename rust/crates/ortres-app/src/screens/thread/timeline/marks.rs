@@ -117,7 +117,7 @@ mod tests {
         assert_eq!(occurrences("Cache the CACHE", "cache"), [0..5, 10..15]);
         assert_eq!(occurrences("aaaa", "aa"), [0..2, 2..4]);
         // The lower case of İ is two letters long.
-        assert_eq!(occurrences("İx É", "é"), [4..6]);
+        assert_eq!(occurrences("İx É é", "é"), [4..6, 7..9]);
         assert_eq!(occurrences("text", ""), Vec::<Range<usize>>::new());
     }
 }

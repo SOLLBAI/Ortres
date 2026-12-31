@@ -88,7 +88,7 @@ mod tests {
             ("https://github.com/pull/12", None),
             ("ftp://github.com/a/b/pull/12", None),
             ("https://github.com", None),
-            ("#12", None),
+            ("PR #12", None),
         ] {
             assert_eq!(parse(url), read, "{url}");
         }
