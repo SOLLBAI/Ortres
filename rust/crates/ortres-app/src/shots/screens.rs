@@ -243,8 +243,7 @@ recorded!(
     usage,
     UsageScreen,
     UsageModel,
-    Arc::new(|_| screens::usage::ActionOutcome::Success),
-    Arc::new(|| {})
+    Arc::new(|_| screens::usage::ActionOutcome::Success)
 );
 fn welcome_picture(
     picture: screens::welcome::Picture,
