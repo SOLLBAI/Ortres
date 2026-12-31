@@ -1113,6 +1113,21 @@ impl Shell {
         true
     }
 
+    /// Screens read the environment of the thread or project shown, and otherwise the app's own.
+    fn focus_environment(&self, cx: &App) {
+        let Some(live) = Live::get(cx) else {
+            return;
+        };
+        // A sheet shows the own server's settings, whatever lies under it.
+        let route = Some(self.route()).filter(|route| !route.is_app_modal_page());
+        let thread = route.and_then(Route::thread_target);
+        let named = match thread {
+            Some(ThreadRouteTarget::Server { environment_id, .. }) => Some(environment_id),
+            _ => route.and_then(|route| route.query("environment")),
+        };
+        live.focus(named.as_deref());
+    }
+
     /// The modal route on its sheet.
     fn render_sheet(
         &mut self,
@@ -1396,6 +1411,7 @@ impl Render for Shell {
         let theme = self.theme.clone();
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
+        self.focus_environment(cx);
         // Settings and Usage lie on a sheet over the page that opened them.
         let on_sheet = route.pathname().starts_with("/settings/") || route.pathname() == "/usage";
         if on_sheet != self.in_sheet {
