@@ -990,6 +990,9 @@ fn fold_button(
     let foreground = theme.colors.foreground;
     div()
         .id(ElementId::Name(id.into()))
+        .role(Role::Button)
+        .aria_label(label)
+        .aria_expanded(is_open)
         .flex()
         .flex_none()
         .items_center()

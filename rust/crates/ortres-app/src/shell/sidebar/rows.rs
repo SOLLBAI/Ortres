@@ -203,6 +203,8 @@ impl SidebarView {
         Some(match entry {
             Entry::Project { .. } => self.render_folder(row, entry, cx),
             Entry::Snoozed { count, expanded } => row
+                .role(Role::Button)
+                .aria_label(format!("{} {count}", strings::SNOOZED_SHELF))
                 .text_color(theme.colors.sidebar_muted_foreground)
                 .aria_expanded(expanded)
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -229,6 +231,8 @@ impl SidebarView {
                     strings::OLDER.replace("{count}", &count.to_string())
                 };
                 row.pl(px(NESTED_INSET))
+                    .role(Role::Button)
+                    .aria_label(text.clone())
                     .text_color(theme.colors.sidebar_muted_foreground)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.load_older(scope.clone(), &project_ids, cx);
@@ -282,6 +286,7 @@ impl SidebarView {
             });
         });
         row.h(px(FOLDER_HEIGHT))
+            .role(Role::Button)
             .aria_label(name)
             .aria_expanded(!collapsed)
             .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(&key, cx)))
@@ -392,7 +397,9 @@ impl SidebarView {
             }
         };
         let click = id.clone();
-        row.aria_label(format!("{}, {label}", thread.title))
+        row.role(Role::Button)
+            .aria_label(format!("{}, {label}", thread.title))
+            .aria_selected(open)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_thread_click(&click, event, window, cx);
             }))

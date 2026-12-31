@@ -489,3 +489,63 @@ fn reads_the_servers_configuration_and_engines() {
     assert!(engines.engines[0].can_load);
     assert!(!engines.engines[0].can_delete);
 }
+
+#[test]
+fn a_server_row_words_its_load_cache_and_requests() {
+    let snapshot = json!({
+        "load": { "running": 2, "waiting": 1 },
+        "maxConcurrentRequests": 4,
+        "promptCache": { "status": "none" },
+    });
+    assert_eq!(
+        super::health::load(&snapshot).as_deref(),
+        Some("2 running · 1 waiting · up to 4 at once")
+    );
+    assert_eq!(super::health::prompt_cache(&snapshot).len(), 2);
+    let model = json!({ "servedContextWindow": 128_000, "trainedContextWindow": 200_000 });
+    assert_eq!(
+        super::health::model_context(&model).as_deref(),
+        Some("128k context (trained 200k)")
+    );
+    let usage = json!({
+        "generatedAt": "2026-01-01T10:00:00.000Z",
+        "rows": [{ "serverId": "rtx", "promptTokensWithCacheData": 10 }],
+    });
+    assert_eq!(
+        super::health::request_health(&usage, "rtx"),
+        ["Reports cached tokens: yes"]
+    );
+}
+
+#[test]
+fn connecting_twice_writes_nothing_new() {
+    let found = json!({ "baseUrl": "http://localhost:11434/v1" });
+    let empty = json!({ "inferenceServers": {}, "providerInstances": {} });
+    let first = super::setup::plan(&empty, &found, "pi", "Pi", "Desk");
+    let Some(first) = first else {
+        panic!("a plan for an empty setup");
+    };
+    assert_eq!(first.server_id, "desk");
+    assert_eq!(first.instance_id, "pi-desk");
+    let held = json!({
+        "inferenceServers": { "desk": first.server_config },
+        "providerInstances": {
+            "pi-desk": { "driver": "pi", "inferenceServerId": "desk" },
+        },
+    });
+    let again = super::setup::plan(&held, &found, "pi", "Pi", "Desk");
+    let writes = again.map(|plan| (plan.server_config, plan.mutation));
+    assert_eq!(writes, Some((None, None)));
+}
+
+#[test]
+fn a_key_leaves_a_secret_provider_only_when_asked() {
+    use super::secret::key_override;
+    let read = json!({ "provider": "work", "reference": "op://v/i/f" });
+    assert_eq!(
+        key_override(Some("work"), " op://v/i/f ", "", false),
+        Some(read)
+    );
+    assert_eq!(key_override(None, "", "", true), Some(json!("")));
+    assert_eq!(key_override(None, "", "", false), None);
+}

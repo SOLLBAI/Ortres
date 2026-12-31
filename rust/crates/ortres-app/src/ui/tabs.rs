@@ -4,6 +4,8 @@ use gpui_kit::component::{ActiveTheme as _, Icon};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::control::Control as _;
+
 type ChangeHandler = Rc<dyn Fn(&str, &mut Window, &mut App)>;
 
 fn tab_click(
@@ -97,7 +99,8 @@ impl RenderOnce for Tabs {
             .flex()
             .items_stretch()
             .gap_5()
-            .self_stretch();
+            .self_stretch()
+            .role(Role::TabList);
         if let Some(label) = self.aria_label {
             row = row.aria_label(label);
         }
@@ -123,6 +126,8 @@ impl RenderOnce for Tabs {
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.foreground)
                 })
+                .control(Role::Tab, tab.label.clone(), cx)
+                .aria_selected(active)
                 .when(!active, |this| {
                     this.border_color(transparent_black())
                         .text_color(theme.muted_foreground)
@@ -229,7 +234,8 @@ impl RenderOnce for SegmentedTabs {
             .rounded_lg()
             .bg(theme.muted.opacity(0.6))
             .p_1()
-            .when(!self.fit, |this| this.w_full());
+            .when(!self.fit, |this| this.w_full())
+            .role(Role::TabList);
         if let Some(label) = self.aria_label {
             list = list.aria_label(label);
         }
@@ -261,6 +267,8 @@ impl RenderOnce for SegmentedTabs {
                     this.text_color(theme.muted_foreground)
                         .hover(|style| style.text_color(theme.foreground))
                 })
+                .control(Role::Tab, tab.label.clone(), cx)
+                .aria_selected(active)
                 .on_click(move |event, window, cx| {
                     tab_click(&handler, &click_id, event, window, cx);
                 })
