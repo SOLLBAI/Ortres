@@ -3,8 +3,8 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::task::{Context as C, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::{Value, json};
 
 use core::prelude::v1::test;

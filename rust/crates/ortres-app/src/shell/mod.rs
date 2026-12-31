@@ -33,6 +33,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::*;
 
+use std::collections::HashMap;
+
+use ortres_client::connection::ConnectionStatus;
+
+use crate::live::Live;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
@@ -57,24 +62,40 @@ pub struct Shell {
     is_mac: bool,
     theme: Theme,
     focus_handle: FocusHandle,
+    /// The view shown in each place (`main`, `sidebar`, `panel` and so on), with its key.
+    views: HashMap<&'static str, (String, AnyView)>,
+    connection: Option<ConnectionStatus>,
+    _live: Subscription,
 }
 
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        let live = cx.observe_global::<Live>(|shell, cx| {
+            let connection = Live::get(cx).and_then(Live::connection);
+            if shell.connection != connection {
+                shell.connection = connection;
+                cx.notify();
+            }
+        });
         Self {
             navigator: Navigator::new(Route::parse("/")),
             sidebar_open: true,
             sidebar_width: layout::SidebarWidth::default(),
             open_menu: None,
             zoom: 1.0,
-            web_base_url: None,
+            web_base_url: Live::get(cx)
+                .and_then(Live::web_base_url)
+                .map(str::to_owned),
             capabilities: RailCapabilities::default(),
             plugins_count: 0,
             is_mac: cfg!(target_os = "macos"),
             theme: Theme::light(),
             focus_handle,
+            views: HashMap::new(),
+            connection: Live::get(cx).and_then(Live::connection),
+            _live: live,
         }
     }
 
@@ -106,7 +127,33 @@ impl Shell {
     pub fn set_theme(&mut self, theme: Theme, cx: &mut Context<Self>) {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         self.theme = theme;
+        self.views.clear();
         cx.notify();
+    }
+
+    /// The screen shown at `place`. It is built once and kept with its state until `key`
+    /// changes there, such as another thread id, or the theme does.
+    pub fn view<V: Render>(
+        &mut self,
+        place: &'static str,
+        key: impl Into<String>,
+        cx: &mut Context<Self>,
+        build: impl FnOnce(&mut Context<V>) -> V,
+    ) -> AnyElement {
+        let key = key.into();
+        if let Some((shown, view)) = self.views.get(place)
+            && *shown == key
+        {
+            return view.clone().into_any_element();
+        }
+        let view: AnyView = cx.new(build).into();
+        self.views.insert(place, (key, view.clone()));
+        view.into_any_element()
+    }
+
+    /// Whether the server answers; `None` without one.
+    pub fn connection(&self) -> Option<&ConnectionStatus> {
+        self.connection.as_ref()
     }
 
     pub fn theme(&self) -> &Theme {

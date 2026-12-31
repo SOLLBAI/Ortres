@@ -179,6 +179,7 @@ fn repository_access_and_scoped_error_take_priority() {
         project_title: "Example Project".into(),
         repository: None,
         reason: "repository-not-authorized".into(),
+        message: String::new(),
     });
     let mut screen = Screen::new(fixture);
     screen.filters.project = "project-1".into();
@@ -246,7 +247,7 @@ fn long_list_only_draws_visible_window() {
         entry.number = 1000 + n;
         fixture.entries.push(entry);
     }
-    let mut screen = Screen::new(fixture);
+    let screen = Screen::new(fixture);
     assert_eq!(screen.visible_rows().len(), FIRST_PAGE);
 }
 

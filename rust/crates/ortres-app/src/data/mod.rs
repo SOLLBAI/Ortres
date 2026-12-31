@@ -42,10 +42,13 @@ use std::sync::{Arc, Mutex};
 
 use ortres_client::connection::{
     AccessToken, ChangeCallback, Connection, ConnectionOptions, ConnectionStatus, RpcError,
-    RpcStream,
+    RpcStream, Session,
 };
 use ortres_client::store::{ClientStore, OpenThread, ShellState, ShellStatus};
 use serde_json::{Value, json};
+
+/// The name of a server on this computer before it has told its own id.
+pub const LOCAL_ENVIRONMENT: &str = "local";
 
 type RpcFuture<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
@@ -60,6 +63,10 @@ pub trait EnvironmentTransport: Send + Sync {
         None
     }
     fn open_thread(&self, _thread_id: &str) -> Option<OpenThread> {
+        None
+    }
+    /// The session, for requests over HTTP such as attachments. `None` while not connected.
+    fn session(&self) -> Option<Arc<Session>> {
         None
     }
     fn call(&self, method: String, payload: Value) -> RpcFuture<Value>;
@@ -172,6 +179,10 @@ impl Environment {
         self.transport.open_thread(thread_id)
     }
 
+    pub fn session(&self) -> Option<Arc<Session>> {
+        self.transport.session()
+    }
+
     fn cache_for(&self, key: String) -> Arc<Mutex<subscriptions::StreamWatchState>> {
         let mut cache = lock(&self.watch_cache);
         Arc::clone(
@@ -200,6 +211,10 @@ impl EnvironmentTransport for ConnectedEnvironment {
 
     fn shell(&self) -> Option<Arc<ShellState>> {
         Some(self.store.shell())
+    }
+
+    fn session(&self) -> Option<Arc<Session>> {
+        self.connection.session()
     }
 
     fn open_thread(&self, thread_id: &str) -> Option<OpenThread> {
@@ -265,7 +280,8 @@ impl Data {
             ConnectionOptions {
                 address: address.to_owned(),
                 token: AccessToken::new(token),
-                environment_id: Some(environment_id.to_owned()),
+                environment_id: (environment_id != LOCAL_ENVIRONMENT)
+                    .then(|| environment_id.to_owned()),
                 on_change: Arc::clone(&self.on_change),
             },
         )

@@ -520,7 +520,6 @@ fn projects_targets_and_scoping_follow_issues_search_logic() {
 #[test]
 fn filtering_grouping_keys_and_order_copy_the_list_rules() {
     let open = open_entry();
-    let closed = closed_entry();
     let state = ready();
     assert_eq!(
         issue_entry_key(&open),

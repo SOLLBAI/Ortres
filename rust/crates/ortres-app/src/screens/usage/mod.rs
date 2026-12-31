@@ -13,14 +13,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::sync::Arc;
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::theme::Theme;
 use crate::ui::{
-    Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Empty, EmptyMediaVariant,
-    Skeleton, SkeletonShape, ToastData, ToastPosition, ToastStack, ToastType,
+    Button, ButtonSize, ButtonVariant, Empty, EmptyMediaVariant, Skeleton, SkeletonShape,
+    ToastData, ToastPosition, ToastStack, ToastType,
 };
 
 pub use strings as copy;
@@ -2879,7 +2878,6 @@ fn peak_is_zero(columns: &[UsageChartColumn]) -> bool {
 
 impl Render for UsageScreen {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme.clone();
         let mut page = div()
             .flex()
             .flex_col()

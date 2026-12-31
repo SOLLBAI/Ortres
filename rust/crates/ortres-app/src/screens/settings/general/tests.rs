@@ -2,8 +2,8 @@ use std::future::Future as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 
 use core::prelude::v1::test;
@@ -212,4 +212,21 @@ fn renders_the_recorded_screen_in_light_and_dark(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     assert!(cx.update(|cx| cx.windows().is_empty()));
+}
+
+#[gpui_kit::test]
+fn a_change_is_saved_and_followed_by_every_open_screen(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_global(Live::offline()));
+    let first = cx.update(|cx| cx.new(|cx| GeneralScreen::live(Theme::light(), cx)));
+    let second = cx.update(|cx| cx.new(|cx| GeneralScreen::live(Theme::light(), cx)));
+    first.update(cx, |screen, cx| screen.toggle("confirmThreadDelete", cx));
+    cx.run_until_parked();
+    second.read_with(cx, |screen, _| {
+        assert_eq!(screen.model().flag("confirmThreadDelete"), Some(false));
+    });
+    cx.update(|cx| {
+        let saved = Live::get(cx).unwrap().preferences().values().clone();
+        assert_eq!(saved, json!({ "confirmThreadDelete": false }));
+    });
 }

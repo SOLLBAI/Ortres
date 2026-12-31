@@ -411,7 +411,7 @@ fn menu_order_dedupes_and_disambiguates_repeated_labels() {
             time_minutes: 11 * 60,
         },
     ];
-    let (order, line) = menu_order(n, &repeated);
+    let (order, _) = menu_order(n, &repeated);
     assert_eq!(order.len(), 1, "same wake minute collapses");
     let repeated_day = [
         SnoozePresetSetting::After { minutes: 60 },

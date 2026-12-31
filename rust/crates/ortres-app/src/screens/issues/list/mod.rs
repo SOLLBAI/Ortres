@@ -1657,7 +1657,6 @@ fn toolbar(state: &ScreenState) -> ToolbarView {
             ],
         ),
     ];
-    let sort = state.search.order.unwrap_or(Sort::Updated);
     ToolbarView {
         breadcrumb: if everything {
             s::ALL_WORK_BREADCRUMB

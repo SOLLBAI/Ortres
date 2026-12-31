@@ -1269,7 +1269,7 @@ pub fn sections(state: &ScreenState) -> Vec<SectionModel> {
             } else {
                 s::TEXT_MODEL_AUTO_DESC
             };
-            let mut rows = vec![
+            let rows = vec![
                 SectionModel {
                     id: "new-projects",
                     title: s::SECTION_NEW_PROJECTS,

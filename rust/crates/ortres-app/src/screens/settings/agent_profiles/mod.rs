@@ -1046,7 +1046,7 @@ impl AgentProfilesScreen {
             if menu_open {
                 let profile_for_edit = profile.clone();
                 let environment_id = environment.environment_id.clone();
-                let profile_id = profile.id.clone();
+
                 control = control.child(self.button(
                     &format!("edit-{}", profile.id),
                     copy::EDIT,

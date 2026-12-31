@@ -2,8 +2,8 @@ use std::future::Future as _;
 use std::sync::{Arc, Mutex};
 use std::task::{Context as TaskContext, Poll};
 
+use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AppContext as _, TestAppContext};
 use serde_json::json;
 
 use core::prelude::v1::test;
@@ -558,7 +558,7 @@ fn secret_source_state_handles_selection_commit_and_checking() {
     assert_eq!(cleared.secret, None);
     assert_eq!(cleared.provider(), None);
 
-    let mut committed_unknown = SecretSourceState::new(
+    let committed_unknown = SecretSourceState::new(
         None,
         Vec::new(),
         Some(SecretReference {

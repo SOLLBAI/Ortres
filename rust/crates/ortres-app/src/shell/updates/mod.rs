@@ -476,9 +476,9 @@ impl Screen {
     }
 
     pub fn arch_warning_description(&self) -> String {
-        let Some(state) = self.desktop() else {
+        if self.desktop().is_none() {
             return strings::CORRECT_ARCHITECTURE.to_owned();
-        };
+        }
         if !self.arm64_intel_warning() {
             return strings::CORRECT_ARCHITECTURE.to_owned();
         }

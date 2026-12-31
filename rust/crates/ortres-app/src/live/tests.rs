@@ -1,0 +1,138 @@
+use std::pin::Pin;
+use std::sync::Mutex;
+
+use core::prelude::v1::test;
+use ortres_client::connection::{RpcError, RpcStream};
+use serde_json::json;
+
+use super::*;
+use crate::data::EnvironmentTransport;
+
+type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+struct Recorded {
+    calls: Mutex<Vec<(String, Value)>>,
+}
+
+impl EnvironmentTransport for Recorded {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
+    }
+    fn server_config(&self) -> Option<Arc<Value>> {
+        Some(Arc::new(
+            json!({ "settings": { "keepAwakeWhileAgentsWork": false } }),
+        ))
+    }
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        self.calls.lock().unwrap().push((method, payload));
+        Box::pin(async { Ok(json!({ "ok": true })) })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+#[derive(Default)]
+struct Screen {
+    answer: Option<Result<Value, String>>,
+}
+
+#[gpui_kit::test]
+fn a_call_reaches_the_active_server_and_comes_back_to_the_screen(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Recorded {
+        calls: Mutex::new(Vec::new()),
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+    cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
+    let screen = cx.update(|cx| cx.new(|_| Screen::default()));
+    screen.update(cx, |_, cx| {
+        call(
+            cx,
+            "server.updateSettings",
+            json!({ "patch": {} }),
+            |this: &mut Screen, answer, _| {
+                this.answer = Some(answer.map_err(|error| error.to_string()));
+            },
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        *server.calls.lock().unwrap(),
+        [("server.updateSettings".to_owned(), json!({ "patch": {} }))]
+    );
+    screen.read_with(cx, |screen, _| {
+        assert_eq!(screen.answer, Some(Ok(json!({ "ok": true }))));
+    });
+    cx.update(|cx| {
+        let live = Live::get(cx).unwrap();
+        assert_eq!(live.connection(), Some(ConnectionStatus::Connected));
+        let config = live.server_config().unwrap();
+        assert_eq!(config["settings"]["keepAwakeWhileAgentsWork"], json!(false));
+    });
+}
+
+#[gpui_kit::test]
+fn a_call_without_a_server_says_so(cx: &mut TestAppContext) {
+    let screen = cx.update(|cx| cx.new(|_| Screen::default()));
+    screen.update(cx, |_, cx| {
+        call(
+            cx,
+            "server.getSettings",
+            json!({}),
+            |this: &mut Screen, answer, _| {
+                this.answer = Some(answer.map_err(|error| error.to_string()));
+            },
+        );
+    });
+    cx.run_until_parked();
+    screen.read_with(cx, |screen, _| {
+        assert_eq!(
+            screen.answer,
+            Some(Err("No environment is active.".to_owned()))
+        );
+    });
+}
+
+#[test]
+fn preferences_keep_unknown_keys_and_never_overwrite_a_broken_file() {
+    let folder =
+        std::env::temp_dir().join(format!("ortres-app-preferences-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("client-settings.json");
+    std::fs::write(&path, r#"{"future":1,"confirmThreadDelete":true}"#).unwrap();
+    let (mut preferences, error) = Preferences::load(path.clone());
+    assert!(error.is_none());
+    preferences
+        .set(&[("confirmThreadDelete", json!(false))])
+        .unwrap();
+    let (stored, _) = Preferences::load(path.clone());
+    assert_eq!(
+        stored.values(),
+        &json!({ "future": 1, "confirmThreadDelete": false })
+    );
+
+    std::fs::write(&path, "not json").unwrap();
+    let (mut broken, error) = Preferences::load(path.clone());
+    assert!(matches!(error, Some(PreferencesError::Invalid)));
+    broken.set(&[("language", json!("en"))]).unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "not json");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[test]
+fn a_server_needs_an_address_and_a_token_file() {
+    let parse = |args: &[&str]| Options::from_args(args.iter().map(|arg| (*arg).to_owned()));
+    assert_eq!(parse(&[]), Ok(Options::default()));
+    assert!(
+        parse(&["--server", "http://127.0.0.1:1", "--token-file", "t"])
+            .unwrap()
+            .target
+            .is_some()
+    );
+    assert_eq!(parse(&["--server", "http://127.0.0.1:1"]), Err(Usage));
+    assert_eq!(parse(&["--other", "x"]), Err(Usage));
+}
