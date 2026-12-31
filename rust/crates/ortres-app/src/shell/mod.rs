@@ -1025,7 +1025,7 @@ impl Render for Shell {
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_not_found(&theme, cx),
             };
-            let mut body = h_flex().flex_1().min_h_0().w_full();
+            let mut body = h_flex().items_stretch().flex_1().min_h_0().w_full();
             if let Some(rail) = rail {
                 body = body.child(rail);
             }
