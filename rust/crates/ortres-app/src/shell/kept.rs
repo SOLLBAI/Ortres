@@ -56,7 +56,7 @@ impl Page {
     }
 }
 
-/// The view of each place (`main`, `sidebar`, `panel` and so on), and the left ones.
+/// The view of each place (`main` and the `sheet` over it), and the left ones.
 #[derive(Default)]
 pub(super) struct Pages {
     shown: HashMap<&'static str, Page>,
@@ -88,9 +88,19 @@ impl Pages {
     }
 
     pub fn show(&mut self, place: &'static str, page: Page, cx: &mut App) {
-        let Some(old) = self.shown.insert(place, page) else {
-            return;
-        };
+        if let Some(old) = self.shown.insert(place, page) {
+            self.put_away(old, cx);
+        }
+    }
+
+    /// Nothing is shown at `place` any more.
+    pub fn close(&mut self, place: &str, cx: &mut App) {
+        if let Some(old) = self.shown.remove(place) {
+            self.put_away(old, cx);
+        }
+    }
+
+    fn put_away(&mut self, old: Page, cx: &mut App) {
         if let Some((leave, _)) = &old.hooks {
             let leave = leave.clone();
             cx.defer(move |cx| leave(cx));

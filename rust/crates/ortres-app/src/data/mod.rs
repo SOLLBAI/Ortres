@@ -470,7 +470,8 @@ impl Data {
             .ok_or_else(|| DataError::UnknownEnvironment(id.to_owned()))
     }
 
-    /// The app's own server first, then by id, so that lists keep their order.
+    /// The app's own server first, then by id, so that lists keep their order. A server reached
+    /// twice, such as the own one that was also paired with, is there once, as in the web.
     pub fn environments(&self) -> Vec<Arc<Environment>> {
         let mut environments: Vec<Arc<Environment>> =
             lock(&self.state).environments.values().cloned().collect();
@@ -478,6 +479,8 @@ impl Data {
             let place = |it: &Environment| (it.id != LOCAL_ENVIRONMENT, it.id.clone());
             place(left).cmp(&place(right))
         });
+        let mut seen = HashSet::new();
+        environments.retain(|it| seen.insert(it.server_id().unwrap_or_else(|| it.id.clone())));
         environments
     }
 

@@ -25,6 +25,8 @@ pub mod palette;
 pub mod placeholder;
 pub mod rail;
 pub mod registry;
+#[cfg(test)]
+mod request_tests;
 pub mod route;
 pub mod screen;
 pub mod settings_nav;
@@ -68,6 +70,9 @@ use titlebar::{MenuAction, MenuId, MenuRow};
 /// The shell application view. It owns navigation, sidebar state, the active
 /// theme and the open title-bar menu; screens render through
 /// [`registry::ScreenSpec::render`] and read the theme with [`Shell::theme`].
+/// The place of the page on the sheet.
+const SHEET: &str = "sheet";
+
 pub struct Shell {
     navigator: Navigator,
     sidebar_open: bool,
@@ -154,7 +159,7 @@ pub fn tell_thread(event: ThreadEvent, window: &mut Window, cx: &mut App) {
         let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
         if let Some(shell) = shell {
             let _ = shell.update(cx, |shell, cx| {
-                let main = shell.pages.shown("main");
+                let main = shell.front();
                 let at = shell.route().pathname().to_owned();
                 search::tell_thread(main, &at, event, cx);
             });
@@ -300,6 +305,21 @@ impl Shell {
         cx.notify();
     }
 
+    /// The sheet and the page under it are drawn in one frame. At one place they would push each
+    /// other out every time, and a page that comes back asks the server again.
+    fn place(&self, place: &'static str) -> &'static str {
+        if place == "main" && self.in_sheet && self.under.is_none() {
+            SHEET
+        } else {
+            place
+        }
+    }
+
+    /// The page the user sees: the one on the sheet when there is one.
+    fn front(&self) -> Option<AnyView> {
+        self.pages.shown(if self.in_sheet { SHEET } else { "main" })
+    }
+
     /// The screen shown at `place`. It is built once and kept with its state until `key`
     /// changes there, such as another thread id, or the theme does.
     pub fn view<V: Render>(
@@ -311,6 +331,7 @@ impl Shell {
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> AnyElement {
         let key = key.into();
+        let place = self.place(place);
         if let Some(view) = self.pages.find(place, &key, cx) {
             return view.into_any_element();
         }
@@ -329,12 +350,13 @@ impl Shell {
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> AnyElement {
         let key = key.into();
-        if let Some(view) = self.pages.find("main", &key, cx) {
+        let place = self.place("main");
+        if let Some(view) = self.pages.find(place, &key, cx) {
             return view.into_any_element();
         }
         let view = cx.new(|cx| build(window, cx));
         self.pages
-            .show("main", kept::Page::kept(key, view.clone()), cx);
+            .show(place, kept::Page::kept(key, view.clone()), cx);
         view.into_any_element()
     }
 
@@ -565,7 +587,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let main = self.pages.shown("main");
+        let main = self.front();
         if command.starts_with("usage.") && command != "usage.open" {
             // A letter typed into a field is not a shortcut.
             let page = main.and_then(|page| page.downcast::<UsageScreen>().ok());
@@ -691,7 +713,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        let main = self.pages.shown("main");
+        let main = self.front();
         let path = self.route().pathname().to_owned();
         let screen = search::overlay(self.theme.clone(), mode, main, &path, cx);
         // Without a box to type in, the dialog itself takes the keys.
@@ -701,7 +723,7 @@ impl Shell {
             shell.search = None;
             window.focus(&shell.focus_handle, cx);
             if let SearchEvent::Open { path, line } = event {
-                let main = shell.pages.shown("main");
+                let main = shell.front();
                 let at = shell.route().pathname().to_owned();
                 search::open_file(main, &at, path.clone(), *line, cx);
             }
@@ -1495,6 +1517,9 @@ impl Render for Shell {
         let on_sheet = route.pathname().starts_with("/settings/") || route.pathname() == "/usage";
         if on_sheet != self.in_sheet {
             self.in_sheet = on_sheet;
+            if !on_sheet {
+                self.pages.close(SHEET, cx);
+            }
             // The keyboard goes onto the sheet, and back off it when it closes.
             let focus = if on_sheet {
                 self.sheet_focus.clone()

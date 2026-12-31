@@ -221,6 +221,20 @@ impl EnvironmentTransport for Named {
 }
 
 #[test]
+fn a_server_reached_twice_is_one_environment() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport("same", server("same"), None);
+    data.add_transport(LOCAL_ENVIRONMENT, server("same"), None);
+    data.add_transport("other", server("other"), None);
+    let environments = data.environments();
+    let ids: Vec<&str> = environments.iter().map(|it| it.id()).collect();
+    assert_eq!(ids, [LOCAL_ENVIRONMENT, "other"]);
+}
+
+#[test]
 fn the_page_shown_picks_the_environment_and_a_request_keeps_it() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
