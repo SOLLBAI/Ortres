@@ -986,18 +986,6 @@ pub fn background_profile_label(profile: &str) -> &'static str {
     }
 }
 
-fn background_description(background: &BackgroundActivity) -> String {
-    match background.profile.as_str() {
-        "advanced" => format!(
-            "Uses custom intervals. Shared policy: {}.",
-            background_profile_label(&background.profile)
-        ),
-        "performance" => copy::PERFORMANCE_DESCRIPTION.to_owned(),
-        "battery-saver" => copy::BATTERY_SAVER_DESCRIPTION.to_owned(),
-        _ => copy::BALANCED_DESCRIPTION.to_owned(),
-    }
-}
-
 /// Opens a window showing the screen with the recorded fixture; 900 px wide so the narrow
 /// layout is what the picture run draws (issue #4176 asks for keyboard and 900 px).
 pub fn open_screen(

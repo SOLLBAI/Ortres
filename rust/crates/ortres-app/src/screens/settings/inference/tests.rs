@@ -410,7 +410,6 @@ fn every_source_string_exists_in_the_web_app() {
         copy::REMOVE_TITLE,
         copy::REMOVE_SERVER,
         copy::REMOVE_DESCRIPTION,
-        copy::USE_SERVER,
         copy::URL_PLACEHOLDER,
     ] {
         assert!(
