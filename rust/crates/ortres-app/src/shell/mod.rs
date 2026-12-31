@@ -108,6 +108,8 @@ pub struct Shell {
     voice_indicator: Option<(EntityId, AnyView)>,
     _voice: [Subscription; 2],
     _focus_lost: Subscription,
+    /// What had the keyboard at the last draw of the window, and at the one before.
+    drawn_focus: [Option<FocusHandle>; 2],
     /// The settings sidebar, made when Settings first opens.
     settings_nav: Option<Entity<settings_nav::SettingsNav>>,
     /// Holds the keyboard inside the sheet.
@@ -264,6 +266,11 @@ impl Shell {
         // Such as the button that stopped the agent: without a place for the keyboard, no
         // shortcut works until the next click.
         let focus_lost = cx.on_focus_lost(window, |shell, window, cx| {
+            // A dialog that just opened may take it before it is drawn.
+            let now = window.focused(cx);
+            if now.is_some() && now != shell.drawn_focus[1] {
+                return;
+            }
             let focus = if shell.in_sheet {
                 &shell.sheet_focus
             } else {
@@ -312,6 +319,7 @@ impl Shell {
             voice_indicator: None,
             _voice,
             _focus_lost: focus_lost,
+            drawn_focus: [None, None],
             sheet_focus: cx.focus_handle(),
             in_sheet: false,
             under: None,
@@ -1599,6 +1607,7 @@ impl Render for Shell {
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
         self.focus_environment(cx);
+        self.drawn_focus = [window.focused(cx), self.drawn_focus[0].take()];
         // Settings and Usage lie on a sheet over the page that opened them.
         let on_sheet = route.pathname().starts_with("/settings/") || route.pathname() == "/usage";
         if on_sheet != self.in_sheet {
