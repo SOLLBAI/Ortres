@@ -521,66 +521,6 @@ pub fn filter_keybinding_rows(rows: &[KeybindingRow], query: &str) -> Vec<Keybin
                 || row.command.to_lowercase().contains(&query)
                 || row.key.to_lowercase().contains(&query)
                 || row.when.to_lowercase().contains(&query)
-        })
-        .cloned()
-        .collect()
-}
-
-/// What a key press records, spelled as `keybindings.json` spells it. A bare Escape records
-/// nothing: it leaves the editor.
-pub fn recorded_input(
-    control: bool,
-    alt: bool,
-    shift: bool,
-    platform: bool,
-    key: &str,
-    mac: bool,
-) -> Option<String> {
-    if key == "escape" && !(control || alt || shift || platform) {
-        return None;
-    }
-    let shortcut = Shortcut {
-        mod_key: if mac { platform } else { control },
-        meta_key: !mac && platform,
-        ctrl_key: mac && control,
-        alt_key: alt,
-        shift_key: shift,
-        key: key.to_ascii_lowercase(),
-    };
-    Some(shortcut_to_keybinding_input(&shortcut))
-}
-
-pub fn group_for_command(command: &str) -> &'static KeybindingGroup {
-    let prefix = command.split('.').next().unwrap_or("");
-    KEYBINDING_GROUPS
-        .iter()
-        .find(|group| group.prefixes.contains(&prefix))
-        .unwrap_or(&KEYBINDING_GROUPS[7])
-}
-
-pub fn group_keybinding_rows(rows: &[KeybindingRow]) -> Vec<KeybindingGroup> {
-    let mut used: BTreeSet<&'static str> = BTreeSet::new();
-    for row in rows {
-        used.insert(group_for_command(&row.command).id);
-    }
-    KEYBINDING_GROUPS
-        .iter()
-        .filter(|group| used.contains(group.id))
-        .cloned()
-        .collect()
-}
-
-pub fn filter_keybinding_rows(rows: &[KeybindingRow], query: &str) -> Vec<KeybindingRow> {
-    let query = query.trim().to_lowercase();
-    if query.is_empty() {
-        return rows.to_vec();
-    }
-    rows.iter()
-        .filter(|row| {
-            command_label(&row.command).to_lowercase().contains(&query)
-                || row.command.to_lowercase().contains(&query)
-                || row.key.to_lowercase().contains(&query)
-                || row.when.to_lowercase().contains(&query)
                 || source_word(row.source).contains(&query)
         })
         .cloned()

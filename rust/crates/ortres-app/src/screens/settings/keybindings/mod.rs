@@ -315,7 +315,8 @@ pub fn render(
             KeybindingsModel::new(Server::read(cx)),
             Arc::new(|_| {}),
         );
-        screen.live = Some(cx.observe_global::<Live>(|screen, cx| screen.follow(cx)));
+        screen.live =
+            Some(cx.observe_global::<Live>(|screen: &mut KeybindingsScreen, cx| screen.follow(cx)));
         screen
     })
 }
