@@ -758,7 +758,7 @@ fn a_provider_without_a_name_of_its_own_is_named_as_the_web_names_it() {
 }
 
 /// The list without project folders, as short text.
-fn flat(threads: Vec<Value>, flat: list::Flat<'_>) -> Vec<String> {
+fn flat(threads: Vec<Row>, flat: list::Flat<'_>) -> Vec<String> {
     let settings = Settings {
         flat: true,
         ..loaded()
@@ -771,7 +771,7 @@ fn flat(threads: Vec<Value>, flat: list::Flat<'_>) -> Vec<String> {
     outline(&snapshot(projects, threads), &settings, &view)
 }
 
-fn made(id: &str, day: u8, changes: Value) -> Value {
+fn made(id: &str, day: u8, changes: Value) -> Row {
     let mut fields = json!({
         "createdAt": format!("2026-12-{day:02}T00:00:00.000Z"),
         "latestUserMessageAt": format!("2026-12-{day:02}T00:00:00.000Z"),
