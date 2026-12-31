@@ -932,7 +932,8 @@ impl DiffPanel {
                 .child(self.base_menu(cx))
             });
         toolbar(theme, window)
-            .px_4()
+            .px_2()
+            .gap_2()
             .child(refs)
             .when(!document.files.is_empty(), |bar| {
                 bar.child(stat(document.added, document.removed, code_font(cx), theme))
@@ -1087,7 +1088,10 @@ impl DiffPanel {
                     body.child(
                         div()
                             .flex_none()
-                            .w(px(200.))
+                            // `FileExplorerPane` with `defaultWidthFraction={0.4}`.
+                            .w(relative(0.4))
+                            .min_w(px(160.))
+                            .max_w(px(256.))
                             .h_full()
                             .border_l_1()
                             .border_color(theme.colors.border.opacity(0.6))

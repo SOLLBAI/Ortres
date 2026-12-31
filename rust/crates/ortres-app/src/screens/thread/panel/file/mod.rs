@@ -841,7 +841,7 @@ impl Render for FileView {
                         row.child(
                             div()
                                 .flex_none()
-                                .w(px(220.))
+                                .w(px(256.))
                                 .h_full()
                                 .border_l_1()
                                 .border_color(theme.colors.border.opacity(0.6))

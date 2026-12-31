@@ -118,13 +118,15 @@ pub fn open_new_thread(handover: Handover, window: &mut Window, cx: &mut App) {
     let held = cx.default_global::<Composers>().0.get(&id).cloned();
     if let Some(composer) = held {
         composer.update(cx, |composer, cx| {
-            composer.new_thread_id = thread_id;
+            // Without a checkout, a message that did not go out keeps its id, and with it the
+            // draft's terminals.
+            composer.new_thread_id = thread_id.or(composer.new_thread_id.take());
             composer.hand(&handover.prompt, &handover.contexts, window, cx);
         });
     } else {
         let closed = cx.default_global::<Closed>();
         let typed = closed.0.entry((key, BoxId::Thread)).or_default();
-        typed.new_thread_id = thread_id;
+        typed.new_thread_id = thread_id.or(typed.new_thread_id.take());
         replace_records(&mut typed.contexts, &handover.contexts);
         typed.text = handed_text(&typed.text, &handover.prompt, &handover.contexts).into();
     }
@@ -505,7 +507,7 @@ impl Composer {
     }
 
     /// The model, the profiles and the thread id of a new thread belong to one machine.
-    fn follow_machine(&mut self, cx: &App) {
+    fn follow_machine(&mut self, cx: &mut App) {
         let data = Live::get(cx).and_then(Live::data);
         let active = data.and_then(|data| data.active_id());
         if self.thread_id().is_some() || active == self.machine {
@@ -514,7 +516,10 @@ impl Composer {
         if self.machine.is_some() {
             self.picks = Picks::default();
             self.profiles = Profiles::default();
-            self.new_thread_id = None;
+            // The message for the other machine is given up.
+            if let Some(id) = self.new_thread_id.take() {
+                draft_id::release(&id, cx);
+            }
             self.project = None;
         }
         self.machine = active;

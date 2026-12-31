@@ -77,6 +77,11 @@ pub fn claim(cx: &mut App) -> Option<String> {
     }
 }
 
+/// The message that was sent with `id` will not be sent again, so the draft may use it.
+pub fn release(id: &str, cx: &mut App) {
+    cx.default_global::<DraftIds>().claimed.remove(id);
+}
+
 /// A thread was made of `id`, so the next draft needs another.
 pub fn spend(id: &str, cx: &mut App) {
     cx.default_global::<DraftIds>().claimed.remove(id);
@@ -120,6 +125,16 @@ mod tests {
             let first = claim(cx).unwrap();
             assert_eq!(peek(cx), Some(first.clone()));
             assert_ne!(claim(cx), Some(first));
+        });
+    }
+
+    #[gpui_kit::test]
+    fn a_message_given_up_leaves_the_id_to_the_draft(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            cx.set_global(Live::offline());
+            let first = claim(cx).unwrap();
+            release(&first, cx);
+            assert_eq!(claim(cx), Some(first));
         });
     }
 
