@@ -22,6 +22,7 @@ use crate::data::ORCHESTRATION_OPERATE;
 use crate::live::commands::{holds, new_id, notify_failure, now_ms};
 use crate::live::{self, Live};
 use crate::screens::add_project;
+use crate::screens::thread::find;
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
 use crate::screens::worktrees::parallel::ParallelWorktrees;
 use crate::shell::route::Route;
@@ -280,7 +281,7 @@ impl Palette {
             && self.page == Page::Root
             && *query == message_query(typed)
         {
-            let found = items::message_group(source, matches, &groups);
+            let found = items::message_group(source, query, matches, &groups);
             groups.extend(found);
         }
         groups
@@ -421,6 +422,19 @@ impl Palette {
             Run::FindInThread => {
                 window.close_dialog(cx);
                 crate::shell::tell_thread(ThreadEvent::Find, window, cx);
+            }
+            Run::FindMessage {
+                path,
+                thread,
+                query,
+                entry,
+            } => {
+                window.close_dialog(cx);
+                // After the palette has given the focus back, or it would take it again.
+                window.defer(cx, move |_, cx| {
+                    find::ask(thread, query, entry, cx);
+                    crate::shell::navigate(path, cx);
+                });
             }
             Run::OpenChanges => {
                 window.close_dialog(cx);
@@ -779,7 +793,8 @@ impl Render for Palette {
                     .child(
                         list(self.list.clone(), cx.processor(Self::draw_line))
                             .w_full()
-                            .h(height),
+                            .h(height)
+                            .min_h(crate::ui::LEAST_LIST_HEIGHT),
                     )
                     .into_any_element()
             })

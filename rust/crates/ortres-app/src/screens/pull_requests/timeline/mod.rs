@@ -95,6 +95,7 @@ impl PullRequestScreen {
             cx.processor(|this: &mut Self, index: usize, _, cx| this.timeline_row(index, cx)),
         )
         .size_full()
+        .min_h(crate::ui::LEAST_LIST_HEIGHT)
         .into_any_element()
     }
 

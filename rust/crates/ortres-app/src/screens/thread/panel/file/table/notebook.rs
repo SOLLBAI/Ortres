@@ -306,7 +306,8 @@ impl Render for NotebookView {
                             self.list.clone(),
                             cx.processor(|this, index, _, cx| this.cell(index, cx)),
                         )
-                        .size_full(),
+                        .size_full()
+                        .min_h(crate::ui::LEAST_LIST_HEIGHT),
                     )
                     .vertical_scrollbar(&self.list),
             )

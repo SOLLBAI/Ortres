@@ -47,6 +47,10 @@ pub use dialog::{
 };
 pub use empty::{Empty, EmptyMediaVariant, EmptySize};
 pub use input::{DraftInput, InputField, InputFont, InputSize, TextareaField};
+/// The least height of a `gpui::list`. The engine panics while it paints one without any height,
+/// as in a window made very small.
+pub const LEAST_LIST_HEIGHT: gpui_kit::Pixels = gpui_kit::px(1.);
+
 pub use list::{DiscoveryList, DiscoveryListRow, List, ListRow, RowClickHandler};
 pub use loading::{Skeleton, SkeletonShape, Spinner, SpinnerSize, SpinnerTone};
 pub use menu::{

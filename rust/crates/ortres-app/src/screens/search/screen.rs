@@ -841,7 +841,8 @@ impl SearchScreen {
             self.list.clone(),
             cx.processor(|this, at: usize, _, cx| this.row(at, cx)),
         )
-        .size_full();
+        .size_full()
+        .min_h(crate::ui::LEAST_LIST_HEIGHT);
         div()
             .relative()
             .flex_1()
