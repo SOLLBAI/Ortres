@@ -261,6 +261,33 @@ impl Live {
     }
 }
 
+/// The server's answer to `request`, asked off the window's thread; for a loader that has no
+/// screen, such as a gpui asset.
+pub fn request<T, F, R>(
+    cx: &App,
+    request: R,
+) -> impl Future<Output = Result<T, DataError>> + Send + 'static + use<T, F, R>
+where
+    R: FnOnce(Arc<Data>) -> F,
+    T: Send + 'static,
+    F: Future<Output = Result<T, DataError>> + Send + 'static,
+{
+    let live = Live::get(cx);
+    let data = live.and_then(|live| live.data.as_ref());
+    let request = data.map(|data| Arc::new(data.pinned())).map(request);
+    let runtime = live.and_then(|live| live.runtime.as_ref().map(|it| it.handle().clone()));
+    async move {
+        match (request, runtime) {
+            (None, _) => Err(DataError::NoActiveEnvironment),
+            (Some(request), None) => request.await,
+            (Some(request), Some(runtime)) => runtime
+                .spawn(request)
+                .await
+                .unwrap_or(Err(DataError::NotConnected)),
+        }
+    }
+}
+
 /// Runs `request` with the server's data off the window's thread, then `done` on the screen.
 /// Nothing happens when the screen is gone by then.
 pub fn run<V, T, F>(
@@ -272,19 +299,9 @@ pub fn run<V, T, F>(
     T: Send + 'static,
     F: Future<Output = Result<T, DataError>> + Send + 'static,
 {
-    let live = Live::get(cx);
-    let data = live.and_then(|live| live.data.as_ref());
-    let request = data.map(|data| Arc::new(data.pinned())).map(request);
-    let runtime = live.and_then(|live| live.runtime.as_ref().map(|it| it.handle().clone()));
+    let request = self::request(cx, request);
     cx.spawn(async move |this, cx| {
-        let result = match (request, runtime) {
-            (None, _) => Err(DataError::NoActiveEnvironment),
-            (Some(request), None) => request.await,
-            (Some(request), Some(runtime)) => runtime
-                .spawn(request)
-                .await
-                .unwrap_or(Err(DataError::NotConnected)),
-        };
+        let result = request.await;
         let _ = this.update(cx, |this, cx| done(this, result, cx));
     })
     .detach();

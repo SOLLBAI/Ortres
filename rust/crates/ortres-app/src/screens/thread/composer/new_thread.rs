@@ -26,7 +26,7 @@ impl Composer {
             .flex_wrap()
             .items_center()
             .justify_center()
-            .pb_6()
+            .pb_4()
             .text_color(color);
         if !has_projects {
             // Before the list has come, nothing is known to be missing.
@@ -102,7 +102,7 @@ impl Composer {
         let offer = InlineButton::new("new-thread-scratch", copy::WITHOUT_PROJECT)
             .tone(InlineButtonTone::Muted)
             .on_click(cx.listener(|this, _, _, cx| this.start_scratch(cx)));
-        Some(div().mt_1().text_sm().child(offer))
+        Some(div().mt_2().h_6().text_sm().child(offer))
     }
 
     fn start_scratch(&mut self, cx: &mut Context<Self>) {
