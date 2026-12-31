@@ -336,6 +336,19 @@ impl SidebarView {
             .into_any_element()
     }
 
+    /// The mark of a thread that runs on another machine, named on hover.
+    fn machine_mark(&self, id: &str) -> Option<impl IntoElement + use<>> {
+        let machine = SharedString::from(self.sources.machine_of(id)?.to_owned());
+        let color = self.theme.colors.sidebar_muted_foreground;
+        Some(
+            div()
+                .id(SharedString::from(format!("sidebar-machine-{id}")))
+                .aria_label(machine.clone())
+                .child(Icon::new(IconName::Server).size_3().text_color(color))
+                .tooltip(move |window, cx| Tooltip::new(machine.clone()).build(window, cx)),
+        )
+    }
+
     fn render_thread(
         &self,
         row: Stateful<Div>,
@@ -436,6 +449,8 @@ impl SidebarView {
                 h_flex()
                     .h_full()
                     .flex_shrink_0()
+                    .gap_1()
+                    .children(self.machine_mark(&thread.id))
                     .child(
                         // The quick action lies over the status and is drawn from the start: the
                         // engine panics when a hover changes `display`.

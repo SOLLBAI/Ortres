@@ -221,3 +221,43 @@ pub fn create_link_there(label: &str) -> String {
 pub fn load_preference(label: &str) -> String {
     format!("{label} load preference")
 }
+
+pub const UNSUPPORTED: &str = "Client not supported";
+pub const DEVICE_OFFLINE: &str = "This device is offline";
+pub const GO_ONLINE: &str = "Connect this device to the internet. Ortres reconnects on its own.";
+pub const THIS_DEVICE: &str = "This device";
+pub const FAILED: &str = "Failed";
+pub const NOT_CHECKED: &str = "Not checked";
+pub const DETAILS: &str = "Details";
+pub const WHAT_TO_TRY: &str = "What to try";
+pub const RETRY_NOW: &str = "Retry now";
+pub const COPY_DIAGNOSTICS: &str = "Copy diagnostics";
+
+pub fn ortres_on(host: &str) -> String {
+    format!("Ortres on {host}")
+}
+
+pub fn not_accepted(host: &str) -> String {
+    format!("Ortres on {host} did not accept this device")
+}
+
+pub fn did_not_respond(host: &str) -> String {
+    format!("Ortres on {host} did not answer")
+}
+
+pub fn pair_again(host: &str) -> String {
+    format!(
+        "This device's sign-in to {host} expired or was revoked. Pair it again with a new pairing link from {host}."
+    )
+}
+
+pub fn make_sure_it_runs(host: &str) -> Vec<String> {
+    vec![
+        format!("Make sure Ortres is running on {host}."),
+        "Retry. If it keeps failing, copy the diagnostics.".to_owned(),
+    ]
+}
+
+pub fn attempt(count: u32) -> String {
+    format!("attempt {count}")
+}

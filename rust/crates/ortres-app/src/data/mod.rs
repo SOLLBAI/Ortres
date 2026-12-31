@@ -9,9 +9,8 @@
 //! from `packages/contracts/src/clientRpcPermissions.ts` are checked in one place before the
 //! server (which still authorizes every request) is asked.
 //!
-//! Relay transport is not in `ortres-client` yet. [`Data::add_transport`] takes any
-//! [`EnvironmentTransport`], so a relay transport can be plugged in without changing screens or
-//! this API. Relay is blocked on the user's decision to extend `ortres-client`.
+//! There is no relay transport: signing in to Ortres Connect was removed from the web app of this
+//! fork (`apps/web/src/cloud/managedAuth.tsx`), so no client has an account to ask the relay with.
 //!
 //! Cache and invalidation:
 //! - server config: the session's `subscribeServerConfig` stream replaces the cached `Value`
@@ -45,6 +44,7 @@ use ortres_client::connection::{
     RpcStream, Session,
 };
 use ortres_client::store::{ClientStore, OpenThread, ShellState, ShellStatus};
+use ortres_client::supervisor::reducer::SupervisorConnectionState;
 use ortres_client::thread_commands::ThreadCommands;
 use serde_json::{Value, json};
 
@@ -54,9 +54,13 @@ pub const LOCAL_ENVIRONMENT: &str = "local";
 pub(crate) type RpcFuture<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
 /// One environment's transport. [`Data::connect`] uses the direct HTTP/WebSocket transport;
-/// tests and a future relay transport implement this instead.
+/// tests implement this instead.
 pub trait EnvironmentTransport: Send + Sync {
     fn status(&self) -> ConnectionStatus;
+    /// The attempts behind [`Self::status`], for a page that says what failed.
+    fn connection_state(&self) -> Option<SupervisorConnectionState> {
+        None
+    }
     fn server_config(&self) -> Option<Arc<Value>> {
         None
     }
@@ -134,8 +138,19 @@ impl Environment {
         &self.id
     }
 
+    /// The id the server gives itself, once its configuration arrived.
+    pub fn server_id(&self) -> Option<String> {
+        let config = self.server_config()?;
+        let id = config["environment"]["environmentId"].as_str()?;
+        Some(id.to_owned())
+    }
+
     pub fn status(&self) -> ConnectionStatus {
         self.transport.status()
+    }
+
+    pub fn connection_state(&self) -> Option<SupervisorConnectionState> {
+        self.transport.connection_state()
     }
 
     /// Sets the scopes this client holds for the environment. `None` means the server's own
@@ -221,6 +236,10 @@ impl EnvironmentTransport for ConnectedEnvironment {
         self.connection.status()
     }
 
+    fn connection_state(&self) -> Option<SupervisorConnectionState> {
+        Some(self.connection.state())
+    }
+
     fn server_config(&self) -> Option<Arc<Value>> {
         self.connection
             .session()
@@ -275,11 +294,14 @@ struct DataState {
     active: Option<String>,
 }
 
-/// Every environment the app knows and the one screens show.
+/// Every environment the app knows and the one screens show. Clones share the environments.
+#[derive(Clone)]
 pub struct Data {
     runtime: tokio::runtime::Handle,
     on_change: ChangeCallback,
     state: Arc<Mutex<DataState>>,
+    /// What "the active environment" means to this clone, once [`Data::pinned`] fixed it.
+    pinned: Option<String>,
 }
 
 impl Data {
@@ -294,6 +316,47 @@ impl Data {
                 environments: HashMap::new(),
                 active: None,
             })),
+            pinned: None,
+        }
+    }
+
+    /// A clone whose active environment stays the one of this moment, so that a request which
+    /// outlives the page it came from does not reach another machine.
+    pub fn pinned(&self) -> Self {
+        Self {
+            pinned: self.active_id(),
+            ..self.clone()
+        }
+    }
+
+    /// Makes the environment of the page shown the active one. `id` is the one the server gives
+    /// itself; `None` stands for the app's own server.
+    pub fn focus(&self, id: Option<&str>) {
+        let found = {
+            let environments = self.environments();
+            let named = |environment: &&Arc<Environment>| {
+                Some(environment.id()) == id || environment.server_id().as_deref() == id
+            };
+            match id {
+                Some(id) => environments
+                    .iter()
+                    .find(named)
+                    .or_else(|| environments.first().filter(|_| environments.len() == 1))
+                    .map_or_else(|| id.to_owned(), |it| it.id().to_owned()),
+                None => match environments.first() {
+                    Some(own) => own.id().to_owned(),
+                    None => return,
+                },
+            }
+        };
+        let changed = {
+            let mut state = lock(&self.state);
+            let changed = state.active.as_ref() != Some(&found);
+            state.active = Some(found);
+            changed
+        };
+        if changed {
+            (self.on_change)();
         }
     }
 
@@ -326,7 +389,7 @@ impl Data {
         Ok(self.add_transport(environment_id, transport, None))
     }
 
-    /// Adds an environment backed by an explicit transport (tests, relay later).
+    /// Adds an environment backed by an explicit transport (tests).
     pub fn add_transport(
         &self,
         environment_id: &str,
@@ -377,18 +440,26 @@ impl Data {
     }
 
     pub fn active_id(&self) -> Option<String> {
-        lock(&self.state).active.clone()
+        self.pinned
+            .clone()
+            .or_else(|| lock(&self.state).active.clone())
     }
 
     pub fn environment(&self, environment_id: Option<&str>) -> Result<Arc<Environment>, DataError> {
-        let state = lock(&self.state);
+        let active = self.active_id();
         let id = match environment_id {
             Some(id) => id,
-            None => state
-                .active
-                .as_deref()
-                .ok_or(DataError::NoActiveEnvironment)?,
+            None => active.as_deref().ok_or(DataError::NoActiveEnvironment)?,
         };
+        let state = lock(&self.state);
+        if let (false, Some(id)) = (state.environments.contains_key(id), environment_id) {
+            // A route names a server by the id it gives itself, also the app's own.
+            let named = state.environments.values();
+            let mut named = named.filter(|it| it.server_id().as_deref() == Some(id));
+            if let Some(environment) = named.next() {
+                return Ok(Arc::clone(environment));
+            }
+        }
         state
             .environments
             .get(id)

@@ -92,7 +92,13 @@ impl Checkout {
     pub fn of(cwd: &str, cx: &mut App) -> Entity<Self> {
         let open = cx.default_global::<Checkouts>();
         open.0.retain(|_, held| held.upgrade().is_some());
-        if let Some(held) = open.0.get(cwd).and_then(WeakEntity::upgrade) {
+        // Two machines can have a folder of the same path.
+        let active = Live::get(cx)
+            .and_then(Live::data)
+            .and_then(|data| data.active_id());
+        let key = format!("{}\0{cwd}", active.unwrap_or_default());
+        let open = cx.default_global::<Checkouts>();
+        if let Some(held) = open.0.get(&key).and_then(WeakEntity::upgrade) {
             return held;
         }
         let checkout = cx.new(|cx| {
@@ -103,7 +109,7 @@ impl Checkout {
         });
         cx.default_global::<Checkouts>()
             .0
-            .insert(cwd.to_owned(), checkout.downgrade());
+            .insert(key, checkout.downgrade());
         checkout
     }
 

@@ -57,6 +57,14 @@ pub struct Live {
 
 impl Global for Live {}
 
+/// One environment as a list over all of them reads it.
+pub struct EnvironmentView {
+    pub id: String,
+    pub label: Option<String>,
+    pub shell: Option<Arc<ShellState>>,
+    pub config: Option<Arc<Value>>,
+}
+
 impl Live {
     /// No server, and preferences that stay in memory.
     pub fn offline() -> Self {
@@ -207,6 +215,36 @@ impl Live {
         Some(status.connection)
     }
 
+    /// Every environment with what it has sent, the app's own first, under the ids the servers
+    /// give themselves.
+    pub fn environments(&self) -> Vec<EnvironmentView> {
+        let environments = self.data.iter().flat_map(|data| data.environments());
+        environments
+            .map(|environment| {
+                let config = environment.server_config();
+                let label = config
+                    .as_ref()
+                    .and_then(|config| config["environment"]["label"].as_str())
+                    .map(str::to_owned);
+                EnvironmentView {
+                    id: environment
+                        .server_id()
+                        .unwrap_or_else(|| environment.id().to_owned()),
+                    label,
+                    shell: environment.shell(),
+                    config,
+                }
+            })
+            .collect()
+    }
+
+    /// Makes the environment of the page shown the one screens read; `None` is the app's own.
+    pub fn focus(&self, environment_id: Option<&str>) {
+        if let Some(data) = &self.data {
+            data.focus(environment_id);
+        }
+    }
+
     /// What `subscribeServerConfig` sent last: `settings`, `providers`, `environment` and so on.
     pub fn server_config(&self) -> Option<Arc<Value>> {
         self.data.as_ref()?.server_config(None).ok()
@@ -235,7 +273,8 @@ pub fn run<V, T, F>(
     F: Future<Output = Result<T, DataError>> + Send + 'static,
 {
     let live = Live::get(cx);
-    let request = live.and_then(|live| live.data.clone()).map(request);
+    let data = live.and_then(|live| live.data.as_ref());
+    let request = data.map(|data| Arc::new(data.pinned())).map(request);
     let runtime = live.and_then(|live| live.runtime.as_ref().map(|it| it.handle().clone()));
     cx.spawn(async move |this, cx| {
         let result = match (request, runtime) {
@@ -249,6 +288,21 @@ pub fn run<V, T, F>(
         let _ = this.update(cx, |this, cx| done(this, result, cx));
     })
     .detach();
+}
+
+/// [`call`] to the environment `environment_id`, for lists that hold several of them.
+pub fn call_in<V: 'static>(
+    cx: &mut Context<V>,
+    environment_id: Option<String>,
+    method: &'static str,
+    payload: Value,
+    done: impl FnOnce(&mut V, Result<Value, DataError>, &mut Context<V>) + 'static,
+) {
+    run(
+        cx,
+        move |data| async move { data.call(environment_id.as_deref(), method, payload).await },
+        done,
+    );
 }
 
 /// One call to the active server, such as `server.updateSettings`.
@@ -348,7 +402,8 @@ pub fn follow<V: 'static>(
     mut each: impl FnMut(&mut V, Value, &mut Context<V>) + 'static,
     ended: impl FnOnce(&mut V, Option<DataError>, &mut Context<V>) + 'static,
 ) -> Task<()> {
-    let data = Live::get(cx).and_then(|live| live.data.clone());
+    let data = Live::get(cx).and_then(|live| live.data.as_ref());
+    let data = data.map(|data| data.pinned());
     cx.spawn(async move |this, cx| {
         let end = async {
             let data = data.ok_or(DataError::NoActiveEnvironment)?;

@@ -293,7 +293,11 @@ impl Header {
         } else if self.place.project.as_ref().map(Row::id) == Some(id) {
             // Already there.
         } else if self.place.thread.is_some() {
-            navigate(format!("/new?project={}", encode(id)), cx);
+            // The list holds the projects of the machine the page is on.
+            let data = Live::get(cx).and_then(Live::data);
+            let machine = data.and_then(|data| data.active_id()).unwrap_or_default();
+            let path = format!("/new?project={}", encode(id));
+            navigate(format!("{path}&environment={}", encode(&machine)), cx);
         } else {
             let next = NewThread {
                 project_id: Some(id.to_owned()),
