@@ -18,13 +18,31 @@ pub trait Kept: Render {
     fn revisit(&mut self, cx: &mut Context<Self>);
 }
 
+/// A page with a draft that leaving it would lose. The shell asks it before it goes anywhere.
+pub trait Guarded: Render {
+    fn unsaved(&self, cx: &App) -> bool;
+
+    /// Asks whether to drop the draft. On a yes, the page drops it and then calls `go`.
+    fn ask_leave(&mut self, go: Proceed, window: &mut Window, cx: &mut Context<Self>);
+}
+
+/// Goes where the person wanted to go.
+pub type Proceed = Box<dyn FnOnce(&mut App)>;
+
 type Hook = Rc<dyn Fn(&mut App)>;
+
+#[derive(Clone)]
+pub(super) struct Guard {
+    pub unsaved: Rc<dyn Fn(&App) -> bool>,
+    pub ask: Rc<dyn Fn(Proceed, &mut App)>,
+}
 
 pub(super) struct Page {
     key: String,
     view: AnyView,
     /// What to call when the page is left and when it comes back.
     hooks: Option<(Hook, Hook)>,
+    guard: Option<Guard>,
 }
 
 impl Page {
@@ -33,6 +51,7 @@ impl Page {
             key,
             view,
             hooks: None,
+            guard: None,
         }
     }
 
@@ -48,6 +67,28 @@ impl Page {
             key,
             view: view.into(),
             hooks: Some((leave, revisit)),
+            guard: None,
+        }
+    }
+
+    pub fn guarded<V: Guarded>(key: String, view: Entity<V>, window: AnyWindowHandle) -> Self {
+        let (read, ask) = (view.downgrade(), view.downgrade());
+        let unsaved = move |cx: &App| read.upgrade().is_some_and(|it| it.read(cx).unsaved(cx));
+        let ask = move |go: Proceed, cx: &mut App| {
+            let view = ask.clone();
+            // The page may be in the middle of its own update, and the window of one.
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    let _ = view.update(cx, |it, cx| it.ask_leave(go, window, cx));
+                });
+            });
+        };
+        Self {
+            guard: Some(Guard {
+                unsaved: Rc::new(unsaved),
+                ask: Rc::new(ask),
+            }),
+            ..Self::new(key, view.into())
         }
     }
 
@@ -67,6 +108,10 @@ pub(super) struct Pages {
 impl Pages {
     pub fn shown(&self, place: &str) -> Option<AnyView> {
         self.shown.get(place).map(Page::view)
+    }
+
+    pub fn guard(&self, place: &str) -> Option<Guard> {
+        self.shown.get(place)?.guard.clone()
     }
 
     /// The view of `key` at `place`: the shown one, or a kept one that comes back.

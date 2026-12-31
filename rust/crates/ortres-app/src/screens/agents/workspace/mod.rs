@@ -243,6 +243,12 @@ struct Shared(WeakEntity<Workspace>);
 
 impl Global for Shared {}
 
+/// Makes `workspace` the one the pages of a test show.
+#[cfg(test)]
+pub fn share(workspace: &Entity<Workspace>, cx: &mut App) {
+    cx.set_global(Shared(workspace.downgrade()));
+}
+
 impl Workspace {
     /// The one workspace of the open pages. It ends with the last page that holds it.
     pub fn shared(cx: &mut App) -> Entity<Self> {
@@ -445,6 +451,12 @@ impl Workspace {
         some_text(agent, "threadId")
             .and_then(|id| self.thread(id))
             .is_some_and(|thread| thread_activity(thread) == Activity::NeedsYou)
+    }
+
+    #[cfg(test)]
+    pub fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.phase = Phase::Disconnected;
+        cx.notify();
     }
 
     pub fn can_edit(&self) -> bool {
