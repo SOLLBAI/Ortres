@@ -1,6 +1,7 @@
 //! The Code tab of a pull request (`PullRequestCodeTab.tsx`). The diff itself is drawn by the
 //! viewer of the thread's right panel; this reads the pages, the ticks and the comments.
 
+mod drafts;
 mod model;
 mod strings;
 #[cfg(test)]
@@ -31,7 +32,7 @@ use crate::live;
 use crate::screens::thread::panel::diff::comment::Comment;
 use crate::screens::thread::panel::diff::files::ChangedFiles;
 use crate::screens::thread::panel::diff::patch::{Document, File, Section};
-use crate::screens::thread::panel::diff::view::{DiffOptions, DiffView};
+use crate::screens::thread::panel::diff::view::{DiffOptions, DiffView, Note, note_place};
 use crate::screens::thread::panel::shared::{
     failure, loading, menu_button, message, preference, tool_button,
 };
@@ -75,6 +76,10 @@ pub(super) struct Code {
     commit: Option<String>,
     show_files: bool,
     hide_tests: bool,
+    /// The toolbar's choice over the preference.
+    ignore_whitespace: Option<bool>,
+    /// The file ticked last, where a ticked range starts.
+    last_ticked: Option<String>,
     /// Every file folded or unfolded from the toolbar, over the preference.
     folded: Option<bool>,
     show_conversations: bool,
@@ -93,12 +98,16 @@ struct Page {
     document: Document,
 }
 
-fn document(patches: &[String]) -> Document {
+fn document(patches: &[String], hide_whitespace: bool) -> Document {
     let sections = patches.iter().map(|patch| Section {
         folder: String::new(),
         patch: patch.clone(),
     });
-    Document::read(sections.collect())
+    let mut document = Document::read(sections.collect());
+    if hide_whitespace {
+        document.hide_whitespace();
+    }
+    document
 }
 
 /// Reads one page of the diff and lays it out behind the pages before it.
@@ -106,6 +115,7 @@ async fn read_page(
     data: Arc<Data>,
     payload: Value,
     mut patches: Vec<String>,
+    hide_whitespace: bool,
 ) -> Result<Page, DataError> {
     let failed = |message: String| DataError::Rpc {
         method: METHOD.to_owned(),
@@ -122,7 +132,7 @@ async fn read_page(
     Ok(Page {
         next: answer["nextCursor"].as_str().map(str::to_owned),
         truncated: answer["truncated"].as_bool() == Some(true),
-        document: document(&patches),
+        document: document(&patches, hide_whitespace),
         patches,
     })
 }
@@ -159,6 +169,109 @@ impl PullRequestScreen {
         }
     }
 
+    fn hides_whitespace(&self, cx: &App) -> bool {
+        self.code
+            .ignore_whitespace
+            .unwrap_or_else(|| preference("diffIgnoreWhitespace", true, cx))
+    }
+
+    /// Reads the pages already here again, with the new choice.
+    fn set_ignore_whitespace(&mut self, hide: bool, cx: &mut Context<Self>) {
+        self.code.ignore_whitespace = Some(hide);
+        let Some(viewer) = &self.code.viewer else {
+            return;
+        };
+        let document = Arc::new(document(&self.code.pages, hide));
+        let hide_tests = self.code.hide_tests;
+        viewer.files.update(cx, |files, cx| {
+            files.set_document(document.clone(), hide_tests, cx);
+        });
+        viewer
+            .diff
+            .update(cx, |diff, cx| diff.refresh_document(document, cx));
+        cx.notify();
+    }
+
+    fn drafts_file(&self, cx: &App) -> Option<(std::path::PathBuf, String)> {
+        let reference = self.reference.as_ref()?;
+        let path = live::Live::get(cx)?.preferences().beside(drafts::FILE)?;
+        let key = drafts::key(
+            &reference.project_id,
+            reference.host.as_deref(),
+            &reference.repository,
+            reference.number,
+        );
+        Some((path, key))
+    }
+
+    /// The comments that waited for this pull request's review when the app was closed.
+    pub(super) fn restore_pending(&mut self, cx: &mut Context<Self>) {
+        self.code.pending = match self.drafts_file(cx) {
+            Some((path, key)) => drafts::load(&path, &key),
+            None => Vec::new(),
+        };
+        self.code.comment_count = self.code.pending.len() as u64;
+    }
+
+    pub(super) fn keep_pending(&mut self, cx: &mut Context<Self>) {
+        let Some((path, key)) = self.drafts_file(cx) else {
+            return;
+        };
+        if let Err(error) = drafts::store(&path, &key, &self.code.pending) {
+            let reason = Some(error.to_string());
+            self.toast(ToastType::Error, copy::COMMENT_NOT_KEPT, reason, cx);
+        }
+    }
+
+    /// What stands between the lines: the review's conversations and the comments that wait.
+    fn line_notes(&self) -> Vec<Note> {
+        let threads = self.conversations.iter().filter_map(|item| {
+            let place = item.thread.as_ref()?;
+            Some(Note {
+                path: place.path.clone()?,
+                before: place.left,
+                number: u32::try_from(place.line?).ok()?,
+                key: format!("thread:{}", item.id),
+            })
+        });
+        // A comment counts the lines of the whole change, not of one commit.
+        let pending = self
+            .code
+            .pending
+            .iter()
+            .filter(|_| self.code.commit.is_none())
+            .filter_map(|comment| {
+                let position = &comment.payload["position"];
+                let before = position["kind"] == "deleted";
+                let line = &position[if before { "oldLine" } else { "newLine" }];
+                Some(Note {
+                    path: comment.payload["path"].as_str()?.to_owned(),
+                    before,
+                    number: u32::try_from(line.as_u64()?).ok()?,
+                    key: format!("pending:{}", comment.id),
+                })
+            });
+        threads.chain(pending).collect()
+    }
+
+    fn note(&self, key: &str, cx: &mut Context<Self>) -> AnyElement {
+        let held = match key.split_once(':') {
+            Some(("thread", id)) => {
+                let item = self.conversations.iter().find(|item| item.id == id);
+                item.zip(self.detail.value.as_ref())
+                    .map(|(item, detail)| self.conversation(item, detail, cx))
+            }
+            Some(("pending", id)) => self
+                .code
+                .pending
+                .iter()
+                .find(|comment| comment.id.to_string() == id)
+                .map(|comment| self.pending_card(comment, cx)),
+            _ => None,
+        };
+        held.unwrap_or_else(|| div().into_any_element())
+    }
+
     pub(super) fn open_code(&mut self, cx: &mut Context<Self>) {
         if self.code.viewer.is_none() {
             self.build_viewer(cx);
@@ -184,6 +297,12 @@ impl PullRequestScreen {
                     },
                 ));
             }
+            let notes = screen.clone();
+            view = view.note_view(Rc::new(move |key, cx| {
+                notes
+                    .update(cx, |this, cx| this.note(key, cx))
+                    .unwrap_or_else(|_| div().into_any_element())
+            }));
             if can_tick {
                 view = view.file_extra(Rc::new(move |file, cx| tick(&screen, file, cx)));
             }
@@ -243,12 +362,13 @@ impl PullRequestScreen {
             }
             None => Vec::new(),
         };
+        let hide = self.hides_whitespace(cx);
         self.code.turn += 1;
         self.code.loading = true;
         let turn = self.code.turn;
         live::run(
             cx,
-            move |data| read_page(data, payload, patches),
+            move |data| read_page(data, payload, patches, hide),
             move |this, result, cx| {
                 if this.code.turn != turn {
                     return;
@@ -331,24 +451,63 @@ impl PullRequestScreen {
         cx.notify();
     }
 
-    fn set_viewed(&mut self, path: String, key: String, viewed: bool, cx: &mut Context<Self>) {
-        let Some(reference) = &self.reference else {
+    /// The files from the one ticked last to `key`, or `key` alone (`getFileViewedRange`), as
+    /// `(path, key)`.
+    fn tick_range(&self, key: &str, extend: bool, cx: &App) -> Vec<(String, String)> {
+        let Some(viewer) = &self.code.viewer else {
+            return Vec::new();
+        };
+        let hide_tests = self.code.hide_tests;
+        let files: Vec<&File> = viewer
+            .diff
+            .read(cx)
+            .document()
+            .files
+            .iter()
+            .filter(|file| !(hide_tests && is_test_changed_file(&file.path)))
+            .collect();
+        let place = |key: &str| files.iter().position(|file| file.key == key);
+        let Some(to) = place(key) else {
+            return Vec::new();
+        };
+        let anchor = self.code.last_ticked.as_deref().filter(|_| extend);
+        let from = anchor.and_then(place).unwrap_or(to);
+        files[from.min(to)..=from.max(to)]
+            .iter()
+            .map(|file| (file.path.clone(), file.key.clone()))
+            .collect()
+    }
+
+    fn set_viewed(&mut self, key: String, viewed: bool, extend: bool, cx: &mut Context<Self>) {
+        let files = self.tick_range(&key, extend, cx);
+        let Some(reference) = self.reference.as_ref().filter(|_| !files.is_empty()) else {
             return;
         };
-        let payload = reference.with(json!({ "files": [{ "path": path, "viewed": viewed }] }));
-        self.code.viewed.press(&path, viewed);
-        self.code.folded_as_viewed.insert(path.clone());
+        let sent: Vec<Value> = files
+            .iter()
+            .map(|(path, _)| json!({ "path": path, "viewed": viewed }))
+            .collect();
+        let payload = reference.with(json!({ "files": sent }));
+        self.code.last_ticked = Some(key);
+        let mut paths = Vec::new();
+        let mut folds = Vec::new();
+        for (path, key) in files {
+            self.code.viewed.press(&path, viewed);
+            self.code.folded_as_viewed.insert(path.clone());
+            paths.push(path);
+            folds.push((key, viewed));
+        }
         if let Some(viewer) = &self.code.viewer {
-            viewer
-                .diff
-                .update(cx, |diff, cx| diff.fold(vec![(key, viewed)], cx));
+            viewer.diff.update(cx, |diff, cx| diff.fold(folds, cx));
         }
         live::call(
             cx,
             "pullRequests.setFilesViewed",
             payload,
             move |this, result, cx| {
-                this.code.viewed.settle(&path, viewed, result.is_ok());
+                for path in &paths {
+                    this.code.viewed.settle(path, viewed, result.is_ok());
+                }
                 if result.is_err() {
                     this.toast(ToastType::Error, copy::TICKS_NOT_SAVED, None, cx);
                 }
@@ -373,6 +532,7 @@ impl PullRequestScreen {
         self.code
             .pending
             .extend(pending_comment(id, &document, comment, ranges));
+        self.keep_pending(cx);
         cx.notify();
     }
 
@@ -402,7 +562,7 @@ impl PullRequestScreen {
             .read(&json!({ "truncated": false, "files": [] }));
         let patches = vec![include_str!("fixture.patch").to_owned()];
         let page = Page {
-            document: document(&patches),
+            document: document(&patches, true),
             patches,
             next: None,
             truncated: false,
@@ -414,8 +574,15 @@ impl PullRequestScreen {
         let Some(viewer) = &self.code.viewer else {
             return div().into_any_element();
         };
-        let document = viewer.diff.read(cx).document().clone();
         let (diff, files) = (viewer.diff.clone(), viewer.files.clone());
+        let notes = self.line_notes();
+        diff.update(cx, |diff, cx| diff.set_notes(notes.clone(), cx));
+        let document = diff.read(cx).document().clone();
+        let placed: HashSet<&str> = notes
+            .iter()
+            .filter(|note| note_place(&document, note).is_some())
+            .map(|note| note.key.as_str())
+            .collect();
         let border = self.theme.colors.border.opacity(0.6);
         let has_files = !document.files.is_empty();
         let page = div()
@@ -428,8 +595,8 @@ impl PullRequestScreen {
                 .child(div().flex_1().min_h_0().child(self.no_diff(detail, cx)))
                 .into_any_element();
         }
-        page.children(self.review_conversations(detail, cx))
-            .children(self.pending_comments(cx))
+        page.children(self.review_conversations(detail, &placed, cx))
+            .children(self.pending_comments(&placed, cx))
             .child(
                 div()
                     .flex_1()
@@ -804,6 +971,7 @@ impl PullRequestScreen {
         };
         let wrap = options.wrap;
         let folded = options.collapsed;
+        let spaces = self.hides_whitespace(cx);
         let (hide_tests, tree) = (self.code.hide_tests, self.code.show_files);
         div()
             .flex()
@@ -832,6 +1000,21 @@ impl PullRequestScreen {
                 .on_click(move |_, _, cx| {
                     let _ = live::save_preferences(cx, &[("wordWrap", json!(!wrap))]);
                 }),
+            )
+            .child(
+                tool_button(
+                    "pull-request-code-whitespace",
+                    Icon::new(AssetIcon::Pilcrow),
+                    if spaces {
+                        copy::SHOW_WHITESPACE
+                    } else {
+                        copy::HIDE_WHITESPACE
+                    },
+                    spaces,
+                )
+                .on_click(
+                    cx.listener(move |this, _, _, cx| this.set_ignore_whitespace(!spaces, cx)),
+                ),
             )
             .when(has_files, |tools| {
                 tools.child(
@@ -893,12 +1076,18 @@ impl PullRequestScreen {
             })
     }
 
-    /// The review's conversations. The viewer has no room between its lines, so all are here.
-    fn review_conversations(&self, detail: &Detail, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The conversations that have no line in the diff.
+    fn review_conversations(
+        &self,
+        detail: &Detail,
+        placed: &HashSet<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let threads: Vec<_> = self
             .conversations
             .iter()
             .filter(|item| item.thread.is_some())
+            .filter(|item| !placed.contains(format!("thread:{}", item.id).as_str()))
             .collect();
         if threads.is_empty() {
             return None;
@@ -952,57 +1141,70 @@ impl PullRequestScreen {
         )
     }
 
-    fn pending_comments(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.code.pending.is_empty() {
-            return None;
-        }
+    fn pending_card(&self, comment: &PendingComment, cx: &mut Context<Self>) -> AnyElement {
         let colors = &self.theme.colors;
         let muted = colors.muted_foreground;
-        let cards = self.code.pending.iter().map(|comment| {
-            let id = comment.id;
-            div()
-                .flex_none()
-                .p_3()
-                .rounded(self.theme.sizes.radius_xl)
-                .border_1()
-                .border_dashed()
-                .border_color(colors.border.opacity(0.7))
-                .bg(colors.background)
-                .text_sm()
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .text_xs()
-                        .text_color(muted)
-                        .child(icon(AssetIcon::MessageSquare, 14., muted))
-                        .child(copy::PENDING)
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(comment.place.clone()),
+        let id = comment.id;
+        div()
+            .flex_none()
+            .p_3()
+            .rounded(self.theme.sizes.radius_xl)
+            .border_1()
+            .border_dashed()
+            .border_color(colors.border.opacity(0.7))
+            .bg(colors.background)
+            .text_sm()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(icon(AssetIcon::MessageSquare, 14., muted))
+                    .child(copy::PENDING)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(comment.place.clone()),
+                    )
+                    .child(
+                        IconButton::new(
+                            format!("pull-request-code-discard-{id}"),
+                            Icon::new(AssetIcon::Trash),
                         )
-                        .child(
-                            IconButton::new(
-                                format!("pull-request-code-discard-{id}"),
-                                Icon::new(AssetIcon::Trash),
-                            )
-                            .label(copy::DISCARD)
-                            .size(ButtonSize::IconXs)
-                            .variant(ButtonVariant::Ghost)
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    this.code.pending.retain(|comment| comment.id != id);
-                                    cx.notify();
-                                },
-                            )),
-                        ),
-                )
-                .child(div().mt_2().child(comment.body.clone()))
-        });
+                        .label(copy::DISCARD)
+                        .size(ButtonSize::IconXs)
+                        .variant(ButtonVariant::Ghost)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.code.pending.retain(|comment| comment.id != id);
+                            this.keep_pending(cx);
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .child(div().mt_2().child(comment.body.clone()))
+            .into_any_element()
+    }
+
+    /// The comments that wait and have no line in the diff.
+    fn pending_comments(
+        &self,
+        placed: &HashSet<&str>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let cards: Vec<_> = self
+            .code
+            .pending
+            .iter()
+            .filter(|comment| !placed.contains(format!("pending:{}", comment.id).as_str()))
+            .map(|comment| self.pending_card(comment, cx))
+            .collect();
+        if cards.is_empty() {
+            return None;
+        }
         Some(
             div()
                 .id("pull-request-code-pending")
@@ -1015,7 +1217,7 @@ impl PullRequestScreen {
                 .px_3()
                 .py_2()
                 .border_b_1()
-                .border_color(colors.border.opacity(0.6))
+                .border_color(self.theme.colors.border.opacity(0.6))
                 .children(cards)
                 .into_any_element(),
         )
@@ -1033,16 +1235,16 @@ fn tick(screen: &WeakEntity<PullRequestScreen>, file: &File, cx: &mut App) -> An
     let can_write = this.reference.is_some();
     let warning = this.theme.colors.warning_foreground;
     let label = if stale { copy::CHANGED } else { copy::VIEWED };
-    let (path, key) = (file.path.clone(), file.key.clone());
+    let key = file.key.clone();
     let screen = screen.clone();
     let tick = Checkbox::new(SharedString::from(format!("viewed-{}", file.key)))
         .label(label)
         .checked(viewed)
         .xsmall()
         .disabled(!can_write)
-        .on_click(move |viewed, _, cx| {
-            let (path, key, viewed) = (path.clone(), key.clone(), *viewed);
-            let _ = screen.update(cx, |this, cx| this.set_viewed(path, key, viewed, cx));
+        .on_click(move |viewed, window, cx| {
+            let (key, viewed, extend) = (key.clone(), *viewed, window.modifiers().shift);
+            let _ = screen.update(cx, |this, cx| this.set_viewed(key, viewed, extend, cx));
         });
     if stale {
         hinted(

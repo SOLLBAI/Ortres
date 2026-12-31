@@ -415,7 +415,6 @@ impl SidebarView {
         let is_woke = thread.woke && thread.status == Status::Ready;
         row.role(Role::Button)
             .aria_label(format!("{}, {label}", thread.title))
-            .aria_selected(open)
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_thread_click(&click, event, window, cx);
             }))

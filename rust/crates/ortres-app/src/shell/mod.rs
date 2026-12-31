@@ -15,6 +15,7 @@
 //! opens the web app at the same route in the external browser using the F4
 //! base URL.
 
+mod account;
 mod kept;
 pub mod layout;
 pub mod modal;
@@ -91,6 +92,7 @@ pub struct Shell {
     _notifications: [Subscription; 2],
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
+    account: Entity<account::Account>,
     /// The settings sidebar, made when Settings first opens.
     settings_nav: Option<Entity<settings_nav::SettingsNav>>,
     /// Holds the keyboard inside the sheet.
@@ -222,6 +224,7 @@ impl Shell {
         let own_server = cx.observe_global::<OwnServer>(|_, cx| cx.notify());
         let notifications = notifications::attach(window, cx);
         let updates = cx.new(updates::Updates::new);
+        let account = cx.new(account::Account::new);
         Self {
             navigator: Navigator::new(Route::parse("/")),
             sidebar_open: true,
@@ -247,6 +250,7 @@ impl Shell {
             _own_server: own_server,
             _notifications: notifications,
             updates,
+            account,
             settings_nav: None,
             sheet_focus: cx.focus_handle(),
             in_sheet: false,
@@ -591,6 +595,8 @@ impl Shell {
             "threadPanel.toggle",
             "workspace.focusNext",
             "workspace.focusPrevious",
+            "composer.host",
+            "composer.cycleHost",
             "composer.branch",
             "composer.workspace",
             "composer.previousWorktree",
@@ -1068,6 +1074,11 @@ impl Shell {
             let active = rail::is_active(item.id, &route);
             let label = rail::label_for(item, capabilities);
             let screen = item.screen;
+            // The account draws itself, with its picture.
+            if item.id == "account" {
+                bottom.push(self.account.clone().into_any_element());
+                continue;
+            }
             let button =
                 IconButton::new(format!("rail-{}", item.id), rail_icon(theme, item, active))
                     .label(label)
@@ -1281,13 +1292,12 @@ impl Shell {
                         h_flex()
                             .items_center()
                             .pl(px(13.))
-                            .gap(px(11.))
                             .h(px(if cfg!(target_os = "macos") {
                                 52.
                             } else {
                                 layout::TITLEBAR_HEIGHT
                             }))
-                            .child(toggle)
+                            .child(div().mr(px(9.)).child(toggle))
                             .child(
                                 h_flex()
                                     .id("sidebar-brand")
@@ -1311,7 +1321,7 @@ impl Shell {
                                             .child(wordmark::small_wordmark(cx).flex_none()),
                                     ),
                             )
-                            .child(h_flex().gap_0p5().child(back).child(forward)),
+                            .child(h_flex().child(back).child(forward)),
                     )
                     .child(v_flex().px_2().gap_1().child(new_thread).child(new_project)),
             )
