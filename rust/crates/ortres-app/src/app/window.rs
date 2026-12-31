@@ -11,10 +11,8 @@ use crate::shell::{self, Shell};
 struct Windows {
     /// One is on its way.
     opening: bool,
-    /// The page the last one showed.
+    /// The page the last one showed, or the one the next one is asked to show.
     page: Option<String>,
-    /// There has been one before the one that opens now.
-    again: bool,
 }
 
 impl Global for Windows {}
@@ -34,7 +32,11 @@ fn closed(cx: &mut App) {
         cx.quit();
         return;
     }
-    // What holds views of the closed window goes with it.
+    release(cx);
+}
+
+/// Drops what holds views of the closed window.
+pub(crate) fn release(cx: &mut App) {
     thread::composer::state::release(cx);
     add_project::clones::release(cx);
     shell::sidebar::release(cx);
@@ -72,22 +74,29 @@ pub fn open(cx: &mut App) {
     .detach();
 }
 
+/// Shows the window on the page at `path`.
+pub fn open_at(path: String, cx: &mut App) {
+    if cx.windows().is_empty() {
+        cx.default_global::<Windows>().page = Some(path);
+        open(cx);
+    } else {
+        open(cx);
+        shell::navigate(path, cx);
+    }
+}
+
 fn opened_window(window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App) {
     let state = cx.default_global::<Windows>();
     state.opening = false;
-    let again = std::mem::replace(&mut state.again, true);
     let page = state.page.clone();
     cx.observe(shell, |shell, cx| {
         let page = shell.read(cx).route().pathname().to_owned();
         cx.default_global::<Windows>().page = Some(page);
     })
     .detach();
-    if !again {
-        return;
-    }
     if let Some(page) = page {
         shell::navigate(page, cx);
     }
-    // The shell starts this on a new connection, and this window's is not new.
+    // The shell starts this on a new connection, which a reopened window does not see.
     let _ = window.update(cx, |_, window, cx| add_project::clones::watch(window, cx));
 }
