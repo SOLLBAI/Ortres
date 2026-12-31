@@ -101,13 +101,6 @@ pub(crate) mod ui {
             truncate_path: width < 900.0,
         }
     }
-    pub fn row_height(state: &super::ScreenState, theme: &super::theme::Theme) -> f32 {
-        if state.mcp_busy() || state.skill_busy() || state.importing_directory().is_some() {
-            theme.row_height
-        } else {
-            theme.row_height
-        }
-    }
 }
 use theme::Theme;
 use ui::{Badge, Button, ButtonVariant, Layout, Row, Spinner, Switch, Toast};

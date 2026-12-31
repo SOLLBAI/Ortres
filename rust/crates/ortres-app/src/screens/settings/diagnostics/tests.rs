@@ -219,8 +219,8 @@ fn monitor_process_tree_collapse_retry_and_formatting_follow_the_web_logic() {
     assert_eq!(format_sampling_status(0.0), "Sampling on demand");
     assert_eq!(format_duration_micros(12_500.0), "12.5 ms");
     assert_eq!(format_rate(1_048_576.0), "1.0 MB/s");
-    assert_eq!(ioSemantics_label("storage"), copy::STORAGE_BYTES);
-    assert_eq!(ioSemantics_label("weird"), copy::UNAVAILABLE);
+    assert_eq!(io_semantics_label("storage"), copy::STORAGE_BYTES);
+    assert_eq!(io_semantics_label("weird"), copy::UNAVAILABLE);
 }
 
 #[test]

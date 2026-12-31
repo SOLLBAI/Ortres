@@ -966,7 +966,7 @@ pub fn monitor_process_name(process: &MonitorProcess) -> String {
     format_process_name(&process.command)
 }
 
-pub fn ioSemantics_label(semantics: &str) -> &'static str {
+pub fn io_semantics_label(semantics: &str) -> &'static str {
     match semantics {
         "storage" => copy::STORAGE_BYTES,
         "logical" => copy::LOGICAL_BYTES,
@@ -1000,7 +1000,6 @@ pub struct DiagnosticsScreen {
     model: DiagnosticsModel,
     on_action: OnAction,
     collapsed_processes: HashSet<u64>,
-    collapsed_monitor: HashSet<String>,
     background_dialog_open: bool,
 }
 
@@ -1011,7 +1010,6 @@ impl DiagnosticsScreen {
             model,
             on_action,
             collapsed_processes: HashSet::new(),
-            collapsed_monitor: HashSet::new(),
             background_dialog_open: false,
         }
     }
@@ -1069,13 +1067,6 @@ impl DiagnosticsScreen {
             self.collapsed_processes.remove(&pid);
         } else {
             self.collapsed_processes.insert(pid);
-        }
-        cx.notify();
-    }
-
-    fn toggle_monitor_process(&mut self, key: String, cx: &mut Context<Self>) {
-        if !self.collapsed_monitor.remove(&key) {
-            self.collapsed_monitor.insert(key);
         }
         cx.notify();
     }

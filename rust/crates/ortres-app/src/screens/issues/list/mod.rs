@@ -1777,7 +1777,6 @@ pub fn view(
                 .find(|entry| &issue_entry_key(entry) == key)
         })
     });
-    let everything = state.search.kinds_all;
     let next_page_failure =
         data.and_then(|d| d.next_page_failed.as_ref().map(|_| s::NEXT_PAGE_FAILED));
     let list_error = data.and_then(|d| d.error.clone());

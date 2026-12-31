@@ -4,7 +4,7 @@ use std::task::{Context as TaskContext, Poll};
 
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
-use serde_json::json;
+use serde_json::{Map, json};
 
 use core::prelude::v1::test;
 
