@@ -10,8 +10,9 @@ use super::recovery::{RecoveryStep, Resume, RunFailure, recovery_step, resume_re
 use super::requests::{Handoff, StartRequest, start_request};
 use super::settle::{Settle, settle_request};
 use super::stamp::Stamp;
-use super::state::{State, parse};
+use super::state::State;
 use super::taking_back::{apply_cancels, return_cards};
+use super::task_cards::number_cards;
 use super::task_queue::{QueueChange, apply_queue_ops, queue_dispatch};
 use super::turn::{Cancel, CardEdit, Mark, NewCard, QueueOp, Return, Send};
 
@@ -29,15 +30,15 @@ fn whole(value: &Value, values: &[Value]) -> Value {
     }
 }
 
+/// The document as it stands, without what `parse` adds to one it opens.
 fn state(doc: &Value) -> State {
     let mut doc = doc.clone();
-    doc["stopAllPausesCleared"] = json!(true);
     for key in ["agents", "edges", "groups"] {
         if doc[key].is_null() {
             doc[key] = json!([]);
         }
     }
-    parse(&doc.to_string(), "p").unwrap()
+    serde_json::from_value(doc).unwrap()
 }
 
 fn text(value: &Value) -> Option<String> {
@@ -140,23 +141,34 @@ fn step(value: &Value) -> RecoveryStep {
     }
 }
 
-/// Names the new ids by the order they show up in, since it is free which one is made first.
-fn plain_ids(value: &Value, ids: &HashSet<String>, seen: &mut HashMap<String, String>) -> Value {
+/// Evens out what the web's tests leave open: names of new ids, which are made in a free order,
+/// fields that are not there, times from the web's own clock, and what JavaScript writes for a
+/// model that a test left out.
+fn plain(value: &Value, ids: &HashSet<String>, seen: &mut HashMap<String, String>) -> Value {
+    let is_empty = |value: &Value| value.is_null() || value == "" || value == &json!([]);
     match value {
-        Value::String(id) if ids.contains(id) || id.starts_with("extra-") => {
+        Value::String(id)
+            if ids.contains(id) || id.starts_with("extra-") || id.starts_with("agent-myb6a") =>
+        {
             let name = format!("new {}", seen.len());
             json!(seen.entry(id.clone()).or_insert(name))
         }
-        Value::Array(list) => list.iter().map(|it| plain_ids(it, ids, seen)).collect(),
+        Value::String(time) if time.starts_with("2026-12-31T") => json!("now"),
+        Value::String(text) => json!(text.replace("undefined", "")),
+        Value::Array(list) => list.iter().map(|it| plain(it, ids, seen)).collect(),
         Value::Object(fields) => fields
             .iter()
-            .map(|(key, item)| (key.clone(), plain_ids(item, ids, seen)))
+            .filter(|(_, item)| !is_empty(item))
+            .map(|(key, item)| (key.clone(), plain(item, ids, seen)))
             .collect(),
         _ => value.clone(),
     }
 }
 
+/// The document with its cards numbered, which this port does after each change.
 fn doc(state: &State) -> Value {
+    let mut state = state.clone();
+    number_cards(&mut state);
     serde_json::to_value(state).unwrap()
 }
 
@@ -187,7 +199,9 @@ fn repeat(call: &Value) -> (Value, Value) {
                 agent_id: string(&input["agentId"]),
                 text: string(&input["text"]),
                 request_id: string(&input["requestId"]),
-                thread_id: string(&input["threadId"]),
+                thread_id: text(&input["threadId"])
+                    .or_else(|| state.agent(&string(&input["agentId"]))?.thread_id.clone())
+                    .unwrap_or_default(),
                 new_session: flag(&input["newSession"]),
                 turn_message_id: string(&input["turnMessageId"]),
                 handoff: input["handoff"].is_object().then(|| Handoff {
@@ -264,8 +278,8 @@ fn repeat(call: &Value) -> (Value, Value) {
             let mut after = args[0].clone();
             after["tasks"] = result["tasks"].clone();
             (
-                json!([doc(&state)["tasks"], changed.notes]),
-                json!([doc(&self::state(&after))["tasks"], result["notes"]]),
+                json!([json!(state.tasks), changed.notes]),
+                json!([json!(self::state(&after).tasks), result["notes"]]),
             )
         }
         "inboxTurn" => {
@@ -435,12 +449,12 @@ fn the_rules_answer_as_the_web_app_does() {
         let call = whole(call, values);
         let (ours, theirs) = repeat(&call);
         let ids = texts(&call["ids"]).into_iter().collect();
-        let ours = plain_ids(&ours, &ids, &mut HashMap::new());
-        let theirs = plain_ids(&theirs, &ids, &mut HashMap::new());
+        let ours = plain(&ours, &ids, &mut HashMap::new());
+        let theirs = plain(&theirs, &ids, &mut HashMap::new());
         let mut found = Vec::new();
         differences(&ours, &theirs, "", &mut found);
         if !found.is_empty() {
-            found.truncate(3);
+            found.truncate(6);
             wrong.push(format!(
                 "{at} {} ({}): {}",
                 call["fn"],

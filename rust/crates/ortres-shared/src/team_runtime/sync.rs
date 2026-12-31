@@ -449,6 +449,18 @@ pub fn reconcile(local: &mut State, base: &Base, remote: &State, mine: &HashSet<
     local
         .proposals
         .retain(|proposal| !gone.proposals.iter().any(|id| id == field(proposal, "id")));
+    // What a team left behind that was moved to another project is not kept for it here.
+    let agents: HashSet<String> = local.agents.iter().map(|agent| agent.id.clone()).collect();
+    let moved = |agent_id: &str| {
+        !agents.contains(agent_id) && base.agents.iter().any(|agent| agent.id == agent_id)
+    };
+    let known = |id: &str| remote.tasks.iter().any(|task| task.id == id);
+    local
+        .tasks
+        .retain(|task| known(&task.id) || !moved(&task.agent_id));
+    local
+        .group_requests
+        .retain(|request| remote.request(&request.id).is_some() || !moved(&request.agent_id));
     if millis(&remote.updated_at) > millis(&local.updated_at) {
         local.updated_at.clone_from(&remote.updated_at);
     }

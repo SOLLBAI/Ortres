@@ -55,6 +55,8 @@ struct Server {
     refuses_turns: bool,
     offline: bool,
     clients: Vec<Runtime>,
+    /// How many apps were closed, so that a new one is not taken for one of them.
+    closed: usize,
     calls: Vec<Call>,
     notices: Vec<Notice>,
     ids: Rc<Cell<u32>>,
@@ -75,6 +77,7 @@ impl Server {
             refuses_turns: false,
             offline: false,
             clients: Vec::new(),
+            closed: 0,
             calls: Vec::new(),
             notices: Vec::new(),
             ids: Rc::default(),
@@ -95,7 +98,13 @@ impl Server {
         runtime
     }
 
+    fn close_all(&mut self) {
+        self.closed += self.clients.len();
+        self.clients.clear();
+    }
+
     fn answer(&mut self, client: usize, call: Call) -> Result<Value, CallError> {
+        let client = self.closed + client;
         self.calls.push(call.clone());
         let refused = |message: &str| {
             Err(CallError {
@@ -432,7 +441,7 @@ fn another_app_settles_a_run_whose_app_was_closed() {
     one.say("shop", "mia", "Fix the login", server.now);
     server.wait(6_000);
     let turn = server.turn_of(0, "mia");
-    server.clients.clear();
+    server.close_all();
     let two = server.open();
     server.end("mia", "completed", "All good.", &[]);
     // The lease of the closed app still runs.
@@ -641,4 +650,24 @@ fn a_deleted_team_is_cleared_with_its_sessions_when_its_hour_is_over() {
         thread_id: "leo-thread".into(),
     };
     assert!(server.calls.contains(&deleted));
+}
+
+#[test]
+fn a_team_moved_to_another_project_leaves_nothing_behind() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end("mia", "completed", "All good.", &[]);
+    server.wait(6_000);
+    let mut moved = server.state.clone();
+    for list in ["agents", "groups", "tasks", "groupRequests"] {
+        moved[list] = json!([]);
+    }
+    server.keep(&moved.to_string());
+    app.refresh(server.now);
+    server.wait(6_000);
+    let saved = server.saved();
+    assert!(saved.groups.is_empty() && saved.agents.is_empty());
+    assert!(saved.group_requests.is_empty() && saved.tasks.is_empty());
 }
