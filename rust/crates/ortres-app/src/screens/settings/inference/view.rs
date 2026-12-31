@@ -3,7 +3,9 @@
 use gpui_kit::component::IconName;
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
+use serde_json::{Value, json};
 
+use super::super::connected::{Notice, ServerState};
 use super::{
     DraftIssues, InferenceModel, InferenceServer, InferenceServerDraft, LocalEngine,
     OnEngineAction, OnMutation, ScreenState, copy, fallback_description, status_label,
@@ -17,7 +19,8 @@ use crate::ui::{
 
 /// The fields of the server dialog.
 #[derive(Clone)]
-struct ServerForm {
+pub(super) struct ServerForm {
+    api_key: Entity<InputState>,
     base_url: Entity<InputState>,
     name: Entity<InputState>,
     concurrency: Entity<InputState>,
@@ -28,18 +31,62 @@ struct ServerForm {
 }
 
 #[derive(Clone)]
-enum Open {
-    Server(ServerForm),
-    Models(String),
+pub(super) enum Open {
+    Server(Box<ServerForm>),
+    Models(String, Entity<InputState>),
     Remove(String),
+    Options(String, Box<OptionsForm>),
+    /// The engine and its log lines.
+    Logs(String, Vec<String>),
+    /// The server and what answers on its host.
+    Find(String, Found),
 }
+
+#[derive(Clone)]
+pub(super) enum Found {
+    Searching,
+    Failed(String),
+    Servers(Vec<Value>),
+}
+
+/// The launch options of one engine, one input per field the web has as text.
+#[derive(Clone)]
+pub(super) struct OptionsForm {
+    texts: Vec<(&'static str, &'static str, Entity<InputState>)>,
+    cache: String,
+    flash_attention: bool,
+    auto_register: bool,
+}
+
+/// The text options: key, label, and whether the value is a number.
+const TEXT_OPTIONS: [(&str, &str, bool); 8] = [
+    ("host", copy::HOST, false),
+    ("port", copy::PORT, true),
+    ("model", copy::DEFAULT_MODEL, false),
+    ("contextLength", copy::CONTEXT_LENGTH, true),
+    ("gpuLayers", copy::GPU_LAYERS, true),
+    ("memoryLimitGb", copy::MEMORY_LIMIT, true),
+    ("parallelSlots", copy::PARALLEL_SLOTS, true),
+    ("extraArgs", copy::EXTRA_CLI_ARGUMENTS, false),
+];
+
+const CACHE_CHOICES: [&str; 5] = ["auto", "f16", "q8_0", "q4_0", "fp8"];
+
+const THINKING_LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh", "max"];
 
 pub struct InferenceScreen {
     theme: Theme,
-    model: InferenceModel,
-    on_mutation: OnMutation,
+    pub(super) model: InferenceModel,
+    pub(super) on_mutation: OnMutation,
     on_engine_action: OnEngineAction,
-    open: Option<Open>,
+    pub(super) open: Option<Open>,
+    pub(super) live: Option<Subscription>,
+    pub(super) listed: bool,
+    pub(super) scanning: bool,
+    /// The engine or model an action is running for.
+    pub(super) busy: Option<String>,
+    pub(super) feedback: Option<String>,
+    pub(super) alert: Option<Notice>,
 }
 
 impl InferenceScreen {
@@ -55,6 +102,12 @@ impl InferenceScreen {
             on_mutation,
             on_engine_action,
             open: None,
+            live: None,
+            listed: false,
+            scanning: false,
+            busy: None,
+            feedback: None,
+            alert: None,
         }
     }
 
@@ -93,6 +146,7 @@ impl InferenceScreen {
         cx: &mut Context<Self>,
     ) {
         let draft = server.as_ref().map(draft_of).unwrap_or_default();
+        let api_key = cx.new(|cx| InputState::new(window, cx).masked(true));
         let mut field = |value: String, placeholder: &'static str, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 InputState::new(window, cx)
@@ -101,6 +155,7 @@ impl InferenceScreen {
             })
         };
         let form = ServerForm {
+            api_key,
             base_url: field(draft.base_url.clone(), copy::URL_PLACEHOLDER, cx),
             name: field(draft.name.clone(), copy::NAME_DEFAULT, cx),
             concurrency: field(draft.max_concurrency.clone(), copy::SERVER_DEFAULT, cx),
@@ -110,7 +165,7 @@ impl InferenceScreen {
         };
         self.model.dialog_open = true;
         self.model.editing_server = server.map(|server| server.id);
-        self.open = Some(Open::Server(form));
+        self.open = Some(Open::Server(Box::new(form)));
     }
 
     fn save_server(&mut self, cx: &mut Context<Self>) {
@@ -123,12 +178,102 @@ impl InferenceScreen {
             name: text(&form.name),
             max_concurrency: text(&form.concurrency),
             fallback_server_id: form.fallback.clone(),
+            api_key: text(&form.api_key),
             ..form.draft.clone()
         };
-        match self.model.save_server(&draft, &self.on_mutation) {
+        let mut saved = Ok(());
+        self.change(cx, |model, on_mutation| {
+            saved = model.save_server(&draft, on_mutation);
+        });
+        match saved {
             Ok(()) => self.close(),
-            Err(issues) => form.issues = issues,
+            Err(issues) => {
+                if let Some(Open::Server(form)) = &mut self.open {
+                    form.issues = issues;
+                }
+            }
         }
+    }
+
+    fn engine_action(
+        &mut self,
+        kind: &str,
+        action: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        (self.on_engine_action)(kind, action);
+        match action {
+            "options" => self.open_options(kind, window, cx),
+            "logs" => {
+                let lines = self
+                    .model
+                    .engines
+                    .iter()
+                    .find(|engine| engine.kind == kind)
+                    .map(|engine| engine.recent_logs.clone())
+                    .unwrap_or_default();
+                self.open = Some(Open::Logs(kind.to_owned(), lines));
+                self.read_logs(kind, cx);
+            }
+            _ => self.run_engine(kind, action, cx),
+        }
+    }
+
+    fn open_options(&mut self, kind: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(engine) = self.model.engines.iter().find(|engine| engine.kind == kind) else {
+            return;
+        };
+        let stored = engine.launch_config.clone();
+        let texts = TEXT_OPTIONS
+            .into_iter()
+            .map(|(key, label, _)| {
+                let value = match &stored[key] {
+                    Value::String(text) => text.clone(),
+                    Value::Number(number) => number.to_string(),
+                    _ => String::new(),
+                };
+                let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+                (key, label, input)
+            })
+            .collect();
+        let form = OptionsForm {
+            texts,
+            cache: stored["kvCacheQuant"].as_str().unwrap_or("auto").to_owned(),
+            flash_attention: stored["flashAttention"] == true,
+            auto_register: stored["autoRegister"] != false,
+        };
+        self.open = Some(Open::Options(kind.to_owned(), Box::new(form)));
+    }
+
+    fn save_options(&mut self, cx: &mut Context<Self>) {
+        let Some(Open::Options(kind, form)) = self.open.clone() else {
+            return;
+        };
+        let mut config = serde_json::Map::new();
+        for (key, _, input) in &form.texts {
+            let text = input.read(cx).value().trim().to_owned();
+            let number = TEXT_OPTIONS
+                .iter()
+                .any(|(name, _, number)| name == key && *number);
+            if text.is_empty() {
+                continue;
+            }
+            if !number {
+                config.insert((*key).to_owned(), json!(text));
+            } else if let Ok(whole) = text.parse::<u64>() {
+                config.insert((*key).to_owned(), json!(whole));
+            } else if *key == "memoryLimitGb"
+                && let Ok(part) = text.parse::<f64>()
+            {
+                config.insert((*key).to_owned(), json!(part));
+            }
+        }
+        config.insert("kvCacheQuant".to_owned(), json!(form.cache));
+        config.insert("flashAttention".to_owned(), json!(form.flash_attention));
+        config.insert("autoRegister".to_owned(), json!(form.auto_register));
+        self.save_launch_config(&kind, Value::Object(config), cx);
+        self.close();
     }
 
     fn engine_controls(&self, engine: &LocalEngine, cx: &mut Context<Self>) -> Div {
@@ -148,7 +293,7 @@ impl InferenceScreen {
                 SharedString::from(format!("engine-{}-{action}", engine.kind)),
                 label,
                 variant,
-                move |this, _, _| (this.on_engine_action)(&kind, action),
+                move |this, window, cx| this.engine_action(&kind, action, window, cx),
                 cx,
             )
         };
@@ -165,7 +310,11 @@ impl InferenceScreen {
             SharedString::from(format!("engine-{}-models", engine.kind)),
             format!("{} ({})", copy::MODELS, engine.models.len()),
             ButtonVariant::GhostMuted,
-            move |this, _, _| this.open = Some(Open::Models(kind.clone())),
+            move |this, window, cx| {
+                let pull = cx.new(|cx| InputState::new(window, cx));
+                this.feedback = None;
+                this.open = Some(Open::Models(kind.clone(), pull));
+            },
             cx,
         ));
         for (action, label) in [
@@ -182,11 +331,28 @@ impl InferenceScreen {
 
     fn engines(&self, cx: &mut Context<Self>) -> SettingsSection {
         let mut section = SettingsSection::new("inference-engines", copy::LOCAL_MODEL_ENGINES);
+        if self.live.is_some() {
+            let label = if self.scanning {
+                copy::SCANNING
+            } else {
+                copy::REFRESH
+            };
+            section = section.header_action(
+                self.button(
+                    "inference-scan",
+                    label,
+                    ButtonVariant::GhostMuted,
+                    |this, _, cx| this.list_engines(true, cx),
+                    cx,
+                )
+                .disabled(self.scanning),
+            );
+        }
         if self.model.engines.is_empty() {
             return section.child(
                 SettingsRow::new(
                     "inference-no-engines",
-                    if self.model.loading {
+                    if self.model.loading || self.scanning {
                         copy::SCANNING_ENGINES
                     } else {
                         copy::NO_ENGINE_DATA
@@ -291,7 +457,9 @@ impl InferenceScreen {
             .checked(server.enabled)
             .aria_label(copy::USE_SERVER.replace("{name}", &name))
             .on_change(cx.listener(move |this, on: &bool, _: &mut Window, cx| {
-                this.model.set_server_enabled(&id, *on, &this.on_mutation);
+                this.change(cx, |model, on_mutation| {
+                    model.set_server_enabled(&id, *on, on_mutation);
+                });
                 cx.notify();
             }));
         let mut controls = div().flex().items_center().gap_1().child(enabled);
@@ -302,6 +470,16 @@ impl InferenceScreen {
         } else {
             copy::EDIT
         };
+        if edit_label == copy::CHANGE_ADDRESS && self.model.can_discover {
+            let (found, address) = (server.id.clone(), server.base_url.clone());
+            controls = controls.child(self.button(
+                SharedString::from(format!("server-{}-find", server.id)),
+                copy::FIND_SERVER,
+                ButtonVariant::Ghost,
+                move |this, _, cx| this.find_server(found.clone(), &address, cx),
+                cx,
+            ));
+        }
         let edited = server.clone();
         controls = controls.child(self.button(
             SharedString::from(format!("server-{}-edit", server.id)),
@@ -336,7 +514,7 @@ impl InferenceScreen {
                         "inference-refresh",
                         label,
                         ButtonVariant::GhostMuted,
-                        |this, _, _| this.model.refreshing = true,
+                        |this, _, cx| this.refresh_servers(cx),
                         cx,
                     )
                     .disabled(self.model.refreshing),
@@ -427,6 +605,30 @@ impl InferenceScreen {
                     }
                 }),
             );
+        let mut levels = div().flex().flex_wrap().gap_1p5();
+        for level in THINKING_LEVELS {
+            let on = form.draft.thinking_levels.iter().any(|held| held == level);
+            levels = levels.child(self.button(
+                SharedString::from(format!("inference-thinking-{level}")),
+                level,
+                if on {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::Outline
+                },
+                move |this, _, _| {
+                    if let Some(Open::Server(form)) = &mut this.open {
+                        let held = &mut form.draft.thinking_levels;
+                        if held.iter().any(|value| value == level) {
+                            held.retain(|value| value != level);
+                        } else {
+                            held.push(level.to_owned());
+                        }
+                    }
+                },
+                cx,
+            ));
+        }
         let mut body = div()
             .px_6()
             .pb_4()
@@ -446,11 +648,25 @@ impl InferenceScreen {
                 &form.issues.name,
             ))
             .child(field(
+                "inference-key",
+                copy::API_KEY_OPTIONAL,
+                &form.api_key,
+                &None,
+            ))
+            .child(field(
                 "inference-concurrency",
                 copy::MAX_CONCURRENCY,
                 &form.concurrency,
                 &form.issues.max_concurrency,
             ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(div().text_xs().child(copy::THINKING_LEVELS))
+                    .child(levels),
+            )
             .child(
                 div()
                     .flex()
@@ -501,13 +717,59 @@ impl InferenceScreen {
             .into_any_element()
     }
 
-    fn models_dialog(&self, kind: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn models_dialog(
+        &self,
+        kind: &str,
+        pull: &Entity<InputState>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let engine = self
             .model
             .engines
             .iter()
             .find(|engine| engine.kind == kind)?;
         let mut body = div().px_6().pb_4().flex().flex_col().gap_2().text_xs();
+        let editable = self.model.controls_engine();
+        let busy = self.busy.is_some();
+        if editable && engine.can_pull {
+            let (kind, input) = (engine.kind.clone(), pull.clone());
+            let label = if busy { copy::PULLING } else { copy::PULL };
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div().flex_1().child(
+                            InputField::new("inference-pull-name", pull.clone())
+                                .size(InputSize::Sm)
+                                .aria_label(copy::PULL),
+                        ),
+                    )
+                    .child(
+                        self.button(
+                            "inference-pull",
+                            label,
+                            ButtonVariant::Default,
+                            move |this, _, cx| {
+                                let model = input.read(cx).value().trim().to_owned();
+                                if !model.is_empty() {
+                                    this.manage_model(&kind, "pull", model, cx);
+                                }
+                            },
+                            cx,
+                        )
+                        .disabled(busy),
+                    ),
+            );
+        }
+        if let Some(feedback) = &self.feedback {
+            body = body.child(
+                div()
+                    .text_color(self.theme.colors.muted_foreground)
+                    .child(feedback.clone()),
+            );
+        }
         if engine.models.is_empty() {
             body = body.child(format!(
                 "{} {}.",
@@ -521,6 +783,22 @@ impl InferenceScreen {
                 .items_center()
                 .gap_1p5()
                 .child(model.id.clone());
+            if let Some(quantization) = &model.quantization {
+                line = line.child(
+                    Badge::new(
+                        SharedString::from(format!("quantization-{}", model.id)),
+                        quantization.clone(),
+                    )
+                    .variant(BadgeVariant::Outline),
+                );
+            }
+            if let Some(bytes) = model.size_bytes {
+                line = line.child(
+                    div()
+                        .text_color(self.theme.colors.muted_foreground)
+                        .child(format!("{:.1} GB", bytes as f64 / 1_073_741_824.0)),
+                );
+            }
             if model.loaded {
                 line = line.child(
                     Badge::new(
@@ -529,6 +807,53 @@ impl InferenceScreen {
                     )
                     .variant(BadgeVariant::Success),
                 );
+            }
+            if editable {
+                let mut actions = Vec::new();
+                if engine.can_load {
+                    actions.push(if model.loaded {
+                        ("unload", copy::UNLOAD)
+                    } else {
+                        ("load", copy::LOAD)
+                    });
+                }
+                if engine.can_delete {
+                    actions.push(("delete", copy::DELETE_MODEL));
+                }
+                let mut controls = div().flex().flex_1().justify_end().gap_1();
+                for (action, label) in actions {
+                    let (kind, id) = (engine.kind.clone(), model.id.clone());
+                    controls = controls.child(
+                        self.button(
+                            SharedString::from(format!("model-{action}-{id}")),
+                            label,
+                            ButtonVariant::Outline,
+                            move |this, _, cx| this.manage_model(&kind, action, id.clone(), cx),
+                            cx,
+                        )
+                        .disabled(busy),
+                    );
+                }
+                if !engine.can_load {
+                    let (kind, id) = (engine.kind.clone(), model.id.clone());
+                    let stored = engine.launch_config.clone();
+                    controls = controls.child(self.button(
+                        SharedString::from(format!("model-use-{id}")),
+                        copy::USE_ON_START,
+                        ButtonVariant::Outline,
+                        move |this, _, cx| {
+                            let mut config = if stored.is_object() {
+                                stored.clone()
+                            } else {
+                                json!({})
+                            };
+                            config["model"] = json!(id);
+                            this.save_launch_config(&kind, config, cx);
+                        },
+                        cx,
+                    ));
+                }
+                line = line.child(controls);
             }
             body = body.child(line);
         }
@@ -567,7 +892,9 @@ impl InferenceScreen {
             }
         });
         let confirm = cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-            this.model.remove_server(&removed, &this.on_mutation);
+            this.change(cx, |model, on_mutation| {
+                model.remove_server(&removed, on_mutation);
+            });
             this.close();
             cx.notify();
         });
@@ -583,6 +910,278 @@ impl InferenceScreen {
                 .on_confirm(confirm)
                 .into_any_element(),
         )
+    }
+
+    fn closing_dialog(
+        &self,
+        id: &'static str,
+        title: String,
+        body: Div,
+        footer: Div,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
+            if !*open {
+                this.close();
+                cx.notify();
+            }
+        });
+        Dialog::new(id)
+            .open(true)
+            .title(title)
+            .on_open_change(move |open, window, cx| close(&open, window, cx))
+            .child(body)
+            .footer(footer)
+            .into_any_element()
+    }
+
+    fn engine_name(&self, kind: &str) -> String {
+        self.model
+            .engines
+            .iter()
+            .find(|engine| engine.kind == kind)
+            .map_or_else(|| kind.to_owned(), |engine| engine.display_name.clone())
+    }
+
+    fn logs_dialog(&self, kind: &str, lines: &[String], cx: &mut Context<Self>) -> AnyElement {
+        let mut body = div()
+            .id("inference-log-lines")
+            .max_h(rems(20.0))
+            .overflow_y_scroll()
+            .px_6()
+            .pb_4()
+            .flex()
+            .flex_col()
+            .text_xs();
+        if lines.is_empty() {
+            body = body.child(copy::NO_LOG_LINES);
+        }
+        for line in lines {
+            body = body.child(div().child(line.clone()));
+        }
+        let engine = kind.to_owned();
+        let refresh = self.button(
+            "inference-logs-refresh",
+            copy::REFRESH_LOGS,
+            ButtonVariant::Outline,
+            move |this, _, cx| this.read_logs(&engine, cx),
+            cx,
+        );
+        let done = self.button(
+            "inference-logs-close",
+            copy::CLOSE,
+            ButtonVariant::Default,
+            |this, _, _| this.close(),
+            cx,
+        );
+        self.closing_dialog(
+            "inference-logs-dialog",
+            format!("{} {}", self.engine_name(kind), copy::LOGS),
+            div().child(body),
+            div()
+                .flex()
+                .justify_end()
+                .gap_2()
+                .child(refresh)
+                .child(done),
+            cx,
+        )
+    }
+
+    fn options_dialog(&self, kind: &str, form: &OptionsForm, cx: &mut Context<Self>) -> AnyElement {
+        let mut body = div()
+            .id("inference-options")
+            .max_h(rems(26.0))
+            .overflow_y_scroll()
+            .px_6()
+            .pb_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .text_xs();
+        for (key, label, input) in &form.texts {
+            body = body.child(
+                div().flex().flex_col().gap_1p5().child(*label).child(
+                    InputField::new(*key, input.clone())
+                        .size(InputSize::Sm)
+                        .aria_label(*label),
+                ),
+            );
+        }
+        let cache = Choice::new("inference-kv-cache", form.cache.clone())
+            .options(CACHE_CHOICES.map(|choice| {
+                let label = if choice == "auto" { copy::AUTO } else { choice };
+                (choice, label)
+            }))
+            .aria_label(copy::KV_CACHE)
+            .on_pick(
+                cx.listener(|this, value: &SharedString, _: &mut Window, cx| {
+                    if let Some(Open::Options(_, form)) = &mut this.open {
+                        form.cache = value.to_string();
+                        cx.notify();
+                    }
+                }),
+            );
+        body = body.child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(copy::KV_CACHE)
+                .child(cache),
+        );
+        let flash = Switch::new("inference-flash-attention")
+            .checked(form.flash_attention)
+            .aria_label(copy::FLASH_ATTENTION)
+            .on_change(cx.listener(|this, on: &bool, _: &mut Window, cx| {
+                if let Some(Open::Options(_, form)) = &mut this.open {
+                    form.flash_attention = *on;
+                    cx.notify();
+                }
+            }));
+        let register = Switch::new("inference-auto-register")
+            .checked(form.auto_register)
+            .aria_label(copy::AUTO_REGISTER)
+            .on_change(cx.listener(|this, on: &bool, _: &mut Window, cx| {
+                if let Some(Open::Options(_, form)) = &mut this.open {
+                    form.auto_register = *on;
+                    cx.notify();
+                }
+            }));
+        for (label, description, switch) in [
+            (
+                copy::FLASH_ATTENTION,
+                copy::FLASH_ATTENTION_DESCRIPTION,
+                flash,
+            ),
+            (
+                copy::AUTO_REGISTER,
+                copy::AUTO_REGISTER_DESCRIPTION,
+                register,
+            ),
+        ] {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_3()
+                    .child(
+                        div().flex_1().child(label).child(
+                            div()
+                                .text_color(self.theme.colors.muted_foreground)
+                                .child(description),
+                        ),
+                    )
+                    .child(switch),
+            );
+        }
+        let cancel = self.button(
+            "inference-options-cancel",
+            copy::CANCEL,
+            ButtonVariant::Outline,
+            |this, _, _| this.close(),
+            cx,
+        );
+        let save = self.button(
+            "inference-options-save",
+            copy::SAVE,
+            ButtonVariant::Default,
+            |this, _, cx| this.save_options(cx),
+            cx,
+        );
+        self.closing_dialog(
+            "inference-options-dialog",
+            format!("{} {}", self.engine_name(kind), copy::OPTIONS),
+            div().child(body),
+            div().flex().justify_end().gap_2().child(cancel).child(save),
+            cx,
+        )
+    }
+
+    fn find_dialog(&self, id: &str, found: &Found, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let server = self.model.servers.iter().find(|server| server.id == id)?;
+        let mut body = div().px_6().pb_4().flex().flex_col().gap_2().text_xs();
+        match found {
+            Found::Searching => body = body.child(copy::SEARCHING),
+            Found::Failed(message) => {
+                body = body.child(
+                    div()
+                        .text_color(self.theme.colors.error)
+                        .child(message.clone()),
+                );
+            }
+            Found::Servers(servers) => {
+                let others: Vec<&Value> = servers
+                    .iter()
+                    .filter(|found| found["baseUrl"] != server.base_url.as_str())
+                    .collect();
+                if others.is_empty() {
+                    body = body.child(copy::NOTHING_ELSE_ANSWERED);
+                }
+                for other in others {
+                    let address = other["baseUrl"].as_str().unwrap_or_default().to_owned();
+                    let models: Vec<&str> = other["models"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|model| model["id"].as_str())
+                        .collect();
+                    let id = server.id.clone();
+                    let moved = address.clone();
+                    body = body.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                div().flex_1().child(address.clone()).child(
+                                    div()
+                                        .text_color(self.theme.colors.muted_foreground)
+                                        .child(models.join(" · ")),
+                                ),
+                            )
+                            .child(self.button(
+                                SharedString::from(format!("found-{address}")),
+                                copy::USE_THIS_ADDRESS,
+                                ButtonVariant::Outline,
+                                move |this, _, cx| {
+                                    let Some(mut server) = this
+                                        .model
+                                        .servers
+                                        .iter()
+                                        .find(|server| server.id == id)
+                                        .cloned()
+                                    else {
+                                        return;
+                                    };
+                                    server.base_url = moved.clone();
+                                    let patch =
+                                        json!({ id.clone(): super::server_config_value(&server) });
+                                    this.save_servers(&patch, cx);
+                                    this.close();
+                                },
+                                cx,
+                            )),
+                    );
+                }
+            }
+        }
+        let done = self.button(
+            "inference-find-close",
+            copy::CLOSE,
+            ButtonVariant::Default,
+            |this, _, _| this.close(),
+            cx,
+        );
+        Some(self.closing_dialog(
+            "inference-find-dialog",
+            copy::FIND_NAME.replace("{name}", &self.model.display_name(server)),
+            body,
+            div().flex().justify_end().child(done),
+            cx,
+        ))
     }
 
     fn notice(&self, title: String, description: Option<&'static str>) -> SettingsSection {
@@ -605,6 +1204,7 @@ fn draft_of(server: &InferenceServer) -> InferenceServerDraft {
             .unwrap_or_default(),
         fallback_server_id: server.fallback_server_id.clone().unwrap_or_default(),
         thinking_levels: server.thinking_levels.clone(),
+        api_key: String::new(),
     }
 }
 
@@ -635,45 +1235,62 @@ fn server_status(snapshot: Option<&super::ServerSnapshot>) -> String {
 impl Render for InferenceScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut page = SettingsPageContainer::new("settings-inference-page");
-        match self.model.page_state() {
-            ScreenState::Loading => {
-                page = page.child(
-                    SettingsSection::new("inference-loading", copy::LOCAL_MODEL_ENGINES)
-                        .variant(SettingsSectionVariant::Plain)
-                        .hide_title(true)
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(self.theme.colors.muted_foreground)
-                                .child(copy::SCANNING_ENGINES),
-                        ),
-                );
-            }
-            ScreenState::Disconnected => {
-                page = page.child(self.notice(
-                    copy::NO_ENVIRONMENT.to_owned(),
-                    Some(copy::NO_ENVIRONMENT_DESCRIPTION),
-                ));
-            }
-            ScreenState::LacksInference => {
-                let title = format!(
-                    "{} {}",
-                    self.model.environment_label,
-                    copy::WITHOUT_INFERENCE
-                );
-                page = page.child(self.notice(title, None));
-            }
-            ScreenState::Empty | ScreenState::Ready => {
-                if let Some(notice) = &self.model.notice {
+        if let Some(alert) = &self.alert {
+            page = page.child(alert.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.alert = None;
+                cx.notify();
+            })));
+        }
+        let waiting = self
+            .live
+            .as_ref()
+            .and_then(|_| ServerState::read(cx).notice());
+        let shown = waiting.is_none().then(|| self.model.page_state());
+        if let Some(notice) = waiting {
+            page = page.child(notice);
+        }
+        match shown {
+            None => {}
+            Some(state) => match state {
+                ScreenState::Loading => {
                     page = page.child(
-                        div()
-                            .text_xs()
-                            .text_color(self.theme.colors.error)
-                            .child(notice.clone()),
+                        SettingsSection::new("inference-loading", copy::LOCAL_MODEL_ENGINES)
+                            .variant(SettingsSectionVariant::Plain)
+                            .hide_title(true)
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .text_color(self.theme.colors.muted_foreground)
+                                    .child(copy::SCANNING_ENGINES),
+                            ),
                     );
                 }
-                page = page.child(self.engines(cx)).child(self.servers(cx));
-            }
+                ScreenState::Disconnected => {
+                    page = page.child(self.notice(
+                        copy::NO_ENVIRONMENT.to_owned(),
+                        Some(copy::NO_ENVIRONMENT_DESCRIPTION),
+                    ));
+                }
+                ScreenState::LacksInference => {
+                    let title = format!(
+                        "{} {}",
+                        self.model.environment_label,
+                        copy::WITHOUT_INFERENCE
+                    );
+                    page = page.child(self.notice(title, None));
+                }
+                ScreenState::Empty | ScreenState::Ready => {
+                    if let Some(notice) = &self.model.notice {
+                        page = page.child(
+                            div()
+                                .text_xs()
+                                .text_color(self.theme.colors.error)
+                                .child(notice.clone()),
+                        );
+                    }
+                    page = page.child(self.engines(cx)).child(self.servers(cx));
+                }
+            },
         }
         let mut root = div().relative().size_full().child(
             div()
@@ -685,8 +1302,11 @@ impl Render for InferenceScreen {
                 .child(page),
         );
         let dialog = match self.open.clone() {
-            Some(Open::Server(form)) => Some(self.server_dialog(form, cx)),
-            Some(Open::Models(kind)) => self.models_dialog(&kind, cx),
+            Some(Open::Server(form)) => Some(self.server_dialog(*form, cx)),
+            Some(Open::Models(kind, pull)) => self.models_dialog(&kind, &pull, cx),
+            Some(Open::Options(kind, form)) => Some(self.options_dialog(&kind, &form, cx)),
+            Some(Open::Logs(kind, lines)) => Some(self.logs_dialog(&kind, &lines, cx)),
+            Some(Open::Find(id, found)) => self.find_dialog(&id, &found, cx),
             Some(Open::Remove(id)) => self.remove_dialog(&id, cx),
             None => None,
         };

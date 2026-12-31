@@ -1,7 +1,8 @@
 //! Settings → Voice: microphones, transcription, dictionary and cleanup from
 //! `VoiceSettingsPanel.tsx`. The microphone test waits for the native voice input and says so.
-//! Recorded fixture state and one mutation callback (client settings and speech commands).
+//! The running app reads preferences and the server; `fixture.json` is for tests and pictures.
 
+mod live;
 pub mod strings;
 mod view;
 
@@ -611,16 +612,18 @@ pub fn open_screen(
     })
 }
 
-/// The screen is written against recorded data. It opens the web app until it reads the server.
 pub const SCREEN_ID: &str = "S25";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    let theme = shell.theme().clone();
+    shell.view("main", SCREEN_ID, window, cx, |_, cx| {
+        VoiceScreen::live(theme, cx)
+    })
 }
 
 #[cfg(test)]

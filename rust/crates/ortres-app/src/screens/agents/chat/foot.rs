@@ -857,6 +857,8 @@ impl Chat {
         div()
             .mt(px(2.))
             .flex()
+            // A narrow page takes a second row instead of cutting the pickers off.
+            .flex_wrap()
             .items_center()
             .gap_2()
             .min_w_0()

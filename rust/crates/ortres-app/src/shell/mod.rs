@@ -15,6 +15,7 @@
 //! opens the web app at the same route in the external browser using the F4
 //! base URL.
 
+mod kept;
 pub mod layout;
 pub mod navigator;
 pub mod notifications;
@@ -29,11 +30,12 @@ pub mod sidebar;
 pub mod titlebar;
 pub mod updates;
 
+pub use kept::Kept;
+
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::*;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use ortres_client::connection::ConnectionStatus;
@@ -67,8 +69,9 @@ pub struct Shell {
     is_mac: bool,
     theme: Theme,
     focus_handle: FocusHandle,
-    /// The view shown in each place (`main`, `sidebar`, `panel` and so on), with its key.
-    views: HashMap<&'static str, (String, AnyView)>,
+    pages: kept::Pages,
+    /// The environment and the saved servers the left pages belong to.
+    belongs: Option<(String, Vec<String>)>,
     /// The file picker or content search over the page.
     search: Option<(Entity<SearchScreen>, Subscription)>,
     connection: Option<ConnectionStatus>,
@@ -176,6 +179,7 @@ impl Shell {
                 (old, new) => old.is_none() && new.is_none(),
             };
             shell.config = config;
+            shell.follow_environment(cx);
             if !same {
                 themes::apply(cx);
             }
@@ -197,7 +201,8 @@ impl Shell {
             is_mac: cfg!(target_os = "macos"),
             theme: Theme::light(),
             focus_handle,
-            views: HashMap::new(),
+            pages: kept::Pages::default(),
+            belongs: None,
             search: None,
             connection: Live::get(cx).and_then(Live::connection),
             config: Live::get(cx).and_then(Live::server_config),
@@ -237,7 +242,7 @@ impl Shell {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         sidebar::set_theme(&theme, cx);
         self.theme = theme;
-        self.views.clear();
+        self.pages.clear();
         cx.notify();
     }
 
@@ -252,14 +257,53 @@ impl Shell {
         build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
     ) -> AnyElement {
         let key = key.into();
-        if let Some((shown, view)) = self.views.get(place)
-            && *shown == key
-        {
-            return view.clone().into_any_element();
+        if let Some(view) = self.pages.find(place, &key, cx) {
+            return view.into_any_element();
         }
         let view: AnyView = cx.new(|cx| build(window, cx)).into();
-        self.views.insert(place, (key, view.clone()));
+        self.pages
+            .show(place, kept::Page::new(key, view.clone()), cx);
         view.into_any_element()
+    }
+
+    /// [`Self::view`] for a main page that is also kept for a while after it was left.
+    pub fn kept_view<V: Kept>(
+        &mut self,
+        key: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        build: impl FnOnce(&mut Window, &mut Context<V>) -> V,
+    ) -> AnyElement {
+        let key = key.into();
+        if let Some(view) = self.pages.find("main", &key, cx) {
+            return view.into_any_element();
+        }
+        let view = cx.new(|cx| build(window, cx));
+        self.pages
+            .show("main", kept::Page::kept(key, view.clone()), cx);
+        view.into_any_element()
+    }
+
+    /// Left pages show another environment's data once it changes.
+    fn follow_environment(&mut self, cx: &App) {
+        let Some(config) = &self.config else {
+            return;
+        };
+        let environment = config["environment"]["environmentId"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        let saved = Live::get(cx).map(|live| {
+            let ids = live.saved().iter().map(|it| it.id.clone());
+            ids.collect::<Vec<_>>()
+        });
+        let belongs = Some((environment, saved.unwrap_or_default()));
+        if self.belongs != belongs {
+            if self.belongs.is_some() {
+                self.pages.forget();
+            }
+            self.belongs = belongs;
+        }
     }
 
     /// Whether the server answers; `None` without one.
@@ -510,7 +554,7 @@ impl Shell {
             cx.notify();
             return;
         }
-        let main = self.views.get("main").map(|(_, view)| view.clone());
+        let main = self.pages.shown("main");
         let path = self.route().pathname().to_owned();
         let screen = search::overlay(self.theme.clone(), mode, main, &path, cx);
         // Without a box to type in, the dialog itself takes the keys.
@@ -520,7 +564,7 @@ impl Shell {
             shell.search = None;
             window.focus(&shell.focus_handle, cx);
             if let SearchEvent::Open { path, line } = event {
-                let main = shell.views.get("main").map(|(_, view)| view.clone());
+                let main = shell.pages.shown("main");
                 let at = shell.route().pathname().to_owned();
                 search::open_file(main, &at, path.clone(), *line, cx);
             }
