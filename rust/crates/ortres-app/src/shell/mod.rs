@@ -47,6 +47,7 @@ use serde_json::Value;
 
 use crate::app::own_server::{self, OwnServer, Waiting};
 use crate::live::Live;
+use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
 use crate::screens::thread::page::{ThreadEvent, ThreadPage};
@@ -553,6 +554,15 @@ impl Shell {
             // A letter typed into a field is not a shortcut.
             let page = main.and_then(|page| page.downcast::<UsageScreen>().ok());
             if let Some(page) = page.filter(|_| !window.has_focused_input(cx)) {
+                page.update(cx, |page, cx| page.run_command(command, cx));
+            }
+            return true;
+        }
+        if command == "pullRequest.copyNumber" {
+            if let Some(page) = main
+                .clone()
+                .and_then(|page| page.downcast::<PullRequestScreen>().ok())
+            {
                 page.update(cx, |page, cx| page.run_command(command, cx));
             }
             return true;
