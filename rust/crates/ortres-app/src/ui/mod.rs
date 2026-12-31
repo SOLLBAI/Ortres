@@ -29,7 +29,7 @@ pub mod toast;
 pub mod tooltip;
 
 pub use alert::{Alert, AlertSurface, AlertVariant, Failed};
-pub use assets::{Assets, snap_shot_icon, stop_icon};
+pub use assets::{Assets, gitlab_icon, slack_icon, snap_shot_icon, stop_icon};
 pub use badge::{Badge, BadgeSize, BadgeVariant};
 pub use brand::BrandIcon;
 pub use button::{
