@@ -152,6 +152,14 @@ impl EnvironmentHttp {
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body.to_string());
         }
+        Self::exchange(request, shown, timeout).await
+    }
+
+    async fn exchange(
+        request: reqwest::RequestBuilder,
+        shown: String,
+        timeout: Duration,
+    ) -> Result<Value, HttpError> {
         let exchange = async {
             let response = request.send().await?;
             let status = response.status();
@@ -203,6 +211,40 @@ impl EnvironmentHttp {
         let url = self.endpoint.url(segments);
         self.send(Method::POST, url, Some(body), true, timeout)
             .await
+    }
+
+    /// `bootstrapRemoteBearerSession`: trades a one-time pairing code for a session.
+    pub(super) async fn redeem(
+        &self,
+        code: &str,
+        client_label: &str,
+    ) -> Result<AccessToken, HttpError> {
+        let url = self.endpoint.url(&["oauth", "token"]);
+        let shown = url.to_string();
+        let request = self.client.post(url).form(&[
+            (
+                "grant_type",
+                "urn:ietf:params:oauth:grant-type:token-exchange",
+            ),
+            ("subject_token", code),
+            (
+                "subject_token_type",
+                "urn:t3:params:oauth:token-type:environment-bootstrap",
+            ),
+            (
+                "requested_token_type",
+                "urn:ietf:params:oauth:token-type:access_token",
+            ),
+            ("client_label", client_label),
+            ("client_device_type", "desktop"),
+        ]);
+        let answer = Self::exchange(request, shown.clone(), REQUEST_TIMEOUT).await?;
+        answer
+            .get("access_token")
+            .and_then(Value::as_str)
+            .filter(|token| !token.trim().is_empty())
+            .map(AccessToken::new)
+            .ok_or(HttpError::InvalidJson { url: shown })
     }
 
     /// Reads a file behind the signed `relativeUrl` of `assets.createUrl`. That URL is the

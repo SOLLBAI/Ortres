@@ -3,7 +3,9 @@
 use serde_json::{Value, json};
 
 use super::{OnMutation, copy};
-use crate::screens::settings::archived::relative_label;
+use ortres_shared::date_parse::date_parse;
+
+use crate::screens::settings::archived::ago;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LoadState {
@@ -78,7 +80,7 @@ pub struct CleanupReport {
 }
 
 impl CleanupReport {
-    fn from_json(value: &Value) -> Self {
+    pub(super) fn from_json(value: &Value) -> Self {
         let number = |value: Option<&Value>| value.and_then(Value::as_u64).unwrap_or(0);
         let counts = value.get("counts");
         let count = |key: &str| number(counts.and_then(|counts| counts.get(key)));
@@ -123,6 +125,28 @@ pub struct DatabaseNotice {
     pub restart_minutes: u64,
     pub reclaim_failure: Option<String>,
     pub can_reclaim: bool,
+}
+
+impl DatabaseNotice {
+    /// The answer of `server.getDatabaseStorage`; only 1 GiB of freed space or more is worth
+    /// offering to reclaim (`DATABASE_COMPACTION_RECOMMENDED_BYTES`).
+    pub fn from_status(status: &Value) -> Option<Self> {
+        const GIB: u64 = 1 << 30;
+        let number = |key: &str| status.get(key).and_then(Value::as_u64).unwrap_or(0);
+        let text = |key: &str| status.get(key).and_then(Value::as_str).map(str::to_owned);
+        let reclaimable = number("reclaimableBytes");
+        if reclaimable < GIB {
+            return None;
+        }
+        let live = number("databaseBytes").saturating_sub(reclaimable);
+        Some(Self {
+            amount_bytes: reclaimable,
+            compact_command: text("compactCommand").unwrap_or_default(),
+            restart_minutes: live.div_ceil(2 * GIB).max(1),
+            reclaim_failure: text("reclaimFailure"),
+            can_reclaim: status.get("canReclaim").and_then(Value::as_bool) == Some(true),
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -275,7 +299,7 @@ impl StorageModel {
     }
 
     /// Takes a `ServerSettings` object, or a patch of one.
-    fn apply(&mut self, patch: &Value) {
+    pub(super) fn apply(&mut self, patch: &Value) {
         let flag = |value: &Value, key: &str, field: &mut bool| {
             if let Some(next) = value.get(key).and_then(Value::as_bool) {
                 *field = next;
@@ -424,7 +448,9 @@ impl StorageModel {
             Some(report) => copy::LAST_RUN_AT
                 .replace(
                     "{when}",
-                    &relative_label(&report.finished_at, now_ms).unwrap_or_default(),
+                    &date_parse(&report.finished_at)
+                        .map(|finished| ago(now_ms as i64 - finished))
+                        .unwrap_or_default(),
                 )
                 .replace("{bytes}", &format_bytes(report.bytes_freed)),
             None if self.report_failed => copy::COULD_NOT_LOAD_LAST_RUN.to_owned(),

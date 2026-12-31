@@ -31,3 +31,4 @@ pub const WORKSPACE_QUERY_FAILED: &str = "Workspace query failed.";
 pub const CANNOT_READ_HOST_FILES: &str = "This connection cannot read host files.";
 pub const CANNOT_SEARCH_HOST_FILES: &str = "This connection cannot search host files.";
 pub const ENVIRONMENT_NOT_CONNECTED: &str = "This environment is not connected.";
+pub const QUERY_TOO_LONG: &str = "Search is limited to {count} characters.";

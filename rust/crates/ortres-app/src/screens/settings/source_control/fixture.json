@@ -1,172 +1,154 @@
 {
-  "environmentId": "env-local",
-  "environmentLabel": "Studio machine",
-  "connectedEnvironments": 1,
-  "aggregate": false,
-  "canRead": true,
-  "canUpdateSettings": true,
-  "disconnected": false,
-  "isLoading": false,
-  "error": null,
-  "versionControlSystems": [
-    {
-      "kind": "git",
-      "label": "Git",
-      "version": "2.47.1",
-      "implemented": true,
-      "status": "available",
-      "installHint": "Install Git on the server, then rescan."
-    },
-    {
-      "kind": "jj",
-      "label": "Jujutsu",
-      "version": null,
-      "implemented": false,
-      "status": "unavailable",
-      "installHint": "Install Jujutsu on the server, then rescan."
-    }
-  ],
-  "sourceControlProviders": [
-    {
-      "kind": "github",
-      "label": "GitHub",
-      "version": "2.63.0",
-      "status": "available",
-      "executable": "gh",
-      "installHint": "Install the GitHub CLI on the server, then rescan.",
-      "appSignIn": false,
-      "auth": {
-        "status": "authenticated",
-        "account": "dev@example.invalid",
-        "detail": "github.com",
-        "accounts": [
-          {
-            "host": "github.com",
-            "account": "dev@example.invalid",
-            "active": true,
-            "authenticated": true,
-            "error": null
-          },
-          {
-            "host": "github.com",
-            "account": "release@example.invalid",
-            "active": false,
-            "authenticated": true,
-            "error": null
-          },
-          {
-            "host": "github.com",
-            "account": "old@example.invalid",
-            "active": false,
-            "authenticated": false,
-            "error": "token expired"
-          },
-          {
-            "host": "ghe.example.invalid",
-            "account": "team@example.invalid",
-            "active": true,
-            "authenticated": true,
-            "environmentVariable": "GITHUB_ENTERPRISE_TOKEN",
-            "error": null
-          }
+  "config": {
+    "environment": { "capabilities": { "issueTrackerAccounts": true } },
+    "providers": [
+      {
+        "instanceId": "codex",
+        "driver": "codex",
+        "displayName": "Codex",
+        "enabled": true,
+        "installed": true,
+        "status": "ready",
+        "supportsTextGeneration": true,
+        "models": [
+          { "slug": "example-large", "name": "Example Large" },
+          { "slug": "example-small", "name": "Example Small" }
         ]
+      }
+    ],
+    "settings": {
+      "defaultAutoPull": true,
+      "removeAgentCreditsOnMerge": false,
+      "pullRequestMergeMethod": "squash",
+      "offeredSourceControlProviders": { "bitbucket": false },
+      "sourceControlHosts": {
+        "github": {
+          "hosts": { "github.com": { "enabled": true, "account": "release@example.invalid" } },
+          "tokens": { "git.example.invalid": { "valueRedacted": true } },
+          "signIns": {}
+        }
       },
-      "credentials": {
-        "cliName": "gh",
-        "cliLabel": "GitHub CLI",
-        "tokenEnvVar": "GITHUB_TOKEN",
-        "loginCommand": "gh auth login",
-        "tokenAccess": "read and write access to pull requests and contents",
-        "publicHost": "github.com",
-        "newTokenUrl": "https://github.com/settings/tokens/new"
+      "sourceControlWritingStyle": {
+        "mode": "custom",
+        "customInstructions": "Keep subjects short.",
+        "followChangeRequestTemplates": true
       },
-      "hostSettings": {
-        "hosts": {
-          "github.com": { "enabled": true, "account": "release@example.invalid" },
-          "ghe.example.invalid": { "enabled": true }
-        },
-        "tokens": {
-          "github.com": { "provider": "vault", "reference": "source-control/github-token" }
+      "textGenerationModelSelection": { "instanceId": "codex", "model": "example-small" },
+      "sourceControlWriterModelSelection": null,
+      "reviewGuidesEnabled": true,
+      "reviewGuideModelSelection": { "instanceId": "codex", "model": "example-large" },
+      "reviewGuideInstructions": ""
+    }
+  },
+  "discovery": {
+    "versionControlSystems": [
+      {
+        "kind": "git",
+        "label": "Git",
+        "implemented": true,
+        "executable": "git",
+        "status": "available",
+        "version": { "_tag": "Some", "value": "2.47.1" },
+        "installHint": "Install Git on the server, then rescan.",
+        "detail": { "_tag": "None" }
+      },
+      {
+        "kind": "jj",
+        "label": "Jujutsu",
+        "implemented": false,
+        "executable": "jj",
+        "status": "missing",
+        "version": { "_tag": "None" },
+        "installHint": "Install Jujutsu on the server, then rescan.",
+        "detail": { "_tag": "None" }
+      }
+    ],
+    "sourceControlProviders": [
+      {
+        "kind": "github",
+        "label": "GitHub",
+        "executable": "gh",
+        "status": "available",
+        "version": { "_tag": "Some", "value": "2.63.0" },
+        "installHint": "Install the GitHub CLI on the server, then rescan.",
+        "detail": { "_tag": "None" },
+        "appSignIn": true,
+        "auth": {
+          "status": "authenticated",
+          "account": { "_tag": "Some", "value": "dev@example.invalid" },
+          "host": { "_tag": "Some", "value": "github.com" },
+          "detail": { "_tag": "None" },
+          "accounts": [
+            { "host": "github.com", "account": "dev@example.invalid", "active": true, "authenticated": true },
+            { "host": "github.com", "account": "release@example.invalid", "active": false, "authenticated": true },
+            { "host": "github.com", "account": "old@example.invalid", "active": false, "authenticated": false, "error": "token expired" },
+            { "host": "git.example.invalid", "account": "team@example.invalid", "active": true, "authenticated": true },
+            { "host": "git.example.invalid", "account": "ci@example.invalid", "active": false, "authenticated": true, "environmentVariable": "GH_ENTERPRISE_TOKEN" }
+          ]
+        }
+      },
+      {
+        "kind": "gitlab",
+        "label": "GitLab",
+        "executable": "glab",
+        "status": "available",
+        "version": { "_tag": "Some", "value": "1.52.0" },
+        "installHint": "Install the GitLab CLI on the server, then rescan.",
+        "detail": { "_tag": "None" },
+        "auth": {
+          "status": "unauthenticated",
+          "account": { "_tag": "None" },
+          "host": { "_tag": "None" },
+          "detail": { "_tag": "None" }
+        }
+      },
+      {
+        "kind": "bitbucket",
+        "label": "Bitbucket",
+        "status": "available",
+        "version": { "_tag": "None" },
+        "installHint": "Add a Bitbucket access token in Settings.",
+        "detail": { "_tag": "None" },
+        "auth": {
+          "status": "unauthenticated",
+          "account": { "_tag": "None" },
+          "host": { "_tag": "None" },
+          "detail": { "_tag": "None" }
         }
       }
-    },
-    {
-      "kind": "gitlab",
-      "label": "GitLab",
-      "version": "18.2.0",
-      "status": "available",
-      "executable": "glab",
-      "installHint": "Install the GitLab CLI on the server, then rescan.",
-      "appSignIn": false,
-      "auth": {
-        "status": "unauthenticated",
+    ]
+  },
+  "trackers": {
+    "trackers": [
+      {
+        "tracker": "linear",
+        "displayName": "Linear",
+        "scopeNoun": "team",
+        "credential": { "label": "Personal API key", "helpUrl": "https://example.com/key" },
+        "connected": true,
+        "account": "dev@example.invalid",
+        "detail": null,
+        "workspace": "example",
+        "scopes": [
+          { "key": "APP", "name": "App" },
+          { "key": "WEB", "name": "Website" }
+        ]
+      },
+      {
+        "tracker": "vikunja",
+        "displayName": "Vikunja",
+        "scopeNoun": "project",
+        "requiresBaseUrl": true,
+        "credential": { "label": "API token" },
+        "connected": false,
         "account": null,
         "detail": null,
-        "accounts": []
-      },
-      "credentials": {
-        "cliName": "glab",
-        "cliLabel": "GitLab CLI",
-        "tokenEnvVar": "GITLAB_TOKEN",
-        "loginCommand": "glab auth login",
-        "tokenAccess": "api access to merge requests and repositories",
-        "publicHost": "gitlab.com",
-        "newTokenUrl": "https://gitlab.com/-/user_settings/personal_access_tokens"
-      },
-      "hostSettings": {
-        "hosts": {},
-        "tokens": {}
+        "scopes": []
       }
+    ],
+    "accounts": [],
+    "bindings": {
+      "project-one": { "tracker": "linear", "scope": "WEB", "additionalScopes": ["APP"] }
     }
-  ],
-  "offeredSourceControlProviders": {
-    "github": true,
-    "gitlab": false
-  },
-  "writingStyle": {
-    "mode": "repo_conventions",
-    "customInstructions": "",
-    "followChangeRequestTemplates": true
-  },
-  "writingMixed": {
-    "mode": false,
-    "customInstructions": false,
-    "followChangeRequestTemplates": false
-  },
-  "reviewGuidesEnabled": true,
-  "reviewGuideInstructions": "",
-  "reviewGuideInstructionsMixed": false,
-  "reviewGuideModelSelection": null,
-  "reviewGuideModelMixed": false,
-  "sourceControlWriterModelSelection": null,
-  "sourceControlWriterModelMixed": false,
-  "textGenerationProviders": [
-    {
-      "instanceId": "codex",
-      "label": "Codex",
-      "defaultModel": "gpt-6-luna",
-      "models": ["gpt-6-luna", "gpt-6-astra"]
-    },
-    {
-      "instanceId": "claude",
-      "label": "Claude Code",
-      "defaultModel": "claude-haiku-5-5",
-      "models": ["claude-haiku-5-5", "claude-opus-5-5"]
-    }
-  ],
-  "environments": [
-    {
-      "environmentId": "env-local",
-      "label": "Studio machine",
-      "connected": true,
-      "permission": "read-write"
-    },
-    {
-      "environmentId": "env-office",
-      "label": "Office PC",
-      "connected": true,
-      "permission": "read"
-    }
-  ]
+  }
 }
-

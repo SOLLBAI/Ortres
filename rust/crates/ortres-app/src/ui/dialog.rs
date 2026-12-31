@@ -5,6 +5,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::button::{Button, ButtonSize, ButtonVariant};
+use crate::theme::dialog_backdrop;
 
 type OpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -16,6 +17,8 @@ pub enum DialogVariant {
     Default,
     Framed,
     Media,
+    /// `max-w-4xl`, for a table.
+    Wide,
     WorkWindow,
     WorkWindowLarge,
 }
@@ -24,6 +27,7 @@ impl DialogVariant {
     pub fn max_width(self) -> Pixels {
         match self {
             Self::Default | Self::Framed | Self::Media => px(512.),
+            Self::Wide => px(896.),
             Self::WorkWindow => px(1600.),
             Self::WorkWindowLarge => px(1800.),
         }
@@ -225,7 +229,6 @@ impl RenderOnce for Dialog {
                     .border_t_1()
                     .border_color(theme.border)
                     .bg(theme.muted.opacity(0.72))
-                    // GPUI clips to a rectangle, so the fill needs the popup's corners itself.
                     .rounded_b(px(13.))
                     .child(footer),
             );
@@ -259,7 +262,7 @@ impl RenderOnce for Dialog {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(theme.foreground.opacity(0.28))
+            .bg(dialog_backdrop(theme.background, theme.is_dark()))
             .child(popup)
             .into_any_element()
     }
@@ -656,7 +659,7 @@ impl RenderOnce for AlertDialog {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(theme.foreground.opacity(0.28))
+            .bg(dialog_backdrop(theme.background, theme.is_dark()))
             .child(popup)
             .into_any_element()
     }

@@ -8,7 +8,7 @@ pub const LOADING_EDITOR: &str = "Loading the editor…";
 pub const WORKFLOWS_OFF: &str = "Workflows are off";
 pub const NO_ENVIRONMENT_CONNECTED: &str = "No environment connected";
 pub const CONNECT_ENVIRONMENT: &str = "Connect an environment to see its workflow runs.";
-pub const BESIDE_THE_RUN: &str = "Beside the run";
+
 pub const NEEDS_YOU: &str = "Needs you";
 pub const RUNNING: &str = "Running";
 pub const ALL: &str = "All";
@@ -68,6 +68,37 @@ pub const SAVE: &str = "Save";
 pub const RETRY: &str = "Retry";
 pub const CANCEL: &str = "Cancel";
 pub const DELETE: &str = "Delete";
-pub const CLOSE_TAB: &str = "Close tab";
+
 pub const NEW_WORKFLOW_FILE: &str = "New workflow file";
 pub const ERROR: &str = "An error occurred.";
+pub const A_FILE_HAS_A_PROBLEM: &str = "A workflow file has a problem.";
+pub const LAST_VERSION_RUNS: &str = "The last version that did keeps running.";
+pub const NO_RUN_WITH_THAT_LINK: &str = "This environment has no run with that link.";
+pub const BACK_TO_THE_RUNS: &str = "Back to the runs";
+pub const WORKFLOW_TIES: &str = "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under Definitions, or ask an agent to.";
+pub const DEFINITIONS: &str = "Definitions";
+pub const READ_THE_GUIDE: &str = "Read the guide";
+pub const GUIDE_URL: &str = "https://github.com/SOLLBAI/Ortres/blob/main/docs/user/workflows.md";
+pub const TURN_THEM_ON: &str = "Turn them on for this server in";
+pub const SETTINGS_LABS: &str = "Settings → Labs";
+pub const SETTINGS_LABS_PATH: &str = "/settings/labs";
+pub const ALL_COUNT_WORKFLOWS: &str = "All {count} workflows";
+pub const EVERY_FILE_IN: &str =
+    "Every file in {directory} defines workflows. A change to one is picked up without a restart.";
+pub const NO_WORKFLOWS_YET: &str =
+    "No workflows yet. Make the first file here, or ask an agent to write one in that folder.";
+pub const CREATE: &str = "Create";
+pub const LINE: &str = "Line {line}:";
+pub const CONFIRM: &str = "Confirm";
+pub const NEW_FILE_TEMPLATE: &str = r#"const { workflow, step, agent, ask, stop } = T3;
+
+workflow(
+  "my-workflow",
+  { version: 1, payload: Schema.Struct({}) },
+  Effect.fn(function* () {
+    // yield* agent("first", { project: "/path/to/project", brief: "What to do." });
+  }),
+);
+"#;
+pub const FILE_NAME_PLACEHOLDER: &str = "release.ts";
+pub const BESIDE_THE_RUN: &str = "Beside the run";

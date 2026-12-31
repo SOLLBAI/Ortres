@@ -1,32 +1,130 @@
 {
-  "recordedFrom": "SnoozePresetsSettings.tsx + SettingsPanels.tsx + threadSettled.ts (S10, issue #4174)",
-  "recordedAt": "2026-12-30",
-  "now": { "year": 2024, "month": 1, "day": 1, "weekday": 1, "minuteOfDay": 600 },
-  "environmentId": "env-fixture",
-  "settings": {
-    "composerRichTextEnabled": true,
-    "sendShortcut": "enter",
-    "showSkillsInSlashMenu": true,
-    "followUpBehavior": "queue",
-    "sideThreadOpenTarget": "panel",
-    "toolCallVisibility": "showAll",
-    "screenReaderAnnouncements": "status",
-    "screenReaderWindowTitle": true,
-    "addProjectBaseDirectory": "",
-    "ghqCloneLayout": false,
-    "sidebarAutoSettleOnMerge": true,
-    "sidebarAutoSettleAfterDays": 7,
-    "sidebarAutoSettleKeepPullRequests": true,
-    "autoResumeLimitedThreads": false,
-    "snoozeLimitedThreads": true,
-    "textGenerationFallback": "local",
-    "responseStreamingMode": "turn",
-    "snoozePresets": [
-      { "kind": "after", "minutes": 60 },
-      { "kind": "after", "minutes": 180 },
-      { "kind": "at", "day": "today", "time": "18:00" },
-      { "kind": "at", "day": "tomorrow", "time": "09:00" },
-      { "kind": "at", "day": "monday", "time": "09:00" }
-    ]
+  "preferences": {
+    "timestampFormat": "24-hour"
+  },
+  "config": {
+    "environment": {
+      "environmentId": "env-local",
+      "label": "Studio",
+      "capabilities": {
+        "threadAutoSettlementScope": true
+      }
+    },
+    "providers": [
+      {
+        "instanceId": "codex",
+        "driver": "codex",
+        "displayName": "Codex",
+        "enabled": true,
+        "installed": true,
+        "status": "ready",
+        "supportsTextGeneration": true,
+        "models": [
+          {
+            "slug": "gpt-6",
+            "name": "GPT-6",
+            "isDefault": true,
+            "capabilities": {
+              "optionDescriptors": [
+                {
+                  "id": "reasoningEffort",
+                  "label": "Effort",
+                  "type": "select",
+                  "options": [
+                    {
+                      "id": "low",
+                      "label": "Low"
+                    },
+                    {
+                      "id": "medium",
+                      "label": "Medium",
+                      "isDefault": true
+                    },
+                    {
+                      "id": "high",
+                      "label": "High"
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "slug": "gpt-6-luna",
+            "name": "GPT-6 Luna",
+            "capabilities": {
+              "optionDescriptors": [
+                {
+                  "id": "reasoningEffort",
+                  "label": "Effort",
+                  "type": "select",
+                  "options": [
+                    {
+                      "id": "low",
+                      "label": "Low"
+                    },
+                    {
+                      "id": "medium",
+                      "label": "Medium",
+                      "isDefault": true
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      {
+        "instanceId": "kiro",
+        "driver": "kiro",
+        "displayName": "Kiro",
+        "enabled": true,
+        "installed": true,
+        "status": "ready",
+        "supportsTextGeneration": false,
+        "models": [
+          {
+            "slug": "auto",
+            "name": "Auto"
+          }
+        ]
+      }
+    ],
+    "settings": {
+      "defaultRuntimeMode": "auto",
+      "sidebarAutoSettleAfterDays": 14,
+      "snoozeLimitedThreads": true,
+      "snoozePresets": [
+        {
+          "kind": "after",
+          "minutes": 60
+        },
+        {
+          "kind": "after",
+          "minutes": 180
+        },
+        {
+          "kind": "at",
+          "day": "today",
+          "time": "18:00"
+        },
+        {
+          "kind": "at",
+          "day": "tomorrow",
+          "time": "09:00"
+        },
+        {
+          "kind": "at",
+          "day": "monday",
+          "time": "09:00"
+        },
+        {
+          "kind": "at",
+          "day": "today",
+          "time": "09:00"
+        }
+      ]
+    }
   }
 }

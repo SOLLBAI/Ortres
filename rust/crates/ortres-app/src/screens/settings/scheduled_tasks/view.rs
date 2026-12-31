@@ -1,517 +1,659 @@
 //! The Scheduled tasks page, built from the shared settings controls.
 
-use gpui_kit::component::IconName;
-use gpui_kit::component::input::InputState;
-use gpui_kit::*;
-use serde_json::json;
+use std::sync::Arc;
 
-use super::{
-    EditorMode, LoadState, OnMutation, Schedule, ScheduledTask, ScheduledTasksModel, copy,
-    schedule_label, weekday_short_label,
+use gpui_kit::component::IconName;
+use gpui_kit::component::input::{InputState, TextareaState};
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use super::{Draft, Filter, copy};
+use crate::data::{DataError, ORCHESTRATION_OPERATE};
+use crate::live::commands::{Question, ask, now_ms, reason, twelve_hour};
+use crate::live::{self, Live};
+use crate::screens::settings::connected::{
+    Form, Notice, ServerState, TextField, flag, holds_scope, list, ready_config, text,
 };
+use crate::screens::settings::fields::Page;
+use crate::screens::settings::model_choice::ModelChoice;
+use crate::screens::worktrees::base_branch::{BaseBranchEvent, BaseBranchPicker};
 use crate::theme::Theme;
 use crate::ui::{
-    ActionMenu, AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Dialog,
-    InputField, InputSize, SettingsGroup, SettingsPageContainer, SettingsRow, SettingsSection,
-    SettingsSectionVariant, Switch,
+    ActionMenu, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Dialog, InputField,
+    InputSize, Select, SelectOption, SettingsPageContainer, SettingsRow, SettingsSection,
+    SettingsSectionVariant, Switch, TextareaField,
 };
 
-/// The text fields of the open editor.
-#[derive(Clone)]
-struct Fields {
-    title: Entity<InputState>,
-    prompt: Entity<InputState>,
-    interval: Entity<InputState>,
-    time: Entity<InputState>,
-    run_at: Entity<InputState>,
+const DAYS: [(u64, &str); 7] = [
+    (1, "Mo"),
+    (2, "Tu"),
+    (3, "We"),
+    (4, "Th"),
+    (5, "Fr"),
+    (6, "Sa"),
+    (0, "Su"),
+];
+
+/// The open dialog.
+enum Open {
+    Editor {
+        draft: Box<Draft>,
+        /// Rows are keyed by it, so that a removed filter does not leave its text to the next.
+        removed: usize,
+        base: Option<(Entity<BaseBranchPicker>, Subscription)>,
+    },
+    Deliveries {
+        task: Value,
+        deliveries: Option<Vec<Value>>,
+        selected: Option<Value>,
+        /// A delivery was asked for and has not arrived.
+        waiting: bool,
+        error: Option<String>,
+    },
 }
 
 pub struct ScheduledTasksScreen {
-    theme: Theme,
-    model: ScheduledTasksModel,
-    on_mutation: OnMutation,
-    fields: Option<Fields>,
-    /// Why the last save did nothing.
-    error: Option<&'static str>,
-    deleting: Option<String>,
+    /// The data of the pictures; the running app reads the server.
+    recorded: Option<Value>,
+    tasks: Option<Vec<Value>>,
+    failed: Option<String>,
+    stream: Option<Task<()>>,
+    /// `None` shows the tasks of every project.
+    project: Option<String>,
+    open: Option<Open>,
+    form: Form,
+    notice: Option<Notice>,
+    saving: bool,
+    copied: bool,
+    prompt: Option<Entity<TextareaState>>,
+    _live: Subscription,
+}
+
+impl Page for ScheduledTasksScreen {
+    fn form(&mut self) -> &mut Form {
+        &mut self.form
+    }
+
+    fn tell(&mut self, notice: Notice) {
+        self.notice = Some(notice);
+    }
 }
 
 fn run_status(status: &str) -> Option<(&'static str, BadgeVariant)> {
     match status {
-        "running" => Some((copy::RUNNING, BadgeVariant::Secondary)),
+        "running" => Some((copy::RUNNING, BadgeVariant::Info)),
         "succeeded" => Some((copy::SUCCEEDED, BadgeVariant::Success)),
-        "failed" => Some((copy::FAILED, BadgeVariant::Destructive)),
+        "failed" => Some((copy::FAILED, BadgeVariant::Error)),
         _ => None,
     }
 }
 
-/// The line under a task: when it runs, then whether it is waiting to.
-pub(super) fn status_line(task: &ScheduledTask) -> String {
-    let state = if !task.enabled {
-        copy::PAUSED
-    } else if task.schedule == Schedule::Webhook {
-        copy::LISTENING
-    } else {
-        copy::NOT_SCHEDULED
-    };
-    let schedule = match &task.schedule {
-        Schedule::Once { run_at } => schedule_label(
-            &Schedule::Once {
-                run_at: run_at.replace('T', " "),
-            },
-            None,
-        ),
-        schedule => schedule_label(schedule, None),
-    };
-    format!("{schedule} · {state}")
-}
-
 impl ScheduledTasksScreen {
-    pub fn new(theme: Theme, model: ScheduledTasksModel, on_mutation: OnMutation) -> Self {
-        Self {
-            theme,
-            model,
-            on_mutation,
-            fields: None,
-            error: None,
-            deleting: None,
-        }
-    }
-
-    pub fn model(&self) -> &ScheduledTasksModel {
-        &self.model
-    }
-
-    fn button(
-        &self,
-        id: impl Into<SharedString>,
-        label: &'static str,
-        variant: ButtonVariant,
-        on_click: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        Button::new(id)
-            .label(label)
-            .variant(variant)
-            .size(ButtonSize::Xs)
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                on_click(this, window, cx);
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        let mut screen = Self {
+            recorded: None,
+            tasks: None,
+            failed: None,
+            stream: None,
+            project: None,
+            open: None,
+            form: Form::default(),
+            notice: None,
+            saving: false,
+            copied: false,
+            prompt: None,
+            _live: cx.observe_global::<Live>(|this, cx| {
+                this.follow(cx);
                 cx.notify();
-            }))
-    }
-
-    fn open_editor(&mut self, id: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
-        match id {
-            Some(id) => self.model.open_edit(id),
-            None => self.model.open_new(),
-        }
-        let mut field = |value: &str, placeholder: &'static str| {
-            let value = value.to_owned();
-            cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(placeholder)
-                    .default_value(value)
-            })
+            }),
         };
-        self.fields = Some(Fields {
-            title: field(&self.model.draft_title, copy::NAME_PLACEHOLDER),
-            prompt: field(&self.model.draft_prompt, copy::PROMPT_PLACEHOLDER),
-            interval: field(&self.model.draft_interval_minutes, ""),
-            time: field(&self.model.draft_time_of_day, ""),
-            run_at: field(&self.model.draft_run_at, ""),
-        });
-        self.error = None;
+        screen.follow(cx);
+        screen
     }
 
-    fn close_editor(&mut self) {
-        self.model.editor = EditorMode::Closed;
-        self.fields = None;
-        self.error = None;
+    pub fn recorded(cx: &mut Context<Self>) -> Self {
+        let recorded: Value =
+            serde_json::from_str(include_str!("fixture.json")).unwrap_or_default();
+        let mut screen = Self::new(cx);
+        screen.tasks = Some(list(&recorded, "tasks").to_vec());
+        screen.recorded = Some(recorded);
+        screen
+    }
+
+    /// The dialog on the recorded webhook task, for its test.
+    pub fn open_recorded(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self.tasks.as_ref().and_then(|tasks| tasks.last().cloned());
+        self.edit(task.as_ref(), window, cx);
+    }
+
+    /// Follows the server's list while it is connected.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        if self.recorded.is_some() || self.stream.is_some() || ready_config(cx).is_none() {
+            return;
+        }
+        self.stream = Some(live::follow(
+            cx,
+            "scheduledTasks.subscribe",
+            json!({}),
+            |this: &mut Self, value, cx| {
+                this.tasks = Some(list(&value, "tasks").to_vec());
+                this.failed = None;
+                cx.notify();
+            },
+            |this, error: Option<DataError>, cx| {
+                this.stream = None;
+                this.failed = error.map(|error| reason(&error));
+                cx.notify();
+            },
+        ));
+    }
+
+    fn config(&self, cx: &App) -> Option<Arc<Value>> {
+        match &self.recorded {
+            Some(recorded) => Some(Arc::new(recorded["config"].clone())),
+            None => ready_config(cx),
+        }
+    }
+
+    fn projects(&self, cx: &App) -> Vec<Value> {
+        if let Some(recorded) = &self.recorded {
+            return list(recorded, "projects").to_vec();
+        }
+        let shell = Live::get(cx).and_then(Live::shell);
+        let snapshot = shell.as_ref().and_then(|shell| shell.snapshot.as_ref());
+        snapshot
+            .map(|snapshot| {
+                let rows = snapshot.projects.iter();
+                rows.map(|row| row.value().clone()).collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The threads of a project that a task can move to, the latest first.
+    fn threads(project_id: &str, cx: &App) -> Vec<(String, String)> {
+        let shell = Live::get(cx).and_then(Live::shell);
+        let snapshot = shell.as_ref().and_then(|shell| shell.snapshot.as_ref());
+        let Some(snapshot) = snapshot else {
+            return Vec::new();
+        };
+        let mut threads: Vec<_> = snapshot
+            .threads
+            .iter()
+            .filter(|thread| thread.str("projectId") == Some(project_id))
+            .filter(|thread| thread.str("archivedAt").is_none())
+            .filter(|thread| {
+                let lineage = thread.get("lineage");
+                let relation = lineage.and_then(|it| it.get("relationshipToParent")?.as_str());
+                !matches!(relation, Some("side_chat" | "subagent"))
+            })
+            .collect();
+        threads.sort_by(|one, two| two.str("updatedAt").cmp(&one.str("updatedAt")));
+        let named = |thread: &&ortres_client::store::Row| {
+            let title = thread.str("title").unwrap_or_default();
+            (thread.id().to_owned(), title.to_owned())
+        };
+        threads.iter().map(named).collect()
+    }
+
+    fn can_operate(&self, cx: &App) -> bool {
+        self.recorded.is_some() || holds_scope(ORCHESTRATION_OPERATE, cx)
+    }
+
+    fn act(&mut self, method: &'static str, payload: Value, cx: &mut Context<Self>) {
+        live::call(cx, method, payload, |this: &mut Self, answer, cx| {
+            if let Err(error) = answer {
+                this.notice = Some(Notice::error(copy::NOT_UPDATED, reason(&error)));
+                cx.notify();
+            }
+        });
+    }
+
+    fn edit(&mut self, task: Option<&Value>, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = match task {
+            Some(task) => Draft::of(task),
+            None => {
+                let projects = self.projects(cx);
+                let open = |project: &&Value| text(project, "archivedAt").is_none();
+                let project = projects
+                    .iter()
+                    .filter(open)
+                    .find(|project| {
+                        let chosen = self.project.is_some()
+                            && text(project, "id") == self.project.as_deref();
+                        chosen || (self.project.is_none() && text(project, "pinnedAt").is_some())
+                    })
+                    .or_else(|| projects.iter().find(open));
+                let model = self
+                    .config(cx)
+                    .and_then(|config| {
+                        let configured = project
+                            .and_then(|project| {
+                                let id = text(project, "id")?;
+                                let held = &config["settings"]["projectSettingsOverrides"][id];
+                                held.get("defaultModelSelection")
+                                    .or_else(|| project.get("defaultModelSelection"))
+                                    .filter(|it| it.is_object())
+                                    .cloned()
+                            })
+                            .or_else(|| {
+                                let inherited = &config["settings"]["defaultModelSelection"];
+                                inherited.is_object().then(|| inherited.clone())
+                            });
+                        crate::screens::thread::composer::model::catalog::starting_selection(
+                            &config,
+                            configured.as_ref(),
+                        )
+                    })
+                    .unwrap_or_default();
+                let id = project.and_then(|project| text(project, "id"));
+                Draft::new(id.unwrap_or_default().to_owned(), model)
+            }
+        };
+        self.form.forget("task-");
+        self.prompt = None;
+        self.copied = false;
+        self.saving = false;
+        self.notice = None;
+        self.open = Some(Open::Editor {
+            draft: Box::new(draft),
+            removed: 0,
+            base: None,
+        });
+        self.refresh_base(window, cx);
+        cx.notify();
+    }
+
+    /// The picker of the base branch belongs to the draft's project.
+    fn refresh_base(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let projects = self.projects(cx);
+        let recorded = self.recorded.is_some();
+        let Some(Open::Editor { draft, base, .. }) = &mut self.open else {
+            return;
+        };
+        let cwd = projects
+            .iter()
+            .find(|project| text(project, "id") == Some(&draft.project_id))
+            .and_then(|project| text(project, "workspaceRoot"))
+            .map(str::to_owned)
+            .filter(|_| !recorded);
+        let (branch, from_origin) = (draft.base_ref.clone(), draft.from_origin);
+        let picker = cx.new(|cx| BaseBranchPicker::new(cwd.clone(), branch, from_origin, cx));
+        let picked = cx.subscribe(&picker, |this: &mut Self, _, event, cx| {
+            if let Some(Open::Editor { draft, .. }) = &mut this.open {
+                match event {
+                    BaseBranchEvent::Branch(branch) => draft.base_ref.clone_from(branch),
+                    BaseBranchEvent::FromRemote(from) => draft.from_origin = *from,
+                }
+                cx.notify();
+            }
+        });
+        *base = Some((picker, picked));
+        // Without a branch of its own the task starts from the repository's default one.
+        if let (Some(cwd), true) = (cwd, draft.base_ref.is_empty()) {
+            let request = json!({ "cwd": cwd, "limit": 100 });
+            live::call(
+                cx,
+                "vcs.listRefs",
+                request,
+                |this: &mut Self, answer, cx| {
+                    let Ok(answer) = answer else {
+                        return;
+                    };
+                    let refs = list(&answer, "refs");
+                    let found = ["isDefault", "current"]
+                        .iter()
+                        .find_map(|key| refs.iter().find(|item| flag(item, key) == Some(true)))
+                        .and_then(|item| text(item, "name"));
+                    if let (Some(Open::Editor { draft, .. }), Some(name)) = (&mut this.open, found)
+                        && draft.base_ref.is_empty()
+                    {
+                        draft.base_ref = name.to_owned();
+                        let refreshed = draft.base_ref.clone();
+                        this.reshow_base(refreshed, cx);
+                    }
+                },
+            );
+        }
+    }
+
+    fn reshow_base(&mut self, branch: String, cx: &mut Context<Self>) {
+        let projects = self.projects(cx);
+        let Some(Open::Editor { draft, base, .. }) = &mut self.open else {
+            return;
+        };
+        let cwd = projects
+            .iter()
+            .find(|project| text(project, "id") == Some(&draft.project_id))
+            .and_then(|project| text(project, "workspaceRoot"))
+            .map(str::to_owned);
+        let from_origin = draft.from_origin;
+        let picker = cx.new(|cx| BaseBranchPicker::new(cwd, branch, from_origin, cx));
+        let picked = cx.subscribe(&picker, |this: &mut Self, _, event, cx| {
+            if let Some(Open::Editor { draft, .. }) = &mut this.open {
+                match event {
+                    BaseBranchEvent::Branch(branch) => draft.base_ref.clone_from(branch),
+                    BaseBranchEvent::FromRemote(from) => draft.from_origin = *from,
+                }
+                cx.notify();
+            }
+        });
+        *base = Some((picker, picked));
+        cx.notify();
+    }
+
+    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Draft)) {
+        if let Some(Open::Editor { draft, .. }) = &mut self.open {
+            change(draft);
+            cx.notify();
+        }
+    }
+
+    /// Takes over the text of the fields.
+    fn collect(&mut self, cx: &App) {
+        let Some(Open::Editor { draft, removed, .. }) = &mut self.open else {
+            return;
+        };
+        let form = &self.form;
+        let read = |key: &str, into: &mut String| {
+            if form.has(key) {
+                *into = form.value(key, cx);
+            }
+        };
+        read("task-title", &mut draft.title);
+        if let Some(prompt) = &self.prompt {
+            draft.prompt = prompt.read(cx).value().to_string();
+        }
+        read("task-minutes", &mut draft.minutes);
+        read("task-time", &mut draft.time);
+        read("task-run-at", &mut draft.run_at);
+        read("task-checkout", &mut draft.checkout);
+        for (index, filter) in draft.filters.iter_mut().enumerate() {
+            read(&format!("task-path-{removed}-{index}"), &mut filter.path);
+            read(&format!("task-value-{removed}-{index}"), &mut filter.value);
+        }
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
-        let Some(fields) = &self.fields else {
+        if self.saving || !self.can_operate(cx) {
+            return;
+        }
+        self.collect(cx);
+        let Some(Open::Editor { draft, .. }) = &self.open else {
             return;
         };
-        let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
-        self.model.draft_title = text(&fields.title);
-        self.model.draft_prompt = text(&fields.prompt);
-        self.model.draft_interval_minutes = text(&fields.interval);
-        self.model.draft_time_of_day = text(&fields.time);
-        self.model.draft_run_at = text(&fields.run_at);
-        if self.model.draft_title.trim().is_empty() || self.model.draft_prompt.trim().is_empty() {
-            self.error = Some(copy::INCOMPLETE);
-        } else if self.model.schedule_from_draft().is_none() {
-            self.error = Some(if self.model.draft_mode == "interval" {
-                copy::INTERVAL_TOO_SHORT
-            } else {
-                copy::INCOMPLETE
-            });
-        } else {
-            self.model
-                .mutate(json!({ "type": "saveDraft" }), &self.on_mutation);
-            self.close_editor();
+        match draft.upsert() {
+            Err((title, detail)) => self.notice = Some(Notice::error(title, detail)),
+            Ok(input) => {
+                self.saving = true;
+                self.notice = None;
+                live::call(
+                    cx,
+                    "scheduledTasks.upsert",
+                    input,
+                    |this: &mut Self, answer, cx| {
+                        this.saving = false;
+                        match answer {
+                            Ok(_) => this.open = None,
+                            Err(error) => {
+                                let notice = Notice::error(copy::NOT_SAVED, reason(&error));
+                                this.notice = Some(notice);
+                            }
+                        }
+                        cx.notify();
+                    },
+                );
+            }
         }
+        cx.notify();
     }
 
-    fn task_row(&self, task: &ScheduledTask, cx: &mut Context<Self>) -> SettingsRow {
-        let disabled = !self.model.can_mutate();
-        let id = task.id.clone();
-        let toggle = Switch::new(format!("task-enabled-{id}"))
-            .checked(task.enabled)
-            .disabled(disabled)
-            .aria_label(copy::ENABLE_TASK.replace("{title}", &task.title))
-            .on_change(cx.listener(move |this, _: &bool, _: &mut Window, cx| {
-                this.model.mutate(
-                    json!({ "type": "togglePause", "id": id }),
-                    &this.on_mutation,
-                );
-                cx.notify();
-            }));
-        let screen = cx.entity().downgrade();
-        let id = task.id.clone();
-        let edit = {
-            let screen = screen.clone();
-            let id = id.clone();
-            move |window: &mut Window, cx: &mut App| {
-                let _ = screen.update(cx, |this, cx| {
-                    this.open_editor(Some(&id), window, cx);
+    fn deliveries(&mut self, task: Value, cx: &mut Context<Self>) {
+        let request = json!({ "id": task["id"], "acceptAnyOutcome": true });
+        self.open = Some(Open::Deliveries {
+            task,
+            deliveries: None,
+            selected: None,
+            waiting: false,
+            error: None,
+        });
+        live::call(
+            cx,
+            "scheduledTasks.listWebhookDeliveries",
+            request,
+            |this: &mut Self, answer, cx| {
+                if let Some(Open::Deliveries {
+                    deliveries, error, ..
+                }) = &mut this.open
+                {
+                    match answer {
+                        Ok(answer) => *deliveries = Some(list(&answer, "deliveries").to_vec()),
+                        Err(failed) => *error = Some(reason(&failed)),
+                    }
                     cx.notify();
-                });
-            }
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn delivery(&mut self, id: Value, cx: &mut Context<Self>) {
+        let Some(Open::Deliveries { task, waiting, .. }) = &mut self.open else {
+            return;
         };
+        *waiting = true;
+        let request = json!({ "id": task["id"], "deliveryId": id, "acceptAnyOutcome": true });
+        live::call(
+            cx,
+            "scheduledTasks.getWebhookDelivery",
+            request,
+            |this: &mut Self, answer, cx| {
+                if let Some(Open::Deliveries {
+                    selected,
+                    waiting,
+                    error,
+                    ..
+                }) = &mut this.open
+                {
+                    *waiting = false;
+                    match answer {
+                        Ok(answer) => *selected = Some(answer["delivery"].clone()),
+                        Err(failed) => *error = Some(reason(&failed)),
+                    }
+                    cx.notify();
+                }
+            },
+        );
+        cx.notify();
+    }
+
+    fn row(&self, task: &Value, cx: &mut Context<Self>) -> SettingsRow {
+        let id = text(task, "id").unwrap_or_default().to_owned();
+        let title = text(task, "title").unwrap_or_default().to_owned();
+        let disabled = !self.can_operate(cx);
+        let preferences = Live::get(cx)
+            .map(|live| live.preferences().values().clone())
+            .unwrap_or_default();
+        let status = super::status_line(task, now_ms(), twelve_hour(&preferences));
+        let task_id = id.clone();
+        let toggle = Switch::new(format!("task-switch-{id}"))
+            .checked(flag(task, "enabled") == Some(true))
+            .disabled(disabled)
+            .aria_label(copy::ENABLE_TASK.replace("{title}", &title))
+            .on_change(
+                cx.listener(move |this, enabled: &bool, _: &mut Window, cx| {
+                    let payload = json!({ "id": task_id, "enabled": enabled });
+                    this.act("scheduledTasks.setEnabled", payload, cx);
+                }),
+            );
+        let screen = cx.weak_entity();
+        let (edit_screen, edited) = (screen.clone(), task.clone());
         let mut menu = ActionMenu::new(
             SharedString::from(format!("task-actions-{id}")),
-            copy::ACTIONS_FOR.replace("{title}", &task.title),
+            copy::ACTIONS_FOR.replace("{title}", &title),
         )
         .disabled(disabled)
-        .item(copy::EDIT, edit);
-        if task.schedule != Schedule::Webhook {
-            let screen = screen.clone();
-            let id = id.clone();
+        .item(copy::EDIT, move |window, cx| {
+            let _ = edit_screen.update(cx, |this, cx| this.edit(Some(&edited), window, cx));
+        });
+        if text(&task["schedule"], "type") == Some("webhook") {
+            let (screen, task) = (screen.clone(), task.clone());
+            menu = menu.item(copy::DELIVERIES, move |_, cx| {
+                let task = task.clone();
+                let _ = screen.update(cx, |this, cx| this.deliveries(task, cx));
+            });
+        } else {
+            let (screen, id) = (screen.clone(), id.clone());
             menu = menu.item(copy::RUN_NOW, move |_, cx| {
+                let payload = json!({ "id": id });
                 let _ = screen.update(cx, |this, cx| {
-                    this.model
-                        .mutate(json!({ "type": "runNow", "id": id }), &this.on_mutation);
-                    cx.notify();
+                    this.act("scheduledTasks.runNow", payload, cx);
                 });
             });
         }
-        menu = menu.item(copy::DELETE_TASK, move |_, cx| {
-            let _ = screen.update(cx, |this, cx| {
-                this.deleting = Some(id.clone());
-                cx.notify();
+        let question = Question {
+            title: copy::DELETE_TITLE.replace("{title}", &title).into(),
+            description: copy::CANNOT_UNDO.into(),
+            confirm: copy::DELETE_TASK.into(),
+            destructive: true,
+        };
+        let deleted = id.clone();
+        menu = menu.item(copy::DELETE_TASK, move |window, cx| {
+            let (screen, id) = (screen.clone(), deleted.clone());
+            ask(window, cx, question.clone(), move |_, cx| {
+                let payload = json!({ "id": id });
+                let _ = screen.update(cx, |this, cx| {
+                    this.act("scheduledTasks.delete", payload, cx);
+                });
             });
         });
-        let mut row = SettingsRow::new(format!("task-row-{}", task.id), task.title.clone())
-            .description(task.prompt.clone())
-            .status(status_line(task))
-            .control(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(toggle)
-                    .child(menu),
-            );
-        if let Some((label, variant)) = task.last_run_status.as_deref().and_then(run_status) {
+        let mut control = div().flex().items_center().gap_2();
+        if let Some(thread) = text(task, "threadId")
+            && text(task, "threadMode") != Some("new_thread")
+        {
+            let thread = thread.to_owned();
+            let environment = self.config(cx).and_then(|config| {
+                text(&config["environment"], "environmentId").map(str::to_owned)
+            });
+            if let Some(environment) = environment {
+                control = control.child(
+                    Button::new(format!("task-thread-{id}"))
+                        .label(copy::OPEN_THREAD)
+                        .variant(ButtonVariant::Link)
+                        .size(ButtonSize::Xs)
+                        .on_click(move |_, _, cx| {
+                            crate::shell::navigate(format!("/{environment}/{thread}"), cx);
+                        }),
+                );
+            }
+        }
+        let mut row = SettingsRow::new(format!("task-{id}"), title)
+            .status(status)
+            .control(control.child(toggle).child(menu));
+        if let Some((label, variant)) = text(task, "lastRunStatus").and_then(run_status) {
             row = row.title_suffix(
-                Badge::new(SharedString::from(format!("task-last-{}", task.id)), label)
-                    .variant(variant),
+                Badge::new(SharedString::from(format!("task-run-{id}")), label).variant(variant),
             );
         }
         row
     }
 
-    fn tasks(&self, cx: &mut Context<Self>) -> SettingsGroup {
-        let notice = |title: &'static str, description: Option<String>| {
-            let row = SettingsRow::new("scheduled-notice", title);
-            match description {
-                Some(description) => row.description(description),
-                None => row,
-            }
-        };
-        let group = SettingsGroup::new("scheduled-list");
-        match self.model.state {
-            LoadState::Loading => group.child(notice(copy::LOADING_TASKS, None)),
-            LoadState::Failed => group.child(notice(copy::COULD_NOT_LOAD, None)),
-            LoadState::Disconnected => group.child(notice(
-                copy::ENV_DISCONNECTED,
-                Some(copy::RECONNECT_ENV.replace("{label}", &self.model.environment_label)),
-            )),
-            LoadState::NoPermission => group.child(notice(copy::TASK_UNAVAILABLE, None)),
-            LoadState::Ready if self.model.tasks.is_empty() => group.child(notice(
-                copy::NO_TASKS,
-                Some(copy::NO_TASKS_MATCH.to_owned()),
-            )),
-            LoadState::Ready => self
-                .model
-                .visible_tasks()
-                .iter()
-                .fold(group, |group, task| group.child(self.task_row(task, cx))),
-        }
-    }
-
-    fn field(&self, label: &'static str, id: &'static str, input: &Entity<InputState>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap_1p5()
-            .child(div().text_xs().child(label))
-            .child(
-                InputField::new(id, input.clone())
-                    .size(InputSize::Sm)
-                    .aria_label(label),
-            )
-    }
-
-    /// One of several buttons of which the picked one is filled.
-    fn pick(
-        &self,
-        id: String,
-        label: &'static str,
-        picked: bool,
-        on_click: impl Fn(&mut Self) + 'static,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        let variant = if picked {
-            ButtonVariant::Default
-        } else {
-            ButtonVariant::Outline
-        };
-        self.button(
-            SharedString::from(id),
-            label,
-            variant,
-            move |this, _, _| on_click(this),
+    fn list_section(&mut self, window: &mut Window, cx: &mut Context<Self>) -> SettingsSection {
+        let projects = self.projects(cx);
+        let options: Vec<SelectOption> = std::iter::once(SelectOption::new("", copy::ALL_PROJECTS))
+            .chain(projects.iter().filter_map(|project| {
+                let id = text(project, "id")?.to_owned();
+                Some(SelectOption::new(id, text(project, "title")?.to_owned()))
+            }))
+            .collect();
+        let filter = self.form.select(
+            "shown",
+            options,
+            self.project.as_deref().unwrap_or_default(),
+            window,
             cx,
-        )
-    }
-
-    fn schedule_fields(&self, fields: &Fields, cx: &mut Context<Self>) -> Div {
-        let mode = self.model.draft_mode.clone();
-        let mut types = div().flex().flex_wrap().gap_1();
-        for (value, label) in [
-            ("fixed", copy::AT_A_TIME),
-            ("once", copy::ONCE_LABEL),
-            ("interval", copy::EVERY_INTERVAL),
-            ("webhook", copy::ON_WEBHOOK),
-        ] {
-            types = types.child(self.pick(
-                format!("scheduled-type-{value}"),
-                label,
-                mode == value,
-                move |this| this.model.draft_mode = value.to_owned(),
-                cx,
-            ));
-        }
-        let schedule = div().flex().flex_col().gap_2().child(
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(div().text_xs().child(copy::SCHEDULE))
-                .child(types),
-        );
-        match mode.as_str() {
-            "once" => schedule.child(self.field(copy::RUN_AT, "scheduled-run-at", &fields.run_at)),
-            "interval" => schedule.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .text_xs()
-                    .child(copy::RUN_EVERY)
-                    .child(
-                        div().w(rems(6.0)).child(
-                            InputField::new("scheduled-interval", fields.interval.clone())
-                                .size(InputSize::Sm)
-                                .aria_label(copy::RUN_EVERY),
-                        ),
-                    )
-                    .child(copy::MINUTES),
-            ),
-            "fixed" => {
-                let mut days = div().flex().flex_wrap().gap_1();
-                for day in 0..7u8 {
-                    days = days.child(self.pick(
-                        format!("scheduled-day-{day}"),
-                        weekday_short_label(day),
-                        self.model.draft_weekdays.contains(&day),
-                        move |this| {
-                            let days = &mut this.model.draft_weekdays;
-                            if days.contains(&day) {
-                                days.retain(|other| *other != day);
-                            } else {
-                                days.push(day);
-                            }
-                        },
-                        cx,
-                    ));
-                }
-                schedule
-                    .child(self.field(copy::AT_A_TIME, "scheduled-time", &fields.time))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1p5()
-                            .child(div().text_xs().child(copy::DAYS_TO_RUN))
-                            .child(days),
-                    )
-            }
-            _ => schedule,
-        }
-    }
-
-    fn editor(&self, fields: Fields, cx: &mut Context<Self>) -> Dialog {
-        let editing = matches!(self.model.editor, EditorMode::Existing(_));
-        let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
-            if !*open {
-                this.close_editor();
+            |this: &mut Self, id, _, cx| {
+                this.project = Some(id).filter(|id| !id.is_empty());
                 cx.notify();
-            }
-        });
-        let enabled = Switch::new("scheduled-enabled")
-            .checked(self.model.draft_enabled)
-            .aria_label(copy::ENABLED)
-            .on_change(cx.listener(|this, next: &bool, _: &mut Window, cx| {
-                this.model.draft_enabled = *next;
-                cx.notify();
-            }));
-        let mut body = div()
-            .px_6()
-            .pb_4()
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(self.field(copy::NAME, "scheduled-title", &fields.title))
-            .child(self.field(copy::PROMPT, "scheduled-prompt", &fields.prompt))
-            .child(self.schedule_fields(&fields, cx))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_4()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .text_xs()
-                            .child(copy::ENABLED)
-                            .child(
-                                div()
-                                    .text_color(self.theme.colors.muted_foreground)
-                                    .child(copy::DISABLED_TASKS),
-                            ),
-                    )
-                    .child(enabled),
-            );
-        if let Some(error) = self.error {
-            body = body.child(
-                div()
-                    .text_xs()
-                    .text_color(self.theme.colors.destructive)
-                    .child(error),
-            );
-        }
-        let cancel = self.button(
-            "scheduled-cancel",
-            copy::CANCEL,
-            ButtonVariant::Outline,
-            |this, _, _| this.close_editor(),
-            cx,
-        );
-        let save = self.button(
-            "scheduled-save",
-            if editing {
-                copy::SAVE_TASK
-            } else {
-                copy::CREATE_TASK
             },
-            ButtonVariant::Default,
-            |this, _, cx| this.save(cx),
-            cx,
         );
-        Dialog::new("scheduled-editor")
-            .open(true)
-            .title(if editing {
-                copy::EDIT_TASK
-            } else {
-                copy::NEW_TASK
+        let add = Button::new("task-new")
+            .label(copy::NEW_TASK)
+            .icon(IconName::Plus)
+            .variant(ButtonVariant::GhostMuted)
+            .size(ButtonSize::Xs)
+            .disabled(!self.can_operate(cx))
+            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                this.edit(None, window, cx);
+            }));
+        let header = div()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(
+                div()
+                    .w(px(192.))
+                    .child(Select::new("task-project-filter", filter).aria_label(copy::PROJECT)),
+            )
+            .child(add);
+        let mut section = SettingsSection::new("scheduled-tasks", copy::TITLE)
+            .variant(SettingsSectionVariant::Plain)
+            .header_action(header);
+        let Some(tasks) = &self.tasks else {
+            return match &self.failed {
+                Some(error) => section.child(
+                    SettingsRow::new("tasks-failed", copy::COULD_NOT_LOAD)
+                        .description(error.clone()),
+                ),
+                None => section.child(SettingsRow::new("tasks-loading", copy::LOADING_TASKS)),
+            };
+        };
+        let shown: Vec<&Value> = tasks
+            .iter()
+            .filter(|task| {
+                self.project.is_none() || text(task, "projectId") == self.project.as_deref()
             })
-            .on_open_change(move |open, window, cx| close(&open, window, cx))
-            .child(body)
-            .footer(div().flex().justify_end().gap_2().child(cancel).child(save))
-    }
-
-    fn delete_dialog(&self, task: &ScheduledTask, cx: &mut Context<Self>) -> AlertDialog {
-        let id = task.id.clone();
-        let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
-            if !*open {
-                this.deleting = None;
-                cx.notify();
-            }
-        });
-        let confirm = cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-            this.model
-                .mutate(json!({ "type": "deleteTask", "id": id }), &this.on_mutation);
-            this.deleting = None;
-            cx.notify();
-        });
-        AlertDialog::new("scheduled-delete")
-            .open(true)
-            .title(copy::DELETE_TITLE.replace("{title}", &task.title))
-            .description(copy::CANNOT_UNDO)
-            .cancel_label(copy::CANCEL)
-            .confirm_label(copy::DELETE_TASK)
-            .destructive(true)
-            .on_open_change(move |open, window, cx| close(&open, window, cx))
-            .on_confirm(confirm)
+            .collect();
+        if shown.is_empty() {
+            return section.child(
+                SettingsRow::new("tasks-none", copy::NO_TASKS).description(copy::NO_TASKS_MATCH),
+            );
+        }
+        for task in shown {
+            section = section.child(self.row(task, cx));
+        }
+        section
     }
 }
 
+mod dialogs;
+
 impl Render for ScheduledTasksScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let new_task = self
-            .button(
-                "scheduled-new",
-                copy::NEW_TASK,
-                ButtonVariant::GhostMuted,
-                |this, window, cx| this.open_editor(None, window, cx),
-                cx,
-            )
-            .icon(IconName::Plus)
-            .disabled(!self.model.can_mutate());
-        let page = SettingsPageContainer::new("settings-scheduled-tasks-page").child(
-            SettingsSection::new("scheduled-tasks", copy::TITLE)
-                .variant(SettingsSectionVariant::Plain)
-                .header_action(new_task)
-                .child(self.tasks(cx)),
-        );
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let mut page = SettingsPageContainer::new("settings-scheduled-tasks-page");
+        let state = ServerState::read(cx);
+        let blocked = state.notice().filter(|_| self.recorded.is_none());
+        if let (Some(notice), None) = (&self.notice, &self.open) {
+            page = page.child(notice.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.notice = None;
+                cx.notify();
+            })));
+        }
+        page = match blocked {
+            Some(blocked) => page.child(blocked),
+            None => page.child(self.list_section(window, cx)),
+        };
         let mut root = div().relative().size_full().child(
             div()
                 .id("settings-scheduled-tasks")
                 .size_full()
                 .overflow_y_scroll()
-                .bg(self.theme.colors.background)
-                .text_color(self.theme.colors.foreground)
+                .bg(theme.colors.background)
+                .text_color(theme.colors.foreground)
                 .child(page),
         );
-        if let Some(fields) = self.fields.clone() {
-            root = root.child(self.editor(fields, cx));
-        }
-        let deleting = self
-            .model
-            .tasks
-            .iter()
-            .find(|task| Some(&task.id) == self.deleting.as_ref());
-        if let Some(task) = deleting {
-            let task = task.clone();
-            root = root.child(self.delete_dialog(&task, cx));
+        if let Some(dialog) = self.dialog(window, cx) {
+            root = root.child(dialog);
         }
         root
     }

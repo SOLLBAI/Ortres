@@ -1,10 +1,15 @@
 //! Settings → Projects copy strings, verbatim from the web project settings components.
 
 pub const PROJECT: &str = "Project";
+pub const CHOOSE_PROJECT: &str =
+    "Choose a project to manage its name, icon, checkouts and actions.";
 pub const NAME: &str = "Name";
 pub const NAME_DESCRIPTION: &str =
     "The shared name for this project group in the sidebar and thread lists.";
 pub const PROJECT_NAME: &str = "Project name";
+pub const RESET_NAME: &str = "Reset project name to default";
+pub const EMPTY_TITLE: &str = "Project title cannot be empty";
+pub const CANNOT_CHANGE: &str = "This connection cannot change this project.";
 pub const PROJECT_ICON: &str = "Project icon";
 pub const RESET_ICON: &str = "Reset project icon to default";
 pub const AUTOMATIC: &str = "Automatic";
@@ -20,6 +25,7 @@ pub const ARCHIVED_DESCRIPTION: &str = "Hidden from project pickers. Threads and
 pub const NEW_THREADS: &str = "New threads";
 pub const MODEL: &str = "Model";
 pub const MODEL_DESCRIPTION: &str = "Model for new threads in this project.";
+pub const RESET_MODEL: &str = "Reset default model to default";
 pub const WORKSPACE: &str = "Workspace";
 pub const WORKSPACE_DESCRIPTION: &str = "Where new threads in this project start.";
 pub const DEFAULT_WORKSPACE: &str = "Default workspace";
@@ -28,6 +34,9 @@ pub const NEW_WORKTREE: &str = "New worktree";
 pub const ACTIONS: &str = "Actions";
 pub const ACTIONS_DESCRIPTION: &str =
     "Commands that run in this project's checkout or its worktree, with optional shortcuts.";
+pub const ADD_ACTION: &str = "Add action";
+pub const EDIT: &str = "Edit";
+pub const IMPORT_FROM: &str = "Import from t3.json";
 pub const REPOSITORIES: &str = "Repositories";
 pub const ADD_FOLDER: &str = "Add folder";
 pub const TRACK_DESCRIPTION: &str =
@@ -35,21 +44,38 @@ pub const TRACK_DESCRIPTION: &str =
 pub const FOLDER_PATH: &str = "Folder path";
 pub const FOLDER_PLACEHOLDER: &str = "/path/to/repository";
 pub const NO_FOLDERS: &str = "Repositories inside this folder are part of the project as soon as they are there. Add a folder to bring in one from somewhere else.";
-pub const GIT_REPOSITORY: &str = "Git repository";
-pub const FOLDER: &str = "Folder";
-pub const MISSING: &str = "Missing";
 pub const REMOVE: &str = "Remove";
 pub const REMOVE_FROM_PROJECT: &str = "Remove {name} from the project";
-pub const CHECKOUTS: &str = "Checkouts";
+pub const DANGER: &str = "Danger";
+pub const REMOVE_PROJECT: &str = "Remove project";
+pub const REMOVE_DESCRIPTION: &str =
+    "Deletes the project entry and its threads. Files on disk are not touched.";
+pub const THREADS_ARE_DELETED: &str =
+    "Those threads and any archived threads are deleted from Ortres. Provider sessions are kept.";
+pub const ARCHIVED_ARE_DELETED: &str =
+    "Any archived threads are deleted from Ortres. Provider sessions are kept.";
+pub const FILES_ARE_KEPT: &str = "This removes only the project entries, not the files on disk.";
 pub const CHOOSE_PROJECT_ICON: &str = "Choose project icon";
+pub const ICON_KINDS: &str = "Choose an icon, emoji, or monogram.";
+pub const EMOJI: &str = "Emoji";
+pub const MONOGRAM: &str = "Monogram";
+pub const ICON_TYPE: &str = "Icon type";
+pub const COLOR: &str = "Color";
+pub const LETTERS: &str = "Letters";
+pub const LETTERS_HELP: &str = "One or two letters or numbers.";
 pub const CUSTOM_EMOJI: &str = "Custom emoji";
 pub const EMOJI_PLACEHOLDER: &str = "Paste an emoji";
 pub const SAVE_ICON: &str = "Save icon";
 pub const CANCEL: &str = "Cancel";
 pub const NO_PROJECT: &str = "No project";
-pub const PROJECT_UNAVAILABLE: &str = "This project is no longer available.";
 pub const ADD_PROJECT: &str = "Add a project from the sidebar to configure it here.";
-pub const SHARED_PERMISSION: &str =
-    "Shared settings require permission to change every checkout in this group.";
-pub const LOADING: &str = "Loading…";
-pub const FAILED: &str = "An error occurred.";
+pub const FAILED_RENAME: &str = "Failed to rename project";
+pub const FAILED_ICON: &str = "Failed to update project icon";
+pub const FAILED_PIN: &str = "Failed to pin project";
+pub const FAILED_UNPIN: &str = "Failed to unpin project";
+pub const FAILED_ARCHIVE: &str = "Failed to archive project";
+pub const FAILED_UNARCHIVE: &str = "Failed to unarchive project";
+pub const FAILED_ADD_FOLDER: &str = "Failed to add folder";
+pub const FAILED_REMOVE_FOLDER: &str = "Failed to remove folder";
+pub const FAILED_REMOVE: &str = "Failed to remove project";
+pub const NOT_SAVED: &str = "Could not save the settings";

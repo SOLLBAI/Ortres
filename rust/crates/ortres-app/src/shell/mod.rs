@@ -34,10 +34,14 @@ use gpui_kit::base::{h_flex, v_flex};
 use gpui_kit::*;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use ortres_client::connection::ConnectionStatus;
+use serde_json::Value;
 
 use crate::live::Live;
+use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
+use crate::screens::settings::themes;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
@@ -64,8 +68,12 @@ pub struct Shell {
     focus_handle: FocusHandle,
     /// The view shown in each place (`main`, `sidebar`, `panel` and so on), with its key.
     views: HashMap<&'static str, (String, AnyView)>,
+    /// The file picker or content search over the page.
+    search: Option<(Entity<SearchScreen>, Subscription)>,
     connection: Option<ConnectionStatus>,
+    config: Option<Arc<Value>>,
     _live: Subscription,
+    _appearance: Subscription,
     _notifications: Entity<notifications::Coordinator>,
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
@@ -98,19 +106,41 @@ pub fn close_modal(cx: &mut App) {
     });
 }
 
+/// Paints the window with `theme`, after the current update.
+pub fn set_theme(theme: Theme, cx: &mut App) {
+    cx.defer(move |cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| shell.set_theme(theme, cx));
+        }
+    });
+}
+
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
         cx.set_global(OpenShell(this));
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
+        crate::screens::welcome::watch(cx);
         let live = cx.observe_global::<Live>(|shell, cx| {
             let connection = Live::get(cx).and_then(Live::connection);
             if shell.connection != connection {
                 shell.connection = connection;
                 cx.notify();
             }
+            // The server may publish the chosen theme.
+            let config = Live::get(cx).and_then(Live::server_config);
+            let same = match (&shell.config, &config) {
+                (Some(old), Some(new)) => old["environmentThemes"] == new["environmentThemes"],
+                (old, new) => old.is_none() && new.is_none(),
+            };
+            shell.config = config;
+            if !same {
+                themes::apply(cx);
+            }
         });
+        let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
         let notifications = notifications::start(window, cx);
         let updates = cx.new(updates::Updates::new);
         Self {
@@ -128,8 +158,11 @@ impl Shell {
             theme: Theme::light(),
             focus_handle,
             views: HashMap::new(),
+            search: None,
             connection: Live::get(cx).and_then(Live::connection),
+            config: Live::get(cx).and_then(Live::server_config),
             _live: live,
+            _appearance: appearance,
             _notifications: notifications,
             updates,
         }
@@ -242,7 +275,19 @@ impl Shell {
         cx.notify();
     }
 
+    /// Drops the query and the hash of the current route, which may hold a pairing code.
+    pub fn forget_query(&mut self) {
+        let path = Route::parse(self.route().pathname());
+        self.navigator.replace(path);
+    }
+
     pub fn navigate_to_screen(&mut self, screen_id: &str, cx: &mut Context<Self>) {
+        // Adding a project is a dialog over the page, as the web app's "New project".
+        if screen_id == "U7" {
+            self.close_menu(cx);
+            let start = crate::screens::add_project::Start::Folder;
+            return crate::screens::add_project::request(start, cx);
+        }
         let Some(spec) = registry::screen_by_id(screen_id) else {
             return;
         };
@@ -347,8 +392,10 @@ impl Shell {
             self.shortcut_context(),
             self.is_mac,
         ) {
-            let action = shortcuts::command_action(command);
-            self.perform_action(action, window, cx);
+            match search::mode_of(command) {
+                Some(mode) => self.toggle_search(mode, window, cx),
+                None => self.perform_action(shortcuts::command_action(command), window, cx),
+            }
         }
     }
 
@@ -361,7 +408,9 @@ impl Shell {
         match action {
             CommandAction::OpenScreen(screen_id) => self.navigate_to_screen(screen_id, cx),
             CommandAction::OpenOverlay(screen_id) => {
-                if screen_id == "U7" {
+                if screen_id == "D8" {
+                    self.toggle_search(SearchMode::Files, window, cx);
+                } else if screen_id == "U7" {
                     self.navigate_to_screen("U7", cx);
                 } else if screen_id == palette::SCREEN_ID {
                     self.open_menu = None;
@@ -400,6 +449,33 @@ impl Shell {
             CommandAction::CloseWindow => window.remove_window(),
             CommandAction::Noop => {}
         }
+    }
+
+    fn toggle_search(&mut self, mode: SearchMode, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.search.take();
+        if open.is_some_and(|(screen, _)| screen.read(cx).model().mode == mode) {
+            window.focus(&self.focus_handle, cx);
+            cx.notify();
+            return;
+        }
+        let main = self.views.get("main").map(|(_, view)| view.clone());
+        let path = self.route().pathname().to_owned();
+        let screen = search::overlay(self.theme.clone(), mode, main, &path, cx);
+        // Without a box to type in, the dialog itself takes the keys.
+        let focus = screen.read(cx).focus().clone();
+        window.focus(&focus, cx);
+        let events = cx.subscribe_in(&screen, window, |shell, _, event, window, cx| {
+            shell.search = None;
+            window.focus(&shell.focus_handle, cx);
+            if let SearchEvent::Open { path, line } = event {
+                let main = shell.views.get("main").map(|(_, view)| view.clone());
+                let at = shell.route().pathname().to_owned();
+                search::open_file(main, &at, path.clone(), *line, cx);
+            }
+            cx.notify();
+        });
+        self.search = Some((screen, events));
+        cx.notify();
     }
 
     fn open_web_overlay(&mut self, screen_id: &str, cx: &mut Context<Self>) {
@@ -912,7 +988,10 @@ impl Render for Shell {
         let shell_less = route.is_shell_less();
         let titlebar = self.render_titlebar(&theme, cx);
         let content = if shell_less {
-            self.render_placeholder_view(window, cx)
+            match registry::screen_for_route(&route) {
+                Some(spec) => (spec.render)(self, window, cx),
+                None => self.render_placeholder_view(window, cx),
+            }
         } else {
             let show_rail_sidebar = true;
             let show_sidebar = self.sidebar_open;
@@ -936,18 +1015,25 @@ impl Render for Shell {
         };
 
         let root = v_flex()
+            .relative()
             .size_full()
             .bg(theme.colors.background)
             .text_color(theme.colors.foreground)
             .text_size(theme.typography.interface_size)
             .id("shell-root")
+            .relative()
             .track_focus(&self.focus_handle)
             .on_key_down(cx.listener(Self::on_key_down));
-        if shell_less {
+        let search = self
+            .search
+            .as_ref()
+            .map(|(screen, _)| div().absolute().inset_0().child(screen.clone()));
+        let root = if shell_less {
             root.child(content)
         } else {
-            root.child(titlebar).child(content)
-        }
+            root.child(titlebar).child(content).children(search)
+        };
+        root.children(themes::overlay(cx))
     }
 }
 
@@ -960,14 +1046,11 @@ pub fn render_placeholder(
     shell.render_placeholder_view(window, cx)
 }
 
-/// Open the single application window with the shell, light or dark like the system.
+/// Open the single application window with the shell in the chosen theme.
 /// Applies the shell's `Theme` to GPUI Kit so the `crate::ui` controls in the
 /// title bar, rail and sidebar share the same tokens as the screens.
 pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
-    let theme = match cx.window_appearance() {
-        WindowAppearance::Dark | WindowAppearance::VibrantDark => Theme::dark(),
-        WindowAppearance::Light | WindowAppearance::VibrantLight => Theme::light(),
-    };
+    let theme = themes::Library::read(cx).theme();
     gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         let shell_theme = theme.clone();

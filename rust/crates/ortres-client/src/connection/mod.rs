@@ -10,6 +10,7 @@ mod endpoint;
 mod handle;
 mod http;
 mod monitor;
+mod pairing;
 mod preview_stream;
 mod rpc;
 mod session;
@@ -23,6 +24,7 @@ pub use device_stream::{
 pub use endpoint::EndpointError;
 pub use handle::{ChangeCallback, Connection, ConnectionOptions};
 pub use http::{EnvironmentHttp, HttpError};
+pub use pairing::{Paired, PairingError, PairingRequest, pair};
 pub use preview_stream::{
     Controller, HostNeed, PageDialog, PreviewControl, PreviewEvent, PreviewStream,
     PreviewStreamTarget, UploadError,

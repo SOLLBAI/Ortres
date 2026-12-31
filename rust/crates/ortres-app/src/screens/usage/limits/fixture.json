@@ -1,0 +1,248 @@
+{
+  "servers": [
+    {
+      "id": "local",
+      "label": "Workstation",
+      "config": {
+        "environment": {
+          "label": "Workstation",
+          "capabilities": {
+            "usageModelAliases": true
+          }
+        },
+        "settings": {
+          "usagePriceOverrides": {
+            "claude-opus-4-8": {
+              "inputCostPerMillionTokens": 5,
+              "outputCostPerMillionTokens": 25,
+              "cacheReadCostPerMillionTokens": 0.5
+            },
+            "local-coder": {
+              "inputCostPerMillionTokens": 0,
+              "outputCostPerMillionTokens": 0
+            }
+          },
+          "usageModelAliases": {
+            "gpt-5.5-preview": "gpt-5.5"
+          }
+        },
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated",
+              "email": "dev@example.com",
+              "label": "ChatGPT Pro"
+            },
+            "checkedAt": "2026-09-03T11:58:00.000Z",
+            "models": [],
+            "usageLimits": {
+              "checkedAt": "2026-09-03T11:58:00.000Z",
+              "windows": [
+                {
+                  "id": "five_hour",
+                  "kind": "session",
+                  "label": "Session",
+                  "usedPercent": 40,
+                  "resetsAt": "2026-09-03T14:00:00.000Z",
+                  "windowDurationMins": 300
+                },
+                {
+                  "id": "weekly",
+                  "kind": "weekly",
+                  "label": "Weekly",
+                  "usedPercent": 12,
+                  "resetsAt": "2026-09-08T12:00:00.000Z",
+                  "windowDurationMins": 10080
+                }
+              ],
+              "resetCredits": {
+                "availableCount": 2,
+                "nextExpiresAt": "2026-09-20T12:00:00.000Z"
+              }
+            }
+          },
+          {
+            "instanceId": "claudeAgent",
+            "driver": "claudeAgent",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated",
+              "email": "dev@example.com",
+              "label": "Claude Max"
+            },
+            "checkedAt": "2026-09-03T11:58:00.000Z",
+            "models": [],
+            "usageLimits": {
+              "checkedAt": "2026-09-03T11:58:00.000Z",
+              "windows": [
+                {
+                  "id": "five_hour",
+                  "kind": "session",
+                  "label": "Session",
+                  "usedPercent": 72,
+                  "resetsAt": "2026-09-03T13:10:00.000Z",
+                  "windowDurationMins": 300
+                },
+                {
+                  "id": "seven_day",
+                  "kind": "weekly",
+                  "label": "Weekly",
+                  "usedPercent": 55,
+                  "resetsAt": "2026-09-06T12:00:00.000Z",
+                  "windowDurationMins": 10080
+                }
+              ]
+            }
+          },
+          {
+            "instanceId": "claude_work",
+            "driver": "claudeAgent",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated",
+              "email": "work@example.org",
+              "label": "Claude Team"
+            },
+            "checkedAt": "2026-09-03T11:58:00.000Z",
+            "models": [],
+            "usageLimits": {
+              "checkedAt": "2026-09-03T11:58:00.000Z",
+              "windows": [
+                {
+                  "id": "five_hour",
+                  "kind": "session",
+                  "label": "Session",
+                  "usedPercent": 18,
+                  "resetsAt": "2026-09-03T15:40:00.000Z",
+                  "windowDurationMins": 300
+                },
+                {
+                  "id": "seven_day",
+                  "kind": "weekly",
+                  "label": "Weekly",
+                  "usedPercent": 91,
+                  "resetsAt": "2026-09-04T09:00:00.000Z",
+                  "windowDurationMins": 10080
+                }
+              ]
+            },
+            "displayName": "Work",
+            "accentColor": "#7c3aed"
+          },
+          {
+            "instanceId": "opencode",
+            "driver": "opencode",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated",
+              "email": "dev@example.com",
+              "label": null
+            },
+            "checkedAt": "2026-09-03T11:58:00.000Z",
+            "models": [],
+            "usageLimits": {
+              "checkedAt": "2026-09-03T11:58:00.000Z",
+              "windows": [],
+              "externalUsage": {
+                "label": "OpenCode Zen",
+                "url": "https://example.com/usage"
+              },
+              "unavailable": {
+                "reason": "unsupported",
+                "message": "See your balance on the website."
+              }
+            }
+          },
+          {
+            "instanceId": "grok",
+            "driver": "grok",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated",
+              "email": null,
+              "label": null
+            },
+            "checkedAt": "2026-09-03T11:58:00.000Z",
+            "models": [],
+            "usageLimits": {
+              "checkedAt": "2026-09-03T11:58:00.000Z",
+              "windows": [],
+              "unavailable": {
+                "reason": "probeFailed"
+              }
+            }
+          }
+        ],
+        "usageLimitSources": []
+      }
+    },
+    {
+      "id": "laptop",
+      "label": "Laptop",
+      "config": {
+        "environment": {
+          "label": "Laptop",
+          "capabilities": {}
+        },
+        "settings": {
+          "usagePriceOverrides": {
+            "claude-opus-4-8": {
+              "inputCostPerMillionTokens": 6,
+              "outputCostPerMillionTokens": 25,
+              "cacheReadCostPerMillionTokens": 0.5
+            }
+          }
+        },
+        "providers": [
+          {
+            "instanceId": "codex",
+            "driver": "codex",
+            "enabled": true,
+            "installed": true,
+            "version": "1.0.0",
+            "status": "ready",
+            "auth": {
+              "status": "authenticated",
+              "email": "dev@example.com",
+              "label": "ChatGPT Pro"
+            },
+            "checkedAt": "2026-09-03T11:58:00.000Z",
+            "models": [],
+            "usageLimits": {
+              "checkedAt": "2026-09-03T10:00:00.000Z",
+              "windows": [
+                {
+                  "id": "five_hour",
+                  "kind": "session",
+                  "label": "Session",
+                  "usedPercent": 38,
+                  "resetsAt": "2026-09-03T14:00:00.000Z",
+                  "windowDurationMins": 300
+                }
+              ]
+            }
+          }
+        ],
+        "usageLimitSources": []
+      }
+    }
+  ]
+}

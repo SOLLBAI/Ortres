@@ -3,7 +3,9 @@
 #[allow(dead_code)]
 mod support;
 
-use ortres_client::connection::{AccessToken, ConnectionStatus, RpcError};
+use ortres_client::connection::{
+    AccessToken, ConnectionStatus, PairingError, PairingRequest, RpcError, pair,
+};
 use ortres_client::supervisor::reducer::{ConnectionWakeup, NetworkStatus};
 use serde_json::json;
 use support::{Changes, FakeServer, TOKEN, connect, descriptor, recording, within};
@@ -327,4 +329,58 @@ async fn later_config_events_are_merged_into_the_held_config() {
     assert_eq!(merged["inferenceServers"], json!(["kept"]));
     assert_eq!(merged["cwd"], "/here");
     assert_eq!(first["settings"]["a"], 1);
+}
+
+fn pairing(address: &str, environment_id: Option<&str>) -> PairingRequest {
+    PairingRequest {
+        address: address.to_owned(),
+        code: "ONE-TIME".to_owned(),
+        environment_id: environment_id.map(str::to_owned),
+        client_label: "Test client".to_owned(),
+    }
+}
+
+#[tokio::test]
+async fn pairing_trades_the_code_for_a_session() {
+    let server = FakeServer::start(|request| {
+        (request.path() == "/oauth/token").then(|| {
+            let answer = json!({"access_token": TOKEN, "token_type": "Bearer"});
+            (200, answer)
+        })
+    })
+    .await;
+    let paired = pair(pairing(&server.address, Some(support::ENVIRONMENT)))
+        .await
+        .unwrap();
+    assert_eq!(paired.environment_id, support::ENVIRONMENT);
+    assert_eq!(paired.label, "Test host");
+    assert_eq!(paired.token.expose(), TOKEN);
+    assert_eq!(server.requests("/oauth/token").len(), 1);
+}
+
+#[tokio::test]
+async fn pairing_keeps_the_code_from_another_machine() {
+    let server = FakeServer::start(|_| None).await;
+    let error = pair(pairing(&server.address, Some("environment-other")))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        PairingError::DifferentMachine("Test host".to_owned())
+    );
+    assert!(server.requests("/oauth/token").is_empty());
+}
+
+#[tokio::test]
+async fn a_refused_code_is_not_in_the_error() {
+    let server = FakeServer::start(|request| {
+        (request.path() == "/oauth/token").then(|| {
+            let answer =
+                json!({"_tag": "EnvironmentAuthInvalidError", "reason": "invalid_credential"});
+            (401, answer)
+        })
+    })
+    .await;
+    let error = pair(pairing(&server.address, None)).await.unwrap_err();
+    assert!(!error.to_string().contains("ONE-TIME"));
 }

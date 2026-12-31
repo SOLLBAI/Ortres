@@ -1,144 +1,21 @@
 {
-  "environmentId": "env-local",
-  "environmentLabel": "Studio machine",
-  "isPrimary": true,
-  "cloud": true,
-  "canShare": true,
-  "policy": { "deniedCapabilities": [] },
-  "canOperateTerminal": true,
-  "canManageProviders": true,
-  "canDiscoverLocalModels": true,
-  "acpAllowed": true,
-  "historyImportAllowed": true,
-  "historyImportEnabled": true,
-  "canWriteImport": true,
+  "config": {
+    "environment": { "environmentId": "env-local", "label": "Studio machine", "platform": { "os": "linux" } },
+    "settings": { "enableAgentHistoryImport": true },
+    "providers": [
+      { "instanceId": "codex", "driver": "codex", "enabled": true, "installed": true, "status": "ready", "auth": { "status": "authenticated" } },
+      { "instanceId": "claudeAgent", "driver": "claudeAgent", "enabled": true, "installed": true, "status": "warning", "auth": { "status": "unauthenticated" } },
+      { "instanceId": "grok", "driver": "grok", "enabled": false, "installed": true, "status": "disabled", "auth": { "status": "unknown" } },
+      { "instanceId": "opencode", "driver": "opencode", "enabled": true, "installed": false, "status": "error", "auth": { "status": "unauthenticated" } }
+    ]
+  },
   "scan": {
-    "isPending": false,
-    "error": null,
     "truncated": false,
-    "data": {
-      "candidates": [
-        {
-          "path": "/work/demo-app",
-          "title": "Demo App",
-          "git": { "remoteKey": "github.com/demo/demo-app", "repository": "demo-app" },
-          "threadCount": 4,
-          "lastActiveAt": "2026-12-29T10:00:00Z",
-          "projectId": null
-        },
-        {
-          "path": "/work/demo-app/packages/web",
-          "title": "Demo Web",
-          "git": { "remoteKey": "github.com/demo/demo-app", "repository": "demo-app" },
-          "threadCount": 2,
-          "lastActiveAt": "2026-12-30T08:00:00Z",
-          "projectId": null
-        },
-        {
-          "path": "/work/notes-app",
-          "title": "Notes App",
-          "git": { "remoteKey": null, "repository": null },
-          "threadCount": 5,
-          "lastActiveAt": "2026-10-01T09:00:00Z",
-          "projectId": null
-        },
-        {
-          "path": "/work/existing",
-          "title": "Existing",
-          "git": { "remoteKey": "github.com/demo/existing", "repository": "existing" },
-          "threadCount": 3,
-          "lastActiveAt": "2026-12-28T11:00:00Z",
-          "projectId": null
-        }
-      ]
-    }
-  },
-  "projects": [
-    { "id": "project-existing", "environmentId": "env-local", "workspaceRoot": "/work/existing" }
-  ],
-  "importSelection": null,
-  "providers": [
-    {
-      "instanceId": "codex",
-      "driver": "codex",
-      "name": "Codex",
-      "enabled": true,
-      "installed": true,
-      "status": "ready",
-      "authStatus": "authenticated",
-      "authKnown": true,
-      "compatibility": null,
-      "setupMode": "existing",
-      "binaryPath": "/opt/codex"
-    },
-    {
-      "instanceId": "claudeAgent",
-      "driver": "claudeAgent",
-      "name": "Claude Code",
-      "enabled": true,
-      "installed": false,
-      "status": "warning",
-      "authStatus": "unknown",
-      "authKnown": false,
-      "compatibility": null,
-      "setupMode": "existing",
-      "binaryPath": "claude"
-    },
-    {
-      "instanceId": "grok",
-      "driver": "grok",
-      "name": "Grok Build",
-      "enabled": false,
-      "installed": false,
-      "status": "disabled",
-      "authStatus": "unknown",
-      "authKnown": true,
-      "compatibility": null,
-      "setupMode": "existing",
-      "binaryPath": "grok"
-    },
-    {
-      "instanceId": "pi",
-      "driver": "pi",
-      "name": "Pi",
-      "enabled": true,
-      "installed": true,
-      "status": "warning",
-      "authStatus": "authenticated",
-      "authKnown": true,
-      "compatibility": "broken",
-      "setupMode": "existing",
-      "binaryPath": "pi"
-    }
-  ],
-  "now": "2026-12-30T12:00:00Z",
-  "phone": {
-    "signedIn": true,
-    "linkLoaded": true,
-    "linkPending": false,
-    "linkError": null,
-    "loaded": true,
-    "loadFailed": false,
-    "shared": true,
-    "reachability": "reachable"
-  },
-  "gate": {
-    "enabled": true,
-    "hostedStatic": false,
-    "hydrated": true,
-    "completed": false,
-    "bootstrapped": true,
-    "authoritative": true,
-    "workspaceAuthoritative": true,
-    "workspaceProvenanceAuthoritative": true,
-    "catalogReady": true,
-    "serverConfigAvailable": true,
-    "workspaceFresh": true,
-    "projectCount": 0,
-    "threadCount": 0,
-    "decision": "pending",
-    "stalled": false,
-    "settingsReadFailed": false,
-    "retrying": false
+    "candidates": [
+      { "path": "/work/demo-app", "title": "Demo App", "git": { "remoteKey": "github.com/demo/demo-app", "repository": "demo/demo-app" }, "threadCount": 4, "lastActiveAt": "2026-12-29T10:00:00Z" },
+      { "path": "/work/demo-app-review", "title": "Demo App", "git": { "remoteKey": "github.com/demo/demo-app", "repository": "demo/demo-app" }, "threadCount": 2, "lastActiveAt": "2026-12-30T08:00:00Z" },
+      { "path": "/work/notes-app", "title": "Notes App", "git": { "remoteKey": "github.com/demo/notes-app", "repository": "demo/notes-app" }, "threadCount": 5, "lastActiveAt": "2026-10-01T09:00:00Z" },
+      { "path": "/work/scratch", "title": "Scratch", "git": null, "threadCount": 1, "lastActiveAt": null }
+    ]
   }
 }

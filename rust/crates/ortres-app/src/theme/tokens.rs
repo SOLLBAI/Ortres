@@ -549,10 +549,19 @@ pub struct Theme {
 
 impl gpui_kit::Global for Theme {}
 
+pub fn dialog_backdrop(background: Hsla, dark: bool) -> Hsla {
+    background.opacity(if dark { 0.64 } else { 0.6 })
+}
+
 impl Theme {
     /// The theme that [`apply_to_gpui_kit`] last installed.
     pub fn installed(cx: &gpui_kit::App) -> &Self {
         cx.global::<Self>()
+    }
+
+    /// The shade over the page behind a dialog: `dialog-backdrop` of the web, without its blur.
+    pub fn dialog_backdrop(&self) -> Hsla {
+        dialog_backdrop(self.colors.background, self.appearance == Appearance::Dark)
     }
 
     pub fn resolve(
@@ -1243,6 +1252,29 @@ pub fn github_alert_colors(theme: &Theme, kind: &str) -> (Hsla, Hsla) {
         "caution" => pair(0xfb2c36, 0xe7000b, 0xff6467),
         _ => (theme.colors.info, theme.colors.info),
     }
+}
+
+/// `PROVIDER_PRESENTATION` in `usageProviders.ts`: the colour a harness has on the usage page.
+pub fn usage_color(theme: &Theme, driver: &str) -> Hsla {
+    let foreground = theme.colors.contrast_foreground;
+    match driver {
+        "pi" => c(0x4d9f8a),
+        "omp" => c(0x2ea8a0),
+        "opencode" => c(0x5b9bbd),
+        "codex" => foreground,
+        "claudeAgent" => c(0xd97757),
+        "grok" => mix_oklab(foreground, 0.72, theme.colors.background),
+        "cursor" => c(0x8b8b8b),
+        "antigravity" => c(0x8c7bd1),
+        "muse" => c(0x0866ff),
+        "acpRegistry" => c(0xfacc15),
+        _ => theme.colors.foreground,
+    }
+}
+
+/// Background and text of the round initials of an account, by its hue in degrees.
+pub fn account_colors(hue: f32) -> (Hsla, Hsla) {
+    (oklch(0.85, 0.08, hue, 1.), oklch(0.35, 0.1, hue, 1.))
 }
 
 /// Projects this theme onto GPUI Kit's global `Theme`, which the kit's own controls read.

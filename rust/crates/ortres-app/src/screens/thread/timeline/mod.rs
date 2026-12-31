@@ -1,7 +1,7 @@
 //! Screen C1 (Chat: the timeline). The rows and what they say come from `rows.rs`, which knows
 //! nothing of the window; `view.rs` keeps the list in step with them and `draw.rs` draws them.
 
-pub(in crate::screens) mod clock;
+pub mod clock;
 mod draw;
 mod images;
 mod lines;

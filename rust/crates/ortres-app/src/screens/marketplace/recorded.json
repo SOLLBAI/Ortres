@@ -1,0 +1,58 @@
+{
+  "picture": "demo/mcp",
+  "config": {
+    "environment": { "environmentId": "env-demo", "label": "Demo Machine" },
+    "providers": [{ "instanceId": "codex", "displayName": "Codex" }]
+  },
+  "projects": [{ "id": "project-demo", "title": "Demo Project" }],
+  "snapshot": {
+    "libraryPath": "library",
+    "checkedAt": "2026-12-30T10:00:00Z",
+    "items": [
+      {
+        "id": "demo/integration", "name": "Demo Integration", "summary": "Connect a demo service.",
+        "description": "A recorded integration entry.", "publisher": "Demo Publisher",
+        "version": "1.0.0", "updatedAt": "2026-12-20T10:00:00Z", "icon": "send", "accent": "#336699",
+        "category": "integration", "tags": ["demo", "service"], "capabilities": ["connect", "sync"],
+        "compatibility": { "platforms": ["macOS", "Linux"], "harnesses": ["Claude Code", "Codex"], "notes": null },
+        "permissions": [], "sourceUrl": null, "repositoryUrl": null,
+        "integration": { "authMethods": ["api-token"], "capabilities": ["connect"], "docsUrl": null,
+          "scopes": [], "credentials": [] },
+        "mcp": null, "skill": null, "agentTemplate": null, "installation": null
+      },
+      {
+        "id": "demo/mcp", "name": "Demo MCP", "summary": "Tools from a demo server, discovered and switched one by one.",
+        "description": "A recorded MCP server entry.", "publisher": "Demo Publisher",
+        "version": "2.1.0", "updatedAt": "2026-12-21T10:00:00Z", "icon": "server", "accent": "#7a5cc0",
+        "category": "mcp", "tags": ["demo", "tools"], "capabilities": ["tools", "resources"],
+        "compatibility": { "platforms": ["macOS", "Linux", "Windows"], "harnesses": ["Claude Code"], "notes": "Demo note." },
+        "permissions": [{ "id": "net", "label": "Network", "description": "Talks to the demo service.", "sensitive": true }],
+        "sourceUrl": "https://source.example.test/mcp", "repositoryUrl": "https://git.example.test/demo/mcp",
+        "integration": null,
+        "mcp": { "transport": "stdio", "command": "demo-mcp", "args": ["--serve"], "url": null,
+          "requiredEnv": [{ "key": "DEMO_TOKEN", "label": "Demo token", "description": "Made-up field.",
+            "secret": true, "required": true, "placeholder": "token" }],
+          "tools": [{ "name": "search", "description": "Searches the demo." }],
+          "installInstructions": null, "repositoryUrl": null },
+        "skill": null, "agentTemplate": null, "installation": null
+      },
+      {
+        "id": "demo/skill", "name": "Demo Skill", "summary": "A recorded skill for the shared library.",
+        "description": "A recorded skill entry.", "publisher": "Demo Publisher",
+        "version": null, "updatedAt": null, "icon": "brain", "accent": "#2f8f5b",
+        "category": "skill", "tags": ["demo"], "capabilities": ["review"],
+        "compatibility": { "platforms": ["Linux"], "harnesses": ["Codex"], "notes": null },
+        "permissions": [], "sourceUrl": null, "repositoryUrl": null,
+        "integration": null, "mcp": null,
+        "skill": { "format": "SKILL.md", "files": [{ "path": "SKILL.md", "contents": "# Demo" }],
+          "dependencies": [], "environments": ["Codex"] },
+        "agentTemplate": null,
+        "installation": { "itemId": "demo/skill", "version": "1.0.0",
+          "installedAt": "2026-12-22T10:00:00Z", "updatedAt": "2026-12-22T10:00:00Z", "enabled": true,
+          "scope": "global", "projectIds": [], "agentIds": [], "health": "ready", "healthMessage": null,
+          "accountLabel": null, "configuredCredentialKeys": [], "tools": [], "updateAvailable": false,
+          "lastCheckedAt": null }
+      }
+    ]
+  }
+}

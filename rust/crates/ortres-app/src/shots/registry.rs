@@ -78,8 +78,48 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::foundation::markdown,
     },
     ScreenShot {
+        id: "marketplace",
+        build: crate::screens::marketplace,
+    },
+    ScreenShot {
+        id: "marketplace.detail",
+        build: crate::screens::marketplace_detail,
+    },
+    ScreenShot {
+        id: "marketplace.install",
+        build: crate::screens::marketplace_install,
+    },
+    ScreenShot {
         id: "add-project",
         build: crate::screens::add_project,
+    },
+    ScreenShot {
+        id: "pair",
+        build: crate::screens::pair,
+    },
+    ScreenShot {
+        id: "add-project.machine",
+        build: crate::screens::add_project_machine,
+    },
+    ScreenShot {
+        id: "add-project.browse",
+        build: crate::screens::add_project_browse,
+    },
+    ScreenShot {
+        id: "add-project.repository",
+        build: crate::screens::add_project_repository,
+    },
+    ScreenShot {
+        id: "add-project.sources",
+        build: crate::screens::add_project_sources,
+    },
+    ScreenShot {
+        id: "add-project.clone",
+        build: crate::screens::add_project_clone,
+    },
+    ScreenShot {
+        id: "add-project.new",
+        build: crate::screens::add_project_new,
     },
     ScreenShot {
         id: "search",
@@ -106,8 +146,32 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_archived,
     },
     ScreenShot {
+        id: "settings-chat",
+        build: crate::screens::settings_chat,
+    },
+    ScreenShot {
+        id: "settings-skills",
+        build: crate::screens::settings_skills,
+    },
+    ScreenShot {
+        id: "settings-threads",
+        build: crate::screens::settings_threads,
+    },
+    ScreenShot {
         id: "settings-browser",
         build: crate::screens::settings_browser,
+    },
+    ScreenShot {
+        id: "settings-connections",
+        build: crate::screens::settings_connections,
+    },
+    ScreenShot {
+        id: "settings-connections-add",
+        build: crate::screens::settings_connections_add,
+    },
+    ScreenShot {
+        id: "settings-connections-link",
+        build: crate::screens::settings_connections_link,
     },
     ScreenShot {
         id: "settings-devices",
@@ -122,16 +186,16 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_diffs,
     },
     ScreenShot {
+        id: "settings-worktrees",
+        build: crate::screens::settings_worktrees,
+    },
+    ScreenShot {
         id: "settings-general",
         build: crate::screens::settings_general,
     },
     ScreenShot {
         id: "settings-inference",
         build: crate::screens::settings_inference,
-    },
-    ScreenShot {
-        id: "settings-integrations",
-        build: crate::screens::settings_integrations,
     },
     ScreenShot {
         id: "settings-keybindings",
@@ -144,6 +208,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
     ScreenShot {
         id: "settings-projects",
         build: crate::screens::settings_projects,
+    },
+    ScreenShot {
+        id: "settings-providers",
+        build: crate::screens::settings_providers,
     },
     ScreenShot {
         id: "settings-scheduled-tasks",
@@ -162,8 +230,32 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_source_control,
     },
     ScreenShot {
+        id: "settings-source-control-hosts",
+        build: crate::screens::settings_source_control_hosts,
+    },
+    ScreenShot {
+        id: "settings-source-control-trackers",
+        build: crate::screens::settings_source_control_trackers,
+    },
+    ScreenShot {
+        id: "settings-source-control-writing",
+        build: crate::screens::settings_source_control_writing,
+    },
+    ScreenShot {
         id: "settings-storage",
         build: crate::screens::settings_storage,
+    },
+    ScreenShot {
+        id: "settings-themes",
+        build: crate::screens::settings_themes,
+    },
+    ScreenShot {
+        id: "settings-themes-editor",
+        build: crate::screens::settings_themes_editor,
+    },
+    ScreenShot {
+        id: "settings-themes-import",
+        build: crate::screens::settings_themes_import,
     },
     ScreenShot {
         id: "settings-voice",
@@ -230,8 +322,20 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::usage,
     },
     ScreenShot {
+        id: "usage-limits",
+        build: crate::screens::usage_limits,
+    },
+    ScreenShot {
+        id: "usage-limits-prices",
+        build: crate::screens::usage_limits_prices,
+    },
+    ScreenShot {
         id: "welcome",
         build: crate::screens::welcome,
+    },
+    ScreenShot {
+        id: "welcome.review",
+        build: crate::screens::welcome_review,
     },
     ScreenShot {
         id: "agents",
@@ -456,6 +560,18 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
     ScreenShot {
         id: "thread-panel-document",
         build: crate::screens::panel_document,
+    },
+    ScreenShot {
+        id: "workflows",
+        build: crate::screens::workflows,
+    },
+    ScreenShot {
+        id: "workflows-run",
+        build: crate::screens::workflows_run,
+    },
+    ScreenShot {
+        id: "workflows-definitions",
+        build: crate::screens::workflows_definitions,
     },
 ];
 

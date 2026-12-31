@@ -1,0 +1,223 @@
+//! Copy of the environments page from `ConnectionsSettings.tsx` and the files it shows.
+
+pub const ENVIRONMENTS: &str = "Environments";
+pub const LINKED: &str = "Linked environments";
+pub const LOAD_BALANCING: &str = "Load balancing";
+
+pub const OFF: &str = "Off";
+pub const CONNECTED: &str = "Connected";
+pub const CONNECTING: &str = "Connecting";
+pub const NOT_CONNECTED: &str = "Not connected";
+pub const OFFLINE: &str = "Offline";
+pub const SWITCH_OFF: &str = "Switch off";
+pub const SWITCH_ON: &str = "Switch on";
+pub const ROUTES: &str = "Routes";
+pub const HIDE_ROUTES: &str = "Hide routes";
+pub const IN_USE: &str = "In use";
+pub const PERMISSIONS: &str = "Permissions";
+pub const PERMISSIONS_NOTE: &str =
+    "These permissions apply to your active route. Other routes may have different permissions.";
+pub const ALLOWED: &str = "Allowed";
+pub const NOT_GRANTED: &str = "Not granted";
+pub const PERMISSIONS_OFFLINE: &str =
+    "Connect to this environment to view this session’s permissions.";
+pub const PERMISSIONS_REJECTED: &str =
+    "This environment did not accept your session. Reconnect to try again.";
+pub const PERMISSIONS_FAILED: &str = "Could not verify your permissions.";
+pub const PERMISSIONS_CHECKING: &str = "Checking permissions…";
+pub const ICON: &str = "Icon";
+pub const DETECTED: &str = "detected";
+pub const DEFAULT: &str = "default";
+pub const ICON_OFFLINE: &str = "Connect to this environment to change its icon.";
+pub const ICON_REFUSED: &str = "Your session on this environment cannot change its settings.";
+pub const ICON_FAILED: &str = "Could not change the icon";
+pub const COPY_MCP_URL: &str = "Copy MCP URL";
+pub const MCP_URL_COPIED: &str = "MCP URL copied";
+pub const REMOVE_MENU: &str = "Remove from this device…";
+pub const REMOVE_NOTE: &str = "This forgets its pairing, credentials, and cached threads here. Switch it off instead to keep it saved.";
+pub const CONFIRM: &str = "Confirm";
+pub const CANCEL: &str = "Cancel";
+pub const REMOVE_FAILED: &str = "Could not remove backend";
+pub const ON_FAILED: &str = "Could not switch backend on";
+pub const OFF_FAILED: &str = "Could not switch backend off";
+
+pub const ADD: &str = "Add environment";
+pub const ADD_TITLE: &str = "Add Environment";
+pub const ADD_DESCRIPTION: &str = "Pair another environment to this client.";
+pub const REMOTE_LINK: &str = "Remote link";
+pub const REMOTE_LINK_NOTE: &str = "Enter a backend host and pairing code.";
+pub const HOST: &str = "Host";
+pub const HOST_HINT: &str = "backend.example.com";
+pub const PAIRING_CODE: &str = "Pairing code";
+pub const PAIRING_CODE_HINT: &str = "PAIRCODE";
+pub const PASTE_NOTE: &str = "Paste a full pairing URL here to fill both fields automatically.";
+pub const ADDING: &str = "Adding…";
+pub const ADD_FAILED: &str = "Could not add backend";
+pub const ADDED: &str = "Backend added";
+pub const ADDED_NOTE: &str = "The environment is saved and will reconnect on app startup.";
+pub const ENTER_HOST: &str = "Enter a backend host.";
+pub const ENTER_CODE: &str = "Enter a pairing code.";
+pub const NEEDS_ENCRYPTION: &str = "This link asks for a verified, encrypted connection, which this app cannot make yet. Open it in the web app.";
+
+pub const LINK: &str = "Link";
+pub const LINKING: &str = "Linking…";
+pub const LINKS_LOADING: &str = "Loading linked environments…";
+pub const LINKS_FAILED: &str = "Could not load linked environments";
+pub const NO_LINKS: &str = "No linked environments";
+pub const NO_LINKS_NOTE: &str = "Link another machine running Ortres, such as a VPS, so agents here can launch and drive threads there.";
+pub const FORGET: &str = "Forget";
+pub const FORGETTING: &str = "Forgetting…";
+pub const FORGET_FAILED: &str = "Could not forget the link";
+pub const LINK_FAILED: &str = "Could not link the environment";
+pub const LINK_DESCRIPTION: &str = "Agents here can then launch, message and wait on threads there. It appears under Authorized clients in that environment's Sharing & access, where it can be revoked.";
+pub const MACHINE: &str = "Machine";
+pub const CHOOSE_MACHINE: &str = "Choose a machine";
+pub const ANOTHER_ADDRESS: &str = "Another address…";
+pub const ALREADY_LINKED: &str =
+    "Already linked. Linking again renews it with the access you pick.";
+pub const ADDRESS: &str = "Address";
+pub const ADDRESS_HINT: &str = "https://box.example.ts.net";
+pub const CHECK_ADDRESS: &str = "Check this address";
+pub const CODE_HINT: &str = "Paste the code";
+pub const CODE_FROM_THERE: &str = "From Sharing & access there, or t3 pair";
+pub const NO_CODE: &str =
+    "Could not get a pairing code from there. Paste a code from there instead.";
+pub const ACCESS_QUESTION: &str = "What agents here may do there";
+pub const ACCESS_NOTE: &str = "An agent never gets more access there than its own mode here. Below full access, it can change only threads this link started, not that machine's own threads, projects or settings.";
+pub const EXPIRED: &str = "Expired. Link it again with a new pairing code.";
+pub const NOT_ANSWERING: &str = "Not answering right now.";
+pub const REACHABLE: &str = "Reachable";
+
+pub const BALANCE_LABEL: &str = "Automatically balance load";
+pub const BALANCE_NOTE: &str = "New threads in shared projects start on the machine with the most free CPU and memory, weighted by each machine's preference.";
+pub const BALANCE_FAILED: &str = "Could not save the settings";
+pub const THIS_MACHINE: &str = "This machine";
+
+/// The access levels of a link: value, name and what it means.
+pub const ACCESS: [(&str, &str, &str); 5] = [
+    (
+        "read-only",
+        "Read only",
+        "Read projects and threads. Cannot start, message or change anything.",
+    ),
+    (
+        "approval-required",
+        "Supervised",
+        "Ask before commands and file changes.",
+    ),
+    (
+        "auto-accept-edits",
+        "Auto-accept edits",
+        "Auto-approve edits, ask before other actions.",
+    ),
+    (
+        "auto",
+        "Auto",
+        "Supported providers approve routine actions; others still ask.",
+    ),
+    (
+        "full-access",
+        "Full access",
+        "Allow commands and edits without prompts.",
+    ),
+];
+
+pub const WEIGHTS: [(&str, &str); 4] = [
+    ("100", "Prefer"),
+    ("50", "Normal"),
+    ("25", "Less often"),
+    ("0", "Manual only"),
+];
+
+/// `AUTH_SCOPE_OPTIONS`
+pub const SCOPES: [(&str, &str); 17] = [
+    ("orchestration:read", "View environment"),
+    ("orchestration:operate", "Operate tasks"),
+    ("settings:write", "Change environment settings"),
+    ("providers:manage", "Manage providers"),
+    ("environment:maintain", "Maintain environment"),
+    ("preview:operate", "Control previews"),
+    ("diagnostics:read", "View diagnostics and usage"),
+    ("terminal:read", "View terminals"),
+    ("terminal:operate", "Use terminals"),
+    ("source-control:write", "Change source control"),
+    ("filesystem:read", "Read files"),
+    ("filesystem:write", "Write files"),
+    ("access:read", "View access"),
+    ("access:write", "Manage access"),
+    ("relay:read", "View relay"),
+    ("relay:write", "Manage relay"),
+    ("relay:configure", "Configure relay (admin)"),
+];
+
+pub fn reconnecting(error: &str) -> String {
+    format!("Reconnecting: {error}")
+}
+
+pub fn connection_failed(error: &str) -> String {
+    format!("Connection failed: {error}")
+}
+
+pub fn more_actions(label: &str) -> String {
+    format!("More actions for {label}")
+}
+
+pub fn remove_question(label: &str) -> String {
+    format!("Remove {label} from this device?")
+}
+
+pub fn mcp_url_note(url: &str) -> String {
+    format!("Add it to an agent, e.g. claude mcp add --transport http t3 {url}")
+}
+
+pub fn expires_in(days: i64) -> String {
+    let unit = if days == 1 { "day" } else { "days" };
+    format!("Expires in {days} {unit}. Link it again to renew.")
+}
+
+pub fn forget_question(label: &str) -> String {
+    format!(
+        "Forget {label}? Agents here stop working there, and their session on {label} ends too if it answers."
+    )
+}
+
+pub fn did_not_answer(label: &str) -> String {
+    format!("{label} did not answer")
+}
+
+pub fn revoke_there(label: &str) -> String {
+    format!("Revoke \"Ortres · …\" in {label}'s Sharing & access to end the session there too.")
+}
+
+pub fn linked(label: &str) -> String {
+    format!("Linked {label}")
+}
+
+pub fn link_title(source: &str, target: Option<&str>) -> String {
+    match target {
+        Some(target) => format!("Link {source} to {target}"),
+        None => format!("Link {source} to another machine"),
+    }
+}
+
+pub fn no_address(label: &str) -> String {
+    format!(
+        "This app has no address for {label} that another machine can reach. Enter its https or Tailscale address."
+    )
+}
+
+pub fn unconfirmed(destination: &str) -> String {
+    format!(
+        "This app cannot confirm it is one of your machines. The pairing code you paste is sent there. {destination}"
+    )
+}
+
+pub fn create_link_there(label: &str) -> String {
+    format!(
+        "Create a link on {label}: Settings → Sharing & access → Authorized clients → Create link, then paste its code here."
+    )
+}
+
+pub fn load_preference(label: &str) -> String {
+    format!("{label} load preference")
+}

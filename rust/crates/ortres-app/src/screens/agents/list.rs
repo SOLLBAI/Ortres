@@ -683,7 +683,7 @@ impl AgentsPage {
             Some(AgentSession::Thread(id)) => Some(id.as_str()),
             _ => None,
         };
-        let now = u64::try_from(now_ms()).unwrap_or_default();
+        let now = now_ms();
         let colors = theme.colors;
         let mut items = div()
             .mb_1()
@@ -734,12 +734,14 @@ impl AgentsPage {
                             .child(project.clone())
                     }))
                     .children(
-                        crate::screens::settings::archived::relative_label(used, now).map(|time| {
-                            div()
-                                .flex_none()
-                                .text_color(colors.muted_foreground)
-                                .child(time)
-                        }),
+                        ortres_shared::date_parse::date_parse(used)
+                            .map(|at| crate::screens::settings::archived::ago(now - at))
+                            .map(|time| {
+                                div()
+                                    .flex_none()
+                                    .text_color(colors.muted_foreground)
+                                    .child(time)
+                            }),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.open_agent_session(
