@@ -26,8 +26,20 @@ fn an_approval_is_answered_once(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         composer.update(cx, |composer, cx| {
             assert_eq!(composer.shown_approvals().count(), 1);
-            composer.decide("t", "a", "accept", window, cx);
-            composer.decide("t", "a", "accept", window, cx);
+            composer.decide(
+                "t".to_owned(),
+                "a".to_owned(),
+                "accept".to_owned(),
+                window,
+                cx,
+            );
+            composer.decide(
+                "t".to_owned(),
+                "a".to_owned(),
+                "accept".to_owned(),
+                window,
+                cx,
+            );
             assert!(composer.is_deciding("t", "a"));
         });
     });

@@ -223,7 +223,7 @@ impl Composer {
         cx.notify();
     }
 
-    pub fn save_edit(&mut self, then_send: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn save_edit(&mut self, then_send: bool, cx: &mut Context<Self>) {
         let refusal = self.refusal(cx);
         let (Some(editing), Some(draft)) =
             (&mut self.queue.editing, self.drafts.get_mut(&BoxId::Queued))

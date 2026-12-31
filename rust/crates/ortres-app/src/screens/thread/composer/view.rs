@@ -150,7 +150,7 @@ impl Composer {
         div()
             .w_full()
             .text_size(size)
-            .line_height(line_height)
+            .line_height(relative(line_height))
             .font_family(family)
             .capture_action(cx.listener(Self::enter))
             .capture_action(cx.listener(Self::escape))
@@ -194,10 +194,11 @@ impl Composer {
         }
         let shortcut = preference(cx, "sendShortcut").and_then(Value::as_str);
         let text = self.active_draft().map(|draft| draft.text(cx));
-        if enter_sends(shortcut, enter, &text.unwrap_or_default()) {
+        let sends = enter_sends(shortcut, enter, &text.unwrap_or_default());
+        // The modifier means the other action only where Enter alone sends.
+        let alternate = enter.secondary && matches!(shortcut, None | Some("enter"));
+        if sends {
             cx.stop_propagation();
-            // The modifier means the other action only where Enter alone sends.
-            let alternate = enter.secondary && matches!(shortcut, None | Some("enter"));
             self.submit(alternate, window, cx);
         } else if self.edit_list(list_continuation_for_enter, window, cx) {
             cx.stop_propagation();
@@ -256,20 +257,20 @@ impl Composer {
         let keys = &event.keystroke;
         let held = keys.modifiers;
         match keys.key.as_str() {
-            "s" if held.secondary() && !held.shift && !held.alt => {
+            "s" if held.secondary(cx) && !held.shift && !held.alt => {
                 if self.can_stash(cx) {
                     self.stash(window, cx);
                 } else {
                     self.toggle_popup(PopupKind::Stash, None, window, cx);
                 }
             }
-            "enter" if held.secondary() && held.shift => {
+            "enter" if held.secondary(cx) && held.shift => {
                 let first = self.info.queue.runs.first();
                 if let Some(run_id) = first.map(|run| run.run_id.clone()) {
                     self.send_queued(&run_id, window, cx);
                 }
             }
-            "up" if held.alt && !held.secondary() && !held.shift => {
+            "up" if held.alt && !held.secondary(cx) && !held.shift => {
                 let last = self.info.queue.runs.last();
                 if let Some(run_id) = last.map(|run| run.run_id.clone()) {
                     self.edit_queued(&run_id, window, cx);
@@ -453,7 +454,9 @@ impl Composer {
             Some(status) => status.to_owned(),
             None if running && is_editing.is_none() && self.info.can_steer => {
                 let other = match self.follow_up(cx) {
-                    ActiveTurnComposerAction::Steer => ("steer", "queue"),
+                    ActiveTurnComposerAction::Steer | ActiveTurnComposerAction::Restart => {
+                        ("steer", "queue")
+                    }
                     ActiveTurnComposerAction::Queue => ("queue", "steer"),
                 };
                 format!("Click to {}, {MODIFIER}-click to {}", other.0, other.1)
@@ -497,7 +500,7 @@ impl Composer {
                 .hover(|button| button.bg(colors.message_action_hover))
                 .focus_visible(|button| button.border_2().border_color(colors.ring))
                 .on_click(cx.listener(|this, event: &ClickEvent, window, cx| {
-                    this.submit(event.modifiers().secondary(), window, cx);
+                    this.submit(event.modifiers().secondary(cx), window, cx);
                 }))
         };
         button

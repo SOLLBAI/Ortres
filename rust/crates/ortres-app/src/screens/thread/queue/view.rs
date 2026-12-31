@@ -285,7 +285,7 @@ impl Composer {
                 match event.keystroke.key.as_str() {
                     "escape" => this.close_popup(window, cx),
                     "enter" => this.restore_stashed(highlighted, window, cx),
-                    "backspace" if event.keystroke.modifiers.secondary() => {
+                    "backspace" if event.keystroke.modifiers.secondary(cx) => {
                         this.delete_stashed(highlighted, window, cx);
                     }
                     _ => {

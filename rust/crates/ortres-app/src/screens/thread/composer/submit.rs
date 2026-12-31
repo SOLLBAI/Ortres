@@ -79,7 +79,7 @@ impl Composer {
     /// Sends the box on screen, or says why not and leaves it as it is.
     pub fn submit(&mut self, alternate: bool, window: &mut Window, cx: &mut Context<Self>) {
         match self.active_box() {
-            BoxId::Queued => self.save_edit(alternate, window, cx),
+            BoxId::Queued => self.save_edit(alternate, cx),
             BoxId::Answer { .. } => self.advance_question(window, cx),
             BoxId::Thread => self.submit_message(alternate, window, cx),
         }
