@@ -429,6 +429,11 @@ impl GeneralScreen {
             self.model.selection(key).unwrap_or_default().to_owned(),
         )
         .options(choice_options(key, &self.model.locales))
+        .width(match key {
+            "notificationMode" => 224.,
+            "sidebarProjectSortOrder" => 176.,
+            _ => 160.,
+        })
         .disabled(!self.model.can_write)
         .aria_label(label)
         .on_pick(

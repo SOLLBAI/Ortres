@@ -270,6 +270,8 @@ impl SettingsNav {
             .child(
                 div().flex_1().min_w_0().child(
                     InputField::new("settings-search", self.input.clone())
+                        // A plain row as in the web, not a field in a box.
+                        .borderless()
                         .size(InputSize::Compact)
                         .aria_label(s::SEARCH_SETTINGS),
                 ),

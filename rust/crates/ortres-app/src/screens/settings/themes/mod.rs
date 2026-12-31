@@ -253,8 +253,6 @@ impl ThemesScreen {
             .flex_col()
             .gap_1p5()
             .rounded(theme.sizes.radius_xl)
-            .border_2()
-            .p_2()
             .cursor_pointer()
             .tab_index(0)
             .focus_visible(move |style| style.border_color(focus))
@@ -262,10 +260,16 @@ impl ThemesScreen {
             .aria_label(name)
             .aria_selected(active)
             .map(|it| {
+                // The chosen ring is thicker, and the padding gives the pixel back.
                 if active {
-                    it.border_color(colors.ring).bg(colors.accent.opacity(0.3))
+                    it.border_2()
+                        .p(px(7.))
+                        .border_color(colors.ring)
+                        .bg(colors.accent.opacity(0.3))
                 } else {
-                    it.border_color(colors.border.opacity(0.7))
+                    it.border_1()
+                        .p_2()
+                        .border_color(colors.border.opacity(0.7))
                         .bg(colors.card.opacity(0.6))
                         .hover(move |style| style.bg(hover))
                 }
@@ -275,6 +279,7 @@ impl ThemesScreen {
                 div()
                     .text_center()
                     .text_xs()
+                    .line_height(px(16.))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(if active {
                         colors.foreground
@@ -957,7 +962,10 @@ impl Render for ThemesScreen {
                 cx.notify();
             })));
         }
-        let page = page
+        let colors_and_themes = div()
+            .flex()
+            .flex_col()
+            .gap_3()
             .child(heading(copy::COLOR_SCHEME).px_4())
             .child(self.mode_tiles(&library, &theme, cx))
             .child(
@@ -982,6 +990,7 @@ impl Render for ThemesScreen {
                     .child(filler())
                     .child(filler()),
             );
+        let page = page.child(colors_and_themes);
         let page = match &self.rows {
             Some(rows) => page.child(rows.clone()),
             None => page,
@@ -1006,9 +1015,6 @@ impl Render for ThemesScreen {
                     .id("settings-themes")
                     .size_full()
                     .overflow_y_scroll()
-                    .px_6()
-                    .pt_6()
-                    .pb_12()
                     .flex()
                     .flex_col()
                     .items_center()

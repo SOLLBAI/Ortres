@@ -1,8 +1,11 @@
 use std::rc::Rc;
 
-use gpui_kit::component::switch::Switch as KitSwitch;
-use gpui_kit::component::{Disableable as _, Sizable as _, Size};
+use gpui_kit::base::{Switch as BaseSwitch, SwitchThumb, SwitchTrack};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+use super::Tooltip;
+use crate::theme::{Appearance, Theme};
 
 /// Switch size.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -13,10 +16,11 @@ pub enum SwitchSize {
 }
 
 impl SwitchSize {
-    fn kit_size(self) -> Size {
+    /// The side of the thumb; the track is `2 * thumb + 2` wide and `thumb + 4` high.
+    fn thumb(self) -> f32 {
         match self {
-            Self::Sm => Size::Small,
-            Self::Default => Size::Medium,
+            Self::Sm => 12.,
+            Self::Default => 14.,
         }
     }
 }
@@ -94,25 +98,76 @@ impl Switch {
 }
 
 impl RenderOnce for Switch {
-    fn render(self, _window: &mut Window, _cx: &mut App) -> impl IntoElement {
-        let checked = if self.mixed { true } else { self.checked };
-        let mut switch = KitSwitch::new(ElementId::Name(self.id))
-            .checked(checked)
-            .with_size(self.size.kit_size())
-            .disabled(self.disabled);
-        if let Some(label) = self.label {
-            switch = switch.label(label);
-        }
-        if let Some(tooltip) = self.tooltip {
-            switch = switch.tooltip(tooltip);
-        }
-        if let Some(label) = self.aria_label {
-            switch = switch.accessibility_label(label);
+    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = Theme::installed(cx);
+        let colors = theme.colors;
+        let is_on = self.checked && !self.mixed;
+        let thumb = self.size.thumb();
+        let (width, height) = (2. * thumb + 2., thumb + 4.);
+        let travel = width - thumb - 4.;
+        let knob = if theme.appearance == Appearance::Dark && !is_on {
+            colors.muted_foreground
+        } else {
+            colors.background
+        };
+        let shift = if self.mixed {
+            travel / 2.
+        } else if is_on {
+            travel
+        } else {
+            0.
+        };
+        let track = SwitchTrack::new(SharedString::from(format!("{}-track", self.id)))
+            .flex()
+            .items_center()
+            .w(px(width))
+            .h(px(height))
+            .p(px(2.))
+            .rounded_full()
+            .bg(if is_on { colors.primary } else { colors.input })
+            .child(
+                SwitchThumb::new(is_on)
+                    .ml(px(shift))
+                    .size(px(thumb))
+                    .rounded_full()
+                    .bg(knob)
+                    .when(self.mixed, |knob| knob.opacity(0.7)),
+            );
+        let ring = BoxShadow {
+            color: colors.ring,
+            offset: point(px(0.), px(0.)),
+            blur_radius: px(0.),
+            spread_radius: px(2.),
+            inset: false,
+        };
+        let name = self.aria_label.or_else(|| self.label.clone());
+        let mut switch = BaseSwitch::new(ElementId::Name(self.id.clone()))
+            .checked(self.checked || self.mixed)
+            .disabled(self.disabled)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_2()
+            .rounded_full()
+            .focus_visible(move |style| style.shadow(vec![ring.clone()]))
+            .when(!self.disabled, |it| it.cursor_pointer())
+            .when(self.disabled, |it| it.opacity(0.64))
+            .child(track)
+            .children(self.label);
+        if let Some(name) = name {
+            switch = switch.accessibility_label(name);
         }
         if let Some(handler) = self.on_change {
-            switch = switch.on_change(move |next, window, cx| handler(next, window, cx));
+            switch = switch.on_change(move |next, _, window, cx| handler(&next, window, cx));
         }
-        switch.into_any_element()
+        let Some(tooltip) = self.tooltip else {
+            return switch.into_any_element();
+        };
+        div()
+            .id(SharedString::from(format!("{}-tip", self.id)))
+            .child(switch)
+            .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+            .into_any_element()
     }
 }
 
