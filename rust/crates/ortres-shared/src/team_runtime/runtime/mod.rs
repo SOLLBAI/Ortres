@@ -21,8 +21,10 @@ use std::rc::Rc;
 use serde_json::Value;
 
 use self::exec::{Slot, Task};
+use super::deletion::PurgedMember;
 use super::requests::DeferredTurn;
 use super::saving::{LogMarks, retain, work_out_ids};
+use super::simulated::{self, has_simulated_work};
 use super::stamp::Stamp;
 use super::state::{Group, State, empty, iso};
 use super::sync::Base;
@@ -35,6 +37,8 @@ use super::workflow::Harness;
 const LEASE_RENEW_MS: i64 = 20_000;
 const LEASE_TIMER: &str = "leases";
 const SAVE_TIMER: &str = "save";
+const SIMULATION_TIMER: &str = "simulation";
+const SIMULATION_MS: i64 = 550;
 
 /// The turn a session gets.
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +159,8 @@ pub enum Notice {
         thread_id: Option<String>,
         group_id: Option<String>,
     },
+    /// A deleted team is gone for good; the worktrees of these members can go too.
+    Cleared(Vec<PurgedMember>),
 }
 
 /// A call the server refused or that did not reach it.
@@ -219,6 +225,8 @@ struct Inner {
     /// Counts the changes of the document; `saved` is the count the server has.
     version: u64,
     saved: u64,
+    /// The version that was last looked at for work without a session.
+    simulated: Option<u64>,
     first_unsaved: Option<i64>,
     save_failed: bool,
     lane_busy: bool,
@@ -274,6 +282,7 @@ impl Runtime {
             confirmed: LogMarks::new(),
             version: 0,
             saved: 0,
+            simulated: None,
             first_unsaved: None,
             save_failed: false,
             lane_busy: false,
@@ -378,6 +387,24 @@ impl Runtime {
         self.0.borrow_mut().now = now;
         run(self);
         self.pump();
+        self.time_simulation();
+    }
+
+    /// Moves members without a session on, step by step, as long as a step changes something.
+    fn time_simulation(&self) {
+        {
+            let mut inner = self.0.borrow_mut();
+            if !inner.ready || !inner.can_operate || inner.simulated == Some(inner.version) {
+                return;
+            }
+            inner.simulated = Some(inner.version);
+        }
+        if self.has_timer(SIMULATION_TIMER) || !self.read(has_simulated_work) {
+            return;
+        }
+        self.set_timer(SIMULATION_TIMER, self.now() + SIMULATION_MS, |this| {
+            this.change_if(simulated::tick);
+        });
     }
 
     fn now(&self) -> i64 {

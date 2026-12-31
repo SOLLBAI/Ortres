@@ -8,6 +8,7 @@ mod rules;
 pub mod strings;
 mod view;
 
+pub use defaults::{COMMANDS, DEFAULTS};
 pub use rules::*;
 pub use view::KeybindingsScreen;
 

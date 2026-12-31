@@ -64,19 +64,12 @@ pub const RAIL_ITEMS: &[RailItem] = &[
         slot: RailSlot::Top,
     },
     RailItem {
-        id: "plugins",
-        icon: IconName::Puzzle,
-        label: "Plugins",
-        label_without_issues: None,
-        screen: None,
-        slot: RailSlot::Bottom,
-    },
-    RailItem {
         id: "account",
         icon: IconName::UserRound,
-        label: "Account",
+        label: "GitHub account",
         label_without_issues: None,
-        screen: None,
+        // The web opens a popover; the sign-in it offers lives on this page.
+        screen: Some("S24"),
         slot: RailSlot::Bottom,
     },
     RailItem {
@@ -163,7 +156,7 @@ mod tests {
         );
         let bottom = visible_items(RailCapabilities::default(), RailSlot::Bottom);
         let labels: Vec<&str> = bottom.iter().map(|item| item.label).collect();
-        assert_eq!(labels, vec!["Plugins", "Account", "Settings"]);
+        assert_eq!(labels, vec!["GitHub account", "Settings"]);
     }
 
     #[test]

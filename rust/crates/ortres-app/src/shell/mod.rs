@@ -17,6 +17,7 @@
 
 mod kept;
 pub mod layout;
+pub mod modal;
 pub mod navigator;
 pub mod notifications;
 pub mod palette;
@@ -25,6 +26,7 @@ pub mod rail;
 pub mod registry;
 pub mod route;
 pub mod screen;
+pub mod settings_nav;
 pub mod shortcuts;
 pub mod sidebar;
 pub mod titlebar;
@@ -35,7 +37,7 @@ pub use kept::Kept;
 
 use gpui_kit::assets::IconName;
 use gpui_kit::base::{h_flex, v_flex};
-use gpui_kit::component::{Icon, TitleBar};
+use gpui_kit::component::{Icon, TitleBar, WindowExt as _};
 use gpui_kit::*;
 
 use std::sync::Arc;
@@ -47,7 +49,8 @@ use crate::app::own_server::{self, OwnServer, Waiting};
 use crate::live::Live;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
-use crate::screens::thread::page::ThreadEvent;
+use crate::screens::thread::page::{ThreadEvent, ThreadPage};
+use crate::screens::usage::UsageScreen;
 use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
@@ -86,6 +89,13 @@ pub struct Shell {
     _notifications: [Subscription; 2],
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
+    /// The settings sidebar, made when Settings first opens.
+    settings_nav: Option<Entity<settings_nav::SettingsNav>>,
+    /// Holds the keyboard inside the sheet.
+    sheet_focus: FocusHandle,
+    in_sheet: bool,
+    /// The page under the sheet, while it is drawn.
+    under: Option<Route>,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -101,6 +111,21 @@ pub fn navigate(path: impl Into<String>, cx: &mut App) {
         let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
         if let Some(shell) = shell {
             let _ = shell.update(cx, |shell, cx| shell.navigate_to_path(&path, cx));
+        }
+    });
+}
+
+/// [`navigate`] without a new history entry, as moving between settings sections does.
+pub fn replace(path: impl Into<String>, cx: &mut App) {
+    let path = path.into();
+    cx.defer(move |cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| {
+                let route = shell.navigator.replace(Route::parse(&path));
+                shell.open_placeholder_if_needed(&route, cx);
+                cx.notify();
+            });
         }
     });
 }
@@ -218,6 +243,10 @@ impl Shell {
             _own_server: own_server,
             _notifications: notifications,
             updates,
+            settings_nav: None,
+            sheet_focus: cx.focus_handle(),
+            in_sheet: false,
+            under: None,
         }
     }
 
@@ -324,7 +353,9 @@ impl Shell {
     }
 
     pub fn route(&self) -> &Route {
-        self.navigator.route()
+        self.under
+            .as_ref()
+            .unwrap_or_else(|| self.navigator.route())
     }
 
     pub fn web_base_url(&self) -> Option<&str> {
@@ -461,17 +492,23 @@ impl Shell {
         cx.open_url(&placeholder::web_url(base, route));
     }
 
-    fn shortcut_context(&self) -> shortcuts::ShortcutContext {
+    fn shortcut_context(&self, editable_focus: bool) -> shortcuts::ShortcutContext {
         let route = self.route();
         shortcuts::ShortcutContext {
             draft_thread_route: route.pathname().starts_with("/draft/"),
             usage_page_open: route.pathname() == "/usage",
+            editable_focus,
             is_desktop: true,
             ..Default::default()
         }
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.route().pathname().starts_with("/settings/")
+            && self.settings_shortcut(event, window, cx)
+        {
+            return;
+        }
         if event.keystroke.key == "escape" {
             if self.open_menu.is_some() {
                 self.open_menu = None;
@@ -493,14 +530,51 @@ impl Shell {
         if let Some(command) = keymap.command_for(
             &event.keystroke.key,
             modifiers,
-            self.shortcut_context(),
+            self.shortcut_context(window.has_focused_input(cx)),
             self.is_mac,
         ) {
             match search::mode_of(command) {
                 Some(mode) => self.toggle_search(mode, window, cx),
+                None if self.run_page_command(command, window, cx) => {}
                 None => self.perform_action(shortcuts::command_action(command), window, cx),
             }
         }
+    }
+
+    /// Hands a command to the part of the window that does it. `false` leaves it to the shell.
+    fn run_page_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let main = self.pages.shown("main");
+        if command.starts_with("usage.") && command != "usage.open" {
+            // A letter typed into a field is not a shortcut.
+            let page = main.and_then(|page| page.downcast::<UsageScreen>().ok());
+            if let Some(page) = page.filter(|_| !window.has_focused_input(cx)) {
+                page.update(cx, |page, cx| page.run_command(command, cx));
+            }
+            return true;
+        }
+        let in_thread = [
+            "thread.stop",
+            "composer.increaseEffort",
+            "composer.decreaseEffort",
+            "modelPicker.toggle",
+        ];
+        if let Some(command) = in_thread.into_iter().find(|held| *held == command) {
+            if let Some(page) = main.and_then(|page| page.downcast::<ThreadPage>().ok()) {
+                let context = page.read(cx).context().clone();
+                context.update(cx, |_, cx| cx.emit(ThreadEvent::Command(command)));
+            }
+            return true;
+        }
+        if command.starts_with("thread.") {
+            let threads = sidebar::shared(&self.theme, window, cx);
+            return threads.update(cx, |threads, cx| threads.run_command(command, window, cx));
+        }
+        false
     }
 
     fn perform_action(
@@ -923,6 +997,55 @@ impl Shell {
             .into_any_element()
     }
 
+    /// `/` and the find shortcut open the settings search.
+    fn settings_shortcut(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let keys = &event.keystroke.modifiers;
+        let command = keys.control || keys.platform;
+        let find = event.keystroke.key == "f" && command && !keys.alt && !keys.shift;
+        let slash =
+            event.keystroke.key == "/" && !command && !keys.alt && !window.has_focused_input(cx);
+        let Some(nav) = self.settings_nav.clone().filter(|_| find || slash) else {
+            return false;
+        };
+        window.prevent_default();
+        nav.update(cx, |nav, cx| nav.focus_search(window, cx));
+        true
+    }
+
+    /// The modal route on its sheet.
+    fn render_sheet(
+        &mut self,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let route = self.route().clone();
+        let page = match registry::screen_for_route(&route) {
+            Some(spec) => (spec.render)(self, window, cx),
+            None => self.render_not_found(theme, cx),
+        };
+        let pathname = route.pathname();
+        let (label, content) = if pathname == "/usage" {
+            (crate::screens::usage::strings::USAGE, page)
+        } else {
+            let nav = self.settings_nav.clone().unwrap_or_else(|| {
+                let nav = cx.new(|cx| settings_nav::SettingsNav::new(theme.clone(), window, cx));
+                self.settings_nav = Some(nav.clone());
+                nav
+            });
+            let config = self.config.clone();
+            nav.update(cx, |nav, _| nav.show(theme, pathname, config));
+            let body = settings_nav::body(theme, nav, pathname, page, window);
+            (settings_nav::strings::SETTINGS, body)
+        };
+        modal::frame(theme, label, content, &self.sheet_focus, window)
+    }
+
     fn render_sidebar(
         &mut self,
         theme: &Theme,
@@ -1165,28 +1288,47 @@ impl Render for Shell {
         let theme = self.theme.clone();
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
+        // Settings and Usage lie on a sheet over the page that opened them.
+        let on_sheet = route.pathname().starts_with("/settings/") || route.pathname() == "/usage";
+        if on_sheet != self.in_sheet {
+            self.in_sheet = on_sheet;
+            // The keyboard goes onto the sheet, and back off it when it closes.
+            let focus = if on_sheet {
+                self.sheet_focus.clone()
+            } else {
+                self.focus_handle.clone()
+            };
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
         self.viewport_width = window.viewport_size().width;
         let titlebar = self.render_titlebar(&theme, cx);
         let waiting = own_server::waiting(cx);
         let shell_less = shell_less && waiting.is_none();
-        let content = if let Some(waiting) = waiting {
-            render_waiting(waiting, &theme)
+        let (content, sheet) = if let Some(waiting) = waiting {
+            (render_waiting(waiting, &theme), None)
         } else if shell_less {
-            match registry::screen_for_route(&route) {
+            let page = match registry::screen_for_route(&route) {
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_placeholder_view(window, cx),
-            }
+            };
+            (page, None)
         } else {
             let show_rail_sidebar = true;
             let show_sidebar = self.sidebar_open;
-            let show_thread_sidebar = show_sidebar && route.shows_thread_sidebar();
             let rail = show_rail_sidebar.then(|| self.render_rail(&theme, cx));
+            // Under the sheet, the page that opened it is drawn as if it were still there.
+            self.under = on_sheet.then(|| {
+                let opener = self.navigator.modal_return_href().cloned();
+                opener.unwrap_or_else(|| Route::parse("/"))
+            });
+            let shown = self.route().clone();
+            let show_thread_sidebar = show_sidebar && shown.shows_thread_sidebar();
             let sidebar = show_thread_sidebar.then(|| self.render_sidebar(&theme, window, cx));
-            let screen = registry::screen_for_route(&route);
-            let main = match screen {
+            let main = match registry::screen_for_route(&shown) {
                 Some(spec) => (spec.render)(self, window, cx),
                 None => self.render_not_found(&theme, cx),
             };
+            self.under = None;
             let mut body = h_flex().items_stretch().flex_1().min_h_0().w_full();
             if let Some(rail) = rail {
                 body = body.child(rail);
@@ -1194,8 +1336,9 @@ impl Render for Shell {
             if let Some(sidebar) = sidebar {
                 body = body.child(sidebar);
             }
-            body.child(v_flex().flex_1().min_w_0().min_h_0().w_full().child(main))
-                .into_any_element()
+            let body = body.child(v_flex().flex_1().min_w_0().min_h_0().w_full().child(main));
+            let sheet = on_sheet.then(|| self.render_sheet(&theme, window, cx));
+            (body.into_any_element(), sheet)
         };
 
         let root = v_flex()
@@ -1219,7 +1362,10 @@ impl Render for Shell {
             root.child(self.window_bar(&theme))
                 .child(div().flex_1().min_h_0().w_full().child(content))
         } else {
-            root.child(titlebar).child(content).children(search)
+            root.child(titlebar)
+                .child(content)
+                .children(sheet)
+                .children(search)
         };
         root.children(themes::overlay(cx))
     }

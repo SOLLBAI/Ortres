@@ -12,7 +12,6 @@ use serde_json::Value;
 use super::super::kit::{self, AvatarSize, pressable};
 use super::super::strings::with;
 use super::super::workspace::document::{self as document, flag, some_text, text};
-use super::super::workspace::messages::unsend;
 use super::super::workspace::{Conversation, PageEvent, rules, workflow};
 use super::words::{self, CARD_LINK, MEMBER_LINK};
 use super::{Chat, Line, strings as s};
@@ -333,14 +332,8 @@ impl Chat {
                 .hover(move |style| style.text_color(bright))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let (id, team) = (taken.clone(), this.conversation.id().to_owned());
-                    this.workspace.update(cx, |workspace, cx| {
-                        workspace.edit(
-                            move |doc| {
-                                unsend(doc, &team, &id);
-                            },
-                            cx,
-                        );
-                    });
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.unsend(&team, &id, cx));
                 }))
                 .child(Icon::new(IconName::Undo2).size_3())
                 .child(s::UNSEND)
