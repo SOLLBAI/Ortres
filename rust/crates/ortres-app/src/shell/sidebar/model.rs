@@ -283,6 +283,45 @@ pub fn has_completed_run(thread: &Row) -> bool {
     latest_run(thread).is_some_and(|run| run.completed_at.is_some())
 }
 
+/// Something waits for the user, so a thread that stopped working is not held back.
+pub fn needs_attention(thread: &Row, subagent: Option<SubagentRequest>) -> bool {
+    matches!(
+        row_status(thread, subagent),
+        Status::Approval | Status::Input | Status::Request | Status::Limited | Status::Failed
+    ) || thread.str("lastError").is_some()
+        || plan_waits(thread)
+}
+
+/// A plan to act on, with its run settled.
+fn plan_waits(thread: &Row) -> bool {
+    let run_settled = latest_run(thread).is_some_and(|run| {
+        !matches!(
+            run.status,
+            "preparing" | "queued" | "starting" | "running" | "waiting"
+        )
+    }) && thread.str("activeRunId") != thread.str("latestRunId");
+    thread.str("interactionMode") == Some("plan")
+        && thread.get("hasActionableProposedPlan") == Some(&Value::Bool(true))
+        && run_settled
+}
+
+/// `isThreadWorking`
+pub fn is_working(thread: &Row, subagent: Option<SubagentRequest>) -> bool {
+    if pending_approval(thread, subagent)
+        || request_kind(thread) == Some("user_input")
+        || subagent.is_some()
+    {
+        return false;
+    }
+    let active = runtime(thread).is_some_and(|runtime| {
+        matches!(
+            runtime.status,
+            "preparing" | "queued" | "starting" | "running" | "waiting" | "idle"
+        )
+    });
+    active && !plan_waits(thread)
+}
+
 /// `resolveSidebarRowStatus`: a failure the user has seen reads as ready.
 pub fn row_status(thread: &Row, subagent: Option<SubagentRequest>) -> Status {
     if pending_approval(thread, subagent) {
