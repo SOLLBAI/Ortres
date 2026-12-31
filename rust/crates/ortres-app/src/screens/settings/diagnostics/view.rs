@@ -2,21 +2,36 @@
 
 use std::collections::HashSet;
 
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use gpui_kit::component::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use super::super::connected::{Notice, ServerState, holds_scope, ready_config, update_settings};
 use super::{
     AccessState, DiagnosticsAction, DiagnosticsModel, OnAction, RESOURCE_HISTORY_WINDOWS, copy,
     format_bytes, format_cpu_time, format_diagnostics_duration, format_duration_micros,
-    format_process_name, format_process_type, format_rate, visible_server_processes,
+    format_process_name, format_process_type, format_rate, server, visible_server_processes,
 };
+use crate::data::{ENVIRONMENT_MAINTAIN, SETTINGS_WRITE};
+use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Dialog, IconButton,
-    SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection,
+    AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Dialog,
+    IconButton, SettingResetButton, SettingsPageContainer, SettingsRow, SettingsSection,
 };
+
+/// How often the web app reads the processes again while the page is open.
+const REFRESH: Duration = Duration::from_secs(5);
+
+/// The server's side of the page: the monitor's stream and the repeated reads, dropped with it.
+struct Following {
+    running: Option<(Task<()>, Task<()>)>,
+    _changes: Subscription,
+}
 
 /// A table column: its heading and width in rems.
 type Column = (&'static str, f32);
@@ -27,6 +42,10 @@ pub struct DiagnosticsScreen {
     on_action: OnAction,
     collapsed_processes: HashSet<u64>,
     background_dialog_open: bool,
+    live: Option<Following>,
+    confirm_kill: Option<(u64, u64)>,
+    signaling: bool,
+    alert: Option<Notice>,
 }
 
 impl DiagnosticsScreen {
@@ -37,7 +56,277 @@ impl DiagnosticsScreen {
             on_action,
             collapsed_processes: HashSet::new(),
             background_dialog_open: false,
+            live: None,
+            confirm_kill: None,
+            signaling: false,
+            alert: None,
         }
+    }
+
+    /// The screen on the active server.
+    pub fn live(theme: Theme, cx: &mut Context<Self>) -> Self {
+        let mut screen = Self::new(theme, DiagnosticsModel::loading(), Arc::new(|_| {}));
+        screen.live = Some(Following {
+            running: None,
+            _changes: cx.observe_global::<Live>(Self::follow),
+        });
+        screen.follow(cx);
+        screen
+    }
+
+    /// Starts reading once the server answers, and stops when it no longer does.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let ready = ServerState::read(cx) == ServerState::Ready;
+        let Some(config) = ready_config(cx).filter(|_| ready) else {
+            if let Some(following) = &mut self.live
+                && following.running.take().is_some()
+            {
+                self.model = DiagnosticsModel::loading();
+            }
+            cx.notify();
+            return;
+        };
+        self.model.can_maintain = holds_scope(ENVIRONMENT_MAINTAIN, cx);
+        self.model.background = server::background(&config["settings"]);
+        self.model.can_write_settings = holds_scope(SETTINGS_WRITE, cx);
+        if self
+            .live
+            .as_ref()
+            .is_some_and(|following| following.running.is_none())
+        {
+            let monitor = self.follow_monitor(cx);
+            let ticker = cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(REFRESH).await;
+                    let read = this.update(cx, |this, cx| {
+                        this.load_processes(cx);
+                        this.load_history(cx);
+                    });
+                    if read.is_err() {
+                        break;
+                    }
+                }
+            });
+            if let Some(following) = &mut self.live {
+                following.running = Some((monitor, ticker));
+            }
+            self.load_processes(cx);
+            self.load_history(cx);
+        }
+        cx.notify();
+    }
+
+    fn follow_monitor(&mut self, cx: &mut Context<Self>) -> Task<()> {
+        live::follow(
+            cx,
+            "subscribeResourceMonitor",
+            json!({}),
+            |this: &mut Self, value, cx| {
+                this.model.monitor = Some(server::monitor_snapshot(&value));
+                this.model.monitor_error = None;
+                this.model.monitor_loading = false;
+                cx.notify();
+            },
+            |this, error, cx| {
+                this.model.monitor_error = error.map(|error| error.to_string());
+                this.model.monitor_loading = false;
+                cx.notify();
+            },
+        )
+    }
+
+    fn load_processes(&mut self, cx: &mut Context<Self>) {
+        live::call(
+            cx,
+            "server.getProcessDiagnostics",
+            json!({}),
+            |this: &mut Self, result, cx| {
+                this.model.processes_loading = false;
+                match result {
+                    Ok(value) => {
+                        this.model.processes = Some(server::process_snapshot(&value));
+                        this.model.processes_error = None;
+                    }
+                    Err(error) => this.model.processes_error = Some(error.to_string()),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn load_history(&mut self, cx: &mut Context<Self>) {
+        let window_ms = self.model.history_window_ms;
+        let Some((_, bucket_ms)) = RESOURCE_HISTORY_WINDOWS
+            .into_iter()
+            .find(|(window, _)| *window == window_ms)
+        else {
+            return;
+        };
+        live::call(
+            cx,
+            "server.getProcessResourceHistory",
+            json!({ "windowMs": window_ms, "bucketMs": bucket_ms }),
+            move |this: &mut Self, result, cx| {
+                // Another window was picked while this one was read.
+                if this.model.history_window_ms != window_ms {
+                    return;
+                }
+                this.model.history_loading = false;
+                match result {
+                    Ok(value) => {
+                        this.model.history = Some(server::history_snapshot(&value));
+                        this.model.history_error = None;
+                    }
+                    Err(error) => this.model.history_error = Some(error.to_string()),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn retry_monitor(&mut self, cx: &mut Context<Self>) {
+        live::call(
+            cx,
+            "server.retryResourceMonitor",
+            json!({}),
+            |this: &mut Self, result, cx| {
+                this.model.monitor_retrying = false;
+                match result {
+                    Ok(value) => {
+                        this.model.monitor = Some(server::monitor_snapshot(&value["snapshot"]));
+                        this.model.monitor_error = None;
+                        let monitor = this.follow_monitor(cx);
+                        if let Some(following) = &mut this.live
+                            && let Some(running) = &mut following.running
+                        {
+                            running.0 = monitor;
+                        }
+                    }
+                    Err(error) => this.model.monitor_error = Some(error.to_string()),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    fn signal(
+        &mut self,
+        pid: u64,
+        start_time_ms: u64,
+        signal: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        (self.on_action)(DiagnosticsAction::Signal {
+            pid,
+            start_time_ms,
+            signal,
+        });
+        if self.live.is_none() || self.signaling {
+            return;
+        }
+        self.signaling = true;
+        self.alert = None;
+        live::call(
+            cx,
+            "server.signalProcess",
+            json!({ "pid": pid, "startTimeMs": start_time_ms, "signal": signal }),
+            move |this: &mut Self, result, cx| {
+                this.signaling = false;
+                let title = copy::COULD_NOT_SEND.replace("{signal}", signal);
+                let failed = copy::FAILED_TO_SEND.replace("{signal}", signal);
+                match result {
+                    Err(error) => this.alert = Some(Notice::error(title, error)),
+                    Ok(value) if value["signaled"] != true => {
+                        let message = server::some(&value["message"]);
+                        let message = message.as_str();
+                        this.alert = Some(
+                            if message.is_some_and(|text| text.contains("not a live descendant")) {
+                                Notice::error(copy::ALREADY_EXITED, copy::NOT_A_CHILD)
+                            } else {
+                                Notice::error(title, message.map_or(failed, str::to_owned))
+                            },
+                        );
+                        this.load_processes(cx);
+                    }
+                    Ok(_) => this.load_processes(cx),
+                }
+                cx.notify();
+            },
+        );
+    }
+
+    /// What an action asks of the server.
+    fn send(&mut self, action: DiagnosticsAction, cx: &mut Context<Self>) {
+        (self.on_action)(action.clone());
+        if self.live.is_none() {
+            return;
+        }
+        match action {
+            DiagnosticsAction::RefreshProcesses => self.load_processes(cx),
+            DiagnosticsAction::RefreshResources => self.load_history(cx),
+            DiagnosticsAction::SetHistoryWindow(_) => {
+                self.model.history = None;
+                self.model.history_loading = true;
+                self.load_history(cx);
+            }
+            DiagnosticsAction::RefreshMonitor => {
+                let monitor = self.follow_monitor(cx);
+                if let Some(following) = &mut self.live
+                    && let Some(running) = &mut following.running
+                {
+                    running.0 = monitor;
+                }
+            }
+            DiagnosticsAction::RetryMonitor | DiagnosticsAction::RetryCollector => {
+                self.retry_monitor(cx);
+            }
+            DiagnosticsAction::UpdateBackground(changes) => {
+                let patch = ready_config(cx)
+                    .and_then(|config| server::background_patch(&config["settings"], &changes));
+                if let Some(patch) = patch {
+                    self.save(patch, cx);
+                }
+            }
+            DiagnosticsAction::ResetBackground => {
+                self.save(server::profile_patch("balanced"), cx);
+            }
+            _ => {}
+        }
+    }
+
+    fn save(&mut self, patch: Value, cx: &mut Context<Self>) {
+        self.alert = None;
+        update_settings(cx, patch, |this: &mut Self, result, cx| {
+            if let Err(error) = result {
+                this.alert = Some(Notice::error(copy::NOT_SAVED, error));
+                this.follow(cx);
+            }
+            cx.notify();
+        });
+    }
+
+    /// Runs a change of the model and sends what it asked for.
+    fn change(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut DiagnosticsModel, &OnAction),
+    ) {
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&asked);
+        let collect: OnAction = Arc::new(move |action| {
+            if let Ok(mut held) = sink.lock() {
+                held.push(action);
+            }
+        });
+        change(&mut self.model, &collect);
+        let actions = asked
+            .lock()
+            .map(|mut held| std::mem::take(&mut *held))
+            .unwrap_or_default();
+        for action in actions {
+            self.send(action, cx);
+        }
+        cx.notify();
     }
 
     pub fn model(&self) -> &DiagnosticsModel {
@@ -52,7 +341,8 @@ impl DiagnosticsScreen {
             | DiagnosticsAction::RefreshMonitor
             | DiagnosticsAction::RetryMonitor
             | DiagnosticsAction::RetryCollector => {
-                self.model.refresh(action.clone(), &self.on_action);
+                let asked = action.clone();
+                self.change(cx, |model, on_action| model.refresh(asked, on_action));
                 match action {
                     DiagnosticsAction::RefreshProcesses => self.model.processes_loading = true,
                     DiagnosticsAction::RefreshResources => self.model.history_loading = true,
@@ -60,14 +350,25 @@ impl DiagnosticsScreen {
                     _ => self.model.monitor_retrying = true,
                 }
             }
-            other => (self.on_action)(other),
+            DiagnosticsAction::Signal {
+                pid,
+                start_time_ms,
+                signal: "SIGKILL",
+            } => self.confirm_kill = Some((pid, start_time_ms)),
+            DiagnosticsAction::Signal {
+                pid,
+                start_time_ms,
+                signal,
+            } => self.signal(pid, start_time_ms, signal, cx),
+            other => self.send(other, cx),
         }
         cx.notify();
     }
 
     fn set_background(&mut self, changes: &[(&str, Value)], cx: &mut Context<Self>) {
-        self.model.set_background(changes, &self.on_action);
-        cx.notify();
+        self.change(cx, |model, on_action| {
+            model.set_background(changes, on_action);
+        });
     }
 
     fn button(
@@ -721,7 +1022,7 @@ impl DiagnosticsScreen {
 
     fn background_activity(&self, cx: &mut Context<Self>) -> SettingsSection {
         let background = &self.model.background;
-        let maintain = self.model.can_maintain;
+        let maintain = self.model.can_write_settings;
         let value = if background.mixed {
             String::new()
         } else if background.profile.is_empty() {
@@ -780,8 +1081,7 @@ impl DiagnosticsScreen {
         .control(control);
         if changed && maintain {
             let reset = cx.listener(|this, _: &ClickEvent, _: &mut Window, cx| {
-                this.model.reset_background(&this.on_action);
-                cx.notify();
+                this.change(cx, DiagnosticsModel::reset_background);
             });
             row = row.reset_action(
                 SettingResetButton::new("diagnostics-background-reset", copy::RESET_BACKGROUND)
@@ -864,7 +1164,7 @@ impl DiagnosticsScreen {
             "diagnostics-background-reset-all",
             copy::RESET_ALL,
             ButtonVariant::Outline,
-            |this, _| this.model.reset_background(&this.on_action),
+            |this, cx| this.change(cx, DiagnosticsModel::reset_background),
             cx,
         );
         let done = self.button(
@@ -887,6 +1187,30 @@ impl DiagnosticsScreen {
             .on_open_change(move |open, window, cx| close(&open, window, cx))
             .child(body)
             .footer(div().flex().justify_end().gap_2().child(reset).child(done))
+    }
+}
+
+impl DiagnosticsScreen {
+    fn kill_dialog(&self, pid: u64, start_time_ms: u64, cx: &mut Context<Self>) -> AlertDialog {
+        let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
+            if !*open {
+                this.confirm_kill = None;
+                cx.notify();
+            }
+        });
+        let confirm = cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
+            this.confirm_kill = None;
+            this.signal(pid, start_time_ms, "SIGKILL", cx);
+            cx.notify();
+        });
+        AlertDialog::new("diagnostics-kill-dialog")
+            .open(true)
+            .title(copy::CONFIRM_KILL.replace("{pid}", &pid.to_string()))
+            .cancel_label(copy::CANCEL)
+            .confirm_label(copy::CONFIRM)
+            .destructive(true)
+            .on_open_change(move |open, window, cx| close(&open, window, cx))
+            .on_confirm(confirm)
     }
 }
 
@@ -921,14 +1245,29 @@ fn window_label(window_ms: i64) -> &'static str {
 impl Render for DiagnosticsScreen {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut page = SettingsPageContainer::new("settings-diagnostics-page");
-        if self.model.can_read_diagnostics() {
+        if let Some(alert) = &self.alert {
+            page = page.child(alert.alert(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.alert = None;
+                cx.notify();
+            })));
+        }
+        let waiting = self
+            .live
+            .as_ref()
+            .and_then(|_| ServerState::read(cx).notice());
+        if let Some(notice) = waiting {
+            page = page.child(notice);
+        } else if self.model.can_read_diagnostics() {
             page = page
                 .child(self.resource_monitor(cx))
                 .child(self.host_collection())
                 .child(self.live_processes(cx))
-                .child(self.resource_history(cx))
-                .child(self.warm_data(cx))
-                .child(self.background_activity(cx));
+                .child(self.resource_history(cx));
+            // Warm data is the web client's own cache; this app has none to drop.
+            if self.live.is_none() {
+                page = page.child(self.warm_data(cx));
+            }
+            page = page.child(self.background_activity(cx));
         } else {
             let message = match &self.model.access {
                 AccessState::Disconnected => copy::CONNECT_ENVIRONMENT.to_owned(),
@@ -949,6 +1288,9 @@ impl Render for DiagnosticsScreen {
         );
         if self.background_dialog_open {
             root = root.child(self.background_dialog(cx));
+        }
+        if let Some((pid, start_time_ms)) = self.confirm_kill {
+            root = root.child(self.kill_dialog(pid, start_time_ms, cx));
         }
         root
     }
