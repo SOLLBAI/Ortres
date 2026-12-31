@@ -227,3 +227,29 @@ pub fn search(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     })
     .into()
 }
+
+fn agents_page(
+    team: Option<&str>,
+    tab: &'static str,
+    panel: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    use screens::agents::AgentsPage;
+    use screens::agents::workspace::Conversation;
+    let team = team.map(|id| Conversation::Team(id.to_owned()));
+    cx.new(|cx| {
+        let mut page = AgentsPage::recorded(team, window, cx);
+        page.show(tab, panel, window, cx);
+        page
+    })
+    .into()
+}
+
+pub fn agents(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_page(None, "chat", false, window, cx)
+}
+
+pub fn agents_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_page(Some("team-shop"), "chat", false, window, cx)
+}

@@ -1,13 +1,24 @@
-//! Placeholder for screen A3 (Agents: team chat).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+use gpui_kit::*;
+
+use super::workspace::{Conversation, Workspace};
 
 pub const SCREEN_ID: &str = "A3";
 pub const IMPLEMENTED: bool = false;
 
+/// This part has no address of its own; it opens on the Agents page.
 pub fn render(
     shell: &mut crate::shell::Shell,
-    window: &mut gpui_kit::Window,
-    cx: &mut gpui_kit::Context<crate::shell::Shell>,
-) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    window: &mut Window,
+    cx: &mut Context<crate::shell::Shell>,
+) -> AnyElement {
+    super::render(shell, window, cx)
+}
+
+pub fn part(
+    _: &Entity<Workspace>,
+    _: &Conversation,
+    _: &mut Window,
+    _: &mut App,
+) -> Option<AnyView> {
+    None
 }

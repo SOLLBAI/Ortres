@@ -1,0 +1,309 @@
+//! The pieces that every page of the Agents workspace draws (`WorkspaceChrome.tsx`).
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use super::strings as s;
+use super::workspace::Activity;
+use super::workspace::document::Status;
+use crate::theme::{Theme, mix_srgb};
+use crate::ui::Tooltip;
+
+/// A stored `#rrggbb` colour; the primary colour when it is something else.
+pub fn stored_color(color: &str, theme: &Theme) -> Hsla {
+    color
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6)
+        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+        .map_or(theme.colors.primary, |hex| rgb(hex).into())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AvatarSize {
+    Xs,
+    Sm,
+    Md,
+    Lg,
+}
+
+/// `AgentAvatar`: the chosen emoji or text, else the initials of the name.
+pub fn avatar(
+    name: &str,
+    color: &str,
+    custom: Option<&str>,
+    size: AvatarSize,
+    square: bool,
+    theme: &Theme,
+) -> AnyElement {
+    let color = stored_color(color, theme);
+    let custom = custom.map(str::trim).filter(|custom| !custom.is_empty());
+    let (side, letters, emoji) = match size {
+        AvatarSize::Xs => (16., theme.typography.text_4xs, px(10.)),
+        AvatarSize::Sm => (28., theme.typography.text_3xs, px(14.)),
+        AvatarSize::Md => (36., theme.typography.text_2xs, px(16.)),
+        AvatarSize::Lg => (44., px(12.), px(20.)),
+    };
+    let circle = div()
+        .flex_none()
+        .size(px(side))
+        .flex()
+        .items_center()
+        .justify_center()
+        .overflow_hidden()
+        .rounded(if square && custom.is_none() {
+            theme.sizes.radius_lg
+        } else {
+            px(side / 2.)
+        })
+        .bg(mix_srgb(color, 0.26, theme.colors.card))
+        .border_1()
+        .border_color(color.opacity(0.4))
+        .text_color(theme.colors.foreground)
+        .font_weight(FontWeight::SEMIBOLD);
+    let Some(custom) = custom else {
+        let initials: String = name
+            .split_whitespace()
+            .take(2)
+            .filter_map(|word| word.chars().next())
+            .flat_map(char::to_uppercase)
+            .collect();
+        return if initials.is_empty() {
+            circle.child(Icon::new(IconName::Bot).size_4())
+        } else {
+            circle.text_size(letters).child(initials)
+        }
+        .into_any_element();
+    };
+    if let Some(image) = data_image(custom) {
+        return circle
+            .child(img(image).size_full().object_fit(ObjectFit::Cover))
+            .into_any_element();
+    }
+    if custom.starts_with("https://") || custom.starts_with("http://") {
+        return circle
+            .child(
+                img(SharedString::from(custom.to_owned()))
+                    .size_full()
+                    .object_fit(ObjectFit::Cover),
+            )
+            .into_any_element();
+    }
+    circle
+        .text_size(emoji)
+        .child(custom.to_owned())
+        .into_any_element()
+}
+
+/// The picture in a `data:image/...;base64,` address.
+fn data_image(address: &str) -> Option<std::sync::Arc<Image>> {
+    let (kind, data) = address.strip_prefix("data:")?.split_once(";base64,")?;
+    let format = ImageFormat::from_mime_type(kind)?;
+    Some(std::sync::Arc::new(Image::from_bytes(
+        format,
+        decode_base64(data)?,
+    )))
+}
+
+fn decode_base64(data: &str) -> Option<Vec<u8>> {
+    let mut bytes = Vec::with_capacity(data.len() / 4 * 3);
+    let (mut held, mut bits) = (0u32, 0u32);
+    for byte in data.trim_end_matches('=').bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        held = held << 6 | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            bytes.push((held >> bits & 0xff) as u8);
+        }
+    }
+    Some(bytes)
+}
+
+impl Status {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Idle => s::IDLE,
+            Self::Planning => s::STATUS_PLANNING,
+            Self::Running => s::WORKING,
+            Self::Waiting => s::STATUS_WAITING,
+            Self::Blocked | Self::Attention | Self::Failed => s::STUCK,
+            Self::Completed => s::STATUS_DONE,
+            Self::Paused => s::PAUSED,
+        }
+    }
+
+    pub fn color(self, theme: &Theme) -> Hsla {
+        match self {
+            Self::Idle | Self::Paused => theme.colors.muted_foreground,
+            Self::Planning | Self::Running => theme.colors.info,
+            Self::Waiting | Self::Attention => theme.colors.warning,
+            Self::Blocked | Self::Failed => theme.colors.error,
+            Self::Completed => theme.colors.success,
+        }
+    }
+}
+
+impl Activity {
+    pub fn color(self, theme: &Theme) -> Hsla {
+        match self {
+            Self::Running => theme.colors.info,
+            Self::NeedsYou => theme.colors.warning,
+            Self::Failed => theme.colors.error,
+            Self::Idle => theme.colors.muted_foreground.opacity(0.4),
+        }
+    }
+}
+
+pub fn dot(color: Hsla) -> Div {
+    div().flex_none().size(px(6.)).rounded_full().bg(color)
+}
+
+/// `StatusPill`, without its click.
+pub fn status_pill(status: Status, failed: usize, waiting_for_you: bool, theme: &Theme) -> Div {
+    let color = if waiting_for_you {
+        theme.colors.warning
+    } else {
+        status.color(theme)
+    };
+    let mut label = if waiting_for_you {
+        s::WAITING_FOR_YOU.to_owned()
+    } else {
+        status.label().to_owned()
+    };
+    if failed > 0 {
+        label.push_str(&format!(" · {failed} failed"));
+    }
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.))
+        .rounded_full()
+        .px_2()
+        .py(px(2.))
+        .text_size(theme.typography.text_3xs)
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color)
+        .bg(color.opacity(0.14))
+        .child(dot(color))
+        .child(label)
+}
+
+/// A part of the page that acts like a button: Tab reaches it, Enter and Space press it.
+pub fn pressable(id: impl Into<ElementId>, theme: &Theme) -> Stateful<Div> {
+    let ring = theme.colors.ring;
+    div()
+        .id(id)
+        .role(Role::Button)
+        .tab_index(0)
+        .cursor_pointer()
+        .border_1()
+        .border_color(theme.colors.transparent)
+        .focus_visible(move |style| style.border_color(ring))
+}
+
+pub fn hint(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    let text = text.into();
+    move |window, cx| Tooltip::new(text.clone()).build(window, cx)
+}
+
+/// An icon, a title and a line under it in the middle of an empty place.
+pub fn centered(
+    icon: IconName,
+    title: impl Into<SharedString>,
+    detail: Option<SharedString>,
+    theme: &Theme,
+) -> Div {
+    div()
+        .flex_1()
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_1()
+        .p_8()
+        .text_center()
+        .child(
+            Icon::new(icon)
+                .size(px(32.))
+                .text_color(theme.colors.muted_foreground),
+        )
+        .child(
+            div()
+                .mt_2()
+                .text_lg()
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title.into()),
+        )
+        .when_some(detail, |this, detail| {
+            this.child(
+                div()
+                    .max_w(px(384.))
+                    .text_sm()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(detail),
+            )
+        })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Notice {
+    Warning,
+    Error,
+}
+
+/// A line across the top of the page: read-only, not saved, a change that was undone.
+pub fn notice(
+    kind: Notice,
+    icon: IconName,
+    title: &'static str,
+    detail: Option<SharedString>,
+    action: Option<AnyElement>,
+    theme: &Theme,
+) -> Div {
+    let colors = &theme.colors;
+    let (border, surface, words) = match kind {
+        Notice::Warning => (
+            colors.warning.opacity(0.4),
+            colors.warning_surface,
+            colors.warning_foreground,
+        ),
+        Notice::Error => (
+            colors.destructive.opacity(0.4),
+            colors.destructive.opacity(0.1),
+            colors.destructive_foreground,
+        ),
+    };
+    div()
+        .flex_none()
+        .flex()
+        .items_start()
+        .gap_2()
+        .border_b_1()
+        .border_color(border)
+        .bg(surface)
+        .text_color(words)
+        .px_3()
+        .py_2()
+        .child(Icon::new(icon).size_4().mt(px(2.)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(div().text_xs().font_weight(FontWeight::MEDIUM).child(title))
+                .when_some(detail.filter(|text| !text.is_empty()), |this, detail| {
+                    this.child(div().text_size(theme.typography.text_3xs).child(detail))
+                }),
+        )
+        .children(action)
+}

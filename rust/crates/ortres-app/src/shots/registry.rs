@@ -129,6 +129,14 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         id: "welcome",
         build: crate::screens::welcome,
     },
+    ScreenShot {
+        id: "agents",
+        build: crate::screens::agents,
+    },
+    ScreenShot {
+        id: "agents-team",
+        build: crate::screens::agents_team,
+    },
 ];
 
 /// Look a screen up by its id, for the Windows child process and the tests.
