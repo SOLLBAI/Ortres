@@ -175,6 +175,11 @@ impl ThreadContext {
                 project_id: route.query("project"),
                 branch: route.query("branch"),
                 worktree_path: route.query("worktreePath"),
+                // A prepared checkout says that no new worktree is wanted.
+                new_worktree: route
+                    .query("envMode")
+                    .filter(|mode| mode == "local")
+                    .map(|_| false),
                 ..NewThread::default()
             },
             diff: None,

@@ -169,3 +169,5 @@ pub fn action_failure(action: &str, term: &str, rebase: bool) -> (String, String
     };
     (title.replace("{term}", term), hint.replace("{term}", term))
 }
+pub const ASK_A_QUESTION: &str = "Ask a question";
+pub const EXPLAIN_THIS: &str = "Explain this {term}";
