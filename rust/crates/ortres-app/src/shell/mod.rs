@@ -1700,6 +1700,8 @@ impl Render for Shell {
         let route = self.route().clone();
         let shell_less = route.is_shell_less();
         self.focus_environment(cx);
+        let shown = thread_of(&route).1;
+        crate::screens::thread::announce::write_window_title(shown.as_deref(), window, cx);
         self.drawn_focus = [window.focused(cx), self.drawn_focus[0].take()];
         // Settings and Usage lie on a sheet over the page that opened them.
         let on_sheet = route.pathname().starts_with("/settings/") || route.pathname() == "/usage";

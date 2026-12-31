@@ -10,6 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::OpenThread;
 
+use super::announce::Announcer;
 use super::draft_id::{self, DraftIds};
 use super::find::{self, FindMatch};
 use super::panel::details::DetailsView;
@@ -314,6 +315,7 @@ pub struct ThreadPage {
     terminal: Option<AnyView>,
     panel: Option<AnyView>,
     card: Entity<DetailsView>,
+    announcer: Entity<Announcer>,
     /// The width of the chat column as last laid out.
     chat_width: Pixels,
     _layout: Subscription,
@@ -334,6 +336,7 @@ impl ThreadPage {
             terminal: terminal::drawer(&context, cx),
             panel: panel::part(&context, window, cx),
             card: cx.new(|cx| DetailsView::new(context.clone(), window, cx).as_card()),
+            announcer: cx.new(|cx| Announcer::new(context.clone(), cx)),
             chat_width: px(0.),
             _layout: cx.observe_global::<Layout>(|_, cx| cx.notify()),
             context,
@@ -415,6 +418,7 @@ impl Render for ThreadPage {
             .h_full()
             .child(measure.absolute().inset_0())
             .children(self.git.clone())
+            .child(self.announcer.clone())
             .child(lane)
             .children(self.terminal.clone())
             .when(card, |chat| {

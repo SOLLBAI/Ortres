@@ -1,3 +1,4 @@
+pub mod announce;
 pub mod attachments;
 pub mod banners;
 pub mod composer;
