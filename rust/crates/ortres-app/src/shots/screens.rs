@@ -227,3 +227,9 @@ pub fn search(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     })
     .into()
 }
+
+pub fn settings_providers(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|_| screens::settings::providers::ProvidersScreen::recorded(theme))
+        .into()
+}

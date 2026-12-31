@@ -464,6 +464,16 @@ impl Data {
     ) -> Result<StreamWatch, DataError> {
         subscriptions::watch(self, environment_id, "subscribeWorktreeSetup", input).await
     }
+
+    /// Any other stream of which only the latest value counts, such as `provider.auth.subscribe`.
+    pub async fn watch(
+        &self,
+        environment_id: Option<&str>,
+        method: &str,
+        input: Value,
+    ) -> Result<StreamWatch, DataError> {
+        subscriptions::watch(self, environment_id, method, input).await
+    }
 }
 
 fn map_rpc_error(method: &str, error: RpcError) -> DataError {

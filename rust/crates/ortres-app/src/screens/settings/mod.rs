@@ -5,6 +5,7 @@ pub mod appearance;
 pub mod archived;
 pub mod browser;
 pub mod chat;
+pub mod connected;
 pub mod connections;
 pub mod devices;
 pub mod diagnostics;

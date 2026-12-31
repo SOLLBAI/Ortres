@@ -98,6 +98,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::settings_projects,
     },
     ScreenShot {
+        id: "settings-providers",
+        build: crate::screens::settings_providers,
+    },
+    ScreenShot {
         id: "settings-scheduled-tasks",
         build: crate::screens::settings_scheduled_tasks,
     },
