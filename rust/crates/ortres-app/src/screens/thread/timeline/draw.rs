@@ -500,7 +500,9 @@ impl TimelineView {
     }
 
     fn steer(&self, row: &TimelineRow) -> Option<Stateful<Div>> {
+        let is_unread = row.item.str("status") == Some("pending");
         let tooltip = match row.item.str("inputIntent")? {
+            "steer" | "promoted_queued_to_steer" if is_unread => strings::UNREAD_HINT,
             "steer" => strings::STEERED,
             "promoted_queued_to_steer" => strings::PROMOTED,
             _ => return None,
@@ -515,7 +517,11 @@ impl TimelineView {
                 .text_xs()
                 .text_color(muted)
                 .child(Icon::new(IconName::Redo2).size_3().text_color(muted))
-                .child(strings::STEER)
+                .child(if is_unread {
+                    strings::UNREAD
+                } else {
+                    strings::STEER
+                })
                 .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx)),
         )
     }
