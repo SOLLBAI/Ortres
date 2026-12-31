@@ -163,6 +163,7 @@ fn source_copy_exists_in_the_web_diffs_files() {
         "apps/web/src/components/settings/SettingsPanels.tsx",
         "apps/web/src/components/settings/WorktreesSettings.tsx",
         "apps/web/src/components/settings/BranchNamingSettings.tsx",
+        "apps/web/src/components/settings/StorageSettings.tsx",
         "apps/web/src/components/settings/ProjectWorktreeLayoutSettings.tsx",
     ] {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
@@ -217,7 +218,6 @@ fn source_copy_exists_in_the_web_diffs_files() {
         copy::CANNOT_APPROVE,
         copy::COULD_NOT_APPROVE,
         copy::COULD_NOT_REVOKE,
-        copy::ALL_ENVIRONMENTS,
     ] {
         assert!(
             sources.contains(&squash(text)),

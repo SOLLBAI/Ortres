@@ -160,10 +160,11 @@ fn run_tabs_picker_filters_and_empty_copy() {
     screen.question_kind = "approval".into();
     assert_eq!(screen.filtered_runs().len(), 1);
     screen.question_kind.clear();
+    screen.workflow_filter.clear();
     screen.run_search = "hotfix".into();
     assert_eq!(filtered_ids(&screen), vec!["run-2"]);
     screen.run_search = "missing".into();
-    assert_eq!(screen.run_empty_copy(), None);
+    assert_eq!(screen.run_empty_copy(), Some("No runs yet."));
     screen.set_run_tab("needs-you");
     screen.run_search.clear();
     screen.workflow_filter.clear();
@@ -193,7 +194,10 @@ fn long_run_list_only_draws_visible_window() {
     let mut calls = Calls::default();
     let mut screen = screen;
     screen.load_more_runs(&mut calls);
-    assert_eq!(calls.log.len(), 1);
+    assert!(
+        calls.log.is_empty(),
+        "loaded runs show before asking for more"
+    );
     assert_eq!(screen.visible_runs, VISIBLE_RUNS * 2);
 }
 

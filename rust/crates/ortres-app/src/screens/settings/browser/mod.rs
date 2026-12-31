@@ -464,9 +464,9 @@ impl Render for BrowserScreen {
         let row = |title: String,
                    description: String,
                    control: AnyElement,
-                   disabled: bool|
+                   _disabled: bool|
          -> AnyElement {
-            let row = div()
+            div()
                 .flex()
                 .justify_between()
                 .items_center()
@@ -490,12 +490,7 @@ impl Render for BrowserScreen {
                         }),
                 )
                 .child(control)
-                .into_any_element();
-            if disabled {
-                row.into_any_element()
-            } else {
-                row.into_any_element()
-            }
+                .into_any_element()
         };
         let toggle = |key: &'static str, value: bool, disabled: bool, cx: &mut Context<Self>| {
             div()

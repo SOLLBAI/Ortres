@@ -570,15 +570,15 @@ impl Render for LabsScreen {
                         ),
                     )
                     .child(control);
-                if let Some(denial) = self.model.guest_links_denied() {
-                    if *key == "guestSharingEnabled" {
-                        row = row.child(
-                            div()
-                                .text_size(theme.typography.text_2xs)
-                                .text_color(theme.colors.warning)
-                                .child(denial.to_owned()),
-                        );
-                    }
+                if let Some(denial) = self.model.guest_links_denied()
+                    && *key == "guestSharingEnabled"
+                {
+                    row = row.child(
+                        div()
+                            .text_size(theme.typography.text_2xs)
+                            .text_color(theme.colors.warning)
+                            .child(denial.to_owned()),
+                    );
                 }
                 if *key == "boringSidebarEnabled" && checked {
                     row = row.child(
