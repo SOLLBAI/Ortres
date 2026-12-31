@@ -174,17 +174,21 @@ impl AgentsPage {
             entries.push(entry(
                 IconName::Settings,
                 s::TEAM_OVERVIEW,
-                move |page, _, cx| {
-                    page.open_overview(&id, cx);
+                move |page, window, cx| {
+                    page.open_overview(&id, window, cx);
                 },
             ));
         }
         if here && can_edit {
             if is_team && row.editable {
                 let id = id.clone();
-                entries.push(entry(IconName::Pencil, s::EDIT_TEAM, move |page, _, cx| {
-                    page.open_overview(&id, cx);
-                }));
+                entries.push(entry(
+                    IconName::Pencil,
+                    s::EDIT_TEAM,
+                    move |page, window, cx| {
+                        page.open_overview(&id, window, cx);
+                    },
+                ));
             } else if !is_team {
                 let id = id.clone();
                 entries.push(entry(

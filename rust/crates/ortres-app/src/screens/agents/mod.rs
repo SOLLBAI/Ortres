@@ -236,6 +236,7 @@ impl AgentsPage {
             .map_or_else(|| "/agents".to_owned(), Conversation::path);
         self.workspace
             .update(cx, |workspace, cx| workspace.select(conversation, cx));
+        self.follow_selection(cx);
         crate::shell::navigate(&path, cx);
         cx.notify();
     }
@@ -277,11 +278,11 @@ impl AgentsPage {
         cx.notify();
     }
 
-    fn open_overview(&mut self, team_id: &str, cx: &mut Context<Self>) {
+    fn open_overview(&mut self, team_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.member_session = None;
         self.agent_session = None;
         self.go(Some(Conversation::Team(team_id.to_owned())), cx);
-        cx.defer_in_window(|this, window, cx| this.set_overview(true, window, cx));
+        self.set_overview(true, window, cx);
     }
 
     fn set_overview(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
