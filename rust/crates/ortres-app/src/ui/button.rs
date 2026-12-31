@@ -6,7 +6,7 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Icon, Sizable as _
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::theme::{Appearance, Theme};
+use crate::theme::Theme;
 
 /// A button style from the web app's `Button`.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -93,14 +93,13 @@ impl ButtonSize {
 /// The fill and the edge of the web's outlined buttons and select triggers: `bg-popover` with
 /// `border-input`, and in the dark a veil of the input colour.
 pub(super) fn outlined(button: KitButton, cx: &App) -> KitButton {
-    let theme = Theme::installed(cx);
-    let colors = theme.colors;
-    let fill = if theme.appearance == Appearance::Dark {
-        colors.input.opacity(0.32)
+    let theme = cx.theme();
+    let fill = if theme.is_dark() {
+        theme.input.opacity(0.32)
     } else {
-        colors.popover
+        theme.popover
     };
-    button.border_1().border_color(colors.input).bg(fill)
+    button.border_1().border_color(theme.input).bg(fill)
 }
 
 type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
@@ -203,8 +202,9 @@ impl Button {
         match variant {
             ButtonVariant::Default => button.primary(),
             ButtonVariant::Destructive => button.danger(),
-            ButtonVariant::DestructiveOutline => outlined(button.danger().outline(), cx)
-                .text_color(Theme::installed(cx).colors.destructive),
+            ButtonVariant::DestructiveOutline => {
+                outlined(button.danger().outline(), cx).text_color(cx.theme().danger)
+            }
             ButtonVariant::Ghost => button.ghost(),
             ButtonVariant::GhostMuted | ButtonVariant::GhostDestructive => {
                 button.custom(Self::muted_ghost(variant, cx))
