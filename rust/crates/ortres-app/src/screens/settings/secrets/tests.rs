@@ -614,6 +614,7 @@ fn environment_states_cover_loading_failed_empty_read_only_disconnected_and_upda
 
     let mut pending = SecretsModel::recorded();
     if let Some(environment) = &mut pending.environment {
+        environment.session = None;
         environment.session_pending = true;
     }
     assert_eq!(pending.state(), SecretsScreenState::Loading);

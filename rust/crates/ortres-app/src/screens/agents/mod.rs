@@ -763,7 +763,6 @@ impl AgentsPage {
             )
     }
 
-    /// What the page is without a workspace to show.
 }
 
 fn agent_menu(

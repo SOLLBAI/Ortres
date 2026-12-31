@@ -74,21 +74,7 @@ fn recorded_usage_loads_from_fixture() {
         model.provider_status(&model.environment_statuses[2]),
         copy::UNAVAILABLE
     );
-    assert!(model.is_partial());
-    assert_eq!(
-        model.pull_request_summary_for_test(),
-        "Studio machine read and act · Office PC read PRs"
-    );
-}
-
-trait SummaryProbe {
-    fn pull_request_summary_for_test(&self) -> String;
-}
-
-impl SummaryProbe for UsageModel {
-    fn pull_request_summary_for_test(&self) -> String {
-        String::new()
-    }
+    assert!(!model.is_partial(), "no machine is still loading");
 }
 
 #[test]

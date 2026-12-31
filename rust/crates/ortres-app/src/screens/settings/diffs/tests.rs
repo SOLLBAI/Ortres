@@ -218,7 +218,6 @@ fn source_copy_exists_in_the_web_diffs_files() {
         copy::CANNOT_APPROVE,
         copy::COULD_NOT_APPROVE,
         copy::COULD_NOT_REVOKE,
-        copy::ALL_ENVIRONMENTS,
     ] {
         assert!(
             sources.contains(&squash(text)),

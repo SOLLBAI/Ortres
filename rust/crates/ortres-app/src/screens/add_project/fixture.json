@@ -18,7 +18,7 @@
     "repositoryUrl": "https://example.invalid/demo/app.git",
     "protocol": "https",
     "targetMachine": "Studio machine",
-    "targetDirectory": "/work/app",
+    "targetDirectory": "/work",
     "defaultProtocol": "https",
     "availableProtocols": ["https", "ssh"],
     "canSilenceToasts": true,
