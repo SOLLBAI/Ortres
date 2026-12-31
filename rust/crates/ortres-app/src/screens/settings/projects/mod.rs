@@ -9,7 +9,9 @@ mod view;
 pub use view::ProjectsScreen;
 
 use gpui_kit::*;
-use ortres_shared::project_settings::{LegacyProjectSettingsFields, resolve_project_settings};
+use ortres_shared::project_settings::{
+    LegacyProjectSettingsFields, ThreadEnvMode, resolve_project_settings,
+};
 use serde_json::{Map, Value, json};
 
 use crate::screens::settings::connected::{flag, list, text};
@@ -49,9 +51,11 @@ pub fn project(row: &Value, settings: &Value) -> Project {
         default_model_selection: row
             .get("defaultModelSelection")
             .and_then(|it| serde_json::from_value(it.clone()).ok()),
-        default_thread_env_mode: row
-            .get("defaultThreadEnvMode")
-            .and_then(|it| serde_json::from_value(it.clone()).ok()),
+        default_thread_env_mode: match text(row, "defaultThreadEnvMode") {
+            Some("local") => Some(ThreadEnvMode::Local),
+            Some("worktree") => Some(ThreadEnvMode::Worktree),
+            _ => None,
+        },
     };
     let no_settings = Map::new();
     let settings = settings.as_object().unwrap_or(&no_settings);
