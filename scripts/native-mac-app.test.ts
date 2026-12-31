@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import Plist from "plist";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 
+import { LICENSE_FILES } from "./lib/native-licenses.ts";
 import {
   checkMacApp,
   MAC_HELPERS,
@@ -49,6 +50,7 @@ beforeEach(() => {
   }
   write("built/icon.icns", "icns");
   write("web/index.html", "<html>");
+  for (const name of LICENSE_FILES) write(`licenses/${name}`, name);
   write("helpers/js-helper/ortres-js-helper.mjs", "");
   write("helpers/js-helper/node_modules/@koromix/koffi-darwin-arm64/koffi.node", program(ARM64));
   for (const name of [
@@ -72,6 +74,7 @@ const stage = (bundle = NodePath.join(temp, "out/Ortres Native.app")) => {
       webAppDir: NodePath.join(temp, "web"),
       helpersDir: NodePath.join(temp, "helpers"),
       icon: NodePath.join(temp, "built/icon.icns"),
+      licensesDir: NodePath.join(temp, "licenses"),
     },
     version: "1.2.3-beta.1",
     arch: "arm64",

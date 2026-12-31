@@ -100,7 +100,12 @@ if (crateVersion === undefined) throw new Error("ortresd's Cargo.toml names no v
 const outputDir = NodePath.resolve(values["output-dir"]);
 const packageDir = NodePath.join(outputDir, "package");
 const licensesDir = NodePath.join(outputDir, "licenses");
-writeNativeLicenses({ repoRoot: REPO_ROOT, folder: licensesDir, arch });
+writeNativeLicenses({
+  repoRoot: REPO_ROOT,
+  folder: licensesDir,
+  platform: "pc-windows-msvc",
+  arch,
+});
 stagePackage({
   folder: packageDir,
   inputs: {

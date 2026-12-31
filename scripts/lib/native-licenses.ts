@@ -1,5 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off -- plain file work for a command line tool.
-// The licence texts that the native Windows app's installer carries in `licenses`: Ortres's own,
+// The licence texts that the packages of the native app carry in `licenses`: Ortres's own,
 // the fonts', and those of every crate in its programs, the kit's icons among them.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -119,10 +119,11 @@ export function renderCrateNotices(crates: ReadonlyArray<Crate>, spdxDir: string
 export function writeNativeLicenses(input: {
   readonly repoRoot: string;
   readonly folder: string;
+  readonly platform: "pc-windows-msvc" | "apple-darwin";
   readonly arch: "x64" | "arm64";
 }): void {
   const { repoRoot, folder } = input;
-  const target = `${input.arch === "x64" ? "x86_64" : "aarch64"}-pc-windows-msvc`;
+  const target = `${input.arch === "x64" ? "x86_64" : "aarch64"}-${input.platform}`;
   const crates = NATIVE_CRATE_ROOTS.flatMap(({ manifest, name }) => {
     const output = NodeChildProcess.execFileSync(
       "cargo",

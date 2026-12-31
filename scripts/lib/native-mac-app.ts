@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import Plist from "plist";
 
+import { LICENSE_FILES } from "./native-licenses.ts";
 import {
   isNativeVersion,
   NATIVE_APP,
@@ -71,6 +72,8 @@ export interface MacInputs {
   readonly helpersDir: string;
   /** An `.icns` file. */
   readonly icon: string;
+  /** What writeNativeLicenses wrote. */
+  readonly licensesDir: string;
 }
 
 /**
@@ -101,6 +104,7 @@ export function stageMacApp(input: {
       to: NodePath.join(resources, "ortresd"),
     },
     { source: inputs.webAppDir, to: NodePath.join(resources, WEB_APP) },
+    { source: inputs.licensesDir, to: NodePath.join(resources, "licenses") },
   ];
   for (const { source } of sources) {
     if (!NodeFS.existsSync(source)) {
@@ -223,7 +227,12 @@ export function checkMacApp(bundle: string): ReadonlyArray<string> {
       );
     }
   }
-  const files = [ICON, `${WEB_APP}/index.html`, ...jsHelperFiles(arch)];
+  const files = [
+    ICON,
+    `${WEB_APP}/index.html`,
+    ...LICENSE_FILES.map((name) => `licenses/${name}`),
+    ...jsHelperFiles(arch),
+  ];
   for (const path of [INFO_PLIST, ...files.map((name) => `${RESOURCES}/${name}`)]) {
     if (!found.has(path)) problems.push(`${path} is missing`);
   }

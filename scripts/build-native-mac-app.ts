@@ -27,6 +27,7 @@ import {
   signingCommands,
   stageMacApp,
 } from "./lib/native-mac-app.ts";
+import { writeNativeLicenses } from "./lib/native-licenses.ts";
 import { NATIVE_APP } from "./lib/native-package.ts";
 
 const REPO_ROOT = NodePath.join(import.meta.dirname, "..");
@@ -81,6 +82,14 @@ try {
   const icon = NodePath.join(temp, "icon.icns");
   run("iconutil", ["-c", "icns", iconset, "-o", icon]);
 
+  const licensesDir = NodePath.join(temp, "licenses");
+  writeNativeLicenses({
+    repoRoot: REPO_ROOT,
+    folder: licensesDir,
+    platform: "apple-darwin",
+    arch,
+  });
+
   stageMacApp({
     bundle,
     inputs: {
@@ -89,6 +98,7 @@ try {
       webAppDir: NodePath.resolve(values["web-app-dir"]),
       helpersDir: NodePath.resolve(helpersDir),
       icon,
+      licensesDir,
     },
     version,
     arch,
