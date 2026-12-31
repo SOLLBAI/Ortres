@@ -12,7 +12,7 @@ mod plan;
 pub mod recorded;
 mod rewind;
 pub mod rows;
-mod split;
+pub(super) mod split;
 mod status;
 pub(super) mod strings;
 mod texts;
