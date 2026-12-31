@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use super::commands::{Op, top_of_pinned_order_key};
 use super::list::Entry as Listed;
 use super::menu::{BulkMenu, Entry, Pick, ThreadMenu, bulk_entries, thread_entries};
-use super::model::{self, field};
+use super::model::{self, Section, field};
 use super::{Rename, SidebarView, Undo, groups, snooze, strings};
 use crate::data::{DataError, ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
 use crate::live::call_in;
@@ -240,7 +240,12 @@ impl SidebarView {
         }
     }
 
-    pub(super) fn pick(
+    #[cfg(test)]
+    pub(crate) fn choose(&mut self, ids: &[&str]) {
+        self.selected = ids.iter().map(|id| (*id).to_owned()).collect();
+    }
+
+    pub(crate) fn pick(
         &mut self,
         id: &str,
         pick: Pick,
@@ -257,6 +262,16 @@ impl SidebarView {
             cx.notify();
             if pick == Pick::Delete {
                 self.ask_delete(targets, window, cx);
+                return;
+            }
+            // Threads put away together are no place to move on to.
+            let parked = match pick {
+                Pick::Settle => Some((None, targets.clone())),
+                Pick::Snooze { until_ms } => Some((Some(iso_from_ms(until_ms)), targets.clone())),
+                _ => None,
+            };
+            if let Some((until, targets)) = parked {
+                self.park(&targets, until.as_deref(), window.window_handle(), cx);
                 return;
             }
         }
@@ -281,17 +296,77 @@ impl SidebarView {
                         this.selected.clear();
                         cx.notify();
                     }
-                    for id in &targets {
-                        let op = Op::Snooze {
-                            until: until.clone(),
-                        };
-                        this.send(id, op, handle, cx);
-                    }
+                    this.park(&targets, Some(&until), handle, cx);
                 });
             },
             window,
             cx,
         );
+    }
+
+    /// Snoozes these threads until `until`, or settles those that are not yet.
+    fn park(
+        &mut self,
+        ids: &[String],
+        until: Option<&str>,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        for id in ids {
+            let op = match until {
+                Some(until) => Op::Snooze {
+                    until: until.to_owned(),
+                },
+                None if self
+                    .thread(id)
+                    .is_none_or(|it| it.str("settledOverride") == Some("settled")) =>
+                {
+                    continue;
+                }
+                None => Op::Settle,
+            };
+            self.send_leaving(id, op, ids, window, cx);
+        }
+    }
+
+    /// Where to go when the open thread `id` is settled or snoozed: the next one in the list
+    /// that is neither, else a new thread of its project (`planForwardNavigation`).
+    fn next_after(&self, id: &str, leaving: &[String]) -> Option<String> {
+        if self.open_thread.as_deref() != Some(id) {
+            return None;
+        }
+        let listed: Vec<(&str, Section)> = self
+            .list
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Listed::Thread { row, .. } => Some((row.id.as_str(), row.section)),
+                _ => None,
+            })
+            .collect();
+        let next = listed
+            .iter()
+            .position(|(held, _)| *held == id)
+            .and_then(|at| {
+                let after = listed[at + 1..].iter().chain(&listed[..at]);
+                after.copied().find(|(held, section)| {
+                    !matches!(section, Section::Settled | Section::Snoozed)
+                        && !leaving.iter().any(|left| left == held)
+                })
+            });
+        if let Some((next, _)) = next {
+            return Some(format!("/{}/{next}", self.environment_of(next)));
+        }
+        Some(
+            match self.thread(id).and_then(|thread| thread.str("projectId")) {
+                Some(project) => format!(
+                    "/new?project={}&environment={}",
+                    encode(project),
+                    encode(&self.environment_of(project))
+                ),
+                None => "/".to_owned(),
+            },
+        )
     }
 
     /// Changes only `id`, whatever else is chosen in the list.
@@ -563,6 +638,21 @@ impl SidebarView {
 
     /// Sends one change, and offers to take it back once the server has it.
     pub fn send(&mut self, id: &str, op: Op, window: AnyWindowHandle, cx: &mut Context<Self>) {
+        self.send_leaving(id, op, &[], window, cx);
+    }
+
+    fn send_leaving(
+        &mut self,
+        id: &str,
+        op: Op,
+        leaving: &[String],
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        // Worked out before the change, which moves the thread in the list.
+        let onward = matches!(op, Op::Settle | Op::Snooze { .. })
+            .then(|| self.next_after(id, leaving))
+            .flatten();
         let undo = self.thread(id).and_then(|thread| op.undo(thread));
         let id = id.to_owned();
         let owner = Some(self.environment_of(&id));
@@ -574,6 +664,12 @@ impl SidebarView {
                 Ok(_) => {
                     if op == Op::Archive && this.open_thread.as_deref() == Some(id.as_str()) {
                         navigate("/new", cx);
+                    }
+                    // Unless the user went elsewhere meanwhile.
+                    if let Some(path) = onward
+                        && this.open_thread.as_deref() == Some(id.as_str())
+                    {
+                        navigate(path, cx);
                     }
                     if let Some((word, step)) = undo {
                         this.offer_undo(word, id, step, cx);
