@@ -282,7 +282,12 @@ pub fn unsent(window: &Window, cx: &App) -> (HashSet<String>, Vec<NewDraft>) {
 
 /// Empties the new thread's message of one environment.
 pub fn discard_new(environment: &str, window: &mut Window, cx: &mut App) {
-    let key = (environment.to_owned(), String::new());
+    discard(environment, "", window, cx);
+}
+
+/// Empties what is written and not sent for a thread.
+pub fn discard(environment: &str, thread: &str, window: &mut Window, cx: &mut App) {
+    let key = (environment.to_owned(), thread.to_owned());
     let id = (window.window_handle().window_id(), key);
     let held = cx.try_global::<Composers>();
     let Some(composer) = held.and_then(|held| held.0.get(&id).cloned()) else {
