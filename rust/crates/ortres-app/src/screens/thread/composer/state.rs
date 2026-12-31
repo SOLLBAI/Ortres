@@ -22,6 +22,7 @@ use super::menu::Menu;
 use super::model::Picks;
 use super::popup::{Popup, PopupKind};
 use super::strings as copy;
+use super::suggestion::Suggestion;
 use super::thread_info::ThreadInfo;
 use crate::data::{ORCHESTRATION_OPERATE, PermissionStatus};
 use crate::live::Live;
@@ -93,6 +94,7 @@ pub struct Composer {
     pub popup: Option<Popup>,
     /// The pictures of a sent message while the large view shows them.
     pub viewed: Vec<DraftAttachment>,
+    pub(super) suggestion: Suggestion,
     /// The list that a click outside it closed, and when.
     pub closed_popup: Option<(PopupKind, Instant)>,
     pub menu: Menu,
@@ -120,6 +122,7 @@ impl Composer {
             picks: Picks::default(),
             popup: None,
             viewed: Vec::new(),
+            suggestion: Suggestion::default(),
             closed_popup: None,
             menu: Menu::default(),
             requests: Requests::default(),
@@ -209,6 +212,7 @@ impl Composer {
         self.settle_requests(window, cx);
         self.settle_edit(window, cx);
         self.follow_banners(cx);
+        self.follow_suggestion(cx);
         cx.notify();
     }
 

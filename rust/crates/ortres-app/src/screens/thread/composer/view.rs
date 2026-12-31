@@ -137,17 +137,20 @@ impl Composer {
             .into_any_element()
     }
 
-    fn placeholder(&self, cx: &App) -> &'static str {
-        if let Some(words) = self.request_placeholder() {
+    fn placeholder(&self, cx: &App) -> SharedString {
+        let words = if let Some(words) = self.request_placeholder() {
             words
         } else if self.thread_id().is_none() && self.project.is_none() && self.config(cx).is_some()
         {
             copy::PLACEHOLDER_NO_PROJECT
         } else if self.lacks_provider(cx) {
             copy::PLACEHOLDER_NO_PROVIDER
+        } else if let Some(guess) = self.suggestion_placeholder() {
+            return guess.into();
         } else {
             copy::PLACEHOLDER
-        }
+        };
+        words.into()
     }
 
     /// Whether the server is there and has no provider that can answer.
@@ -194,7 +197,9 @@ impl Composer {
                 cx.stop_propagation();
                 if this.menu.has_items() {
                     this.accept_menu(window, cx);
-                } else if !this.edit_list(list_indent_for_tab, window, cx) {
+                } else if !this.accept_suggestion(window, cx)
+                    && !this.edit_list(list_indent_for_tab, window, cx)
+                {
                     window.focus_next(cx);
                 }
             }))
@@ -241,7 +246,7 @@ impl Composer {
             cx.notify();
         } else if self.queue.editing.is_some() {
             self.cancel_edit(window, cx);
-        } else {
+        } else if !self.dismiss_suggestion(cx) {
             return;
         }
         cx.stop_propagation();

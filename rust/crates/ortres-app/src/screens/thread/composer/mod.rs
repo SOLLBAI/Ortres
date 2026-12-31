@@ -15,6 +15,7 @@ pub mod send;
 pub mod state;
 pub mod strings;
 pub mod submit;
+mod suggestion;
 #[cfg(test)]
 mod tests;
 pub mod thread_info;
