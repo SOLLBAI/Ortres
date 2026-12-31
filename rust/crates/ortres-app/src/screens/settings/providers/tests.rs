@@ -501,3 +501,20 @@ fn a_setup_waits_for_its_own_installation_and_sign_in_page() {
         "Downloading 1.5 of 3.0 MB."
     );
 }
+
+#[test]
+fn a_project_keeps_only_what_differs_from_the_machine() {
+    use super::project::{override_entry, override_of};
+    let settings = json!({ "projectSettingsOverrides": { "p": {
+        "providerInstances": { "codex": { "enabled": false } },
+    } } });
+    assert_eq!(override_of(&settings, "p", "codex"), Some(false));
+    assert_eq!(override_of(&settings, "p", "cursor"), None);
+    assert_eq!(override_entry(&settings, "p", "codex", None), json!(null));
+    assert_eq!(
+        override_entry(&settings, "p", "cursor", Some(true)),
+        json!({ "providerInstances": {
+            "codex": { "enabled": false }, "cursor": { "enabled": true },
+        } })
+    );
+}
