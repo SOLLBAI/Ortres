@@ -1,0 +1,175 @@
+use core::prelude::v1::test;
+use gpui_kit::component::input::Enter;
+use gpui_kit::*;
+use serde_json::{Value, json};
+
+use super::recorded::{self, composer, config, connect, question, working, write};
+use super::state::{BoxId, Composer, Part};
+use super::submit::length_notice;
+use super::view::enter_sends;
+use crate::theme::{Theme, apply_to_gpui_kit};
+
+/// Opens a window that draws `lists` with its message box.
+fn window(
+    lists: Option<Value>,
+    cx: &mut TestAppContext,
+) -> (Entity<Composer>, &mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let held = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let opening = cx.update(|cx| {
+        let held = held.clone();
+        gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+            let made = composer(lists.as_ref(), window, cx);
+            *held.borrow_mut() = Some(made.clone());
+            let part = Part::of(made, Composer::draw_composer, cx);
+            cx.new(|_| Shown(part))
+        })
+    });
+    cx.run_until_parked();
+    drop(opening);
+    let made = held.borrow_mut().take().unwrap();
+    let handle = cx.update(|cx| cx.windows()[0]);
+    (made, VisualTestContext::from_window(handle, cx).into_mut())
+}
+
+struct Shown(AnyView);
+
+impl Render for Shown {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+fn text(composer: &Entity<Composer>, cx: &mut VisualTestContext) -> String {
+    composer.read_with(cx, |composer, cx| {
+        composer.active_draft().unwrap().text(cx).to_string()
+    })
+}
+
+#[test]
+fn enter_follows_the_send_shortcut() {
+    let enter = |secondary, shift| Enter { secondary, shift };
+    let (plain, shift, command) = (enter(false, false), enter(false, true), enter(true, false));
+    assert!(enter_sends(None, &plain, "a"));
+    assert!(!enter_sends(None, &shift, "a"));
+    assert!(!enter_sends(Some("mod-enter"), &plain, "a"));
+    assert!(enter_sends(Some("mod-enter"), &command, "a"));
+    assert!(enter_sends(Some("mod-enter-multiline"), &plain, "a"));
+    assert!(!enter_sends(Some("mod-enter-multiline"), &plain, "a\nb"));
+}
+
+#[test]
+fn a_prompt_over_the_limit_says_by_how_much() {
+    assert!(length_notice(&"a".repeat(120_000)).is_none());
+    let notice = length_notice(&"a".repeat(120_002)).unwrap();
+    assert!(
+        notice
+            .title
+            .contains("2 characters over the 120,000-character limit")
+    );
+}
+
+#[gpui_kit::test]
+fn a_failed_send_keeps_the_text_and_says_why(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(Some(json!({})), cx);
+    cx.simulate_input("hello");
+    assert_eq!(text(&composer, cx), "hello");
+    // The recorded server has no connection to send a message over.
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&composer, cx), "hello");
+    composer.read_with(cx, |composer, _| {
+        let draft = composer.active_draft().unwrap();
+        assert!(draft.sending.is_none());
+        assert!(draft.notice.as_ref().unwrap().is_error);
+    });
+}
+
+#[gpui_kit::test]
+fn without_a_server_nothing_leaves_the_box(cx: &mut TestAppContext) {
+    let (composer, cx) = window(Some(json!({})), cx);
+    cx.simulate_input("hello");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(text(&composer, cx), "hello");
+}
+
+#[gpui_kit::test]
+fn a_new_thread_starts_with_the_first_message_and_empties_the_box(cx: &mut TestAppContext) {
+    let server = cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    cx.simulate_input("build it");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    let launches = server.calls("orchestration.launchThread");
+    assert_eq!(launches.len(), 1, "{launches:?}");
+    assert!(launches[0].to_string().contains("build it"));
+    assert!(launches[0].to_string().contains("\"opus\""));
+    assert_eq!(text(&composer, cx), "");
+}
+
+#[gpui_kit::test]
+fn clear_makes_the_next_message_start_afresh(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let lists = json!({ "messages": [{ "id": "m", "text": "before" }] });
+    let (composer, cx) = window(Some(lists), cx);
+    cx.update(|window, cx| {
+        write(&composer, "/clear", window, cx);
+        composer.update(cx, |composer, cx| composer.submit(false, window, cx));
+    });
+    assert_eq!(text(&composer, cx), "");
+    composer.read_with(cx, |composer, _| {
+        assert!(composer.drafts[&BoxId::Thread].fresh_session);
+    });
+}
+
+#[gpui_kit::test]
+fn a_question_has_its_own_text(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(Some(json!({})), cx);
+    cx.simulate_input("my draft");
+    cx.update(|window, cx| {
+        composer.update(cx, |composer, cx| {
+            // The typing guard holds a question back while the user types.
+            composer.requests.focus(false);
+            let shell = composer.shell.clone();
+            composer.read(Some(recorded::thread(&question())), shell, window, cx);
+        });
+    });
+    composer.read_with(cx, |composer, cx| {
+        assert_ne!(composer.active_box(), BoxId::Thread);
+        assert_eq!(composer.active_draft().unwrap().text(cx), "");
+        assert_eq!(composer.drafts[&BoxId::Thread].text(cx), "my draft");
+    });
+}
+
+#[gpui_kit::test]
+fn the_box_draws_while_a_turn_runs(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(Some(working()), cx);
+    composer.read_with(cx, |composer, _| assert!(composer.info.running));
+}
+
+#[gpui_kit::test]
+fn the_keys_pick_a_model_and_then_its_effort(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    composer.update_in(cx, |composer, window, cx| composer.open_models(window, cx));
+    cx.run_until_parked();
+    // The favourite is highlighted; its effort starts at the default, "Medium".
+    cx.simulate_keystrokes("right down enter");
+    composer.update(cx, |composer, _| {
+        assert_eq!(
+            composer.picks.model,
+            Some(json!({ "instanceId": "claudeAgent", "model": "sonnet",
+                "options": [{ "id": "effort", "value": "high" }] }))
+        );
+        assert!(composer.popup.is_some());
+    });
+    cx.simulate_keystrokes("left escape");
+    composer.update(cx, |composer, _| assert!(composer.popup.is_none()));
+}

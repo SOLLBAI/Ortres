@@ -1,13 +1,24 @@
-//! Placeholder for screen C8 (Chat: choosing the model and effort).
-//! F5 (#4147): until this screen is written, its folder opens the web app on the same page.
+//! Screen C8 (Chat: model, effort and permissions). Issue #4158.
+
+pub mod catalog;
+mod column;
+mod options;
+mod state;
+mod strings;
+#[cfg(test)]
+mod tests;
+mod view;
+
+pub use state::Picks;
 
 pub const SCREEN_ID: &str = "C8";
-pub const IMPLEMENTED: bool = false;
+pub const IMPLEMENTED: bool = true;
 
+/// The picker belongs to the message box, so its page is the thread's.
 pub fn render(
     shell: &mut crate::shell::Shell,
     window: &mut gpui_kit::Window,
     cx: &mut gpui_kit::Context<crate::shell::Shell>,
 ) -> gpui_kit::AnyElement {
-    crate::shell::render_placeholder(shell, window, cx)
+    crate::screens::thread::page::render(shell, window, cx)
 }
