@@ -326,7 +326,14 @@
         "y": 60,
         "createdAt": "2026-12-20T09:00:00.000Z",
         "artifacts": [],
-        "threadId": "thread-leo"
+        "threadId": "thread-leo",
+        "pastSessions": [
+          {
+            "threadId": "thread-leo-0",
+            "task": "Set up the payment keys",
+            "endedAt": "2026-12-28T15:05:00.000Z"
+          }
+        ]
       },
       {
         "id": "ada",
@@ -516,15 +523,20 @@
         "rules": [
           {
             "id": "rule-1",
-            "text": "Run the tests before handing work back.",
-            "enabled": true,
-            "at": "2026-12-28T10:00:00.000Z"
+            "text": "Run the tests before handing work back."
           },
           {
             "id": "rule-2",
             "text": "Ask before changing the database schema.",
-            "enabled": false,
-            "at": "2026-12-28T10:05:00.000Z"
+            "addedBy": "mia"
+          }
+        ],
+        "ruleFiles": [
+          {
+            "id": "file-1",
+            "name": "code-style.md",
+            "content": "# Code style\n\nKeep functions small.\n",
+            "sending": "always"
           }
         ]
       }
@@ -806,6 +818,19 @@
             "condition": "success"
           }
         ]
+      }
+    ],
+    "groupRequests": [
+      {
+        "id": "req-leo",
+        "groupId": "team-shop",
+        "agentId": "leo",
+        "status": "running",
+        "threadId": "thread-leo",
+        "text": "Add the order total endpoint",
+        "createdAt": "2026-12-30T09:20:00.000Z",
+        "messageId": "m1",
+        "handoffTaskId": "t1"
       }
     ]
   },

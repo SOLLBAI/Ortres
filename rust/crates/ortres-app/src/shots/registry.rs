@@ -185,6 +185,54 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         id: "agents-new-team-member",
         build: crate::screens::agents_new_team_member,
     },
+    ScreenShot {
+        id: "agents-overview",
+        build: crate::screens::agents_overview,
+    },
+    ScreenShot {
+        id: "agents-overview-agent",
+        build: crate::screens::agents_overview_agent,
+    },
+    ScreenShot {
+        id: "agents-rules",
+        build: crate::screens::agents_rules,
+    },
+    ScreenShot {
+        id: "agents-rule-line",
+        build: crate::screens::agents_rule_line,
+    },
+    ScreenShot {
+        id: "agents-add-member",
+        build: crate::screens::agents_add_member,
+    },
+    ScreenShot {
+        id: "agents-edit-team",
+        build: crate::screens::agents_edit_team,
+    },
+    ScreenShot {
+        id: "agents-member",
+        build: crate::screens::agents_member,
+    },
+    ScreenShot {
+        id: "agents-member-instructions",
+        build: crate::screens::agents_member_instructions,
+    },
+    ScreenShot {
+        id: "agents-member-tasks",
+        build: crate::screens::agents_member_tasks,
+    },
+    ScreenShot {
+        id: "agents-session",
+        build: crate::screens::agents_session,
+    },
+    ScreenShot {
+        id: "agents-new-session",
+        build: crate::screens::agents_new_session,
+    },
+    ScreenShot {
+        id: "agents-chat",
+        build: crate::screens::agents_chat,
+    },
 ];
 
 /// Look a screen up by its id, for the Windows child process and the tests.

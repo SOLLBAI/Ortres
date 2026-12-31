@@ -52,9 +52,10 @@ fn closing_with_changes_asks_first(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("ask", cx);
+    });
+    cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("team-settings-close", cx);
-        window.render_frame(cx);
     });
     page.read_with(cx, |page, _| {
         assert!(page.confirm.is_some());
@@ -62,7 +63,10 @@ fn closing_with_changes_asks_first(cx: &mut TestAppContext) {
         assert_eq!(form.changed()["requireApproval"], true);
     });
     cx.update(|window, cx| {
+        window.render_frame(cx);
         window.click("agents-confirm-cancel", cx);
+    });
+    cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("team-settings-save", cx);
     });

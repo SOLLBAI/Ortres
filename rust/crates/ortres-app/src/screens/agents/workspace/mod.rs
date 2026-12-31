@@ -4,6 +4,7 @@
 //! page opens, when a thread changes and once a minute. An edit is shown at once and kept until
 //! the server has it: when another client saved first, it runs again on the newer document.
 
+pub mod access;
 pub mod board_edits;
 pub mod cards;
 pub mod catalog;
@@ -11,9 +12,11 @@ pub mod document;
 pub mod edits;
 pub mod form;
 pub mod lock;
+pub mod profiles;
 pub mod providers;
 pub mod queue;
 pub mod rules;
+pub mod runs;
 pub mod team_form;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
@@ -176,6 +179,7 @@ pub struct Workspace {
     providers: Arc<Vec<providers::Provider>>,
     config: Option<Arc<Value>>,
     catalog: catalog::Catalog,
+    profiles: profiles::Profiles,
     selection: Option<Conversation>,
     can_operate: bool,
     connected: bool,
@@ -201,8 +205,14 @@ pub enum PageEvent {
     EditRule(String),
     CloseOverview,
     OpenTasks,
+    /// Open the workflow designer of the team.
+    DesignWorkflow,
     /// Ask, then delete the team or the agent.
     Delete(Conversation),
+    /// Show this session of the open agent.
+    OpenThread(String),
+    /// Say that something went wrong, and why.
+    Failed(String, String),
 }
 
 impl EventEmitter<PageEvent> for Workspace {}
@@ -252,6 +262,7 @@ impl Workspace {
             providers: Arc::default(),
             config: None,
             catalog: catalog::Catalog::default(),
+            profiles: profiles::Profiles::default(),
             selection: None,
             can_operate: true,
             connected: false,
@@ -975,6 +986,40 @@ impl Workspace {
                 }
             },
         );
+    }
+
+    /// Stops one request of a member. Its end is written by the client that ran it, or by the
+    /// server when that client is gone; asking again only interrupts the session again.
+    pub fn stop_request(&mut self, id: &str, whole_team: bool, cx: &mut Context<Self>) {
+        let Some(request) = document::by_id(list(&self.doc, "groupRequests"), id) else {
+            return;
+        };
+        let thread = some_text(request, "threadId").map(str::to_owned);
+        if !document::flag(request, "stopRequested") {
+            let id = id.to_owned();
+            self.edit(move |doc| runs::mark_stopped(doc, &id, whole_team), cx);
+        }
+        if let Some(thread) = thread {
+            self.stop_thread(&thread, None, cx);
+        }
+    }
+
+    /// Stops every run of a member.
+    pub fn stop_member(&mut self, agent_id: &str, cx: &mut Context<Self>) {
+        let Some(team) = document::agent(&self.doc, agent_id)
+            .and_then(|agent| some_text(agent, "groupId"))
+            .and_then(|team| document::group(&self.doc, team))
+        else {
+            return;
+        };
+        let ids: Vec<String> = runs::working(&self.doc, team)
+            .into_iter()
+            .filter(|run| text(run.agent, "id") == agent_id)
+            .map(|run| run.request.to_owned())
+            .collect();
+        for id in ids {
+            self.stop_request(&id, false, cx);
+        }
     }
 
     /// Deletes an agent that is in no team, with every thread it leaves.

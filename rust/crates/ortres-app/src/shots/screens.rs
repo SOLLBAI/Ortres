@@ -414,3 +414,142 @@ pub fn agents_new_team_advanced(_: &Theme, window: &mut Window, cx: &mut App) ->
 pub fn agents_new_team_member(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     agents_new_team_with(true, false, window, cx)
 }
+
+fn agents_opened(
+    conversation: &str,
+    open: impl FnOnce(
+        &mut screens::agents::AgentsPage,
+        &mut Window,
+        &mut Context<screens::agents::AgentsPage>,
+    ),
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    use screens::agents::AgentsPage;
+    use screens::agents::workspace::Conversation;
+    let conversation = if conversation.starts_with("team-") {
+        Conversation::Team(conversation.to_owned())
+    } else {
+        Conversation::Agent(conversation.to_owned())
+    };
+    cx.new(|cx| {
+        let mut page = AgentsPage::recorded(Some(conversation), window, cx);
+        open(&mut page, window, cx);
+        page
+    })
+    .into()
+}
+
+pub fn agents_overview(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| page.show("tasks", true, window, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_overview_agent(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "docs",
+        |page, window, cx| page.show("tasks", true, window, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_rules(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| page.show_panel(window, cx, |panel, _, cx| panel.open_rules(cx)),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_rule_line(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| {
+            page.show_panel(window, cx, |panel, window, cx| {
+                panel.edit_rule("rule-2", window, cx);
+            });
+        },
+        window,
+        cx,
+    )
+}
+
+pub fn agents_add_member(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| {
+            page.show_panel(window, cx, |panel, window, cx| panel.open_add(window, cx))
+        },
+        window,
+        cx,
+    )
+}
+
+pub fn agents_edit_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| {
+            page.show_panel(window, cx, |panel, window, cx| panel.edit_team(window, cx))
+        },
+        window,
+        cx,
+    )
+}
+
+fn agents_member_at(
+    tab: screens::agents::member::Tab,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, window, cx| page.show_member("leo", tab, window, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_member(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_member_at(screens::agents::member::Tab::Settings, window, cx)
+}
+
+pub fn agents_member_instructions(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_member_at(screens::agents::member::Tab::Instructions, window, cx)
+}
+
+pub fn agents_member_tasks(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_member_at(screens::agents::member::Tab::Tasks, window, cx)
+}
+
+pub fn agents_session(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "team-shop",
+        |page, _, cx| page.show_session("leo", None, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_new_session(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "docs",
+        |page, _, cx| page.show_session("docs", None, cx),
+        window,
+        cx,
+    )
+}
+
+pub fn agents_chat(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_opened(
+        "docs",
+        |page, _, cx| page.show_session("docs", Some("thread-docs-1"), cx),
+        window,
+        cx,
+    )
+}

@@ -9,6 +9,7 @@ mod fields;
 mod kit;
 mod list;
 pub mod member;
+mod menus;
 pub mod overview;
 mod rows;
 pub mod rules;
@@ -39,6 +40,7 @@ use self::confirm::{Answer, Confirm};
 use self::kit::{AvatarSize, Notice};
 use self::list::Filter;
 use self::strings as s;
+use self::toast::PageToast;
 use self::workspace::document::{self as document, Status, flag, list as items, some_text, text};
 use self::workspace::{Conversation, PageEvent, Workspace, cards, edits};
 use crate::live::Live;
@@ -128,6 +130,7 @@ pub struct AgentsPage {
     overview: Option<(Conversation, Entity<overview::Overview>)>,
     details: Option<Entity<member::MemberWindow>>,
     confirm: Option<Entity<Confirm>>,
+    toast: Entity<PageToast>,
     tick: Option<Task<()>>,
     _follow: [Subscription; 4],
 }
@@ -168,6 +171,7 @@ impl AgentsPage {
             overview: None,
             details: None,
             confirm: None,
+            toast: cx.new(|_| PageToast::default()),
             tick: None,
             _follow: follow,
         }
@@ -192,6 +196,45 @@ impl AgentsPage {
         self.tab = Tab::parse(id);
         if panel {
             self.set_overview(true, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Opens the panel at one of its pages.
+    pub fn show_panel(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        open: impl FnOnce(&mut overview::Overview, &mut Window, &mut Context<overview::Overview>),
+    ) {
+        self.set_overview(true, window, cx);
+        if let Some((_, panel)) = &self.overview {
+            panel.update(cx, |panel, cx| open(panel, window, cx));
+        }
+    }
+
+    /// Opens the settings window of an agent at `tab`.
+    pub fn show_member(
+        &mut self,
+        id: &str,
+        tab: member::Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_details(id, window, cx);
+        if let Some(details) = &self.details {
+            details.update(cx, |details, cx| details.show(tab, cx));
+        }
+    }
+
+    /// Opens the session of a member, or of a lone agent: `thread`, or a new one.
+    pub fn show_session(&mut self, id: &str, thread: Option<&str>, cx: &mut Context<Self>) {
+        if self.team_of(id, cx).is_some() {
+            self.member_session = Some(id.to_owned());
+        } else {
+            self.agent_session = Some(thread.map_or(AgentSession::New, |thread| {
+                AgentSession::Thread(thread.to_owned())
+            }));
         }
         cx.notify();
     }
@@ -244,7 +287,9 @@ impl AgentsPage {
     }
 
     fn open_member_session(&mut self, id: &str, _: &mut Window, cx: &mut Context<Self>) {
-        let Some(team) = self.team_of(id, cx) else {
+        let has_session = document::agent(self.workspace.read(cx).doc(), id)
+            .is_some_and(|agent| some_text(agent, "threadId").is_some());
+        let Some(team) = self.team_of(id, cx).filter(|_| has_session) else {
             return;
         };
         self.agent_session = None;
@@ -325,13 +370,22 @@ impl AgentsPage {
                 self.tab = Tab::Chat;
             }
             PageEvent::EditRule(id) => {
-                self.set_overview(true, window, cx);
-                if let Some((_, overview)) = &self.overview {
-                    overview.update(cx, |overview, cx| overview.edit_rule(id, window, cx));
-                }
+                self.show_panel(window, cx, |panel, window, cx| {
+                    panel.edit_rule(id, window, cx)
+                });
             }
             PageEvent::CloseOverview => self.overview = None,
             PageEvent::OpenTasks => self.tab = Tab::Tasks,
+            PageEvent::DesignWorkflow => {
+                self.member_session = None;
+                self.tab = Tab::Workflow;
+            }
+            PageEvent::OpenThread(id) => {
+                self.agent_session = Some(AgentSession::Thread(id.clone()));
+            }
+            PageEvent::Failed(title, why) => self.toast.update(cx, |toast, cx| {
+                toast.fail(title.clone(), Some(why.clone()), cx);
+            }),
             PageEvent::Delete(conversation) => self.ask_delete(
                 matches!(conversation, Conversation::Team(_)),
                 conversation.id(),
@@ -635,10 +689,7 @@ impl AgentsPage {
                 })
                 .child(pill)
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    this.set_overview(true, window, cx);
-                    if let Some((_, overview)) = &this.overview {
-                        overview.update(cx, |overview, cx| overview.show_failed(!waiting, cx));
-                    }
+                    this.show_panel(window, cx, |panel, _, cx| panel.show_failed(!waiting, cx));
                 }))
                 .into_any_element()
         } else {
@@ -898,6 +949,7 @@ impl Render for AgentsPage {
                 )
             })
             .children(self.details.clone())
+            .child(self.toast.clone())
             .children(self.confirm.clone())
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
                 if event.keystroke.key == "escape" && this.overview.take().is_some() {

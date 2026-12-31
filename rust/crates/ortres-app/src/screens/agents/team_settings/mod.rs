@@ -1,7 +1,7 @@
 //! The settings window of a team (`TeamSettingsFrame.tsx`). Changes wait until they are saved.
 
 pub mod panel;
-mod strings;
+pub mod strings;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;

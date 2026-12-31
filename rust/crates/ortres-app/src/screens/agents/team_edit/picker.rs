@@ -33,6 +33,8 @@ pub struct MemberPicker {
     workspace: Entity<Workspace>,
     members: Vec<Entry>,
     adds_new: bool,
+    /// Offers only agents that exist; the page around it has its own way to make one.
+    existing_only: bool,
     search: Line,
     provider: String,
     model: String,
@@ -77,6 +79,7 @@ impl MemberPicker {
             workspace,
             members: Vec::new(),
             adds_new,
+            existing_only: false,
             search: Line::new(
                 "",
                 s::SEARCH_AGENTS,
@@ -104,6 +107,12 @@ impl MemberPicker {
             name,
             _enter: enter,
         }
+    }
+
+    pub fn existing_only(mut self) -> Self {
+        self.adds_new = false;
+        self.existing_only = true;
+        self
     }
 
     pub fn follow(&mut self, members: &[Entry]) {
@@ -277,7 +286,9 @@ impl MemberPicker {
             .map(|agent| text(agent, "id").to_owned())
             .collect();
         let empty = if standalone(doc).next().is_none() {
-            Some(if document::list(doc, "agents").is_empty() {
+            Some(if self.existing_only {
+                s::NONE_FREE
+            } else if document::list(doc, "agents").is_empty() {
                 s::NO_AGENTS
             } else {
                 s::ALL_IN_TEAMS
@@ -408,12 +419,17 @@ impl Render for MemberPicker {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let narrow = super::super::fields::frame::is_narrow(window);
-        let source = self.source(&theme, cx);
+        let source = (!self.existing_only).then(|| self.source(&theme, cx));
         let content = if self.adds_new {
             self.new_one(narrow, &theme, window, cx)
         } else {
             self.existing(&theme, cx)
         };
-        div().flex().flex_col().gap_2().child(source).child(content)
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .children(source)
+            .child(content)
     }
 }

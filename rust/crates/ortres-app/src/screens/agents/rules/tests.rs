@@ -76,13 +76,19 @@ fn a_rule_is_typed_and_taken_away(cx: &mut TestAppContext) {
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("rule-add", cx);
-        window.render_frame(cx);
-        window.input("Write in plain words", cx);
-        window.press("enter", cx);
-        window.render_frame(cx);
-        window.press("escape", cx);
-        window.render_frame(cx);
     });
+    for key in ["enter", "escape"] {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            if key == "enter" {
+                window.input("Write in plain words", cx);
+            }
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.press(key, cx);
+        });
+    }
     panel.read_with(cx, |panel, cx| {
         assert!(panel.typing.is_none());
         assert_eq!(
@@ -92,6 +98,8 @@ fn a_rule_is_typed_and_taken_away(cx: &mut TestAppContext) {
     });
     cx.update(|window, cx| {
         panel.update(cx, |panel, cx| panel.remove(RULES, "rule-1", "", cx));
+    });
+    cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("agents-toast-action", cx);
     });

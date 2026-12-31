@@ -119,7 +119,7 @@ fn the_queue_keeps_its_order_and_takes_each_work_once() {
             "Write the help page"
         ]
     );
-    assert_eq!(task(&doc, "n1")["card"], 9);
+    assert_eq!(task(&doc, "n1")["card"], 10);
     let reorder = Change::Reorder {
         task: "n1".into(),
         position: 2,

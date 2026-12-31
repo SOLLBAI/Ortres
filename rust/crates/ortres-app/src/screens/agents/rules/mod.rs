@@ -22,7 +22,7 @@ use self::file::RuleFile;
 use self::strings as s;
 use super::fields::controls::{Line, problem};
 use super::kit::{panel_section, pressable};
-use super::strings::with;
+use super::strings::{UNDO, with};
 use super::toast::PageToast;
 use super::workspace::document::{by_id, group, list, some_text, text};
 use super::workspace::rules::{
@@ -205,8 +205,9 @@ impl RulesPanel {
         self.edit(move |doc, team| rules::remove(doc, team, key, &id), cx);
         let (workspace, team) = (self.workspace.clone(), self.team.clone());
         self.toast.update(cx, |toast, cx| {
-            toast.offer_undo(
+            toast.offer(
                 said,
+                UNDO,
                 move |cx| {
                     let (team, item) = (team.clone(), item.clone());
                     workspace.update(cx, |workspace, cx| {

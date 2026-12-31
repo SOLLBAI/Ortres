@@ -112,3 +112,14 @@ pub fn count(count: usize, one: &str) -> String {
     let end = if count == 1 { "" } else { "s" };
     format!("{count} {one}{end}")
 }
+
+pub const MIXED_ACCESS: &str = "Mixed access";
+pub const ACCESS_IS: &str = "Access:";
+pub const TEAM_ACCESS: &str = "Team access: {mode}";
+pub const ACCESS_FOR_ALL: &str = "Access for every member of this team";
+pub const ACCESS_LATER: &str = "A member that is working switches after its current turn.";
+pub const FULL_ACCESS_FOR_ALL: &str =
+    "All {count} members of this team can run commands and edit files without asking.";
+pub const MANAGER_IS: &str = "Manager:";
+pub const MANAGER_MODE: &str = "Manager mode";
+pub const MANAGER_MODE_IS: &str = "Manager mode: {mode}";

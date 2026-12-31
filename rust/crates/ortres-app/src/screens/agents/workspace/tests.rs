@@ -38,7 +38,7 @@ fn a_document_that_cannot_be_read_is_never_taken_for_an_empty_one() {
 fn cards_stand_in_the_column_of_their_work() {
     let doc = doc();
     let tasks = team_tasks(&doc, "team-shop");
-    assert_eq!(board_tasks(&tasks).len(), 6);
+    assert_eq!(board_tasks(&tasks).len(), 8);
     let cards = board_cards(&doc, "team-shop");
     assert_eq!(cards[&1].stage, Stage::Working);
     assert_eq!(cards[&2].stage, Stage::Todo);
