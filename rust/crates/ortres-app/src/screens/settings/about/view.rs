@@ -233,13 +233,11 @@ impl AboutScreen {
         if self.model.update.status != "unavailable" {
             version_row = version_row.control(update);
         }
-        section = section
-            .child(version_row)
-            .child(
-                SettingsRow::new("about-mobile", copy::MOBILE_APP)
-                    .description(copy::MOBILE_APP_DESCRIPTION)
-                    .control(stores),
-            );
+        section = section.child(version_row).child(
+            SettingsRow::new("about-mobile", copy::MOBILE_APP)
+                .description(copy::MOBILE_APP_DESCRIPTION)
+                .control(stores),
+        );
         if self.model.welcome_available {
             let open = self.button("about-welcome", copy::OPEN, cx, |this, _| {
                 this.emit(AboutAction::OpenLink("ortres://welcome".to_owned()));
@@ -531,10 +529,12 @@ impl AboutScreen {
                     .tooltip(copy::PROJECT_SOURCE)
                     .variant(ButtonVariant::GhostMuted)
                     .size(ButtonSize::IconMicro)
-                    .on_click(cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                        this.emit(AboutAction::OpenLink(url.clone()));
-                        this.flush(cx);
-                    })),
+                    .on_click(
+                        cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
+                            this.emit(AboutAction::OpenLink(url.clone()));
+                            this.flush(cx);
+                        }),
+                    ),
             )
         });
         div()
