@@ -22,6 +22,7 @@ use super::super::shared::{failure, is_connected, may, menu_button, message, too
 use super::model::{self, Device, State};
 use super::strings;
 use super::turn::decode_held;
+use crate::data::SETTINGS_WRITE;
 use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Spinner, Switch};
@@ -32,7 +33,6 @@ const KEY: u8 = 0x06;
 const ORIENTATION: u8 = 0x07;
 /// Two presses of Home this close open the app switcher.
 const DOUBLE_PRESS: Duration = Duration::from_millis(400);
-const SETTINGS_WRITE: &str = "settings:write";
 const CONTEXT: &str = "DeviceScreen";
 
 /// The way input goes back to a running stream.
@@ -501,7 +501,7 @@ impl DeviceView {
         let held = &keystroke.modifiers;
         cx.stop_propagation();
         if keystroke.key == "escape" && held.shift {
-            window.blur();
+            window.blur(cx);
             return;
         }
         let key = DomKey::read(&keystroke.key, keystroke.key_char.as_deref());

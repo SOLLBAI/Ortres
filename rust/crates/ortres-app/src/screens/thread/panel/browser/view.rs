@@ -24,12 +24,12 @@ use super::frame::{Picture, decode};
 use super::keys::DomKey;
 use super::model::{self, LocalServer, Nav, Session, Sessions};
 use super::{strings, wire};
-use crate::data::{DataError, permissions};
+use crate::data::{DataError, PREVIEW_OPERATE};
 use crate::live::{self, Live};
 use crate::theme::Theme;
+use crate::ui::input::input_state;
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, Empty, EmptyMediaVariant, InputField, InputSize, ListRow,
-    input_state,
 };
 
 /// How long a connected stream may stay without a picture before the tab says so.
@@ -264,7 +264,7 @@ impl BrowserView {
     }
 
     fn is_allowed(&self, cx: &App) -> bool {
-        self.recorded || may(permissions::PREVIEW_OPERATE, cx)
+        self.recorded || may(PREVIEW_OPERATE, cx)
     }
 
     /// Starts and ends the streams so that they match what is looked at.
@@ -780,7 +780,7 @@ impl BrowserView {
         self.flush_next_frame(window, cx);
     }
 
-    fn wheel(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn wheel(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let Some(at) = self.page_point(event.position, false) else {
             return;
         };
@@ -837,7 +837,7 @@ impl BrowserView {
         let held = &keystroke.modifiers;
         if keystroke.key == "escape" && held.shift {
             cx.stop_propagation();
-            window.blur();
+            window.blur(cx);
             return;
         }
         let shortcut = held.control || held.platform;

@@ -78,7 +78,7 @@ fn connected() -> Vec<PreviewEvent> {
 }
 
 impl BrowserView {
-    fn show_recorded(&mut self, scene: Scene, cx: &mut Context<Self>) {
+    fn show_recorded(&mut self, scene: Scene) {
         self.recorded = true;
         // Larger than any picture of it, so the stream does not start over while it is drawn.
         self.size = Some((4096, 4096));
@@ -131,7 +131,7 @@ pub fn panel(scene: Scene, window: &mut Window, cx: &mut App) -> AnyView {
     panel.update(cx, |panel, cx| {
         for (_, view) in &panel.others {
             if let Ok(browser) = view.clone().downcast::<BrowserView>() {
-                browser.update(cx, |browser, cx| browser.show_recorded(scene, cx));
+                browser.update(cx, |browser, _| browser.show_recorded(scene));
             }
         }
         panel.tabs.open = true;
