@@ -68,6 +68,8 @@ pub struct TimelineView {
     pub(super) _subscriptions: Vec<Subscription>,
     pub(in crate::screens::thread) theme: Rc<Theme>,
     pub(super) focus: FocusHandle,
+    /// The keyboard was in the timeline when it was drawn last.
+    had_focus: bool,
     pub(in crate::screens::thread) rows: Rows,
     pub(in crate::screens::thread) list: ListState,
     /// Of the list when it was drawn last; the rows cannot ask the list while it draws them.
@@ -180,6 +182,7 @@ impl TimelineView {
             _subscriptions: Vec::new(),
             theme: Rc::new(Theme::installed(cx).clone()),
             focus: cx.focus_handle(),
+            had_focus: false,
             rows: Rows::default(),
             list,
             width: px(0.),
@@ -506,6 +509,17 @@ impl TimelineView {
         };
         let end = first + (first..count).take_while(is_shown).count();
         first.saturating_sub(LEAD)..end.saturating_sub(LEAD)
+    }
+
+    /// Takes the keyboard when what had it in a row is no longer drawn, so that the keys of
+    /// the timeline go on working. `Root` still copies what is selected there.
+    pub(super) fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let focused = window.focused(cx);
+        let is_drawn = focused.is_some_and(|focused| focused.is_rendered(window));
+        if self.had_focus && !is_drawn && window.focused(cx).is_some() {
+            self.focus.focus(window, cx);
+        }
+        self.had_focus = self.focus.contains_focused(window, cx);
     }
 
     pub(super) fn on_key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {

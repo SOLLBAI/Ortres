@@ -455,3 +455,48 @@ fn a_turn_that_streams_at_the_end_drops_front_rows_without_a_step(cx: &mut TestA
         });
     }
 }
+
+#[gpui_kit::test]
+fn the_keys_work_after_the_focused_row_left_the_screen(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..300), cx);
+    draw(window, cx);
+    let (text, words) = view.update(cx, |view, cx| {
+        let row = view.rows.items.last().unwrap().clone();
+        (view.texts.state(&row.key, row.text(), cx), row)
+    });
+    // A drag over its first words focuses the row's text and selects them.
+    let bounds = text.read_with(cx, |text, _| text.bounds());
+    let from = bounds.origin + point(px(1.), px(8.));
+    let to = from + point(px(200.), px(0.));
+    let mut at = VisualTestContext::from_window(window, cx);
+    at.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+    at.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    at.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+    draw(window, cx);
+    let copy = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+    let copied = |cx: &mut TestAppContext| {
+        cx.write_to_clipboard(ClipboardItem::new_string(String::new()));
+        cx.simulate_keystrokes(window, copy);
+        cx.read_from_clipboard().and_then(|item| item.text())
+    };
+    let selected = copied(cx);
+    let start = &words.text()[..4];
+    assert!(
+        selected
+            .as_deref()
+            .is_some_and(|text| text.starts_with(start))
+    );
+
+    cx.simulate_keystrokes(window, "home");
+    draw(window, cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(!view.list.is_following_tail()));
+
+    cx.simulate_keystrokes(window, "end");
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(view.list.is_following_tail()));
+}
