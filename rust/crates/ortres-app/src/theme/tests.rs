@@ -107,6 +107,7 @@ fn typography_and_sizes_follow_web_defaults() {
         terminal_font_size: 1.0,
         interface_font_family: Some("My Sans".into()),
         code_font_family: Some("My Mono".into()),
+        terminal_font_family: None,
     });
     assert_eq!(typography.interface_size, gpui_kit::px(20.0));
     assert_eq!(typography.prompt_size, gpui_kit::rems(12.0 / 20.0));
@@ -578,6 +579,7 @@ fn typography_runtime_preferences_clamp_trim_and_fall_back() {
         terminal_font_size: 12.0,
         interface_font_family: Some("   ".into()),
         code_font_family: Some(String::new()),
+        terminal_font_family: Some(" ".into()),
     });
     assert_eq!(blank.interface_font_family, default.interface_font_family);
     assert_eq!(blank.code_font_family, default.code_font_family);

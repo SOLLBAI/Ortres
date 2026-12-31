@@ -25,6 +25,31 @@ fn a_font_goes_back_to_its_default(cx: &mut TestAppContext) {
     window.run_until_parked();
 }
 
+#[gpui_kit::test]
+fn separate_fonts_stays_chosen_and_offers_the_terminal_font(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let titles = |screen: &AppearanceScreen, cx: &App| {
+        let rows = font_rows(&screen.stored(cx));
+        rows.iter().map(|font| font.title).collect::<Vec<_>>()
+    };
+    let (first, window) = cx.add_window_view(|_, cx| AppearanceScreen::new(cx));
+    first.update(window, |screen, cx| {
+        assert_eq!(
+            titles(screen, cx),
+            [copy::INTERFACE_FONT, copy::MONOSPACE_FONT]
+        );
+        screen.set_separate_fonts(true, cx);
+    });
+    let (next, window) = cx.add_window_view(|_, cx| AppearanceScreen::new(cx));
+    next.update(window, |screen, cx| {
+        assert_eq!(titles(screen, cx).last(), Some(&copy::TERMINAL_FONT));
+    });
+    window.run_until_parked();
+}
+
 #[test]
 fn source_copy_exists_in_the_web_settings() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -67,6 +92,10 @@ fn source_copy_exists_in_the_web_settings() {
         copy::MONOSPACE_FONT,
         copy::MONOSPACE_FONT_DESCRIPTION,
         copy::RESET_MONOSPACE_FONT,
+        copy::TERMINAL_FONT,
+        copy::TERMINAL_FONT_DESCRIPTION,
+        copy::RESET_TERMINAL_FONT,
+        copy::TERMINAL_FONT_SIZE,
         copy::FONT_FAMILY,
         copy::SYSTEM_DEFAULT,
         copy::SYSTEM_MONOSPACE,

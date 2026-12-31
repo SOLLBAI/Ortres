@@ -20,6 +20,8 @@ use crate::theme::{
 const THEME: &str = "ortres:theme";
 const MODE: &str = "ortres:theme-appearance-mode";
 const HALVES: &str = "ortres:theme-halves:v1";
+/// The key of the web app's local storage for "Separate fonts".
+pub const SEPARATE_FONTS: &str = "ortres:typography-advanced";
 const THEMES: &str = "ortres:themes:v1";
 /// `MIRRORED_CUSTOM_THEME_ID`: the theme of the Custom tile.
 pub const CUSTOM_ID: &str = "custom";
@@ -328,17 +330,26 @@ impl Library {
         };
         let size = |key: &str, fallback: f32| values[key].as_f64().map_or(fallback, |it| it as f32);
         let code = family("fontFamilyCode", platform_code_font());
+        let code_size = size("fontSizeCode", 13.);
+        // Without "Separate fonts" the terminal follows the monospace font, as in the web app.
+        let (terminal, terminal_size) = if values[SEPARATE_FONTS] == true {
+            let terminal = family("fontFamilyTerminal", platform_code_font());
+            (terminal, size("fontSizeTerminal", 12.))
+        } else {
+            (code.clone(), code_size)
+        };
         let fonts = FontPreferences {
             interface_font_size: size("fontSizeInterface", 16.),
             prompt_font_size: size("fontSizePrompt", 14.),
-            code_font_size: size("fontSizeCode", 13.),
-            terminal_font_size: size("fontSizeTerminal", 12.),
+            code_font_size: code_size,
+            terminal_font_size: terminal_size,
             interface_font_family: Some(if values["fontMonospace"] == true {
                 code.clone()
             } else {
                 family("fontFamilySans", platform_interface_font())
             }),
             code_font_family: Some(code),
+            terminal_font_family: Some(terminal),
         };
         let contrast = values["appearanceContrast"].as_u64().unwrap_or(100);
         let diff = if values["diffColorScheme"] == "blue-orange" {

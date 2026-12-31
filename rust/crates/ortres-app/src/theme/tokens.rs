@@ -148,6 +148,7 @@ pub struct FontPreferences {
     pub terminal_font_size: f32,
     pub interface_font_family: Option<String>,
     pub code_font_family: Option<String>,
+    pub terminal_font_family: Option<String>,
 }
 
 impl Default for FontPreferences {
@@ -159,6 +160,7 @@ impl Default for FontPreferences {
             terminal_font_size: 12.0,
             interface_font_family: None,
             code_font_family: None,
+            terminal_font_family: None,
         }
     }
 }
@@ -170,6 +172,7 @@ pub struct Typography {
     pub mono_stack: String,
     pub interface_font_family: String,
     pub code_font_family: String,
+    pub terminal_font_family: String,
     pub interface_size: Pixels,
     pub prompt_size: Rems,
     pub prompt_touch_size: Pixels,
@@ -206,11 +209,19 @@ impl Typography {
             .filter(|family| !family.is_empty())
             .unwrap_or_else(|| platform_code_font())
             .to_owned();
+        let terminal_family = preferences
+            .terminal_font_family
+            .as_deref()
+            .map(str::trim)
+            .filter(|family| !family.is_empty())
+            .unwrap_or_else(|| platform_code_font())
+            .to_owned();
         Self {
             sans_stack: DEFAULT_SANS_FONT_STACK.to_owned(),
             mono_stack: DEFAULT_CODE_FONT_STACK.to_owned(),
             interface_font_family: interface_family,
             code_font_family: code_family,
+            terminal_font_family: terminal_family,
             interface_size: px(interface_size),
             prompt_size: rems(prompt_size / interface_size),
             prompt_touch_size: px(prompt_size.max(16.0)),
@@ -254,6 +265,7 @@ impl Theme {
         let families = [
             &mut fonts.interface_font_family,
             &mut fonts.code_font_family,
+            &mut fonts.terminal_font_family,
         ];
         if families.iter().any(|family| family.contains(',')) {
             let installed = cx.text_system().all_font_names();

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 
 use super::connected::{Form, Notice, TextField, reset_button, row_input};
 use super::fields::{self, Page, Place, Setting, Stored};
+use super::themes;
 use crate::live::Live;
 use crate::shell::Shell;
 use crate::theme::{MAX_CONTRAST, MIN_CONTRAST, Theme};
@@ -71,6 +72,18 @@ const CODE_FONT: Font = Font {
     placeholder: copy::SYSTEM_MONOSPACE,
 };
 
+const TERMINAL_FONT: Font = Font {
+    family: Some("fontFamilyTerminal"),
+    size: "fontSizeTerminal",
+    default_size: 12,
+    sizes: (8, 20),
+    title: copy::TERMINAL_FONT,
+    description: copy::TERMINAL_FONT_DESCRIPTION,
+    reset: copy::RESET_TERMINAL_FONT,
+    size_label: copy::TERMINAL_FONT_SIZE,
+    placeholder: copy::SYSTEM_MONOSPACE,
+};
+
 /// The code font as the one monospace font, while fonts are not set separately.
 const MONOSPACE_FONT: Font = Font {
     title: copy::MONOSPACE_FONT,
@@ -84,7 +97,6 @@ pub struct AppearanceScreen {
     form: Form,
     notice: Option<Notice>,
     contrast: Option<(Entity<SliderState>, Subscription)>,
-    has_separate_fonts: bool,
     is_advanced_open: bool,
     _live: Subscription,
 }
@@ -120,6 +132,15 @@ fn size_of(stored: &Stored, font: &Font) -> u64 {
     size.unwrap_or(u64::from(font.default_size))
 }
 
+/// The font rows of the Typography section.
+fn font_rows(stored: &Stored) -> &'static [&'static Font] {
+    if stored.device[themes::SEPARATE_FONTS] == true {
+        &[&INTERFACE_FONT, &PROMPT_FONT, &CODE_FONT, &TERMINAL_FONT]
+    } else {
+        &[&INTERFACE_FONT, &MONOSPACE_FONT]
+    }
+}
+
 fn family_of(stored: &Stored, key: &str) -> String {
     stored.device[key].as_str().unwrap_or_default().to_owned()
 }
@@ -131,7 +152,6 @@ impl AppearanceScreen {
             form: Form::default(),
             notice: None,
             contrast: None,
-            has_separate_fonts: false,
             is_advanced_open: false,
             _live: cx.observe_global::<Live>(|_, cx| cx.notify()),
         }
@@ -273,6 +293,11 @@ impl AppearanceScreen {
         fields::save(self, Place::Device, font.size, size, cx);
     }
 
+    fn set_separate_fonts(&mut self, next: bool, cx: &mut Context<Self>) {
+        let value = json!(next);
+        fields::save(self, Place::Device, themes::SEPARATE_FONTS, value, cx);
+    }
+
     fn stored(&self, cx: &App) -> Stored {
         self.recorded.clone().unwrap_or_else(|| Stored::read(cx))
     }
@@ -297,22 +322,16 @@ impl AppearanceScreen {
             json!(true),
             copy::RESET_WORD_WRAP,
         );
-        let fonts: &[&'static Font] = if self.has_separate_fonts {
-            &[&INTERFACE_FONT, &PROMPT_FONT, &CODE_FONT]
-        } else {
-            &[&INTERFACE_FONT, &MONOSPACE_FONT]
-        };
         let mut section = SettingsSection::new("appearance-typography", copy::TYPOGRAPHY)
             .child(fields::switch(&monospace, stored, cx));
-        for &font in fonts {
+        for &font in font_rows(stored) {
             section = section.child(self.font_row(font, stored, window, cx));
         }
         let separate = Switch::new("appearance-separate-fonts")
-            .checked(self.has_separate_fonts)
+            .checked(stored.device[themes::SEPARATE_FONTS] == true)
             .aria_label(copy::SEPARATE_FONTS)
             .on_change(cx.listener(|this, next: &bool, _, cx| {
-                this.has_separate_fonts = *next;
-                cx.notify();
+                this.set_separate_fonts(*next, cx);
             }));
         let separate = SettingsRow::new("appearance-separate-fonts-row", copy::SEPARATE_FONTS)
             .description(copy::SEPARATE_FONTS_DESCRIPTION)
@@ -356,5 +375,5 @@ pub const IMPLEMENTED: bool = true;
 
 /// The page is the themes with these rows under them.
 pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
-    super::themes::render(shell, window, cx)
+    themes::render(shell, window, cx)
 }
