@@ -24,14 +24,16 @@ use self::auth::AuthPanel;
 use self::rules::{Row, StatusKey, UpdateState};
 use self::strings as copy;
 use super::connected::{
-    Form, Notice, ServerState, TextField, holds_scope, ready_config, reset_button, row_input, text,
-    update_settings,
+    Form, Notice, ServerState, TextField, holds_scope, list, ready_config, reset_button, row_input,
+    text, update_settings,
 };
 use crate::data::DataError;
+use crate::live::commands::now_ms;
 use crate::live::{self, Live};
+use crate::screens::pull_requests::detail::model::relative_time;
 use crate::theme::Theme;
 use crate::ui::BrandIcon;
-use crate::ui::button::{Button, ButtonSize, ButtonVariant};
+use crate::ui::button::{Button, ButtonSize, ButtonVariant, IconButton};
 use crate::ui::dialog::AlertDialog;
 use crate::ui::select::{Select, SelectOption, SelectSize};
 use crate::ui::settings::{SettingsRow, SettingsSection};
@@ -605,27 +607,54 @@ impl ProvidersScreen {
                 .any(|driver| rules::driver_allowed(self.config(), driver.kind))
     }
 
+    /// `Checked 2m ago`, from the newest answer of any provider.
+    fn last_checked(&self) -> String {
+        let newest = list(self.config(), "providers")
+            .iter()
+            .filter_map(|provider| text(provider, "checkedAt"))
+            .max();
+        match newest {
+            Some(at) => format!("Checked {}", relative_time(at, now_ms())),
+            None => copy::REFRESH.to_owned(),
+        }
+    }
+
     fn heading(&self, cx: &mut Context<Self>) -> Div {
+        let add = self.can_add_provider().then(|| {
+            IconButton::new("providers-add-heading", IconName::Plus)
+                .label(copy::ADD_PROVIDER)
+                .tooltip(copy::ADD_PROVIDER)
+                .variant(ButtonVariant::GhostMuted)
+                .size(ButtonSize::IconXs)
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.open_add(cx)))
+        });
+        let checked = if self.refreshing {
+            copy::REFRESHING.to_owned()
+        } else {
+            self.last_checked()
+        };
         div()
             .flex()
             .items_center()
-            .gap_2()
+            .min_h_7()
+            .gap_1()
+            .px_4()
             .child(
                 div()
-                    .flex_1()
-                    .text_sm()
+                    .text_base()
+                    .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(copy::PROVIDERS),
             )
+            .children(add)
+            .child(div().flex_1())
             .child(
                 Button::new("providers-refresh")
                     .icon(IconName::RefreshCw)
-                    .label(if self.refreshing {
-                        copy::REFRESHING
-                    } else {
-                        copy::REFRESH
-                    })
-                    .variant(ButtonVariant::Ghost)
+                    .label(checked)
+                    .aria_label(copy::REFRESH)
+                    .tooltip(copy::REFRESH)
+                    .variant(ButtonVariant::GhostMuted)
                     .size(ButtonSize::Xs)
                     .disabled(self.refreshing)
                     .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.refresh(cx))),
@@ -821,18 +850,20 @@ impl ProvidersScreen {
         div()
             .flex()
             .flex_col()
-            .gap_6()
+            .gap_8()
             .w_full()
-            .max_w(px(1000.))
+            .max_w(px(896.))
             .mx_auto()
-            .p_6()
+            .px_6()
+            .pt_6()
+            .pb_12()
             .children(notice)
             .children(detected)
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap(px(10.))
                     .child(self.heading(cx))
                     .children(limited)
                     .child(
@@ -841,8 +872,8 @@ impl ProvidersScreen {
                             .when(!wide, |card| card.flex_col())
                             .rounded(self.theme.sizes.radius_xl)
                             .border_1()
-                            .border_color(border)
-                            .bg(self.theme.colors.card)
+                            .border_color(border.opacity(0.6))
+                            .bg(self.theme.colors.card.opacity(0.4))
                             .child(if wide {
                                 list.flex_none()
                                     .w(px(272.))
