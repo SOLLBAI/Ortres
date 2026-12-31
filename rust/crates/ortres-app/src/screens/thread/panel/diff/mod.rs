@@ -1088,7 +1088,10 @@ impl DiffPanel {
                     body.child(
                         div()
                             .flex_none()
-                            .w(px(200.))
+                            // `FileExplorerPane` with `defaultWidthFraction={0.4}`.
+                            .w(relative(0.4))
+                            .min_w(px(160.))
+                            .max_w(px(256.))
                             .h_full()
                             .border_l_1()
                             .border_color(theme.colors.border.opacity(0.6))
