@@ -54,6 +54,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::command_palette_search,
     },
     ScreenShot {
+        id: "notifications",
+        build: crate::screens::notifications,
+    },
+    ScreenShot {
         id: "controls",
         build: crate::foundation::controls,
     },

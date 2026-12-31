@@ -100,6 +100,40 @@ pub fn command_palette_search(theme: &Theme, window: &mut Window, cx: &mut App) 
     palette(theme, "re", window, cx)
 }
 
+struct Toasts(Vec<AnyView>);
+
+impl Render for Toasts {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_3()
+            .p_4()
+            .children(self.0.clone())
+    }
+}
+
+pub fn notifications(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    use ortres_app::shell::notifications::{rules::Kind, strings, toast};
+
+    let shown = [
+        (Kind::Completion, false, strings::THREAD_COMPLETED),
+        (Kind::Input, false, strings::APPROVAL_NEEDED),
+        (Kind::Input, true, strings::THREAD_FAILED),
+    ];
+    let toasts = shown
+        .into_iter()
+        .map(|(kind, failed, title)| {
+            let (body, tag) = ("Draw the chat composer".to_owned(), title.to_owned());
+            cx.new(|_| toast(kind, failed, title, body, tag, "/".to_owned()))
+                .into()
+        })
+        .collect();
+    let view = cx.new(|_| Toasts(toasts));
+    part(theme, Some(416.), view.into(), cx)
+}
+
 macro_rules! recorded {
     ($name:ident, $($path:ident)::+, $screen:ident, $model:ident $(, $more:expr)+) => {
         pub fn $name(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {

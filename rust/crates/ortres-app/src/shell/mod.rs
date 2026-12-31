@@ -66,6 +66,7 @@ pub struct Shell {
     views: HashMap<&'static str, (String, AnyView)>,
     connection: Option<ConnectionStatus>,
     _live: Subscription,
+    _notifications: Entity<notifications::Coordinator>,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -98,6 +99,7 @@ impl Shell {
                 cx.notify();
             }
         });
+        let notifications = notifications::start(window, cx);
         Self {
             navigator: Navigator::new(Route::parse("/")),
             sidebar_open: true,
@@ -115,6 +117,7 @@ impl Shell {
             views: HashMap::new(),
             connection: Live::get(cx).and_then(Live::connection),
             _live: live,
+            _notifications: notifications,
         }
     }
 

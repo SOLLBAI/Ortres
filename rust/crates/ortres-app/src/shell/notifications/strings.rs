@@ -1,4 +1,4 @@
-//! Notification copy, verbatim from ThreadNotificationCoordinator.tsx.
+//! Notification copy, as `ThreadNotificationCoordinator.tsx` says it.
 
 pub const THREAD_COMPLETED: &str = "Thread completed";
 pub const APPROVAL_NEEDED: &str = "Approval needed";
@@ -7,39 +7,3 @@ pub const THREAD_FAILED: &str = "Thread failed";
 pub const GUEST_REQUEST: &str = "Guest request";
 pub const INPUT_NEEDED: &str = "Input needed";
 pub const OPEN_THREAD: &str = "Open thread";
-pub const AGENT_COMPLETED: &str = "Agent completed";
-pub const TEAM_COMPLETED: &str = "Team completed";
-pub const OPEN_TEAM: &str = "Open team";
-pub const OPEN_AGENT: &str = "Open agent";
-pub const NOTIFICATIONS: &str = "Notifications";
-pub const NO_NOTIFICATIONS: &str = "No notifications";
-pub const NO_NOTIFICATIONS_DESCRIPTION: &str = "Threads that finish or need an answer appear here.";
-pub const MARK_ALL_READ: &str = "Mark all as read";
-pub const CLEAR_ALL: &str = "Clear all";
-pub const DISMISS: &str = "Dismiss";
-pub const OPEN: &str = "Open";
-pub const NOTIFICATION_SETTINGS: &str = "Notification settings";
-pub const ENABLE_DESKTOP: &str = "Enable desktop notifications";
-pub const DESKTOP_BLOCKED: &str = "Desktop notifications are blocked in system settings.";
-pub const LOADING: &str = "Loading notifications…";
-pub const DISCONNECTED: &str = "Disconnected";
-pub const NO_PERMISSION: &str = "Notifications are not available.";
-pub const FAILED: &str = "Could not load notifications";
-pub const RETRY: &str = "Retry";
-pub const UNREAD: &str = "Unread";
-pub const READ: &str = "Read";
-pub const TODAY: &str = "Today";
-pub const EARLIER: &str = "Earlier";
-pub const THREAD_GONE: &str = "This thread is no longer here.";
-pub const SOUND_OFF: &str = "Off";
-pub const SOUND_INPUT: &str = "When input is needed";
-pub const SOUND_ALL: &str = "All notifications";
-pub const DESKTOP_SETTING: &str = "Desktop notifications";
-pub const IN_APP_SETTING: &str = "In-app notifications";
-pub const ACTIVE_THREAD: &str = "Active thread";
-pub const HIDDEN_THREAD: &str = "Hidden thread";
-pub const SEARCH: &str = "Search notifications";
-pub const UNREAD_COUNT: &str = "{count} unread";
-pub const NEW_NOTIFICATION: &str = "New notification";
-pub const SHOW_MORE: &str = "Show more";
-pub const CLOSE: &str = "Close";
