@@ -3,12 +3,12 @@
 //! `OpenSourceLicenses.tsx`.
 //!
 //! State comes from `fixture.json` in this folder; no secret, real name or real path is recorded
-//! there. Colours, text sizes and radii come from `crate::theme::Theme` (F2); controls follow the
-//! F3 `crate::ui` contract, private here until F3 is wired so the screen stays testable like F8.
+//! there. The page is built from the shared controls in `crate::ui`.
 //! Every interaction goes through one `AboutAction` callback (the F4 server calls). The licence
 //! manifest loads on each visit and retries on demand, so a failed load never stays stuck.
 
 pub mod strings;
+mod view;
 
 use std::sync::Arc;
 
@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::theme::Theme;
 
 pub use strings as copy;
+pub use view::AboutScreen;
 
 type OnAction = Arc<dyn Fn(AboutAction) + Send + Sync>;
 
@@ -50,6 +51,18 @@ pub struct OrganizationPolicy {
     pub organization: String,
     pub support_url: Option<String>,
 }
+
+/// What the desktop says it would remove.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct UninstallPlan {
+    pub paths: Vec<String>,
+    pub cli_command_path: Option<String>,
+    pub has_background_service: bool,
+    pub is_packaged: bool,
+}
+
+/// The word that has to be typed before the app is removed.
+pub const UNINSTALL_PHRASE: &str = "UNINSTALL";
 
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct UpdateState {
@@ -91,6 +104,11 @@ pub struct AboutModel {
     pub search_open: bool,
     pub open_entry: Option<String>,
     pub licences_view: bool,
+    /// Only the desktop app can remove itself.
+    pub uninstall_plan: Option<UninstallPlan>,
+    pub uninstall_open: bool,
+    pub uninstall_text: String,
+    pub uninstall_running: bool,
 }
 
 impl AboutModel {
@@ -188,6 +206,47 @@ impl AboutModel {
             search_open: false,
             open_entry: None,
             licences_view: false,
+            uninstall_plan: value.get("uninstall").map(|plan| UninstallPlan {
+                paths: plan
+                    .get("paths")
+                    .and_then(Value::as_array)
+                    .map(|paths| {
+                        paths
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                cli_command_path: plan
+                    .get("cliCommandPath")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                has_background_service: plan.get("hasBackgroundService").and_then(Value::as_bool)
+                    == Some(true),
+                is_packaged: plan.get("isPackaged").and_then(Value::as_bool) != Some(false),
+            }),
+            uninstall_open: false,
+            uninstall_text: String::new(),
+            uninstall_running: false,
+        }
+    }
+
+    pub fn uninstall_confirmed(&self) -> bool {
+        self.uninstall_text.trim() == UNINSTALL_PHRASE
+    }
+
+    pub fn set_uninstall_open(&mut self, open: bool) {
+        if !self.uninstall_running {
+            self.uninstall_open = open;
+            self.uninstall_text.clear();
+        }
+    }
+
+    pub fn confirm_uninstall(&mut self, on_action: &OnAction) {
+        if !self.uninstall_running && self.uninstall_confirmed() {
+            self.uninstall_running = true;
+            on_action(AboutAction::Uninstall);
         }
     }
 
@@ -265,10 +324,10 @@ impl AboutModel {
     }
 
     pub fn update_button_enabled(&self) -> bool {
-        self.update.enabled
-            && !matches!(self.update.status.as_str(), "checking" | "downloading")
-            && self.update.downloaded_version.is_none()
-            && self.update.available_version.is_none()
+        self.update.downloaded_version.is_some()
+            || self.update.available_version.is_some()
+            || (self.update.enabled
+                && !matches!(self.update.status.as_str(), "checking" | "downloading"))
     }
 
     pub fn click_update(&self, on_action: &OnAction) {
@@ -480,453 +539,6 @@ fn encode_uri_component(value: &str) -> String {
         }
     }
     encoded
-}
-
-pub struct AboutScreen {
-    theme: Theme,
-    model: AboutModel,
-    on_action: OnAction,
-}
-
-impl AboutScreen {
-    pub fn new(theme: Theme, model: AboutModel, on_action: OnAction) -> Self {
-        Self {
-            theme,
-            model,
-            on_action,
-        }
-    }
-
-    pub fn model(&self) -> &AboutModel {
-        &self.model
-    }
-
-    fn emit(&self, action: AboutAction) {
-        (self.on_action)(action);
-    }
-
-    fn button(
-        &self,
-        id: &'static str,
-        label: impl Into<SharedString>,
-        theme: &Theme,
-        cx: &mut Context<Self>,
-        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
-    ) -> AnyElement {
-        div()
-            .id(SharedString::from(id))
-            .px_2()
-            .py_1()
-            .rounded(theme.sizes.radius_sm)
-            .border_1()
-            .border_color(theme.colors.border)
-            .bg(theme.colors.secondary)
-            .text_color(theme.colors.secondary_foreground)
-            .text_size(theme.typography.text_2xs)
-            .cursor_pointer()
-            .child(label.into())
-            .on_click(
-                cx.listener(move |this, _: &ClickEvent, _: &mut Window, cx| {
-                    on_click(this, cx);
-                }),
-            )
-            .into_any_element()
-    }
-
-    fn row(
-        &self,
-        theme: &Theme,
-        title: impl IntoElement,
-        description: String,
-        control: Option<AnyElement>,
-    ) -> AnyElement {
-        let mut row = div()
-            .flex()
-            .justify_between()
-            .items_center()
-            .gap_4()
-            .py_3()
-            .border_b_1()
-            .border_color(theme.colors.border)
-            .child(
-                div().flex().flex_col().gap_1().child(title).child(
-                    div()
-                        .text_size(theme.typography.text_2xs)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(description),
-                ),
-            );
-        if let Some(control) = control {
-            row = row.child(control);
-        }
-        row.into_any_element()
-    }
-
-    fn section(&self, theme: &Theme, title: &'static str, rows: Vec<AnyElement>) -> AnyElement {
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .text_size(theme.typography.text_2xs)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(title),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .rounded(theme.sizes.radius_xl)
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.card)
-                    .px_4()
-                    .children(rows),
-            )
-            .into_any_element()
-    }
-
-    fn render_about(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let mut rows: Vec<AnyElement> = Vec::new();
-        if let Some(organization) = &self.model.organization {
-            let control = organization.support_url.clone().map(|url| {
-                self.button(
-                    "about-support",
-                    copy::GET_HELP,
-                    theme,
-                    cx,
-                    move |this, _| {
-                        this.emit(AboutAction::OpenLink(url.clone()));
-                    },
-                )
-            });
-            rows.push(
-                self.row(
-                    theme,
-                    div().child(copy::ORGANIZATION),
-                    copy::ORGANIZATION_DESCRIPTION
-                        .replace("{organization}", &organization.organization),
-                    control,
-                ),
-            );
-        }
-        let version = self.model.version.clone();
-        let version_control = self.button(
-            "about-version",
-            version.clone(),
-            theme,
-            cx,
-            move |this, _| {
-                this.emit(AboutAction::CopyVersion(version.clone()));
-            },
-        );
-        let update = self.button(
-            "about-update",
-            self.model.update_button_label(),
-            theme,
-            cx,
-            |this, _| this.model.click_update(&this.on_action),
-        );
-        rows.push(self.row(
-            theme,
-            div().child(copy::VERSION).child(version_control),
-            self.model.update_description(),
-            Some(update),
-        ));
-        if self.model.welcome_available {
-            rows.push(self.row(
-                theme,
-                div().child(copy::WELCOME_PAGE),
-                copy::WELCOME_DESCRIPTION.to_owned(),
-                Some(
-                    self.button("about-welcome", copy::OPEN, theme, cx, |this, _| {
-                        this.emit(AboutAction::OpenLink("ortres://welcome".to_owned()));
-                    }),
-                ),
-            ));
-        }
-        let mut sections = vec![self.section(theme, copy::APP, rows)];
-
-        let privacy = self.model.privacy_url.clone();
-        let legal = vec![
-            self.row(
-                theme,
-                div().child(copy::PRIVACY_POLICY),
-                copy::PRIVACY_DESCRIPTION.to_owned(),
-                Some(self.button(
-                    "about-privacy",
-                    copy::VIEW_POLICY,
-                    theme,
-                    cx,
-                    move |this, _| {
-                        this.model.open_link(privacy.clone(), &this.on_action);
-                    },
-                )),
-            ),
-            self.row(
-                theme,
-                div().child(copy::OPEN_SOURCE_LICENSES),
-                copy::LICENSES_DESCRIPTION.to_owned(),
-                Some(self.button(
-                    "about-licenses",
-                    copy::VIEW_LICENSES,
-                    theme,
-                    cx,
-                    |this, cx| {
-                        this.model.show_licenses(&this.on_action);
-                        cx.notify();
-                    },
-                )),
-            ),
-        ];
-        sections.push(self.section(theme, copy::LEGAL, legal));
-        div()
-            .flex()
-            .flex_col()
-            .gap_6()
-            .children(sections)
-            .into_any_element()
-    }
-
-    fn render_licenses(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let mut rows: Vec<AnyElement> = Vec::new();
-        let header = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .py_2()
-            .child(
-                self.button("licenses-back", copy::ABOUT, theme, cx, |this, cx| {
-                    this.model.show_about(&this.on_action);
-                    cx.notify();
-                }),
-            )
-            .child(self.button(
-                "licenses-search-toggle",
-                copy::SEARCH_LICENSES,
-                theme,
-                cx,
-                |this, cx| {
-                    this.model.open_search(&this.on_action);
-                    cx.notify();
-                },
-            ))
-            .child(self.model.license_count_label());
-        rows.push(header.into_any_element());
-        if self.model.search_open {
-            rows.push(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .py_2()
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .rounded(theme.sizes.radius_sm)
-                            .border_1()
-                            .border_color(theme.colors.border)
-                            .text_color(if self.model.query.is_empty() {
-                                theme.colors.muted_foreground
-                            } else {
-                                theme.colors.foreground
-                            })
-                            .child(if self.model.query.is_empty() {
-                                copy::SEARCH_OPEN_SOURCE_LICENSES.to_owned()
-                            } else {
-                                self.model.query.clone()
-                            }),
-                    )
-                    .child(self.button(
-                        "licenses-search-clear",
-                        copy::CLEAR_SEARCH,
-                        theme,
-                        cx,
-                        |this, cx| {
-                            this.model.escape_search(&this.on_action);
-                            cx.notify();
-                        },
-                    ))
-                    .into_any_element(),
-            );
-        }
-        match &self.model.licenses {
-            LicensesState::Loading => {
-                rows.push(
-                    div()
-                        .py_4()
-                        .text_color(theme.colors.muted_foreground)
-                        .child(copy::LOADING_LICENSES)
-                        .into_any_element(),
-                );
-            }
-            LicensesState::Failed(message) => {
-                let message = message.clone();
-                rows.push(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .py_4()
-                        .child(copy::LICENSES_UNAVAILABLE)
-                        .child(
-                            div()
-                                .text_size(theme.typography.text_2xs)
-                                .text_color(theme.colors.muted_foreground)
-                                .child(message),
-                        )
-                        .child(self.button(
-                            "licenses-retry",
-                            copy::TRY_AGAIN,
-                            theme,
-                            cx,
-                            |this, _| {
-                                this.model.retry_licenses(&this.on_action);
-                            },
-                        ))
-                        .into_any_element(),
-                );
-            }
-            LicensesState::Loaded(entries) => {
-                let filtered = self.model.filtered_licenses();
-                if filtered.is_empty() {
-                    rows.push(
-                        div()
-                            .py_6()
-                            .flex()
-                            .justify_center()
-                            .text_color(theme.colors.muted_foreground)
-                            .child(copy::NO_MATCHING_LICENSES)
-                            .into_any_element(),
-                    );
-                } else {
-                    for entry in filtered {
-                        let key = third_party_license_entry_key(&entry);
-                        let open = self.model.open_entry.as_deref() == Some(key.as_str());
-                        let entry_clone = entry.clone();
-                        let key_clone = key.clone();
-                        rows.push(
-                            div()
-                                .flex()
-                                .justify_between()
-                                .items_center()
-                                .gap_2()
-                                .py_2()
-                                .border_b_1()
-                                .border_color(theme.colors.border)
-                                .child(
-                                    div()
-                                        .id(SharedString::from(format!("license-{key}")))
-                                        .cursor_pointer()
-                                        .flex()
-                                        .gap_2()
-                                        .child(entry.name.clone())
-                                        .child(entry.version.clone().unwrap_or_default())
-                                        .child(format!(
-                                            "{} · {}",
-                                            entry.license,
-                                            format_license_bundles(&entry.bundles)
-                                        ))
-                                        .on_click(cx.listener(
-                                            move |this, _: &ClickEvent, _: &mut Window, cx| {
-                                                this.model.toggle_license(
-                                                    key_clone.clone(),
-                                                    &this.on_action,
-                                                );
-                                                cx.notify();
-                                            },
-                                        )),
-                                )
-                                .child(if let Some(url) = entry_clone.source_url.clone() {
-                                    self.button(
-                                        "license-source",
-                                        copy::PROJECT_SOURCE,
-                                        theme,
-                                        cx,
-                                        move |this, _| {
-                                            this.emit(AboutAction::OpenLink(url.clone()));
-                                        },
-                                    )
-                                } else {
-                                    div().into_any_element()
-                                })
-                                .into_any_element(),
-                        );
-                        if open {
-                            rows.push(
-                                div()
-                                    .py_2()
-                                    .text_color(theme.colors.foreground)
-                                    .child(entry.notice_text)
-                                    .into_any_element(),
-                            );
-                        }
-                    }
-                }
-                let _ = entries;
-            }
-        }
-        self.section(theme, copy::THIRD_PARTY_NOTICES, rows)
-    }
-}
-
-impl Render for AboutScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme.clone();
-        let body_size = theme.typography.interface_size;
-        if !self.model.can_read() {
-            let message = match &self.model.access {
-                AccessState::Disconnected => copy::CONNECT_DISCONNECTED.to_owned(),
-                AccessState::Checking => copy::CHECKING_ACCESS.to_owned(),
-                AccessState::Denied(message) => message.clone(),
-                AccessState::Ready => String::new(),
-            };
-            return div()
-                .id("settings-about")
-                .size_full()
-                .bg(theme.colors.background)
-                .text_color(theme.colors.foreground)
-                .text_size(body_size)
-                .p_8()
-                .child(
-                    div()
-                        .text_color(theme.colors.muted_foreground)
-                        .child(message),
-                );
-        }
-        let content = if self.model.licences_view {
-            self.render_licenses(&theme, cx)
-        } else {
-            self.render_about(&theme, cx)
-        };
-        div()
-            .id("settings-about")
-            .size_full()
-            .bg(theme.colors.background)
-            .text_color(theme.colors.foreground)
-            .text_size(body_size)
-            .child(
-                div()
-                    .max_w(px(900.0))
-                    .mx_auto()
-                    .p_6()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .child(
-                        div()
-                            .text_size(px(20.0))
-                            .child(if self.model.licences_view {
-                                copy::THIRD_PARTY_NOTICES
-                            } else {
-                                copy::ABOUT
-                            }),
-                    )
-                    .child(content),
-            )
-    }
 }
 
 pub fn open_screen(

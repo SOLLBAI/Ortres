@@ -319,6 +319,7 @@ impl RenderOnce for SettingsUnavailableGroup {
 pub struct SettingsRow {
     id: SharedString,
     title: SharedString,
+    title_suffix: Option<AnyElement>,
     description: Option<SharedString>,
     status: Option<SharedString>,
     control: Option<AnyElement>,
@@ -329,6 +330,7 @@ pub struct SettingsRow {
     mixed: bool,
     unavailable: bool,
     nested: Vec<AnyElement>,
+    below: Vec<AnyElement>,
 }
 
 impl SettingsRow {
@@ -336,6 +338,7 @@ impl SettingsRow {
         Self {
             id: id.into(),
             title: title.into(),
+            title_suffix: None,
             description: None,
             status: None,
             control: None,
@@ -346,7 +349,14 @@ impl SettingsRow {
             mixed: false,
             unavailable: false,
             nested: Vec::new(),
+            below: Vec::new(),
         }
+    }
+
+    /// Shown on the title line after the title, such as a version number.
+    pub fn title_suffix(mut self, suffix: impl IntoElement) -> Self {
+        self.title_suffix = Some(suffix.into_any_element());
+        self
     }
 
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
@@ -390,6 +400,12 @@ impl SettingsRow {
         self
     }
 
+    /// Content under the row across its width, such as a list the row manages.
+    pub fn child(mut self, child: impl IntoElement) -> Self {
+        self.below.push(child.into_any_element());
+        self
+    }
+
     /// Rows that belong to this setting, set off under it by a line.
     pub fn nested(mut self, child: impl IntoElement) -> Self {
         self.nested.push(child.into_any_element());
@@ -416,7 +432,8 @@ impl RenderOnce for SettingsRow {
             .text_sm()
             .font_weight(FontWeight::MEDIUM)
             .text_color(cx.theme().foreground)
-            .child(self.title);
+            .child(self.title)
+            .children(self.title_suffix);
         if shows_marker {
             title = title.child(
                 div()
@@ -479,6 +496,9 @@ impl RenderOnce for SettingsRow {
             .when(self.unavailable, |this| this.opacity(0.6))
             .child(text)
             .child(right)
+            .when(!self.below.is_empty(), |this| {
+                this.child(div().w_full().children(self.below))
+            })
             .when(!self.nested.is_empty(), |this| {
                 this.child(
                     div()

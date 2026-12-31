@@ -1,19 +1,19 @@
 //! Settings → Snap Shot (S23, #4187): snapshots settings, sound/effects and shortcut setup from
 //! `SnapShotSettings.tsx`, `SnapShotSetupDialog.tsx`, `CaptureShortcutConfig.tsx` and their logic.
-//! Recorded fixture state, one mutation callback (F4 desktop bridge/client settings), F2 theme
-//! tokens, private controls per F3 #4145 until F3 lands.
+//! Recorded fixture state and one mutation callback (desktop bridge and client settings).
 
 pub mod strings;
+mod view;
 
 use std::sync::Arc;
 
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use crate::theme::Theme;
 
 pub use strings as copy;
+pub use view::SnapShotScreen;
 
 type OnMutation = Arc<dyn Fn(&Value) + Send + Sync>;
 
@@ -63,7 +63,6 @@ pub struct SnapShotModel {
     pub setup_open: bool,
     pub setup_step: SetupStep,
     pub setup_busy: bool,
-    pub shortcut_dialog_open: bool,
     pub shortcut_recording: bool,
     pub shortcut_draft: String,
     pub shortcut_saved: bool,
@@ -82,16 +81,15 @@ impl Default for SnapShotModel {
             can_write: true,
             desktop: true,
             enabled: false,
-            include_app_text: false,
+            include_app_text: true,
             play_sound: true,
-            sound: "whoosh".to_owned(),
+            sound: "soft-pop".to_owned(),
             flash: true,
             animate: true,
             setup: SnapShotState::default(),
             setup_open: false,
             setup_step: SetupStep::Access,
             setup_busy: false,
-            shortcut_dialog_open: false,
             shortcut_recording: false,
             shortcut_draft: String::new(),
             shortcut_saved: false,
@@ -122,11 +120,11 @@ impl SnapShotModel {
             can_write: flag(value, "canWrite", true),
             desktop: flag(value, "desktop", true),
             enabled: flag(&settings, "snapShotEnabled", false),
-            include_app_text: flag(&settings, "snapShotIncludeAppText", false),
+            include_app_text: flag(&settings, "snapShotIncludeAccessibility", true),
             play_sound: flag(&settings, "snapShotPlaySound", true),
-            sound: text(&settings, "snapShotSound").unwrap_or_else(|| "whoosh".to_owned()),
+            sound: text(&settings, "snapShotSound").unwrap_or_else(|| "soft-pop".to_owned()),
             flash: flag(&settings, "snapShotFlash", true),
-            animate: flag(&settings, "snapShotAnimate", true),
+            animate: flag(&settings, "snapShotAnimations", true),
             setup: SnapShotState {
                 mode: text(&state, "mode").unwrap_or_else(|| "direct".to_owned()),
                 linux_backend: text(&state, "linuxBackend"),
@@ -178,13 +176,129 @@ impl SnapShotModel {
         }
     }
 
+    /// What the sound menu shows: the stored sound, or off.
+    pub fn sound_selection(&self) -> &str {
+        if self.play_sound { &self.sound } else { "off" }
+    }
+
+    /// `snapShotStatus`: the line under the switch.
+    pub fn status(&self) -> String {
+        let setup = &self.setup;
+        if setup.mode == "unavailable" {
+            return setup
+                .message
+                .clone()
+                .unwrap_or_else(|| copy::NOT_SUPPORTED.to_owned());
+        }
+        let backend = capture_setup_backend(setup);
+        let helper = |status: &Option<String>| match status.as_deref() {
+            Some("ready") => None,
+            Some("error") => Some(copy::CHECK_ACCESS_IN_SETUP),
+            _ => Some(copy::INSTALL_HELPER_TO_CONTINUE),
+        };
+        let line = if !self.enabled {
+            copy::TURN_ON_DESCRIPTION
+        } else if setup.message.is_some() {
+            copy::CAPTURE_NEEDS_ATTENTION
+        } else if let Some(line) = helper(&setup.hyprland_status).filter(|_| backend == "hyprland")
+        {
+            line
+        } else if backend == "gnome" && setup.gnome_status.as_deref() != Some("enabled") {
+            copy::SET_UP_ACTIVE_WINDOW
+        } else if let Some(line) = helper(&setup.kde_status).filter(|_| backend == "kde") {
+            line
+        } else if backend == "picker" {
+            copy::MANUAL_CAPTURE_ONLY
+        } else if setup.shortcut_pending {
+            if backend == "hyprland" {
+                copy::CONNECTING_SHORTCUT
+            } else {
+                copy::WAITING_FOR_PERMISSION
+            }
+        } else if setup.shortcut_verified {
+            copy::READY_TO_CAPTURE
+        } else if (backend == "niri" && setup.shortcut_binding)
+            || (backend == "hyprland" && setup.shortcut_action_registered)
+        {
+            copy::USE_FROM_ANOTHER_APP
+        } else if setup.shortcut_registered {
+            if setup.shortcut_label.is_some() {
+                copy::READY_TO_CAPTURE
+            } else {
+                copy::SHORTCUT_SAVED
+            }
+        } else {
+            copy::FINISH_SHORTCUT
+        };
+        line.to_owned()
+    }
+
+    /// `snapShotShortcutStatus`, and the prompt while a shortcut is being recorded.
+    pub fn shortcut_status(&self) -> Option<String> {
+        let setup = &self.setup;
+        if self.shortcut_recording {
+            Some(copy::PRESS_SHORTCUT.to_owned())
+        } else if setup.linux_backend.as_deref() == Some("hyprland") {
+            setup.shortcut_message.clone()
+        } else if setup.shortcut_pending {
+            Some(copy::APPROVE_PERMISSION.to_owned())
+        } else if setup.shortcut_registered {
+            (setup.mode != "portal").then(|| copy::SHORTCUT_SAVED_SENTENCE.to_owned())
+        } else {
+            setup.shortcut_message.clone()
+        }
+    }
+
+    /// `snapShotFeedbackUnavailableMessage`: why flash and animation cannot be shown.
+    pub fn feedback_unavailable(&self) -> Option<&'static str> {
+        let setup = &self.setup;
+        if setup.mode != "portal" || setup.linux_feedback_available {
+            return None;
+        }
+        let helper = |status: &Option<String>| {
+            if status.as_deref() == Some("ready") {
+                copy::EFFECTS_NOT_ON_DESKTOP
+            } else {
+                copy::EFFECTS_NEED_HELPER
+            }
+        };
+        Some(match setup.linux_backend.as_deref() {
+            Some("hyprland") => helper(&setup.hyprland_status),
+            Some("kde") => helper(&setup.kde_status),
+            Some("niri") => copy::EFFECTS_NOT_ON_NIRI,
+            Some("gnome-extension") => copy::EFFECTS_NEED_EXTENSION_UPDATE,
+            _ if capture_setup_backend(setup) == "gnome" => copy::EFFECTS_NEED_EXTENSION_SETUP,
+            _ => copy::EFFECTS_NOT_ON_DESKTOP,
+        })
+    }
+
+    /// Why app text cannot be captured here.
+    pub fn app_text_unavailable(&self) -> Option<&'static str> {
+        (self.setup.mode == "portal"
+            && matches!(
+                self.setup.linux_backend.as_deref(),
+                Some("picker" | "screenshot-portal")
+            ))
+        .then_some(copy::SCREENSHOT_ONLY)
+    }
+
+    /// Whether the setup button can go away.
+    pub fn setup_complete(&self) -> bool {
+        self.setup.mac_screen_recording.is_some()
+            && capture_setup_access_ready(&self.setup)
+            && capture_setup_mac_permissions_ready(&self.setup, self.include_app_text)
+            && self.setup.shortcut_registered
+    }
+
     /// `snapShotSoundPatch` applied locally and sent through the callback.
     pub fn set_sound(&mut self, sound: &str, on_mutation: &OnMutation) {
         if !self.can_mutate() {
             return;
         }
-        self.sound = sound.to_owned();
         self.play_sound = sound != "off";
+        if self.play_sound {
+            self.sound = sound.to_owned();
+        }
         let patch = if sound == "off" {
             json!({ "snapShotPlaySound": false })
         } else {
@@ -207,7 +321,7 @@ impl SnapShotModel {
             Some("toggleIncludeAppText") => {
                 self.include_app_text = !self.include_app_text;
                 on_mutation(
-                    &json!({ "type": "updateSettings", "patch": { "snapShotIncludeAppText": self.include_app_text } }),
+                    &json!({ "type": "updateSettings", "patch": { "snapShotIncludeAccessibility": self.include_app_text } }),
                 );
             }
             Some("toggleFlash") => {
@@ -219,7 +333,7 @@ impl SnapShotModel {
             Some("toggleAnimate") => {
                 self.animate = !self.animate;
                 on_mutation(
-                    &json!({ "type": "updateSettings", "patch": { "snapShotAnimate": self.animate } }),
+                    &json!({ "type": "updateSettings", "patch": { "snapShotAnimations": self.animate } }),
                 );
             }
             Some("setSound") => {
@@ -242,9 +356,8 @@ impl SnapShotModel {
                     };
                 }
             }
-            Some("openShortcut") => self.shortcut_dialog_open = true,
-            Some("closeShortcut") => {
-                self.shortcut_dialog_open = false;
+            Some("cancelShortcut") => {
+                self.shortcut_draft.clear();
                 self.shortcut_recording = false;
             }
             Some("startShortcutRecording") => {
@@ -272,7 +385,6 @@ impl SnapShotModel {
             }
             Some("removeShortcut") => {
                 self.shortcut_draft.clear();
-                self.shortcut_dialog_open = false;
                 self.shortcut_recording = false;
                 on_mutation(&json!({ "type": "removeSnapShotShortcut" }));
             }
@@ -384,320 +496,6 @@ pub fn capture_setup_initial_step(
 
 pub fn capture_setup_should_disable_on_close(was_enabled: bool, completed: bool) -> bool {
     !was_enabled && !completed
-}
-
-pub struct SnapShotScreen {
-    theme: Theme,
-    model: SnapShotModel,
-    on_mutation: OnMutation,
-}
-
-impl SnapShotScreen {
-    pub fn new(theme: Theme, model: SnapShotModel, on_mutation: OnMutation) -> Self {
-        Self {
-            theme,
-            model,
-            on_mutation,
-        }
-    }
-
-    pub fn model(&self) -> &SnapShotModel {
-        &self.model
-    }
-}
-
-impl Render for SnapShotScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = self.theme.clone();
-        let muted = theme.colors.muted_foreground;
-        let enabled = self.model.can_mutate();
-        let button = |id: String, label: &str, action: Value, cx: &mut Context<Self>| {
-            div()
-                .id(SharedString::from(id))
-                .px_2()
-                .py_1()
-                .rounded(theme.sizes.radius_sm)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(theme.colors.secondary)
-                .text_color(theme.colors.secondary_foreground)
-                .when(enabled, |el| {
-                    el.cursor_pointer().on_click(cx.listener(
-                        move |this, _: &ClickEvent, _: &mut Window, cx| {
-                            let on = Arc::clone(&this.on_mutation);
-                            this.model.mutate(action.clone(), &on);
-                            cx.notify();
-                        },
-                    ))
-                })
-                .child(label.to_owned())
-                .into_any_element()
-        };
-        let row = |title: &str, description: &str, control: AnyElement| {
-            div()
-                .flex()
-                .justify_between()
-                .items_center()
-                .gap_4()
-                .py_3()
-                .border_b_1()
-                .border_color(theme.colors.border)
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(div().child(title.to_owned()))
-                        .when(!description.is_empty(), |el| {
-                            el.child(
-                                div()
-                                    .text_size(theme.typography.text_2xs)
-                                    .text_color(muted)
-                                    .child(description.to_owned()),
-                            )
-                        }),
-                )
-                .child(control)
-                .into_any_element()
-        };
-        let toggle = |action: Value, value: bool, cx: &mut Context<Self>| {
-            div()
-                .id(SharedString::from(format!("snap-toggle-{action}")))
-                .px_2()
-                .py_1()
-                .rounded(theme.sizes.radius_sm)
-                .border_1()
-                .border_color(theme.colors.border)
-                .bg(if value {
-                    theme.colors.accent
-                } else {
-                    theme.colors.muted
-                })
-                .text_color(if value {
-                    theme.colors.accent_foreground
-                } else {
-                    theme.colors.muted_foreground
-                })
-                .child(if value { "On" } else { "Off" })
-                .when(enabled, |el| {
-                    el.cursor_pointer().on_click(cx.listener(
-                        move |this, _: &ClickEvent, _: &mut Window, cx| {
-                            let on = Arc::clone(&this.on_mutation);
-                            this.model.mutate(action.clone(), &on);
-                            cx.notify();
-                        },
-                    ))
-                })
-                .into_any_element()
-        };
-        let content: AnyElement = match self.model.state {
-            LoadState::Loading => div()
-                .text_color(muted)
-                .child(copy::CHECKING_SNAPSHOTS)
-                .into_any_element(),
-            LoadState::Failed => div()
-                .text_color(muted)
-                .child(copy::CAPTURE_NEEDS_ATTENTION)
-                .into_any_element(),
-            LoadState::Disconnected => div()
-                .text_color(muted)
-                .child(copy::NOT_SUPPORTED)
-                .into_any_element(),
-            LoadState::NoPermission => div()
-                .text_color(muted)
-                .child(copy::DESKTOP_ONLY)
-                .into_any_element(),
-            LoadState::Ready => {
-                let rows = vec![
-                    row(
-                        copy::ENABLE_SNAPSHOTS,
-                        self.model.description(),
-                        toggle(json!({ "type": "toggleEnabled" }), self.model.enabled, cx),
-                    ),
-                    row(
-                        copy::INCLUDE_APP_TEXT,
-                        copy::INCLUDE_APP_TEXT_DESCRIPTION,
-                        toggle(
-                            json!({ "type": "toggleIncludeAppText" }),
-                            self.model.include_app_text,
-                            cx,
-                        ),
-                    ),
-                    row(
-                        copy::SOUND_DESCRIPTION,
-                        "",
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(button(
-                                "snap-sound-off".to_owned(),
-                                copy::OFF,
-                                json!({ "type": "setSound", "sound": "off" }),
-                                cx,
-                            ))
-                            .child(button(
-                                "snap-sound-whoosh".to_owned(),
-                                copy::WHOOSH_DEFAULT,
-                                json!({ "type": "setSound", "sound": "whoosh" }),
-                                cx,
-                            ))
-                            .child(button(
-                                "snap-sound-click".to_owned(),
-                                copy::CLICK,
-                                json!({ "type": "setSound", "sound": "click" }),
-                                cx,
-                            ))
-                            .into_any_element(),
-                    ),
-                    row(
-                        copy::FLASH_CAPTURED_WINDOW,
-                        copy::FLASH_DESCRIPTION,
-                        toggle(json!({ "type": "toggleFlash" }), self.model.flash, cx),
-                    ),
-                    row(
-                        copy::ANIMATE_SNAPSHOTS,
-                        copy::ANIMATE_DESCRIPTION,
-                        toggle(json!({ "type": "toggleAnimate" }), self.model.animate, cx),
-                    ),
-                    row(
-                        copy::SHORTCUT,
-                        self.model
-                            .setup
-                            .shortcut_label
-                            .as_deref()
-                            .unwrap_or(copy::PRESS_SHORTCUT),
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(button(
-                                "snap-setup".to_owned(),
-                                &self.model.setup_button_label(),
-                                json!({ "type": "openSetup" }),
-                                cx,
-                            ))
-                            .child(button(
-                                "snap-shortcut".to_owned(),
-                                copy::CHANGE_SHORTCUT,
-                                json!({ "type": "openShortcut" }),
-                                cx,
-                            ))
-                            .into_any_element(),
-                    ),
-                ];
-                div()
-                    .flex()
-                    .flex_col()
-                    .rounded(theme.sizes.radius_xl)
-                    .border_1()
-                    .border_color(theme.colors.border)
-                    .bg(theme.colors.card)
-                    .px_4()
-                    .children(rows)
-                    .into_any_element()
-            }
-        };
-        div()
-            .id("settings-snap-shot")
-            .size_full()
-            .bg(theme.colors.background)
-            .text_color(theme.colors.foreground)
-            .text_size(theme.typography.interface_size)
-            .child(
-                div()
-                    .max_w(px(900.0))
-                    .mx_auto()
-                    .p_8()
-                    .flex()
-                    .flex_col()
-                    .gap_6()
-                    .child(div().text_size(px(20.0)).child(copy::SNAP_SHOTS))
-                    .when(self.model.setup_open, |el| {
-                        let step_title = match self.model.setup_step {
-                            SetupStep::Access => copy::ACCESS,
-                            SetupStep::Shortcut => copy::CHOOSE_SHORTCUT,
-                        };
-                        el.child(
-                            div()
-                                .rounded(theme.sizes.radius_xl)
-                                .border_1()
-                                .border_color(theme.colors.border)
-                                .bg(theme.colors.card)
-                                .p_4()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(step_title)
-                                .child(match self.model.setup_step {
-                                    SetupStep::Access => copy::CAPTURE_READY,
-                                    SetupStep::Shortcut => copy::PRESS_SHORTCUT,
-                                })
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .child(button(
-                                            "snap-setup-close".to_owned(),
-                                            copy::CLOSE,
-                                            json!({ "type": "closeSetup" }),
-                                            cx,
-                                        ))
-                                        .child(button(
-                                            "snap-setup-next".to_owned(),
-                                            copy::SAVE,
-                                            json!({ "type": "saveSetup" }),
-                                            cx,
-                                        )),
-                                ),
-                        )
-                    })
-                    .when(self.model.shortcut_dialog_open, |el| {
-                        el.child(
-                            div()
-                                .rounded(theme.sizes.radius_xl)
-                                .border_1()
-                                .border_color(theme.colors.border)
-                                .bg(theme.colors.card)
-                                .p_4()
-                                .flex()
-                                .flex_col()
-                                .gap_2()
-                                .child(copy::CHANGE_SHORTCUT)
-                                .child(copy::PRESS_SHORTCUT)
-                                .child(div().child(self.model.shortcut_draft.clone()))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .gap_2()
-                                        .child(button(
-                                            "snap-shortcut-start".to_owned(),
-                                            copy::PRESS_SHORTCUT,
-                                            json!({ "type": "startShortcutRecording" }),
-                                            cx,
-                                        ))
-                                        .child(button(
-                                            "snap-shortcut-cancel".to_owned(),
-                                            copy::CANCEL,
-                                            json!({ "type": "closeShortcut" }),
-                                            cx,
-                                        ))
-                                        .child(button(
-                                            "snap-shortcut-save".to_owned(),
-                                            copy::SAVE,
-                                            json!({ "type": "saveShortcut" }),
-                                            cx,
-                                        ))
-                                        .child(button(
-                                            "snap-shortcut-remove".to_owned(),
-                                            copy::REMOVE_SHORTCUT,
-                                            json!({ "type": "removeShortcut" }),
-                                            cx,
-                                        )),
-                                ),
-                        )
-                    })
-                    .child(content),
-            )
-    }
 }
 
 pub fn open_screen(

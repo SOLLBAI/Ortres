@@ -15,7 +15,7 @@
       "pinned": false,
       "archived": false,
       "workspaceRoot": "/workspace/example",
-      "workspace": "new-worktree",
+      "workspace": "worktree",
       "model": null,
       "fallbackModel": null,
       "defaultEnvironment": "automatic",

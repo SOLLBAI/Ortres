@@ -6,18 +6,48 @@
       "id": "env-1",
       "label": "This machine",
       "hosts": [
-        { "id": "ssh-1", "label": "Build box", "target": "dev@example", "port": 22, "identityFile": "~/.ssh/id_ed25519" }
+        {
+          "id": "ssh-1",
+          "label": "Build box",
+          "target": "dev@example",
+          "port": 22,
+          "identityFile": "~/.ssh/id_ed25519"
+        }
       ],
       "platforms": [
-        { "platform": "ios", "status": "available", "reason": null },
-        { "platform": "android", "status": "not_available", "reason": "Not set up on this machine." }
+        {
+          "platform": "ios",
+          "status": "available",
+          "reason": null
+        },
+        {
+          "platform": "android",
+          "status": "not_available",
+          "reason": "Not set up on this machine."
+        }
       ]
     }
   ],
   "easHosts": [
-    { "id": "eas-1", "label": "Expo Simulators", "maxSessionMinutes": 30, "idleMinutes": 10, "maxConcurrentSessions": 2 }
+    {
+      "id": "eas-1",
+      "label": "Expo Simulators",
+      "maxSessionMinutes": 30,
+      "idleMinutes": 10,
+      "maxConcurrentSessions": 2
+    }
   ],
   "simlockHosts": [
-    { "id": "sim-1", "label": "Simlock", "gatewayUrl": "https://gateway.example.ts.net:4700", "maxLeases": 2, "maxLeaseMinutes": 60 }
-  ]
+    {
+      "id": "sim-1",
+      "label": "Simlock",
+      "gatewayUrl": "https://gateway.example.ts.net:4700",
+      "maxLeases": 2,
+      "maxLeaseMinutes": 60
+    }
+  ],
+  "settings": {
+    "enableDeviceSupport": true,
+    "enableAgentDeviceAccess": false
+  }
 }

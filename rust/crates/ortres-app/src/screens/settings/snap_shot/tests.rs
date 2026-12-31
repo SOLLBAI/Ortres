@@ -37,7 +37,13 @@ fn recorded_fixture_has_settings_and_shortcut_state() {
     assert!(model.can_mutate());
     assert!(model.enabled);
     assert!(model.include_app_text);
-    assert_eq!(model.sound, "whoosh");
+    assert_eq!(model.sound, "soft-pop");
+    assert_eq!(model.status(), copy::READY_TO_CAPTURE);
+    assert_eq!(
+        model.shortcut_status().as_deref(),
+        Some(copy::SHORTCUT_SAVED_SENTENCE)
+    );
+    assert_eq!(model.feedback_unavailable(), None);
     assert_eq!(model.setup.mode, "direct");
     assert!(model.setup.shortcut_registered);
     assert_eq!(model.setup.shortcut_label.as_deref(), Some("Ctrl+Shift+2"));
@@ -58,10 +64,10 @@ fn toggles_and_sound_send_the_expected_patch() {
     assert!(!model.flash);
     assert!(!model.animate);
     model.set_sound("off", &on_mutation);
-    assert_eq!(model.sound, "off");
+    assert_eq!(model.sound_selection(), "off");
     assert!(!model.play_sound);
-    model.set_sound("click", &on_mutation);
-    assert_eq!(model.sound, "click");
+    model.set_sound("camera-shutter", &on_mutation);
+    assert_eq!(model.sound_selection(), "camera-shutter");
     assert!(model.play_sound);
     let sent = sent.lock().unwrap();
     assert_eq!(
@@ -74,7 +80,7 @@ fn toggles_and_sound_send_the_expected_patch() {
     );
     assert_eq!(
         sent[5],
-        json!({ "type": "updateSettings", "patch": { "snapShotPlaySound": true, "snapShotSound": "click" } })
+        json!({ "type": "updateSettings", "patch": { "snapShotPlaySound": true, "snapShotSound": "camera-shutter" } })
     );
 }
 
@@ -85,7 +91,6 @@ fn setup_and_shortcut_dialog_actions_follow_the_rules() {
     model.mutate(json!({ "type": "openSetup" }), &on_mutation);
     assert!(model.setup_open);
     assert_eq!(model.setup_step, SetupStep::Shortcut);
-    model.mutate(json!({ "type": "openShortcut" }), &on_mutation);
     model.mutate(json!({ "type": "startShortcutRecording" }), &on_mutation);
     assert!(model.shortcut_recording);
     model.mutate(
@@ -98,7 +103,6 @@ fn setup_and_shortcut_dialog_actions_follow_the_rules() {
     assert_eq!(model.setup.shortcut_label.as_deref(), Some("Ctrl+Shift+3"));
     model.mutate(json!({ "type": "removeShortcut" }), &on_mutation);
     assert!(model.shortcut_draft.is_empty());
-    assert!(!model.shortcut_dialog_open);
     assert_eq!(sent.lock().unwrap().len(), 4);
 }
 
@@ -135,6 +139,18 @@ fn setup_dialog_logic_matches_the_web_file() {
 }
 
 #[test]
+fn defaults_and_stored_keys_are_those_of_the_contract() {
+    let model = SnapShotModel::from_fixture(&json!({}));
+    assert!(!model.enabled);
+    assert!(model.include_app_text && model.flash && model.animate);
+    assert_eq!(model.sound_selection(), "soft-pop");
+    let stored = SnapShotModel::from_fixture(&json!({ "settings": {
+        "snapShotIncludeAccessibility": false, "snapShotAnimations": false,
+    } }));
+    assert!(!stored.include_app_text && !stored.animate);
+}
+
+#[test]
 fn states_and_read_only_block_mutations() {
     for (fixture, state) in [
         (json!({ "connection": "loading" }), LoadState::Loading),
@@ -162,6 +178,8 @@ fn source_copy_exists_in_the_web_snap_shot_files() {
         "apps/web/src/components/settings/SnapShotSetupDialog.tsx",
         "apps/web/src/components/settings/CaptureShortcutConfig.tsx",
         "apps/web/src/components/settings/SnapShotSettings.logic.ts",
+        "apps/web/src/components/settings/settingsSearch.ts",
+        "apps/web/src/components/settings/useSnapShotShortcutRecorder.tsx",
     ] {
         sources.push_str(&std::fs::read_to_string(root.join(file)).unwrap_or_default());
     }
@@ -175,7 +193,6 @@ fn source_copy_exists_in_the_web_snap_shot_files() {
         copy::CHANGE_SHORTCUT,
         copy::SAVE,
         copy::CANCEL,
-        copy::SHORTCUT_PERMISSIONS,
         copy::PRESS_SHORTCUT,
         copy::SOUND_DESCRIPTION,
         copy::OFF,
@@ -188,19 +205,7 @@ fn source_copy_exists_in_the_web_snap_shot_files() {
         copy::CAPTURE_READY,
         copy::CHOOSE_SHORTCUT,
         copy::SET_UP_SNAPSHOTS,
-        copy::SCREEN_RECORDING,
-        copy::CAPTURE_WINDOW,
-        copy::ACCESSIBILITY,
-        copy::INCLUDE_TEXT_DESCRIPTION,
         copy::SHORTCUT_SAVED,
-        copy::USE_SHORTCUT,
-        copy::SHORTCUT_REMOVED,
-        copy::SAVE_SHORTCUT,
-        copy::REMOVE_SHORTCUT,
-        copy::REVIEW_CHANGES,
-        copy::DONE,
-        copy::COPY_SHORTCUT,
-        copy::COPIED,
         copy::CHECKING_SNAPSHOTS,
         copy::NOT_SUPPORTED,
         copy::TURN_ON_DESCRIPTION,
@@ -211,6 +216,29 @@ fn source_copy_exists_in_the_web_snap_shot_files() {
         copy::FINISH_SHORTCUT,
         copy::CONTINUE_SETUP,
         copy::MANAGE_CAPTURE,
+        copy::INCLUDE_APP_TEXT_TITLE,
+        copy::CAPTURE_SHORTCUT,
+        copy::CAPTURE_SOUND,
+        copy::CAPTURE_FLASH,
+        copy::CAPTURE_ANIMATIONS,
+        copy::CHOOSE_WINDOW_FROM_ANY_APP,
+        copy::CAPTURE_WITHOUT_SWITCHING,
+        copy::PRESS_SHORTCUT_PROMPT,
+        copy::CHECK_ACCESS_IN_SETUP,
+        copy::INSTALL_HELPER_TO_CONTINUE,
+        copy::SET_UP_ACTIVE_WINDOW,
+        copy::MANUAL_CAPTURE_ONLY,
+        copy::CONNECTING_SHORTCUT,
+        copy::WAITING_FOR_PERMISSION,
+        copy::USE_FROM_ANOTHER_APP,
+        copy::APPROVE_PERMISSION,
+        copy::SHORTCUT_SAVED_SENTENCE,
+        copy::EFFECTS_NOT_ON_DESKTOP,
+        copy::EFFECTS_NEED_HELPER,
+        copy::EFFECTS_NOT_ON_NIRI,
+        copy::EFFECTS_NEED_EXTENSION_UPDATE,
+        copy::EFFECTS_NEED_EXTENSION_SETUP,
+        copy::SCREENSHOT_ONLY,
     ] {
         assert!(
             sources.contains(&squash(text)),
@@ -223,6 +251,7 @@ fn source_copy_exists_in_the_web_snap_shot_files() {
 fn renders_snap_shot_light_and_dark(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
     for theme in [Theme::light(), Theme::dark()] {
+        cx.update(|cx| crate::theme::apply_to_gpui_kit(&theme, cx));
         let opening =
             cx.update(|cx| open_screen(cx, theme, SnapShotModel::recorded(), Arc::new(|_| {})));
         cx.run_until_parked();
