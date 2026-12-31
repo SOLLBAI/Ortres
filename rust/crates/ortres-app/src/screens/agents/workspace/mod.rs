@@ -1,8 +1,7 @@
 //! The team workspace that every page under `/agents` shows and changes.
 //!
-//! The server keeps one JSON document per project and has no feed for it. This reads it when a
-//! page opens, when a thread changes and once a minute. An edit is shown at once and kept until
-//! the server has it: when another client saved first, it runs again on the newer document.
+//! The document itself is in [`Teams`], which also runs the teams: this shows it, and has it read
+//! again when a page opens or a thread changes, since the server has no feed for it.
 
 pub mod access;
 pub mod board_edits;
@@ -26,27 +25,27 @@ pub mod workflow;
 
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hash, Hasher};
-use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::*;
-use ortres_client::connection::{ConnectionStatus, RpcError};
+use ortres_client::connection::ConnectionStatus;
+use ortres_shared::team_runtime::runtime::{Notice, Runtime};
 use serde_json::{Value, json};
 
 use self::document::{list, some_text, text};
 use crate::data::{DataError, PermissionStatus};
 use crate::live::{self, Live};
+use crate::teams::{TeamEvent, Teams};
 
 const PROJECT_PREFERENCE: &str = "ortres:agents-workspace-project:v1";
 const PROJECT_KEY_PREFIX: &str = "local:";
-const MESSAGE_PAGE: u32 = 60;
 const OLDER_PAGE: u32 = 40;
 const REFRESH: Duration = Duration::from_secs(60);
 const THREAD_CHANGE_DELAY: Duration = Duration::from_secs(2);
-const MAX_SAVE_ATTEMPTS: u32 = 5;
-const CANCEL_REASON: &str = "Cancelled by the team manager";
+/// What the manager reads, as the web app words it.
+const DESIGN_REQUEST: &str = r#"@{deputy} Please design this team's workflow and write each member's system prompt. Members: {members}. Reply with one Mermaid flowchart in a ```mermaid block: use member names as node labels; draw each link as an arrow with what it means on its label: -->|delegates|, -->|reports to|, -->|then| (waits for), <-->|talks|; add "on success", "on failure" or "on approval" for conditions and "max N" on any loop. For each member add lines like "%% prompt Node: what it owns, how it works, what it hands back". You may add members the work needs."#;
 const OPERATE: &str = "orchestration:operate";
 
 pub fn now_ms() -> i64 {
@@ -139,8 +138,6 @@ pub enum Moved {
     Failed,
 }
 
-type Edit = Rc<dyn Fn(&mut Value)>;
-
 /// What a thread row says about its run, as `threadRuntimeIsActive` and the request flags do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
@@ -171,12 +168,9 @@ pub struct Workspace {
     phase: Phase,
     /// The document with every edit on it.
     doc: Arc<Value>,
-    revision: Option<Value>,
-    /// Edits that the server does not have yet, oldest first.
-    pending: Vec<Edit>,
-    saving: bool,
-    reading: bool,
     save_error: Option<SharedString>,
+    /// `save_error` says why the document is not on the server.
+    save_failed: bool,
     /// Set when the server refused a workflow change because the team is working.
     locked: Option<SharedString>,
     others: BTreeMap<String, Arc<Value>>,
@@ -198,8 +192,9 @@ pub struct Workspace {
     /// Rises with every read, so an answer for another project is dropped.
     generation: u64,
     refresh_soon: Option<Task<()>>,
-    /// Names this app to the server among the clients that run team requests.
-    client_id: String,
+    /// `None` for a recorded workspace.
+    teams: Option<Entity<Teams>>,
+    _follows: Vec<Subscription>,
     _live: Option<Subscription>,
     _timer: Option<Task<()>>,
 }
@@ -213,6 +208,8 @@ pub enum PageEvent {
     OpenSession(String),
     /// Go back from a session to the conversation.
     CloseSession,
+    /// Show the team chat, where the manager was asked to design the workflow.
+    OpenChat,
     /// Open the panel on the right, at the rule that has this id.
     EditRule(String),
     CloseOverview,
@@ -227,6 +224,10 @@ pub enum PageEvent {
     OpenThread(String),
     /// Say that something went wrong, and why.
     Failed(String, String),
+    /// Say that something is done, and what it is for.
+    Done(String, String),
+    /// Offer to stop this team, which cannot move while its members work.
+    StopBeforeMove(String),
 }
 
 impl EventEmitter<PageEvent> for Workspace {}
@@ -262,11 +263,8 @@ impl Workspace {
             project: None,
             phase: Phase::Disconnected,
             doc: Arc::new(document::empty("")),
-            revision: None,
-            pending: Vec::new(),
-            saving: false,
-            reading: false,
             save_error: None,
+            save_failed: false,
             locked: None,
             others: BTreeMap::new(),
             older: HashMap::new(),
@@ -283,7 +281,8 @@ impl Workspace {
             connected: false,
             generation: 0,
             refresh_soon: None,
-            client_id: command_id(),
+            teams: None,
+            _follows: Vec::new(),
             _live: None,
             _timer: None,
         }
@@ -291,6 +290,18 @@ impl Workspace {
 
     fn live(cx: &mut Context<Self>) -> Self {
         let mut this = Self::bare();
+        let teams = Teams::shared(cx);
+        this._follows = vec![
+            cx.subscribe(&teams, |this, _, event, cx| this.hear(event, cx)),
+            cx.observe(&teams, |this, teams, cx| {
+                if this.save_failed && !teams.read(cx).has_unsaved(this.project_id()) {
+                    this.save_failed = false;
+                    this.save_error = None;
+                    cx.notify();
+                }
+            }),
+        ];
+        this.teams = Some(teams);
         this._live = Some(cx.observe_global::<Live>(Self::follow));
         this._timer = Some(cx.spawn(async move |this, cx| {
             loop {
@@ -411,8 +422,10 @@ impl Workspace {
     }
 
     /// Whether an edit is still on its way to the server.
-    pub fn is_saving(&self) -> bool {
-        self.saving
+    pub fn is_saving(&self, cx: &App) -> bool {
+        self.teams
+            .as_ref()
+            .is_some_and(|teams| teams.read(cx).has_unsaved(self.project_id()))
     }
 
     pub fn other(&self, project_id: &str) -> Option<&Value> {
@@ -562,8 +575,6 @@ impl Workspace {
         } else if connected && self.phase == Phase::Disconnected {
             changed |= self.set_phase(Phase::Loading);
             self.read(cx);
-        } else if connected && !self.connected && !self.pending.is_empty() && !self.saving {
-            self.save(0, cx);
         }
         self.connected = connected;
         if changed {
@@ -636,15 +647,16 @@ impl Workspace {
         };
         self.project = project;
         self.doc = Arc::new(document::empty(self.project_id()));
-        self.revision = None;
-        self.pending.clear();
-        self.saving = false;
-        self.reading = false;
         self.save_error = None;
+        self.save_failed = false;
         self.older.clear();
         self.generation += 1;
         self.read_providers();
-        self.read(cx);
+        if let (Some(teams), Some(project)) = (&self.teams, &self.project) {
+            let (id, root) = (project.id.clone(), project.root.clone());
+            teams.update(cx, |teams, cx| teams.open(&id, &root, cx));
+        }
+        self.show_document(cx);
         self.read_others(cx);
         cx.notify();
     }
@@ -664,59 +676,66 @@ impl Workspace {
     }
 
     fn read(&mut self, cx: &mut Context<Self>) {
-        // A save answers with the new revision, so a read beside it would only be thrown away.
-        if self.project.is_none() || self._live.is_none() || self.saving || self.reading {
-            return;
+        if let (Some(teams), Some(project)) = (&self.teams, &self.project) {
+            let id = project.id.clone();
+            teams.update(cx, |teams, cx| teams.read(&id, cx));
         }
-        self.reading = true;
-        let generation = self.generation;
-        let payload = json!({
-            "projectId": self.project_id(),
-            "messagesPerConversation": MESSAGE_PAGE,
-        });
-        live::call(cx, "teamWorkspace.get", payload, move |this, answer, cx| {
-            if this.generation != generation {
-                return;
-            }
-            this.reading = false;
-            match answer {
-                Ok(answer) => this.take(&answer, cx),
-                Err(DataError::NotConnected | DataError::NoActiveEnvironment)
-                    if this.phase != Phase::Ready =>
-                {
-                    this.phase = Phase::Disconnected;
-                }
-                Err(DataError::PermissionRequired { .. } | DataError::Authorization { .. }) => {
-                    this.phase = Phase::NoPermission;
-                }
-                // The document on screen stays; the next read tries again.
-                Err(_) if this.phase == Phase::Ready => return,
-                Err(error) => this.phase = Phase::Failed(error.to_string().into()),
-            }
-            cx.notify();
-        });
     }
 
-    /// Puts the server's document under the edits that it does not have yet.
-    fn take(&mut self, answer: &Value, cx: &mut Context<Self>) {
-        let doc = match answer.get("state").and_then(Value::as_str) {
-            None => Some(document::empty(self.project_id())),
-            Some(raw) => document::parse(raw, self.project_id()),
-        };
-        let Some(mut doc) = doc else {
-            // Saving now would write over a document this app cannot read.
-            self.phase = Phase::Failed(super::strings::UNREADABLE.into());
+    /// Shows the document as the runner of the teams has it now.
+    fn show_document(&mut self, cx: &mut Context<Self>) {
+        let Some(teams) = &self.teams else {
             return;
         };
-        for edit in &self.pending {
-            edit(&mut doc);
+        let teams = teams.read(cx);
+        if let Some(doc) = teams.document(self.project_id()) {
+            self.paged = teams.older(self.project_id()).to_vec();
+            self.doc = Arc::new(doc);
+            self.phase = Phase::Ready;
+            cx.notify();
         }
-        self.doc = Arc::new(doc);
-        self.revision = answer.get("revision").cloned().filter(|it| !it.is_null());
-        self.paged = document::texts(answer, "olderMessages");
-        self.phase = Phase::Ready;
-        if !self.pending.is_empty() {
-            self.save(0, cx);
+    }
+
+    fn hear(&mut self, event: &TeamEvent, cx: &mut Context<Self>) {
+        let is_shown = event.project_id() == self.project_id();
+        match event {
+            TeamEvent::Changed { .. } if is_shown => self.show_document(cx),
+            TeamEvent::Changed { project_id } => {
+                let teams = self.teams.as_ref().map(|teams| teams.read(cx));
+                if let Some(doc) = teams.and_then(|teams| teams.document(project_id)) {
+                    self.others.insert(project_id.clone(), Arc::new(doc));
+                    cx.notify();
+                }
+            }
+            TeamEvent::WorktreeKept { .. } => {}
+            _ if !is_shown => {}
+            TeamEvent::Told { notice, .. } => {
+                match notice {
+                    Notice::WorkflowUndone(reason) => self.locked = Some(reason.clone().into()),
+                    Notice::SaveFailed(reason) => {
+                        self.save_error = Some(reason.clone().into());
+                        self.save_failed = true;
+                    }
+                    Notice::Finished { .. } | Notice::Cleared(_) => return,
+                }
+                cx.notify();
+            }
+            // The document on screen stays; the next read tries again.
+            TeamEvent::Unread { .. } if self.phase == Phase::Ready => {}
+            TeamEvent::Unread { error, .. } => {
+                self.phase = match error {
+                    // Saving now would write over a document this app cannot read.
+                    None => Phase::Failed(super::strings::UNREADABLE.into()),
+                    Some(DataError::NotConnected | DataError::NoActiveEnvironment) => {
+                        Phase::Disconnected
+                    }
+                    Some(
+                        DataError::PermissionRequired { .. } | DataError::Authorization { .. },
+                    ) => Phase::NoPermission,
+                    Some(error) => Phase::Failed(error.to_string().into()),
+                };
+                cx.notify();
+            }
         }
     }
 
@@ -726,7 +745,11 @@ impl Workspace {
         }
         let current = self.project_id().to_owned();
         for project in self.projects.clone() {
-            if project.id == current {
+            let runs = self
+                .teams
+                .as_ref()
+                .is_some_and(|teams| teams.read(cx).runs(&project.id));
+            if project.id == current || runs {
                 continue;
             }
             let payload = json!({ "projectId": project.id, "messagesPerConversation": 1 });
@@ -744,20 +767,29 @@ impl Workspace {
     }
 
     /// Changes the document here and on the server.
-    pub fn edit(&mut self, edit: impl Fn(&mut Value) + 'static, cx: &mut Context<Self>) {
+    pub fn edit(&mut self, edit: impl FnOnce(&mut Value) + 'static, cx: &mut Context<Self>) {
         if !self.can_edit() {
             return;
         }
-        let mut doc = (*self.doc).clone();
-        edit(&mut doc);
-        if doc == *self.doc {
+        if let Some(teams) = &self.teams {
+            let id = self.project_id().to_owned();
+            teams.update(cx, |teams, cx| teams.edit(&id, edit, cx));
+            self.show_document(cx);
+        } else {
+            edit(Arc::make_mut(&mut self.doc));
+            cx.notify();
+        }
+    }
+
+    /// Lets the teams' rules do something the user asked for.
+    fn act(&mut self, act: impl FnOnce(&Runtime, i64), cx: &mut Context<Self>) {
+        if !self.can_edit() {
             return;
         }
-        self.doc = Arc::new(doc);
-        self.pending.push(Rc::new(edit));
-        cx.notify();
-        if self._live.is_some() && !self.saving {
-            self.save(0, cx);
+        if let Some(teams) = &self.teams {
+            let id = self.project_id().to_owned();
+            teams.update(cx, |teams, cx| teams.act(&id, act, cx));
+            self.show_document(cx);
         }
     }
 
@@ -771,105 +803,16 @@ impl Workspace {
         self.edit(move |doc| edits::update_group(doc, &id, &patch), cx);
     }
 
+    /// Saves without the short wait for more edits.
+    pub fn save_now(&mut self, cx: &mut Context<Self>) {
+        self.act(Runtime::flush, cx);
+    }
+
     pub fn retry_save(&mut self, cx: &mut Context<Self>) {
         self.save_error = None;
-        if !self.saving && !self.pending.is_empty() {
-            self.save(0, cx);
-        }
+        self.save_failed = false;
+        self.save_now(cx);
         cx.notify();
-    }
-
-    fn save(&mut self, attempt: u32, cx: &mut Context<Self>) {
-        self.saving = true;
-        let generation = self.generation;
-        let sent = self.pending.len();
-        let mut payload = json!({
-            "projectId": self.project_id(),
-            "state": self.doc.to_string(),
-        });
-        if let Some(revision) = &self.revision {
-            payload["revision"] = revision.clone();
-        }
-        live::call(
-            cx,
-            "teamWorkspace.save",
-            payload,
-            move |this, answer, cx| {
-                if this.generation != generation {
-                    return;
-                }
-                match answer {
-                    Ok(answer) => {
-                        this.saving = false;
-                        this.save_error = None;
-                        this.pending.drain(..sent.min(this.pending.len()));
-                        this.revision = answer.get("revision").cloned().filter(|it| !it.is_null());
-                        if !this.pending.is_empty() {
-                            this.save(0, cx);
-                        }
-                    }
-                    Err(error) => this.save_failed(attempt, &error, cx),
-                }
-                cx.notify();
-            },
-        );
-    }
-
-    fn save_failed(&mut self, attempt: u32, error: &DataError, cx: &mut Context<Self>) {
-        let message = match error {
-            DataError::Rpc { error, .. } => error.to_string(),
-            error => error.to_string(),
-        };
-        let locked = matches!(
-            error,
-            DataError::Rpc { error: RpcError::Fail(failure), .. }
-                if text(failure, "reason") == "workflowLocked"
-        );
-        if locked {
-            self.pending.clear();
-            self.saving = false;
-            self.locked = Some(message.into());
-            self.read(cx);
-        } else if message.contains("revision") && attempt < MAX_SAVE_ATTEMPTS {
-            self.save_again(attempt + 1, cx);
-        } else {
-            self.saving = false;
-            self.save_error = Some(message.into());
-        }
-    }
-
-    /// Another client saved first: the edits go on its document, and that is saved.
-    fn save_again(&mut self, attempt: u32, cx: &mut Context<Self>) {
-        let generation = self.generation;
-        let payload = json!({
-            "projectId": self.project_id(),
-            "messagesPerConversation": MESSAGE_PAGE,
-        });
-        live::call(cx, "teamWorkspace.get", payload, move |this, answer, cx| {
-            if this.generation != generation {
-                return;
-            }
-            let read = answer.ok().and_then(|answer| {
-                let doc = match answer.get("state").and_then(Value::as_str) {
-                    None => document::empty(this.project_id()),
-                    Some(raw) => document::parse(raw, this.project_id())?,
-                };
-                Some((doc, answer.get("revision").cloned()))
-            });
-            let Some((mut doc, revision)) = read else {
-                this.saving = false;
-                this.save_error = Some(SharedString::default());
-                cx.notify();
-                return;
-            };
-            for edit in &this.pending {
-                edit(&mut doc);
-            }
-            this.doc = Arc::new(doc);
-            this.revision = revision.filter(|it| !it.is_null());
-            this.save(attempt, cx);
-            cx.notify();
-        });
     }
 
     /// The messages of a conversation, with the older ones that were asked for first.
@@ -900,27 +843,90 @@ impl Workspace {
     /// The user's message to a team; `to` gets it with the others that wait
     /// (`queueGroupMessage`).
     pub fn post(&mut self, team: &str, to: Option<String>, words: String, cx: &mut Context<Self>) {
-        let (team, id, at) = (team.to_owned(), command_id(), iso_now());
+        let team = team.to_owned();
+        if let (Some(to), Some(_)) = (&to, &self.teams) {
+            let to = to.clone();
+            self.act(move |teams, now| teams.say(&team, &to, &words, now), cx);
+            return;
+        }
+        let (id, at) = (command_id(), iso_now());
         self.edit(
             move |doc| messages::post(doc, &team, to.as_deref(), &id, &at, &words),
             cx,
         );
     }
 
+    /// Asks the manager in the team's chat to design the workflow. `false` while the team works.
+    pub fn ask_for_design(&mut self, team: &str, cx: &mut Context<Self>) -> bool {
+        let Some(group) = document::group(&self.doc, team) else {
+            return false;
+        };
+        let Some(manager) = document::manager_id(group)
+            .filter(|_| self.can_edit() && lock::lock_reason(&self.doc, team).is_none())
+        else {
+            return false;
+        };
+        let members = document::members(&self.doc, team);
+        let names: Vec<&str> = members.iter().map(|member| text(member, "name")).collect();
+        let name = members.iter().find(|member| text(member, "id") == manager);
+        let words = DESIGN_REQUEST
+            .replace(
+                "{deputy}",
+                name.map_or("Manager", |member| text(member, "name")),
+            )
+            .replace("{members}", &names.join(", "));
+        let manager = manager.to_owned();
+        self.post(team, Some(manager), words, cx);
+        true
+    }
+
+    /// Sends the messages that wait in a team's chat now.
+    pub fn send_now(&mut self, team: &str, cx: &mut Context<Self>) {
+        self.act(|teams, now| teams.send_now(team, now), cx);
+    }
+
+    /// Takes a message back that did not go out yet.
+    pub fn unsend(&mut self, team: &str, message: &str, cx: &mut Context<Self>) {
+        self.act(|teams, now| teams.unsend(team, message, now), cx);
+    }
+
+    /// Lets members go on whose runs were cut off.
+    pub fn go_on(&mut self, requests: &[String], cx: &mut Context<Self>) {
+        self.act(|teams, now| teams.go_on(requests, now), cx);
+    }
+
+    /// Ends runs that were cut off.
+    pub fn dismiss(&mut self, requests: &[String], cx: &mut Context<Self>) {
+        self.act(
+            |teams, now| {
+                for request in requests {
+                    teams.dismiss(request, now);
+                }
+            },
+            cx,
+        );
+    }
+
+    /// Runs a member's failed request again.
+    pub fn retry(&mut self, request: &str, cx: &mut Context<Self>) {
+        self.act(|teams, now| teams.retry(request, now), cx);
+    }
+
+    /// The user's own change of a team's queue.
+    pub fn change_queue(&mut self, team: &str, change: &queue::Change, cx: &mut Context<Self>) {
+        if let Some(op) = queue::op(&self.doc, change) {
+            self.act(
+                |teams, now| {
+                    teams.edit_queue(team, &[op], now);
+                },
+                cx,
+            );
+        }
+    }
+
     /// Stops all that a team does now (`stopTeam`).
     pub fn stop_team(&mut self, team: &str, cx: &mut Context<Self>) {
-        let ids: Vec<String> = list(&self.doc, "groupRequests")
-            .iter()
-            .filter(|request| {
-                text(request, "groupId") == team
-                    && text(request, "status") == "running"
-                    && request.get("interrupted").is_none()
-            })
-            .map(|request| text(request, "id").to_owned())
-            .collect();
-        for id in ids {
-            self.stop_request(&id, true, cx);
-        }
+        self.act(|teams, now| teams.stop_team(team, now), cx);
     }
 
     /// Takes a team with its chats and tasks to another project, once the edits here are saved
@@ -932,23 +938,37 @@ impl Workspace {
         done: impl FnOnce(&mut Self, Moved, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if self.saving || !self.pending.is_empty() || self._live.is_none() {
+        if self.is_saving(cx) || self._live.is_none() {
             done(self, Moved::Failed, cx);
             return;
         }
+        let (from, new_home) = (self.project_id().to_owned(), to.to_owned());
         let payload = json!({
             "fromProjectId": self.project_id(),
             "toProjectId": to,
             "groupId": team,
         });
-        live::call(cx, "teamWorkspace.moveTeam", payload, |this, answer, cx| {
-            let moved = match answer {
-                Ok(answer) if answer["moved"] == true => Moved::Done,
-                Ok(answer) if text(&answer, "reason") == "team-running" => Moved::Running,
-                _ => Moved::Failed,
-            };
-            done(this, moved, cx);
-        });
+        live::call(
+            cx,
+            "teamWorkspace.moveTeam",
+            payload,
+            move |this, answer, cx| {
+                let moved = match answer {
+                    Ok(answer) if answer["moved"] == true => Moved::Done,
+                    Ok(answer) if text(&answer, "reason") == "team-running" => Moved::Running,
+                    _ => Moved::Failed,
+                };
+                if let (Moved::Done, Some(teams)) = (moved, &this.teams) {
+                    let root = this.projects.iter().find(|project| project.id == new_home);
+                    let root = root.map(|project| project.root.clone()).unwrap_or_default();
+                    teams.update(cx, |teams, cx| {
+                        teams.read(&from, cx);
+                        teams.open(&new_home, &root, cx);
+                    });
+                }
+                done(this, moved, cx);
+            },
+        );
     }
 
     /// Whether the server may hold messages before the ones here.
@@ -1006,57 +1026,12 @@ impl Workspace {
 
     /// `completeTeamTask`: marks a member's task as done and frees the member.
     pub fn complete_task(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.can_edit() {
-            return;
-        }
-        let stops = board_edits::stops_of_completing(&self.doc, id);
-        let (id, at) = (id.to_owned(), iso_now());
-        self.edit(move |doc| board_edits::complete(doc, &id, &at), cx);
-        for request in stops.requests {
-            self.release_request(&request, cx);
-        }
-        for thread in stops.threads {
-            self.stop_thread(&thread, None, cx);
-        }
+        self.act(|teams, now| teams.complete_task(id, now), cx);
     }
 
     /// `returnTeamCard`: takes a card back to To do.
     pub fn take_card_back(&mut self, id: &str, cx: &mut Context<Self>) {
-        if !self.can_edit() {
-            return;
-        }
-        let stops = board_edits::stops_of_returning(&self.doc, id);
-        let (id, at, note) = (id.to_owned(), iso_now(), new_id());
-        self.edit(move |doc| board_edits::take_back(doc, &id, &at, &note), cx);
-        for thread in stops.threads {
-            self.stop_thread(&thread, Some(CANCEL_REASON), cx);
-        }
-    }
-
-    /// Tells the server that a team request is over, so no client waits for it.
-    fn release_request(&self, request_id: &str, cx: &mut Context<Self>) {
-        if self._live.is_none() {
-            return;
-        }
-        let payload = json!({
-            "projectId": self.project_id(),
-            "requestId": request_id,
-            "clientId": self.client_id,
-            "settled": true,
-        });
-        live::call(cx, "teamWorkspace.releaseRequest", payload, |_, _, _| {});
-    }
-
-    fn stop_thread(&self, thread_id: &str, reason: Option<&str>, cx: &mut Context<Self>) {
-        let mut command = json!({
-            "type": "thread.stop",
-            "commandId": command_id(),
-            "threadId": thread_id,
-        });
-        if let Some(reason) = reason {
-            command["reason"] = json!(reason);
-        }
-        self.dispatch(command, cx);
+        self.act(|teams, now| teams.return_card(id, now), cx);
     }
 
     /// Sends one command. The page says when the server refused it.
@@ -1077,22 +1052,6 @@ impl Workspace {
         );
     }
 
-    /// Stops one request of a member. Its end is written by the client that ran it, or by the
-    /// server when that client is gone; asking again only interrupts the session again.
-    pub fn stop_request(&mut self, id: &str, whole_team: bool, cx: &mut Context<Self>) {
-        let Some(request) = document::by_id(list(&self.doc, "groupRequests"), id) else {
-            return;
-        };
-        let thread = some_text(request, "threadId").map(str::to_owned);
-        if !document::flag(request, "stopRequested") {
-            let id = id.to_owned();
-            self.edit(move |doc| runs::mark_stopped(doc, &id, whole_team), cx);
-        }
-        if let Some(thread) = thread {
-            self.stop_thread(&thread, None, cx);
-        }
-    }
-
     /// Stops every run of a member.
     pub fn stop_member(&mut self, agent_id: &str, cx: &mut Context<Self>) {
         let Some(team) = document::agent(&self.doc, agent_id)
@@ -1106,9 +1065,14 @@ impl Workspace {
             .filter(|run| text(run.agent, "id") == agent_id)
             .map(|run| run.request.to_owned())
             .collect();
-        for id in ids {
-            self.stop_request(&id, false, cx);
-        }
+        self.act(
+            |teams, now| {
+                for id in &ids {
+                    teams.stop(id, now);
+                }
+            },
+            cx,
+        );
     }
 
     /// Deletes an agent that is in no team, with every thread it leaves.

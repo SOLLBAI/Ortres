@@ -150,6 +150,7 @@ fn run_child(id: &str, theme_name: &str, size_name: &str) -> Result<(), String> 
     let (width, height) = size_for(size_name)?;
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         gpui_kit::init(cx);
+        ortres_app::theme::load_fonts(cx);
         apply_to_gpui_kit(&theme, cx);
         gpui_kit::open_window(window_options(width, height), cx, move |window, cx| {
             let view = (screen.build)(&theme, window, cx);
@@ -207,6 +208,7 @@ fn capture(
         gpui_kit::platform::current_headless_renderer,
     );
     cx.update(gpui_kit::init);
+    cx.update(|cx| ortres_app::theme::load_fonts(cx));
     cx.update(|cx| apply_to_gpui_kit(theme, cx));
     let screen = *shot;
     let screen_theme = theme.clone();

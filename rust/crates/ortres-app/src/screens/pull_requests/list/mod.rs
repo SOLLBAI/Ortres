@@ -716,6 +716,7 @@ impl PullRequestList {
             .child(
                 InputField::new("list-search", self.input.clone())
                     .size(InputSize::Compact)
+                    .icon(AssetIcon::Search)
                     .aria_label(copy::SEARCH_LABEL),
             );
         parts::toolbar(field, buttons)
@@ -898,7 +899,7 @@ impl PullRequestList {
                 let heading =
                     parts::group_heading(&self.theme, glyph, label.to_owned(), Some(*count));
                 div()
-                    .pt(px(if index == 0 { 0. } else { 12. }))
+                    .pt(px(if index == 0 { 0. } else { 8. }))
                     .child(heading)
                     .into_any_element()
             }
@@ -925,15 +926,32 @@ impl PullRequestList {
         let quiet = theme.colors.muted_foreground;
         let id = format!("{}-{}-{}", entry.host, entry.repository, entry.number);
         let mut look = state_look(theme, &entry.state, entry.is_draft);
-        if entry.state == "open" && entry.mergeability.as_deref() == Some("conflicting") {
+        let is_conflicting =
+            entry.state == "open" && entry.mergeability.as_deref() == Some("conflicting");
+        if is_conflicting {
             look.label = copy::CONFLICTS;
-            look.icon = AssetIcon::TriangleAlert;
-            look.color = theme.colors.warning_foreground;
         }
+        // The state stays readable: the warning sits on its corner.
+        let badge = is_conflicting.then(|| {
+            div()
+                .absolute()
+                .right(px(-4.))
+                .bottom(px(-3.))
+                .rounded_full()
+                .bg(theme.colors.background)
+                .child(icon(
+                    AssetIcon::TriangleAlert,
+                    10.,
+                    theme.colors.warning_foreground,
+                ))
+        });
         let glyph = hinted(
             format!("row-state-{id}"),
             look.label,
-            icon(look.icon, 16., look.color),
+            div()
+                .relative()
+                .child(icon(look.icon, 16., look.color))
+                .children(badge),
         );
 
         let mut signals = Vec::new();

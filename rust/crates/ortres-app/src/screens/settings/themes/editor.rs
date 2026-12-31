@@ -99,6 +99,13 @@ pub fn submit_open(cx: &mut App) {
     editor.update(cx, |editor, cx| editor.submit(cx));
 }
 
+/// Drops the editor of a closed window, and its unsaved colours.
+pub(super) fn release(cx: &mut App) {
+    if cx.has_global::<Open>() {
+        cx.remove_global::<Open>();
+    }
+}
+
 fn close(cx: &mut App) {
     if cx.has_global::<Open>() {
         cx.remove_global::<Open>();

@@ -22,6 +22,7 @@ use super::workspace::{
 };
 use super::{AgentSession, AgentsPage};
 use crate::theme::Theme;
+use crate::ui::brand::BrandIcon;
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, SegmentedTab,
     SegmentedTabs,
@@ -298,7 +299,7 @@ impl AgentsPage {
         self.row_order = shown.iter().map(|(row, ..)| row.key.clone()).collect();
         let pinned = shown.iter().filter(|(row, ..)| row.favorite).count();
         let mut ticks = self.deleted_open && !deleted.is_empty();
-        let mut body = div().flex().flex_col().p(px(6.));
+        let mut body = div().flex().flex_col().px_3().py(px(6.));
         if empty {
             body = body.child(empty_list(can_edit, theme));
         } else if shown.is_empty() {
@@ -440,6 +441,7 @@ impl AgentsPage {
                     .child(
                         div()
                             .text_sm()
+                            .line_height(px(20.))
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(s::MY_AGENTS),
                     )
@@ -447,6 +449,7 @@ impl AgentsPage {
                         div()
                             .truncate()
                             .text_size(theme.typography.text_3xs)
+                            .line_height(px(14.))
                             .text_color(theme.colors.muted_foreground)
                             .child(s::MY_AGENTS_DETAIL),
                     ),
@@ -460,6 +463,7 @@ impl AgentsPage {
                         div().flex_1().min_w_0().child(
                             InputField::new("agents-search", self.search.clone())
                                 .size(InputSize::Sm)
+                                .icon(IconName::Search)
                                 .aria_label(s::SEARCH_AGENTS),
                         ),
                     )
@@ -496,6 +500,7 @@ impl AgentsPage {
                     ],
                     self.filter.id(),
                 )
+                .compact()
                 .on_change(move |id, _, cx| {
                     let filter = Filter::parse(id);
                     let _ = page.update(cx, |page, cx| {
@@ -600,6 +605,7 @@ impl AgentsPage {
                                 div()
                                     .truncate()
                                     .text_xs()
+                                    .line_height(px(16.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .child(row.name.clone()),
                             )
@@ -613,6 +619,7 @@ impl AgentsPage {
                     )
                     .child(
                         words
+                            .line_height(px(14.))
                             .text_size(theme.typography.text_3xs)
                             .text_color(colors.muted_foreground)
                             .child(div().truncate().child(row.subtitle.clone())),
@@ -651,6 +658,7 @@ impl AgentsPage {
                 KitButton::new(SharedString::from(format!("sessions-{}", row.key)))
                     .ghost()
                     .with_size(Size::XSmall)
+                    .size(px(24.))
                     .icon(if shown {
                         IconName::ChevronDown
                     } else {
@@ -973,14 +981,46 @@ pub fn badge(badge: MemberBadge, theme: &Theme) -> Div {
         .flex()
         .items_center()
         .gap(px(2.))
-        .rounded(theme.sizes.radius_sm)
+        .rounded(px(4.))
         .bg(theme.colors.primary.opacity(0.1))
+        .h(px(10.))
         .px_1()
+        .line_height(px(8.))
         .text_size(theme.typography.text_4xs)
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme.colors.primary)
         .child(Icon::new(icon).size(px(10.)))
         .child(label)
+}
+
+/// The line under a member's name: what it does, else its model behind the provider's mark.
+fn model_line(
+    session: &Session,
+    state: SessionState,
+    team: &str,
+    thread: Option<&Value>,
+    theme: &Theme,
+) -> Div {
+    let detail = session.detail(state, team, thread);
+    let brand = (detail == session.model.trim())
+        .then(|| BrandIcon::of(&session.driver))
+        .flatten();
+    let color = if state == SessionState::Failed {
+        theme.colors.destructive_foreground
+    } else {
+        theme.colors.muted_foreground
+    };
+    div()
+        .mt(px(2.))
+        .flex()
+        .items_center()
+        .gap_1()
+        .min_w_0()
+        .text_size(theme.typography.text_4xs)
+        .line_height(px(8.))
+        .text_color(color)
+        .children(brand.map(|brand| brand.size(px(8.)).color(color)))
+        .child(div().truncate().child(detail))
 }
 
 /// One member's session under its team (`SessionRow`).
@@ -1101,6 +1141,7 @@ fn member(
                                     div()
                                         .truncate()
                                         .text_size(theme.typography.text_3xs)
+                                        .line_height(px(14.))
                                         .font_weight(FontWeight::MEDIUM)
                                         .when(state == SessionState::Running, |this| {
                                             this.text_color(colors.info_foreground)
@@ -1109,17 +1150,7 @@ fn member(
                                 )
                                 .children(session.badge.map(|it| badge(it, theme))),
                         )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(theme.typography.text_4xs)
-                                .text_color(if state == SessionState::Failed {
-                                    colors.destructive_foreground
-                                } else {
-                                    colors.muted_foreground
-                                })
-                                .child(session.detail(state, &row.name, thread)),
-                        ),
+                        .child(model_line(session, state, &row.name, thread, theme)),
                 )
                 .children(
                     session
@@ -1164,6 +1195,7 @@ fn member(
                     KitButton::new(SharedString::from(format!("actions-{}", session.agent_id)))
                         .ghost()
                         .with_size(Size::XSmall)
+                        .size(px(24.))
                         .icon(IconName::Ellipsis)
                         .accessibility_label(s::with(s::SESSION_ACTIONS, "name", &session.name))
                         .dropdown_menu(move |popup, _, _| fill_menu(popup, &more, &more_page)),

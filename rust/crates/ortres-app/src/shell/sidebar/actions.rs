@@ -15,6 +15,7 @@ use ortres_shared::thread_links::{ScopedThreadRef, hosted_thread_link};
 use serde_json::{Value, json};
 
 use super::commands::{Op, top_of_pinned_order_key};
+use super::list::Entry as Listed;
 use super::menu::{BulkMenu, Entry, Pick, ThreadMenu, bulk_entries, thread_entries};
 use super::model::{self, field};
 use super::{Rename, SidebarView, Undo, groups, snooze, strings};
@@ -399,6 +400,74 @@ impl SidebarView {
             Pick::Find | Pick::NewThread | Pick::PinProject(_) => {}
             Pick::SnoozeCustom => self.ask_snooze_time(vec![id.to_owned()], window, cx),
         }
+    }
+
+    /// A shortcut about the threads of the list or the open one. `false` for any other command.
+    pub(crate) fn run_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let listed: Vec<String> = self
+            .list
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Listed::Thread { row, .. } => Some(row.id.clone()),
+                _ => None,
+            })
+            .collect();
+        let open = self.open_thread.clone();
+        let at = open
+            .as_deref()
+            .and_then(|open| listed.iter().position(|id| id == open));
+        let target = match command {
+            "thread.previous" => match (&open, at) {
+                (None, _) => listed.last(),
+                (_, Some(at)) => at.checked_sub(1).and_then(|at| listed.get(at)),
+                _ => None,
+            },
+            "thread.next" => match (&open, at) {
+                (None, _) => listed.first(),
+                (_, Some(at)) => listed.get(at + 1),
+                _ => None,
+            },
+            "thread.undo" => {
+                self.take_back(window.window_handle(), cx);
+                return true;
+            }
+            "thread.pin" | "thread.settle" | "thread.copyReference" | "thread.regenerateTitle" => {
+                if let Some(id) = open
+                    && let Some(thread) = self.thread(&id)
+                    && (command == "thread.copyReference" || self.can_operate(cx))
+                {
+                    let pick = match command {
+                        "thread.pin" if thread.str("pinnedAt").is_some() => Pick::Unpin,
+                        "thread.pin" => Pick::Pin,
+                        "thread.settle" if thread.str("settledOverride") == Some("settled") => {
+                            Pick::Unsettle
+                        }
+                        "thread.settle" => Pick::Settle,
+                        "thread.copyReference" => Pick::CopyThread,
+                        _ => Pick::RegenerateTitle,
+                    };
+                    self.pick_one(&id, pick, window, cx);
+                }
+                return true;
+            }
+            _ => match command
+                .strip_prefix("thread.jump.")
+                .and_then(|number| number.parse::<usize>().ok())
+            {
+                Some(number) => number.checked_sub(1).and_then(|at| listed.get(at)),
+                None => return false,
+            },
+        };
+        if let Some(id) = target.cloned() {
+            self.open(&id, cx);
+        }
+        true
     }
 
     /// Opens a new thread, on the project and checkout of `beside` when there is one.

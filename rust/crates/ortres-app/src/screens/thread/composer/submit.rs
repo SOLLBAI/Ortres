@@ -170,7 +170,19 @@ impl Composer {
         let Some(thread_id) = self.thread_id().map(str::to_owned) else {
             match self.picks.fanout.clone() {
                 Some(models) => self.launch_many(text, title_seed, context, models, outgoing, cx),
-                None => self.launch(text, title_seed, context, model_selection, outgoing, cx),
+                None => {
+                    // The other way of sending a first message leaves the composer open.
+                    let stay = alternate;
+                    self.launch(
+                        text,
+                        title_seed,
+                        context,
+                        model_selection,
+                        outgoing,
+                        stay,
+                        cx,
+                    );
+                }
             }
             return;
         };
@@ -226,6 +238,7 @@ impl Composer {
         cx.notify();
     }
 
+    #[expect(clippy::too_many_arguments, reason = "all of it is one message")]
     fn launch(
         &mut self,
         text: String,
@@ -233,6 +246,7 @@ impl Composer {
         context: Vec<Value>,
         model_selection: Value,
         outgoing: Outgoing,
+        stay: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(project) = self.project.clone() else {
@@ -276,7 +290,9 @@ impl Composer {
                 this.sent(result, window, cx);
                 if started && let Ok(thread_id) = opened {
                     this.new_thread_id = None;
-                    crate::shell::navigate(format!("/{environment_id}/{thread_id}"), cx);
+                    if !stay {
+                        crate::shell::navigate(format!("/{environment_id}/{thread_id}"), cx);
+                    }
                 }
             },
         );

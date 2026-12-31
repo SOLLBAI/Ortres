@@ -56,6 +56,26 @@ pub fn mode_detail(mode: &str) -> &'static str {
     }
 }
 
+/// The levels an organization can set as the highest, the narrowest first.
+const LEVELS: [(&str, &str); 4] = [
+    ("approval-required", "Supervised"),
+    ("auto-accept-edits", "Auto-accept edits"),
+    ("auto", "Auto"),
+    ("full-access", "Full access"),
+];
+
+/// `runtimeModeDenial`: why the server's organization does not allow a mode.
+pub fn mode_denial(config: Option<&Value>, mode: &str) -> Option<String> {
+    let policy = config?.get("managedPolicy")?;
+    let most = policy.get("limits")?.get("maxRuntimeMode")?.as_str()?;
+    let place = |mode: &str| LEVELS.iter().position(|(level, _)| *level == mode);
+    let most = place(most)?;
+    (place(runtime_mode(mode))? > most).then(|| {
+        let organization = text(policy, "organization");
+        format!("{organization} limits threads to {}.", LEVELS[most].1)
+    })
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -77,5 +97,18 @@ mod tests {
         let own = json!({ "executionMode": "autonomous", "followsTeamAccess": false });
         update_agent(&mut doc, "leo", &own);
         assert_eq!(shown(&doc), None);
+    }
+
+    #[test]
+    fn an_organization_can_limit_the_access() {
+        let config = json!({ "managedPolicy": {
+            "organization": "Example Corp", "limits": { "maxRuntimeMode": "auto" },
+        } });
+        assert_eq!(mode_denial(Some(&config), "supervised"), None);
+        assert_eq!(
+            mode_denial(Some(&config), "autonomous").unwrap(),
+            "Example Corp limits threads to Auto."
+        );
+        assert_eq!(mode_denial(Some(&json!({})), "autonomous"), None);
     }
 }

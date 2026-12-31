@@ -149,7 +149,7 @@ impl Render for Toasts {
 }
 
 pub fn notifications(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
-    use ortres_app::shell::notifications::{rules::Kind, strings, toast};
+    use ortres_app::shell::notifications::{Alert, rules::Kind, strings, toast};
 
     // A toast starts out invisible; a picture is taken before its entry ends.
     cx.set_reduce_motion(true);
@@ -162,8 +162,18 @@ pub fn notifications(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
         .into_iter()
         .map(|(kind, failed, title)| {
             let (body, tag) = ("Draw the chat composer".to_owned(), title.to_owned());
-            cx.new(|_| toast(kind, failed, title, body, tag, "/".to_owned()))
-                .into()
+            cx.new(|_| {
+                toast(Alert {
+                    kind,
+                    failed,
+                    title,
+                    body,
+                    tag,
+                    path: "/".to_owned(),
+                    action: strings::OPEN_THREAD,
+                })
+            })
+            .into()
         })
         .collect();
     let view = cx.new(|_| Toasts(toasts));

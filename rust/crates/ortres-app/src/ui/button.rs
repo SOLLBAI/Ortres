@@ -66,18 +66,12 @@ impl ButtonSize {
         )
     }
 
-    /// The web's heights and side paddings where the kit's own sizes differ.
-    fn measured(self, button: KitButton) -> KitButton {
+    /// The web's height where the kit's own for this size is 4 px less.
+    fn web_height(self) -> Option<Pixels> {
         match self {
-            Self::Xs => button.h(px(24.)).px(px(7.)),
-            Self::Sm => button.h(px(28.)).px(px(9.)),
-            Self::Default => button.px(px(11.)),
-            Self::Lg => button.h(px(36.)).px(px(13.)),
-            Self::IconXs => button.size(px(24.)),
-            Self::IconSm | Self::IconSmPill => button.size(px(28.)),
-            Self::IconTiny => button.size(px(16.)),
-            Self::IconLg => button.size(px(36.)),
-            _ => button,
+            Self::Xs | Self::IconXs => Some(px(24.)),
+            Self::Sm | Self::IconSm | Self::IconSmPill => Some(px(28.)),
+            _ => None,
         }
     }
 
@@ -228,12 +222,20 @@ impl Button {
 impl RenderOnce for Button {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut button = KitButton::new(ElementId::Name(self.id));
-        button = self
-            .size
-            .measured(Self::apply_variant(button, self.variant, cx))
+        button = Self::apply_variant(button, self.variant, cx)
             .with_size(self.size.kit_size())
             .disabled(self.disabled)
             .loading(self.loading);
+        if let Some(height) = self.size.web_height() {
+            button = if self.size.is_icon() {
+                button.size(height)
+            } else {
+                // The web pads 8 and 10 px, its border counted.
+                button
+                    .h(height)
+                    .px(px(if self.size == ButtonSize::Xs { 7. } else { 9. }))
+            };
+        }
         let mut label = self.label;
         let mut icon = self.icon;
         if self.size == ButtonSize::Compact && !self.loading && label.is_some() {

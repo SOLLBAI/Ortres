@@ -1,8 +1,6 @@
 //! Under the messages: who asks and who works, the box, and the settings of the chat
 //! (`WorkingMembersBar.tsx`, `StopAllButton.tsx`, `ReplyDelayControls.tsx`).
 
-use std::collections::HashSet;
-
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -14,8 +12,10 @@ use super::super::kit::{self, AvatarSize, pressable};
 use super::super::menus::{self, Entry, Pick, Place};
 use super::super::strings::with;
 use super::super::team_settings::panel::{REPLY_DELAYS, delay_label};
-use super::super::workspace::document::{self as document, flag, list, number, some_text, text};
+use super::super::workspace::document::{self as document, flag, number, some_text, text};
+use super::super::workspace::form::provider_switch;
 use super::super::workspace::messages::deadline;
+use super::super::workspace::providers::{Provider, model_label};
 use super::super::workspace::{Conversation, PageEvent, cards, runs};
 use super::words::{self, Step};
 use super::{Chat, Typed, strings as s};
@@ -25,6 +25,8 @@ use crate::ui::{
     Button, ButtonSize, ButtonVariant, IconButton, Spinner, SpinnerSize, SpinnerTone, stop_icon,
 };
 
+/// The entry of the project menu that is no project.
+const ADD_PROJECT: &str = "add-project";
 /// Faces on the folded line; the rest are a number.
 const SUMMARY_FACES: usize = 5;
 
@@ -55,25 +57,25 @@ fn working(runs: Vec<runs::Run<'_>>) -> Vec<Working<'_>> {
     rows
 }
 
+/// What a pick of a model changes. Another provider brings its own names along.
+fn model_patch(
+    agent: &Value,
+    provider: &str,
+    model: &str,
+    providers: &[Provider],
+) -> Option<Value> {
+    if provider == text(agent, "providerInstanceId") {
+        return Some(json!({ "model": model }));
+    }
+    let mut patch = provider_switch(agent, provider, providers)?;
+    patch["model"] = json!(model);
+    Some(patch)
+}
+
 /// `m:ss` until a time.
 fn left_until(at: i64, now: i64) -> String {
     let seconds = ((at - now).max(0) + 999) / 1000;
     format!("{}:{:02}", seconds / 60, seconds % 60)
-}
-
-/// How many members a run that was cut off still waits for.
-fn interrupted(doc: &Value, team: &str) -> usize {
-    list(doc, "groupRequests")
-        .iter()
-        .filter(|request| {
-            text(request, "groupId") == team
-                && text(request, "status") == "running"
-                && request.get("interrupted").is_some()
-                && !flag(request, "stopRequested")
-        })
-        .map(|request| text(request, "agentId"))
-        .collect::<HashSet<_>>()
-        .len()
 }
 
 impl Chat {
@@ -101,8 +103,7 @@ impl Chat {
         let requests = self
             .sessions
             .values()
-            .filter_map(|session| session.requests.clone())
-            .map(|requests| div().mb_2().child(requests));
+            .map(|session| session.requests.clone());
         let team = group.map(|group| text(group, "id"));
         let queued = team.map_or(0, |team| {
             cards::team_tasks(doc, team)
@@ -110,7 +111,9 @@ impl Chat {
                 .filter(|task| cards::is_waiting_in_queue(task))
                 .count()
         });
-        let cut_off = team.map_or(0, |team| interrupted(doc, team));
+        let cut_off = team
+            .map(|team| runs::interrupted(doc, team))
+            .unwrap_or_default();
         let ends_at = group.and_then(|group| deadline(doc, group));
         let foot = div()
             .relative()
@@ -120,29 +123,13 @@ impl Chat {
             .p(px(10.))
             .children(requests)
             .when(queued > 0, |this| this.child(self.queue(queued, theme, cx)))
-            .when(cut_off > 0, |this| {
-                this.child(
-                    div()
-                        .mb_2()
-                        .rounded(theme.sizes.radius_lg)
-                        .border_1()
-                        .border_color(theme.colors.border)
-                        .bg(theme.colors.muted.opacity(0.4))
-                        .px(px(10.))
-                        .py_1()
-                        .text_size(theme.typography.text_3xs)
-                        .text_color(theme.colors.muted_foreground)
-                        .child(if cut_off == 1 {
-                            s::INTERRUPTED_ONE.to_owned()
-                        } else {
-                            with(s::INTERRUPTED_MANY, "count", &cut_off.to_string())
-                        }),
-                )
+            .when(!cut_off.is_empty(), |this| {
+                this.child(self.cut_off(&cut_off, can_edit, theme, cx))
             })
             .when(!rows.is_empty(), |this| {
                 this.child(self.working_bar(&rows, &stoppable, theme, cx))
             })
-            .children(ends_at.filter(|at| *at > now_ms()).map(|at| {
+            .children(ends_at.map(|at| {
                 div()
                     .mb_1()
                     .flex()
@@ -158,11 +145,25 @@ impl Chat {
                     .text_size(theme.typography.text_3xs)
                     .text_color(theme.colors.muted_foreground)
                     .child(Icon::new(IconName::Clock).size(px(14.)).flex_none())
-                    .child(div().min_w_0().truncate().child(with(
+                    .child(div().flex_1().min_w_0().truncate().child(with(
                         s::GATHERING,
                         "left",
                         &left_until(at, now_ms()),
                     )))
+                    .when(can_edit, |this| {
+                        this.child(
+                            Button::new("chat-send-now")
+                                .icon(IconName::Send)
+                                .label(s::SEND_NOW)
+                                .variant(ButtonVariant::Outline)
+                                .size(ButtonSize::Xs)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    let team = this.conversation.id().to_owned();
+                                    this.workspace
+                                        .update(cx, |workspace, cx| workspace.send_now(&team, cx));
+                                })),
+                        )
+                    })
             }));
         foot.children(self.conflict.clone().map(|conflict| {
             div()
@@ -174,6 +175,126 @@ impl Chat {
         .child(self.message_box(&stoppable, theme, window, cx))
         .child(self.settings_row(theme, cx))
         .children(self.offers(theme, cx))
+    }
+
+    /// Members whose runs were cut off, as when the app closed. Nothing goes on by itself
+    /// (`InterruptedMembersBar.tsx`).
+    fn cut_off(
+        &self,
+        members: &[(&Value, Vec<String>)],
+        can_edit: bool,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let colors = &theme.colors;
+        let go_on = |requests: Vec<String>| {
+            cx.listener(move |this: &mut Self, _: &ClickEvent, _, cx| {
+                this.workspace
+                    .update(cx, |workspace, cx| workspace.go_on(&requests, cx));
+            })
+        };
+        let many = members.len() > 1;
+        let words = if many {
+            with(s::INTERRUPTED_MANY, "count", &members.len().to_string())
+        } else {
+            s::INTERRUPTED_ONE.to_owned()
+        };
+        let all = can_edit.then(|| {
+            let requests = members.iter().flat_map(|(_, requests)| requests.clone());
+            Button::new("chat-continue")
+                .icon(IconName::Play)
+                .label(if many { s::CONTINUE_ALL } else { s::CONTINUE })
+                .size(ButtonSize::Xs)
+                .on_click(go_on(requests.collect()))
+        });
+        let rows = members.iter().map(|(agent, requests)| {
+            let (id, name) = (text(agent, "id"), text(agent, "name"));
+            let one = (can_edit && many).then(|| {
+                IconButton::new(
+                    SharedString::from(format!("chat-continue-{id}")),
+                    IconName::Play,
+                )
+                .label(with(s::CONTINUE_MEMBER, "name", name))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconMicro)
+                .on_click(go_on(requests.clone()))
+            });
+            let dismissed = requests.clone();
+            let dismiss = can_edit.then(|| {
+                IconButton::new(
+                    SharedString::from(format!("chat-dismiss-{id}")),
+                    IconName::X,
+                )
+                .label(with(s::DISMISS_MEMBER, "name", name))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::IconMicro)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.dismiss(&dismissed, cx));
+                }))
+            });
+            div()
+                .flex()
+                .items_center()
+                .gap_1()
+                .rounded(theme.sizes.radius_md)
+                .border_1()
+                .border_color(colors.border)
+                .bg(colors.background)
+                .py(px(2.))
+                .pl_1()
+                .pr(px(2.))
+                .child(kit::avatar(
+                    name,
+                    text(agent, "color"),
+                    some_text(agent, "avatar"),
+                    AvatarSize::Xs,
+                    false,
+                    theme,
+                ))
+                .child(
+                    div()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(format!("@{name}")),
+                )
+                .children(one)
+                .children(dismiss)
+        });
+        div()
+            .mb_2()
+            .rounded(theme.sizes.radius_lg)
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.muted.opacity(0.4))
+            .p(px(6.))
+            .text_size(theme.typography.text_3xs)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .pl(px(2.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(colors.muted_foreground)
+                            .child(words),
+                    )
+                    .children(all),
+            )
+            .child(
+                div()
+                    .id("chat-interrupted")
+                    .role(Role::List)
+                    .aria_label(s::INTERRUPTED)
+                    .mt_1()
+                    .flex()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(rows),
+            )
     }
 
     fn queue(&self, count: usize, theme: &Theme, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -268,7 +389,32 @@ impl Chat {
             .take(SUMMARY_FACES)
             .enumerate()
             .map(|(index, row)| {
+                let name = text(row.agent, "name");
+                let step = self.step(row.thread, cx);
+                let (said, shown) = match &step {
+                    None => (with(s::MEMBER_WORKING, "name", name), format!("@{name}")),
+                    Some(step) => (
+                        with(
+                            &with(s::MEMBER_WORKING_ON, "name", name),
+                            "step",
+                            &step.label,
+                        ),
+                        format!("@{name} · {}", step.label),
+                    ),
+                };
+                let ring = theme.colors.ring;
                 div()
+                    .id(ElementId::Name(
+                        format!("chat-face-{}", text(row.agent, "id")).into(),
+                    ))
+                    .tab_index(0)
+                    .role(Role::Image)
+                    .aria_label(said)
+                    .rounded_full()
+                    .border_1()
+                    .border_color(theme.colors.transparent)
+                    .focus_visible(move |style| style.border_color(ring))
+                    .tooltip(kit::hint(shown))
                     .when(index > 0, |this| this.ml(px(-6.)))
                     .child(kit::avatar(
                         text(row.agent, "name"),
@@ -586,15 +732,18 @@ impl Chat {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .children(menus::model(
-                        "chat-model",
-                        None,
-                        Place::Bar,
-                        &self.workspace,
-                        agent,
-                        cx,
-                    ))
+                    .child(self.any_model(agent, cx))
                     .children(menus::effort(&self.workspace, agent, cx))
+                    .children(self.model_note(agent, cx).map(|note| {
+                        div()
+                            .min_w_0()
+                            .max_w(px(192.))
+                            .truncate()
+                            .pl_1()
+                            .text_size(theme.typography.text_4xs)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(note)
+                    }))
             }),
             Conversation::Team(_) => None,
         };
@@ -647,6 +796,73 @@ impl Chat {
             .child(end)
     }
 
+    /// The models of every provider, for an agent that has no session yet.
+    fn any_model(&self, agent: &Value, cx: &Context<Self>) -> AnyElement {
+        let workspace = self.workspace.read(cx);
+        let providers = workspace.providers();
+        let (provider, slug) = (text(agent, "providerInstanceId"), text(agent, "model"));
+        let is_current = |id: &str, model: &str| id == provider && model == slug;
+        let models: Vec<(String, String)> = providers
+            .iter()
+            .flat_map(|it| {
+                it.models
+                    .iter()
+                    .map(move |model| (it.id.clone(), model.slug.clone()))
+            })
+            .collect();
+        let value = models.iter().position(|(id, model)| is_current(id, model));
+        let options = providers
+            .iter()
+            .flat_map(|it| {
+                it.models
+                    .iter()
+                    .map(move |model| (model.name.clone(), it.label.clone()))
+            })
+            .enumerate()
+            .map(|(at, (name, label))| Entry::new(at.to_string(), name).detail(label))
+            .collect();
+        let shown = model_label(providers, provider, slug);
+        let (held, id) = (self.workspace.clone(), text(agent, "id").to_owned());
+        Pick {
+            id: "chat-model".into(),
+            label: shown.into(),
+            name: super::super::fields::strings::MODEL.into(),
+            icon: None,
+            heading: None,
+            note: None,
+            options,
+            value: value.map(|at| at.to_string()).unwrap_or_default().into(),
+            place: Place::Bar,
+            disabled: !workspace.can_edit() || !document::can_change_model(workspace.doc(), agent),
+        }
+        .show(move |picked, _, cx| {
+            let picked = picked.parse().ok().and_then(|at: usize| models.get(at));
+            let Some((provider, model)) = picked else {
+                return;
+            };
+            held.update(cx, |workspace, cx| {
+                let doc = workspace.doc();
+                let agent = document::agent(doc, &id)
+                    .filter(|agent| document::can_change_model(doc, agent));
+                let patch = agent
+                    .and_then(|agent| model_patch(agent, provider, model, workspace.providers()));
+                if let Some(patch) = patch {
+                    workspace.update_agent(&id, patch.clone(), cx);
+                    workspace.sync_profile(&id, &patch, cx);
+                }
+            });
+        })
+    }
+
+    /// Why the model cannot change, or when a change counts.
+    pub(super) fn model_note(&self, agent: &Value, cx: &App) -> Option<&'static str> {
+        if !document::can_change_model(self.workspace.read(cx).doc(), agent) {
+            return Some(s::MODEL_LOCKED);
+        }
+        let (model, _) = self.before.as_ref()?;
+        (*model != super::runs_with(agent).0).then_some(s::APPLIES_NEXT)
+    }
+
     /// The names or commands that fit what is typed, over the box.
     fn offers(&self, theme: &Theme, cx: &Context<Self>) -> Option<AnyElement> {
         let typed = self.typed.as_ref()?;
@@ -671,7 +887,7 @@ impl Chat {
             let words = match self.target(cx) {
                 _ if is_mention => return None,
                 None => s::PICK_FOR_COMMANDS,
-                Some(agent) => match super::commands::of(workspace, agent, "") {
+                Some(agent) => match super::commands::of(workspace, agent, "", true) {
                     None => s::NO_COMMANDS,
                     Some(_) => s::NO_MATCHING_COMMAND,
                 },
@@ -815,9 +1031,11 @@ impl Chat {
             Conversation::Agent(id) => document::agent(doc, id),
             Conversation::Team(_) => None,
         };
+        // A team can go to a folder that is not a project yet.
+        let can_add = can_edit && group.is_some();
         let project = workspace
             .project()
-            .filter(|_| workspace.projects().len() > 1)
+            .filter(|_| can_add || workspace.projects().len() > 1)
             .map(|project| {
                 let view = cx.weak_entity();
                 let open = project.id.clone();
@@ -835,6 +1053,7 @@ impl Chat {
                             Entry::new(project.id.clone(), project.title.clone())
                                 .detail(project.root.clone())
                         })
+                        .chain(can_add.then(|| Entry::new(ADD_PROJECT, s::ADD_PROJECT).apart()))
                         .collect(),
                     value: project.id.clone().into(),
                     place: Place::Bar,
@@ -842,7 +1061,9 @@ impl Chat {
                     disabled: !can_edit || agent.is_some(),
                 }
                 .show(move |picked, window, cx| {
-                    if picked != open {
+                    if picked == ADD_PROJECT {
+                        let _ = view.update(cx, |this, cx| this.add_project(window, cx));
+                    } else if picked != open {
                         let _ = view.update(cx, |this, cx| this.ask_move(picked, window, cx));
                     }
                 })
@@ -867,6 +1088,15 @@ impl Chat {
             .children(project)
             .children(self.access.clone().filter(|_| can_edit))
             .children(agent.map(|agent| menus::member_access(&self.workspace, agent, None, cx)))
+            .children(agent.zip(self.before.as_ref()).and_then(|(agent, before)| {
+                (before.1 != super::runs_with(agent).1).then(|| {
+                    div()
+                        .flex_none()
+                        .text_size(theme.typography.text_4xs)
+                        .text_color(theme.colors.muted_foreground)
+                        .child(s::APPLIES_NEXT)
+                })
+            }))
             .child(
                 div()
                     .flex_1()
@@ -890,5 +1120,29 @@ mod tests {
     fn the_countdown_rounds_up_and_ends_at_zero() {
         assert_eq!(left_until(61_001, 0), "1:02");
         assert_eq!(left_until(5, 10), "0:00");
+    }
+
+    #[test]
+    fn a_model_of_another_provider_brings_its_provider_along() {
+        let provider = |id: &str, label: &str| Provider {
+            id: id.into(),
+            label: label.into(),
+            driver: id.into(),
+            models: Vec::new(),
+            skills: Vec::new(),
+        };
+        let providers = [provider("codex", "Codex"), provider("claude", "Claude")];
+        let agent = json!({ "providerInstanceId": "codex", "model": "gpt" });
+        assert_eq!(
+            model_patch(&agent, "codex", "gpt-mini", &providers),
+            Some(json!({ "model": "gpt-mini" }))
+        );
+        assert_eq!(
+            model_patch(&agent, "claude", "opus", &providers),
+            Some(json!({
+                "providerInstanceId": "claude", "providerLabel": "Claude",
+                "model": "opus", "harness": "Claude",
+            }))
+        );
     }
 }

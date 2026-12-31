@@ -4,7 +4,9 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::super::deletion::{next_purge, purge_deleted_groups, purged_session_thread_ids};
+use super::super::deletion::{
+    next_purge, purge_deleted_groups, purged_member_sessions, purged_session_thread_ids,
+};
 use super::super::requests::fail_stranded_handoffs;
 use super::super::saving::{
     SAVE_MAX_LENGTH, SAVE_MAX_WAIT_MS, SAVE_WAIT_MS, fit_save_json, log_marks, work_out_ids,
@@ -254,6 +256,12 @@ impl Runtime {
         let threads = self.read(|state| purged_session_thread_ids(state, now));
         for thread_id in threads {
             self.send_off(Call::DeleteThread { thread_id });
+        }
+        if self.0.borrow().git {
+            let members = self.read(|state| purged_member_sessions(state, now));
+            if !members.is_empty() {
+                self.tell(Notice::Cleared(members));
+            }
         }
         self.change_if(|state, stamp| purge_deleted_groups(state, now, stamp.at));
         self.time_next_purge();

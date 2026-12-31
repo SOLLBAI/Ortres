@@ -17,7 +17,7 @@ use super::strings as s;
 use super::team_settings::panel::{policy, policy_patch};
 use super::team_settings::strings::POLICIES;
 use super::workspace::Workspace;
-use super::workspace::access::{mode_detail, resolve_mode, set_team_mode, team_mode};
+use super::workspace::access::{mode_denial, mode_detail, resolve_mode, set_team_mode, team_mode};
 use super::workspace::document::{self as document, text};
 use super::workspace::form::{EXECUTION_MODES, effort_options, mode_label, shown_effort};
 use super::workspace::providers::{find, model_label};
@@ -29,6 +29,9 @@ pub struct Entry {
     pub value: SharedString,
     pub label: SharedString,
     pub detail: Option<SharedString>,
+    pub disabled: bool,
+    /// Drawn under a line, apart from the choices above it.
+    pub apart: bool,
 }
 
 impl Entry {
@@ -37,11 +40,18 @@ impl Entry {
             value: value.into(),
             label: label.into(),
             detail: None,
+            disabled: false,
+            apart: false,
         }
     }
 
     pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
         self.detail = Some(detail.into());
+        self
+    }
+
+    pub fn apart(mut self) -> Self {
+        self.apart = true;
         self
     }
 }
@@ -122,11 +132,12 @@ impl Pick {
                                 .accessibility_label(option.label.clone())
                             }
                         };
-                        menu.item(item.checked(option.value == value).on_click(
-                            move |_, window, cx| {
-                                on_pick(&picked, window, cx);
-                            },
-                        ))
+                        let menu = menu.when(option.apart, |menu| menu.separator());
+                        menu.item(
+                            item.checked(option.value == value)
+                                .disabled(option.disabled)
+                                .on_click(move |_, window, cx| on_pick(&picked, window, cx)),
+                        )
                     })
                     .when_some(note, |menu, note| menu.label(note))
             })
@@ -134,9 +145,15 @@ impl Pick {
     }
 }
 
-fn mode_options() -> Vec<Entry> {
+/// The modes; one that the organization does not allow says so.
+fn mode_options(workspace: &Workspace) -> Vec<Entry> {
     EXECUTION_MODES
-        .map(|mode| Entry::new(mode, mode_label(mode)).detail(mode_detail(mode)))
+        .map(|mode| {
+            let denial = mode_denial(workspace.config(), mode);
+            let mut entry = Entry::new(mode, mode_label(mode));
+            entry.disabled = denial.is_some();
+            entry.detail(denial.unwrap_or_else(|| mode_detail(mode).to_owned()))
+        })
         .to_vec()
 }
 
@@ -225,7 +242,7 @@ impl Render for TeamAccess {
             icon: mode.map(mode_icon),
             heading: Some(s::ACCESS_FOR_ALL),
             note: Some(s::ACCESS_LATER),
-            options: mode_options(),
+            options: mode_options(workspace),
             value: value.clone().into(),
             place: self.place,
             disabled: !workspace.can_edit(),
@@ -291,11 +308,14 @@ pub fn member_access(
     Pick {
         id: "member-access".into(),
         label: mode_label(mode).into(),
-        name: format!("Permissions: {}", mode_label(mode)).into(),
+        name: match group {
+            Some(_) => format!("Permissions: {}", mode_label(mode)).into(),
+            None => format!("Access mode: {}", mode_label(mode)).into(),
+        },
         icon: Some(mode_icon(mode)),
         heading: None,
         note: None,
-        options: mode_options(),
+        options: mode_options(workspace.read(cx)),
         value: mode.to_owned().into(),
         place: Place::Bar,
         disabled: !workspace.read(cx).can_edit(),
@@ -385,8 +405,8 @@ pub fn effort(workspace: &Entity<Workspace>, agent: &Value, cx: &App) -> Option<
     let (held, id) = (workspace.clone(), text(agent, "id").to_owned());
     let menu = Pick {
         id: "member-effort".into(),
+        name: format!("{}: {label}", super::fields::strings::EFFORT).into(),
         label,
-        name: super::fields::strings::EFFORT.into(),
         icon: None,
         heading: None,
         note: None,

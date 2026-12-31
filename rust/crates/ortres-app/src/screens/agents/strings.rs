@@ -123,3 +123,17 @@ pub const FULL_ACCESS_FOR_ALL: &str =
 pub const MANAGER_IS: &str = "Manager:";
 pub const MANAGER_MODE: &str = "Manager mode";
 pub const MANAGER_MODE_IS: &str = "Manager mode: {mode}";
+
+pub const IS_ASKING: &str = "@{name} is asking you";
+pub const ANSWER_FOR: &str = "Answer for {name}";
+pub const TYPE_AN_ANSWER: &str = "Type an answer";
+pub const SEND_ANSWER: &str = "Send answer";
+pub const NEEDS_APPROVAL: &str = "@{name} needs your approval";
+pub const DENY: &str = "Deny";
+pub const ALLOW_FOR_SESSION: &str = "Allow for this session";
+pub const ALLOW: &str = "Allow";
+pub const DECISION_FAILED: &str = "Failed to submit approval decision.";
+pub const ANSWER_FAILED: &str = "Failed to submit user input.";
+
+pub const STOP_BEFORE_MOVE: &str = "Stop the team's running members before moving it.";
+pub const STOP_ALL: &str = "Stop all";

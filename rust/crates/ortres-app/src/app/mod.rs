@@ -9,6 +9,8 @@ pub mod instance;
 pub mod local_server;
 pub mod own_server;
 mod start;
+pub mod tray;
+pub mod window;
 
 pub use start::start;
 

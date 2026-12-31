@@ -55,6 +55,7 @@ pub const PROMPT: &str = "System prompt";
 pub const PROMPT_EXAMPLE: &str = "What this agent owns, how it works, and what it hands back. The manager can also write this for you.";
 
 pub const CODE: &str = "Mermaid code";
+pub const ASK_MANAGER: &str = "Ask manager to design";
 pub const RESET: &str = "Reset to the current workflow";
 pub const COPY: &str = "Copy Mermaid code";
 pub const COUNTS: &str =

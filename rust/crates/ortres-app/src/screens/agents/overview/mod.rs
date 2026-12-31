@@ -32,7 +32,7 @@ use super::workspace::document::{
 use super::workspace::lock::lock_reason;
 use super::workspace::providers::harness_label;
 use super::workspace::team_form::{Entry, build_members};
-use super::workspace::{Conversation, PageEvent, Workspace, edits};
+use super::workspace::{Conversation, PageEvent, Workspace, edits, runs};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
 
@@ -583,6 +583,21 @@ impl Overview {
                 )
             })
             .flatten();
+        let retry = (status == Status::Failed && can_edit)
+            .then(|| {
+                let key = SharedString::from(format!("retry-{id}"));
+                retry_button(key, &self.workspace, member, cx)
+            })
+            .flatten();
+        let again = (retry.is_some() || change.is_some()).then(|| {
+            div()
+                .flex()
+                .gap(px(6.))
+                .pl(px(54.))
+                .pb_2()
+                .children(retry)
+                .children(change)
+        });
         div()
             .child(
                 div()
@@ -597,7 +612,7 @@ impl Overview {
                         this.child(self.member_menu(group, member, cx))
                     }),
             )
-            .children(change.map(|change| div().flex().pl(px(54.)).pb_2().child(change)))
+            .children(again)
     }
 
     fn members(&self, group: &Value, can_edit: bool, theme: &Theme, cx: &Context<Self>) -> Div {
@@ -1204,4 +1219,25 @@ impl Render for Overview {
             .children(self.dialog.clone())
             .children(self.confirm.clone())
     }
+}
+
+/// Runs a member's failed request again. `None` when its last request did not fail.
+fn retry_button(
+    key: SharedString,
+    workspace: &Entity<Workspace>,
+    agent: &Value,
+    cx: &App,
+) -> Option<Button> {
+    let request = runs::failed_request(workspace.read(cx).doc(), text(agent, "id"))?.to_owned();
+    let workspace = workspace.clone();
+    Some(
+        Button::new(key)
+            .icon(IconName::RotateCcw)
+            .label(s::RETRY)
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Xs)
+            .on_click(move |_, _, cx| {
+                workspace.update(cx, |workspace, cx| workspace.retry(&request, cx));
+            }),
+    )
 }
