@@ -2,7 +2,7 @@
 //! (`DevicePanel.tsx`).
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::Icon;
@@ -12,20 +12,22 @@ use gpui_kit::*;
 use ortres_client::connection::{
     DeviceEvent, DeviceStream, DeviceStreamTarget, Frames, Orientation, ScreenConfig,
 };
+use ortres_shared::png::extract_png;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::super::browser::frame::Picture;
 use super::super::browser::keys::DomKey;
 use super::super::browser::wire;
+use super::super::file::document::save_as;
 use super::super::shared::{failure, is_connected, may, menu_button, message, tool_button};
 use super::model::{self, Device, State};
 use super::strings;
 use super::turn::decode_held;
-use crate::data::SETTINGS_WRITE;
+use crate::data::{DataError, SETTINGS_WRITE};
 use crate::live::{self, Live};
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant, Spinner, Switch};
+use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Spinner, Switch};
 
 const TOUCH: u8 = 0x03;
 const BUTTON: u8 = 0x04;
@@ -90,6 +92,33 @@ struct Touch {
     flushing: bool,
 }
 
+/// The tab asks to be closed.
+pub struct CloseTab;
+
+impl EventEmitter<CloseTab> for DeviceView {}
+
+/// The settings of a device that the rail changes (`DeviceSettings`).
+#[derive(Default)]
+pub struct Settings {
+    pub(super) of: (String, String),
+    pub(super) appearance: Option<String>,
+    pub(super) text_size: Option<String>,
+}
+
+impl Settings {
+    fn read(of: (String, String), detail: &Value) -> Self {
+        let held = |key: &str| {
+            let value = detail.get("settings")?.get(key)?.as_str()?;
+            Some(value.to_owned())
+        };
+        Self {
+            of,
+            appearance: held("appearance"),
+            text_size: held("textSize"),
+        }
+    }
+}
+
 pub struct DeviceView {
     thread_id: String,
     /// Whether the panel holds the tab.
@@ -109,11 +138,15 @@ pub struct DeviceView {
     /// Whether a device that the thread opens is shown without being picked.
     follows: bool,
     pending: Option<Device>,
+    pub(super) settings: Settings,
+    /// Whether a setting is being changed.
+    acting: bool,
+    capturing: bool,
     error: Option<String>,
     /// The setup step.
     step: usize,
     saving: Option<&'static str>,
-    stage: Bounds<Pixels>,
+    pub(super) stage: Bounds<Pixels>,
     touch: Touch,
     home_pressed: Option<Instant>,
     focus: FocusHandle,
@@ -139,6 +172,9 @@ impl DeviceView {
             chosen: None,
             follows: true,
             pending: None,
+            settings: Settings::default(),
+            acting: false,
+            capturing: false,
             error: None,
             step: 0,
             saving: None,
@@ -200,7 +236,100 @@ impl DeviceView {
             }
         }
         self.sync_stream(cx);
+        self.read_settings(cx);
         cx.notify();
+    }
+
+    /// Whether the server can run commands on the device's host.
+    fn runs_commands(&self, device: &Device) -> bool {
+        let host = self.state.as_ref().and_then(|it| it.host(&device.host_id));
+        host.is_some_and(|host| matches!(host.kind.as_str(), "local" | "ssh"))
+    }
+
+    fn read_settings(&mut self, cx: &mut Context<Self>) {
+        let Some(device) = self.active().filter(|device| self.runs_commands(device)) else {
+            return;
+        };
+        let of = (device.host_id.clone(), device.id.clone());
+        if self.recorded || self.settings.of == of {
+            return;
+        }
+        self.settings = Settings {
+            of: of.clone(),
+            ..Settings::default()
+        };
+        let payload = json!({ "hostId": device.host_id, "deviceId": device.id });
+        live::call(cx, "device.detail", payload, move |this, result, cx| {
+            this.take_settings(of, result, cx);
+        });
+    }
+
+    /// Takes the answer of `device.detail` or `device.action`.
+    fn take_settings(
+        &mut self,
+        of: (String, String),
+        result: Result<Value, DataError>,
+        cx: &mut Context<Self>,
+    ) {
+        match result {
+            Ok(detail) if self.settings.of == of => self.settings = Settings::read(of, &detail),
+            Ok(_) => {}
+            Err(error) => self.error = Some(failure(&error)),
+        }
+        cx.notify();
+    }
+
+    fn act(&mut self, kind: &'static str, value: &str, cx: &mut Context<Self>) {
+        if self.acting {
+            return;
+        }
+        let of = self.settings.of.clone();
+        let payload = json!({
+            "hostId": of.0,
+            "deviceId": of.1,
+            "type": kind,
+            "value": value,
+        });
+        self.acting = true;
+        cx.notify();
+        live::call(cx, "device.action", payload, move |this, result, cx| {
+            this.acting = false;
+            this.take_settings(of, result, cx);
+        });
+    }
+
+    /// Saves the simulator's screen as a PNG file.
+    fn capture(&mut self, device: &Device, cx: &mut Context<Self>) {
+        let target = DeviceStreamTarget {
+            host_id: device.host_id.clone(),
+            device_id: device.id.clone(),
+        };
+        let name = model::screenshot_name(&device.name, now_ms());
+        self.capturing = true;
+        self.error = None;
+        cx.notify();
+        wire::request(
+            cx,
+            |session| async move { session.http().device_screenshot(&target).await },
+            move |this, answer, cx| {
+                this.capturing = false;
+                match answer {
+                    Ok((status, body)) if (200..300).contains(&status) => {
+                        match extract_png(&body) {
+                            Some(png) => save_as(&name, Arc::new(png.to_vec()), cx),
+                            None => this.error = Some(strings::SCREENSHOT_CUT.to_owned()),
+                        }
+                    }
+                    Ok((status, _)) => {
+                        this.error = Some(
+                            strings::SCREENSHOT_STATUS.replace("{status}", &status.to_string()),
+                        );
+                    }
+                    Err(_) => this.error = Some(strings::SCREENSHOT_FAILED.to_owned()),
+                }
+                cx.notify();
+            },
+        );
     }
 
     pub(super) fn set_state(&mut self, state: &Value, cx: &mut Context<Self>) {
@@ -576,8 +705,12 @@ impl DeviceView {
         )
         .absolute()
         .size_full();
+        // Laid over the stage, so its own size cannot push the stage past the panel.
         let picture = self.screen.picture.image().map(|image| {
             img(ImageSource::Render(image))
+                .absolute()
+                .top_0()
+                .left_0()
                 .size_full()
                 .object_fit(ObjectFit::Contain)
         });
@@ -631,7 +764,7 @@ impl DeviceView {
             .relative()
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
             .m_3()
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_mouse_move(cx.listener(Self::mouse_move))
@@ -738,6 +871,26 @@ impl DeviceView {
                             .on_click(cx.listener(|this, _, _, _| this.rotate())),
                         )
                     })
+                    .when(self.runs_commands(device), |rail| {
+                        rail.child(self.render_appearance(cx))
+                            .child(self.render_text_size(cx))
+                    })
+                    .when(kind != "simlock", |rail| {
+                        let device = device.clone();
+                        let label = if self.capturing {
+                            strings::CAPTURING
+                        } else {
+                            strings::SCREENSHOT
+                        };
+                        let streaming = self.screen.picture.image().is_some();
+                        rail.child(
+                            tool_button("device-screenshot", AssetIcon::Camera, label, false)
+                                .disabled(!streaming || self.capturing)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.capture(&device, cx);
+                                })),
+                        )
+                    })
                     .child(
                         menu_button("device-more")
                             .icon(Icon::new(AssetIcon::Ellipsis))
@@ -754,6 +907,38 @@ impl DeviceView {
                     ),
             )
             .into_any_element()
+    }
+
+    fn render_appearance(&self, cx: &mut Context<Self>) -> IconButton {
+        let dark = self.settings.appearance.as_deref() == Some("dark");
+        let (icon, label, next) = if dark {
+            (AssetIcon::Sun, strings::TO_LIGHT, "light")
+        } else {
+            (AssetIcon::Moon, strings::TO_DARK, "dark")
+        };
+        tool_button("device-appearance", icon, label, false)
+            .disabled(self.acting || self.settings.appearance.is_none())
+            .on_click(cx.listener(move |this, _, _, cx| this.act("setAppearance", next, cx)))
+    }
+
+    fn render_text_size(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity();
+        let held = self.settings.text_size.clone();
+        menu_button("device-text-size")
+            .icon(Icon::new(AssetIcon::Type))
+            .accessibility_label(strings::TEXT_SIZE)
+            .tooltip(strings::TEXT_SIZE)
+            .disabled(self.acting || held.is_none())
+            .dropdown_menu(move |mut menu, _, _| {
+                for (value, label) in strings::TEXT_SIZES {
+                    let view = view.clone();
+                    let item = PopupMenuItem::new(label).checked(held.as_deref() == Some(value));
+                    menu = menu.item(item.on_click(move |_, _, cx| {
+                        view.update(cx, |this, cx| this.act("setTextSize", value, cx));
+                    }));
+                }
+                menu
+            })
     }
 
     fn render_list(&self, state: &State, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -1083,14 +1268,17 @@ impl DeviceView {
                     .child(detail.clone()),
             );
         }
-        let back = (step > 0).then(|| {
+        let back = if step > 0 {
             button("device-back", strings::BACK, ButtonVariant::Outline)
                 .disabled(busy || self.saving.is_some())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.step = this.step.saturating_sub(1);
                     cx.notify();
                 }))
-        });
+        } else {
+            button("device-cancel", strings::CANCEL, ButtonVariant::Outline)
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(CloseTab)))
+        };
         let next = if step < 2 {
             button("device-continue", strings::CONTINUE, ButtonVariant::Default)
                 .disabled(!ready || self.saving.is_some())
@@ -1140,14 +1328,7 @@ impl DeviceView {
                     )
                     .child(steps)
                     .child(body)
-                    .child(
-                        div()
-                            .flex()
-                            .justify_end()
-                            .gap_2()
-                            .children(back)
-                            .child(next),
-                    ),
+                    .child(div().flex().justify_end().gap_2().child(back).child(next)),
             )
             .into_any_element()
     }
@@ -1246,6 +1427,12 @@ impl DeviceView {
     }
 }
 
+fn now_ms() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_millis())
+}
+
 /// `DeviceLoadingView`
 fn loading(name: &str, description: &str, words: &str, theme: &Theme) -> AnyElement {
     div()
@@ -1318,7 +1505,8 @@ impl Render for DeviceView {
         let body = if let Some(device) = active {
             div()
                 .flex()
-                .size_full()
+                .flex_1()
+                .min_h_0()
                 .child(self.render_stage(&device, &theme, cx))
                 .child(self.render_rail(&device, &theme, cx))
                 .into_any_element()
@@ -1347,6 +1535,6 @@ impl Render for DeviceView {
             self.render_list(&state, &theme, cx)
         };
         root.children(notices)
-            .child(div().flex_1().min_h_0().child(body))
+            .child(div().flex().flex_col().flex_1().min_h_0().child(body))
     }
 }

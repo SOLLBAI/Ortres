@@ -12,7 +12,7 @@ mod tests;
 
 use gpui_kit::*;
 
-pub use view::DeviceView;
+pub use view::{CloseTab, DeviceView};
 
 use crate::screens::thread::page::ThreadContext;
 
