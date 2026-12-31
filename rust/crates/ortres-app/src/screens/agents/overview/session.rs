@@ -15,6 +15,7 @@ use serde_json::Value;
 use super::super::fields::controls::Block;
 use super::super::kit::{self, AvatarSize};
 use super::super::menus::{self, Entry, Pick, Place};
+use super::super::requests::MemberRequests;
 use super::super::strings::with;
 use super::super::workspace::document::{
     self as document, Status, list, shown_status, some_text, text,
@@ -109,15 +110,23 @@ pub fn past_sessions(agent: &Value) -> Vec<&Value> {
 struct Watched {
     thread: String,
     timeline: Option<AnyView>,
-    requests: Option<AnyView>,
+    requests: Entity<MemberRequests>,
 }
 
 impl Watched {
-    fn new(thread: String, window: &mut Window, cx: &mut App) -> Self {
+    fn new(
+        workspace: &Entity<Workspace>,
+        agent: &str,
+        thread: String,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Self {
         let context = thread_context(&thread, cx);
+        let (workspace, agent) = (workspace.clone(), agent.to_owned());
+        let watched = context.clone();
         Self {
             timeline: timeline::part(&context, window, cx),
-            requests: requests::part(&context, window, cx),
+            requests: cx.new(|cx| MemberRequests::new(workspace, watched, agent, window, cx)),
             thread,
         }
     }
@@ -170,7 +179,8 @@ impl MemberSession {
             .clone()
             .or_else(|| some_text(agent, "threadId").map(str::to_owned));
         if self.watched.as_ref().map(|watched| &watched.thread) != thread.as_ref() {
-            self.watched = thread.map(|thread| Watched::new(thread, window, cx));
+            self.watched =
+                thread.map(|thread| Watched::new(&self.workspace, &self.id, thread, window, cx));
         }
     }
 
@@ -501,7 +511,7 @@ impl MemberSession {
         let requests = self
             .watched
             .as_ref()
-            .and_then(|watched| watched.requests.clone());
+            .map(|watched| watched.requests.clone());
         lane(
             div()
                 .children(requests)

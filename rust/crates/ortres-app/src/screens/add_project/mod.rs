@@ -42,10 +42,22 @@ pub enum Start {
     Sources,
 }
 
+type Added = Box<dyn Fn(&str, &mut App)>;
+
 pub fn open(start: Start, window: &mut Window, cx: &mut App) {
+    show(start, None, window, cx);
+}
+
+/// Adds a folder of the server; `added` gets the project instead of a new thread opening in it.
+pub fn open_for(added: impl Fn(&str, &mut App) + 'static, window: &mut Window, cx: &mut App) {
+    show(Start::Folder, Some(Box::new(added)), window, cx);
+}
+
+fn show(start: Start, added: Option<Added>, window: &mut Window, cx: &mut App) {
     clones::watch(window, cx);
     let body = cx.new(|cx| {
         let mut dialog = AddProjectDialog::new(window, cx);
+        dialog.added = added;
         dialog.connect(cx);
         match start {
             Start::Folder => dialog.show(Step::Folder, window, cx),
@@ -180,6 +192,8 @@ pub struct AddProjectDialog {
     publish: bool,
     publish_kind: Option<&'static str>,
     busy: bool,
+    /// Who takes the project; `None` opens a new thread in it.
+    added: Option<Added>,
     /// Recorded data for pictures, which asks no server.
     recorded: bool,
     focus: FocusHandle,
@@ -232,6 +246,7 @@ impl AddProjectDialog {
             publish: false,
             publish_kind: None,
             busy: false,
+            added: None,
             recorded: false,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
@@ -547,6 +562,13 @@ impl AddProjectDialog {
         cx.defer(move |cx| notify(window, note, cx));
     }
 
+    fn hand_over(&self, project: &str, cx: &mut App) {
+        match &self.added {
+            Some(added) => added(project, cx),
+            None => open_draft(project, cx),
+        }
+    }
+
     fn can_add(&self, cx: &App) -> bool {
         self.connected && !self.busy && !self.value(cx).trim().is_empty()
     }
@@ -600,13 +622,13 @@ impl AddProjectDialog {
                     }
                 });
             }
-            match latest {
+            match latest.filter(|_| self.added.is_none()) {
                 Some(thread) => {
                     let environment = text(self.config.as_deref(), "/environment/environmentId")
                         .unwrap_or(crate::data::LOCAL_ENVIRONMENT);
                     navigate(format!("/{environment}/{thread}"), cx);
                 }
-                None => open_draft(&project, cx),
+                None => self.hand_over(&project, cx),
             }
             return self.close(cx);
         }
@@ -629,7 +651,7 @@ impl AddProjectDialog {
             this.busy = false;
             match answer {
                 Ok(_) => {
-                    open_draft(&project, cx);
+                    this.hand_over(&project, cx);
                     this.close(cx);
                 }
                 Err(error) => this.warn(strings::FAILED_ADD, &reason(&error), cx),
@@ -735,7 +757,7 @@ impl AddProjectDialog {
                 this.busy = false;
                 match answer {
                     Ok(_) => {
-                        open_draft(&project, cx);
+                        this.hand_over(&project, cx);
                         this.close(cx);
                     }
                     Err(error) => this.warn(strings::CLONE_FAILED, &reason(&error), cx),
@@ -792,7 +814,7 @@ impl AddProjectDialog {
                     publish(window, host, owner, &root, cx);
                 }
                 if let Some(project) = text(value, "/projectId") {
-                    open_draft(project, cx);
+                    this.hand_over(project, cx);
                 }
                 this.close(cx);
             },

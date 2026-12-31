@@ -314,7 +314,25 @@ impl MemberWindow {
         let in_team = some_text(agent, "groupId").is_some();
         let task = text(agent, "currentTask").trim();
         let id = self.id.clone();
-        let can_edit = self.workspace.read(cx).can_edit();
+        let workspace = self.workspace.read(cx);
+        let can_edit = workspace.can_edit();
+        let is_saving = workspace.is_saving_profile();
+        let profile = workspace.has_profile(agent, cx).map(|is_linked| {
+            Button::new("member-profile")
+                .icon(IconName::UserRoundCog)
+                .label(if is_linked {
+                    s::UPDATE_PROFILE
+                } else {
+                    s::SAVE_AS_PROFILE
+                })
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
+                .disabled(is_saving || !can_edit)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.workspace
+                        .update(cx, |workspace, cx| workspace.save_as_profile(&this.id, cx));
+                }))
+        });
         let mut rail = vec![
             frame::rail_header(
                 self.face(agent, theme, cx),
@@ -334,6 +352,7 @@ impl MemberWindow {
                     this.child(kit::status_pill(status, 0, false, theme))
                 })
                 .child(div().flex_1())
+                .children(profile)
                 .child(
                     IconButton::new("member-delete", IconName::Trash)
                         .label(s::DELETE_AGENT)
