@@ -217,6 +217,7 @@ impl Server {
 
     /// Lets time pass, with every timer at its own moment.
     fn wait(&mut self, ms: i64) {
+        self.run();
         let end = self.now + ms;
         loop {
             let due = self.clients.iter().filter_map(Runtime::next_due).min();
