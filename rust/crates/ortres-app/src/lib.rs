@@ -79,6 +79,8 @@ pub(crate) fn run(
         shell::notifications::shared(cx);
         if !options.background {
             app::window::open(cx);
+        } else if app::tray::is_shown(cx) {
+            app::window::rest(cx);
         }
         app::update_offer::begin(plan, options.background, cx);
         cx.spawn(async move |cx| {

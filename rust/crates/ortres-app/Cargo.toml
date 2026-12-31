@@ -54,6 +54,11 @@ tray-icon = { version = "0.28", default-features = false }
 name = "local_server"
 harness = false
 
+# It runs the app's own loop, which needs the main thread.
+[[test]]
+name = "tray"
+harness = false
+
 [features]
 # Only the `shots` program needs the driver; the app is built without it.
 shots = ["gpui-kit/driver-in-release"]
