@@ -323,14 +323,6 @@ recorded!(
     Arc::new(|_| {}),
     Arc::new(|_, _| {})
 );
-recorded!(
-    settings_integrations,
-    settings::integrations,
-    IntegrationsScreen,
-    IntegrationsModel,
-    Arc::new(|_| screens::settings::integrations::ActionOutcome::Success),
-    Arc::new(|| {})
-);
 fn usage_picture(metric: screens::usage::UsageMetric, theme: &Theme, cx: &mut App) -> AnyView {
     ortres_app::theme::apply_to_gpui_kit(theme, cx);
     let theme = theme.clone();
