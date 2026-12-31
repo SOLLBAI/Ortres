@@ -637,6 +637,7 @@ impl AgentsPage {
         .child(
             div()
                 .mt_3()
+                .max_w(px(384.))
                 .flex()
                 .flex_wrap()
                 .justify_center()

@@ -9,7 +9,7 @@ use super::workspace::document::{
     self as document, MemberBadge, Status, flag, list, member_badge, members, messages,
     shown_status, some_text, team_status, text,
 };
-use super::workspace::providers::{Provider, harness_label, model_label};
+use super::workspace::providers::{self, Provider, harness_label, model_label};
 use super::workspace::{Activity, Workspace, thread_activity};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -43,6 +43,8 @@ pub struct Session {
     pub role: String,
     pub runtime: String,
     pub model: String,
+    /// The provider's driver, for its mark.
+    pub driver: String,
     pub badge: Option<MemberBadge>,
     pub status: Status,
     pub task: Option<String>,
@@ -130,6 +132,9 @@ pub fn sessions(
                 avatar: some_text(agent, "avatar").map(str::to_owned),
                 role: text(agent, "role").to_owned(),
                 runtime: runtime.join(" · "),
+                driver: providers::find(providers, text(agent, "providerInstanceId"))
+                    .map(|provider| provider.driver.clone())
+                    .unwrap_or_default(),
                 badge: group.and_then(|group| member_badge(group, id)),
                 status: shown_status(doc, agent),
                 task: document::task_title(doc, agent).map(str::to_owned),

@@ -157,6 +157,7 @@ pub struct SegmentedTabs {
     tabs: Vec<SegmentedTab>,
     value: SharedString,
     fit: bool,
+    compact: bool,
     aria_label: Option<SharedString>,
     on_change: Option<ChangeHandler>,
 }
@@ -194,6 +195,7 @@ impl SegmentedTabs {
             tabs,
             value: value.into(),
             fit: false,
+            compact: false,
             aria_label: None,
             on_change: None,
         }
@@ -201,6 +203,12 @@ impl SegmentedTabs {
 
     pub fn fit(mut self, fit: bool) -> Self {
         self.fit = fit;
+        self
+    }
+
+    /// The workspace's own: 26 px high with 10 px words.
+    pub fn compact(mut self) -> Self {
+        self.compact = true;
         self
     }
 
@@ -230,10 +238,10 @@ impl RenderOnce for SegmentedTabs {
             .id(ElementId::Name(self.id.clone()))
             .flex()
             .items_center()
-            .gap_1()
+            .gap(px(if self.compact { 2. } else { 4. }))
             .rounded_lg()
-            .bg(theme.muted.opacity(0.6))
-            .p_1()
+            .bg(theme.muted.opacity(if self.compact { 0.45 } else { 0.6 }))
+            .p(px(if self.compact { 2. } else { 4. }))
             .when(!self.fit, |this| this.w_full())
             .role(Role::TabList);
         if let Some(label) = self.aria_label {
@@ -252,10 +260,15 @@ impl RenderOnce for SegmentedTabs {
                 .justify_center()
                 .gap_2()
                 .px_2()
-                .py_1()
                 .rounded_md()
                 .whitespace_nowrap()
-                .text_xs()
+                .map(|this| {
+                    if self.compact {
+                        this.h(px(22.)).text_size(px(10.)).line_height(px(14.))
+                    } else {
+                        this.py_1().text_xs()
+                    }
+                })
                 .font_weight(FontWeight::MEDIUM)
                 .cursor_pointer()
                 .when(active, |this| {

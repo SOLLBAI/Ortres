@@ -1,10 +1,10 @@
 use gpui_kit::AppContext as _;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::Icon;
 use gpui_kit::component::input::{
     Input as KitInput, InputState, Textarea as KitTextarea, TextareaState,
 };
+use gpui_kit::component::{Icon, Sizable as _, Size};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -142,6 +142,9 @@ impl RenderOnce for InputField {
         }
         if let Some(label) = self.aria_label {
             input = input.aria_label(label);
+        }
+        if self.size == InputSize::Sm {
+            input = input.with_size(Size::Small);
         }
         if let Some(icon) = self.icon {
             let color = cx.theme().muted_foreground;

@@ -326,6 +326,7 @@ pub fn centered(
         .child(
             div()
                 .mt_2()
+                .line_height(px(28.))
                 .text_lg()
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(title.into()),
@@ -335,6 +336,7 @@ pub fn centered(
                 div()
                     .max_w(px(384.))
                     .text_sm()
+                    .line_height(px(20.))
                     .text_color(theme.colors.muted_foreground)
                     .child(detail),
             )
