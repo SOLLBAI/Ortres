@@ -346,7 +346,7 @@ pub async fn serve_connection<I, O>(
 
 /// The text frames for one message, split into parts when the client asked.
 pub fn encode_frames(message: &FromServer, split: bool) -> Vec<String> {
-    let text = message.encode().to_string();
+    let text = message.encode_text();
     if split {
         split_frame(&text, FRAME_PART_BYTES)
     } else {
