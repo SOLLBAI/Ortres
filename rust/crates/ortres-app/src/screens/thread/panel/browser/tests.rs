@@ -1,9 +1,14 @@
 use std::cell::{Cell, RefCell};
+use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use core::prelude::v1::test;
-use gpui_kit::TestAppContext;
-use ortres_client::connection::{Controller, PreviewControl, PreviewEvent};
+use gpui_kit::{AppContext as _, Modifiers, TestAppContext};
+use ortres_client::connection::{
+    ConnectionStatus, Controller, PreviewControl, PreviewEvent, RpcError, RpcStream,
+};
+use ortres_client::store::{Row, ShellSnapshot, ShellState, ShellStatus};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
@@ -12,6 +17,11 @@ use super::keys::DomKey;
 use super::model::{self, Nav, Sessions};
 use super::recorded::{loaded, session};
 use super::view::{BrowserView, Wire};
+use super::{open_link, open_terminal_link};
+use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::live::{self, Live};
+use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::shell::route::Route;
 use crate::theme::{Theme, apply_to_gpui_kit};
 
 /// The streams a view opened and what it said to them.
@@ -307,4 +317,136 @@ fn an_agents_page_is_shown_once_for_each_request() {
     sessions.apply(&event("opened", "one", true), "thread");
     assert!(!sessions.reveals(&event("navigated", "one", true), "thread"));
     assert!(sessions.reveals(&event("navigated", "two", true), "thread"));
+}
+
+type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
+
+/// A connected server that draws browser pages and has the thread `thread`.
+#[derive(Default)]
+struct Served {
+    calls: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+impl EnvironmentTransport for Served {
+    fn status(&self) -> ConnectionStatus {
+        ConnectionStatus::Connected
+    }
+    fn server_config(&self) -> Option<Arc<Value>> {
+        Some(Arc::new(
+            json!({ "environment": { "capabilities": { "serverBrowser": true } } }),
+        ))
+    }
+    fn shell(&self) -> Option<Arc<ShellState>> {
+        let project = json!({ "id": "p1", "title": "Shop", "workspaceRoot": "/shop" });
+        let thread = json!({ "id": "thread", "projectId": "p1", "title": "Fix" });
+        Some(Arc::new(ShellState {
+            snapshot: Some(ShellSnapshot {
+                projects: Arc::new(vec![Row::from(project)]),
+                threads: Arc::new(vec![Row::from(thread)]),
+                ..ShellSnapshot::default()
+            }),
+            status: ShellStatus::Live,
+            error: None,
+        }))
+    }
+    fn call(&self, method: String, payload: Value) -> Reply<Value> {
+        self.calls.lock().unwrap().push((method, payload));
+        Box::pin(async { Ok(json!({})) })
+    }
+    fn subscribe(&self, _: String, _: Value) -> Reply<RpcStream> {
+        Box::pin(async { Err(RpcError::Disconnected) })
+    }
+}
+
+struct Linked {
+    calls: Arc<Mutex<Vec<(String, Value)>>>,
+    context: gpui_kit::Entity<ThreadContext>,
+    _runtime: tokio::runtime::Runtime,
+}
+
+fn linked(target: &str, cx: &mut TestAppContext) -> Linked {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Served::default();
+    let calls = server.calls.clone();
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, Arc::new(server), None);
+    let context = cx.update(|cx| {
+        cx.set_global(Live::with_data(Arc::new(data)));
+        live::save_preferences(cx, &[("browserLinkTarget", json!(target))]).unwrap();
+        cx.new(|cx| ThreadContext::new(&Route::parse("/local/thread"), cx))
+    });
+    Linked {
+        calls,
+        context,
+        _runtime: runtime,
+    }
+}
+
+impl Linked {
+    fn click(&self, url: &str, cx: &mut TestAppContext) -> Vec<(String, Value)> {
+        cx.update(|cx| open_link(url, Some(&self.context), cx));
+        cx.run_until_parked();
+        std::mem::take(&mut self.calls.lock().unwrap())
+    }
+}
+
+#[gpui_kit::test]
+fn a_link_opens_where_the_setting_says(cx: &mut TestAppContext) {
+    let app = linked("app", cx);
+    let calls = app.click("https://example.com/a", cx);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "preview.open");
+    assert_eq!(calls[0].1["threadId"], "thread");
+    assert_eq!(calls[0].1["url"], "https://example.com/a");
+    assert_eq!(calls[0].1["runtime"], "server");
+    assert_eq!(cx.opened_url(), None);
+    // Only web pages can be shown in the tab.
+    assert!(app.click("mailto:a@example.com", cx).is_empty());
+    assert_eq!(cx.opened_url().as_deref(), Some("mailto:a@example.com"));
+}
+
+#[gpui_kit::test]
+fn the_system_browser_takes_links_by_default_and_with_the_modifier(cx: &mut TestAppContext) {
+    let app = linked("system", cx);
+    assert!(app.click("https://example.com/a", cx).is_empty());
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a"));
+    cx.update(|cx| live::save_preferences(cx, &[("browserLinkTarget", json!("app"))]).unwrap());
+    let window = cx.add_empty_window();
+    window.simulate_modifiers_change(Modifiers {
+        platform: true,
+        ..Modifiers::default()
+    });
+    window.update(|window, _| window.activate_window());
+    assert!(app.click("https://example.com/b", cx).is_empty());
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/b"));
+    // In a terminal that key is what follows the link at all.
+    cx.update(|cx| open_terminal_link("https://example.com/c", "thread", cx));
+    cx.run_until_parked();
+    assert_eq!(
+        app.calls.lock().unwrap()[0].1["url"],
+        "https://example.com/c"
+    );
+}
+
+#[gpui_kit::test]
+fn a_page_opened_for_a_link_brings_the_browser_tab_forward(cx: &mut TestAppContext) {
+    let app = linked("app", cx);
+    cx.update(gpui_kit::init);
+    cx.update(|cx| apply_to_gpui_kit(&Theme::light(), cx));
+    let window = cx.add_window(|window, cx| BrowserView::new("thread".to_owned(), window, cx));
+    let view = window.root(cx).unwrap();
+    view.update(cx, |view, _| view.context = Some(app.context.downgrade()));
+    let shown = Rc::new(Cell::new(0));
+    let count = shown.clone();
+    let _events = cx.update(|cx| {
+        cx.subscribe(&app.context, move |_, event, _| {
+            if matches!(event, ThreadEvent::OpenPanel(PanelTab::Browser)) {
+                count.set(count.get() + 1);
+            }
+        })
+    });
+    app.click("https://example.com/a", cx);
+    assert_eq!(shown.get(), 1);
 }

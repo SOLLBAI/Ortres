@@ -11,6 +11,7 @@ use super::{keys, strings};
 use crate::data::TERMINAL_OPERATE;
 use crate::live::commands::{holds, reason};
 use crate::live::{self, Live};
+use crate::screens::thread::panel::browser::open_terminal_link;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::theme::Theme;
 
@@ -447,7 +448,7 @@ impl TerminalView {
         if event.modifiers.secondary(cx)
             && let Some(link) = self.screen.link_at(at)
         {
-            cx.open_url(&link);
+            open_terminal_link(&link, &self.launch.thread_id, cx);
             return;
         }
         self.selection = Some((at, at));
