@@ -78,14 +78,14 @@ pub fn rail_header(
 }
 
 /// One row of the rail. It needs a click handler.
-pub fn rail_item(
-    id: impl Into<ElementId>,
+pub fn rail_item<I: Into<ElementId>>(
+    id: I,
     leading: Option<AnyElement>,
     icon: Option<AnyElement>,
     label: &'static str,
     active: bool,
     theme: &Theme,
-) -> Stateful<Div> {
+) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<I> {
     let (hover, words) = (theme.colors.accent.opacity(0.6), theme.colors.foreground);
     pressable(id, theme)
         .aria_label(label)

@@ -7,9 +7,7 @@ use super::document::{number, some_text, text, texts};
 use super::providers::{Provider, find};
 use super::{iso_now, new_id};
 
-pub const ROLE_COLORS: [&str; 8] = [
-    "#5b8cff", "#53d69a", "#f2b84b", "#ff8a65", "#b085ff", "#40c4ff", "#ff6b7a", "#7cd6c8",
-];
+pub use crate::theme::AGENT_COLORS as ROLE_COLORS;
 pub const DEFAULT_DELEGATION_DEPTH: u64 = 2;
 pub const EXECUTION_MODES: [&str; 3] = ["manual", "supervised", "autonomous"];
 

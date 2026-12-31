@@ -266,6 +266,7 @@ pub fn swatches(
     id: &'static str,
     label: &'static str,
     value: &str,
+    ring: bool,
     theme: &Theme,
     on_pick: impl Fn(&'static str, &mut Window, &mut App) + 'static,
 ) -> Div {
@@ -281,11 +282,29 @@ pub fn swatches(
             pressable(SharedString::from(format!("{id}-{color}")), theme)
                 .aria_label(page::with(label, "color", color))
                 .aria_selected(picked)
-                .size(px(24.))
                 .rounded_full()
-                .border_2()
                 .bg(stored_color(color, theme))
-                .when(picked, |this| this.border_color(theme.colors.foreground))
+                .map(|this| {
+                    if ring {
+                        this.relative()
+                            .size_5()
+                            .border_color(theme.colors.border)
+                            .when(picked, |this| {
+                                this.child(
+                                    div()
+                                        .absolute()
+                                        .inset(px(-4.))
+                                        .rounded_full()
+                                        .border_2()
+                                        .border_color(theme.colors.ring),
+                                )
+                            })
+                    } else {
+                        this.size_6()
+                            .border_2()
+                            .when(picked, |this| this.border_color(theme.colors.foreground))
+                    }
+                })
                 .on_click(move |_, window, cx| on_pick(color, window, cx))
         }))
 }

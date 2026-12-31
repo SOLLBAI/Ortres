@@ -87,7 +87,7 @@ impl Render for Confirm {
                     .p_6()
                     .child(
                         div()
-                            .text_lg()
+                            .text_xl()
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(self.title.clone()),
                     )

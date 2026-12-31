@@ -570,7 +570,7 @@ impl CreateAgent {
                     f::AGENT_COLOR,
                     None,
                     fields
-                        .colors("agent-color", "{color}", cx)
+                        .colors("agent-color", "{color}", false, cx)
                         .into_any_element(),
                     cx,
                 ),

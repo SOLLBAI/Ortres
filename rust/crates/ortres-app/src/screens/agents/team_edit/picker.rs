@@ -1,0 +1,419 @@
+//! Picks the members of a team (`TeamMemberPicker.tsx`): agents that are in no team, or new ones
+//! with just a name.
+
+use gpui_kit::assets::IconName;
+use gpui_kit::component::Icon;
+use gpui_kit::component::checkbox::Checkbox;
+use gpui_kit::component::input::InputEvent;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+use serde_json::Value;
+
+use super::super::fields::controls::{Choice, Line, as_model_picker, columns, field};
+use super::super::fields::{model_options, strings as f};
+use super::super::kit::{AvatarSize, avatar, pressable, provider_model};
+use super::super::workspace::Workspace;
+use super::super::workspace::document::{self, some_text, text};
+use super::super::workspace::form::{first_model, model_after_switch};
+use super::super::workspace::providers::find;
+use super::super::workspace::team_form::{
+    Entry, entry_values, existing_entry, new_entry, suggest_name, unique_name,
+};
+use super::strings as s;
+use crate::theme::Theme;
+use crate::ui::{Button, ButtonSize, ButtonVariant, SelectOption};
+
+const ROW: Pixels = px(44.);
+const MOST_ROWS: usize = 5;
+
+/// The members after a change.
+pub struct Picked(pub Vec<Entry>);
+
+pub struct MemberPicker {
+    workspace: Entity<Workspace>,
+    members: Vec<Entry>,
+    adds_new: bool,
+    search: Line,
+    provider: String,
+    model: String,
+    providers: Choice,
+    models: Choice,
+    name: Line,
+    _enter: Subscription,
+}
+
+impl EventEmitter<Picked> for MemberPicker {}
+
+/// Agents that can join a team: the ones in no team.
+fn standalone(doc: &Value) -> impl Iterator<Item = &Value> {
+    document::list(doc, "agents")
+        .iter()
+        .filter(|agent| some_text(agent, "groupId").is_none())
+}
+
+fn matches(agent: &Value, query: &str) -> bool {
+    query.is_empty()
+        || ["name", "role", "harness", "providerLabel"]
+            .map(|key| text(agent, key))
+            .join(" ")
+            .to_lowercase()
+            .contains(query)
+}
+
+impl MemberPicker {
+    pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let adds_new = standalone(workspace.read(cx).doc()).next().is_none();
+        let first = workspace.read(cx).providers().first();
+        let provider = first.map_or_else(String::new, |first| first.id.clone());
+        let model = first_model(first).to_owned();
+        let name = Line::new("", s::CALLED, window, cx, |_: &mut Self, _, _, _| {});
+        let enter = cx.subscribe_in(&name.state, window, |this, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                this.add_new(window, cx);
+            }
+        });
+        cx.observe(&workspace, |_, _, cx| cx.notify()).detach();
+        Self {
+            workspace,
+            members: Vec::new(),
+            adds_new,
+            search: Line::new(
+                "",
+                s::SEARCH_AGENTS,
+                window,
+                cx,
+                |_: &mut Self, _, _, cx| {
+                    cx.notify();
+                },
+            ),
+            provider,
+            model,
+            providers: Choice::new(false, window, cx, |this: &mut Self, id, _, cx| {
+                let providers = this.workspace.read(cx).providers();
+                if let Some(next) = find(providers, id) {
+                    let before = find(providers, &this.provider);
+                    this.model = model_after_switch(before, next, &this.model);
+                }
+                this.provider = id.to_owned();
+                cx.notify();
+            }),
+            models: Choice::new(true, window, cx, |this: &mut Self, model, _, cx| {
+                this.model = model.to_owned();
+                cx.notify();
+            }),
+            name,
+            _enter: enter,
+        }
+    }
+
+    pub fn follow(&mut self, members: &[Entry]) {
+        if self.members != members {
+            self.members = members.to_vec();
+        }
+    }
+
+    fn change(&mut self, members: Vec<Entry>, cx: &mut Context<Self>) {
+        self.members.clone_from(&members);
+        cx.emit(Picked(members));
+        cx.notify();
+    }
+
+    fn holds(&self, id: &str) -> bool {
+        self.members
+            .iter()
+            .any(|member| member.copies.as_deref() == Some(id))
+    }
+
+    fn toggle(&mut self, id: &str, cx: &mut Context<Self>) {
+        let mut members = self.members.clone();
+        if self.holds(id) {
+            members.retain(|member| member.copies.as_deref() != Some(id));
+        } else {
+            members.push(existing_entry(id));
+        }
+        self.change(members, cx);
+    }
+
+    fn add_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let workspace = self.workspace.read(cx);
+        let Some(provider) = find(workspace.providers(), &self.provider) else {
+            return;
+        };
+        if self.model.trim().is_empty() {
+            return;
+        }
+        let doc = workspace.doc();
+        let mut taken: Vec<String> = self
+            .members
+            .iter()
+            .filter_map(|member| entry_values(doc, member))
+            .map(|values| text(&values, "name").to_owned())
+            .collect();
+        let typed = self.name.state.read(cx).value().trim().to_owned();
+        let name = if typed.is_empty() {
+            let agents = document::list(doc, "agents");
+            taken.extend(agents.iter().map(|agent| text(agent, "name").to_owned()));
+            suggest_name(&provider.label, &taken)
+        } else {
+            unique_name(&typed, &taken)
+        };
+        let mut members = self.members.clone();
+        members.push(new_entry(&name, Some(provider), &self.model, members.len()));
+        self.name.follow("", window, cx);
+        self.change(members, cx);
+    }
+
+    fn source(&self, theme: &Theme, cx: &Context<Self>) -> Div {
+        let tabs = [(false, s::ADD_EXISTING), (true, s::ADD_NEW)].map(|(adds_new, label)| {
+            let active = self.adds_new == adds_new;
+            let words = theme.colors.foreground;
+            pressable(label, theme)
+                .aria_selected(active)
+                .flex_1()
+                .text_center()
+                .rounded(theme.sizes.radius_md)
+                .px_2()
+                .py(px(5.))
+                .text_size(theme.typography.text_3xs)
+                .font_weight(FontWeight::MEDIUM)
+                .map(|this| {
+                    if active {
+                        this.bg(theme.colors.background).shadow_sm()
+                    } else {
+                        this.text_color(theme.colors.muted_foreground)
+                            .hover(move |style| style.text_color(words))
+                    }
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.adds_new = adds_new;
+                    cx.notify();
+                }))
+                .child(label)
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .rounded(theme.sizes.radius_lg)
+            .bg(theme.colors.muted.opacity(0.7))
+            .p(px(2.))
+            .children(tabs)
+    }
+
+    fn row(&self, agent: &Value, theme: &Theme, cx: &Context<Self>) -> AnyElement {
+        let id = text(agent, "id").to_owned();
+        let name = text(agent, "name").to_owned();
+        let checked = self.holds(&id);
+        let providers = self.workspace.read(cx).providers();
+        let hover = theme.colors.accent.opacity(0.6);
+        let box_id = id.clone();
+        div()
+            .id(SharedString::from(format!("pick-row-{id}")))
+            .h(ROW)
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .rounded(theme.sizes.radius_lg)
+            .px_2()
+            .cursor_pointer()
+            .hover(move |style| style.bg(hover))
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle(&id, cx)))
+            .child(
+                // The row takes the click too; the box must not turn it over a second time.
+                div()
+                    .id(SharedString::from(format!("pick-box-{box_id}")))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        Checkbox::new(SharedString::from(format!("pick-{box_id}")))
+                            .accessibility_label(name.clone())
+                            .checked(checked)
+                            .on_change(cx.listener(move |this, _: &bool, _, cx| {
+                                this.toggle(&box_id, cx);
+                            })),
+                    ),
+            )
+            .child(avatar(
+                &name,
+                text(agent, "color"),
+                some_text(agent, "avatar"),
+                AvatarSize::Sm,
+                false,
+                theme,
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .truncate()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(name),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(theme.typography.text_3xs)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(provider_model(providers, agent)),
+                    ),
+            )
+            .when(checked, |this| {
+                this.child(
+                    Icon::new(IconName::Check)
+                        .size(px(14.))
+                        .text_color(theme.colors.primary),
+                )
+            })
+            .into_any_element()
+    }
+
+    fn existing(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
+        let doc = self.workspace.read(cx).doc();
+        let query = self.search.state.read(cx).value().trim().to_lowercase();
+        let shown: Vec<String> = standalone(doc)
+            .filter(|agent| matches(agent, &query))
+            .map(|agent| text(agent, "id").to_owned())
+            .collect();
+        let empty = if standalone(doc).next().is_none() {
+            Some(if document::list(doc, "agents").is_empty() {
+                s::NO_AGENTS
+            } else {
+                s::ALL_IN_TEAMS
+            })
+        } else {
+            shown.is_empty().then_some(s::NO_MATCH)
+        };
+        let height = ROW * shown.len().min(MOST_ROWS) as f32;
+        let rows = uniform_list(
+            "agents-to-pick",
+            shown.len(),
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                let theme = Theme::installed(cx).clone();
+                let doc = this.workspace.read(cx).doc();
+                range
+                    .filter_map(|at| document::agent(doc, shown.get(at)?))
+                    .map(|agent| this.row(agent, &theme, cx))
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .h(height);
+        div()
+            .rounded(theme.sizes.radius_xl)
+            .border_1()
+            .border_color(theme.colors.border)
+            .child(
+                div()
+                    .border_b_1()
+                    .border_color(theme.colors.border.opacity(0.6))
+                    .p_2()
+                    .child(self.search.field("pick-search", s::SEARCH_AGENTS)),
+            )
+            .child(match empty {
+                Some(words) => empty_words(words, theme),
+                None => div().p_1().child(rows),
+            })
+    }
+
+    fn new_one(
+        &mut self,
+        narrow: bool,
+        theme: &Theme,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let providers = self.workspace.read(cx).providers();
+        let options = providers
+            .iter()
+            .map(|provider| SelectOption::new(provider.id.clone(), provider.label.clone()))
+            .collect();
+        let models = model_options(find(providers, &self.provider));
+        let blocked = find(providers, &self.provider).is_none() || self.model.trim().is_empty();
+        let provider = self
+            .providers
+            .show(
+                options,
+                &self.provider,
+                s::NO_PROVIDER_AVAILABLE,
+                window,
+                cx,
+            )
+            .accessibility_label(s::RUNS_ON);
+        let model =
+            as_model_picker(
+                self.models
+                    .show(models, &self.model, self.model.clone(), window, cx),
+            )
+            .accessibility_label(f::MODEL);
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .rounded(theme.sizes.radius_xl)
+            .border_1()
+            .border_color(theme.colors.border)
+            .p_3()
+            .child(columns(
+                narrow,
+                [
+                    field(s::RUNS_ON, None, provider, theme).into_any_element(),
+                    field(f::MODEL, None, model, theme).into_any_element(),
+                ],
+            ))
+            .child(field(
+                f::NAME,
+                None,
+                self.name.field("pick-name", f::NAME),
+                theme,
+            ))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(
+                        div()
+                            .text_size(theme.typography.text_3xs)
+                            .text_color(theme.colors.muted_foreground)
+                            .child(s::REST_LATER),
+                    )
+                    .child(
+                        Button::new("pick-add")
+                            .label(s::ADD_TO_TEAM)
+                            .icon(IconName::Plus)
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .disabled(blocked)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.add_new(window, cx);
+                            })),
+                    ),
+            )
+    }
+}
+
+fn empty_words(words: &'static str, theme: &Theme) -> Div {
+    div()
+        .px_3()
+        .py_4()
+        .text_center()
+        .text_size(theme.typography.text_2xs)
+        .text_color(theme.colors.muted_foreground)
+        .child(words)
+}
+
+impl Render for MemberPicker {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let narrow = super::super::fields::frame::is_narrow(window);
+        let source = self.source(&theme, cx);
+        let content = if self.adds_new {
+            self.new_one(narrow, &theme, window, cx)
+        } else {
+            self.existing(&theme, cx)
+        };
+        div().flex().flex_col().gap_2().child(source).child(content)
+    }
+}

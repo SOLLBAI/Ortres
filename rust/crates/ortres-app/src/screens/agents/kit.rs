@@ -4,9 +4,11 @@ use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use serde_json::Value;
 
 use super::strings as s;
-use super::workspace::document::Status;
+use super::workspace::document::{Status, text};
+use super::workspace::providers::{Provider, find, harness_label, model_label};
 use super::workspace::{Activity, Phase, Workspace};
 use crate::live::Live;
 use crate::theme::{Theme, mix_srgb};
@@ -14,11 +16,7 @@ use crate::ui::{Button, ButtonSize, ButtonVariant, Spinner, Tooltip};
 
 /// A stored `#rrggbb` colour; the primary colour when it is something else.
 pub fn stored_color(color: &str, theme: &Theme) -> Hsla {
-    color
-        .strip_prefix('#')
-        .filter(|hex| hex.len() == 6)
-        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
-        .map_or(theme.colors.primary, |hex| rgb(hex).into())
+    crate::theme::stored_color(color).unwrap_or(theme.colors.primary)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,7 +198,10 @@ pub fn status_pill(status: Status, failed: usize, waiting_for_you: bool, theme: 
 }
 
 /// A part of the page that acts like a button: Tab reaches it, Enter and Space press it.
-pub fn pressable(id: impl Into<ElementId>, theme: &Theme) -> Stateful<Div> {
+pub fn pressable<I: Into<ElementId>>(
+    id: I,
+    theme: &Theme,
+) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<I> {
     let ring = theme.colors.ring;
     div()
         .id(id)
@@ -210,6 +211,31 @@ pub fn pressable(id: impl Into<ElementId>, theme: &Theme) -> Stateful<Div> {
         .border_1()
         .border_color(theme.colors.transparent)
         .focus_visible(move |style| style.border_color(ring))
+        .test_support()
+}
+
+/// Lays a dialog over the whole window. Its first focus is `focus`, and Escape closes it.
+pub fn modal(
+    dialog: impl IntoElement,
+    focus: &FocusHandle,
+    window: &Window,
+    on_escape: impl Fn(&mut Window, &mut App) + 'static,
+) -> impl IntoElement + use<> {
+    let size = window.viewport_size();
+    let layer = div()
+        .relative()
+        .w(size.width)
+        .h(size.height)
+        .occlude()
+        .track_focus(focus)
+        .on_key_down(move |event, window, cx| {
+            if event.keystroke.key == "escape" {
+                cx.stop_propagation();
+                on_escape(window, cx);
+            }
+        })
+        .child(dialog.into_any_element());
+    deferred(anchored().position(point(px(0.), px(0.))).child(layer)).with_priority(10)
 }
 
 pub fn hint(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
@@ -367,4 +393,19 @@ pub fn without_workspace(
         Phase::NoProject => centered(IconName::Bot, s::AGENT_WORKSPACE, s::ADD_A_PROJECT.into()),
     };
     Some(shown.into_any_element())
+}
+
+/// `ProviderModelLabel`, with the provider's name where the web app has its logo.
+pub fn provider_model(providers: &[Provider], agent: &Value) -> String {
+    let id = text(agent, "providerInstanceId");
+    let model = match model_label(providers, id, text(agent, "model")) {
+        model if model.is_empty() => harness_label(agent).to_owned(),
+        model => model,
+    };
+    // A routed model id such as "router/vendor/model" reads as its last part.
+    let model = model.rsplit('/').next().unwrap_or_default().to_owned();
+    match find(providers, id) {
+        Some(provider) if provider.label != model => format!("{} · {model}", provider.label),
+        _ => model,
+    }
 }

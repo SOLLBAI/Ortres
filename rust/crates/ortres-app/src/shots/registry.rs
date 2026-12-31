@@ -157,6 +157,18 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         id: "agents-team-pace",
         build: crate::screens::agents_team_pace,
     },
+    ScreenShot {
+        id: "agents-new-team",
+        build: crate::screens::agents_new_team,
+    },
+    ScreenShot {
+        id: "agents-new-team-advanced",
+        build: crate::screens::agents_new_team_advanced,
+    },
+    ScreenShot {
+        id: "agents-new-team-member",
+        build: crate::screens::agents_new_team_member,
+    },
 ];
 
 /// Look a screen up by its id, for the Windows child process and the tests.

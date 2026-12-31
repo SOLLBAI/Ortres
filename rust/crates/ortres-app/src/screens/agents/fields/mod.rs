@@ -215,12 +215,19 @@ impl AgentFields {
         self.avatar.clone().into_any_element()
     }
 
-    pub fn colors(&self, id: &'static str, label: &'static str, cx: &Context<Self>) -> Div {
+    pub fn colors(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        ring: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let this = cx.weak_entity();
         avatar::swatches(
             id,
             label,
             text(&self.values, "color"),
+            ring,
             Theme::installed(cx),
             move |color, _, cx| {
                 let _ = this.update(cx, |this, cx| this.change_one("color", json!(color), cx));
@@ -852,7 +859,11 @@ pub fn model_options(provider: Option<&Provider>) -> Vec<SelectOption> {
         .unwrap_or_default()
 }
 
-fn remove_button(key: &str, entry: &Capability, theme: &Theme) -> Stateful<Div> {
+fn remove_button(
+    key: &str,
+    entry: &Capability,
+    theme: &Theme,
+) -> impl StatefulInteractiveElement + ParentElement + Styled + IntoElement + use<> {
     let hover = theme.colors.foreground.opacity(0.1);
     pressable(
         SharedString::from(format!("remove-{key}-{}", entry.id)),

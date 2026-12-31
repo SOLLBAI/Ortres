@@ -309,3 +309,31 @@ pub fn agents_team_settings(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView 
 pub fn agents_team_pace(_: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
     agents_settings_at(screens::agents::team_settings::panel::Section::Pace, cx)
 }
+
+fn agents_new_team_with(
+    member: bool,
+    advanced: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    use screens::agents::team_edit::CreateTeam;
+    let workspace = agents_workspace(cx);
+    cx.new(|cx| {
+        let mut page = CreateTeam::new(workspace, None, None, window, cx);
+        page.show(member, advanced, window, cx);
+        page
+    })
+    .into()
+}
+
+pub fn agents_new_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_team_with(false, false, window, cx)
+}
+
+pub fn agents_new_team_advanced(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_team_with(false, true, window, cx)
+}
+
+pub fn agents_new_team_member(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    agents_new_team_with(true, false, window, cx)
+}
