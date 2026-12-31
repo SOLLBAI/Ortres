@@ -1017,7 +1017,10 @@ impl BrowserView {
         {
             input["text"] = text.into();
         }
-        cx.stop_propagation();
+        // The app's own shortcuts are chords with Command or Control; those still reach it.
+        if !shortcut {
+            cx.stop_propagation();
+        }
         self.send(input);
     }
 

@@ -486,3 +486,37 @@ fn what_lies_over_the_page_keeps_its_clicks_and_typing(cx: &mut TestAppContext) 
         [json!({ "type": "dialog", "accept": true, "promptText": "Ada" })]
     );
 }
+
+#[gpui_kit::test]
+fn the_apps_shortcuts_work_while_the_page_has_the_keyboard(cx: &mut TestAppContext) {
+    let (server, _, window) = open(cx);
+    server.emit(PreviewEvent::Control(PreviewControl {
+        can_operate: true,
+        controller: Controller::You,
+        dialog: None,
+    }));
+    cx.run_until_parked();
+    let heard = Rc::new(Cell::new(0));
+    let count = heard.clone();
+    let _keys = cx.update(|cx| {
+        cx.observe_keystrokes(move |event, _, _| {
+            if event.keystroke.key == "k" {
+                count.set(count.get() + 1);
+            }
+        })
+    });
+    server.sent.borrow_mut().clear();
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("browser-page", cx);
+        window.press("cmd-k", cx);
+        // A plain letter is the page's alone.
+        window.press("k", cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(heard.get(), 1);
+    let keys = server.sent.borrow();
+    let downs = keys.iter().filter(|input| input["action"] == "down");
+    assert_eq!(downs.filter(|input| input["type"] == "key").count(), 2);
+}
