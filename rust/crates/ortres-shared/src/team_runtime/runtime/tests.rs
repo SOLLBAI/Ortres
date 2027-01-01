@@ -54,6 +54,8 @@ struct Server {
     is_git: bool,
     refuses_turns: bool,
     offline: bool,
+    /// The deleted agents are brought back elsewhere while the next chat is deleted.
+    restores_on_delete: bool,
     clients: Vec<Runtime>,
     /// How many apps were closed, so that a new one is not taken for one of them.
     closed: usize,
@@ -76,6 +78,7 @@ impl Server {
             is_git: false,
             refuses_turns: false,
             offline: false,
+            restores_on_delete: false,
             clients: Vec::new(),
             closed: 0,
             calls: Vec::new(),
@@ -178,6 +181,11 @@ impl Server {
             Call::NewWorktree { branch } => Ok(json!({
                 "worktree": { "path": format!("/trees/{branch}"), "refName": branch },
             })),
+            Call::DeleteThread { .. } if std::mem::take(&mut self.restores_on_delete) => {
+                self.state["deletedAgents"] = json!([]);
+                self.revision += 1;
+                Ok(Value::Null)
+            }
             _ => Ok(Value::Null),
         }
     }
@@ -844,10 +852,50 @@ fn chats_that_could_not_be_deleted_are_tried_again() {
     server.offline = true;
     server.wait(61 * 60_000);
     assert_eq!(server.saved().deleted_agents.len(), 1);
+    // Without the server's copy nobody knows whether it was brought back.
+    assert_eq!(deletes(&server, "leo-thread"), 0);
     server.offline = false;
     server.wait(11 * 60_000);
     server.wait(6_000);
     assert!(server.saved().deleted_agents.is_empty());
+}
+
+#[test]
+fn an_app_with_an_old_copy_keeps_the_chats_of_an_agent_brought_back_elsewhere() {
+    let mut server = Server::new(without_leo());
+    let (one, _two) = (server.open(), server.open());
+    one.edit(server.now, |state| {
+        let mut entry = state.deleted_agents.remove(0);
+        entry.agent.id = "leo2".into();
+        entry.agent.thread_id = Some("leo-thread".into());
+        state.agents.push(entry.agent);
+    });
+    server.wait(6_000);
+    server.wait(61 * 60_000);
+    assert_eq!(deletes(&server, "leo-thread"), 0);
+    assert_eq!(deletes(&server, "profile-thread"), 0);
+    assert!(server.saved().agent("leo2").is_some());
+}
+
+#[test]
+fn bringing_an_agent_back_while_its_chats_are_deleted_keeps_the_rest() {
+    let mut server = Server::new(without_leo());
+    server.open();
+    server.restores_on_delete = true;
+    server.wait(61 * 60_000);
+    assert_eq!(deletes(&server, "leo-thread"), 1);
+    assert_eq!(deletes(&server, "profile-thread"), 0);
+}
+
+#[test]
+fn a_chat_that_a_live_agent_holds_is_never_deleted() {
+    let mut state = without_leo();
+    state["agents"][0]["threadId"] = json!("leo-thread");
+    let mut server = Server::new(state);
+    server.open();
+    server.wait(61 * 60_000);
+    assert_eq!(deletes(&server, "leo-thread"), 0);
+    assert_eq!(deletes(&server, "profile-thread"), 1);
 }
 
 #[test]

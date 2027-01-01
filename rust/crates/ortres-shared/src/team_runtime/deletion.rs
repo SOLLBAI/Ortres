@@ -38,7 +38,16 @@ pub fn agent_thread_ids(state: &State, entry: &DeletedAgent) -> Vec<String> {
             .iter()
             .any(|agent| agent.profile_id == *profile);
     let of_profile = entry.profile_thread_ids.iter().filter(|_| !shared);
-    entry.thread_ids.iter().chain(of_profile).cloned().collect()
+    let held: HashSet<&String> = state
+        .agents
+        .iter()
+        .flat_map(|agent| {
+            let past = agent.past_sessions.iter().map(|past| &past.thread_id);
+            agent.thread_id.iter().chain(past)
+        })
+        .collect();
+    let ids = entry.thread_ids.iter().chain(of_profile);
+    ids.filter(|id| !held.contains(id)).cloned().collect()
 }
 
 /// Lets go of a deleted agent, when its chats are gone or cannot be deleted for days.

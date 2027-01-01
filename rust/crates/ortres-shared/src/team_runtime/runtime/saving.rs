@@ -288,15 +288,40 @@ impl Runtime {
 
     /// Deletes an agent's chats with their history, and forgets it when that worked.
     async fn purge_agent(&self, entry: DeletedAgent) {
-        let threads = self.read(|state| agent_thread_ids(state, &entry));
+        let mut tried = HashSet::new();
         let mut gone = true;
-        for thread_id in threads {
+        let read = loop {
+            // Another app may have brought it back, also between two chats.
+            let lane = self.lane().await;
+            let read = self.take_server_copy(&lane, &HashSet::new()).await;
+            drop(lane);
+            if !read {
+                break false;
+            }
+            let next = self.read(|state| {
+                let kept = state
+                    .deleted_agents
+                    .iter()
+                    .find(|kept| kept.id == entry.id)?;
+                let mut threads = agent_thread_ids(state, kept).into_iter();
+                Some(threads.find(|id| !tried.contains(id)))
+            });
+            let thread_id = match next {
+                Some(Some(thread_id)) => thread_id,
+                Some(None) => break true,
+                None => {
+                    self.0.borrow_mut().purging.remove(&entry.id);
+                    return self.purge();
+                }
+            };
+            tried.insert(thread_id.clone());
             let call = Call::DeleteThread {
                 thread_id,
                 with_history: true,
             };
             gone &= self.call(call).await.is_ok();
-        }
+        };
+        gone &= read;
         if gone
             && self.0.borrow().git
             && entry.agent.group_id.is_some()
@@ -308,7 +333,10 @@ impl Runtime {
             }]));
         }
         let now = self.now();
-        self.change_if(|state, stamp| forget_agent(state, &entry.id, gone, now, stamp.at));
+        // An agent that may have been brought back is never given up on.
+        if read {
+            self.change_if(|state, stamp| forget_agent(state, &entry.id, gone, now, stamp.at));
+        }
         if !gone {
             let key = format!("{PURGE_TIMER}:{}", entry.id);
             let _ = self.sleep(&key, PURGE_RETRY_MS).await;
