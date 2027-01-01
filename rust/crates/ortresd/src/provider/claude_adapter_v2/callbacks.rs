@@ -115,7 +115,11 @@ impl SessionInner {
             }
         };
         let returned = match asked {
-            None | Some(Ok(ClaudeToolPermissionOutcome::Pending { .. })) => return,
+            None
+            | Some(Ok(
+                ClaudeToolPermissionOutcome::Pending { .. }
+                | ClaudeToolPermissionOutcome::AwaitingTurn,
+            )) => return,
             Some(Ok(ClaudeToolPermissionOutcome::Answer(answer))) => Ok(answer),
             Some(Err(error)) => Err(error.to_string()),
         };

@@ -122,6 +122,11 @@ fn deny(message: &str, tool_use_id: Option<&str>) -> Value {
     )
 }
 
+/// The deny when a request cannot be tied to a thread mode or a continuation turn.
+pub fn no_active_turn_deny(tool_use_id: Option<&str>) -> Value {
+    deny(NO_ACTIVE_TURN_MESSAGE, tool_use_id)
+}
+
 fn is_word_char(character: char) -> bool {
     character.is_ascii_alphanumeric() || character == '_'
 }
@@ -247,29 +252,19 @@ pub fn plan_can_use_tool(
 ) -> CanUseToolPlan {
     let tool_name = request.tool_name.as_str();
     let tool_use_id = request.tool_use_id.as_deref();
-    let nothing = |decision| CanUseToolPlan {
-        remember_subagent_launch: false,
-        start_tool_call_first: false,
-        release_held_frames: false,
-        start_tool_call_after_release: false,
-        decision,
-    };
-    if !context.active_turn {
-        return nothing(CanUseToolDecision::Answer(deny(
-            NO_ACTIVE_TURN_MESSAGE,
-            tool_use_id,
-        )));
-    }
-
     let input = ClaudeNativeToolInput::from_value(&request.input);
+    let active_turn = context.active_turn;
     let start_tool_call = tool_name != "Agent" && context.start_tool_call_option != Some(false);
-    let remember_subagent_launch = tool_name == "Agent";
+    let remember_subagent_launch = active_turn && tool_name == "Agent";
+    // Without an active turn there is no call, held output or launch to record: the plan only
+    // decides whether the thread's mode allows the request or it needs a turn to ask the user.
     let start_tool_call_first =
-        !remember_subagent_launch && start_tool_call && !context.held_for_echo;
-    let release_held_frames = context.held_for_echo
+        active_turn && !remember_subagent_launch && start_tool_call && !context.held_for_echo;
+    let release_held_frames = active_turn
+        && context.held_for_echo
         && tool_name != "ExitPlanMode"
         && (tool_name == "AskUserQuestion" || requires_claude_approval(context));
-    let start_tool_call_after_release = release_held_frames && start_tool_call;
+    let start_tool_call_after_release = active_turn && release_held_frames && start_tool_call;
     let plan = |decision| CanUseToolPlan {
         remember_subagent_launch,
         start_tool_call_first,
