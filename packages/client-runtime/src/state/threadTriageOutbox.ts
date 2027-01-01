@@ -12,7 +12,8 @@ import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-import { Atom, type AtomRegistry } from "effect/reactivity";
+import * as Stream from "effect/Stream";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import {
   type PendingThreadTriage,
@@ -146,14 +147,21 @@ export function createThreadTriageOutbox<R, E, SendError>(input: {
       yield* forget(registry, entry.commandId);
     }
   });
-  // Rebuilt on each shell status, which stops a replay when the shell is no longer synchronized
-  // and so keeps one replay per environment. Any other status only loads what is stored.
+  // Another tab's write reaches this tab through the platform store's storage events.
+  const changesAtom = input.runtime.atom(
+    Stream.unwrap(ThreadTriageOutboxStore.pipe(Effect.map((store) => store.changes))),
+    { initialValue: undefined },
+  );
+  // Rebuilt on each shell status and on each store change from another tab, which reads the
+  // entries and replays them while the shell is synchronized. Stopping a replay when the shell
+  // is no longer synchronized keeps one replay per environment.
   const syncAtom = Atom.family((environmentId: EnvironmentId) =>
-    input.runtime.atom((get) =>
-      get(input.shellStatusAtom(environmentId)) === "live"
+    input.runtime.atom((get) => {
+      if (AsyncResult.isFailure(get(changesAtom))) return Effect.void;
+      return get(input.shellStatusAtom(environmentId)) === "live"
         ? replay(get.registry, environmentId)
-        : Effect.asVoid(read(get.registry)),
-    ),
+        : Effect.asVoid(read(get.registry));
+    }),
   );
   const environmentEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
