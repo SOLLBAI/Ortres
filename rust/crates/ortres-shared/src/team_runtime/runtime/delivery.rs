@@ -48,6 +48,8 @@ pub(super) struct Outgoing {
     pub answers_message_id: Option<String>,
     /// A fixed id, for a turn that may start only once whichever client asks.
     pub request_id: Option<String>,
+    /// Reads the replies waiting for the agent.
+    pub reads_inbox: bool,
 }
 
 /// One turn on its way to a session (`deliverGroupTurn`).
@@ -134,14 +136,24 @@ impl Runtime {
             .clone()
             .or_else(|| input.batched_message_ids.last().cloned())
             .unwrap_or_else(|| self.new_id());
-        self.0.borrow_mut().starting.insert(input.agent_id.clone());
+        {
+            let mut inner = self.0.borrow_mut();
+            inner.starting.insert(input.agent_id.clone());
+            if input.reads_inbox {
+                inner.reading.insert(input.agent_id.clone());
+            }
+        }
         // One client runs each request. Claimed before the document is read, since it changes
         // meanwhile. Tried twice: one failed call must not drop a task.
         let claimed = self.claim(&request_id).await || self.claim(&request_id).await;
         self.0.borrow_mut().starting.remove(&input.agent_id);
+        if input.reads_inbox {
+            self.0.borrow_mut().reading.remove(&input.agent_id);
+        }
         if !claimed {
             return false;
         }
+        let input = self.read_again(input);
         let Some(delivery) = self.begin(input, request_id) else {
             return false;
         };

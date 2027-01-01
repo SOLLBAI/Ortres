@@ -33,6 +33,7 @@ fn read_inbox(turn: InboxTurn, status_wake: bool) -> Outgoing {
         reports_task_ids: turn.reports_task_ids,
         status_wake,
         hidden: true,
+        reads_inbox: true,
         ..Outgoing::default()
     }
 }
@@ -88,14 +89,32 @@ impl Runtime {
 
     fn inbox(&self, group_id: &str, agent_id: &str) -> Option<InboxTurn> {
         let worktrees = self.inbox_worktrees(group_id);
+        if self.0.borrow().reading.contains(agent_id) {
+            return None;
+        }
         self.read(|state| inbox_turn(state, agent_id, group_id, worktrees))
+    }
+
+    /// The inbox turn as it stands once claimed: a reply that came in meanwhile, such as from a
+    /// member that finished at the same moment, goes with it instead of waking the agent again.
+    pub(super) fn read_again(&self, claimed: Outgoing) -> Outgoing {
+        if !claimed.reads_inbox {
+            return claimed;
+        }
+        match self.inbox(&claimed.group_id, &claimed.agent_id) {
+            Some(due) => {
+                let status_wake = due.still_working;
+                read_inbox(due, status_wake)
+            }
+            None => claimed,
+        }
     }
 
     /// `wakeAsker`: while others still work it waits the team's manager wake delay, timed from the
     /// first reply, so close replies are read in one turn. The last reply wakes it right away.
     pub(super) fn wake_asker(&self, turn: InboxTurn) {
         // Letting a held team go reads every inbox again.
-        if self.is_held(&turn.group_id) {
+        if self.is_held(&turn.group_id) || self.0.borrow().reading.contains(&turn.agent_id) {
             return;
         }
         let key = wake_key(&turn.group_id, &turn.agent_id);

@@ -1077,3 +1077,52 @@ fn a_member_hears_when_the_one_it_wanted_to_hand_work_to_is_free() {
     assert!(leo.contains("is free now"), "{leo}");
     assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
 }
+
+/// Ends the newest runs of these agents before the app hears of any of them.
+fn end_together(server: &mut Server, ends: &[(&str, &str)]) {
+    let mut threads = Vec::new();
+    for (agent, text) in ends {
+        let thread = server.turn_of(0, agent).thread_id;
+        let view = server.threads.get_mut(&thread).unwrap();
+        let run = view.runs.last_mut().unwrap();
+        run.status = "completed".into();
+        let run_id = Some(run.id.clone());
+        view.messages.push(Said {
+            run_id,
+            role: "assistant".into(),
+            text: (*text).into(),
+            streaming: false,
+        });
+        threads.push(thread);
+    }
+    server.now += 1_000;
+    for thread_id in threads {
+        for client in &server.clients {
+            let session = Session {
+                view: server.threads[&thread_id].clone(),
+                ..Session::default()
+            };
+            client.session(&thread_id, session, server.now);
+        }
+    }
+    server.run();
+}
+
+#[test]
+fn two_members_that_finish_at_once_wake_whoever_asked_once() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Both are on it.",
+        &["@Leo: Fix it\n@Ana: Write the notes"],
+    );
+    end_together(&mut server, &[("leo", "Fixed."), ("ana", "Written.")]);
+    assert_eq!(server.turns.len(), 4);
+    let mia = server.turn_of(0, "mia").text;
+    assert!(mia.contains("Fixed.") && mia.contains("Written."), "{mia}");
+    assert!(mia.contains("[Everyone you asked has replied]"), "{mia}");
+}
