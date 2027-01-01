@@ -19,7 +19,7 @@ pub(super) mod strings;
 mod texts;
 pub mod tools;
 pub mod view;
-mod visits;
+pub mod visits;
 mod words;
 
 use gpui_kit::*;

@@ -54,6 +54,9 @@ use crate::theme::Theme;
 use crate::ui::input::input_state;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, Spinner};
 pub(crate) use actions::{encode, project_settings, worktree_name};
+pub use list::instance_name;
+pub use rows::{Tone, status_label};
+
 use list::{Entry, Flat, Kind, List, Settings, Shelf, View};
 use picker::{Item, Picker, PickerEvent};
 

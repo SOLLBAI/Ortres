@@ -31,7 +31,25 @@ fn source<'a>(projects: &'a [Row], threads: &'a [Row], open: Option<&'a str>) ->
         can_pin: true,
         now_ms: 1_798_675_200_000,
         sources: None,
+        conversations: &[],
+        themes: &NO_THEMES,
+        profiles: &[],
+        settings: Default::default(),
+        without_project: false,
+        prompt_links: (None, None),
     }
+}
+
+const NO_THEMES: Themes = Themes {
+    offered: Vec::new(),
+    looks: [""; 4],
+    look: 0,
+};
+
+fn listed<'a>(groups: &'a [Group], label: &str) -> Vec<&'a str> {
+    let group = groups.iter().find(|group| group.label == label);
+    let items = group.into_iter().flat_map(|group| &group.items);
+    items.map(|item| item.value.as_str()).collect()
 }
 
 fn values(groups: &[Group]) -> Vec<(&str, Vec<&str>)> {
@@ -51,7 +69,7 @@ fn lists_the_first_actions_and_the_recent_threads() {
         source(&projects, &threads, Some("t-composer")),
         Page::Root,
         "",
-        false,
+        Unfolded::default(),
     );
     assert_eq!(
         values(&shown),
@@ -64,7 +82,7 @@ fn lists_the_first_actions_and_the_recent_threads() {
                     "action:new-project",
                     "action:add-project",
                     "action:clone-project",
-                    "action:parallel-worktrees",
+                    "action:create-agent",
                     "action:more-actions",
                 ]
             ),
@@ -84,7 +102,7 @@ fn offers_only_what_the_page_and_the_server_allow() {
         can_pin: false,
         ..source(&projects, &threads, None)
     };
-    let shown = groups(without, Page::Root, "", false);
+    let shown = groups(without, Page::Root, "", Unfolded::default());
     assert_eq!(
         values(&shown)[0].1,
         [
@@ -93,7 +111,7 @@ fn offers_only_what_the_page_and_the_server_allow() {
             "action:new-project",
             "action:add-project",
             "action:clone-project",
-            "action:open-file-picker",
+            "action:create-agent",
             "action:more-actions",
         ]
     );
@@ -106,7 +124,7 @@ fn a_leading_angle_bracket_searches_actions_only() {
         source(&projects, &threads, None),
         Page::Root,
         "> settings",
-        false,
+        Unfolded::default(),
     );
     let mut found = values(&shown);
     found.iter_mut().for_each(|group| group.1.sort_unstable());
@@ -126,7 +144,7 @@ fn finds_threads_and_keeps_the_open_one_last() {
         source(&projects, &threads, Some("t-composer")),
         Page::Root,
         "ortres",
-        false,
+        Unfolded::default(),
     );
     let listed = values(&shown);
     let threads = listed.iter().find(|group| group.0 == "Threads");
@@ -143,19 +161,137 @@ fn lists_every_project_for_a_new_thread() {
         source(&projects, &threads, None),
         Page::NewThreadIn,
         "",
-        false,
+        Unfolded::default(),
     );
     assert_eq!(
         values(&shown),
         [(
             "Projects",
-            vec!["new-thread-in:p-app", "new-thread-in:p-site"]
+            vec![
+                "new-thread-in:p-app",
+                "new-thread-in:p-site",
+                "action:new-thread-add-project",
+            ]
         )]
     );
     assert_eq!(
         shown[0].items[1].run,
         Run::Navigate("/new?project=p-site".to_owned())
     );
+}
+
+#[test]
+fn finds_a_setting_by_its_name_and_goes_to_its_row() {
+    let (projects, threads) = recorded();
+    let offered = Source {
+        settings: crate::shell::settings_nav::model::Availability {
+            environment: true,
+            ..Default::default()
+        },
+        ..source(&projects, &threads, None)
+    };
+    let shown = groups(offered, Page::Root, "language", Unfolded::default());
+    let settings = shown.iter().find(|group| group.label == "Settings");
+    let first = settings.and_then(|group| group.items.first());
+    assert!(first.is_some_and(|item| {
+        matches!(&item.run, Run::Navigate(path) if path.starts_with("/settings/") && path.contains('#'))
+            && item.description.as_deref().is_some_and(|it| it.starts_with("Settings · "))
+    }));
+}
+
+#[test]
+fn finds_teams_and_agents_and_folds_a_long_list() {
+    let agents: Vec<Value> = (1..=7)
+        .map(|index| {
+            serde_json::json!({
+                "id": format!("a{index}"), "name": format!("Tester {index}"), "role": "QA",
+                "groupId": "team", "status": "idle", "color": "#5b8cff",
+            })
+        })
+        .collect();
+    let doc = serde_json::json!({
+        "agents": agents,
+        "groups": [{ "id": "team", "name": "Crew", "deputyId": "a1", "leaderId": "a1" }],
+        "messages": { "a3": [{ "id": "m", "role": "user", "text": "hi", "at": "2026-12-30T10:00:00.000Z" }] },
+        "tasks": [], "groupRequests": [],
+    });
+    let held = super::super::found::conversations(&[("p-app".to_owned(), doc)]);
+    let (projects, threads) = recorded();
+    let all = Source {
+        conversations: &held,
+        ..source(&projects, &threads, None)
+    };
+    let empty = groups(all, Page::Root, "", Unfolded::default());
+    assert_eq!(listed(&empty, "Teams"), ["workspace-team:p-app:team"]);
+    let agents = listed(&empty, "Agents");
+    assert_eq!((agents.len(), agents[0]), (5, "workspace-agent:p-app:a3"));
+
+    let found = groups(all, Page::Root, "tester", Unfolded::default());
+    assert_eq!(listed(&found, "Agents").len(), 6);
+    assert_eq!(
+        listed(&found, "Agents").last(),
+        Some(&"workspace-show-all:Agents")
+    );
+    let unfolded = Unfolded {
+        conversations: true,
+        ..Unfolded::default()
+    };
+    let found = groups(all, Page::Root, "tester", unfolded);
+    assert_eq!(listed(&found, "Agents").len(), 7);
+}
+
+#[test]
+fn a_project_opens_its_latest_thread() {
+    let (projects, threads) = recorded();
+    let shown = groups(
+        source(&projects, &threads, None),
+        Page::Root,
+        "ortres",
+        Unfolded::default(),
+    );
+    let project = shown.iter().find(|group| group.label == "Projects");
+    let first = project.and_then(|group| group.items.first());
+    assert!(first.is_some_and(|item| matches!(item.run, Run::OpenThread { .. })));
+}
+
+#[test]
+fn offers_the_looks_as_one_row_each() {
+    let (projects, threads) = recorded();
+    let themes = Themes {
+        looks: ["System", "Light", "Dark", "OLED"],
+        look: 2,
+        ..Themes::default()
+    };
+    let with_themes = Source {
+        themes: &themes,
+        ..source(&projects, &threads, None)
+    };
+    let list = groups(with_themes, Page::Appearance, "", Unfolded::default());
+    let tails: Vec<_> = list[0]
+        .items
+        .iter()
+        .map(|item| item.tail.is_some())
+        .collect();
+    assert_eq!(tails, [false, false, true, false]);
+    let found = groups(
+        with_themes,
+        Page::Root,
+        "change appearance oled",
+        Unfolded::default(),
+    );
+    assert_eq!(listed(&found, "Suggestions"), ["appearance:OLED"]);
+}
+
+#[test]
+fn a_list_without_the_word_searches_everything() {
+    let (projects, threads) = recorded();
+    let shown = groups(
+        source(&projects, &threads, None),
+        Page::NewThreadIn,
+        "open settings",
+        Unfolded::default(),
+    );
+    assert!(listed(&shown, "Actions").contains(&"action:settings"));
 }
 
 #[gpui_kit::test]

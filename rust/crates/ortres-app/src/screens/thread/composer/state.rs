@@ -7,6 +7,7 @@
 use ortres_shared::atomic_write::write_file_string_atomically;
 use ortres_shared::composer_context_legacy::upgrade_legacy_context_message::format_composer_context_reference;
 use ortres_shared::composer_context_references::collect_composer_context_references;
+use ortres_shared::prompt_links::{prompt_link, prompt_link_repository, prompt_link_with_context};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -447,6 +448,39 @@ pub fn drop_on_thread(thread: &str, paths: Vec<PathBuf>, cx: &mut App) {
     cx.set_global(Dropped(Some((thread.to_owned(), paths))));
 }
 
+/// Links to what is written for `thread` and not sent, or for a new thread with `""`: the text
+/// alone, and with the repository and the model.
+pub fn prompt_links(thread: &str, window: &Window, cx: &App) -> (Option<String>, Option<String>) {
+    let window = window.window_handle().window_id();
+    let held = cx.try_global::<Composers>().into_iter();
+    let mut composers = held
+        .flat_map(|held| &held.0)
+        .filter(|((owner, key), _)| *owner == window && key.1 == thread)
+        .map(|(_, composer)| composer.read(cx));
+    let written = composers.find_map(|composer| {
+        let text = composer.drafts.get(&BoxId::Thread)?.text(cx);
+        Some((composer, prompt_link(&text)?, text))
+    });
+    let Some((composer, plain, text)) = written else {
+        return (None, None);
+    };
+    let project = composer.project.as_ref();
+    let repository = project
+        .and_then(|project| project.get("repositoryIdentity"))
+        .and_then(prompt_link_repository);
+    let with_context = repository.and_then(|repository| {
+        let selection = composer.selection(cx);
+        let config = composer.config(cx);
+        let driver = selection.as_ref().and_then(|selection| {
+            let mut providers = config.as_ref()?["providers"].as_array()?.iter();
+            providers.find(|it| it["instanceId"] == selection["instanceId"])?["driver"].as_str()
+        });
+        let model = selection.as_ref().and_then(|it| it["model"].as_str());
+        prompt_link_with_context(&text, &repository, driver, model)
+    });
+    (Some(plain), with_context)
+}
+
 /// Whether the message box of the context's thread still holds `text`.
 pub fn box_holds(context: &ThreadContext, text: &str, cx: &App) -> bool {
     let id = |id: Option<&str>| id.unwrap_or_default().to_owned();
@@ -622,6 +656,7 @@ impl Composer {
                 ThreadEvent::Command(command) => this.run_command(command, window, cx),
                 _ => {}
             }),
+            cx.observe_global::<super::profile::AskedProfile>(Self::take_asked_profile),
         ];
         self.follow(window, cx);
         self.focus(window, cx);
@@ -644,6 +679,7 @@ impl Composer {
         let shell = Live::get(cx).and_then(Live::shell);
         self.read(state, shell, window, cx);
         self.follow_project(cx);
+        self.take_asked_profile(cx);
     }
 
     /// The model, the profiles and the thread id of a new thread belong to one machine.

@@ -1,6 +1,7 @@
 //! The command palette (U5), drawn like the web app's `CommandPalette`: a search field over
 //! actions, threads and projects, moved through with the keyboard.
 
+pub mod found;
 pub mod items;
 pub mod strings;
 
@@ -15,22 +16,35 @@ use gpui_kit::component::{Icon, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::store::{Row, ShellState, ShellStatus};
+use ortres_shared::palette_search::{picked_query, split_search_text};
 use serde_json::{Value, json};
 
-use self::items::{Group, Item, Page, Run, Source};
-use crate::data::ORCHESTRATION_OPERATE;
-use crate::live::commands::{holds, new_id, notify_failure, now_ms};
+use self::found::{Conversation, Themes};
+use self::items::{Excerpt, Face, Group, Item, Page, Run, Source, Unfolded};
+use crate::data::{ORCHESTRATION_OPERATE, StreamWatch};
+use crate::live::commands::{
+    detach_sessions_in, dispatch_in, holds, new_id, notify, notify_failure, now_ms,
+};
 use crate::live::{self, Live};
 use crate::screens::add_project;
+use crate::screens::agents::kit::{AvatarSize, avatar};
+use crate::screens::agents::workspace::Workspace;
+use crate::screens::settings::themes::{self, Library};
+use crate::screens::thread::composer::{profile, state::prompt_links};
 use crate::screens::thread::find;
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent};
+use crate::screens::thread::panel::linked::open_link_dialog;
+use crate::screens::thread::timeline::visits;
 use crate::screens::worktrees::parallel::ParallelWorktrees;
+use crate::shell::no_projects;
 use crate::shell::route::Route;
+use crate::shell::settings_nav::model::Availability;
 use crate::shell::shortcuts::{self, ModifierState, ShortcutContext};
 use crate::shell::sidebar::merge::Sources;
+use crate::teams::{TeamEvent, Teams};
 use crate::theme::Theme;
 use crate::ui::input::input_state;
-use crate::ui::{IconButton, InputField, Spinner};
+use crate::ui::{ButtonSize, ButtonVariant, IconButton, InputField, Spinner};
 
 pub const SCREEN_ID: &str = "U5";
 pub const IMPLEMENTED: bool = true;
@@ -54,16 +68,50 @@ const TALL_ROW_HEIGHT: f32 = 48.0;
 
 const SEARCH_THREADS: &str = "orchestration.searchThreads";
 const MAX_QUERY: usize = 200;
+const PROFILE_WAIT: Duration = Duration::from_millis(250);
 /// How long typing rests before the server searches the messages.
 const TYPING_REST: Duration = Duration::from_millis(200);
 
+/// What was typed when a search of its own took the palette's place.
+#[derive(Default)]
+struct Left(String);
+
+impl Global for Left {}
+
+/// Opens the palette again after the search it opened.
+pub fn open_again(theme: &Theme, route: &Route, window: &mut Window, cx: &mut App) {
+    let typed = std::mem::take(&mut cx.default_global::<Left>().0);
+    open(theme, route, Page::Root, &typed, window, cx);
+}
+
 /// Opens the palette over the page at `route`.
-pub fn open(theme: &Theme, route: &Route, window: &mut Window, cx: &mut App) {
+pub fn open(
+    theme: &Theme,
+    route: &Route,
+    page: Page,
+    typed: &str,
+    window: &mut Window,
+    cx: &mut App,
+) {
     if window.has_active_dialog(cx) {
         return;
     }
     let (theme, route) = (theme.clone(), route.clone());
-    let palette = cx.new(|cx| Palette::new(theme, route, window, cx));
+    let palette = cx.new(|cx| {
+        let mut palette = Palette::new(theme, route, window, cx);
+        if page != Page::Root {
+            palette.show_page(page, window, cx);
+        }
+        if !typed.is_empty() {
+            let typed = typed.to_owned();
+            palette
+                .input
+                .update(cx, |input, cx| input.set_value(typed, window, cx));
+            palette.rebuild(cx);
+            palette.search_messages(cx);
+        }
+        palette
+    });
     let input = palette.read(cx).input.clone();
     window.open_dialog(cx, move |dialog, window, _| {
         dialog
@@ -91,6 +139,17 @@ struct Data {
     config: Option<Arc<Value>>,
     can_operate: bool,
     connected: bool,
+    without_project: bool,
+}
+
+/// A search of the messages that is under way, or that failed.
+#[derive(Default)]
+struct MessageSearch {
+    _task: Option<Task<()>>,
+    /// The environments that have not answered.
+    waiting: usize,
+    answered: bool,
+    failed: bool,
 }
 
 pub struct Palette {
@@ -101,7 +160,13 @@ pub struct Palette {
     /// Recorded data keeps its own time and is never replaced by the server's.
     fixed: Option<(i64, String, Option<String>)>,
     page: Page,
-    expanded: bool,
+    unfolded: Unfolded,
+    conversations: Vec<Conversation>,
+    themes: Themes,
+    profiles: Vec<Value>,
+    profile_watch: Option<StreamWatch>,
+    /// To what is written and not sent.
+    links: (Option<String>, Option<String>),
     groups: Vec<Group>,
     lines: Vec<Line>,
     /// The chosen item, counted over all groups.
@@ -109,7 +174,7 @@ pub struct Palette {
     list: ListState,
     /// The last query the server searched the messages for, with what it found.
     messages: Option<(String, Vec<Value>)>,
-    search: Option<Task<()>>,
+    search: MessageSearch,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -137,6 +202,7 @@ impl Palette {
         let typed = cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.highlighted = 0;
+                this.unfolded.conversations = false;
                 this.rebuild(cx);
                 this.search_messages(cx);
             }
@@ -148,13 +214,18 @@ impl Palette {
             data: Data::default(),
             fixed: None,
             page: Page::Root,
-            expanded: false,
+            unfolded: Unfolded::default(),
+            conversations: Vec::new(),
+            themes: Themes::default(),
+            profiles: Vec::new(),
+            profile_watch: None,
+            links: (None, None),
             groups: Vec::new(),
             lines: Vec::new(),
             highlighted: 0,
             list: ListState::new(0, ListAlignment::Top, px(200.)),
             messages: None,
-            search: None,
+            search: MessageSearch::default(),
             _subscriptions: vec![typed],
         }
     }
@@ -167,6 +238,23 @@ impl Palette {
             }
         });
         this._subscriptions.push(live);
+        if let Some(teams) = Teams::running(cx) {
+            let changed = cx.subscribe(&teams, |this, _, event: &TeamEvent, cx| {
+                if matches!(event, TeamEvent::Changed { .. }) {
+                    this.read_teams(cx);
+                    this.rebuild(cx);
+                }
+            });
+            this._subscriptions.push(changed);
+        }
+        this.themes = Themes::read(cx);
+        this.links = match (thread_of(&this.route), this.route.pathname()) {
+            (Some(thread), _) => prompt_links(thread, window, cx),
+            (None, "/" | "/new") => prompt_links("", window, cx),
+            _ => (None, None),
+        };
+        this.read_teams(cx);
+        this.watch_profiles(cx);
         this.read_live(cx);
         this.rebuild(cx);
         this
@@ -203,6 +291,7 @@ impl Palette {
             }))),
             can_operate: true,
             connected: true,
+            without_project: false,
         };
         this.fixed = Some((
             recorded
@@ -219,12 +308,58 @@ impl Palette {
         this
     }
 
+    fn read_teams(&mut self, cx: &App) {
+        let teams = Teams::running(cx);
+        let documents = teams.map(|teams| teams.read(cx).documents());
+        self.conversations = found::conversations(&documents.unwrap_or_default());
+    }
+
+    fn watch_profiles(&mut self, cx: &mut Context<Self>) {
+        live::run(
+            cx,
+            |data| async move { data.watch_agent_profiles(None).await },
+            |this: &mut Self, watch, cx| {
+                this.profile_watch = watch.ok();
+                // The stream does not tell when its first value came.
+                cx.spawn(async move |this, cx| {
+                    for _ in 0..40 {
+                        let has_come = this.update(cx, Self::read_profiles);
+                        if has_come.unwrap_or(true) {
+                            return;
+                        }
+                        cx.background_executor().timer(PROFILE_WAIT).await;
+                    }
+                })
+                .detach();
+            },
+        );
+    }
+
+    /// Whether the server has said which agent profiles there are.
+    fn read_profiles(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(watch) = &self.profile_watch else {
+            return true;
+        };
+        let Some(latest) = watch.latest() else {
+            return false;
+        };
+        let profiles = latest["profiles"].as_array().into_iter().flatten();
+        self.profiles = profiles
+            .filter(|profile| profile["archivedAt"].is_null())
+            .cloned()
+            .collect();
+        self.rebuild(cx);
+        true
+    }
+
     /// Takes what the server says now. `false` when nothing shown here changed.
     fn read_live(&mut self, cx: &App) -> bool {
         let live = Live::get(cx);
         // The rows of every environment; the settings are those of the page's own.
         let mut sources = std::mem::take(&mut self.data.sources);
-        let moved = sources.update(live.map(Live::environments).unwrap_or_default());
+        let environments = live.map(Live::environments).unwrap_or_default();
+        let without_project = no_projects::scratch(&environments).is_some();
+        let moved = sources.update(environments);
         let shell = if moved {
             sources.shell()
         } else {
@@ -239,6 +374,7 @@ impl Palette {
                 live.and_then(Live::connection),
                 Some(ortres_client::connection::ConnectionStatus::Connected)
             ),
+            without_project,
         };
         let same = |a: &Option<Arc<Value>>, b: &Option<Arc<Value>>| match (a, b) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
@@ -247,6 +383,7 @@ impl Palette {
         let unchanged = same(&self.data.config, &data.config)
             && self.data.can_operate == data.can_operate
             && self.data.connected == data.connected
+            && self.data.without_project == data.without_project
             && match (&self.data.shell, &data.shell) {
                 (Some(a), Some(b)) => Arc::ptr_eq(a, b),
                 (a, b) => a.is_none() && b.is_none(),
@@ -256,6 +393,20 @@ impl Palette {
     }
 
     fn build(&self, typed: &str) -> Vec<Group> {
+        self.with_source(|source| {
+            let mut groups = items::groups(source, self.page, typed, self.unfolded);
+            if let Some((query, matches)) = &self.messages
+                && self.page == Page::Root
+                && *query == message_query(typed)
+            {
+                let found = items::message_group(source, query, matches, &groups);
+                groups.extend(found);
+            }
+            groups
+        })
+    }
+
+    fn with_source<T>(&self, read: impl FnOnce(Source<'_>) -> T) -> T {
         let snapshot = self
             .data
             .shell
@@ -288,16 +439,14 @@ impl Palette {
             can_pin: capable("projectOrganization") && self.data.can_operate,
             now_ms,
             sources: self.fixed.is_none().then_some(&self.data.sources),
+            conversations: &self.conversations,
+            themes: &self.themes,
+            profiles: &self.profiles,
+            settings: Availability::from_config(config),
+            without_project: self.data.without_project,
+            prompt_links: (self.links.0.as_deref(), self.links.1.as_deref()),
         };
-        let mut groups = items::groups(source, self.page, typed, self.expanded);
-        if let Some((query, matches)) = &self.messages
-            && self.page == Page::Root
-            && *query == message_query(typed)
-        {
-            let found = items::message_group(source, query, matches, &groups);
-            groups.extend(found);
-        }
-        groups
+        read(source)
     }
 
     /// Asks the server for matches in messages, once typing rests.
@@ -306,11 +455,12 @@ impl Palette {
         let is_word = query
             .split_whitespace()
             .any(|word| word.chars().count() >= 3);
-        self.search = None;
+        self.search = MessageSearch::default();
         if self.fixed.is_some() || self.page != Page::Root || !is_word {
             return;
         }
-        self.search = Some(cx.spawn(async move |this, cx| {
+        self.search.waiting = 1;
+        self.search._task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(TYPING_REST).await;
             let _ = this.update(cx, |this, cx| {
                 let payload = json!({ "query": query, "limit": 50 });
@@ -321,6 +471,7 @@ impl Palette {
                     environments.push(None);
                 }
                 this.messages = None;
+                this.search.waiting = environments.len();
                 for environment in environments {
                     let (query, payload) = (query.clone(), payload.clone());
                     live::call_in(cx, environment, SEARCH_THREADS, payload, {
@@ -333,9 +484,13 @@ impl Palette {
                             if message_query(&this.input.read(cx).value()) != query {
                                 return;
                             }
+                            this.search.waiting = this.search.waiting.saturating_sub(1);
                             let Some(matches) = matches else {
+                                this.search.failed = true;
+                                cx.notify();
                                 return;
                             };
+                            this.search.answered = true;
                             match &mut this.messages {
                                 Some((asked, held)) if *asked == query => held.extend(matches),
                                 _ => this.messages = Some((query, matches)),
@@ -414,7 +569,7 @@ impl Palette {
         self.highlighted = 0;
         let placeholder = match page {
             Page::Root => strings::PLACEHOLDER,
-            Page::NewThreadIn => strings::SEARCH,
+            _ => strings::SEARCH,
         };
         self.input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, window, cx);
@@ -425,14 +580,97 @@ impl Palette {
     }
 
     fn activate(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(run) = self.item(index).map(|item| item.run.clone()) else {
-            return;
-        };
+        if let Some(run) = self.item(index).map(|item| item.run.clone()) {
+            self.run(run, window, cx);
+        }
+    }
+
+    fn run(&mut self, run: Run, window: &mut Window, cx: &mut Context<Self>) {
         match run {
             Run::OpenPage(page) => self.show_page(page, window, cx),
             Run::ToggleActions => {
-                self.expanded = !self.expanded;
+                self.unfolded.actions = !self.unfolded.actions;
                 self.rebuild(cx);
+            }
+            Run::ShowAll => {
+                self.unfolded.conversations = true;
+                self.rebuild(cx);
+            }
+            Run::OpenThread {
+                path,
+                thread,
+                updated_at,
+            } => {
+                self.tell_pick(&thread, updated_at, cx);
+                window.close_dialog(cx);
+                crate::shell::navigate(path, cx);
+            }
+            Run::OpenConversation { project, path } => {
+                window.close_dialog(cx);
+                let workspace = Workspace::shared(cx);
+                workspace.update(cx, |it, cx| it.select_project(&project, cx));
+                crate::shell::navigate(path, cx);
+            }
+            Run::WithoutProject => {
+                window.close_dialog(cx);
+                crate::shell::start_without_project(window, cx);
+            }
+            Run::AsProfile {
+                path,
+                project,
+                profile,
+            } => {
+                window.close_dialog(cx);
+                crate::shell::navigate(path, cx);
+                // After the page has changed, so that the box of the old one does not take it.
+                cx.defer(move |cx| profile::ask(project, profile, cx));
+            }
+            Run::Theme(id) => {
+                let library = Library::read(cx);
+                let changes = match id.as_deref().and_then(|id| library.find(id)) {
+                    Some(theme) => library.choose_card(theme),
+                    None => library.choose_standard(),
+                };
+                if themes::save(&changes, cx).is_err() {
+                    let note = Notification::error(strings::THEME_SAVE_FAILED);
+                    window.push_notification(note, cx);
+                }
+                window.close_dialog(cx);
+            }
+            Run::Look(look) => {
+                choose_look(look, window, cx);
+                window.close_dialog(cx);
+            }
+            Run::ThemeEditor => {
+                window.close_dialog(cx);
+                window.defer(cx, themes::toggle_editor);
+            }
+            Run::Reload => {
+                window.close_dialog(cx);
+                crate::shell::perform(crate::shell::titlebar::MenuAction::Reload, cx);
+            }
+            Run::RestartSession {
+                thread,
+                instance,
+                folder,
+            } => {
+                self.restart_session(thread, instance, folder, window, cx);
+                window.close_dialog(cx);
+            }
+            Run::LinkPullRequest { thread, identity } => {
+                window.close_dialog(cx);
+                window.defer(cx, move |window, cx| {
+                    open_link_dialog(thread, identity, window, cx);
+                });
+            }
+            Run::LinkedItems => {
+                window.close_dialog(cx);
+                let event = ThreadEvent::OpenPanel(PanelTab::Related);
+                crate::shell::tell_thread(event, window, cx);
+            }
+            Run::Command(command) => {
+                window.close_dialog(cx);
+                crate::shell::tell_thread(ThreadEvent::Command(command), window, cx);
             }
             Run::Navigate(path) => {
                 window.close_dialog(cx);
@@ -461,9 +699,11 @@ impl Palette {
             Run::FindMessage {
                 path,
                 thread,
+                updated_at,
                 query,
                 entry,
             } => {
+                self.tell_pick(&thread, updated_at, cx);
                 window.close_dialog(cx);
                 // After the palette has given the focus back, or it would take it again.
                 window.defer(cx, move |_, cx| {
@@ -477,6 +717,8 @@ impl Palette {
                 crate::shell::tell_thread(event, window, cx);
             }
             Run::Search(mode) => {
+                let typed = self.input.read(cx).value().to_string();
+                cx.set_global(Left(typed));
                 window.close_dialog(cx);
                 crate::shell::open_search(mode, window, cx);
             }
@@ -493,6 +735,68 @@ impl Palette {
                 window.close_dialog(cx);
             }
         }
+    }
+
+    /// Tells the server that a search led to the thread, so that it ranks first for the same words.
+    fn tell_pick(&self, thread: &str, updated_at: Option<String>, cx: &mut Context<Self>) {
+        let typed = self.input.read(cx).value();
+        let query = picked_query(&typed);
+        let Some(updated_at) = updated_at else {
+            return;
+        };
+        if self.page != Page::Root
+            || query.is_empty()
+            || typed.trim_start().starts_with('>')
+            || thread_of(&self.route) == Some(thread)
+            || !visits::claim(thread, cx)
+        {
+            return;
+        }
+        let environment = self.data.sources.environment_of(thread).map(str::to_owned);
+        let command = json!({
+            "type": "thread.visit",
+            "threadId": thread,
+            "visitedAt": updated_at,
+            "opened": true,
+            "searchQuery": query,
+        });
+        dispatch_in(cx, environment, command, |_: &mut Self, _, _| {});
+    }
+
+    fn restart_session(
+        &self,
+        thread: String,
+        instance: Option<String>,
+        folder: Option<String>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = window.window_handle();
+        let environment = self.data.sources.environment_of(&thread);
+        let environment = environment.map(str::to_owned);
+        // The palette closes at once; holding it keeps the next step from being dropped.
+        let palette = cx.entity();
+        detach_sessions_in(cx, environment.clone(), thread, move |_: &mut Self, cx| {
+            let note = Notification::info(strings::SESSION_RESTARTS_DETAIL)
+                .title(strings::SESSION_RESTARTS);
+            notify(handle, note, cx);
+            let Some(instance) = instance else { return };
+            let mut payload = json!({ "instanceId": instance, "fresh": true });
+            if let Some(folder) = folder {
+                payload["cwd"] = folder.into();
+            }
+            // Reads the skills and commands again that the new session will have.
+            let method = "server.refreshProviders";
+            live::call_in(
+                cx,
+                environment,
+                method,
+                payload,
+                move |_: &mut Self, _, _| {
+                    drop(palette);
+                },
+            );
+        });
     }
 
     fn pin(&self, project_id: String, pinned: bool, window: &Window, cx: &mut Context<Self>) {
@@ -536,15 +840,40 @@ impl Palette {
             platform: held.platform,
         };
         let keymap = shortcuts::keymap(cx);
-        let command = keymap.command_for(
-            &event.keystroke.key,
-            modifiers,
-            ShortcutContext::default(),
-            cfg!(target_os = "macos"),
-        );
-        if command == Some("commandPalette.toggle") {
+        let context = ShortcutContext {
+            is_desktop: true,
+            ..ShortcutContext::default()
+        };
+        let mac = cfg!(target_os = "macos");
+        let command = keymap.command_for(&event.keystroke.key, modifiers, context, mac);
+        let Some(command) = command else { return };
+        if command == "commandPalette.toggle" {
             cx.stop_propagation();
             window.close_dialog(cx);
+            return;
+        }
+        let pin = self
+            .item(self.highlighted)
+            .and_then(|item| item.pin.clone());
+        if let Some((project, pinned)) = pin.filter(|_| command == "thread.pin") {
+            cx.stop_propagation();
+            self.pin(project, !pinned, window, cx);
+            return;
+        }
+        // The keys of a row, listed or not, do what the row does.
+        let with_keys = |groups: &[Group]| {
+            let mut items = groups.iter().flat_map(|group| &group.items);
+            let item = items.find(|item| item.shortcut == Some(command));
+            item.map(|item| item.run.clone())
+        };
+        let run = with_keys(&self.groups).or_else(|| {
+            let actions = self
+                .with_source(|source| items::groups(source, Page::Root, ">", Unfolded::default()));
+            with_keys(&actions)
+        });
+        if let Some(run) = run {
+            cx.stop_propagation();
+            self.run(run, window, cx);
         }
     }
 
@@ -577,11 +906,7 @@ impl Palette {
     fn draw_item(&self, index: usize, item: &Item, cx: &mut Context<Self>) -> AnyElement {
         let theme = &self.theme;
         let highlighted = index == self.highlighted;
-        let height = if item.description.is_some() {
-            TALL_ROW_HEIGHT
-        } else {
-            ROW_HEIGHT
-        };
+        let height = row_height(item);
         let muted = theme.colors.muted_foreground;
         let shortcut = item
             .shortcut
@@ -608,17 +933,39 @@ impl Palette {
                 }
             }))
             .on_click(cx.listener(move |this, _, window, cx| this.activate(index, window, cx)))
-            .child(
-                Icon::new(item.icon)
-                    .size_4()
-                    .flex_shrink_0()
-                    .text_color(theme.colors.icon_muted),
-            )
+            .child(self.draw_face(item))
             .child(
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_sm().truncate().child(item.title.clone()))
+                    .child(
+                        h_flex()
+                            .min_w_0()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .text_sm()
+                                    .truncate()
+                                    .child(item.title.clone()),
+                            )
+                            .children(item.context.clone().map(|context| {
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .truncate()
+                                    .child(context)
+                            })),
+                    )
+                    .children(item.excerpt.as_ref().map(|excerpt| {
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .truncate()
+                            .child(excerpt_text(excerpt, theme))
+                    }))
                     .children(item.description.clone().map(|description| {
                         div()
                             .text_xs()
@@ -627,6 +974,44 @@ impl Palette {
                             .child(description)
                     })),
             )
+            .children(item.status.clone().map(|(label, tone)| {
+                let color = tone.color(theme);
+                h_flex()
+                    .flex_shrink_0()
+                    .gap_1()
+                    .text_xs()
+                    .text_color(color)
+                    .child(div().size_1p5().rounded_full().bg(color))
+                    .child(label)
+            }))
+            .children(item.tail.clone().map(|tail| {
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tail)
+            }))
+            .children(item.pin.clone().map(|(project, pinned)| {
+                let (label, icon) = if pinned {
+                    (strings::UNPIN, IconName::PinOff)
+                } else {
+                    (strings::PIN, IconName::Pin)
+                };
+                let label = label.replace("{name}", &item.title);
+                div()
+                    .when(!highlighted && !pinned, |it| it.invisible())
+                    .child(
+                        IconButton::new(SharedString::from(format!("pin-{project}")), icon)
+                            .label(label.clone())
+                            .tooltip(label)
+                            .variant(ButtonVariant::GhostMuted)
+                            .size(ButtonSize::IconXs)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.pin(project.clone(), !pinned, window, cx);
+                            })),
+                    )
+            }))
             .children(item.time.clone().map(|time| {
                 div()
                     .flex_shrink_0()
@@ -652,6 +1037,45 @@ impl Palette {
             .into_any_element()
     }
 
+    fn draw_face(&self, item: &Item) -> AnyElement {
+        let theme = &self.theme;
+        let emoji = match &item.face {
+            Some(Face::Agent { color, avatar: own }) => {
+                let own = own.as_deref();
+                return avatar(&item.title, color, own, AvatarSize::Xs, false, theme);
+            }
+            Some(Face::Emoji(emoji)) => Some(emoji.clone()),
+            None => None,
+        };
+        let icon = div().size_4().flex().items_center().justify_center();
+        match emoji {
+            Some(emoji) => icon.flex_shrink_0().text_sm().child(emoji),
+            None => icon.flex_shrink_0().child(
+                Icon::new(item.icon)
+                    .size_4()
+                    .text_color(theme.colors.icon_muted),
+            ),
+        }
+        .into_any_element()
+    }
+
+    /// What the search of the messages is doing, under the rows.
+    fn message_status(&self) -> Option<AnyElement> {
+        let row = h_flex()
+            .px_4()
+            .pb_2()
+            .gap_2()
+            .text_xs()
+            .text_color(self.theme.colors.muted_foreground);
+        if self.search.waiting > 0 {
+            let spinner = Spinner::new("palette-messages");
+            let row = row.child(spinner).child(strings::SEARCHING_MESSAGES);
+            return Some(row.into_any_element());
+        }
+        let failed = self.search.failed && !self.search.answered;
+        failed.then(|| row.child(strings::MESSAGE_SEARCH_FAILED).into_any_element())
+    }
+
     /// The height of the rows, up to what the panel has room for.
     fn list_height(&self, window: &Window) -> Pixels {
         let rows: f32 = self
@@ -660,16 +1084,9 @@ impl Palette {
             .map(|line| match line {
                 Line::Label(_) => LABEL_HEIGHT,
                 Line::Item(group, item) => {
-                    let described = self
-                        .groups
-                        .get(*group)
-                        .and_then(|group| group.items.get(*item))
-                        .is_some_and(|item| item.description.is_some());
-                    if described {
-                        TALL_ROW_HEIGHT
-                    } else {
-                        ROW_HEIGHT
-                    }
+                    let group = self.groups.get(*group);
+                    let item = group.and_then(|group| group.items.get(*item));
+                    item.map_or(ROW_HEIGHT, row_height)
                 }
             })
             .sum();
@@ -744,6 +1161,10 @@ impl Palette {
             .child(hint(
                 vec![arrow(IconName::ArrowUp), arrow(IconName::ArrowDown)],
                 strings::NAVIGATE,
+            ))
+            .child(hint(
+                vec![key(strings::ENTER).into_any_element()],
+                strings::SELECT,
             ))
             .when(self.page != Page::Root, |footer| {
                 footer.child(hint(
@@ -847,6 +1268,56 @@ impl Render for Palette {
                     )
                     .into_any_element()
             })
+            .children(self.message_status())
             .child(self.footer())
+    }
+}
+
+fn row_height(item: &Item) -> f32 {
+    if item.description.is_some() || item.excerpt.is_some() {
+        TALL_ROW_HEIGHT
+    } else {
+        ROW_HEIGHT
+    }
+}
+
+fn excerpt_text(excerpt: &Excerpt, theme: &Theme) -> StyledText {
+    let mut text = String::new();
+    if let Some(label) = &excerpt.label {
+        text = format!("{label}: ");
+    }
+    let mut lit = Vec::new();
+    for part in split_search_text(&excerpt.text, &excerpt.ranges) {
+        let start = text.len();
+        // A line break would end the row's one line.
+        text.push_str(&part.text.replace(['\n', '\r'], " "));
+        if part.highlighted {
+            let style = HighlightStyle {
+                color: Some(theme.colors.foreground),
+                font_weight: Some(FontWeight::MEDIUM),
+                ..HighlightStyle::default()
+            };
+            lit.push((start..text.len(), style));
+        }
+    }
+    StyledText::new(text).with_highlights(lit)
+}
+
+fn choose_look(look: usize, window: &mut Window, cx: &mut App) -> bool {
+    let library = Library::read(cx);
+    let saved = themes::save(&library.choose_look(look), cx).is_ok();
+    if !saved {
+        let note = Notification::error(strings::THEME_SAVE_FAILED);
+        window.push_notification(note, cx);
+    }
+    saved
+}
+
+/// Takes the next look, as the key for it does.
+pub fn next_look(window: &mut Window, cx: &mut App) {
+    let next = (Library::read(cx).look() + 1) % Library::LOOKS.len();
+    if choose_look(next, window, cx) {
+        let told = strings::APPEARANCE_NOW.replace("{appearance}", Library::LOOKS[next]);
+        window.push_notification(Notification::info(told), cx);
     }
 }

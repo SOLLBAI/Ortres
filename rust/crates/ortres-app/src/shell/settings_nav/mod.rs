@@ -1,7 +1,7 @@
 //! Settings as the web draws it: a sheet over the app with its own sidebar, a breadcrumb and a
 //! close button (`SettingsSidebarNav.tsx` and the settings route layout).
 
-mod model;
+pub mod model;
 mod restore;
 pub mod strings;
 #[cfg(test)]

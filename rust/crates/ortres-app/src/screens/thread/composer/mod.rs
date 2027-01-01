@@ -10,7 +10,7 @@ pub mod menu;
 pub mod model;
 mod new_thread;
 pub mod popup;
-mod profile;
+pub mod profile;
 #[cfg(any(test, feature = "shots"))]
 pub mod recorded;
 pub mod reply;

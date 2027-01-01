@@ -169,6 +169,34 @@ impl Library {
         }
     }
 
+    /// Every theme, the built-in ones first.
+    pub fn all(&self) -> impl Iterator<Item = &Definition> {
+        built_in().iter().chain(&self.custom).chain(&self.published)
+    }
+
+    /// `APPEARANCE_OPTIONS`.
+    pub const LOOKS: [&'static str; 4] = ["System", "Light", "Dark", "OLED"];
+
+    /// Which of [`Self::LOOKS`] is in use.
+    pub fn look(&self) -> usize {
+        match (self.mode(), self.dark_style()) {
+            (Mode::System, _) => 0,
+            (Mode::Only(Appearance::Light), _) => 1,
+            (Mode::Only(Appearance::Dark), DarkStyle::Gray) => 2,
+            (Mode::Only(Appearance::Dark), DarkStyle::Oled) => 3,
+        }
+    }
+
+    pub fn choose_look(&self, look: usize) -> Vec<Change> {
+        let (mode, style) = match look {
+            0 => (Mode::System, None),
+            1 => (Mode::Only(Appearance::Light), None),
+            2 => (Mode::Only(Appearance::Dark), Some("gray")),
+            _ => (Mode::Only(Appearance::Dark), Some("oled")),
+        };
+        self.choose_mode(mode, style)
+    }
+
     pub fn active(&self) -> Option<&Definition> {
         self.owner(self.appearance())
     }

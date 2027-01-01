@@ -72,7 +72,7 @@ pub enum Tone {
 }
 
 impl Tone {
-    pub(super) fn color(self, theme: &Theme) -> Hsla {
+    pub fn color(self, theme: &Theme) -> Hsla {
         let colors = &theme.colors;
         match self {
             Self::Muted => colors.sidebar_muted_foreground,
@@ -84,6 +84,23 @@ impl Tone {
             Self::Success => colors.success_foreground,
         }
     }
+}
+
+/// What a thread is doing, in a word; `None` at rest.
+pub fn status_label(status: Status, unread: bool) -> Option<(String, Tone)> {
+    let (label, tone) = match status {
+        Status::Preparing => (strings::SETTING_UP, Tone::Info),
+        Status::Working => (strings::WORKING, Tone::Info),
+        Status::Waiting => (strings::WAITING, Tone::Muted),
+        Status::Approval => (strings::APPROVAL, Tone::Warning),
+        Status::Input => (strings::INPUT, Tone::Info),
+        Status::Request => (strings::REQUEST, Tone::Guest),
+        Status::Limited => (strings::LIMITED, Tone::Warning),
+        Status::Failed => (strings::FAILED, Tone::Error),
+        Status::Ready if unread => (strings::DONE, Tone::Success),
+        Status::Ready => return None,
+    };
+    Some((label.to_owned(), tone))
 }
 
 /// The end of a row: when it wakes, what it is doing, or how old it is.

@@ -41,7 +41,12 @@ const FILE_LIST_HEIGHT: Pixels = px(289.);
 #[derive(Clone, Debug, PartialEq)]
 pub enum SearchEvent {
     Closed,
-    Open { path: String, line: Option<u32> },
+    /// Back to the palette it belongs to.
+    Back,
+    Open {
+        path: String,
+        line: Option<u32>,
+    },
 }
 
 /// A row of the content results.
@@ -193,7 +198,8 @@ impl SearchScreen {
                         line: line_number,
                     });
                 }
-                SearchAction::Close | SearchAction::Back => closed = true,
+                SearchAction::Close => closed = true,
+                SearchAction::Back => cx.emit(SearchEvent::Back),
             }
         }
         if closed {
