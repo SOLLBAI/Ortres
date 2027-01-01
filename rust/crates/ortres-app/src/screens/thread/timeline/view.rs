@@ -27,6 +27,7 @@ use super::rewind::{Restore, Rewinding, Targets};
 use super::rows::{Edit, RowKind, Rows, TimelineRow};
 use super::texts::Texts;
 use super::tools::detail::{Fetch, Fetched};
+use super::tools::light;
 use super::visits::Visits;
 use super::words::I18n;
 use super::{status, strings};
@@ -88,7 +89,7 @@ pub struct TimelineView {
     unreachable: Option<String>,
     pub(super) clock: Clock,
     /// The time that recorded messages are read at; else now.
-    now: Option<i64>,
+    pub(super) now: Option<i64>,
     pub(super) texts: Texts,
     pub(super) markdown: (MarkdownExtensions, MarkdownOptions),
     pub(super) details: HashMap<Fetch, Fetched>,
@@ -121,6 +122,10 @@ pub struct TimelineView {
     sync_wait: Option<Task<()>>,
     /// Moves the time on the row that says how long the agent works.
     timer: Option<Task<()>>,
+    /// The light on what the agent does now may move (`tools/light.rs`).
+    pub(super) moves: bool,
+    /// Draws the next step of that light.
+    pub(super) light: Option<Task<()>>,
     /// What the mouse went down on, and where, until it comes up.
     pub(super) pressed: Option<(String, Point<Pixels>)>,
     /// The step that was just opened and not drawn yet.
@@ -233,6 +238,8 @@ impl TimelineView {
             sync_status: None,
             sync_wait: None,
             timer: None,
+            moves: false,
+            light: None,
             pressed: None,
             just_opened: None,
         };
@@ -360,6 +367,24 @@ impl TimelineView {
                         return;
                     }
                 }
+            }));
+        }
+    }
+
+    /// Moves the light on while a line that has it is on screen. Called after each draw, so it
+    /// ends by itself once the page or the window is no longer drawn.
+    pub(super) fn follow_light(&mut self, cx: &mut Context<Self>) {
+        if !self.moves || self.light.is_some() {
+            return;
+        }
+        let shown = self.rows.items.get(self.visible_rows()).unwrap_or_default();
+        if shown.iter().any(TimelineRow::is_busy) {
+            self.light = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(light::STEP).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.light = None;
+                    cx.notify();
+                });
             }));
         }
     }

@@ -7,6 +7,7 @@ pub mod draw;
 pub mod groups;
 pub mod icon;
 pub mod labels;
+pub(super) mod light;
 mod live_thought;
 mod pull_request_url;
 mod sentences;
