@@ -26,9 +26,9 @@ use ortres_client::connection::RpcError;
 use ortres_shared::changed_file_kind::is_test_changed_file;
 use serde_json::{Value, json};
 
-use super::detail::PullRequestScreen;
 use super::detail::model::{Detail, Reference, counted, host_label, readable_failure, short_sha};
 use super::detail::parts::{hinted, icon};
+use super::detail::{PullRequestScreen, now_ms};
 use crate::data::{Data, DataError};
 use crate::live;
 use crate::screens::thread::panel::diff::comment::Comment;
@@ -149,8 +149,10 @@ fn takes_one_comment(detail: &Detail) -> bool {
         && detail.viewer_permissions.comment
 }
 
+/// A number no comment had before: another page may still show one that is gone.
 fn next_id(comments: &[PendingComment]) -> u64 {
-    comments.iter().map(|it| it.id).max().unwrap_or_default() + 1
+    let after = comments.iter().map(|it| it.id).max().unwrap_or_default() + 1;
+    after.max(u64::try_from(now_ms()).unwrap_or_default())
 }
 
 /// A review that is only this comment, which is how the hosts take a single one.
