@@ -266,6 +266,31 @@ fn parse_duration_input(input: &Value) -> Option<f64> {
 /// `durationOf`: the milliseconds of a duration input, or an error with the value and a readable
 /// example. As in TypeScript they may be negative, a fraction or infinite.
 pub fn duration_of(what: &str, input: &Value) -> Result<f64, String> {
+    // The fields of a duration object, largest first. Effect skips a field it does not know, so
+    // `{ minute: 5 }` would read as no time at all.
+    const DURATION_FIELDS: [&str; 8] = [
+        "weeks",
+        "days",
+        "hours",
+        "minutes",
+        "seconds",
+        "milliseconds",
+        "microseconds",
+        "nanoseconds",
+    ];
+    if let Value::Object(object) = input {
+        check_options(what, Some(input), &DURATION_FIELDS)?;
+        if object.is_empty() {
+            let allowed: Vec<String> = DURATION_FIELDS
+                .iter()
+                .map(|key| (*key).to_owned())
+                .collect();
+            return Err(format!(
+                "{what} does not name a duration unit. It takes {}.",
+                listed(&allowed)
+            ));
+        }
+    }
     parse_duration_input(input).ok_or_else(|| unreadable(what, input))
 }
 
@@ -408,9 +433,9 @@ mod tests {
         (r#"["1",5]"#, "refused"),
         (r#"[null,1]"#, "refused"),
         (r#"[true,1]"#, "refused"),
-        (r#"{}"#, "0"),
-        (r#"{"a":1}"#, "0"),
-        (r#"{"Hours":2}"#, "0"),
+        (r#"{}"#, "refused"),
+        (r#"{"a":1}"#, "refused"),
+        (r#"{"Hours":2}"#, "refused"),
         (r#"{"seconds":1}"#, "1000"),
         (r#"{"seconds":0}"#, "0"),
         (r#"{"seconds":null}"#, "0"),
@@ -419,7 +444,7 @@ mod tests {
             r#"{"weeks":1,"days":1,"hours":1,"minutes":1,"seconds":1,"milliseconds":1,"microseconds":1,"nanoseconds":1}"#,
             "694861001.001001",
         ),
-        (r#"{"hours":2,"extra":"x"}"#, "7200000"),
+        (r#"{"hours":2,"extra":"x"}"#, "refused"),
         (r#"{"hours":1.1}"#, "3960000"),
         (r#"{"seconds":0.1}"#, "100"),
         (r#"{"milliseconds":0.5}"#, "0.5"),
@@ -493,6 +518,19 @@ mod tests {
         assert_eq!(
             duration_of("every", &json!([1e300])).unwrap_err(),
             "every cannot read [1e+300] as a duration. Write one such as \"5 minutes\"."
+        );
+    }
+
+    #[test]
+    fn refuses_duration_objects_with_unknown_units_and_names_the_units() {
+        assert_eq!(
+            duration_of("every", &json!({"minute": 5})).unwrap_err(),
+            "every does not take `minute`. It takes `weeks`, `days`, `hours`, `minutes`, `seconds`, `milliseconds`, `microseconds`, `nanoseconds`."
+        );
+        assert_eq!(duration_of("every", &json!({"minutes": 5})), Ok(300_000.0));
+        assert_eq!(
+            duration_of("every", &json!({})).unwrap_err(),
+            "every does not name a duration unit. It takes `weeks`, `days`, `hours`, `minutes`, `seconds`, `milliseconds`, `microseconds`, `nanoseconds`."
         );
     }
 
