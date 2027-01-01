@@ -1196,6 +1196,7 @@ async fn make_state(
                 Box::pin(async move { profiles.service().await })
             }),
             fetch: marketplace::manager::connection_test::fetch(),
+            fetch_stats: marketplace::stats::fetch(),
             node: Some(vcs.node().clone()),
         });
     inference::local_engine_manager::LOCAL_ENGINES.get_or_init(|| {

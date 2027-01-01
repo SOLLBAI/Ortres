@@ -13,7 +13,7 @@ use super::connection_test::mcp_request_headers;
 use super::{MarketplaceFailure, is_plain_key};
 use crate::agent_assets::skill_library::{SKILL_FILE_NAME, sync_skills_to_directory};
 use crate::marketplace::{INHERITED, Marketplace, STATE_FILE_NAME, read_installations};
-use crate::marketplace::{to_installation, with_installation};
+use crate::marketplace::{stats, to_installation, with_installation};
 use crate::methods::HandBack;
 use crate::provider::unavailable_provider_snapshot::now_iso;
 
@@ -186,6 +186,10 @@ impl Library {
         self.root.join("mcp.json")
     }
 
+    pub(super) fn stats_file(&self) -> PathBuf {
+        stats::file_in(&self.data_directory)
+    }
+
     fn state_file(&self) -> PathBuf {
         self.root.join(STATE_FILE_NAME)
     }
@@ -224,7 +228,7 @@ impl Library {
 
     /// `makeSnapshot`.
     pub(super) fn snapshot(&self, state: &Map<String, Value>) -> Outcome<Value> {
-        let items = (self.catalog()?.iter())
+        let mut items = (self.catalog()?.iter())
             .map(|item| with_installation(item, state))
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| {
@@ -234,6 +238,7 @@ impl Library {
                     MarketplaceFailure::HandBack(HandBack::Unsupported)
                 }
             })?;
+        stats::add_to(&mut items, &self.stats_file());
         Ok(json!({
             "items": items,
             "libraryPath": self.marketplace.library_dir,

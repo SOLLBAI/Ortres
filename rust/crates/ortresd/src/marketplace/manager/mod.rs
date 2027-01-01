@@ -13,7 +13,7 @@ pub mod rpc;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use futures::StreamExt;
 use futures::future::BoxFuture;
@@ -23,6 +23,7 @@ use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value, json};
 use tokio::sync::watch;
 
+use super::stats::{FetchStats, Refresh};
 use super::{INHERITED, Marketplace};
 use crate::agent_profiles::agent_profile_service::{
     AgentProfileError, AgentProfileFields, AgentProfileService,
@@ -114,6 +115,7 @@ pub struct MarketplaceServices {
     pub secrets_directory: PathBuf,
     pub agent_profiles: GetAgentProfiles,
     pub fetch: Fetch,
+    pub fetch_stats: FetchStats,
     /// Node, when it runs beside this server and writes the same library.
     pub node: Option<Arc<NodeCalls>>,
 }
@@ -124,6 +126,8 @@ pub struct MarketplaceManager {
     secrets_directory: PathBuf,
     agent_profiles: GetAgentProfiles,
     fetch: Fetch,
+    fetch_stats: FetchStats,
+    stats: Refresh,
     node: Option<Arc<NodeCalls>>,
     changes: Arc<watch::Sender<Option<Value>>>,
     watcher: OnceLock<AbortOnDrop>,
@@ -283,6 +287,7 @@ pub fn layer(services: MarketplaceServices) -> Arc<MarketplaceManager> {
         secrets_directory,
         agent_profiles,
         fetch,
+        fetch_stats,
         node,
     } = services;
     let root = PathBuf::from(&marketplace.library_dir);
@@ -304,6 +309,8 @@ pub fn layer(services: MarketplaceServices) -> Arc<MarketplaceManager> {
         secrets_directory,
         agent_profiles,
         fetch,
+        fetch_stats,
+        stats: Refresh::default(),
         node,
         changes: Arc::new(watch::Sender::new(None)),
         watcher: OnceLock::new(),
@@ -1073,6 +1080,22 @@ impl MarketplaceManager {
         });
     }
 
+    /// Brings the star counts up to date in the background, and shows them to who is subscribed.
+    fn refresh_stats(self: &Arc<Self>) {
+        let manager = Arc::clone(self);
+        tokio::spawn(async move {
+            let Ok(file) = manager.library().map(Library::stats_file) else {
+                return;
+            };
+            let fetch = Arc::clone(&manager.fetch_stats);
+            if manager.stats.run(file, fetch, SystemTime::now()).await
+                && let Ok(snapshot) = manager.list().await
+            {
+                manager.changes.send_replace(Some(snapshot));
+            }
+        });
+    }
+
     /// `streamChanges`: the current snapshot, then one per change to the state file or library.
     pub fn stream_changes(self: &Arc<Self>) -> BoxStream<'static, Outcome<Value>> {
         let manager = Arc::clone(self);
@@ -1081,6 +1104,7 @@ impl MarketplaceManager {
             manager.watch_library(library);
             let mut changes = manager.changes.subscribe();
             changes.mark_unchanged();
+            manager.refresh_stats();
             let first = manager.read(|library| {
                 library.snapshot(&match library.read_state() {
                     Err(MarketplaceFailure::HandBack(HandBack::Io)) => Map::new(),

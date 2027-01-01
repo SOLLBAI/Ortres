@@ -211,6 +211,7 @@ impl MarketplaceView {
 
     fn show(&mut self, snapshot: Value) {
         self.state.items = server::items(&snapshot);
+        self.state.now_ms = crate::live::commands::now_ms();
         self.state.catalog = CatalogLoad::Ready;
         self.snapshot = snapshot;
     }
