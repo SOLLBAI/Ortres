@@ -324,6 +324,7 @@ impl World {
             settings: host,
             hosts: Arc::clone(&runtime.stores.change_request_hosts),
             now_ms: Arc::new(|| AT_MS),
+            shell_reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         };
         Self { runtime, service }
     }
@@ -600,6 +601,45 @@ async fn a_thread_list_filters_pages_and_names_its_project() {
         .list_threads(&scope(None), ThreadListInput::default())
         .await;
     assert_eq!(failed(outside).0, "target_required");
+}
+
+#[tokio::test]
+async fn a_status_filtered_list_builds_only_the_page_shells() {
+    let world = World::new().await;
+    for index in 0..15 {
+        world
+            .thread(
+                &format!("idle-{index}"),
+                &format!("Idle {index}"),
+                "full-access",
+            )
+            .await;
+    }
+    world
+        .service
+        .shell_reads
+        .store(0, std::sync::atomic::Ordering::Relaxed);
+    let input = ThreadListInput::decode(&arguments(json!({
+        "allProjects": true,
+        "statuses": ["idle"],
+        "limit": 5,
+    })))
+    .unwrap();
+    let page = world
+        .service
+        .list_threads(&scope(None), input)
+        .await
+        .unwrap();
+    assert_eq!(page["total"], 15);
+    assert_eq!(page["threads"].as_array().unwrap().len(), 5);
+    assert_eq!(page["nextCursor"], 5);
+    assert_eq!(
+        world
+            .service
+            .shell_reads
+            .load(std::sync::atomic::Ordering::Relaxed),
+        5
+    );
 }
 
 #[tokio::test]

@@ -192,6 +192,8 @@ pub struct OrchestratorMcpService {
     pub settings: Arc<dyn RunExecutionServerSettings>,
     pub hosts: Arc<dyn ChangeRequestHosts + Send + Sync>,
     pub now_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// Shells requested by list lookups; a page must not read every thread.
+    pub(crate) shell_reads: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// What `loadCaller` answers. A client from outside has no `parent`.
@@ -308,6 +310,7 @@ impl OrchestratorMcpService {
             settings: Arc::new(NodeServerSettings(node)),
             hosts: Arc::clone(&running.runtime.stores.change_request_hosts),
             now_ms: Arc::new(crate::owned_tables::now_millis),
+            shell_reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
