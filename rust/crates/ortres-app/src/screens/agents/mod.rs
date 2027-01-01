@@ -3,6 +3,7 @@
 
 pub mod canvas;
 pub mod chat;
+mod columns;
 mod confirm;
 pub mod edit;
 mod fields;
@@ -37,6 +38,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
+use self::columns::{Columns, Side};
 use self::confirm::{Answer, Confirm};
 use self::kit::{AvatarSize, Notice};
 use self::list::Filter;
@@ -45,6 +47,7 @@ use self::toast::PageToast;
 use self::workspace::document::{self as document, Status, flag, list as items, some_text, text};
 use self::workspace::{Conversation, PageEvent, Workspace, cards, edits};
 use crate::live::Live;
+use crate::shell::layout::RAIL_WIDTH;
 use crate::shell::{Kept, Shell};
 use crate::theme::Theme;
 use crate::ui::{
@@ -131,6 +134,12 @@ pub struct AgentsPage {
     confirm: Option<Entity<Confirm>>,
     toast: Entity<PageToast>,
     tick: Option<Task<()>>,
+    columns: Columns,
+    /// Of this page when it was drawn last.
+    page_width: f32,
+    /// The panel is open beside the conversation, not over it.
+    panel_beside: bool,
+    saving: Option<Task<()>>,
     _follow: [Subscription; 4],
 }
 
@@ -173,6 +182,12 @@ impl AgentsPage {
             confirm: None,
             toast: cx.new(|_| PageToast::default()),
             tick: None,
+            columns: Columns::load(
+                Live::get(cx).map_or(&Value::Null, |live| live.preferences().values()),
+            ),
+            page_width: f32::from(window.viewport_size().width) - RAIL_WIDTH,
+            panel_beside: false,
+            saving: None,
             _follow: follow,
         }
     }
@@ -1070,13 +1085,48 @@ impl Render for AgentsPage {
                 .child(div().flex_1().min_h_0().flex().flex_col().children(view))
             }
         };
-        let beside = window.viewport_size().width >= PANEL_BESIDE;
         let panel = self.overview.as_ref().map(|(_, view)| view.clone());
-        page.child(self.render_list(&theme, cx))
+        let beside = window.viewport_size().width >= PANEL_BESIDE;
+        self.panel_beside = beside && panel.is_some();
+        let columns = self.columns.fit(self.page_width, self.panel_beside);
+        let view = cx.weak_entity();
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let width = f32::from(bounds.size.width);
+                cx.defer(move |cx| {
+                    let _ = view.update(cx, |this, cx| {
+                        if this.page_width != width {
+                            this.page_width = width;
+                            cx.notify();
+                        }
+                    });
+                });
+            },
+            |_, (), _, _| {},
+        );
+        page.child(measure.absolute().size_full())
+            .on_drag_move(cx.listener(|this, event, _, cx| this.drag_edge(event, cx)))
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .h_full()
+                    .w(px(columns.list))
+                    .child(self.render_list(&theme, cx))
+                    .child(self.edge(Side::List, &theme, cx)),
+            )
             .child(main)
             .when_some(panel, |page, panel| {
                 if beside {
-                    return page.child(div().flex_none().h_full().child(panel));
+                    return page.child(
+                        div()
+                            .relative()
+                            .flex_none()
+                            .h_full()
+                            .w(px(columns.panel))
+                            .child(panel)
+                            .child(self.edge(Side::Panel, &theme, cx)),
+                    );
                 }
                 page.child(
                     div()
@@ -1097,6 +1147,8 @@ impl Render for AgentsPage {
                         .top_0()
                         .bottom_0()
                         .right_0()
+                        .w(px(columns.panel))
+                        .max_w_full()
                         .occlude()
                         .shadow_xl()
                         .child(panel),
