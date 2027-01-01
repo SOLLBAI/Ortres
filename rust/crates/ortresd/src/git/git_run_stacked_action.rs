@@ -993,16 +993,34 @@ impl Action {
                 return Ok(None);
             }
         }
-        let only_selected = git.stage(None).await?;
+        let selection = git.stage(None).await?;
         const STAGED: &str = "GitVcsDriver.commit.stagedChanges";
-        let has_changes = if only_selected {
-            // Conflicts kept in the index always show, so only the selected paths count.
-            let args = [&DIFF_CACHED[..], &["--no-renames", "--name-only", "-z"]].concat();
+        let has_changes = if let Some(selection) = &selection {
+            let mut args = strings(&[
+                "commit",
+                "--dry-run",
+                "--short",
+                "--untracked-files=no",
+                "--only",
+            ]);
+            args.extend(selection.args.iter().cloned());
             let mut staged = git.command(STAGED, &args);
-            staged.max_output = MAX_OUTPUT;
-            let staged = git.run(staged).await?.stdout;
-            (staged.split('\0'))
-                .any(|file| !file.is_empty() && git.file_paths.iter().any(|path| path == file))
+            staged.stdin.clone_from(&selection.stdin);
+            staged.allow_non_zero_exit = true;
+            staged.append_truncation_marker = true;
+            let checked = git.run(staged).await?;
+            match checked.exit_code {
+                Some(0) => true,
+                Some(1) => false,
+                _ => {
+                    return Err(Stop::from(context_error(
+                        STAGED,
+                        &self.input.cwd,
+                        &args,
+                        "Failed to check staged changes.",
+                    )));
+                }
+            }
         } else {
             let mut staged = git.command(STAGED, &quiet);
             staged.allow_non_zero_exit = true;
@@ -1011,19 +1029,15 @@ impl Action {
         if !has_changes && !git.is_merging("GitVcsDriver.commit.mergeHead").await? {
             return Ok(None);
         }
-        let only = match only_selected {
-            true => Some(git.pathspecs().await?),
-            false => None,
-        };
-        self.run_commit(message, only.as_ref()).await?;
+        self.run_commit(message, selection.as_ref()).await?;
         let git = self.commit_git();
-        if let Some(only) = only {
+        if let Some(only) = &selection {
             // --only runs hooks on an index of its own, so a hook's `git add` never reaches the
             // real one.
             let args = ["reset", "--quiet", "HEAD"];
             let mut reset = git.command("GitVcsDriver.commit.syncSelectedIndex", &args);
-            reset.args.extend(only.args);
-            reset.stdin = only.stdin;
+            reset.args.extend(only.args.iter().cloned());
+            reset.stdin.clone_from(&only.stdin);
             git.run(reset).await?;
         }
         let args = ["rev-parse", "HEAD"];
