@@ -338,6 +338,15 @@ impl ThreadLaunch {
             self.dispatch_step(&setup, operation, failing, interrupt)
                 .await?;
         }
+        // The setup script and the agent must see the branch name the thread will show.
+        if let Some(rename) = &progress.branch_rename {
+            interrupt
+                .run::<_, ThreadLaunchFailure>(rename.join())
+                .await?;
+        }
+        if interrupt.is_requested() {
+            return Err(Stopped::Interrupted);
+        }
         progress.async_setup = self
             .run_setup_script(
                 preparation,
@@ -347,12 +356,6 @@ impl ThreadLaunch {
                 interrupt,
             )
             .await?;
-        // The agent must start on the branch name the thread will show.
-        if let Some(rename) = &progress.branch_rename {
-            interrupt
-                .run::<_, ThreadLaunchFailure>(rename.join())
-                .await?;
-        }
         if interrupt.is_requested() {
             return Err(Stopped::Interrupted);
         }

@@ -1,7 +1,7 @@
 //! The name of a new worktree's branch: written from the first message, and renamed before the
-//! agent starts.
+//! setup script and agent start.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
@@ -12,9 +12,7 @@ use crate::event_sink::sql_context::SqlEventSink;
 use crate::orchestrator::prelude::{list, text};
 use crate::provider_commit_batch::BoxError;
 use crate::thread_launch_service::*;
-use crate::worktree_setup_tracker::{
-    WorktreeSetupPhase, WorktreeSetupStageId, WorktreeSetupStageStatus,
-};
+use crate::worktree_setup_tracker::WorktreeSetupPhase;
 
 /// A launch of a new worktree from `main`, whose first message is `message`.
 fn worktree_launch(command: &str, thread: &str, message: &str) -> ThreadLaunchInput {
@@ -179,7 +177,6 @@ async fn renames_a_temporary_branch_with_a_configured_prefix_when_generation_suc
 
 #[tokio::test]
 async fn stops_an_in_flight_branch_rename_when_tracked_setup_is_cancelled() {
-    let setup_entered = Arc::new(Notify::new());
     let name_started = Arc::new(Notify::new());
     let allow_name = Arc::new(Notify::new());
     let name_interrupted = Arc::new(Notify::new());
@@ -195,16 +192,6 @@ async fn stops_an_in_flight_branch_rename_when_tracked_setup_is_cancelled() {
             }),
             ..FakeGit::default()
         },
-        run_setup: Box::new({
-            let setup_entered = Arc::clone(&setup_entered);
-            move |_| {
-                let setup_entered = Arc::clone(&setup_entered);
-                Box::pin(async move {
-                    setup_entered.notify_one();
-                    std::future::pending().await
-                })
-            }
-        }),
         generate_branch_name: Box::new({
             let name_started = Arc::clone(&name_started);
             let allow_name = Arc::clone(&allow_name);
@@ -226,8 +213,13 @@ async fn stops_an_in_flight_branch_rename_when_tracked_setup_is_cancelled() {
     .await;
     let launch = worktree_launch("launch:cancel-renaming", "thread:cancel-renaming", "Start");
     let launched = harness.launch(launch).await.unwrap();
-    harness.world.ends(setup_entered.notified()).await;
     harness.world.ends(name_started.notified()).await;
+    harness
+        .stored(&launched.thread_id, |stored| {
+            text(stored, "commandId") == Some("launch:cancel-renaming:progress:setup")
+        })
+        .await;
+    assert!(harness.calls.setups.lock().unwrap().is_empty());
     assert!(harness.cancel(&launched.thread_id).await);
     allow_name.notify_one();
     let interrupted = harness
@@ -296,20 +288,66 @@ async fn starts_the_agent_of_a_new_worktree_thread_only_after_its_branch_is_rena
     );
     let launched = harness.launch(launch).await.unwrap();
     harness.world.ends(name_started.notified()).await;
-    harness
-        .setup_reaches(&launched.thread_id, |setup| {
-            setup.stages.iter().any(|stage| {
-                stage.id == WorktreeSetupStageId::SetupScript
-                    && stage.status == WorktreeSetupStageStatus::Skipped
-            })
-        })
-        .await;
+    assert!(harness.calls.setups.lock().unwrap().is_empty());
     allow_name.notify_one();
     let released_before_rename = harness.world.ends(released.recv()).await.unwrap();
     assert!(
         !released_before_rename,
         "the agent's run was released while its branch still had the temporary name"
     );
+    harness.settled().await;
+    assert_eq!(harness.calls.setups.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn the_setup_script_sees_the_final_branch_name_after_a_slow_rename() {
+    let (renaming, allow_rename) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    let branch = Arc::new(Mutex::new("temporary-branch".to_owned()));
+    let setup_branch = Arc::clone(&branch);
+    let (setup_saw, mut saw) = mpsc::unbounded_channel();
+    let harness = Harness::with(Options {
+        generate_branch_name: Box::new(|_| ok("generated-branch".to_owned())),
+        git: FakeGit {
+            rename_branch: Box::new({
+                let (renaming, allow_rename) = (Arc::clone(&renaming), Arc::clone(&allow_rename));
+                let branch = Arc::clone(&branch);
+                move |input| {
+                    let (renaming, allow_rename) =
+                        (Arc::clone(&renaming), Arc::clone(&allow_rename));
+                    let branch = Arc::clone(&branch);
+                    Box::pin(async move {
+                        renaming.notify_one();
+                        allow_rename.notified().await;
+                        *branch.lock().unwrap() = input.new_branch.clone();
+                        Ok(input.new_branch)
+                    })
+                }
+            }),
+            ..FakeGit::default()
+        },
+        run_setup: Box::new(move |_| {
+            setup_saw
+                .send(setup_branch.lock().unwrap().clone())
+                .unwrap();
+            ok(None)
+        }),
+        ..Options::default()
+    })
+    .await;
+    let launch = worktree_launch(
+        "launch:setup-after-rename",
+        "thread:setup-after-rename",
+        "Start",
+    );
+    harness.launch(launch).await.unwrap();
+    harness.world.ends(renaming.notified()).await;
+    assert!(harness.calls.setups.lock().unwrap().is_empty());
+    allow_rename.notify_one();
+    assert_eq!(
+        harness.world.ends(saw.recv()).await.as_deref(),
+        Some("generated-branch")
+    );
+    harness.settled().await;
 }
 
 #[tokio::test]
