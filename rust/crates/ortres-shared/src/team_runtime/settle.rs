@@ -993,7 +993,7 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                 depth: depth - 1,
             }));
     }
-    tell_waiting(state, &request, &sender_name);
+    tell_waiting(state, &request.agent_id);
     for name in &freed {
         tell_free(state, &request.agent_id, name, depth - 1);
     }
@@ -1068,20 +1068,22 @@ fn busy_members(
 }
 
 /// Tells whoever wanted to hand this member work while it was busy that it is free now.
-fn tell_waiting(state: &mut State, request: &Request, name: &str) {
-    if state.has_work_out(&request.agent_id) {
+pub(super) fn tell_waiting(state: &mut State, member_id: &str) {
+    if state.has_work_out(member_id) {
         return;
     }
+    let name = state
+        .agent(member_id)
+        .map(|agent| agent.name.clone())
+        .unwrap_or_default();
     let mut waiting = Vec::new();
     for agent in &mut state.agents {
-        if let Some(at) =
-            (agent.waits_for.iter()).position(|wait| wait.agent_id == request.agent_id)
-        {
+        if let Some(at) = (agent.waits_for.iter()).position(|wait| wait.agent_id == member_id) {
             waiting.push((agent.id.clone(), agent.waits_for.remove(at).depth));
         }
     }
     for (id, depth) in waiting {
-        tell_free(state, &id, name, depth);
+        tell_free(state, &id, &name, depth);
     }
 }
 

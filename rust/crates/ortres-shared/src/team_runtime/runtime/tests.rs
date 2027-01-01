@@ -1206,3 +1206,60 @@ fn what_the_manager_tells_the_user_survives_a_run_that_fails_and_goes_on() {
     let told = notices.filter(|notice| matches!(notice, Notice::ForUser { .. }));
     assert_eq!(told.count(), 2);
 }
+
+/// Mia gave Leo and Ana work, and Leo was refused as he wanted to hand Ana more.
+fn waiting_for_ana() -> (Server, Runtime) {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Both are on it.",
+        &["@Leo: Fix it\n@Ana: Write the notes"],
+    );
+    call_team_send(
+        &mut server,
+        "leo",
+        "failed",
+        json!({ "message": "@Ana: Check it" }),
+    );
+    server.end("leo", "completed", "Fixed; Ana is busy.", &[]);
+    assert_eq!(server.saved().agent("leo").unwrap().waits_for.len(), 1);
+    (server, app)
+}
+
+fn heard_ana_is_free(server: &Server) {
+    let leo = server.turn_of(0, "leo").text;
+    assert!(leo.contains("is free now"), "{leo}");
+    assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
+}
+
+#[test]
+fn a_member_hears_that_one_whose_run_was_lost_is_free() {
+    let (mut server, _app) = waiting_for_ana();
+    let ana = server.turn_of(0, "ana").thread_id;
+    let run = &mut server.threads.get_mut(&ana).unwrap().runs[0];
+    run.user_message_id = "gone".into();
+    run.status = "completed".into();
+    server.wait(10 * LEASE_MS);
+    server.show(&ana);
+    heard_ana_is_free(&server);
+}
+
+#[test]
+fn a_member_hears_that_one_whose_task_the_user_marked_done_is_free() {
+    let (mut server, app) = waiting_for_ana();
+    let task = app.read(|state| {
+        let mut tasks = state.tasks.iter();
+        tasks
+            .find(|task| task.agent_id == "ana")
+            .unwrap()
+            .id
+            .clone()
+    });
+    app.complete_task(&task, server.now);
+    server.run();
+    heard_ana_is_free(&server);
+}

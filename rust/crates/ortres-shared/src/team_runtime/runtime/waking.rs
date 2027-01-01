@@ -6,6 +6,7 @@ use serde_json::json;
 use super::super::batching::pending_batches;
 use super::super::inbox::{InboxTurn, idle_manager_turn, inbox_turn, team_stands_idle};
 use super::super::requests::{Handoff, failed_request_of, merge_deferred_turns};
+use super::super::state::Agent;
 use super::super::task_queue::{
     queue_dispatch, queued_task_text, requests_to_retry, take_queued_task,
 };
@@ -138,6 +139,27 @@ impl Runtime {
                 this.send(read_inbox(due, status_wake));
             }
         });
+    }
+
+    /// The members that wanted to hand this one work while it was busy.
+    pub(super) fn waiting_for(&self, agent_id: &str) -> Vec<String> {
+        self.read(|state| {
+            let waits = |agent: &&Agent| agent.waits_for.iter().any(|it| it.agent_id == agent_id);
+            let waiting = state.agents.iter().filter(waits);
+            waiting.map(|agent| agent.id.clone()).collect()
+        })
+    }
+
+    /// Wakes those just told that a member is free. One already starting reads it in that turn.
+    pub(super) fn wake_waiting(&self, group_id: &str, waiting: Vec<String>) {
+        for id in waiting {
+            if self.0.borrow().starting.contains(&id) {
+                continue;
+            }
+            if let Some(turn) = self.inbox(group_id, &id) {
+                self.wake_asker(turn);
+            }
+        }
     }
 
     /// `readWaitingTurns`: what reached an agent while it was busy or paused, in one turn: a

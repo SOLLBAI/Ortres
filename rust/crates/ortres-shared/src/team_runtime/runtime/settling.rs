@@ -694,6 +694,7 @@ impl Runtime {
         let Some(request) = self.read(|state| state.request(request_id).cloned()) else {
             return;
         };
+        let waiting = self.waiting_for(&request.agent_id);
         if !self.change_if(|state, stamp| retire_orphaned(state, request_id, stamp.at)) {
             return;
         }
@@ -704,6 +705,7 @@ impl Runtime {
         }
         let happened = "did not finish: its run was lost";
         self.pass_on(&request, "", None, Some(happened));
+        self.wake_waiting(&request.group_id, waiting);
         self.wake_idle_manager(&request.group_id, false);
     }
 
