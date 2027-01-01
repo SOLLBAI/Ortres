@@ -494,42 +494,155 @@ async fn orders_a_later_failure_after_the_progress_of_its_turn() {
     }
 }
 
-// CodexAdapterV2.test.ts:6428
+// CodexAdapterV2.test.ts:6037
 #[tokio::test(start_paused = true)]
-async fn fails_a_stalled_429_retry_as_a_usage_limit_and_stops_the_turn() {
-    let details = "exceeded retry limit, last status: 429 Too Many Requests";
-    let notice = |attempt: u64| {
-        let error_info = disconnected(&format!("Reconnecting... {attempt}/5"), details, json!(429));
-        error(THREAD, TURN, true, &error_info)
-    };
-    let mut entries = preamble(THREAD, TURN, PROMPT);
-    entries.push(notice(1));
-    // A later notice in the same retry window must not push the deadline back.
-    entries.push(labelled("second notice", notice(2)));
-    entries.extend(interrupted(4, THREAD, TURN));
-    let read = "account/rateLimits/read";
-    entries.push(expect(5, read, Value::Null));
-    entries.push(refuse(5, read, -32600, "Not signed in."));
-    entries.push(turn_completed(THREAD, TURN, "interrupted"));
-    let harness = Setup::new("retry-stall", entries)
-        .gate(delayed(&[("second notice", 300_000)]))
-        .start()
-        .await;
-    harness.run_turn("retry-stall-attempt", PROMPT).await;
-    retrying(&harness, 1).await;
-    sleep(Duration::from_secs(9 * 60)).await;
-    assert_eq!(harness.terminals(), Vec::<Value>::new());
-    sleep(Duration::from_secs(59)).await;
-    assert_eq!(harness.terminals(), Vec::<Value>::new());
-    harness.await_terminals(1).await;
-    harness.until_sent("turn/interrupt", 1).await;
-    let terminal = harness.terminals().swap_remove(0);
-    assert_eq!(terminal["status"], "failed");
-    assert_eq!(terminal["failure"]["class"], "usage_limit");
-    assert_eq!(terminal["failure"]["code"], "responseStreamDisconnected");
-    assert_eq!(terminal["failure"]["message"], details);
-    assert_eq!(terminal["retry"]["attempt"], 2);
-    assert_eq!(terminal["threadDisposition"], "reusable");
+async fn stops_a_stalled_429_retry_by_its_allowance() {
+    struct StalledCase {
+        name: &'static str,
+        /// `None` when no account read is expected; `Some(None)` refuses it.
+        account: Option<Option<Value>>,
+        snapshot: Option<Value>,
+        details: Option<&'static str>,
+        code: Option<&'static str>,
+        class: &'static str,
+        reset_at: Option<&'static str>,
+    }
+    let cases = [
+        StalledCase {
+            name: "account-unavailable",
+            account: Some(None),
+            snapshot: None,
+            details: None,
+            code: None,
+            class: "provider_error",
+            reset_at: None,
+        },
+        StalledCase {
+            name: "expired-snapshot",
+            account: Some(None),
+            snapshot: Some(limits("codex", 300)),
+            details: None,
+            code: None,
+            class: "provider_error",
+            reset_at: None,
+        },
+        StalledCase {
+            name: "exhausted-account",
+            account: Some(Some(limits("codex", 2_000_100_000))),
+            snapshot: None,
+            details: None,
+            code: None,
+            class: "usage_limit",
+            reset_at: Some(RESET_AT),
+        },
+        StalledCase {
+            name: "quota-message",
+            account: None,
+            snapshot: None,
+            details: Some("You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM."),
+            code: None,
+            class: "usage_limit",
+            reset_at: Some("2033-11-11T09:38:00.000Z"),
+        },
+        StalledCase {
+            name: "retry-exhaustion",
+            account: Some(None),
+            snapshot: None,
+            details: None,
+            code: Some("responseTooManyFailedAttempts"),
+            class: "usage_limit",
+            reset_at: None,
+        },
+    ];
+    for case in cases {
+        let code = case.code.unwrap_or("responseStreamDisconnected");
+        let details = case
+            .details
+            .unwrap_or("exceeded retry limit, last status: 429 Too Many Requests");
+        let error_info = if code == "responseTooManyFailedAttempts" {
+            json!({ "responseTooManyFailedAttempts": { "httpStatusCode": 429 } })
+        } else {
+            json!({ "responseStreamDisconnected": { "httpStatusCode": 429 } })
+        };
+        let notice = |attempt: u64| {
+            error(
+                THREAD,
+                TURN,
+                true,
+                &json!({
+                    "message": format!("Reconnecting... {attempt}/5"),
+                    "additionalDetails": details,
+                    "codexErrorInfo": error_info.clone(),
+                }),
+            )
+        };
+        let mut entries = preamble(THREAD, TURN, PROMPT);
+        entries.push(notice(1));
+        if let Some(rate_limits) = &case.snapshot {
+            entries.push(snapshot(rate_limits));
+        }
+        // A later notice in the same retry window must not push the deadline back.
+        entries.push(labelled("second notice", notice(2)));
+        entries.extend(interrupted(4, THREAD, TURN));
+        if let Some(account) = &case.account {
+            let read = "account/rateLimits/read";
+            entries.push(expect(5, read, Value::Null));
+            entries.push(match account {
+                Some(rate_limits) => answer(5, read, json!({ "rateLimits": rate_limits })),
+                None => refuse(5, read, -32600, "Not signed in."),
+            });
+        }
+        entries.push(turn_completed(THREAD, TURN, "interrupted"));
+        let mut setup = Setup::new(&format!("retry-stall-{}", case.name), entries);
+        setup.change_options = Some(Box::new(|options| {
+            options
+                .environment
+                .insert("TZ".to_owned(), "Asia/Dhaka".to_owned());
+        }));
+        let harness = setup
+            .gate(delayed(&[("second notice", 300_000)]))
+            .start()
+            .await;
+        harness.run_turn("retry-stall-attempt", PROMPT).await;
+        retrying(&harness, 1).await;
+        sleep(Duration::from_secs(9 * 60)).await;
+        assert_eq!(harness.terminals(), Vec::<Value>::new(), "{}", case.name);
+        sleep(Duration::from_secs(59)).await;
+        assert_eq!(harness.terminals(), Vec::<Value>::new(), "{}", case.name);
+        harness.await_terminals(1).await;
+        harness.until_sent("turn/interrupt", 1).await;
+        let terminal = harness.terminals().swap_remove(0);
+        let failure = &terminal["failure"];
+        let expected_message = if case.class == "usage_limit" {
+            details.to_owned()
+        } else {
+            format!("The provider rate-limited the request and the retry timed out.\n{details}")
+        };
+        assert_eq!(terminal["status"], "failed", "{}", case.name);
+        assert_eq!(failure["class"], case.class, "{}", case.name);
+        assert_eq!(failure["retryable"], false, "{}", case.name);
+        assert_eq!(failure["code"], code, "{}", case.name);
+        assert_eq!(
+            failure["message"],
+            expected_message.as_str(),
+            "{}",
+            case.name
+        );
+        assert_eq!(
+            failure.get("resetAt").cloned().unwrap_or(Value::Null),
+            case.reset_at.map_or(Value::Null, |at| json!(at)),
+            "{}",
+            case.name
+        );
+        assert_eq!(terminal["retry"]["attempt"], 2, "{}", case.name);
+        assert_eq!(terminal["threadDisposition"], "reusable", "{}", case.name);
+        assert_eq!(
+            harness.seen.params_of("account/rateLimits/read").len(),
+            if case.account.is_some() { 1 } else { 0 },
+            "{}",
+            case.name
+        );
+    }
 }
 
 fn limits(limit_id: &str, resets_at: u64) -> Value {
