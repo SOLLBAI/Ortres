@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::dialog as library;
-use gpui_kit::component::{ActiveTheme as _, IconName, WindowExt as _};
+use gpui_kit::component::{ActiveTheme as _, FocusTrapElement as _, IconName, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -606,11 +606,37 @@ impl AlertDialog {
     }
 }
 
+/// The keyboard of an open question: its own focus, and what had it before.
+struct AlertFocus {
+    own: FocusHandle,
+    before: Option<FocusHandle>,
+}
+
+impl AlertFocus {
+    fn take(window: &mut Window, cx: &mut App) -> Self {
+        let own = cx.focus_handle();
+        let taken = own.clone();
+        // It can hold the focus only once it is drawn.
+        window.defer(cx, move |window, cx| window.focus(&taken, cx));
+        Self {
+            own,
+            before: window.focused(cx),
+        }
+    }
+}
+
 impl RenderOnce for AlertDialog {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if !self.open {
             return div().into_any_element();
         }
+        let focus_id = ElementId::Name(format!("{}-focus", self.id).into());
+        let keyboard =
+            window.use_keyed_state(focus_id, cx, |window, cx| AlertFocus::take(window, cx));
+        let (focus, before) = {
+            let keyboard = keyboard.read(cx);
+            (keyboard.own.clone(), keyboard.before.clone())
+        };
         let theme = cx.theme();
         let mut popup = div()
             .id(ElementId::Name(format!("{}-popup", self.id).into()))
@@ -647,8 +673,20 @@ impl RenderOnce for AlertDialog {
         for child in self.children {
             popup = popup.child(child);
         }
-        let cancel_handler = self.on_open_change.clone();
-        let cancel_action = self.on_cancel.clone();
+        let on_open_change = self.on_open_change.clone();
+        let on_cancel = self.on_cancel.clone();
+        let cancel: Action = Rc::new(move |event, window, cx| {
+            if let Some(before) = &before {
+                window.focus(before, cx);
+            }
+            if let Some(handler) = &on_open_change {
+                handler(false, window, cx);
+            }
+            if let Some(action) = &on_cancel {
+                action(event, window, cx);
+            }
+        });
+        let cancel_by_key = cancel.clone();
         let confirm_handler = self.on_open_change.clone();
         let confirm_action = self.on_confirm.clone();
         let pending = self.pending;
@@ -669,14 +707,7 @@ impl RenderOnce for AlertDialog {
                         .variant(ButtonVariant::Outline)
                         .size(ButtonSize::Sm)
                         .disabled(pending)
-                        .on_click(move |event, window, cx| {
-                            if let Some(handler) = &cancel_handler {
-                                handler(false, window, cx);
-                            }
-                            if let Some(action) = &cancel_action {
-                                action(event, window, cx);
-                            }
-                        }),
+                        .on_click(move |event, window, cx| cancel(event, window, cx)),
                 )
                 .child(
                     Button::new(format!("{}-confirm", self.id))
@@ -697,8 +728,23 @@ impl RenderOnce for AlertDialog {
                         }),
                 ),
         );
+        let held = focus.clone();
         div()
-            .id(ElementId::Name(format!("{}-backdrop", self.id).into()))
+            // The web puts the focus on Cancel: Enter and Escape both leave things as they are.
+            .on_key_down(move |event, window, cx| {
+                let cancels = match event.keystroke.key.as_str() {
+                    "escape" => true,
+                    "enter" | "space" => held.is_focused(window),
+                    _ => false,
+                };
+                if !cancels {
+                    return;
+                }
+                cx.stop_propagation();
+                if !pending && !event.is_held {
+                    cancel_by_key(&ClickEvent::default(), window, cx);
+                }
+            })
             // Nothing behind the backdrop takes the pointer.
             .occlude()
             .absolute()
@@ -709,6 +755,10 @@ impl RenderOnce for AlertDialog {
             .p_4()
             .bg(dialog_backdrop(theme.background, theme.is_dark()))
             .child(popup)
+            .focus_trap(
+                ElementId::Name(format!("{}-backdrop", self.id).into()),
+                &focus,
+            )
             .into_any_element()
     }
 }
@@ -803,5 +853,72 @@ mod tests {
             window.simulate_click(point(px(4.), px(4.)), Modifiers::default());
             assert_eq!(clicks.get(), 0);
         }
+    }
+
+    /// A page whose Enter and Escape do something, with a question over it when `asks`.
+    struct Asking {
+        page: FocusHandle,
+        asks: bool,
+        heard: Vec<&'static str>,
+    }
+
+    impl Render for Asking {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let screen = cx.weak_entity();
+            div()
+                .relative()
+                .size_full()
+                .track_focus(&self.page)
+                .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, _| {
+                    if matches!(event.keystroke.key.as_str(), "enter" | "escape") {
+                        this.heard.push("page");
+                    }
+                }))
+                .child(
+                    AlertDialog::new("alert")
+                        .open(self.asks)
+                        .title("Delete?")
+                        .on_open_change(move |_, _, cx| {
+                            let _ = screen.update(cx, |this, cx| {
+                                this.asks = false;
+                                this.heard.push("closed");
+                                cx.notify();
+                            });
+                        })
+                        .on_confirm(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            this.asks = false;
+                            this.heard.push("confirmed");
+                            cx.notify();
+                        })),
+                )
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_question_takes_the_keyboard_and_gives_it_back(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let (view, window) = cx.add_window_view(|window, cx| {
+            let page = cx.focus_handle();
+            window.focus(&page, cx);
+            Asking {
+                page,
+                asks: false,
+                heard: Vec::new(),
+            }
+        });
+        let mut ask = |keys: &str| {
+            view.update(window, |this, cx| {
+                this.asks = true;
+                cx.notify();
+            });
+            window.run_until_parked();
+            window.simulate_keystrokes(keys);
+            window.run_until_parked();
+            let back = window.update(|window, cx| view.read(cx).page.is_focused(window));
+            let heard = view.update(window, |this, _| std::mem::take(&mut this.heard));
+            (heard, back)
+        };
+        assert_eq!(ask("escape"), (vec!["closed"], true));
+        assert_eq!(ask("enter"), (vec!["closed"], true));
     }
 }
