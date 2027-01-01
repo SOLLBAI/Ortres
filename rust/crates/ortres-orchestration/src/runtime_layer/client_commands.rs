@@ -281,6 +281,17 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
                 ]
             }
         }
+        "thread.workspace.move" => {
+            const {
+                &[
+                    THREAD,
+                    required("projectId", Field::Name),
+                    required("worktreePath", NAME_OR_NULL),
+                    required("expectedProjectId", Field::Name),
+                    required("expectedWorktreePath", NAME_OR_NULL),
+                ]
+            }
+        }
         "thread.pull-request-link.sync" => {
             const {
                 &[

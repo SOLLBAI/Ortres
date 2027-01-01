@@ -29,6 +29,7 @@ mod unarchive;
 mod unpin;
 mod unsettle;
 mod unsnooze;
+mod workspace_move;
 
 use super::prelude::*;
 
@@ -84,6 +85,10 @@ impl Orchestrator {
             }
             "thread.metadata.update" => {
                 self.thread_metadata_update(command, thread, events, effects)
+                    .await
+            }
+            "thread.workspace.move" => {
+                self.thread_workspace_move(command, thread, events, effects)
                     .await
             }
             "thread.pull-request.link" => {

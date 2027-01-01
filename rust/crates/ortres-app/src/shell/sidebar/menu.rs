@@ -33,6 +33,9 @@ pub enum Pick {
     MarkUnread,
     FilterByProject,
     TurnIntoProject,
+    MoveToProject {
+        project_id: String,
+    },
     AutoSettle(bool),
     CopyPath,
     CopyBranch,
@@ -115,6 +118,8 @@ pub struct ThreadMenu {
     pub running: bool,
     pub has_completed_run: bool,
     pub can_turn_into_project: bool,
+    /// Projects the thread can move to, as (id, title).
+    pub move_targets: Vec<(String, String)>,
     pub presets: Vec<Preset>,
 }
 
@@ -217,6 +222,23 @@ pub fn thread_entries(state: &ThreadMenu) -> Vec<Entry> {
                 Pick::TurnIntoProject,
             )
             .disabled(denied || state.running),
+        );
+    }
+    if !state.move_targets.is_empty() {
+        let choices = state
+            .move_targets
+            .iter()
+            .map(|(project_id, title)| Entry {
+                label: title.clone(),
+                pick: Some(Pick::MoveToProject {
+                    project_id: project_id.clone(),
+                }),
+                ..Entry::default()
+            })
+            .collect();
+        entries.push(
+            Entry::parent(strings::MOVE_TO_PROJECT, IconName::FolderTree, choices)
+                .disabled(denied || state.running),
         );
     }
     if let Some(enabled) = state.auto_settle {
