@@ -1158,3 +1158,51 @@ fn a_member_hears_of_one_that_got_free_while_its_own_turn_still_ran() {
     assert!(leo.contains("is free now"), "{leo}");
     assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
 }
+
+/// A `team_send` call of the newest run of an agent, which has not ended.
+fn call_team_send(server: &mut Server, agent: &str, status: &str, input: Value) {
+    let thread = server.turn_of(0, agent).thread_id;
+    let view = server.threads.get_mut(&thread).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: status.into(),
+        tool_name: "team_send".into(),
+        input,
+        ..Item::default()
+    });
+}
+
+#[test]
+fn what_the_manager_tells_the_user_survives_a_run_that_fails_and_goes_on() {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Build the shop", server.now);
+    server.run();
+    let ask =
+        json!({ "message": "I recommend Postgres.", "ask": { "question": "Which database?" } });
+    let news = json!({ "message": "@user the deploy window closed." });
+    call_team_send(&mut server, "mia", "completed", ask.clone());
+    call_team_send(&mut server, "mia", "completed", news.clone());
+    server.end("mia", "failed", "", &[]);
+    assert_eq!(server.turns.len(), 2, "the run is continued");
+    server.wait(5_000);
+    let for_user = |server: &Server| {
+        let saved = server.saved();
+        let log = saved.log("shop").iter();
+        log.filter(|message| message.for_user)
+            .map(|message| message.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let both = ["I recommend Postgres.", "@user the deploy window closed."];
+    assert_eq!(for_user(&server), both);
+    // The continued run says both again.
+    call_team_send(&mut server, "mia", "completed", ask);
+    call_team_send(&mut server, "mia", "completed", news);
+    server.end("mia", "completed", "", &[]);
+    server.wait(5_000);
+    assert_eq!(for_user(&server), both);
+    let notices = server.notices.iter();
+    let told = notices.filter(|notice| matches!(notice, Notice::ForUser { .. }));
+    assert_eq!(told.count(), 2);
+}

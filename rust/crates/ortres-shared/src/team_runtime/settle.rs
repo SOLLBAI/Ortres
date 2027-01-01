@@ -19,7 +19,7 @@ use super::task_cards::take_pool_cards;
 use super::task_queue::{
     QueueChange, QueueChanged, apply_queue_ops, running_work_owner, too_deep_note,
 };
-use super::text::{at_line, at_names, fences, join_parts, plain_name, task_headline};
+use super::text::{at_line, at_names, fences, join_parts, plain_name, same_key, task_headline};
 use super::turn::{Mark, QueueOp, Send};
 use super::words::msg;
 use super::workflow::{Harness, apply_mermaid};
@@ -443,6 +443,68 @@ struct Told {
     manager: Option<(String, Reply)>,
 }
 
+fn is_for_user(send: &Send, names: &[&str]) -> bool {
+    send.ask.is_some() || mentions_user(&send.message, names)
+}
+
+/// Whether the chat holds this message for the user since the request began: the same question,
+/// however it is worded around, or else the same words.
+fn user_has(log: &[Message], request: &Request, send: &Send) -> bool {
+    log.iter().any(|message| {
+        message.for_user
+            && message.sender_id.as_ref() == Some(&request.agent_id)
+            && message.at >= request.created_at
+            && match &send.ask {
+                Some(ask) => message
+                    .ask
+                    .as_ref()
+                    .is_some_and(|had| same_key(&had.question, &ask.question)),
+                None => message.text == send.message,
+            }
+    })
+}
+
+/// Posts what the manager's `team_send` calls tell or ask the user, of a run whose answer is not
+/// posted. Returns the new messages.
+pub fn keep_user_messages(
+    state: &mut State,
+    request_id: &str,
+    sends: &[Send],
+    stamp: &mut Stamp,
+) -> Vec<Message> {
+    let Some(request) = state.request(request_id).cloned() else {
+        return Vec::new();
+    };
+    let is_manager = state
+        .group(&request.group_id)
+        .is_some_and(|group| group.is_manager(&request.agent_id));
+    if !is_manager {
+        return Vec::new();
+    }
+    let names: Vec<&str> = state
+        .members(&request.group_id)
+        .map(|member| member.name.as_str())
+        .collect();
+    let log = state.log(&request.group_id);
+    let kept: Vec<Message> = sends
+        .iter()
+        .filter(|send| is_for_user(send, &names) && !user_has(log, &request, send))
+        .map(|send| Message {
+            id: stamp.id(),
+            role: "agent".into(),
+            text: send.message.clone(),
+            at: stamp.at.into(),
+            sender_id: Some(request.agent_id.clone()),
+            visibility: Some("group".into()),
+            for_user: true,
+            ask: send.ask.clone(),
+            ..Message::default()
+        })
+        .collect();
+    state.log_mut(&request.group_id).extend(kept.clone());
+    kept
+}
+
 /// `settleGroupRequest`: posts the session's answer and settles the agent. A request that no longer
 /// runs is left as it is, and `false` comes back.
 #[expect(
@@ -660,11 +722,14 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                     find_team_message_by_ref(log.iter().map(|message| message.id.as_str()), reply)
                 })
                 .and_then(|id| log.iter().find(|message| message.id == id));
-            let for_user =
-                is_manager && (send.ask.is_some() || mentions_user(&send.message, &names));
-            let hidden = !for_user
-                && shown_as_handoffs(&handouts, &team, index)
-                && !team.reports_up(&send.message);
+            let mut for_user = is_manager && is_for_user(send, &names);
+            // The user has it from a try of this request that did not get to answer.
+            let told = for_user && user_has(log, &request, send);
+            for_user &= !told;
+            let hidden = told
+                || !for_user
+                    && shown_as_handoffs(&handouts, &team, index)
+                    && !team.reports_up(&send.message);
             Message {
                 id: stamp.id(),
                 role: "agent".into(),
@@ -675,7 +740,7 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                 reply_to_id: answered.map(|message| message.id.clone()),
                 visibility: Some(if hidden { "session" } else { "group" }.into()),
                 for_user,
-                ask: send.ask.clone().filter(|_| is_manager),
+                ask: send.ask.clone().filter(|_| is_manager && !told),
                 ..Message::default()
             }
         })

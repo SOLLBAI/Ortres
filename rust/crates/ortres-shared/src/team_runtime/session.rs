@@ -51,6 +51,8 @@ pub struct Failure {
     /// Its card removals and rule changes; the server answered them, so the stop keeps them.
     pub removals: Vec<QueueOp>,
     pub rules: Vec<RuleChange>,
+    /// Its `team_send` calls the server accepted, for what they tell the user.
+    pub sends: Vec<Send>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -277,5 +279,6 @@ pub fn turn_outcome(view: &View, turn_message_id: &str, takeover: bool) -> Outco
                 .any(|item| item.kind == "run_interrupt_request"),
         removals,
         rules: turn::rule_changes(view, &run.id),
+        sends: turn::sends(view, &run.id),
     })
 }
