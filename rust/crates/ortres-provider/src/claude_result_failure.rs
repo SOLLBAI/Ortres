@@ -5,6 +5,8 @@ use crate::claude_result::{is_overloaded_result, result_user_facing_error, termi
 use crate::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 
 const RATE_LIMIT_MESSAGE: &str = "Claude API rate limit reached. Try again later.";
+const CREDITS_REQUIRED_MESSAGE: &str = "Claude requires usage credits for the 1M context window. Turn on usage credits or switch to the 200K context window and start a new thread.";
+const CREDITS_MODEL_MESSAGE: &str = "Claude requires usage credits for this model. Turn on usage credits or switch to another model and start a new thread.";
 const OVERLOADED_MESSAGE: &str = "Claude API is overloaded (529). Try again shortly.";
 const RESET_AFTER_PREFIX: &str = "(reset after ";
 const CLIPROXY_PREFIX: &str = "API Error: Request rejected (429) \u{b7} All credentials for model ";
@@ -447,6 +449,68 @@ fn gateway_cooldown_reset_at(groups: Option<ResetAfter>, received_at_ms: i64) ->
     }
 }
 
+fn strip_prefix_ignore_ascii_case<'a>(text: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = text.get(..prefix.len())?;
+    head.eq_ignore_ascii_case(prefix)
+        .then(|| text.get(prefix.len()..))
+        .flatten()
+}
+
+fn starts_with_credits_phrase(text: &str, phrase: &str) -> bool {
+    let Some(rest) = strip_prefix_ignore_ascii_case(text, phrase) else {
+        return false;
+    };
+    rest.chars()
+        .next()
+        .is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
+}
+
+fn is_credits_required_text(text: &str) -> bool {
+    let trimmed = js_trim(text);
+    let without_api_error =
+        strip_prefix_ignore_ascii_case(trimmed, "API Error:").map_or(trimmed, js_trim);
+    let without_rejection =
+        strip_prefix_ignore_ascii_case(without_api_error, "Request rejected (429) \u{b7} ")
+            .map_or(without_api_error, js_trim);
+    starts_with_credits_phrase(without_api_error, "Usage credits required for 1M context")
+        || starts_with_credits_phrase(
+            without_rejection,
+            "Usage credits are required for long context requests",
+        )
+}
+
+/// Claude Code reports a prompt that needs usage credits as an API 429. Waiting does not grant
+/// them: the user must turn them on or use a smaller context window.
+fn credits_required_message(message: &Value) -> Option<&'static str> {
+    if is_success(message) {
+        if !is_error_true(message) {
+            return None;
+        }
+        let result = string_field(message, "result").unwrap_or("");
+        if is_credits_required_text(result) {
+            Some(CREDITS_REQUIRED_MESSAGE)
+        } else {
+            (string_field(message, "api_error") == Some("model_requires_usage_credits"))
+                .then_some(CREDITS_MODEL_MESSAGE)
+        }
+    } else {
+        message
+            .get("errors")
+            .and_then(Value::as_array)
+            .and_then(|errors| {
+                errors
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .find(|error| is_credits_required_text(error))
+            })
+            .map(|_| CREDITS_REQUIRED_MESSAGE)
+    }
+}
+
+pub fn is_claude_credits_required_result(message: &Value) -> bool {
+    credits_required_message(message).is_some()
+}
+
 /// `received_at_ms`: when the message arrived, milliseconds since 1970.
 pub fn provider_failure_from_result(
     message: &Value,
@@ -458,6 +522,8 @@ pub fn provider_failure_from_result(
     let result = string_field(message, "result").unwrap_or("");
     let terminal_reason = reason(message);
     let status = api_error_status(message);
+    let credits_message = credits_required_message(message);
+    let credits_required = credits_message.is_some();
 
     if failure_hint.is_none()
         && success
@@ -476,7 +542,7 @@ pub fn provider_failure_from_result(
         }));
     }
 
-    let class = if (success && status == Some(429.0)) || usage_limited {
+    let class = if !credits_required && ((success && status == Some(429.0)) || usage_limited) {
         OrchestrationV2ProviderFailureClass::UsageLimit
     } else {
         OrchestrationV2ProviderFailureClass::ProviderError
@@ -494,7 +560,9 @@ pub fn provider_failure_from_result(
     } else {
         None
     };
-    let structured = if is_overloaded_result(message) {
+    let structured = if let Some(credits_message) = credits_message {
+        Some(credits_message.to_owned())
+    } else if is_overloaded_result(message) {
         Some(OVERLOADED_MESSAGE.to_owned())
     } else if success && status == Some(429.0) {
         Some(RATE_LIMIT_MESSAGE.to_owned())
@@ -503,9 +571,13 @@ pub fn provider_failure_from_result(
     };
     if !success {
         let code = string_field(message, "subtype");
-        let text = listed
-            .or(structured)
-            .unwrap_or_else(|| errors_joined(message));
+        let text = if let Some(credits_message) = credits_message {
+            credits_message.to_owned()
+        } else {
+            listed
+                .or(structured)
+                .unwrap_or_else(|| errors_joined(message))
+        };
         return Some(make_provider_failure(&ProviderFailureInput {
             message: Some(&text),
             code,
@@ -516,7 +588,8 @@ pub fn provider_failure_from_result(
     if !is_error_true(message) && structured.is_none() {
         return None;
     }
-    let reset_at = if status == Some(429.0) && result.starts_with("API Error:") {
+    let reset_at = if !credits_required && status == Some(429.0) && result.starts_with("API Error:")
+    {
         let groups = if result.starts_with(CLIPROXY_PREFIX) {
             parse_cliproxy_a(result).or_else(|| parse_cliproxy_b(result))
         } else {
@@ -530,15 +603,19 @@ pub fn provider_failure_from_result(
         None => terminal_reason.unwrap_or("sdk_result_error").to_owned(),
         Some(value) => format!("api_error_{}", js_number_text(value)),
     };
-    let retryable = if status == Some(429.0) || status == Some(529.0) {
+    let retryable = if !credits_required && (status == Some(429.0) || status == Some(529.0)) {
         Some(true)
     } else {
         None
     };
-    let text = listed
-        .or(structured)
-        .or_else(|| failure_hint.map(str::to_owned))
-        .unwrap_or_else(|| result.to_owned());
+    let text = if let Some(credits_message) = credits_message {
+        credits_message.to_owned()
+    } else {
+        listed
+            .or(structured)
+            .or_else(|| failure_hint.map(str::to_owned))
+            .unwrap_or_else(|| result.to_owned())
+    };
     Some(make_provider_failure(&ProviderFailureInput {
         message: Some(&text),
         code: Some(&code),
@@ -751,6 +828,56 @@ mod tests {
                 r#"{"class":"usage_limit","message":"usage","code":"error_during_execution","retryable":null}"#
             )
         );
+    }
+
+    #[test]
+    fn credits_required_is_a_provider_error_without_a_reset() {
+        let wordings = [
+            "API Error: Usage credits required for 1M context \u{b7} turn on usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message (they take effect in a new session)",
+            "API Error: Request rejected (429) \u{b7} Usage credits are required for long context requests. (retry after 2s)",
+        ];
+        for wording in wordings {
+            let message = ok(json!({
+                "is_error": true,
+                "api_error_status": 429,
+                "terminal_reason": "api_error",
+                "result": wording,
+            }));
+            assert!(is_claude_credits_required_result(&message));
+            let failure = provider_failure_from_result(&message, RECEIVED_AT_MS, None, true)
+                .expect("failure");
+            assert_eq!(
+                failure.class,
+                OrchestrationV2ProviderFailureClass::ProviderError
+            );
+            assert_eq!(failure.message, CREDITS_REQUIRED_MESSAGE);
+            assert_eq!(failure.code.as_deref(), Some("api_error_429"));
+            assert_eq!(failure.retryable, None);
+            assert_eq!(failure.reset_at, None);
+        }
+        let model = ok(json!({
+            "is_error": true,
+            "api_error_status": 429,
+            "terminal_reason": "api_error",
+            "api_error": "model_requires_usage_credits",
+            "result": "Fable 5.2 requires usage credits.",
+        }));
+        let failure =
+            provider_failure_from_result(&model, RECEIVED_AT_MS, None, false).expect("failure");
+        assert_eq!(
+            failure.class,
+            OrchestrationV2ProviderFailureClass::ProviderError
+        );
+        assert_eq!(failure.message, CREDITS_MODEL_MESSAGE);
+        assert_eq!(failure.retryable, None);
+        assert_eq!(failure.reset_at, None);
+        let plain = ok(json!({
+            "is_error": true,
+            "api_error_status": 429,
+            "terminal_reason": "api_error",
+            "result": "API Error: 429 too many requests (reset after 10m)",
+        }));
+        assert!(!is_claude_credits_required_result(&plain));
     }
 
     #[test]
