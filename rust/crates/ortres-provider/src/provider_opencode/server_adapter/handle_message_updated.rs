@@ -712,7 +712,9 @@ impl OpenCodeSession {
             None => self.threads(),
             Some(_) => state.into_iter().collect(),
         };
-        let is_usage_limit = error["name"] == "APIError" && error["data"]["statusCode"] == 429;
+        let is_usage_limit = error["name"] == "APIError"
+            && error["data"]["statusCode"] == 429
+            && !is_busy_service(error);
         let failure = make_provider_failure(&ProviderFailureInput {
             message: Some(&message),
             code: str_field(error, "name"),
@@ -891,6 +893,56 @@ pub fn held_prompt_ids(events: &[Value], session_id: &str) -> HashSet<String> {
         .filter_map(user_message_id)
         .map(str::to_owned)
         .collect()
+}
+
+const BUSY_SERVICE_ERRORS: [&str; 4] = [
+    "server_error",
+    "overloaded_error",
+    "server_is_overloaded",
+    "resource_exhausted",
+];
+
+/// Gateways can answer an overload or capacity refusal with HTTP 429, which OpenCode reports as an
+/// `APIError`. Its response body or message tells that apart from a spent quota.
+fn is_busy_service(error: &Value) -> bool {
+    let data = &error["data"];
+    let body = data
+        .get("responseBody")
+        .and_then(Value::as_str)
+        .or_else(|| data["response"]["body"].as_str())
+        .or_else(|| data["body"].as_str());
+    let reasons: Vec<String> = body
+        .and_then(|body| serde_json::from_str::<Value>(body).ok())
+        .and_then(|body| {
+            let error = &body["error"];
+            Some(
+                ["type", "code"]
+                    .into_iter()
+                    .filter_map(|key| error.get(key).and_then(Value::as_str))
+                    .map(str::to_lowercase)
+                    .collect(),
+            )
+        })
+        .unwrap_or_default();
+    if reasons
+        .iter()
+        .any(|reason| BUSY_SERVICE_ERRORS.contains(&reason.as_str()))
+        && !reasons
+            .iter()
+            .any(|reason| reason.contains("limit") || reason.contains("quota"))
+    {
+        return true;
+    }
+    let message = data
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_lowercase();
+    (message.contains("overloaded")
+        || message.contains("resource exhausted")
+        || message.contains("resource_exhausted"))
+        && !message.contains("limit")
+        && !message.contains("quota")
 }
 
 #[cfg(test)]
