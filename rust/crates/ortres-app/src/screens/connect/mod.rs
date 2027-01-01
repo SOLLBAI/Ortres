@@ -2,6 +2,7 @@
 //! environments page without one. Ortres Connect is left out: the web app of this fork cannot sign
 //! in to it (`apps/web/src/cloud/managedAuth.tsx`).
 
+pub mod ssh_password;
 mod strings;
 
 use gpui_kit::prelude::FluentBuilder as _;

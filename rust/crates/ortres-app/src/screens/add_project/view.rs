@@ -8,11 +8,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{AddProjectDialog, Source, Step, model, strings};
+use crate::live::ssh::SshTarget;
 use crate::screens::thread::git::machine;
 use crate::theme::Theme;
 use crate::ui::{
-    Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, Spinner, SpinnerSize,
-    Switch,
+    Alert, Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, Spinner,
+    SpinnerSize, Switch,
 };
 
 const ROW: f32 = 37.0;
@@ -27,7 +28,7 @@ fn muted(theme: &Theme) -> Hsla {
 fn dialog(
     theme: &Theme,
     title: String,
-    description: &'static str,
+    description: impl Into<SharedString>,
     panel: Vec<AnyElement>,
     footer: Vec<AnyElement>,
 ) -> Div {
@@ -44,7 +45,12 @@ fn dialog(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title),
                 )
-                .child(div().text_sm().text_color(muted(theme)).child(description)),
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(muted(theme))
+                        .child(description.into()),
+                ),
         )
         .child(v_flex().gap_4().px_6().pt_1().pb_6().children(panel))
         .child(
@@ -342,17 +348,62 @@ impl AddProjectDialog {
                     )
                 })
             });
+        let machines: Vec<Stateful<Div>> = machines.collect();
+        let known = machines.len();
+        let hosts = self
+            .new_hosts(cx)
+            .into_iter()
+            .enumerate()
+            .map(|(at, host)| {
+                let at = known + at;
+                let target = SshTarget::from(&host).display();
+                let detail = div()
+                    .truncate()
+                    .text_xs()
+                    .text_color(muted(theme))
+                    .child(strings::SSH_HOST.replace("{target}", &target));
+                picker_row(
+                    theme,
+                    ("machine", at),
+                    IconName::Terminal,
+                    host.alias.into(),
+                    Some(detail),
+                    self.highlight == Some(at),
+                    false,
+                )
+                .border_t_1()
+                .border_color(theme.colors.border)
+                .on_click(cx.listener(move |this, _, window, cx| this.pick_machine(at, window, cx)))
+            });
+        let hosts: Vec<Stateful<Div>> = hosts.collect();
         // The web's `max-h-80`.
         let list = bordered(theme)
             .id("add-project-machines")
             .max_h(px(320.))
             .overflow_y_scroll()
-            .children(machines);
+            .children(machines)
+            .children(hosts);
+        let error = self.ssh_error.clone().map(|error| {
+            Alert::error("add-project-ssh-error")
+                .description(error)
+                .into_any_element()
+        });
+        let note = self.offers_ssh(cx).then(|| {
+            div()
+                .text_xs()
+                .text_color(muted(theme))
+                .child(strings::SSH_NOTE)
+                .into_any_element()
+        });
+        let panel = error
+            .into_iter()
+            .chain([list.into_any_element()])
+            .chain(note);
         dialog(
             theme,
             strings::ADD_PROJECT.to_owned(),
             strings::WHERE,
-            vec![list.into_any_element()],
+            panel.collect(),
             vec![
                 Button::new("add-project-sources")
                     .label(strings::CLONE_OR_CREATE)
@@ -367,6 +418,32 @@ impl AddProjectDialog {
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
                     .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
+                    .into_any_element(),
+            ],
+        )
+    }
+
+    fn connecting(&self, theme: &Theme, target: &SshTarget, cx: &mut Context<Self>) -> Div {
+        let host = &target.alias;
+        dialog(
+            theme,
+            strings::CONNECTING_TO.replace("{host}", host),
+            strings::INSTALLS.replace("{host}", host),
+            vec![
+                h_flex()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(muted(theme))
+                    .child(Spinner::new("add-project-connecting").size(SpinnerSize::Md))
+                    .child(div().truncate().child(target.display()))
+                    .into_any_element(),
+            ],
+            vec![
+                Button::new("add-project-back")
+                    .label(strings::BACK)
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)))
                     .into_any_element(),
             ],
         )
@@ -772,6 +849,7 @@ impl Render for AddProjectDialog {
         let theme = Theme::installed(cx).clone();
         let body = match self.step.clone() {
             Step::Machine => self.machine(&theme, cx),
+            Step::Connecting(target) => self.connecting(&theme, &target, cx),
             Step::Folder => self.folder(&theme, cx),
             Step::Sources => self.source_list(&theme, cx),
             Step::Browse => self.browse_view(&theme, None, cx),
@@ -799,7 +877,10 @@ impl Render for AddProjectDialog {
                 }
             }))
             .capture_action(cx.listener(|this, _: &Backspace, window, cx| {
-                let palette = !matches!(this.step, Step::Machine | Step::Folder);
+                let palette = !matches!(
+                    this.step,
+                    Step::Machine | Step::Connecting(_) | Step::Folder
+                );
                 if palette && this.value(cx).is_empty() {
                     cx.stop_propagation();
                     this.back(window, cx);

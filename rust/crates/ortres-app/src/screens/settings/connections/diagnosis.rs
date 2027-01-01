@@ -187,7 +187,9 @@ pub fn route_label(address: &str) -> &'static str {
     else {
         return "Public";
     };
-    if is_local_loopback_host(host) {
+    if url.scheme() == "ssh" {
+        "SSH"
+    } else if is_local_loopback_host(host) {
         copy::THIS_DEVICE
     } else if is_tailnet_host(host) {
         if url.scheme() == "https" {
@@ -208,7 +210,9 @@ pub fn route_label(address: &str) -> &'static str {
 pub fn security(address: &str) -> Option<&'static str> {
     let url = parse_url(address, None)?;
     let host = url.host_str()?;
-    Some(if is_local_loopback_host(host) {
+    Some(if url.scheme() == "ssh" {
+        "E2EE (Tailscale / SSH)"
+    } else if is_local_loopback_host(host) {
         "Local"
     } else if is_tailnet_host(host) || is_shared_address_space_host(host) {
         "E2EE (Tailscale / SSH)"

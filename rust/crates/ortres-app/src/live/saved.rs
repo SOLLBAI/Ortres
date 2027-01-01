@@ -9,6 +9,7 @@ use ortres_shared::atomic_write::write_file_string_atomically;
 use serde::{Deserialize, Serialize};
 
 use super::preferences::PreferencesError;
+use super::ssh::SshTarget;
 
 pub(super) const FILE: &str = "environments.json";
 
@@ -30,6 +31,9 @@ pub struct SavedEnvironment {
     /// The routes after the first, in preference order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     standby: Vec<SavedRoute>,
+    /// A computer reached over SSH. Its address is the end of the tunnel here, which changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh: Option<SshTarget>,
 }
 
 /// Which of two kinds of route is tried first, from `connection/routes.ts`.
@@ -53,6 +57,7 @@ impl SavedEnvironment {
             enabled: true,
             token: token.expose().to_owned(),
             standby: Vec::new(),
+            ssh: None,
         }
     }
 

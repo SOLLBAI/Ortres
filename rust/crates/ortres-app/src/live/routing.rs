@@ -26,6 +26,10 @@ impl Live {
             vec![self.web_base_url.as_deref()?]
         } else {
             let saved = self.saved.list.iter().find(|it| it.id == key)?;
+            if let Some(ssh) = &saved.ssh {
+                // Its address is another one with each start.
+                return Some(format!("ssh://{}", ssh.display()));
+            }
             saved.addresses().collect()
         };
         addresses.sort_unstable();

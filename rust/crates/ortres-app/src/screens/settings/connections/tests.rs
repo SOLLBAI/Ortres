@@ -284,3 +284,33 @@ fn both_dialogs_draw(cx: &mut TestAppContext) {
     });
     window.run_until_parked();
 }
+
+#[test]
+fn a_computer_over_ssh_shows_its_host_and_why_it_is_not_reached() {
+    let over = |is_enabled: bool, problem: &str| {
+        let mut place = Place {
+            key: "box".to_owned(),
+            environment_id: "box".to_owned(),
+            label: "Box".to_owned(),
+            address: Some("http://127.0.0.1:4100".to_owned()),
+            routes: vec!["http://127.0.0.1:4100".to_owned()],
+            active: None,
+            refused: Vec::new(),
+            is_saved: true,
+            status: None,
+            state: None,
+            config: None,
+            permission: PermissionStatus::Unknown,
+        };
+        over_ssh(&mut place, "dev@box.example.test", is_enabled, problem);
+        place
+    };
+    let waiting = over(true, "");
+    assert_eq!(waiting.routes, ["ssh://dev@box.example.test"]);
+    assert_eq!(waiting.address, None);
+    assert!(matches!(phase(&waiting), Phase::Connecting));
+    let (said, is_fault) = status(over(true, "Permission denied").status.as_ref());
+    assert!(is_fault && said.contains("Permission denied"));
+    assert_eq!(over(false, "").status, None);
+    assert_eq!(diagnosis::route_label("ssh://dev@box.example.test"), "SSH");
+}
