@@ -46,14 +46,21 @@ pub fn render(
 pub fn part(
     workspace: &Entity<Workspace>,
     conversation: &Conversation,
+    card: Option<u64>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyView> {
     Some(match conversation {
         Conversation::Team(id) => {
             let (workspace, id) = (workspace.clone(), id.clone());
-            cx.new(|cx| TeamTasks::new(workspace, id, window, cx))
-                .into()
+            cx.new(|cx| {
+                let mut view = TeamTasks::new(workspace, id, window, cx);
+                if let Some(number) = card {
+                    view.reveal_card(number);
+                }
+                view
+            })
+            .into()
         }
         Conversation::Agent(id) => {
             let (workspace, id) = (workspace.clone(), id.clone());
@@ -99,6 +106,7 @@ pub struct TeamTasks {
     team: String,
     board: Board,
     columns: [Rows; 5],
+    scroll: ScrollHandle,
     /// Only this member's cards are shown.
     member: Option<String>,
     all_done: bool,
@@ -121,6 +129,7 @@ impl TeamTasks {
             team,
             board: Board::default(),
             columns: std::array::from_fn(|_| Rows::new(ListAlignment::Top)),
+            scroll: ScrollHandle::new(),
             member: None,
             all_done: false,
             adding: None,
@@ -148,6 +157,33 @@ impl TeamTasks {
         );
         self.follow_rows();
         cx.notify();
+    }
+
+    fn reveal_card(&mut self, number: u64) {
+        let Some((column, row, id)) =
+            self.board
+                .columns
+                .iter()
+                .enumerate()
+                .find_map(|(column, cards)| {
+                    cards
+                        .iter()
+                        .position(|card| card.number == Some(number))
+                        .map(|row| (column, row, cards[row].task_id.clone()))
+                })
+        else {
+            return;
+        };
+        if column == Stage::Done as usize && row >= DONE_SHOWN {
+            self.all_done = true;
+            self.follow_rows();
+        }
+        self.opened.insert(id);
+        self.scroll.scroll_to_item(column);
+        self.columns[column].state.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.),
+        });
     }
 
     fn follow_rows(&mut self) {
@@ -621,6 +657,7 @@ impl Render for TeamTasks {
                     .flex()
                     .gap_2()
                     .overflow_x_scroll()
+                    .track_scroll(&self.scroll)
                     .p_3()
                     .children(columns),
             )

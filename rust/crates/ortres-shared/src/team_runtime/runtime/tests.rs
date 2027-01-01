@@ -430,6 +430,34 @@ fn cards_made_and_handed_out_in_one_turn_go_out_and_the_chat_shows_the_message_o
     assert_eq!(times("The long words"), 0);
     assert_eq!(times("Not handed out"), 0);
     assert!(in_chat.contains(&"@Leo card #7") && in_chat.contains(&"@Ana card #8"));
+    let posts = state.log("shop");
+    let grouped: Vec<_> = posts
+        .iter()
+        .filter(|post| !post.team_send_assignments.is_empty())
+        .collect();
+    assert_eq!(grouped.len(), 1);
+    assert_eq!(grouped[0].text, message);
+    assert_eq!(
+        grouped[0]
+            .team_send_assignments
+            .iter()
+            .map(|assignment| (
+                assignment.name.as_str(),
+                assignment.card,
+                assignment.title.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("Leo", Some(7), "The long words of issue A"),
+            ("Ana", Some(8), "The long words of issue B")
+        ]
+    );
+    for assignment in &grouped[0].team_send_assignments {
+        assert!(posts.iter().any(|post| {
+            post.handoff_task_id.as_deref() == Some(assignment.task_id.as_str())
+                && post.text.starts_with(&format!("@{}", assignment.name))
+        }));
+    }
 
     // A card handed out alone shows what was written with it, not the words of the card.
     server.end("leo", "completed", "A is fixed.", &[]);

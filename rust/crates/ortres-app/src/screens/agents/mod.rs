@@ -137,6 +137,7 @@ pub struct AgentsPage {
     row_focus: HashMap<String, FocusHandle>,
     selection: Option<Conversation>,
     tab: Tab,
+    task_card: Option<u64>,
     member_session: Option<String>,
     agent_session: Option<AgentSession>,
     main: Option<(Shown, Option<AnyView>)>,
@@ -185,6 +186,7 @@ impl AgentsPage {
             row_focus: HashMap::new(),
             selection,
             tab: Tab::Chat,
+            task_card: None,
             member_session: None,
             agent_session: None,
             main: None,
@@ -472,6 +474,12 @@ impl AgentsPage {
             }
             PageEvent::CloseOverview => self.overview = None,
             PageEvent::OpenTasks => self.tab = Tab::Tasks,
+            PageEvent::OpenTaskCard(number) => {
+                self.member_session = None;
+                self.tab = Tab::Tasks;
+                self.task_card = Some(*number);
+                self.main = None;
+            }
             PageEvent::DesignWorkflow => {
                 self.open_designer(window, cx);
             }
@@ -634,7 +642,7 @@ impl AgentsPage {
             }
             Shown::Tab(Conversation::Agent(_), Tab::Workflow) => None,
             Shown::Tab(conversation, Tab::Tasks) => {
-                tasks::part(workspace, conversation, window, cx)
+                tasks::part(workspace, conversation, self.task_card.take(), window, cx)
             }
             Shown::MemberSession(_, member) => {
                 overview::session::member(workspace, member, window, cx)

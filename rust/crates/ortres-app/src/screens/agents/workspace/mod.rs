@@ -217,6 +217,7 @@ pub enum PageEvent {
     EditRule(String),
     CloseOverview,
     OpenTasks,
+    OpenTaskCard(u64),
     /// Open the workflow designer of the team.
     DesignWorkflow,
     /// Ask, then delete the team or the agent.
