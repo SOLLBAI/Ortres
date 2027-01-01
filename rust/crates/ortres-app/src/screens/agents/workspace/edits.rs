@@ -7,11 +7,11 @@ use std::collections::HashSet;
 use serde_json::{Map, Value, json};
 
 use super::document::{
-    NO_ACTIVE_TASK, Status, agent, by_id, flag, group, is_deleted, list, list_mut, manager_id,
-    members, normalized_name, number, some_text, text,
+    NO_ACTIVE_TASK, Status, agent, by_id, deletion_remaining_ms, flag, group, is_deleted, list,
+    list_mut, manager_id, members, normalized_name, number, some_text, text,
 };
 use super::team_form::{agent_names, is_taken, live_agent_names, unique_name};
-use super::{iso_now, new_id};
+use super::{iso_now, new_id, now_ms};
 
 pub fn set_updated(doc: &mut Value) {
     doc["updatedAt"] = json!(iso_now());
@@ -298,7 +298,9 @@ pub fn end_agent_undo(doc: &mut Value, id: &str) {
 /// other copies of the document know the old one as deleted. The answer is the new name when
 /// another agent took its own.
 pub fn restore_agent(doc: &mut Value, id: &str) -> Option<String> {
-    let entry = by_id(list(doc, "deletedAgents"), id)?;
+    // The button can be a moment old, and its chats may be on their way out already.
+    let entry = by_id(list(doc, "deletedAgents"), id)
+        .filter(|entry| deletion_remaining_ms(entry, now_ms()) > 0)?;
     let new = new_id();
     let entry = entry
         .to_string()
