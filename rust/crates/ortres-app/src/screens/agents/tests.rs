@@ -257,3 +257,37 @@ fn the_edges_of_the_list_and_the_panel_can_be_dragged(cx: &mut TestAppContext) {
     });
     page.read_with(cx, |page, _| assert_eq!(page.columns.panel, 300.));
 }
+
+#[gpui_kit::test]
+fn only_a_team_has_the_workflow_tab(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx, team());
+    let workspace = page.read_with(cx, |page, _| page.workspace.clone());
+    let shop = Conversation::Team("team-shop".into());
+    page.update(cx, |page, cx| {
+        page.tab = Tab::Workflow;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    page.read_with(cx, |page, _| {
+        let (shown, view) = page.main.as_ref().unwrap();
+        assert_eq!(*shown, Shown::Tab(shop, Tab::Workflow));
+        assert!(view.is_some());
+    });
+
+    let lone = workspace.read_with(cx, |workspace, _| {
+        let mut agents = items(workspace.doc(), "agents").iter();
+        let agent = agents.find(|agent| text(agent, "groupId").is_empty());
+        Conversation::Agent(text(agent.unwrap(), "id").to_owned())
+    });
+    workspace.update(cx, |workspace, cx| workspace.select(Some(lone.clone()), cx));
+    page.update(cx, |page, cx| {
+        page.tab = Tab::Workflow;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    page.read_with(cx, |page, _| {
+        let (shown, view) = page.main.as_ref().unwrap();
+        assert_eq!(*shown, Shown::Tab(lone, Tab::Chat));
+        assert!(view.is_some());
+    });
+}

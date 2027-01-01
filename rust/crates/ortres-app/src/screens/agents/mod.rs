@@ -77,6 +77,8 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
 enum Tab {
     #[default]
     Chat,
+    /// Only teams have it.
+    Workflow,
     Tasks,
 }
 
@@ -84,14 +86,24 @@ impl Tab {
     fn id(self) -> &'static str {
         match self {
             Self::Chat => "chat",
+            Self::Workflow => "workflow",
             Self::Tasks => "tasks",
         }
     }
 
     fn parse(id: &str) -> Self {
         match id {
+            "workflow" => Self::Workflow,
             "tasks" => Self::Tasks,
             _ => Self::Chat,
+        }
+    }
+
+    /// The tab a conversation shows when this one is picked.
+    fn within(self, conversation: &Conversation) -> Self {
+        match (self, conversation) {
+            (Self::Workflow, Conversation::Agent(_)) => Self::Chat,
+            (tab, _) => tab,
         }
     }
 }
@@ -604,7 +616,10 @@ impl AgentsPage {
             (Conversation::Agent(id), _, Some(session)) => {
                 Shown::AgentSession(id.clone(), session.clone())
             }
-            _ => Shown::Tab(conversation, self.tab),
+            _ => {
+                let tab = self.tab.within(&conversation);
+                Shown::Tab(conversation, tab)
+            }
         };
         if let Some((held, view)) = &self.main
             && *held == shown
@@ -614,6 +629,10 @@ impl AgentsPage {
         let workspace = &self.workspace;
         let view = match &shown {
             Shown::Tab(conversation, Tab::Chat) => chat::part(workspace, conversation, window, cx),
+            Shown::Tab(Conversation::Team(team), Tab::Workflow) => {
+                canvas::tab::part(workspace, team, cx)
+            }
+            Shown::Tab(Conversation::Agent(_), Tab::Workflow) => None,
             Shown::Tab(conversation, Tab::Tasks) => {
                 tasks::part(workspace, conversation, window, cx)
             }
@@ -946,6 +965,11 @@ impl AgentsPage {
                     .count(),
             ),
         };
+        let mut tabs = vec![SegmentedTab::new(Tab::Chat.id(), chat)];
+        if matches!(conversation, Conversation::Team(_)) {
+            tabs.push(SegmentedTab::new(Tab::Workflow.id(), s::WORKFLOW));
+        }
+        tabs.push(SegmentedTab::new(Tab::Tasks.id(), s::TASKS).badge(tasks.to_string()));
         let page = cx.weak_entity();
         div()
             .flex_none()
@@ -956,23 +980,16 @@ impl AgentsPage {
             .border_color(theme.colors.border)
             .px_2()
             .child(
-                SegmentedTabs::new(
-                    "agents-tabs",
-                    vec![
-                        SegmentedTab::new(Tab::Chat.id(), chat),
-                        SegmentedTab::new(Tab::Tasks.id(), s::TASKS).badge(tasks.to_string()),
-                    ],
-                    self.tab.id(),
-                )
-                .fit(true)
-                .compact()
-                .on_change(move |id, _, cx| {
-                    let tab = Tab::parse(id);
-                    let _ = page.update(cx, |page, cx| {
-                        page.tab = tab;
-                        cx.notify();
-                    });
-                }),
+                SegmentedTabs::new("agents-tabs", tabs, self.tab.within(conversation).id())
+                    .fit(true)
+                    .compact()
+                    .on_change(move |id, _, cx| {
+                        let tab = Tab::parse(id);
+                        let _ = page.update(cx, |page, cx| {
+                            page.tab = tab;
+                            cx.notify();
+                        });
+                    }),
             )
     }
 }

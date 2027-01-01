@@ -1,10 +1,12 @@
-//! Screen A2 (Agents: the canvas): the workflow of a team in the designer over the page.
+//! Screen A2 (Agents: the canvas): the workflow of a team in its tab, and in the designer over the
+//! page.
 
 pub mod board;
 pub mod designer;
 mod geometry;
 mod mermaid;
 mod strings;
+pub mod tab;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests;
