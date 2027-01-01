@@ -137,9 +137,13 @@ fn model_option(descriptor: &ProviderOptionDescriptor, service_tier: Option<&str
     };
     let mut option = object([("id", json!(descriptor.id())), ("values", json!(values))]);
     if let Some(default) = service_tier_default(descriptor, service_tier)
-        .or_else(|| get_provider_option_current_value(Some(descriptor), None, None))
+        .map(|tier| json!(tier))
+        .or_else(|| {
+            get_provider_option_current_value(Some(descriptor), None, None)
+                .map(|value| json!(value))
+        })
     {
-        option.insert("default".to_owned(), json!(default));
+        option.insert("default".to_owned(), default);
     }
     Value::Object(option)
 }
