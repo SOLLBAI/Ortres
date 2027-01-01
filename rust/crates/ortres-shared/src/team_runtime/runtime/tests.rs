@@ -1126,3 +1126,33 @@ fn two_members_that_finish_at_once_wake_whoever_asked_once() {
     assert!(mia.contains("Fixed.") && mia.contains("Written."), "{mia}");
     assert!(mia.contains("[Everyone you asked has replied]"), "{mia}");
 }
+
+#[test]
+fn a_member_hears_of_one_that_got_free_while_its_own_turn_still_ran() {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Both are on it.",
+        &["@Leo: Fix it\n@Ana: Write the notes"],
+    );
+    // Leo is refused while Ana works, and Ana ends before Leo's turn does.
+    let leo = server.turn_of(0, "leo");
+    let view = server.threads.get_mut(&leo.thread_id).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: "failed".into(),
+        tool_name: "team_send".into(),
+        input: json!({ "message": "@Ana: Check it" }),
+        ..Item::default()
+    });
+    server.end("ana", "completed", "Written.", &[]);
+    server.end("leo", "completed", "Fixed; Ana is busy.", &[]);
+    let leo = server.turn_of(0, "leo").text;
+    assert!(leo.contains("is free now"), "{leo}");
+    assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
+}
