@@ -265,6 +265,30 @@ fn grants_a_multi_folder_threads_other_folders_only_to_a_writable_sandbox() {
     assert!(instructions.contains("- api (Git repository): /work/api"));
 }
 
+#[test]
+fn sends_the_standard_tier_when_no_tier_is_selected() {
+    let unset = build_codex_turn_start_params(&input(
+        &policy(RuntimeMode::FullAccess),
+        &model_selection(),
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(unset["serviceTier"], json!("default"));
+
+    let chosen = selection(&[("serviceTier", "fast")]);
+    let chosen =
+        build_codex_turn_start_params(&input(&policy(RuntimeMode::FullAccess), &chosen, &[]))
+            .unwrap();
+    assert_eq!(chosen["serviceTier"], json!("fast"));
+
+    let omitted = build_codex_turn_start_params(&CodexTurnStartInput {
+        omit_service_tier: true,
+        ..input(&policy(RuntimeMode::FullAccess), &model_selection(), &[])
+    })
+    .unwrap();
+    assert!(omitted.get("serviceTier").is_none());
+}
+
 // CodexAdapterV2.test.ts:301
 #[test]
 fn sends_the_chosen_cyber_access_program_else_the_models_default() {
