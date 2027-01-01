@@ -172,6 +172,15 @@ impl Pages {
         self.left.clear();
     }
 
+    /// Drops every page but those with something unsaved, so that they are built again.
+    pub fn reload(&mut self, cx: &App) {
+        self.left.clear();
+        self.shown.retain(|_, page| {
+            let guard = page.guard.as_ref();
+            guard.is_some_and(|guard| (guard.unsaved)(cx))
+        });
+    }
+
     /// Drops the pages that would go on drawing with the old theme.
     pub fn drop_fixed_theme(&mut self) {
         self.shown.retain(|_, page| !page.fixed_theme);

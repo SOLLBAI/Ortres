@@ -32,8 +32,8 @@ use crate::ui::{
     AlertDialog, Button, ButtonSize, ButtonVariant, IconButton, SettingsPageContainer,
 };
 
-pub use editor::{overlay, recorded_editor};
-pub use library::{Library, SEPARATE_FONTS, apply};
+pub use editor::{overlay, recorded_editor, toggle as toggle_editor};
+pub use library::{Library, SEPARATE_FONTS, apply, save};
 
 use definition::{Colors, Definition, appearance_name, built_in};
 use editor::Session;

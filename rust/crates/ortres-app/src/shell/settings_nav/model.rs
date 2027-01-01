@@ -263,6 +263,23 @@ static ITEMS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     items
 });
 
+/// The settings that have a row here, as entries of `search.json`.
+pub fn offered(available: Availability) -> impl Iterator<Item = &'static Value> {
+    ITEMS.iter().filter(move |item| {
+        available.offers(item) && !NOT_BUILT.iter().any(|(id, _)| item["id"] == *id)
+    })
+}
+
+/// What the palette matches an entry by: its name, then its section and hidden words.
+pub fn terms(item: &Value) -> Vec<&str> {
+    let hidden = item["searchTerms"].as_array().into_iter().flatten();
+    let path = item["to"].as_str().unwrap_or_default();
+    let mut terms = vec![item["title"].as_str().unwrap_or_default()];
+    terms.extend(label(path));
+    terms.extend(hidden.filter_map(Value::as_str));
+    terms
+}
+
 /// What the search calls the entry `id`.
 pub fn title(id: &str) -> Option<&'static str> {
     let item = ITEMS.iter().find(|item| item["id"] == id)?;
@@ -290,13 +307,10 @@ pub fn search(query: &str, available: Availability) -> Vec<Found> {
     }
     let tokens: Vec<&str> = query.split(' ').collect();
     let mut found: Vec<(bool, u8, usize, Found)> = Vec::new();
-    for (index, item) in ITEMS.iter().enumerate() {
+    for (index, item) in offered(available).enumerate() {
         let (Some(name), Some(path)) = (item["title"].as_str(), item["to"].as_str()) else {
             continue;
         };
-        if !available.offers(item) || NOT_BUILT.iter().any(|(id, _)| item["id"] == *id) {
-            continue;
-        }
         let title = normalize(name);
         let terms = item["searchTerms"].as_array().into_iter().flatten();
         let mut fields = vec![title.clone(), normalize(label(path).unwrap_or_default())];

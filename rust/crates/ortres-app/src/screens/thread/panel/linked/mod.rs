@@ -6,6 +6,7 @@ mod strings;
 #[cfg(test)]
 mod tests;
 
+pub use dialog::open as open_link_dialog;
 pub use strings::NONE_AVAILABLE;
 
 use gpui_kit::assets::IconName;

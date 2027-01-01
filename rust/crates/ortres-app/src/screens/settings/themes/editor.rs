@@ -93,6 +93,19 @@ pub fn open(session: Session, library: &Library, window: &mut Window, cx: &mut A
     cx.refresh_windows();
 }
 
+/// Closes the open editor, or starts a theme from the one in use.
+pub fn toggle(window: &mut Window, cx: &mut App) {
+    if cx.has_global::<Open>() {
+        return close(cx);
+    }
+    let library = Library::read(cx);
+    let session = Session::New {
+        seed: library.active().cloned(),
+        name: String::new(),
+    };
+    open(session, &library, window, cx);
+}
+
 #[cfg(test)]
 pub fn submit_open(cx: &mut App) {
     let editor = cx.global::<Open>().0.clone();

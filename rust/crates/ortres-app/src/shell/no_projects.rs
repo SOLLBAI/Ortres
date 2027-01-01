@@ -48,7 +48,7 @@ pub fn state(environments: &[EnvironmentView]) -> Option<Bare> {
 }
 
 /// `scratchEnvironmentId`: the app's own computer, else the only one that offers it.
-fn scratch(environments: &[EnvironmentView]) -> Option<Scratch> {
+pub fn scratch(environments: &[EnvironmentView]) -> Option<Scratch> {
     let offers = |environment: &EnvironmentView| {
         let config = environment.config.as_deref();
         environment.connected && config.is_some_and(|it| it["scratchWorkspaceRoot"].is_string())

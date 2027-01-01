@@ -172,6 +172,18 @@ pub fn open_search(mode: SearchMode, window: &mut Window, cx: &mut App) {
     });
 }
 
+/// Starts a thread on the computer that has a folder for threads without a project.
+pub fn start_without_project(window: &mut Window, cx: &mut App) {
+    window.defer(cx, move |window, cx| {
+        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        if let Some(shell) = shell {
+            let _ = shell.update(cx, |shell, cx| {
+                shell.new_without_project(window, cx);
+            });
+        }
+    });
+}
+
 /// Asks the thread on screen for something, after the current update.
 pub fn tell_thread(event: ThreadEvent, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |_, cx| {
@@ -397,6 +409,34 @@ impl Shell {
             scratch: Some(no_projects::Scratch { environment: None }),
         });
         self
+    }
+
+    /// `false` when no connected computer offers it.
+    fn new_without_project(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let environments = Live::get(cx).map(Live::environments).unwrap_or_default();
+        let Some(scratch) = no_projects::scratch(&environments) else {
+            return false;
+        };
+        self.start_without_project(scratch, window, cx);
+        true
+    }
+
+    /// Connects again and builds every page again. What is typed and the running agents stay.
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(live) = Live::get(cx) {
+            let environments = live.environments();
+            if let Some(data) = live.data() {
+                data.retry(None);
+                for environment in &environments {
+                    data.retry(Some(&environment.id));
+                }
+            }
+        }
+        self.open_menu = None;
+        self.search = None;
+        self.pages.reload(cx);
+        window.refresh();
+        cx.notify();
     }
 
     fn start_without_project(
@@ -868,6 +908,30 @@ impl Shell {
             }
             return true;
         }
+        match command {
+            "chat.newWithoutProject" if self.new_without_project(window, cx) => return true,
+            "theme.select" => {
+                let route = self.route().clone();
+                palette::open(
+                    &self.theme,
+                    &route,
+                    palette::items::Page::Themes,
+                    "",
+                    window,
+                    cx,
+                );
+                return true;
+            }
+            "appearance.cycle" => {
+                palette::next_look(window, cx);
+                return true;
+            }
+            "themeEditor.toggle" => {
+                crate::screens::settings::themes::toggle_editor(window, cx);
+                return true;
+            }
+            _ => {}
+        }
         let in_thread = [
             "thread.stop",
             "composer.increaseEffort",
@@ -927,7 +991,8 @@ impl Shell {
                 } else if screen_id == palette::SCREEN_ID {
                     self.open_menu = None;
                     let route = self.route().clone();
-                    palette::open(&self.theme, &route, window, cx);
+                    let page = palette::items::Page::Root;
+                    palette::open(&self.theme, &route, page, "", window, cx);
                     cx.notify();
                 } else {
                     // Panels and overlays share the page they belong to; the web
@@ -946,7 +1011,7 @@ impl Shell {
             CommandAction::ZoomIn => self.apply_zoom(1.0, cx),
             CommandAction::ZoomOut => self.apply_zoom(-1.0, cx),
             CommandAction::ZoomReset => self.set_zoom(1.0, cx),
-            CommandAction::Reload => window.refresh(),
+            CommandAction::Reload => self.reload(window, cx),
             CommandAction::CloseWindow => {
                 crate::app::quit::close_window(window.window_handle(), cx)
             }
@@ -970,10 +1035,17 @@ impl Shell {
         let events = cx.subscribe_in(&screen, window, |shell, _, event, window, cx| {
             shell.search = None;
             window.focus(&shell.focus_handle, cx);
-            if let SearchEvent::Open { path, line } = event {
-                let main = shell.front();
-                let at = shell.route().pathname().to_owned();
-                search::open_file(main, &at, path.clone(), *line, cx);
+            match event {
+                SearchEvent::Open { path, line } => {
+                    let main = shell.front();
+                    let at = shell.route().pathname().to_owned();
+                    search::open_file(main, &at, path.clone(), *line, cx);
+                }
+                SearchEvent::Back => {
+                    let route = shell.route().clone();
+                    palette::open_again(&shell.theme, &route, window, cx);
+                }
+                SearchEvent::Closed => {}
             }
             cx.notify();
         });
@@ -1027,7 +1099,7 @@ impl Shell {
                 }
             }
             MenuAction::Edit(edit) => window.dispatch_action(edit.action(), cx),
-            MenuAction::Reload => window.refresh(),
+            MenuAction::Reload => self.reload(window, cx),
             MenuAction::ZoomIn => self.apply_zoom(1.0, cx),
             MenuAction::ZoomOut => self.apply_zoom(-1.0, cx),
             MenuAction::ActualSize => self.set_zoom(1.0, cx),

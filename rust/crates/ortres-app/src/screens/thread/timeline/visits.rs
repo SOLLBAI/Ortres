@@ -32,6 +32,11 @@ fn now_ms() -> i64 {
     })
 }
 
+/// Whether the caller is the one that tells the server of this open of a thread.
+pub fn claim(thread_id: &str, cx: &mut App) -> bool {
+    cx.default_global::<Opens>().0.claim(thread_id, now_ms())
+}
+
 impl TimelineView {
     /// Looks again when the window gets or loses the keyboard.
     pub fn follow_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {

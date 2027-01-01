@@ -23,6 +23,17 @@ pub struct Profiles {
     watch: Option<StreamWatch>,
 }
 
+/// The project and the profile of a new thread that another page opens.
+#[derive(Default)]
+pub(super) struct AskedProfile(Option<(String, Value)>);
+
+impl Global for AskedProfile {}
+
+/// Has the box for a new thread of `project` start as `profile`.
+pub fn ask(project: String, profile: Value, cx: &mut App) {
+    cx.set_global(AskedProfile(Some((project, profile))));
+}
+
 impl Composer {
     fn watch_profiles(&mut self, cx: &mut Context<Self>) {
         if self.profiles.asked {
@@ -181,6 +192,28 @@ impl Composer {
     fn pick_profile(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let offered = self.offered_profiles().unwrap_or_default();
         let profile = index.checked_sub(1).and_then(|at| offered.get(at)).cloned();
+        self.start_as(profile, cx);
+        self.close_popup(window, cx);
+    }
+
+    /// Takes the profile that another page chose for a new thread of this project.
+    pub(super) fn take_asked_profile(&mut self, cx: &mut Context<Self>) {
+        let project = self.project.as_ref().map(|project| project.id().to_owned());
+        if self.thread_id().is_some() || project.is_none() {
+            return;
+        }
+        // Only a match writes to it: every write calls this again.
+        let asked = cx.try_global::<AskedProfile>().and_then(|it| it.0.as_ref());
+        if asked.is_none_or(|(at, _)| Some(at) != project.as_ref()) {
+            return;
+        }
+        if let Some((_, profile)) = cx.global_mut::<AskedProfile>().0.take() {
+            self.start_as(Some(profile), cx);
+            cx.notify();
+        }
+    }
+
+    fn start_as(&mut self, profile: Option<Value>, cx: &mut Context<Self>) {
         if let Some(profile) = &profile {
             let selection = &profile["modelSelection"];
             let config = self.config(cx);
@@ -200,6 +233,5 @@ impl Composer {
             }
         }
         self.picks.profile = profile;
-        self.close_popup(window, cx);
     }
 }

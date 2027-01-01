@@ -227,6 +227,19 @@ impl Teams {
             .read(|state| serde_json::to_value(state).ok())
     }
 
+    /// The documents that were read, by project.
+    pub fn documents(&self) -> Vec<(String, Value)> {
+        let projects = self.projects.keys();
+        projects
+            .filter_map(|id| Some((id.clone(), self.document(id)?)))
+            .collect()
+    }
+
+    /// The runner, once the app has started it.
+    pub fn running(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<Running>().map(|running| running.0.clone())
+    }
+
     /// Whether this app follows a project's document.
     pub fn runs(&self, project_id: &str) -> bool {
         self.runtime(project_id).is_some()

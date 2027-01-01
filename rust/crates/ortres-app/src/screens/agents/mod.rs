@@ -6,7 +6,7 @@ pub mod chat;
 mod confirm;
 pub mod edit;
 mod fields;
-mod kit;
+pub mod kit;
 mod list;
 pub mod member;
 mod menus;
