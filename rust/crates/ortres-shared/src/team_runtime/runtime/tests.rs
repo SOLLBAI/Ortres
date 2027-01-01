@@ -796,6 +796,42 @@ fn a_deleted_team_is_cleared_with_its_sessions_when_its_hour_is_over() {
     assert!(server.calls.contains(&deleted));
 }
 
+#[test]
+fn an_app_with_an_old_copy_keeps_a_team_brought_back_elsewhere() {
+    let mut state = team();
+    state["groups"][0]["deletedAt"] = json!(iso(START));
+    state["groups"][0]["deleteSessions"] = json!(true);
+    state["agents"][1]["threadId"] = json!("leo-thread");
+    state["agents"][1]["sessionTagged"] = json!(true);
+    let mut server = Server::new(state);
+    server.open();
+    // This app sleeps, and hears nothing of it.
+    let group = server.state["groups"][0].as_object_mut().unwrap();
+    group.shift_remove("deletedAt");
+    server.revision += 1;
+    server.wait(61 * 60_000);
+    server.wait(6_000);
+    assert_eq!(server.saved().groups.len(), 1);
+    assert!(server.saved().agent("leo").is_some());
+    let deletes = |call: &&Call| matches!(call, Call::DeleteThread { .. });
+    assert_eq!(server.calls.iter().filter(deletes).count(), 0);
+}
+
+#[test]
+fn a_deleted_team_waits_until_the_server_can_be_asked() {
+    let mut state = team();
+    state["groups"][0]["deletedAt"] = json!(iso(START));
+    let mut server = Server::new(state);
+    server.open();
+    server.offline = true;
+    server.wait(61 * 60_000);
+    assert_eq!(server.saved().groups.len(), 1);
+    server.offline = false;
+    server.wait(11 * 60_000);
+    server.wait(6_000);
+    assert!(server.saved().groups.is_empty());
+}
+
 /// Leo is deleted since `START`, with a session and a chat of its profile.
 fn without_leo() -> Value {
     let mut state = team();

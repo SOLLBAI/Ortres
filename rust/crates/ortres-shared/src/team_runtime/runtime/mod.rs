@@ -244,6 +244,8 @@ struct Inner {
     work_out: HashSet<String>,
     /// Deleted agents whose chats are being deleted now.
     purging: HashSet<String>,
+    /// Deleted teams are being cleared now.
+    purging_teams: bool,
 
     sessions: HashMap<String, Rc<Session>>,
     /// The requests this client holds the lease of.
@@ -304,6 +306,7 @@ impl Runtime {
             refresh_waits: false,
             work_out: HashSet::new(),
             purging: HashSet::new(),
+            purging_teams: false,
             sessions: HashMap::new(),
             mine: HashSet::new(),
             settled_turns: HashSet::new(),
