@@ -75,8 +75,9 @@ jobs:
           cache: false
           run-install: false
 
+      # The package takes programs for its own processor, which the runner may not have.
       - name: Install
-        run: vp install
+        run: vp install -- --cpu=current --cpu=${{ matrix.arch }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
