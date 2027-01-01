@@ -8,7 +8,8 @@ use serde_json::Value;
 
 use super::model::{Progress, on_pull_request, pending_comment};
 use super::{
-    SUBMIT, document, drafts, is_refusal, read_page, review_key, review_of_one, takes_one_comment,
+    SUBMIT, document, drafts, next_id, read_page, review_key, review_of_one, sending,
+    takes_one_comment,
 };
 use crate::live::commands::notify;
 use crate::live::{self, Live};
@@ -142,22 +143,24 @@ impl FromChat {
         };
         let payload = review_of_one(reference, &pending, detail.head_sha.as_deref());
         let key = review_key(reference);
-        live::call(cx, SUBMIT, payload, move |_, result, cx| {
+        // Kept before it is sent: this panel may be closed, or the app, before the host answers.
+        pending.progress = Progress::Sending;
+        let kept = sending::drafts_file(cx).is_some_and(|path| {
+            let Some(mut comments) = sending::held(&key, cx) else {
+                return false;
+            };
+            pending.id = next_id(&comments);
+            comments.push(pending.clone());
+            drafts::store(&path, &key, &comments).is_ok()
+        });
+        let ids = if kept { vec![pending.id] } else { Vec::new() };
+        sending::send(cx, key, ids, payload, move |_, result, cx| {
             let Err(error) = result else {
                 let note = Notification::success(pending.place).title(copy::COMMENT_POSTED);
                 notify(window, note, cx);
                 return;
             };
-            if !is_refusal(&error) {
-                pending.progress = Progress::Unsure;
-            }
             let reason = readable_failure(&error, copy::COMMENT_REFUSED);
-            let path = Live::get(cx).and_then(|live| live.preferences().beside(drafts::FILE));
-            let kept = path.is_some_and(|path| {
-                let mut held = drafts::load(&path, &key);
-                held.push(pending.clone());
-                drafts::store(&path, &key, &held).is_ok()
-            });
             let text = if kept {
                 copy::KEPT_AS_PENDING.replace("{reason}", &reason)
             } else {
@@ -166,5 +169,18 @@ impl FromChat {
             let note = Notification::error(text).title(copy::COMMENT_NOT_POSTED);
             notify(window, note, cx);
         });
+    }
+
+    /// A pull request that was read, for tests.
+    #[cfg(test)]
+    pub(super) fn ready(reference: Reference, detail: Detail, document: Document) -> Self {
+        Self {
+            reference: Some(reference),
+            state: State::Ready {
+                detail: Box::new(detail),
+                document: Arc::new(document),
+            },
+            turn: 0,
+        }
     }
 }
