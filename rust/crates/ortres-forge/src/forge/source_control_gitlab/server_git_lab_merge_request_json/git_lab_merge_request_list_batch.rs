@@ -90,12 +90,10 @@ pub fn decode_trigger_job_checks_json(raw: &str) -> Result<GitLabTriggerJobCheck
         };
         let status = to_pipeline_status(text(&downstream.status));
         // The same reading as `manual`: GitLab was told this failure does not fail the pipeline.
-        let status =
-            if status == PullRequestCheckStatus::Failure && job.allow_failure == Some(Some(true)) {
-                PullRequestCheckStatus::Neutral
-            } else {
-                status
-            };
+        let status = super::to_changed_files::with_allowed_failure(
+            status,
+            job.allow_failure == Some(Some(true)),
+        );
         checks.push(PullRequestCheck {
             name,
             status,
@@ -647,6 +645,8 @@ mod tests {
     fn reads_an_allowed_downstream_failure_as_neutral() {
         let raw = json!([
             { "name": "e2e", "allow_failure": true, "downstream_pipeline": { "status": "failed" } },
+            { "name": "flaky", "allow_failure": true, "downstream_pipeline": { "status": "canceled" } },
+            { "name": "must", "allow_failure": false, "downstream_pipeline": { "status": "canceled" } },
             { "name": "deploy", "allow_failure": false,
               "downstream_pipeline": { "status": "running" } },
             { "name": 7 },
@@ -658,8 +658,16 @@ mod tests {
             .iter()
             .map(|c| (c.name.as_str(), c.status.as_str()))
             .collect();
-        assert_eq!(rows, [("e2e", "neutral"), ("deploy", "pending")]);
-        assert_eq!(result.raw_count, 3);
+        assert_eq!(
+            rows,
+            [
+                ("e2e", "neutral"),
+                ("flaky", "neutral"),
+                ("must", "cancelled"),
+                ("deploy", "pending")
+            ]
+        );
+        assert_eq!(result.raw_count, 5);
     }
 
     #[test]
