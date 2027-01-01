@@ -166,7 +166,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             ClaudeToolPermissionOutcome::Answer(answer) => {
                 ClaudeToolPermissionOutcome::Answer(resume_dialog_result(&answer, &question))
             }
-            pending @ ClaudeToolPermissionOutcome::Pending { .. } => pending,
+            pending @ (ClaudeToolPermissionOutcome::Pending { .. }
+            | ClaudeToolPermissionOutcome::AwaitingTurn) => pending,
         })
     }
 

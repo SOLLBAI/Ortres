@@ -307,6 +307,10 @@ struct LiveQuery {
     model_ledger: Option<ClaudeModelLedger>,
     /// `permissionMode`: the opened mode, then what `init` and `status` frames report.
     permission_mode: Option<String>,
+    /// The query policy of the last turn started on this query.
+    query_policy: Option<ClaudeTurnQueryPolicy>,
+    /// `context.input.runtimePolicy` of the last turn started on this query.
+    input_runtime_policy: Option<Value>,
     /// `promptEchoMode`: how this CLI echoes prompt uuids, learned from its first echo.
     prompt_echo_mode: ClaudePromptEchoMode,
     /// `claudeCodeVersion`, from the process's first `init`.
@@ -542,6 +546,10 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     requested_turns: HashSet<String>,
     /// `pendingRuntimeRequests`, oldest first.
     pending_requests: Vec<requests::PendingRuntimeRequest>,
+    /// Permission requests waiting for a turn to open before they can show their card.
+    held_permissions: Vec<requests::HeldPermissionRequest>,
+    /// Answers for held requests that resolved at once when their turn opened.
+    deferred_answers: Vec<requests::ClaudeRequestAnswer>,
     /// `mcpElicitationSessionGrants`.
     elicitation_grants: HashSet<String>,
     /// `latestPlanByKind`, keyed `<threadId>:<kind>`.
@@ -606,6 +614,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             connecting_turn: None,
             requested_turns: HashSet::new(),
             pending_requests: Vec::new(),
+            held_permissions: Vec::new(),
+            deferred_answers: Vec::new(),
             elicitation_grants: HashSet::new(),
             latest_plan_by_kind: HashMap::new(),
             held_proposed_plans: HashMap::new(),
@@ -665,6 +675,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             // A fresh process starts an empty ledger, so its first result is all growth.
             model_ledger: Some(ClaudeModelLedger::new()),
             permission_mode: permission_mode.map(str::to_owned),
+            query_policy: None,
+            input_runtime_policy: None,
             prompt_echo_mode: ClaudePromptEchoMode::Unknown,
             claude_code_version: None,
             earlier_subagents: self
@@ -863,6 +875,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             }
         }
 
+        let query_policy = start.query_policy;
+        let input_runtime_policy = input.get("runtimePolicy").cloned();
+        if let Some(query) = self.query.as_mut() {
+            query.query_policy = Some(query_policy.clone());
+            query.input_runtime_policy = input_runtime_policy.clone();
+        }
         let mut context = TurnContext {
             thread_id: required_str(&input, "threadId")?,
             run_id: required_str(&input, "runId")?,
@@ -910,8 +928,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             latest_assistant_rate_limit: None,
             root_models: Vec::new(),
             continuation,
-            input_runtime_policy: input.get("runtimePolicy").cloned(),
-            query_policy: start.query_policy,
+            input_runtime_policy,
+            query_policy,
             // A continuation offers no prompt, and a resumed turn's prompt was already recorded:
             // there is no echo to wait for.
             echo: echo::PromptEcho::new(
@@ -982,6 +1000,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             // Transcript reads suspend replay; the buffer is applied before later frames.
             self.drain_wake_buffer(&native_thread_id, resume);
         }
+        // A permission request that arrived while no turn was open shows in the turn that opened now.
+        self.process_held_permissions(&native_thread_id);
         if continuation {
             // No prompt is offered; the reservation's scope still persists the budget.
             self.persist_attachment_budget(&native_thread_id);
