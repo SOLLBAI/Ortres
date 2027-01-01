@@ -83,6 +83,9 @@ impl Layout {
     }
 }
 
+/// What stands above the message box of a new thread, with a little room over it.
+const HEADLINE_HEIGHT: f32 = 168.;
+
 /// The card of the details, and the room it takes beside the message lane, as the web has them.
 const CARD_WIDTH: f32 = 278.;
 const CARD_END: f32 = 13.;
@@ -159,7 +162,8 @@ pub enum ThreadEvent {
 /// What a thread that was not sent yet starts with. The address says it first
 /// (`/new?project=&branch=&worktreePath=`), the branch bar changes it, and the message box
 /// sends it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct NewThread {
     pub project_id: Option<String>,
     pub branch: Option<String>,
@@ -331,6 +335,15 @@ pub struct ThreadPage {
 impl ThreadPage {
     pub fn new(route: &Route, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let context = cx.new(|cx| ThreadContext::new(route, cx));
+        let names_place = ["project", "branch", "worktreePath"]
+            .iter()
+            .any(|name| route.query(name).is_some());
+        if context.read(cx).thread_id().is_none()
+            && !names_place
+            && let Some(place) = composer::state::kept_place(window.window_handle(), cx)
+        {
+            context.update(cx, |context, cx| context.set_new_thread(place, cx));
+        }
         Self {
             theme,
             git: git::part(&context, window, cx),
@@ -411,8 +424,12 @@ impl Render for ThreadPage {
                 )
             })
             // A new thread has no messages: its message box stands in the middle of the page,
-            // and the headline above it takes no room of its own.
-            .when(is_new, |chat| chat.child(div().flex_1().min_h_0()))
+            // and the headline above it takes no room of its own. An open terminal leaves less
+            // room: the box goes down for the headline, and only then does the top give way.
+            .when(is_new, |chat| {
+                chat.justify_end()
+                    .child(div().flex_1().min_h(px(HEADLINE_HEIGHT)))
+            })
             .children(self.requests.clone())
             .children(self.queue.clone())
             .children(self.composer.clone())

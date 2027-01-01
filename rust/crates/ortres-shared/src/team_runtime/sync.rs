@@ -271,6 +271,8 @@ struct Join<'a> {
     key: &'a str,
     /// An item the server lacks stays, since a client that saved an older copy may have lost it.
     keeps_missing: bool,
+    /// An item the server no longer has goes, even one changed here.
+    removal_wins: bool,
     /// The item when ours must stand against theirs, changed or not.
     ours_stands: &'a dyn Fn(&Value, &Value) -> Option<Value>,
 }
@@ -301,7 +303,8 @@ fn join_list<T: Serialize + DeserializeOwned>(
                 None => Some(join_fields(was.unwrap_or(ours), ours, theirs)),
             },
             (Some(ours), None) => {
-                let deleted = was == Some(ours) && !join.keeps_missing;
+                let untouched = was == Some(ours) && !join.keeps_missing;
+                let deleted = untouched || (was.is_some() && join.removal_wins);
                 (!deleted).then(|| ours.clone())
             }
             // Deleted here, and nobody did anything with it since.
@@ -368,6 +371,7 @@ pub fn reconcile(local: &mut State, base: &Base, remote: &State, mine: &HashSet<
     let plain = Join {
         key: "id",
         keeps_missing: false,
+        removal_wins: false,
         ours_stands: &never,
     };
     local.tombstones.add(&remote.tombstones);
@@ -390,7 +394,11 @@ pub fn reconcile(local: &mut State, base: &Base, remote: &State, mine: &HashSet<
         &base.deleted_agents,
         &mut local.deleted_agents,
         &remote.deleted_agents,
-        &plain,
+        // It was brought back or purged elsewhere.
+        &Join {
+            removal_wins: true,
+            ..plain
+        },
     );
     let cards = Join {
         key: "number",
@@ -425,6 +433,7 @@ pub fn reconcile(local: &mut State, base: &Base, remote: &State, mine: &HashSet<
     let tasks = Join {
         key: "id",
         keeps_missing: true,
+        removal_wins: false,
         ours_stands: &task,
     };
     let mut stood = join_list(&base.tasks, &mut local.tasks, &remote.tasks, &tasks);

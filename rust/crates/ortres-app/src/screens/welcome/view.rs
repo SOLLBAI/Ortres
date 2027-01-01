@@ -771,7 +771,9 @@ impl WelcomeView {
                             .when(!compact, |name| name.font_weight(FontWeight::MEDIUM))
                             .child(provider.name.clone()),
                     )
-                    .children(detail.map(|detail| note(theme, detail).line_clamp(2))),
+                    .children(
+                        detail.map(|detail| note(theme, detail).line_clamp(2).text_ellipsis()),
+                    ),
             )
             .child(div().flex_shrink_0().child(trailing))
     }

@@ -126,6 +126,40 @@ fn a_deleted_agent_comes_back_with_its_chat_and_under_a_free_name() {
     assert_eq!(text(&list(&doc, "tasks")[0], "agentId"), id);
 }
 
+#[test]
+fn a_restored_member_keeps_what_it_said_in_the_team_chat() {
+    let mut doc = json!({
+        "agents": [{ "id": "a", "name": "Leo", "groupId": "g", "parentId": null }],
+        "groups": [{ "id": "g", "name": "Shop" }], "edges": [], "tasks": [], "groupRequests": [],
+        "messages": { "g": [
+            { "id": "m", "senderId": "a", "text": "Done" },
+            { "id": "n", "recipientId": "a", "text": "Go" },
+        ] },
+        "events": [{ "id": "e", "agentId": "a" }],
+    });
+    edits::delete_agent(&mut doc, "a", &[], &[]);
+    edits::restore_agent(&mut doc, "a");
+    let id = text(&list(&doc, "agents")[0], "id").to_owned();
+    assert_eq!(doc["messages"]["g"][0]["senderId"], id.as_str());
+    assert_eq!(doc["messages"]["g"][1]["recipientId"], id.as_str());
+    assert_eq!(doc["events"][0]["agentId"], id.as_str());
+}
+
+#[test]
+fn an_agent_whose_hour_is_over_does_not_come_back() {
+    let mut doc = json!({
+        "agents": [{ "id": "a", "name": "Leo" }],
+        "groups": [], "edges": [], "tasks": [], "groupRequests": [], "messages": {},
+    });
+    edits::delete_agent(&mut doc, "a", &["t".into()], &[]);
+    edits::end_agent_undo(&mut doc, "a");
+    assert_eq!(edits::restore_agent(&mut doc, "a"), None);
+    assert!(list(&doc, "agents").is_empty());
+    let deleted = &list(&doc, "deletedAgents")[0];
+    let ago = now_ms() - document::millis(text(deleted, "deletedAt")).unwrap();
+    assert!(ago < 2 * 60 * 60 * 1_000, "{deleted}");
+}
+
 fn list_mut_agents(doc: &mut Value) -> &mut Vec<Value> {
     document::list_mut(doc, "agents").unwrap()
 }
@@ -142,10 +176,37 @@ fn command_ids_are_version_4_uuids() {
 type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
 /// A server whose document another client changes before the first save arrives.
-struct Server {
+pub struct Server {
     doc: Mutex<(Value, u64)>,
     raced: Mutex<bool>,
     listed: Mutex<usize>,
+    refuses: Mutex<bool>,
+    /// Carries the answers, for as long as the server is there.
+    runtime: tokio::runtime::Runtime,
+}
+
+impl Server {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            doc: Mutex::new((doc(), 1)),
+            raced: Mutex::new(false),
+            listed: Mutex::new(0),
+            refuses: Mutex::new(false),
+            runtime: tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap(),
+        })
+    }
+
+    pub fn refuse(&self, refuses: bool) {
+        *self.refuses.lock().unwrap() = refuses;
+    }
+
+    pub fn has_agent(&self, name: &str) -> bool {
+        let doc = self.doc.lock().unwrap();
+        let agents = doc.0["agents"].as_array().unwrap();
+        agents.iter().any(|agent| text(agent, "name") == name)
+    }
 }
 
 impl EnvironmentTransport for Server {
@@ -158,7 +219,10 @@ impl EnvironmentTransport for Server {
     fn call(&self, method: String, payload: Value) -> Reply<Value> {
         let mut doc = self.doc.lock().unwrap();
         *self.listed.lock().unwrap() += usize::from(method == "marketplace.list");
-        let answer = if method == "teamWorkspace.save" {
+        let refuses = *self.refuses.lock().unwrap();
+        let answer = if method == "teamWorkspace.save" && refuses {
+            Err(RpcError::Fail(json!({ "message": "The disk is full." })))
+        } else if method == "teamWorkspace.save" {
             let mut raced = self.raced.lock().unwrap();
             if !*raced {
                 *raced = true;
@@ -184,17 +248,10 @@ impl EnvironmentTransport for Server {
     }
 }
 
-#[gpui_kit::test]
-fn an_edit_is_saved_on_top_of_a_newer_document(cx: &mut TestAppContext) {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
-    let server = Arc::new(Server {
-        doc: Mutex::new((doc(), 1)),
-        raced: Mutex::new(false),
-        listed: Mutex::new(0),
-    });
-    let data = Data::new(runtime.handle(), || {});
+/// The workspace of a project that [`Server`] holds.
+pub fn open_on_server(cx: &mut TestAppContext) -> (Arc<Server>, Entity<Workspace>) {
+    let server = Server::new();
+    let data = Data::new(server.runtime.handle(), || {});
     data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
     cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
     let workspace = cx.update(Workspace::shared);
@@ -210,6 +267,15 @@ fn an_edit_is_saved_on_top_of_a_newer_document(cx: &mut TestAppContext) {
         );
     });
     cx.run_until_parked();
+    workspace.update(cx, |workspace, _| {
+        workspace.providers = super::super::recorded_workspace().providers;
+    });
+    (server, workspace)
+}
+
+#[gpui_kit::test]
+fn an_edit_is_saved_on_top_of_a_newer_document(cx: &mut TestAppContext) {
+    let (server, workspace) = open_on_server(cx);
     workspace.update(cx, |workspace, cx| {
         assert_eq!(*workspace.phase(), Phase::Ready);
         workspace.update_agent("leo", json!({ "role": "API developer" }), cx);
@@ -230,15 +296,8 @@ fn an_edit_is_saved_on_top_of_a_newer_document(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn coming_back_reads_the_installed_skills_again(cx: &mut TestAppContext) {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
-    let server = Arc::new(Server {
-        doc: Mutex::new((doc(), 1)),
-        raced: Mutex::new(false),
-        listed: Mutex::new(0),
-    });
-    let data = Data::new(runtime.handle(), || {});
+    let server = Server::new();
+    let data = Data::new(server.runtime.handle(), || {});
     data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
     cx.update(|cx| cx.set_global(Live::with_data(Arc::new(data))));
     let workspace = cx.update(Workspace::shared);

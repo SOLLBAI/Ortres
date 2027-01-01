@@ -173,6 +173,8 @@ impl Runtime {
     pub fn flush(&self, now: i64) {
         self.at(now, |this| {
             if this.is_ready() && this.has_unsaved() {
+                // Whoever asks for it is told when it fails again.
+                this.0.borrow_mut().save_failed = false;
                 this.save_soon(true);
             }
         });
@@ -252,9 +254,55 @@ impl Runtime {
         Ok(())
     }
 
-    /// Clears the deleted teams whose hour to undo is over, with their sessions when the user
-    /// asked for that, and sets the timer for the next one.
+    /// Clears the deleted teams and agents whose hour to undo is over, and sets the timer for the
+    /// next one.
     pub(super) fn purge(&self) {
+        let now = self.now();
+        if self.read(next_purge).is_some_and(|due| due <= now) {
+            if !std::mem::replace(&mut self.0.borrow_mut().purging_teams, true) {
+                let runtime = self.clone();
+                self.spawn(async move { runtime.purge_teams().await });
+            }
+        } else {
+            // Agents whose team is gone.
+            self.change_if(|state, stamp| purge_deleted_groups(state, now, stamp.at));
+        }
+        let due: Vec<DeletedAgent> = {
+            let inner = self.0.borrow();
+            let deleted = inner.state.deleted_agents.iter();
+            deleted
+                .filter(|entry| {
+                    agent_deadline(entry).is_some_and(|due| due <= now)
+                        && !inner.purging.contains(&entry.id)
+                })
+                .cloned()
+                .collect()
+        };
+        for entry in due {
+            self.0.borrow_mut().purging.insert(entry.id.clone());
+            let runtime = self.clone();
+            self.spawn(async move { runtime.purge_agent(entry).await });
+        }
+        self.time_next_purge();
+    }
+
+    /// Clears the deleted teams, with their sessions when the user asked for that.
+    async fn purge_teams(&self) {
+        // Another app may have brought a team back.
+        let lane = self.lane().await;
+        let read = self.take_server_copy(&lane, &HashSet::new()).await;
+        drop(lane);
+        if read {
+            self.clear_teams();
+        } else {
+            let key = format!("{PURGE_TIMER}:teams");
+            let _ = self.sleep(&key, PURGE_RETRY_MS).await;
+        }
+        self.0.borrow_mut().purging_teams = false;
+        self.purge();
+    }
+
+    fn clear_teams(&self) {
         let now = self.now();
         let threads = self.read(|state| purged_session_thread_ids(state, now));
         for thread_id in threads {
@@ -270,33 +318,45 @@ impl Runtime {
             }
         }
         self.change_if(|state, stamp| purge_deleted_groups(state, now, stamp.at));
-        let due: Vec<DeletedAgent> = {
-            let inner = self.0.borrow();
-            let deleted = inner.state.deleted_agents.iter();
-            deleted
-                .filter(|entry| agent_deadline(entry) <= now && !inner.purging.contains(&entry.id))
-                .cloned()
-                .collect()
-        };
-        for entry in due {
-            self.0.borrow_mut().purging.insert(entry.id.clone());
-            let runtime = self.clone();
-            self.spawn(async move { runtime.purge_agent(entry).await });
-        }
-        self.time_next_purge();
     }
 
     /// Deletes an agent's chats with their history, and forgets it when that worked.
     async fn purge_agent(&self, entry: DeletedAgent) {
-        let threads = self.read(|state| agent_thread_ids(state, &entry));
+        let mut tried = HashSet::new();
         let mut gone = true;
-        for thread_id in threads {
+        let read = loop {
+            // Another app may have brought it back, also between two chats.
+            let lane = self.lane().await;
+            let read = self.take_server_copy(&lane, &HashSet::new()).await;
+            drop(lane);
+            if !read {
+                break false;
+            }
+            let now = self.now();
+            let next = self.read(|state| {
+                let kept = state
+                    .deleted_agents
+                    .iter()
+                    .find(|kept| kept.id == entry.id)?;
+                let mut threads = agent_thread_ids(state, kept, now).into_iter();
+                Some(threads.find(|id| !tried.contains(id)))
+            });
+            let thread_id = match next {
+                Some(Some(thread_id)) => thread_id,
+                Some(None) => break true,
+                None => {
+                    self.0.borrow_mut().purging.remove(&entry.id);
+                    return self.purge();
+                }
+            };
+            tried.insert(thread_id.clone());
             let call = Call::DeleteThread {
                 thread_id,
                 with_history: true,
             };
             gone &= self.call(call).await.is_ok();
-        }
+        };
+        gone &= read;
         if gone
             && self.0.borrow().git
             && entry.agent.group_id.is_some()
@@ -308,7 +368,10 @@ impl Runtime {
             }]));
         }
         let now = self.now();
-        self.change_if(|state, stamp| forget_agent(state, &entry.id, gone, now, stamp.at));
+        // An agent that may have been brought back is never given up on.
+        if read {
+            self.change_if(|state, stamp| forget_agent(state, &entry.id, gone, now, stamp.at));
+        }
         if !gone {
             let key = format!("{PURGE_TIMER}:{}", entry.id);
             let _ = self.sleep(&key, PURGE_RETRY_MS).await;
@@ -323,10 +386,13 @@ impl Runtime {
             let deleted = inner.state.deleted_agents.iter();
             deleted
                 .filter(|entry| !inner.purging.contains(&entry.id))
-                .map(agent_deadline)
+                .filter_map(agent_deadline)
                 .min()
         };
-        match self.read(next_purge).into_iter().chain(agents).min() {
+        let teams = self
+            .read(next_purge)
+            .filter(|_| !self.0.borrow().purging_teams);
+        match teams.into_iter().chain(agents).min() {
             Some(due) => self.set_timer(PURGE_TIMER, due, Self::purge),
             None => self.clear_timer(PURGE_TIMER),
         }

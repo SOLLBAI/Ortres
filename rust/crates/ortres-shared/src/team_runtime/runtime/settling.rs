@@ -17,7 +17,7 @@ use super::super::session::{
     Answer, Failure, Outcome, TEAM_CANCEL_REASON, hands_out_work, is_orphaned, turn_outcome,
 };
 use super::super::sessions::{is_member_worktree, member_task_settled, recovery_worktree};
-use super::super::settle::{Settle, settle_request};
+use super::super::settle::{Settle, keep_user_messages, settle_request};
 use super::super::state::{KeptWorktree, Message, Request, State, Task, Worktree};
 use super::super::taking_back::{apply_cancels, return_cards};
 use super::super::task_queue::manager_wakes;
@@ -160,6 +160,7 @@ impl Runtime {
                 process_lost,
                 removals,
                 rules,
+                sends,
             }) => {
                 let end = End {
                     status: Some(status),
@@ -170,6 +171,7 @@ impl Runtime {
                     process_lost,
                     queue_ops: removals,
                     rules,
+                    sends,
                     ..End::default()
                 };
                 self.settle_once(&request.id, key, end);
@@ -245,6 +247,9 @@ impl Runtime {
             self.change(|state, stamp| {
                 keep_stopped_turn_changes(state, request_id, &end.queue_ops, &end.rules, stamp);
             });
+        }
+        if !end.succeeded && running && !is_held {
+            self.keep_for_user(&existing, &end.sends);
         }
         if running && self.goes_on(&existing, &end) {
             return;
@@ -400,8 +405,32 @@ impl Runtime {
             worktree: None,
             ..stopped(reason, end.text.clone())
         };
+        self.keep_for_user(request, &end.sends);
         self.resume(id, again, stopped);
         true
+    }
+
+    /// Posts what a run told the user although its answer will not be posted: the run failed or is
+    /// told to go on, and the server already answered that the user is told.
+    fn keep_for_user(&self, request: &Request, sends: &[Send]) {
+        if sends.is_empty() {
+            return;
+        }
+        let kept = self.change(|state, stamp| keep_user_messages(state, &request.id, sends, stamp));
+        self.tell_user(&request.group_id, kept);
+    }
+
+    fn tell_user(&self, group_id: &str, messages: Vec<Message>) {
+        for message in messages {
+            let team = self.group(group_id).map(|group| group.name);
+            let asks = message.ask.is_some();
+            self.tell(Notice::ForUser {
+                group_id: group_id.to_owned(),
+                team: team.unwrap_or_default(),
+                text: message.ask.map_or(message.text, |ask| ask.question),
+                asks,
+            });
+        }
     }
 
     /// Writes the end of a run, and starts what waited for it.
@@ -491,16 +520,7 @@ impl Runtime {
             return;
         };
         self.keep_folder(&request, &end);
-        for message in for_user {
-            let team = self.group(group_id).map(|group| group.name);
-            let asks = message.ask.is_some();
-            self.tell(Notice::ForUser {
-                group_id: group_id.clone(),
-                team: team.unwrap_or_default(),
-                text: message.ask.map_or(message.text, |ask| ask.question),
-                asks,
-            });
-        }
+        self.tell_user(group_id, for_user);
         self.tell_finished(&request);
         let leads = self
             .group(group_id)
@@ -674,6 +694,7 @@ impl Runtime {
         let Some(request) = self.read(|state| state.request(request_id).cloned()) else {
             return;
         };
+        let waiting = self.waiting_for(&request.agent_id);
         if !self.change_if(|state, stamp| retire_orphaned(state, request_id, stamp.at)) {
             return;
         }
@@ -684,6 +705,7 @@ impl Runtime {
         }
         let happened = "did not finish: its run was lost";
         self.pass_on(&request, "", None, Some(happened));
+        self.wake_waiting(&request.group_id, waiting);
         self.wake_idle_manager(&request.group_id, false);
     }
 

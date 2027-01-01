@@ -374,6 +374,8 @@ impl CreateAgent {
         self.creating = Some(text(&agent, "id").to_owned());
         self.workspace.update(cx, |workspace, cx| {
             workspace.edit(move |doc| edits::add_agent(doc, &agent), cx);
+            // An earlier save that failed says nothing about this one.
+            workspace.retry_save(cx);
         });
         self.follow_save(cx);
         cx.notify();
@@ -385,11 +387,13 @@ impl CreateAgent {
             return;
         };
         let workspace = self.workspace.read(cx);
-        if workspace.is_saving(cx) {
+        // An edit that could not be saved also still waits to be saved.
+        let failed = workspace.failed_save().cloned();
+        if failed.is_none() && workspace.is_saving(cx) {
             return;
         }
         self.creating = None;
-        if let Some(error) = workspace.save_error().cloned() {
+        if let Some(error) = failed {
             self.error = Some(if error.is_empty() {
                 s::NOT_SAVED.into()
             } else {

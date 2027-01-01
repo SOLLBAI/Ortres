@@ -19,7 +19,7 @@ use super::task_cards::take_pool_cards;
 use super::task_queue::{
     QueueChange, QueueChanged, apply_queue_ops, running_work_owner, too_deep_note,
 };
-use super::text::{at_line, at_names, fences, join_parts, plain_name, task_headline};
+use super::text::{at_line, at_names, fences, join_parts, plain_name, same_key, task_headline};
 use super::turn::{Mark, QueueOp, Send};
 use super::words::msg;
 use super::workflow::{Harness, apply_mermaid};
@@ -443,6 +443,68 @@ struct Told {
     manager: Option<(String, Reply)>,
 }
 
+fn is_for_user(send: &Send, names: &[&str]) -> bool {
+    send.ask.is_some() || mentions_user(&send.message, names)
+}
+
+/// Whether the chat holds this message for the user since the request began: the same question,
+/// however it is worded around, or else the same words.
+fn user_has(log: &[Message], request: &Request, send: &Send) -> bool {
+    log.iter().any(|message| {
+        message.for_user
+            && message.sender_id.as_ref() == Some(&request.agent_id)
+            && message.at >= request.created_at
+            && match &send.ask {
+                Some(ask) => message
+                    .ask
+                    .as_ref()
+                    .is_some_and(|had| same_key(&had.question, &ask.question)),
+                None => message.text == send.message,
+            }
+    })
+}
+
+/// Posts what the manager's `team_send` calls tell or ask the user, of a run whose answer is not
+/// posted. Returns the new messages.
+pub fn keep_user_messages(
+    state: &mut State,
+    request_id: &str,
+    sends: &[Send],
+    stamp: &mut Stamp,
+) -> Vec<Message> {
+    let Some(request) = state.request(request_id).cloned() else {
+        return Vec::new();
+    };
+    let is_manager = state
+        .group(&request.group_id)
+        .is_some_and(|group| group.is_manager(&request.agent_id));
+    if !is_manager {
+        return Vec::new();
+    }
+    let names: Vec<&str> = state
+        .members(&request.group_id)
+        .map(|member| member.name.as_str())
+        .collect();
+    let log = state.log(&request.group_id);
+    let kept: Vec<Message> = sends
+        .iter()
+        .filter(|send| is_for_user(send, &names) && !user_has(log, &request, send))
+        .map(|send| Message {
+            id: stamp.id(),
+            role: "agent".into(),
+            text: send.message.clone(),
+            at: stamp.at.into(),
+            sender_id: Some(request.agent_id.clone()),
+            visibility: Some("group".into()),
+            for_user: true,
+            ask: send.ask.clone(),
+            ..Message::default()
+        })
+        .collect();
+    state.log_mut(&request.group_id).extend(kept.clone());
+    kept
+}
+
 /// `settleGroupRequest`: posts the session's answer and settles the agent. A request that no longer
 /// runs is left as it is, and `false` comes back.
 #[expect(
@@ -660,11 +722,14 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                     find_team_message_by_ref(log.iter().map(|message| message.id.as_str()), reply)
                 })
                 .and_then(|id| log.iter().find(|message| message.id == id));
-            let for_user =
-                is_manager && (send.ask.is_some() || mentions_user(&send.message, &names));
-            let hidden = !for_user
-                && shown_as_handoffs(&handouts, &team, index)
-                && !team.reports_up(&send.message);
+            let mut for_user = is_manager && is_for_user(send, &names);
+            // The user has it from a try of this request that did not get to answer.
+            let told = for_user && user_has(log, &request, send);
+            for_user &= !told;
+            let hidden = told
+                || !for_user
+                    && shown_as_handoffs(&handouts, &team, index)
+                    && !team.reports_up(&send.message);
             Message {
                 id: stamp.id(),
                 role: "agent".into(),
@@ -675,7 +740,7 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                 reply_to_id: answered.map(|message| message.id.clone()),
                 visibility: Some(if hidden { "session" } else { "group" }.into()),
                 for_user,
-                ask: send.ask.clone().filter(|_| is_manager),
+                ask: send.ask.clone().filter(|_| is_manager && !told),
                 ..Message::default()
             }
         })
@@ -844,7 +909,7 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
         (id.clone(), reply)
     });
 
-    let waits_for = busy_members(state, &team, input, &handouts);
+    let (waits_for, freed) = busy_members(state, &team, input, &handouts, &request);
     let handed: Vec<String> = handouts.accepted.iter().cloned().collect();
 
     let mut lines: Vec<Message> = final_message.into_iter().chain(posts).collect();
@@ -928,7 +993,10 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                 depth: depth - 1,
             }));
     }
-    tell_waiting(state, &request, &sender_name);
+    tell_waiting(state, &request.agent_id);
+    for name in &freed {
+        tell_free(state, &request.agent_id, name, depth - 1);
+    }
     state.updated_at = stamp.at.into();
     true
 }
@@ -947,8 +1015,15 @@ fn place_of(state: &State, task_id: Option<&str>, agent_id: &str) -> u64 {
     0
 }
 
-/// The members this turn wanted to hand work to, and could not because they are at work.
-fn busy_members(state: &State, team: &Team, input: &Settle, handouts: &Handouts) -> Vec<String> {
+/// The members this turn wanted to hand work to, and could not because they were at work: those
+/// still at it, and those that finished while the turn ran.
+fn busy_members(
+    state: &State,
+    team: &Team,
+    input: &Settle,
+    handouts: &Handouts,
+    request: &Request,
+) -> (Vec<String>, Vec<String>) {
     let roster = team.roster();
     let mut names: Vec<String> = Vec::new();
     for send in input.refused {
@@ -962,7 +1037,16 @@ fn busy_members(state: &State, team: &Team, input: &Settle, handouts: &Handouts)
         .filter(|(id, _)| !handouts.accepted.contains(id))
         .map(|(id, _)| team.name(id).to_owned());
     names.extend(refused);
-    let mut ids = Vec::new();
+    let finished_since = |id: &str| {
+        state.tasks.iter().any(|task| {
+            task.agent_id == id
+                && task
+                    .finished_at
+                    .as_deref()
+                    .is_some_and(|at| at > request.created_at.as_str())
+        })
+    };
+    let (mut busy, mut freed) = (Vec::new(), Vec::new());
     for name in &names {
         let member = team
             .others
@@ -972,44 +1056,55 @@ fn busy_members(state: &State, team: &Team, input: &Settle, handouts: &Handouts)
             && !team.reach.is_report(name)
             && !handouts.accepted.contains(&member.id)
             && team.reach.can_hand_to(&member.id)
-            && state.has_work_out(&member.id)
         {
-            pushed_once(&mut ids, &member.id);
+            if state.has_work_out(&member.id) {
+                pushed_once(&mut busy, &member.id);
+            } else if finished_since(&member.id) {
+                pushed_once(&mut freed, &member.name);
+            }
         }
     }
-    ids
+    (busy, freed)
 }
 
 /// Tells whoever wanted to hand this member work while it was busy that it is free now.
-fn tell_waiting(state: &mut State, request: &Request, name: &str) {
-    if state.has_work_out(&request.agent_id) {
+pub(super) fn tell_waiting(state: &mut State, member_id: &str) {
+    if state.has_work_out(member_id) {
         return;
     }
+    let name = state
+        .agent(member_id)
+        .map(|agent| agent.name.clone())
+        .unwrap_or_default();
+    let mut waiting = Vec::new();
     for agent in &mut state.agents {
-        let Some(at) = (agent.waits_for.iter()).position(|wait| wait.agent_id == request.agent_id)
-        else {
-            continue;
-        };
-        let wait = agent.waits_for.remove(at);
-        // Its answer says as much.
-        if agent
-            .pending_replies
-            .iter()
-            .any(|reply| reply.from_name == name)
-        {
-            continue;
+        if let Some(at) = (agent.waits_for.iter()).position(|wait| wait.agent_id == member_id) {
+            waiting.push((agent.id.clone(), agent.waits_for.remove(at).depth));
         }
-        agent.pending_replies.push(Reply {
-            from_name: name.to_owned(),
-            text: format!("[@{name} was busy when you wanted to hand it work, and is free now. Hand it out now if it is still needed.]"),
-            mention: Some(Mention {
-                depth: wait.depth,
-                by_manager: false,
-                report: true,
-            }),
-            ..Reply::default()
-        });
     }
+    for (id, depth) in waiting {
+        tell_free(state, &id, &name, depth);
+    }
+}
+
+/// The reply that says a member is free again, unless its answer already says as much.
+fn tell_free(state: &mut State, agent_id: &str, name: &str, depth: u64) {
+    let Some(agent) = state.agent_mut(agent_id) else {
+        return;
+    };
+    if (agent.pending_replies.iter()).any(|reply| reply.from_name == name) {
+        return;
+    }
+    agent.pending_replies.push(Reply {
+        from_name: name.to_owned(),
+        text: format!("[@{name} was busy when you wanted to hand it work, and is free now. Hand it out now if it is still needed.]"),
+        mention: Some(Mention {
+            depth,
+            by_manager: false,
+            report: true,
+        }),
+        ..Reply::default()
+    });
 }
 
 type Heard<'a> = Vec<(String, Vec<&'a Message>)>;

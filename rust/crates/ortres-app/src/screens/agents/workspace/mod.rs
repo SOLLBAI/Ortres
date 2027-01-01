@@ -20,7 +20,7 @@ pub mod runs;
 pub mod team_form;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
-mod tests;
+pub(super) mod tests;
 pub mod workflow;
 
 use std::cell::RefCell;
@@ -173,6 +173,7 @@ pub struct Workspace {
     save_error: Option<SharedString>,
     /// `save_error` says why the document is not on the server.
     save_failed: bool,
+    was_saving: bool,
     /// Set when the server refused a workflow change because the team is working.
     locked: Option<SharedString>,
     others: BTreeMap<String, Arc<Value>>,
@@ -279,6 +280,7 @@ impl Workspace {
             doc: Arc::new(document::empty("")),
             save_error: None,
             save_failed: false,
+            was_saving: false,
             locked: None,
             others: BTreeMap::new(),
             older: HashMap::new(),
@@ -308,9 +310,16 @@ impl Workspace {
         this._follows = vec![
             cx.subscribe(&teams, |this, _, event, cx| this.hear(event, cx)),
             cx.observe(&teams, |this, teams, cx| {
-                if this.save_failed && !teams.read(cx).has_unsaved(this.project_id()) {
+                let is_saving = teams.read(cx).has_unsaved(this.project_id());
+                let was_saving = std::mem::replace(&mut this.was_saving, is_saving);
+                if is_saving {
+                    return;
+                }
+                if this.save_failed {
                     this.save_failed = false;
                     this.save_error = None;
+                    cx.notify();
+                } else if was_saving {
                     cx.notify();
                 }
             }),
@@ -477,6 +486,11 @@ impl Workspace {
 
     pub fn save_error(&self) -> Option<&SharedString> {
         self.save_error.as_ref()
+    }
+
+    /// Why the last edit is not on the server; `save_error` can also be about something else.
+    pub fn failed_save(&self) -> Option<&SharedString> {
+        self.save_error.as_ref().filter(|_| self.save_failed)
     }
 
     pub fn locked(&self) -> Option<&SharedString> {

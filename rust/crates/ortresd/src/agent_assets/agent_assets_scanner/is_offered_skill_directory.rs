@@ -23,7 +23,8 @@ use super::marketplace_mcp_scope::{
 use super::{
     AgentAssetsProjectRoot, AgentAssetsResult, AgentAssetsScanInput, MCP_FILE_NAME,
     data_directory_of, harness_config, harness_mcp_files, harness_skill_directories,
-    parse_json_or_jsonc, path_to_string, read_file_or_null, scan_agent_assets,
+    parse_json_or_jsonc, path_to_string, project_skill_directories, read_file_or_null,
+    scan_agent_assets,
 };
 use crate::shared_file_turn::StillHeld;
 
@@ -118,9 +119,8 @@ async fn is_offered_skill_directory(input: OfferedInput<'_>) -> bool {
     let parent = normalized_path(&path_to_string(parent));
     // Each skills directory with the folder its skills must stay inside.
     let mut skill_roots = vec![(input.library_directory.clone(), input.library_directory)];
-    skill_roots.extend(input.project_roots.into_iter().map(|root| {
-        let skills = Path::new(&root).join(".claude").join("skills");
-        (path_to_string(&skills), root)
+    skill_roots.extend(input.project_roots.into_iter().flat_map(|root| {
+        project_skill_directories(&root).map(|skills| (path_to_string(&skills), root.clone()))
     }));
     skill_roots.extend(
         input
@@ -909,6 +909,18 @@ mod tests {
         let roots = roots();
         let skill = write_skill(&roots.temp.path().join("loose"), "loose", "Loose", "a");
         refuses(&roots, &[], &skill).await;
+    }
+
+    #[tokio::test]
+    async fn installs_a_project_skill_from_every_folder_the_scan_lists() {
+        for folder in [".agents", ".claude"] {
+            let roots = roots();
+            let skills = roots.project.join(folder).join("skills");
+            let skill = write_skill(&skills, "beta", "Beta", "b");
+            let scanner = roots.scanner(&[&roots.project()]).await;
+            scanner.install_skill(&skill, &[]).await.unwrap();
+            assert_eq!(roots.library_names().await, vec!["beta"], "{folder}");
+        }
     }
 
     #[tokio::test]

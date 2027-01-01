@@ -367,6 +367,8 @@ impl Runtime {
     /// `completeTeamTask`: the user marks a member's task as done.
     pub fn complete_task(&self, task_id: &str, now: i64) {
         self.at(now, |this| {
+            let member = this.read(|state| state.task(task_id).map(|task| task.agent_id.clone()));
+            let waiting = member.map_or_else(Vec::new, |id| this.waiting_for(&id));
             let done = this.apply(|state, stamp| complete_team_task(state, task_id, stamp.at));
             let Some(done) = done else {
                 return;
@@ -382,6 +384,7 @@ impl Runtime {
                 });
             }
             if let Some(group_id) = done.group_id {
+                this.wake_waiting(&group_id, waiting);
                 this.dispatch_queue(&group_id);
             }
         });

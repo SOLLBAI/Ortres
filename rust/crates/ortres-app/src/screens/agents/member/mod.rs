@@ -389,6 +389,7 @@ impl MemberWindow {
                     .mb_3()
                     .px_1()
                     .line_clamp(2)
+                    .text_ellipsis()
                     .text_size(theme.typography.text_3xs)
                     .text_color(theme.colors.muted_foreground)
                     .child(with(s::WORKING_ON, "task", task))

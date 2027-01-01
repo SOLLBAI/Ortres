@@ -524,6 +524,7 @@ impl Chat {
             div()
                 .mt_1()
                 .line_clamp(2)
+                .text_ellipsis()
                 .rounded(theme.sizes.radius_lg)
                 .border_l_2()
                 .border_color(theme.colors.primary.opacity(0.4))

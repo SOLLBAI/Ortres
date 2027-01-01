@@ -109,6 +109,12 @@ impl Live {
         }
     }
 
+    /// Keeps the preferences, and what stands beside them, in `folder`.
+    #[cfg(test)]
+    pub fn keep_preferences_in(&mut self, folder: &std::path::Path) {
+        self.preferences = Preferences::load(folder.join("preferences.json")).0;
+    }
+
     pub fn get(cx: &App) -> Option<&Self> {
         cx.try_global::<Self>()
     }

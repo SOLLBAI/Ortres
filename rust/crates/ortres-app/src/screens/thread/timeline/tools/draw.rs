@@ -355,6 +355,7 @@ impl TimelineView {
                         .min_w_0()
                         .flex_1()
                         .line_clamp(THOUGHT_LINES)
+                        .text_ellipsis()
                         .child(thought.clone()),
                 )
         });

@@ -14,6 +14,7 @@ use serde_json::json;
 use super::sidebar::menu::Pick;
 use super::*;
 use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
+use crate::screens::thread::composer;
 
 type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 type Counts = BTreeMap<String, usize>;
@@ -281,4 +282,32 @@ async fn going_to_a_search_result_leads_to_its_row(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| wants(&["time-format"], cx)));
     app.go("/settings/general", cx);
     assert!(!cx.update(|cx| wants(&["time-format"], cx)));
+}
+
+#[gpui_kit::test]
+async fn new_thread_opens_where_the_unsent_message_was_written(cx: &mut TestAppContext) {
+    let app = App::open(true, cx).await;
+    cx.update(|cx| {
+        let preferred = ("defaultThreadEnvironmentId", "e1".into());
+        crate::live::save_preferences(cx, &[preferred]).unwrap();
+    });
+    let new_thread = |cx: &mut TestAppContext| {
+        app.go("/settings", cx);
+        app.go("/new", cx);
+        app.shell
+            .read_with(cx, |shell, _| shell.route().query("project"))
+    };
+    assert_eq!(new_thread(cx).as_deref(), Some("p1"));
+    cx.update_window(app.window, |_, window, cx| {
+        let page = app.shell.read(cx).front().unwrap();
+        let page = page.downcast::<ThreadPage>().ok().unwrap();
+        let context = page.read(cx).context().clone();
+        let composer = composer::state::for_context(&context, window, cx);
+        composer::recorded::write(&composer, "a thought", window, cx);
+    })
+    .unwrap();
+    app.pass(2, cx);
+    assert!(cx.update(|cx| kept_place(app.window, cx).is_some()));
+    // The address leaves the place to the page, which puts the message where it was.
+    assert_eq!(new_thread(cx), None);
 }

@@ -1,7 +1,9 @@
 use core::prelude::v1::test;
+use std::sync::Arc;
 
 use gpui_kit::test::TestWindowExt as _;
 
+use super::super::workspace::tests::{Server, open_on_server};
 use super::*;
 
 fn open(
@@ -36,7 +38,9 @@ fn an_agent_needs_a_name_before_the_next_step(cx: &mut TestAppContext) {
     });
     page.update(cx, |page, cx| {
         let fields = page.fields.clone().unwrap();
-        fields.update(cx, |fields, cx| fields.change(json!({ "name": "Ada" }), cx));
+        fields.update(cx, |fields, cx| {
+            fields.change(json!({ "name": "Zelda" }), cx)
+        });
     });
     cx.update(|window, cx| {
         window.render_frame(cx);
@@ -44,6 +48,68 @@ fn an_agent_needs_a_name_before_the_next_step(cx: &mut TestAppContext) {
         window.render_frame(cx);
     });
     page.read_with(cx, |page, _| assert_eq!(page.step, Step::Model));
+}
+
+/// The window of a new agent named Zelda, on a server that answers.
+fn create_zelda<'a>(
+    cx: &'a mut TestAppContext,
+    refuses: bool,
+    team: Option<&str>,
+) -> (Arc<Server>, Entity<CreateAgent>, &'a mut VisualTestContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let (server, workspace) = open_on_server(cx);
+    server.refuse(refuses);
+    let request = Request {
+        group: team.map(Into::into),
+        ..Request::default()
+    };
+    let (page, cx) =
+        cx.add_window_view(|window, cx| CreateAgent::new(workspace, request, window, cx));
+    cx.update(|window, cx| window.render_frame(cx));
+    page.update(cx, |page, cx| {
+        let fields = page.fields.clone().unwrap();
+        fields.update(cx, |fields, cx| {
+            fields.change(json!({ "name": "Zelda" }), cx)
+        });
+        page.create(cx);
+        assert!(page.creating.is_some());
+    });
+    cx.run_until_parked();
+    (server, page, cx)
+}
+
+#[gpui_kit::test]
+fn the_window_goes_on_once_the_server_has_the_agent(cx: &mut TestAppContext) {
+    let (server, page, cx) = create_zelda(cx, false, None);
+    assert!(server.has_agent("Zelda"));
+    page.read_with(cx, |page, _| {
+        assert!(page.creating.is_none());
+        assert!(page.error.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn an_agent_that_cannot_be_saved_says_why_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let (server, page, cx) = create_zelda(cx, true, Some("team-shop"));
+    for _ in 0..2 {
+        page.update(cx, |page, cx| {
+            assert!(page.creating.is_none());
+            assert_eq!(page.error.as_deref(), Some("The disk is full."));
+            let names = agent_names(page.workspace.read(cx).doc(), Some("team-shop"), None);
+            assert!(!is_taken("Zelda", &names));
+            page.create(cx);
+            assert!(page.creating.is_some());
+        });
+        cx.run_until_parked();
+    }
+    server.refuse(false);
+    page.update(cx, |page, cx| page.create(cx));
+    cx.run_until_parked();
+    assert!(server.has_agent("Zelda"));
+    page.read_with(cx, |page, _| assert!(page.creating.is_none()));
 }
 
 #[gpui_kit::test]

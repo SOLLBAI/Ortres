@@ -61,6 +61,7 @@ use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::pull_requests::list::PullRequestList;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
+use crate::screens::thread::composer::state::kept_place;
 use crate::screens::thread::page::{Layout, ThreadEvent, ThreadPage, thread_of};
 use crate::screens::thread::{draft_id, voice};
 use crate::screens::usage::UsageScreen;
@@ -125,11 +126,6 @@ pub struct Shell {
     in_sheet: bool,
     /// The page under the sheet, while it is drawn.
     under: Option<Route>,
-}
-
-/// Settings and Usage lie on a sheet over the page that opened them.
-fn lies_on_sheet(route: &Route) -> bool {
-    route.pathname().starts_with("/settings/") || route.pathname() == "/usage"
 }
 
 /// The shell of the window, for the screens inside it.
@@ -235,8 +231,9 @@ fn open_shell(cx: &App) -> Option<Entity<Shell>> {
 /// Whether the window's page holds a draft that closing it would lose.
 pub fn has_draft(cx: &App) -> bool {
     open_shell(cx).is_some_and(|shell| {
-        let guard = shell.read(cx).pages.guard("main");
-        guard.is_some_and(|guard| (guard.unsaved)(cx))
+        let shell = shell.read(cx);
+        let guard = shell.pages.guard("main");
+        shell.sheet_draft(cx).is_some() || guard.is_some_and(|guard| (guard.unsaved)(cx))
     })
 }
 
@@ -250,11 +247,15 @@ pub fn ask_about_draft(go: Proceed, cx: &mut App) -> bool {
         return false;
     };
     shell.update(cx, |shell, cx| {
+        if let Some(guard) = shell.sheet_draft(cx) {
+            (guard.ask)(go, cx);
+            return true;
+        }
         let Some(guard) = shell.pages.guard("main") else {
             return false;
         };
         // The question is the page's, so a sheet over it goes first.
-        if lies_on_sheet(shell.navigator.route()) {
+        if shell.navigator.route().is_app_modal_page() {
             shell.navigator.close_modal();
             cx.notify();
         }
@@ -658,6 +659,18 @@ impl Shell {
 
     /// Whether the page stays, because `step` would lose its draft. The page then asks.
     fn held_by_draft(&mut self, step: &Step, cx: &mut Context<Self>) -> bool {
+        // The sheet's own draft goes with it, and its question shows on the sheet.
+        if let Some(guard) = self.sheet_draft(cx) {
+            let to = self.navigator.clone().step(step);
+            if to.is_some_and(|to| to.href() != self.navigator.route().href()) {
+                let (shell, step) = (cx.weak_entity(), step.clone());
+                let go = move |cx: &mut App| {
+                    let _ = shell.update(cx, |shell, cx| shell.go(step, cx));
+                };
+                (guard.ask)(Box::new(go), cx);
+                return true;
+            }
+        }
         let Some(guard) = self.pages.guard("main") else {
             return false;
         };
@@ -665,7 +678,7 @@ impl Shell {
             return false;
         }
         let from = self.navigator.route();
-        let on_sheet = lies_on_sheet(from);
+        let on_sheet = from.is_app_modal_page();
         let page = match self.navigator.modal_return_href() {
             Some(under) if on_sheet => under,
             _ => from,
@@ -674,7 +687,7 @@ impl Shell {
             return false;
         };
         // A sheet leaves the page under it as it is.
-        if to.href() == page.href() || (lies_on_sheet(&to) && !page.is_app_modal_page()) {
+        if to.href() == page.href() || (to.is_app_modal_page() && !page.is_app_modal_page()) {
             return false;
         }
         let mut step = step.clone();
@@ -690,6 +703,15 @@ impl Shell {
         };
         (guard.ask)(Box::new(go), cx);
         true
+    }
+
+    /// The draft of the page on the sheet, when there is one to lose.
+    fn sheet_draft(&self, cx: &App) -> Option<kept::Guard> {
+        if !self.navigator.route().is_app_modal_page() {
+            return None;
+        }
+        let guard = self.pages.guard(SHEET)?;
+        (guard.unsaved)(cx).then_some(guard)
     }
 
     /// [`Self::view`] for a page that is asked before it is left.
@@ -741,6 +763,10 @@ impl Shell {
     fn default_new_thread(&self, path: &str, cx: &App) -> Option<String> {
         let route = self.route();
         if path != "/new" || route.has_thread() || route.query("project").is_some() {
+            return None;
+        }
+        // The page opens where the unsent message was written for.
+        if window(cx).is_some_and(|window| kept_place(window, cx).is_some()) {
             return None;
         }
         let live = Live::get(cx)?;
@@ -1879,7 +1905,7 @@ impl Render for Shell {
         let shown = thread_of(&route).1;
         crate::screens::thread::announce::write_window_title(shown.as_deref(), window, cx);
         self.drawn_focus = [window.focused(cx), self.drawn_focus[0].take()];
-        let on_sheet = lies_on_sheet(&route);
+        let on_sheet = route.is_app_modal_page();
         if on_sheet != self.in_sheet {
             self.in_sheet = on_sheet;
             if !on_sheet {

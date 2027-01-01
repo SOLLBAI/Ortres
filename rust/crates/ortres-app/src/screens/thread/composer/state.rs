@@ -197,6 +197,34 @@ struct Typed {
     contexts: Vec<Value>,
     fresh_session: bool,
     reply_to: Option<Value>,
+    machine: Option<String>,
+    place: Option<NewThread>,
+}
+
+/// What New thread was set up with while its message is not sent, for the next page that shows
+/// it: an address without a project would start over in the one last worked in.
+pub fn kept_place(window: AnyWindowHandle, cx: &App) -> Option<NewThread> {
+    let key = Key::default();
+    let id = (window.window_id(), key.clone());
+    let held = cx.try_global::<Composers>();
+    let (machine, place) = if let Some(composer) = held.and_then(|held| held.0.get(&id)) {
+        let composer = composer.read(cx);
+        let draft = composer.drafts.get(&BoxId::Thread)?;
+        if draft.is_disposable(cx) {
+            return None;
+        }
+        (&composer.machine, &composer.place)
+    } else {
+        let typed = cx.try_global::<Closed>()?.0.get(&(key, BoxId::Thread))?;
+        (&typed.machine, &typed.place)
+    };
+    let active = Live::get(cx)
+        .and_then(Live::data)
+        .and_then(|data| data.active_id());
+    // A project belongs to one machine.
+    (active.is_none() || *machine == active)
+        .then(|| place.clone())
+        .flatten()
 }
 
 /// Holds `composer` as [`for_context`] does, for a test that made one by itself.
@@ -229,6 +257,8 @@ pub fn release(cx: &mut App) {
                 contexts: draft.contexts.clone(),
                 fresh_session: draft.fresh_session,
                 reply_to: draft.reply_to.clone(),
+                machine: composer.machine.clone(),
+                place: composer.place.clone(),
             };
             closed.insert((key.clone(), id.clone()), typed);
         }
@@ -268,6 +298,8 @@ pub fn keep_drafts(path: PathBuf, cx: &mut App) {
             contexts: draft["contexts"].as_array().cloned().unwrap_or_default(),
             fresh_session: draft["freshSession"] == true,
             reply_to: Some(draft["replyTo"].clone()).filter(|reply| !reply.is_null()),
+            machine: text("machine"),
+            place: serde_json::from_value(draft["place"].clone()).ok(),
         };
         closed.0.insert((key, BoxId::Thread), typed);
     }
@@ -289,6 +321,8 @@ fn stored_draft(key: &Key, typed: &Typed) -> Value {
         "contexts": typed.contexts,
         "freshSession": typed.fresh_session,
         "replyTo": typed.reply_to,
+        "machine": typed.machine,
+        "place": typed.place,
     })
 }
 
@@ -317,6 +351,8 @@ fn write_drafts(cx: &mut App) {
             contexts: draft.contexts.clone(),
             fresh_session: draft.fresh_session,
             reply_to: draft.reply_to.clone(),
+            machine: composer.machine.clone(),
+            place: composer.place.clone(),
         };
         // An emptied box takes its draft along.
         if typed.text.is_empty() && typed.reply_to.is_none() {
@@ -542,6 +578,8 @@ pub struct Composer {
     pub picks: Picks,
     /// The environment the new thread's picks were made on.
     machine: Option<String>,
+    /// The project, branch and folder of a new thread, as its page had them last.
+    place: Option<NewThread>,
     /// Messages to a model whose thread may have started although no answer said so.
     pub(super) uncertain: HashSet<String>,
     /// The agent profiles of the server, watched once a new thread is on screen.
@@ -589,6 +627,7 @@ impl Composer {
             starting_side_chat: false,
             picks: Picks::default(),
             machine: None,
+            place: None,
             uncertain: HashSet::new(),
             profiles: Profiles::default(),
             popup: None,
@@ -707,7 +746,9 @@ impl Composer {
             return;
         }
         let context = self.context.upgrade();
-        let asked = context.and_then(|context| context.read(cx).new_thread().project_id.clone());
+        let place = context.map(|context| context.read(cx).new_thread().clone());
+        let asked = place.as_ref().and_then(|place| place.project_id.clone());
+        self.place = place.or(self.place.take());
         let Some(asked) = asked else {
             return;
         };

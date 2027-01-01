@@ -452,3 +452,37 @@ async fn a_refused_merge_notifies_readers_so_they_re_read_the_conflicting_state(
     assert!(refused.is_err());
     assert_eq!(refreshed, "conflicting");
 }
+
+/// The host can take a review and still answer too late. Its sender looks for it right away, so a
+/// failed write must not leave the conversation as it was read before.
+#[tokio::test]
+async fn a_review_that_failed_is_looked_for_on_the_host_again() {
+    let comments = Held::count();
+    let (read, posted) = (comments.clone(), comments.clone());
+    let service = setup(
+        [project_a()],
+        [fake("github")
+            .says(
+                ProviderMethod::GetViewerPermissions,
+                |_| json!({ "verdicts": ["comment"], "comment": true }),
+            )
+            .says(
+                ProviderMethod::GetChangeRequestActivity,
+                move |_| json!({ "commentCount": read.get() }),
+            )
+            .tries(ProviderMethod::SubmitReview, move |_| {
+                posted.add();
+                let detail = "The request timed out.";
+                Err(provider_error("github", "submitReview", "failed", detail))
+            })],
+    )
+    .build();
+    let count = async || {
+        let activity = service.activity(&web_ref()).await;
+        activity.unwrap()["commentCount"].clone()
+    };
+    assert_eq!(count().await, 0);
+    let review = with(&web_ref(), json!({ "verdict": "comment", "body": "Why?" }));
+    assert!(service.submit_review(&review).await.is_err());
+    assert_eq!(count().await, 1);
+}

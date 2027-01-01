@@ -383,6 +383,11 @@ fn read_library_mcp_servers(contents: &str) -> Vec<AgentAssetMcpServer> {
     read_mcp_servers_from_value(&parsed)
 }
 
+/// Where a project keeps skills. What is listed from here can also be added to the library.
+fn project_skill_directories(root: &str) -> [PathBuf; 2] {
+    [".agents", ".claude"].map(|folder| Path::new(root).join(folder).join("skills"))
+}
+
 /// Project skills live in `<project>/.agents/skills` and `<project>/.claude/skills`; MCP servers in `<project>/.mcp.json`.
 async fn scan_project_assets(
     root: &AgentAssetsProjectRoot,
@@ -397,11 +402,7 @@ async fn scan_project_assets(
     };
     let mut skills = Vec::new();
     let mut seen = HashSet::new();
-    for relative in [
-        Path::new(".agents").join("skills"),
-        Path::new(".claude").join("skills"),
-    ] {
-        let skills_directory = Path::new(&root.path).join(relative);
+    for skills_directory in project_skill_directories(&root.path) {
         let found =
             scan_skill_directory(&skills_directory, &source, AgentAssetOrigin::Project).await;
         let found_any = !found.is_empty();

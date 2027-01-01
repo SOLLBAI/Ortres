@@ -54,6 +54,8 @@ struct Server {
     is_git: bool,
     refuses_turns: bool,
     offline: bool,
+    /// The deleted agents are brought back elsewhere while the next chat is deleted.
+    restores_on_delete: bool,
     clients: Vec<Runtime>,
     /// How many apps were closed, so that a new one is not taken for one of them.
     closed: usize,
@@ -76,6 +78,7 @@ impl Server {
             is_git: false,
             refuses_turns: false,
             offline: false,
+            restores_on_delete: false,
             clients: Vec::new(),
             closed: 0,
             calls: Vec::new(),
@@ -178,6 +181,11 @@ impl Server {
             Call::NewWorktree { branch } => Ok(json!({
                 "worktree": { "path": format!("/trees/{branch}"), "refName": branch },
             })),
+            Call::DeleteThread { .. } if std::mem::take(&mut self.restores_on_delete) => {
+                self.state["deletedAgents"] = json!([]);
+                self.revision += 1;
+                Ok(Value::Null)
+            }
             _ => Ok(Value::Null),
         }
     }
@@ -788,6 +796,42 @@ fn a_deleted_team_is_cleared_with_its_sessions_when_its_hour_is_over() {
     assert!(server.calls.contains(&deleted));
 }
 
+#[test]
+fn an_app_with_an_old_copy_keeps_a_team_brought_back_elsewhere() {
+    let mut state = team();
+    state["groups"][0]["deletedAt"] = json!(iso(START));
+    state["groups"][0]["deleteSessions"] = json!(true);
+    state["agents"][1]["threadId"] = json!("leo-thread");
+    state["agents"][1]["sessionTagged"] = json!(true);
+    let mut server = Server::new(state);
+    server.open();
+    // This app sleeps, and hears nothing of it.
+    let group = server.state["groups"][0].as_object_mut().unwrap();
+    group.shift_remove("deletedAt");
+    server.revision += 1;
+    server.wait(61 * 60_000);
+    server.wait(6_000);
+    assert_eq!(server.saved().groups.len(), 1);
+    assert!(server.saved().agent("leo").is_some());
+    let deletes = |call: &&Call| matches!(call, Call::DeleteThread { .. });
+    assert_eq!(server.calls.iter().filter(deletes).count(), 0);
+}
+
+#[test]
+fn a_deleted_team_waits_until_the_server_can_be_asked() {
+    let mut state = team();
+    state["groups"][0]["deletedAt"] = json!(iso(START));
+    let mut server = Server::new(state);
+    server.open();
+    server.offline = true;
+    server.wait(61 * 60_000);
+    assert_eq!(server.saved().groups.len(), 1);
+    server.offline = false;
+    server.wait(11 * 60_000);
+    server.wait(6_000);
+    assert!(server.saved().groups.is_empty());
+}
+
 /// Leo is deleted since `START`, with a session and a chat of its profile.
 fn without_leo() -> Value {
     let mut state = team();
@@ -844,10 +888,80 @@ fn chats_that_could_not_be_deleted_are_tried_again() {
     server.offline = true;
     server.wait(61 * 60_000);
     assert_eq!(server.saved().deleted_agents.len(), 1);
+    // Without the server's copy nobody knows whether it was brought back.
+    assert_eq!(deletes(&server, "leo-thread"), 0);
     server.offline = false;
     server.wait(11 * 60_000);
     server.wait(6_000);
     assert!(server.saved().deleted_agents.is_empty());
+}
+
+#[test]
+fn an_app_with_an_old_copy_keeps_the_chats_of_an_agent_brought_back_elsewhere() {
+    let mut server = Server::new(without_leo());
+    let (one, _two) = (server.open(), server.open());
+    one.edit(server.now, |state| {
+        let mut entry = state.deleted_agents.remove(0);
+        entry.agent.id = "leo2".into();
+        entry.agent.thread_id = Some("leo-thread".into());
+        state.agents.push(entry.agent);
+    });
+    server.wait(6_000);
+    server.wait(61 * 60_000);
+    assert_eq!(deletes(&server, "leo-thread"), 0);
+    assert_eq!(deletes(&server, "profile-thread"), 0);
+    assert!(server.saved().agent("leo2").is_some());
+}
+
+#[test]
+fn bringing_an_agent_back_while_its_chats_are_deleted_keeps_the_rest() {
+    let mut server = Server::new(without_leo());
+    server.open();
+    server.restores_on_delete = true;
+    server.wait(61 * 60_000);
+    assert_eq!(deletes(&server, "leo-thread"), 1);
+    assert_eq!(deletes(&server, "profile-thread"), 0);
+}
+
+#[test]
+fn a_chat_that_a_live_agent_holds_is_never_deleted() {
+    let mut state = without_leo();
+    state["agents"][0]["threadId"] = json!("leo-thread");
+    let mut server = Server::new(state);
+    server.open();
+    server.wait(61 * 60_000);
+    assert_eq!(deletes(&server, "leo-thread"), 0);
+    assert_eq!(deletes(&server, "profile-thread"), 1);
+}
+
+#[test]
+fn profile_chats_stay_while_another_deleted_agent_can_still_come_back() {
+    let mut state = without_leo();
+    let mut second = state["deletedAgents"][0].clone();
+    second["id"] = json!("eve");
+    second["agent"]["id"] = json!("eve");
+    second["deletedAt"] = json!(iso(START + 30 * 60_000));
+    second["threadIds"] = json!([]);
+    state["deletedAgents"].as_array_mut().unwrap().push(second);
+    let mut server = Server::new(state);
+    server.open();
+    server.wait(61 * 60_000);
+    assert_eq!(deletes(&server, "leo-thread"), 1);
+    assert_eq!(deletes(&server, "profile-thread"), 0);
+    // Its hour is over too.
+    server.wait(30 * 60_000);
+    assert_eq!(deletes(&server, "profile-thread"), 1);
+}
+
+#[test]
+fn an_unreadable_time_of_deletion_deletes_nothing() {
+    let mut state = without_leo();
+    state["deletedAgents"][0]["deletedAt"] = json!("yesterday");
+    let mut server = Server::new(state);
+    server.open();
+    server.wait(30 * 24 * 60 * 60_000);
+    assert_eq!(deletes(&server, "leo-thread"), 0);
+    assert_eq!(server.saved().deleted_agents.len(), 1);
 }
 
 #[test]
@@ -911,6 +1025,8 @@ fn passed_on() -> Server {
         leo.contains("@Ana (Developer): when \"code changed\""),
         "{leo}"
     );
+    // Nothing beside that choice tells a member to answer whoever asked.
+    assert!(!leo.contains("reply to them with the result only"), "{leo}");
     server.end("leo", "completed", "Ana checks it.", &["@Ana: Check it"]);
     server
 }
@@ -1076,4 +1192,188 @@ fn a_member_hears_when_the_one_it_wanted_to_hand_work_to_is_free() {
     let leo = server.turn_of(0, "leo").text;
     assert!(leo.contains("is free now"), "{leo}");
     assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
+}
+
+/// Ends the newest runs of these agents before the app hears of any of them.
+fn end_together(server: &mut Server, ends: &[(&str, &str)]) {
+    let mut threads = Vec::new();
+    for (agent, text) in ends {
+        let thread = server.turn_of(0, agent).thread_id;
+        let view = server.threads.get_mut(&thread).unwrap();
+        let run = view.runs.last_mut().unwrap();
+        run.status = "completed".into();
+        let run_id = Some(run.id.clone());
+        view.messages.push(Said {
+            run_id,
+            role: "assistant".into(),
+            text: (*text).into(),
+            streaming: false,
+        });
+        threads.push(thread);
+    }
+    server.now += 1_000;
+    for thread_id in threads {
+        for client in &server.clients {
+            let session = Session {
+                view: server.threads[&thread_id].clone(),
+                ..Session::default()
+            };
+            client.session(&thread_id, session, server.now);
+        }
+    }
+    server.run();
+}
+
+#[test]
+fn two_members_that_finish_at_once_wake_whoever_asked_once() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Both are on it.",
+        &["@Leo: Fix it\n@Ana: Write the notes"],
+    );
+    end_together(&mut server, &[("leo", "Fixed."), ("ana", "Written.")]);
+    assert_eq!(server.turns.len(), 4);
+    let mia = server.turn_of(0, "mia").text;
+    assert!(mia.contains("Fixed.") && mia.contains("Written."), "{mia}");
+    assert!(mia.contains("[Everyone you asked has replied]"), "{mia}");
+}
+
+#[test]
+fn a_member_hears_of_one_that_got_free_while_its_own_turn_still_ran() {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Both are on it.",
+        &["@Leo: Fix it\n@Ana: Write the notes"],
+    );
+    // Leo is refused while Ana works, and Ana ends before Leo's turn does.
+    let leo = server.turn_of(0, "leo");
+    let view = server.threads.get_mut(&leo.thread_id).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: "failed".into(),
+        tool_name: "team_send".into(),
+        input: json!({ "message": "@Ana: Check it" }),
+        ..Item::default()
+    });
+    server.end("ana", "completed", "Written.", &[]);
+    server.end("leo", "completed", "Fixed; Ana is busy.", &[]);
+    let leo = server.turn_of(0, "leo").text;
+    assert!(leo.contains("is free now"), "{leo}");
+    assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
+}
+
+/// A `team_send` call of the newest run of an agent, which has not ended.
+fn call_team_send(server: &mut Server, agent: &str, status: &str, input: Value) {
+    let thread = server.turn_of(0, agent).thread_id;
+    let view = server.threads.get_mut(&thread).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: status.into(),
+        tool_name: "team_send".into(),
+        input,
+        ..Item::default()
+    });
+}
+
+#[test]
+fn what_the_manager_tells_the_user_survives_a_run_that_fails_and_goes_on() {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Build the shop", server.now);
+    server.run();
+    let ask =
+        json!({ "message": "I recommend Postgres.", "ask": { "question": "Which database?" } });
+    let news = json!({ "message": "@user the deploy window closed." });
+    call_team_send(&mut server, "mia", "completed", ask.clone());
+    call_team_send(&mut server, "mia", "completed", news.clone());
+    server.end("mia", "failed", "", &[]);
+    assert_eq!(server.turns.len(), 2, "the run is continued");
+    server.wait(5_000);
+    let for_user = |server: &Server| {
+        let saved = server.saved();
+        let log = saved.log("shop").iter();
+        log.filter(|message| message.for_user)
+            .map(|message| message.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let both = ["I recommend Postgres.", "@user the deploy window closed."];
+    assert_eq!(for_user(&server), both);
+    // The continued run says both again.
+    call_team_send(&mut server, "mia", "completed", ask);
+    call_team_send(&mut server, "mia", "completed", news);
+    server.end("mia", "completed", "", &[]);
+    server.wait(5_000);
+    assert_eq!(for_user(&server), both);
+    let notices = server.notices.iter();
+    let told = notices.filter(|notice| matches!(notice, Notice::ForUser { .. }));
+    assert_eq!(told.count(), 2);
+}
+
+/// Mia gave Leo and Ana work, and Leo was refused as he wanted to hand Ana more.
+fn waiting_for_ana() -> (Server, Runtime) {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Both are on it.",
+        &["@Leo: Fix it\n@Ana: Write the notes"],
+    );
+    call_team_send(
+        &mut server,
+        "leo",
+        "failed",
+        json!({ "message": "@Ana: Check it" }),
+    );
+    server.end("leo", "completed", "Fixed; Ana is busy.", &[]);
+    assert_eq!(server.saved().agent("leo").unwrap().waits_for.len(), 1);
+    (server, app)
+}
+
+fn heard_ana_is_free(server: &Server) {
+    let leo = server.turn_of(0, "leo").text;
+    assert!(leo.contains("is free now"), "{leo}");
+    assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
+}
+
+#[test]
+fn a_member_hears_that_one_whose_run_was_lost_is_free() {
+    let (mut server, _app) = waiting_for_ana();
+    let ana = server.turn_of(0, "ana").thread_id;
+    let run = &mut server.threads.get_mut(&ana).unwrap().runs[0];
+    run.user_message_id = "gone".into();
+    run.status = "completed".into();
+    server.wait(10 * LEASE_MS);
+    server.show(&ana);
+    heard_ana_is_free(&server);
+}
+
+#[test]
+fn a_member_hears_that_one_whose_task_the_user_marked_done_is_free() {
+    let (mut server, app) = waiting_for_ana();
+    let task = app.read(|state| {
+        let mut tasks = state.tasks.iter();
+        tasks
+            .find(|task| task.agent_id == "ana")
+            .unwrap()
+            .id
+            .clone()
+    });
+    app.complete_task(&task, server.now);
+    server.run();
+    heard_ana_is_free(&server);
 }

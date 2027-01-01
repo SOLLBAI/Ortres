@@ -378,6 +378,7 @@ impl TimelineView {
             .children(answer.map(|answer| {
                 div()
                     .line_clamp(3)
+                    .text_ellipsis()
                     .text_color(colors.muted_foreground)
                     .child(answer)
             }));

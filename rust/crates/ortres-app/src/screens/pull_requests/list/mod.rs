@@ -261,14 +261,21 @@ impl PullRequestList {
 
     /// Asks another question; the rows of the last one do not answer it.
     fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Search)) {
+        self.ask(cx, true, change);
+    }
+
+    /// [`Self::change`]; `keeps` is false where the list gives way to everything by itself, which
+    /// stays the last choice.
+    fn ask(&mut self, cx: &mut Context<Self>, keeps: bool, change: impl FnOnce(&mut Search)) {
         let before = self.search.clone();
         change(&mut self.search);
         if self.search == before {
             return;
         }
         let kept = |it: &Search| (it.project.clone(), it.sort, Quick::of(it));
-        // What gives way to everything by itself stays the last choice.
-        if !std::mem::take(&mut self.remembered) && kept(&before) != kept(&self.search) {
+        // What the person picks ends the wait for the remembered filter.
+        self.remembered = false;
+        if keeps && kept(&before) != kept(&self.search) {
             self.search.remember(cx);
         }
         let without_quick = |it: &Search| {
@@ -318,7 +325,7 @@ impl PullRequestList {
                     let empty = (this.list.value.as_ref())
                         .is_some_and(|it| it.entries.is_empty() && !it.has_more());
                     if empty {
-                        this.change(cx, |search| Quick::All.apply(search));
+                        this.ask(cx, false, |search| Quick::All.apply(search));
                         return;
                     }
                     this.remembered = false;

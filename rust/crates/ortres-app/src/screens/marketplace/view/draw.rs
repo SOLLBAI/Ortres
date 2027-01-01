@@ -496,7 +496,8 @@ impl MarketplaceView {
                 self.line(item.summary.clone(), cx)
                     .mt_3()
                     .line_height(px(20.))
-                    .line_clamp(2),
+                    .line_clamp(2)
+                    .text_ellipsis(),
             )
             .child(
                 h_flex()
