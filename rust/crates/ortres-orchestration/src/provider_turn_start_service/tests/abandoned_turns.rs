@@ -218,3 +218,51 @@ async fn does_not_resume_a_continuation_stopped_while_recovery_was_in_flight() {
     assert_eq!(last_run_status(&world), "interrupted");
     assert_eq!(world.count("open"), 0);
 }
+
+#[tokio::test]
+async fn a_nul_in_the_native_history_moves_the_conversation_to_a_fresh_session() {
+    for (message, resumes) in [
+        (
+            "Prompt text cannot contain a NUL (U+0000) character. (request id: 1)",
+            0,
+        ),
+        ("Too many requests", 1),
+    ] {
+        let error = json!({
+            "type": "error",
+            "id": "previous-error",
+            "threadId": THREAD,
+            "runId": "previous-failed-run",
+            "nodeId": "previous-root",
+            "providerThreadId": PROVIDER_THREAD,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": 0,
+            "status": "failed",
+            "title": "Provider error",
+            "startedAt": AT,
+            "completedAt": AT,
+            "updatedAt": AT,
+            "failure": { "class": "provider_error", "message": message, "code": null },
+        });
+        let world = World::new(Options {
+            text: "Continue".to_owned(),
+            runs_turns: true,
+            native_goals: Some(false),
+            goal_driver: Some("acpRegistry"),
+            previous_turn: Some(previous("failed", "failed")),
+            history: Some(vec![error]),
+            ..Options::default()
+        });
+
+        assert_eq!(world.start().await, Ok(()), "{message}");
+
+        assert_eq!(world.count("resumeThread"), resumes, "{message}");
+        assert_eq!(
+            world.root_run().provider_thread["nativeThreadRef"]["nativeId"],
+            "fresh-native-thread",
+            "{message}"
+        );
+    }
+}

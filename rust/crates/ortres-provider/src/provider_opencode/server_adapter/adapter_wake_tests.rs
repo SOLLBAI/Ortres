@@ -778,6 +778,9 @@ async fn session_ends_under_a_wake(end: &'static str) {
         "failed-session callbacks cannot abort a replacement"
     );
     assert!(!dispatches(&offer).await);
+    // The end of the events is what has the session replaced, also while the stream stays open.
+    let rest = case.harness.until(|_| false).await;
+    assert!(rest.iter().all(|event| event["type"] != "turn.terminal"));
 }
 
 #[tokio::test]

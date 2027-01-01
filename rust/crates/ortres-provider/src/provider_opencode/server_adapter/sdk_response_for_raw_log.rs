@@ -77,14 +77,14 @@ pub fn tool_input(part: &Value) -> Value {
     part["state"]["input"].clone()
 }
 
-/// `toolOutput`.
+/// `toolOutput`, without the NULs of a Windows program that writes UTF-16.
 pub fn tool_output(part: &Value) -> Option<String> {
     let output = match state_status(part) {
         "completed" => &part["state"]["output"],
         "error" => &part["state"]["error"],
         _ => return None,
     };
-    output.as_str().map(str::to_owned)
+    output.as_str().map(|output| output.replace('\0', ""))
 }
 
 /// `toolStartedAt`, over ISO times.
