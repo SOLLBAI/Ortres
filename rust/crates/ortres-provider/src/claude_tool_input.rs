@@ -153,6 +153,11 @@ const CLAUDE_KNOWN_TOOL_CLASSIFICATIONS: &[(&str, ClaudeToolItemType, ProviderRe
         ProviderRequestKind::FileChange,
     ),
     (
+        "powershell",
+        ClaudeToolItemType::CommandExecution,
+        ProviderRequestKind::Command,
+    ),
+    (
         "read",
         ClaudeToolItemType::DynamicTool,
         ProviderRequestKind::FileRead,
@@ -329,6 +334,12 @@ mod tests {
             (
                 "Bash",
                 "bash",
+                ClaudeToolItemType::CommandExecution,
+                ProviderRequestKind::Command,
+            ),
+            (
+                "PowerShell",
+                "powershell",
                 ClaudeToolItemType::CommandExecution,
                 ProviderRequestKind::Command,
             ),
