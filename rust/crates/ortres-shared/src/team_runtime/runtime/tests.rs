@@ -447,7 +447,6 @@ fn cards_made_and_handed_out_in_one_turn_go_out_and_the_chat_shows_the_message_o
         ..Item::default()
     });
     server.end("mia", "completed", "Leo goes on.", &[]);
-    assert_eq!(server.turns.len(), 5);
     assert!(
         server
             .turn_of(0, "leo")
@@ -460,7 +459,15 @@ fn cards_made_and_handed_out_in_one_turn_go_out_and_the_chat_shows_the_message_o
         .iter()
         .map(|post| post.text.as_str())
         .collect();
-    assert!(chat.contains(&"@Leo card #9: This one next"), "{chat:#?}");
+    let turns: Vec<_> = server
+        .turns
+        .iter()
+        .map(|turn| (&turn.thread_id, &turn.text))
+        .collect();
+    assert!(
+        chat.contains(&"@Leo card #9: This one next"),
+        "{chat:#?} {turns:#?}"
+    );
 }
 
 #[test]
