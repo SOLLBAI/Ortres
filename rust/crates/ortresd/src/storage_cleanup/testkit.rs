@@ -454,7 +454,7 @@ impl StorageCleanupInputs for Fake {
     }
     fn execute<'a>(&'a self, run: GitRun<'a>) -> Answer<'a, GitResult> {
         Box::pin(async move {
-            lock(&self.counts.git_folders).push(run.cwd.to_owned());
+            locked(&self.counts.git_folders).push(run.cwd.to_owned());
             if run.args.first().is_some_and(|arg| arg == "status") {
                 self.counts.status_commands.fetch_add(1, Ordering::SeqCst);
             }
