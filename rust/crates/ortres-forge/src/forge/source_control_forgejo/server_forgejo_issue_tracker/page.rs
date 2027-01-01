@@ -7,8 +7,8 @@ use futures::future::BoxFuture;
 use serde_json::{Value, json};
 
 use super::{
-    CAPABILITIES, ForgejoIssueTracker, KIND, Page, Request, issue_path, parse_number, parse_page,
-    refused, repo_path,
+    CAPABILITIES, ForgejoIssueTracker, KIND, Page, Request, issue_path, parse_comments_cursor,
+    parse_number, parse_page, refused, repo_path,
 };
 use crate::server_forgejo_issue_json::{
     ForgejoIssue, ForgejoIssueConfig, ForgejoIssueTemplate, ISSUE_STATES, forgejo_issue_template,
@@ -48,7 +48,7 @@ impl ForgejoIssueTracker {
         &self,
         input: &IssueCommentsQuery,
     ) -> Result<IssueCommentsPage, IssueTrackerError> {
-        let Some(page) = parse_page(Some(&input.cursor)) else {
+        let Some(before) = parse_comments_cursor(&input.cursor) else {
             return Err(refused(
                 "getComments",
                 "The cursor was not one Forgejo handed out.",
@@ -58,7 +58,7 @@ impl ForgejoIssueTracker {
         let (_, path) = self.issue_target("getComments", &input.target)?;
         let target = scope_of(&input.target);
         let viewer = self.viewer_of(&target, "getComments").await?;
-        self.comments_page(&target, "getComments", &path, page, &viewer)
+        self.comments_page(&target, "getComments", &path, Some(before), &viewer)
             .await
     }
 
@@ -438,13 +438,13 @@ mod tests {
             &api,
             &IssueCommentsQuery {
                 target: target(),
-                cursor: "2".into(),
+                cursor: "1782950400000.2".into(),
             },
         )
         .await
         .unwrap();
         let ids: Vec<_> = page.comments.iter().map(|comment| &*comment.id).collect();
-        assert_eq!(ids, ["51"]);
+        assert_eq!(ids, ["1"]);
         assert_eq!(page.next_cursor, None);
         assert_eq!(
             calls.lock().unwrap()[1].1,
@@ -477,6 +477,75 @@ mod tests {
             .map(|call| call.0.clone())
             .collect();
         assert_eq!(methods, ["GET", "GET"]);
+    }
+
+    #[tokio::test]
+    async fn comments_open_on_the_newest_slice_and_page_back_to_the_first() {
+        let (api, _) = tracker(|path| {
+            let route = path.split('?').next().unwrap_or(path);
+            match route {
+                "user" => (json!({ "login": "julius" }), ""),
+                "repos/acme/web/issues/42/comments" => {
+                    let comments: Vec<Value> = (0..51)
+                        .map(|index| {
+                            let minutes = index * 7;
+                            json!({
+                                "id": index + 1, "body": format!("Comment {}", index + 1),
+                                "user": { "login": "theo" },
+                                "created_at": format!(
+                                    "2026-07-02T{:02}:{:02}:00Z", minutes / 60, minutes % 60
+                                ),
+                                "html_url": "",
+                            })
+                        })
+                        .collect();
+                    (json!(comments), "")
+                }
+                _ => (json!([]), ""),
+            }
+        });
+        let target = target();
+        let comments = |cursor: Option<&str>| async {
+            let page = IssueTrackerApi::get_comments(
+                &api,
+                &IssueCommentsQuery {
+                    target: target.clone(),
+                    cursor: cursor.unwrap_or_default().to_owned(),
+                },
+            )
+            .await
+            .unwrap();
+            (
+                page.comments
+                    .iter()
+                    .map(|comment| comment.id.clone())
+                    .collect::<Vec<_>>(),
+                page.next_cursor,
+            )
+        };
+        let newest = api
+            .comments_page(
+                &target,
+                "getIssue",
+                "repos/acme/web/issues/42",
+                None,
+                "julius",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            newest
+                .comments
+                .iter()
+                .map(|comment| comment.id.as_str())
+                .collect::<Vec<_>>(),
+            (2..=51).map(|id| id.to_string()).collect::<Vec<_>>()
+        );
+        let cursor = newest.next_cursor.unwrap();
+        assert_eq!(cursor, "1782950820000.2");
+        let older = comments(Some(&cursor)).await;
+        assert_eq!(older.0, ["1"]);
+        assert_eq!(older.1, None);
     }
 
     #[tokio::test]
