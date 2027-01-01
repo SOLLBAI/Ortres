@@ -550,6 +550,21 @@ impl PullRequestService {
                     let identity = resolve(text(&project, "workspaceRoot").to_owned()).await;
                     project["repositoryIdentity"] = identity.unwrap_or(Value::Null);
                 }
+                let paths: Vec<String> = project["trackedFolders"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|folder| folder["path"].as_str().map(str::to_owned))
+                    .collect();
+                let mut tracked = Vec::new();
+                for path in paths {
+                    if let Some(identity) = resolve(path).await {
+                        tracked.push(serde_json::to_value(identity).unwrap_or(Value::Null));
+                    }
+                }
+                if !tracked.is_empty() {
+                    project["trackedRepositories"] = json!(tracked);
+                }
                 project
             }
         })
@@ -591,7 +606,28 @@ impl PullRequestService {
             refined_project_ids_by_host: Default::default(),
         };
         let mut seen = HashSet::new();
+        let mut checkouts = Vec::new();
         for project in &projects {
+            checkouts.push(project.clone());
+            let tracked = project["trackedRepositories"].as_array();
+            for (index, identity) in tracked.into_iter().flatten().enumerate() {
+                let Some(path) = project["trackedFolders"]
+                    .get(index)
+                    .and_then(|folder| folder["path"].as_str())
+                else {
+                    continue;
+                };
+                let mut checkout = project.clone();
+                checkout["workspaceRoot"] = json!(path);
+                checkout["repositoryIdentity"] = identity.clone();
+                if let Some(fields) = checkout.as_object_mut() {
+                    fields.remove("trackedRepositories");
+                    fields.remove("trackedFolders");
+                }
+                checkouts.push(checkout);
+            }
+        }
+        for project in &checkouts {
             let id = text(project, "id");
             if filter
                 .project_id

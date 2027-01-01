@@ -296,6 +296,7 @@ fn project(id: &str) -> IssueProject {
         title: id.to_string(),
         workspace_root: format!("/w/{id}"),
         repository_identity: None,
+        tracked_folders: Vec::new(),
     }
 }
 
@@ -412,6 +413,15 @@ pub(crate) fn service_with(
     trackers: Vec<Fake>,
     store: Arc<Bindings>,
 ) -> IssueService {
+    service_with_identities(projects, trackers, store, Arc::new(NoIdentity))
+}
+
+fn service_with_identities(
+    projects: Vec<IssueProject>,
+    trackers: Vec<Fake>,
+    store: Arc<Bindings>,
+    identities: Arc<dyn IssueRepositoryIdentities>,
+) -> IssueService {
     let mut hosted: Vec<Arc<dyn IssueTrackerApi>> = Vec::new();
     let mut standalone: Vec<Arc<dyn StandaloneIssueTrackerApi>> = Vec::new();
     for tracker in trackers {
@@ -424,11 +434,45 @@ pub(crate) fn service_with(
     IssueService::new(
         Arc::new(IssueTrackerRegistry::from_trackers(hosted, standalone)),
         Arc::new(Projects(projects)),
-        Arc::new(NoIdentity),
+        identities,
         store,
         built_in_source_control_definitions().unwrap(),
         0,
     )
+}
+
+struct TrackedIdentities(RepositoryIdentity);
+
+impl IssueRepositoryIdentities for TrackedIdentities {
+    fn resolve<'a>(&'a self, workspace_root: &'a str) -> BoxFuture<'a, Option<RepositoryIdentity>> {
+        let identity = (workspace_root == "/w/multi/mobile").then(|| self.0.clone());
+        Box::pin(async move { identity })
+    }
+}
+
+#[tokio::test]
+async fn an_issue_url_in_a_tracked_folder_resolves_to_its_project() {
+    let mut multi = project("multi");
+    multi.tracked_folders = vec![IssueTrackedFolder {
+        path: "/w/multi/mobile".to_owned(),
+    }];
+    let mobile = repository_project("multi", "github", "github.com", "acme/mobile")
+        .repository_identity
+        .unwrap();
+    let service = service_with_identities(
+        vec![multi],
+        vec![fake("github")],
+        bindings(&[]),
+        Arc::new(TrackedIdentities(mobile)),
+    );
+    let found = service
+        .resolve_url("https://github.com/acme/mobile/issues/12", Some("multi"))
+        .await
+        .unwrap();
+    assert_eq!(
+        resolved(&found),
+        ("multi", "github.com", "acme/mobile", "12", true)
+    );
 }
 
 pub(crate) fn service(projects: Vec<IssueProject>, trackers: Vec<Fake>) -> IssueService {
