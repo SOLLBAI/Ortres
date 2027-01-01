@@ -244,6 +244,66 @@ fn discovers_enabled_plugin_skills_with_manifest_names_and_ignores_skill_overrid
 }
 
 #[test]
+fn loads_only_the_skills_a_non_strict_marketplace_entry_declares() {
+    let fixture = Fixture::new();
+    let config_dir = fixture.join(&["claude-home"]);
+    let marketplace = fixture.join(&["marketplace"]);
+    let marketplace_json = json!({
+        "name": "shared-root",
+        "plugins": [
+            { "name": "collection-a", "source": "./", "strict": false, "skills": ["./skills/skill-one"] },
+            { "name": "collection-b", "source": "./", "strict": false, "skills": ["./skills/skill-two"] },
+        ],
+    });
+    let installs: Vec<PathBuf> = ["collection-a", "collection-b"]
+        .iter()
+        .map(|name| {
+            join(
+                &config_dir,
+                &["plugins", "cache", "shared-root", name, "abc123"],
+            )
+        })
+        .collect();
+    for root in [&marketplace].into_iter().chain(&installs) {
+        write_skill(&root.join("skills"), "skill-one", "# One");
+        write_skill(&root.join("skills"), "skill-two", "# Two");
+        write(
+            &join(root, &[".claude-plugin", "marketplace.json"]),
+            &marketplace_json.to_string(),
+        );
+    }
+    write_json(
+        &join(&config_dir, &["plugins", "known_marketplaces.json"]),
+        &json!({
+            "shared-root": {
+                "source": { "source": "directory", "path": path_string(&marketplace) },
+                "installLocation": path_string(&marketplace),
+            },
+        }),
+    );
+    write_json(
+        &join(&config_dir, &["plugins", "installed_plugins.json"]),
+        &json!({
+            "version": 2,
+            "plugins": {
+                "collection-a@shared-root": [{ "scope": "user", "installPath": path_string(&installs[0]) }],
+                "collection-b@shared-root": [{ "scope": "user", "installPath": path_string(&installs[1]) }],
+            },
+        }),
+    );
+    write(
+        &config_dir.join("settings.json"),
+        r#"{"enabledPlugins":{"collection-a@shared-root":true,"collection-b@shared-root":true}}"#,
+    );
+
+    let skills = fixture.discover(&config_dir, None);
+    assert_eq!(
+        names(&skills),
+        ["collection-a:skill-one", "collection-b:skill-two"]
+    );
+}
+
+#[test]
 fn merges_plugin_enablement_and_selects_installs_in_native_registry_order() {
     let fixture = Fixture::new();
     let config_dir = fixture.join(&["claude-home"]);
