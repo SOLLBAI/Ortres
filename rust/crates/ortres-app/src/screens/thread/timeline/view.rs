@@ -80,6 +80,7 @@ pub struct TimelineView {
     /// Of the list when it was drawn last; the rows cannot ask the list while it draws them.
     pub(super) width: Pixels,
     pub(super) is_narrow: bool,
+    pub(super) is_watched: bool,
     pub(super) shown: Arc<ThreadState>,
     visibility: ToolCallVisibility,
     workspace: Option<String>,
@@ -200,6 +201,7 @@ impl TimelineView {
             list,
             width: px(0.),
             is_narrow: false,
+            is_watched: false,
             shown: Arc::default(),
             visibility: ToolCallVisibility::default(),
             workspace: None,
@@ -838,7 +840,7 @@ impl TimelineView {
                         .pointer("/identity/nativeThreadIds")
                         .is_some_and(|ids| ids == "strong"))
         });
-        is_finished && is_able && (self.context.is_none() || self.may_fork(cx))
+        !self.is_watched && is_finished && is_able && (self.context.is_none() || self.may_fork(cx))
     }
 
     fn may_fork(&self, cx: &App) -> bool {

@@ -124,7 +124,7 @@ impl Watched {
         let (workspace, agent) = (workspace.clone(), agent.to_owned());
         let watched = context.clone();
         Self {
-            timeline: timeline::part(&context, window, cx),
+            timeline: Some(timeline::watched(&context, window, cx)),
             requests: cx.new(|cx| MemberRequests::new(workspace, watched, agent, window, cx)),
             thread,
         }
