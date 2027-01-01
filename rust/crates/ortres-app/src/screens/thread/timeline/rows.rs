@@ -149,6 +149,15 @@ impl TimelineRow {
         )
     }
 
+    /// Says what the agent does now.
+    pub fn is_busy(&self) -> bool {
+        match &self.kind {
+            RowKind::Live(_) => true,
+            RowKind::Group(group) => group.tail && !group.failed,
+            _ => false,
+        }
+    }
+
     /// When the step or turn began.
     pub fn began(&self) -> Option<i64> {
         let time = |key: &str| self.item.str(key).and_then(date_parse);

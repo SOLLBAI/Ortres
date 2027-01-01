@@ -113,7 +113,9 @@ impl Render for TimelineView {
             this.keep_focus(window, cx);
             this.show_opened(cx);
             this.follow_width(cx);
+            this.follow_light(cx);
         });
+        self.moves = self.now.is_none() && !cx.reduce_motion();
         let window = window.viewport_size().width;
         self.is_narrow = window < px(640.);
         let width = self.list.viewport_bounds().size.width;
