@@ -5,7 +5,7 @@ use pretty_assertions::assert_eq;
 use super::*;
 use crate::auth::pairing_grant_store::AuthMcpClientAccess;
 use crate::mcp::mcp_invocation_context::McpClientCaller;
-use crate::mcp::orchestrator_mcp_service::tests::{PROJECT, World, scope};
+use crate::mcp::orchestrator_mcp_service::tests::{PROJECT, World, codex_provider, scope};
 use crate::scheduled_tasks::scheduled_task_service::{RunStatus, WebhookEndpoint};
 
 /// A scheduler that keeps its tasks in memory, as the real one stores them.
@@ -116,6 +116,13 @@ impl Schedules for Kept {
 async fn world(runtime_mode: &str) -> World {
     let world = World::new().await;
     world.thread("parent", "Parent", runtime_mode).await;
+    world.start_run("parent", "go").await;
+    world
+}
+
+async fn world_with_providers(providers: Vec<Value>) -> World {
+    let world = World::with_providers(providers).await;
+    world.thread("parent", "Parent", "auto").await;
     world.start_run("parent", "go").await;
     world
 }
@@ -245,6 +252,98 @@ async fn an_agents_task_is_bound_to_its_thread_unless_it_says_otherwise() {
             start_from_origin: Some(true),
             repositories: None,
         }
+    );
+}
+
+#[tokio::test]
+async fn a_target_sets_the_provider_model_and_options_for_runs() {
+    let world = world("auto").await;
+    let caller = scope(Some("parent"));
+    let kept = Kept::default();
+    let saved = create(
+        &world.service,
+        &kept,
+        &caller,
+        hourly(json!({
+            "target": {
+                "providerInstanceId": "codex",
+                "model": "gpt-5.4",
+                "options": { "reasoningEffort": "low" },
+            },
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(saved["scheduledTaskId"], "scheduled-task:new");
+    let task = kept.only();
+    assert_eq!(
+        task.model_selection,
+        json!({
+            "instanceId": "codex",
+            "model": "gpt-5.4",
+            "options": [{ "id": "reasoningEffort", "value": "low" }],
+        })
+    );
+
+    update(
+        &world.service,
+        &kept,
+        &caller,
+        &task.id,
+        input(json!({ "target": { "options": { "reasoningEffort": "high" } } })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        kept.only().model_selection,
+        json!({
+            "instanceId": "codex",
+            "model": "gpt-5.4",
+            "options": [{ "id": "reasoningEffort", "value": "high" }],
+        })
+    );
+}
+
+#[tokio::test]
+async fn an_unadvertised_model_is_refused_with_the_providers_models() {
+    let world = world("auto").await;
+    let kept = Kept::default();
+    let refused = create(
+        &world.service,
+        &kept,
+        &scope(Some("parent")),
+        hourly(json!({
+            "target": { "providerInstanceId": "codex", "model": "missing" },
+        })),
+    )
+    .await;
+    let (code, message) = failed(refused);
+    assert_eq!(code, "model_unavailable");
+    assert!(message.contains("Model missing is not advertised by provider codex."));
+    assert!(message.contains("Advertised models:"));
+    assert!(message.contains("gpt-5.4"));
+    assert!(kept.tasks.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_provider_that_lists_no_models_accepts_any_slug() {
+    let mut provider = codex_provider();
+    provider["models"] = json!([]);
+    let world = world_with_providers(vec![provider]).await;
+    let kept = Kept::default();
+    create(
+        &world.service,
+        &kept,
+        &scope(Some("parent")),
+        hourly(json!({
+            "target": { "providerInstanceId": "codex", "model": "custom-model" },
+        })),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        kept.only().model_selection,
+        json!({ "instanceId": "codex", "model": "custom-model" })
     );
 }
 
