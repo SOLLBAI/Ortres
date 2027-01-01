@@ -166,7 +166,6 @@ fn begin(agent: &mut Agent, input: &StartRequest, at: &str) {
     }
 }
 
-/// The chat message a request opens with, or the waiting messages it sends together.
 /// What was written along with a card taken from To do. The card itself has its words on the board.
 fn without_card_words<'a>(task: &Task, text: &'a str) -> Option<&'a str> {
     let words = format!("card #{}: {}\n\n", task.card?, task.card_text.as_ref()?);
@@ -174,6 +173,7 @@ fn without_card_words<'a>(task: &Task, text: &'a str) -> Option<&'a str> {
         .filter(|rest| rest.starts_with("card #"))
 }
 
+/// The chat message a request opens with, or the waiting messages it sends together.
 fn post_opening(state: &mut State, input: &StartRequest, name: &str, at: &str) {
     if !input.batched_message_ids.is_empty() {
         for message in state.log_mut(&input.group_id) {
