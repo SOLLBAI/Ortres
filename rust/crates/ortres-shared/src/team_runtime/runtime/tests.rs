@@ -639,7 +639,12 @@ fn a_team_that_decides_alone_sits_a_busy_provider_out_before_it_hands_the_work_o
         refuse_as_busy(&mut server, "leo");
         assert_eq!(latest_status(&app, "leo"), "running");
         assert!(!app.read(|state| state.is_busy("mia")));
-        server.wait(1_200_000);
+        let turns = server.turns.len();
+        while server.turns.len() == turns {
+            server.wait(5_000);
+        }
+        let thread = server.turn_of(0, "leo").thread_id;
+        server.show(&thread);
     }
     refuse_as_busy(&mut server, "leo");
     assert_eq!(latest_status(&app, "leo"), "failed");
