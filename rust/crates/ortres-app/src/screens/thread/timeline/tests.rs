@@ -755,3 +755,28 @@ fn an_opened_step_does_not_go_into_the_earlier_ones() {
     sync(&mut rows, &commands(12));
     assert!(is_open(&rows.items, "c1"));
 }
+
+#[gpui_kit::test]
+fn rows_take_the_width_of_their_column_at_once(cx: &mut TestAppContext) {
+    let view = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::dark(), cx);
+        cx.new(|cx| TimelineView::recorded(messages(0..20), NOW, cx))
+    });
+    let shown = view.clone();
+    open_window(
+        size(px(900.), px(700.)),
+        move |_, cx| cx.new(|_| Column(shown)).into(),
+        cx,
+    );
+    assert_eq!(view.read_with(cx, |view, _| view.width), px(500.));
+}
+
+/// A timeline in a narrow part of its window.
+struct Column(Entity<TimelineView>);
+
+impl Render for Column {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(500.)).h_full().child(self.0.clone())
+    }
+}
