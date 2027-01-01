@@ -2010,3 +2010,67 @@ async fn leaves_no_item_for_a_block_that_never_had_text() {
         .clone();
     assert_eq!(item["type"], "assistant_message");
 }
+
+// adapter.test.ts: late extension messages and notices
+#[tokio::test]
+async fn shows_a_displayable_extension_custom_message_during_a_turn() {
+    let (fake, mut runtime, _) = started().await;
+    accepted(&fake).await;
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(json!({
+        "type": "message_end",
+        "message": {
+            "role": "custom",
+            "display": true,
+            "content": "Turn summary",
+        },
+    }));
+    let event = runtime
+        .take_event(|event| {
+            event["type"] == "turn_item.updated" && event["turnItem"]["type"] == "system_notice"
+        })
+        .await;
+    let notice = &event["turnItem"];
+    assert_eq!(notice["message"], "Turn summary");
+    assert_eq!(notice["level"], "info");
+    assert!(!notice["nodeId"].is_null());
+    assert!(event.get("sessionScoped").is_none());
+}
+
+#[tokio::test]
+async fn shows_extension_messages_and_notices_after_the_turn_settles() {
+    let (fake, mut runtime, _) = started().await;
+    accepted(&fake).await;
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(json!({ "type": "agent_settled" }));
+    runtime.take_type("turn.terminal").await;
+
+    fake.notify("Indexing finished");
+    let notice = runtime
+        .take_event(|event| {
+            event["type"] == "turn_item.updated"
+                && event["turnItem"]["message"] == "Indexing finished"
+        })
+        .await;
+    assert_eq!(notice["turnItem"]["type"], "system_notice");
+    assert_eq!(notice["turnItem"]["level"], "info");
+    assert!(notice["turnItem"]["nodeId"].is_null());
+    assert_eq!(notice["sessionScoped"], true);
+
+    fake.emit(json!({
+        "type": "message_end",
+        "message": {
+            "role": "custom",
+            "display": true,
+            "content": "Late summary",
+        },
+    }));
+    let message = runtime
+        .take_event(|event| {
+            event["type"] == "turn_item.updated" && event["turnItem"]["message"] == "Late summary"
+        })
+        .await;
+    assert_eq!(message["turnItem"]["type"], "system_notice");
+    assert!(message["turnItem"]["nodeId"].is_null());
+    assert_eq!(message["sessionScoped"], true);
+}
