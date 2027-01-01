@@ -720,6 +720,39 @@ async fn a_send_is_checked_before_it_writes() {
 }
 
 #[tokio::test]
+async fn a_send_refuses_a_different_message_under_a_used_client_request_id() {
+    let world = World::new().await;
+    world.thread("other", "Other", "full-access").await;
+    let outside = outside_client();
+    let send = |message: &str| ThreadSendInput {
+        thread_id: "other".to_owned(),
+        message: message.to_owned(),
+        client_request_id: Some("k1".to_owned()),
+        ..ThreadSendInput::default()
+    };
+    let first = world
+        .service
+        .send_to_thread(&outside, send("Message A"))
+        .await
+        .unwrap();
+    let retry = world
+        .service
+        .send_to_thread(&outside, send("Message A"))
+        .await
+        .unwrap();
+    assert_eq!(retry["runId"], first["runId"]);
+    assert_eq!(retry["messageId"], first["messageId"]);
+
+    let reused = world
+        .service
+        .send_to_thread(&outside, send("Message B"))
+        .await;
+    let (code, detail) = failed(reused);
+    assert_eq!(code, "invalid_request");
+    assert!(detail.contains("already used for a different message"));
+}
+
+#[tokio::test]
 async fn a_wait_ends_at_once_for_an_idle_thread_and_an_interrupt_finds_no_run() {
     let world = World::new().await;
     world.thread("other", "Other", "full-access").await;

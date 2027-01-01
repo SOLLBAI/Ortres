@@ -257,6 +257,7 @@ impl OrchestratorMcpService {
         let threads = Arc::clone(&self.threads);
         let thread_id = input.thread_id.clone();
         let sent_id = message_id.clone();
+        let expected_message = input.message.clone();
         let result = finish(async move {
             let send = ThreadManagementSendInput {
                 project_id: project_id.clone(),
@@ -280,6 +281,26 @@ impl OrchestratorMcpService {
             })
         })
         .await?;
+        if result.dispatch.replayed {
+            let sent = result.dispatch.stored_events.iter().find_map(|stored| {
+                let event = &stored["event"];
+                (event["type"] == "message.updated" && event["payload"]["id"] == json!(message_id))
+                    .then(|| event["payload"].clone())
+            });
+            if let Some(sent) = sent {
+                let same_text = sent["text"].as_str() == Some(expected_message.as_str());
+                let same_attachments = sent["attachments"].as_array().is_none_or(Vec::is_empty);
+                if !same_text || !same_attachments {
+                    return Err(failure(
+                        "invalid_request",
+                        format!(
+                            "clientRequestId {} was already used for a different message, so this message was not sent. Use a new clientRequestId.",
+                            input.client_request_id.as_deref().unwrap_or_default()
+                        ),
+                    ));
+                }
+            }
+        }
         let mut shown = object([
             ("threadId", json!(input.thread_id)),
             ("link", json!(link)),
