@@ -25,6 +25,7 @@ use crate::claude_requests::{
 };
 use crate::claude_session::ClaudeToolPermissionRequest;
 use crate::claude_tool_input::ClaudeNativeToolInput;
+use crate::server_elicitation_form::ElicitationForm;
 
 /// What the session answers a `can_use_tool` request with.
 #[derive(Debug, Clone, PartialEq)]
@@ -78,6 +79,9 @@ pub(super) enum PendingKind {
         acceptance: Value,
         /// Remembered by "Always allow this session".
         grant_key: String,
+    },
+    ElicitationForm {
+        form: ElicitationForm,
     },
 }
 
@@ -667,6 +671,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             PendingKind::Elicitation { .. } => {
                 RequestAnswer::Decision(required_decision(input, "mcp-elicitation")?)
             }
+            PendingKind::ElicitationForm { .. } => {
+                match input.get("answers").and_then(Value::as_object) {
+                    Some(answers) => RequestAnswer::Answers(answers.clone()),
+                    None => RequestAnswer::Decision(ProviderApprovalDecision::Cancel),
+                }
+            }
         };
         let feedback = input.get("feedback").and_then(Value::as_str);
         let pending = self.pending_requests.remove(index);
@@ -766,6 +776,15 @@ fn answer_pending(
     answer: RequestAnswer,
     feedback: Option<&str>,
 ) -> ClaudeRequestAnswer {
+    let form_result = match (&answer, &kind) {
+        (RequestAnswer::Answers(answers), PendingKind::ElicitationForm { form }) => {
+            Some(match form.content(answers) {
+                Some(content) => json!({ "action": "accept", "content": content }),
+                None => json!({ "action": "cancel" }),
+            })
+        }
+        _ => None,
+    };
     let withdrawn = matches!(answer, RequestAnswer::Withdrawn);
     let (decision, answers) = match answer {
         RequestAnswer::Decision(decision) => (decision, Map::new()),
@@ -819,6 +838,10 @@ fn answer_pending(
                     json!({ "action": "decline" })
                 }
             },
+        },
+        PendingKind::ElicitationForm { .. } => ClaudeRequestAnswer::Callback {
+            request_id,
+            result: form_result.unwrap_or_else(|| json!({ "action": "cancel" })),
         },
     }
 }

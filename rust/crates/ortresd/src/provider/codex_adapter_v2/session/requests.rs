@@ -22,7 +22,9 @@ use serde_json::{Value, json};
 use super::super::CODEX_PROVIDER;
 use super::super::state::{Allowance, Approval, patch_change_kind};
 use super::{CodexSession, lock, protocol_error};
-use crate::codex_mcp_elicitation::{describe_mcp_elicitation, to_mcp_elicitation_response};
+use crate::codex_mcp_elicitation::{
+    describe_mcp_elicitation, mcp_elicitation_form, to_mcp_elicitation_response,
+};
 
 /// What a request is answered with.
 enum Reply {
@@ -229,7 +231,12 @@ impl CodexSession {
         let server = text(&payload, "serverName").unwrap_or_default();
         let cancelled = || Ok(Reply::Now(json!({ "action": "cancel" })));
         let acceptance = to_mcp_elicitation_response(&payload, "accept");
-        if acceptance["action"] != "accept" {
+        let form = if acceptance["action"] == "accept" {
+            None
+        } else {
+            mcp_elicitation_form(&payload)
+        };
+        if acceptance["action"] != "accept" && form.is_none() {
             tracing::warn!(server, "Cancelled an unsupported MCP elicitation.");
             return cancelled();
         }
@@ -251,35 +258,64 @@ impl CodexSession {
             );
             return cancelled();
         };
-        let full_access = self
-            .state()
-            .runtime_policy(&turn_id)
-            .is_some_and(|policy| policy.runtime_mode == RuntimeMode::FullAccess);
-        if full_access {
-            return Ok(Reply::Now(acceptance));
-        }
-        let native_id = match text(&payload, "elicitationId") {
-            Some(elicitation_id) if payload["mode"] == "url" => elicitation_id.to_owned(),
-            _ => format!("mcp-elicitation:{server}"),
+        let Some(form) = form else {
+            let full_access = self
+                .state()
+                .runtime_policy(&turn_id)
+                .is_some_and(|policy| policy.runtime_mode == RuntimeMode::FullAccess);
+            if full_access {
+                return Ok(Reply::Now(acceptance));
+            }
+            let native_id = match text(&payload, "elicitationId") {
+                Some(elicitation_id) if payload["mode"] == "url" => elicitation_id.to_owned(),
+                _ => format!("mcp-elicitation:{server}"),
+            };
+            let described = describe_mcp_elicitation(&payload);
+            let message = text(&payload, "message").map(str::to_owned);
+            return self.ask(
+                &Approval {
+                    native_turn_id: &turn_id,
+                    native_item_id: &native_id,
+                    native_request_id: &native_id,
+                    kind: "mcp-elicitation",
+                    prompt: message.as_deref(),
+                    reason: None,
+                    described: Some(&described),
+                },
+                None,
+                move |decision| {
+                    let decision = json!(decision);
+                    to_mcp_elicitation_response(&payload, decision.as_str().unwrap_or("cancel"))
+                },
+            );
         };
-        let described = describe_mcp_elicitation(&payload);
-        let message = text(&payload, "message").map(str::to_owned);
-        self.ask(
-            &Approval {
-                native_turn_id: &turn_id,
-                native_item_id: &native_id,
-                native_request_id: &native_id,
-                kind: "mcp-elicitation",
-                prompt: message.as_deref(),
-                reason: None,
-                described: Some(&described),
-            },
-            None,
-            move |decision| {
-                let decision = json!(decision);
-                to_mcp_elicitation_response(&payload, decision.as_str().unwrap_or("cancel"))
-            },
-        )
+        let native_id = format!("mcp-elicitation:{server}");
+        let questions = form
+            .questions
+            .iter()
+            .map(|question| serde_json::to_value(question))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| error.to_string())?;
+        let (request_id, answers) = self
+            .state()
+            .request_form(&turn_id, &native_id, &native_id, &questions)?;
+        let guard = PendingGuard {
+            session: Arc::downgrade(&self),
+            request_id,
+        };
+        Ok(Reply::Later(
+            async move {
+                let _guard = guard;
+                let answers = answers
+                    .await
+                    .map_err(|_| "The Codex session closed.".to_owned())?;
+                Ok(match answers.and_then(|answers| form.content(&answers)) {
+                    Some(content) => json!({ "action": "accept", "content": content }),
+                    None => json!({ "action": "cancel" }),
+                })
+            }
+            .boxed(),
+        ))
     }
 
     /// The turn that a legacy request, which names only the conversation, is about.
