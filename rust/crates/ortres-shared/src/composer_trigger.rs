@@ -11,8 +11,9 @@ use crate::js_text::js_trim;
 static PULL_REQUEST: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$").ok());
 static CURRENCY_SYMBOL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^\p{Sc}").ok());
-static CURRENCY_AMOUNT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$").ok());
+static CURRENCY_AMOUNT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:[-–](?:\p{Sc})?(?:[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?)?)?[+%]?(?:/[A-Za-z]*)?[.,;:!?)]*$").ok()
+});
 static SLASH_COMMAND: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^/[A-Za-z0-9_:-]+(?:\s|$)").ok());
 
@@ -138,7 +139,8 @@ pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrig
     }
     if let Some(symbol) = symbol {
         let query = &token[symbol..];
-        // `$5` and `$10k` are money, not skills.
+        // `$5`, `$10k`, `$5-10`, `$5–$10`, `$1,000+` and `$20/month` are money, not skills;
+        // partial prices (`$5-`, `$20/`) match so the menu does not flash mid-typing.
         return (!is_match(&CURRENCY_AMOUNT, query))
             .then(|| trigger(ComposerTriggerKind::Skill, query, range_start))
             .flatten();
@@ -308,6 +310,13 @@ mod tests {
             "$1,000",
             "£2e6",
             "raise $10k.",
+            "$20/month",
+            "$20/",
+            "$5-10",
+            "$5-",
+            "$5–$10",
+            "$1,000+",
+            "$5-$10).",
         ] {
             assert_eq!(found(text), None, "{text}");
         }
