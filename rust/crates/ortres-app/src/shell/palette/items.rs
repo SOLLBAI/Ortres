@@ -1005,6 +1005,30 @@ impl<'a> Source<'a> {
         }
     }
 
+    /// The copy run of a highlighted thread row: its hosted thread link.
+    pub(super) fn highlighted_thread_copy(item: &Item) -> Option<Run> {
+        let (path, thread_id) = match &item.run {
+            Run::OpenThread { path, thread, .. } | Run::FindMessage { path, thread, .. } => {
+                (path, thread)
+            }
+            _ => return None,
+        };
+        let environment_id = path
+            .trim_start_matches('/')
+            .split('/')
+            .next()
+            .filter(|id| !id.is_empty())?;
+        let link = ScopedThreadRef {
+            environment_id: environment_id.to_owned(),
+            thread_id: thread_id.clone(),
+        };
+        let text = hosted_thread_link(&link, None).ok()?;
+        Some(Run::Copy {
+            text,
+            done: strings::THREAD_COPIED,
+        })
+    }
+
     /// What acts on the thread of the page.
     fn thread_actions(&self, thread: &Row, actions: &mut Vec<Item>) {
         let link = ScopedThreadRef {
