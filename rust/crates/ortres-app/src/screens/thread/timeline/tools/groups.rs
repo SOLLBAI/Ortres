@@ -17,6 +17,7 @@ use crate::screens::thread::timeline::words::{I18n, msg};
 
 /// How many steps of a running turn stay out of the line for earlier ones.
 const LIVE_STEPS: usize = 5;
+const ENTRY: &str = "work-entry:";
 
 /// The line that stands for a group; a click opens it.
 #[derive(Clone, Debug, PartialEq)]
@@ -53,7 +54,11 @@ pub struct Step {
 }
 
 pub fn entry_key(item: &str) -> String {
-    format!("work-entry:{item}")
+    format!("{ENTRY}{item}")
+}
+
+pub fn is_entry_key(key: &str) -> bool {
+    key.starts_with(ENTRY)
 }
 
 /// What is known of the thread around its steps.
@@ -249,7 +254,10 @@ impl<'a> Scene<'a> {
         // After a failure the agent thinks about what to do next.
         let is_stuck = active.is_none() && live && latest.failed;
         let recent = if live && !is_stuck {
-            members.len().saturating_sub(LIVE_STEPS)
+            // A step that is being read does not go into the earlier ones.
+            let opened = members.iter().position(|at| steps[*at].open);
+            let recent = members.len().saturating_sub(LIVE_STEPS);
+            opened.map_or(recent, |opened| recent.min(opened))
         } else {
             0
         };

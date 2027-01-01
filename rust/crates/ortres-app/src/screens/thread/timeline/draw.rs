@@ -110,6 +110,7 @@ impl Render for TimelineView {
         cx.defer_in(window, |this, window, cx| {
             this.follow_hold(cx);
             this.keep_focus(window, cx);
+            this.show_opened(cx);
         });
         let window = window.viewport_size().width;
         self.is_narrow = window < px(640.);
@@ -136,6 +137,11 @@ impl Render for TimelineView {
             .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::on_key))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.pressed = None))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, event: &MouseUpEvent, _, cx| this.release(event.position, cx)),
+            )
             .text_size(rems(1.))
             .text_color(theme.colors.foreground)
             .child(body)

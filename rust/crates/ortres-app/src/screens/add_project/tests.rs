@@ -1,8 +1,8 @@
 use core::prelude::v1::test;
 
-use gpui_kit::TestAppContext;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{BorrowAppContext as _, TestAppContext};
 use serde_json::{Value, json};
 
 use super::model::*;
