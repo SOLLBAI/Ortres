@@ -510,6 +510,22 @@ impl Checkpoints {
             ],
         )
         .await;
+        let checkpoint = format!("checkpoint:{id}");
+        insert(
+            &self.sql,
+            "orchestration_v2_projection_checkpoints",
+            &checkpoint,
+            &[
+                ("checkpoint_id", Some(&checkpoint)),
+                ("thread_id", Some(id)),
+                ("scope_id", Some(&scope)),
+                ("node_id", Some("node")),
+                ("ordinal_within_scope", Some("0")),
+                ("status", Some("ready")),
+                ("captured_at", Some(AT)),
+            ],
+        )
+        .await;
         let refs = vec![
             checkpoint_ref_for_scope_ordinal(&scope, 0),
             checkpoint_ref_for_scope_ordinal(&scope, 1),
@@ -526,6 +542,41 @@ impl Checkpoints {
             .await
             .unwrap();
     }
+}
+
+async fn checkpoint_threads(sql: &SqlClient) -> (Vec<String>, Vec<String>) {
+    (
+        texts(
+            sql,
+            "SELECT DISTINCT thread_id FROM orchestration_v2_projection_checkpoints
+             ORDER BY thread_id",
+        )
+        .await,
+        texts(
+            sql,
+            "SELECT DISTINCT thread_id FROM orchestration_v2_projection_checkpoint_scopes
+             ORDER BY thread_id",
+        )
+        .await,
+    )
+}
+
+#[tokio::test]
+async fn removes_a_deleted_threads_checkpoint_rows_once_its_refs_are_gone() {
+    let fixture = checkpoints().await;
+    fixture.add_thread("deleted", true, None).await;
+    fixture.add_thread("deleted-ancestor", true, None).await;
+    fixture
+        .add_thread("fork", false, Some("deleted-ancestor"))
+        .await;
+    fixture.add_thread("active", false, None).await;
+
+    fixture.clean().await;
+
+    let kept = ["active", "deleted-ancestor", "fork"];
+    let (checkpoints, scopes) = checkpoint_threads(&fixture.sql).await;
+    assert_eq!(checkpoints, kept);
+    assert_eq!(scopes, kept);
 }
 
 #[tokio::test]
