@@ -18,6 +18,7 @@ use crate::thread_wait::resolve_t3_mcp_tool_id;
 const MAX_PARSED_BYTES: usize = 16_384;
 const MAX_METADATA_BYTES: usize = 8_192;
 const MAX_ID_LENGTH: usize = 256;
+const MAX_ANSWERED_MESSAGE: usize = 200;
 const MAX_REFUSAL_LENGTH: usize = 1_000;
 const REFUSAL_PREFIX: &str = "Not sent: ";
 const MAX_THREADS: usize = 100;
@@ -469,6 +470,14 @@ pub(crate) fn compact_dynamic_tool_output_json(value: Option<&Value>) -> Option<
         }
     }
     Some(CompactJson { output, by_value })
+}
+
+/// The start of the `message` a tool answered with, unless it failed.
+pub(crate) fn answered_message(value: Option<&Value>) -> Option<String> {
+    let result = read_result(value, &mut Budget::new(), 0);
+    let data = result.data.filter(|_| !result.failed)?;
+    let message = data.get("message")?.as_str()?;
+    Some(message.chars().take(MAX_ANSWERED_MESSAGE).collect())
 }
 
 /// `compactDynamicToolOutput`; `None` for `undefined`.

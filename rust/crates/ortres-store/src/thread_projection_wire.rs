@@ -20,7 +20,7 @@ pub use detail::project_turn_item_for_detail;
 
 use crate::payload_scalars::js_trim;
 use crate::thread_projection_window::is_thread_history_user_turn;
-use crate::tool_output_attachments::compact_dynamic_tool_output_json;
+use crate::tool_output_attachments::{answered_message, compact_dynamic_tool_output_json};
 
 /// `MAX_WIRE_CHECKPOINT_FILES`.
 pub const MAX_WIRE_CHECKPOINT_FILES: usize = 200;
@@ -328,6 +328,8 @@ pub(crate) fn project_turn_item(item: &Value) -> Option<Projected> {
             let raw = object.shift_remove("output");
             let output = compact_dynamic_tool_output_json(raw.as_ref());
             let tool_name = object.get("toolName").and_then(Value::as_str).unwrap_or("");
+            let adds_cards = is_team_coordination_tool(tool_name)
+                && tool_name.to_ascii_lowercase().ends_with("team_queue_add");
             // The decode always keeps `input`; `undefined` would encode as `null`.
             let input = object.get("input")?;
             let input = if is_team_coordination_tool(tool_name) {
@@ -336,12 +338,19 @@ pub(crate) fn project_turn_item(item: &Value) -> Option<Projected> {
                 summarize_dynamic_value(input)?
             };
             set_field(&mut object, "input", input, DYNAMIC_TOOL_FIELDS);
-            if let Some(output) = output {
-                by_value = output.by_value;
+            // The team runtime reads the numbers of the new cards from this answer.
+            let message = adds_cards
+                .then(|| answered_message(raw.as_ref()))
+                .flatten()
+                .map(|message| ("message".to_owned(), Value::String(message)));
+            by_value = output.as_ref().is_some_and(|output| output.by_value);
+            let mut output = output.map(|output| output.output).unwrap_or_default();
+            output.extend(message);
+            if !output.is_empty() {
                 set_field(
                     &mut object,
                     "output",
-                    Value::Object(output.output),
+                    Value::Object(output),
                     DYNAMIC_TOOL_FIELDS,
                 );
             }
@@ -1220,6 +1229,25 @@ mod tests {
         ] {
             assert!(!is_team_coordination_tool(name), "{name}");
         }
+    }
+
+    #[test]
+    fn thread_projection_wire_keeps_the_numbers_of_new_team_cards() {
+        let sent = |tool: &str, output: Value| {
+            let item =
+                json!({"type": "dynamic_tool", "toolName": tool, "input": {}, "output": output});
+            project_turn_item(&item).unwrap().value["output"].clone()
+        };
+        let answer = json!({"message": "Cards #7 to #8. \"a\" is card #7, \"b\" is card #8."});
+        let add = "t3-code-b417a7784763b529_team_queue_add";
+        assert_eq!(sent(add, json!(answer.to_string())), answer);
+        let text = json!({"content": [{"type": "text", "text": answer.to_string()}]});
+        assert_eq!(sent(add, text), answer);
+        assert_eq!(sent("t3-code_team_send", answer.clone()), Value::Null);
+        let failed = json!({"_tag": "OrchestratorMcpFailure", "message": "Card #7 is taken."});
+        assert_eq!(sent(add, failed)["message"], Value::Null);
+        let long = json!({"message": format!("Card #7. {}", "x".repeat(5_000))});
+        assert_eq!(sent(add, long)["message"].as_str().unwrap().len(), 200);
     }
 
     #[test]
