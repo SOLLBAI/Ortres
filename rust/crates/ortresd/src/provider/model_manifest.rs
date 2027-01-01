@@ -528,6 +528,67 @@ mod tests {
     }
 
     #[test]
+    fn resolves_claude_opus_and_sonnet_to_56_models() {
+        let bundled = BUNDLED_MODEL_MANIFEST.as_ref().unwrap();
+        let catalog = resolve_provider_catalog(bundled, "claudeAgent", 0).unwrap();
+        assert_eq!(
+            catalog.default_chat_model.as_deref(),
+            Some("claude-opus-5-6")
+        );
+        let slug_for_alias = |alias: &str| {
+            catalog
+                .models
+                .iter()
+                .find(|model| {
+                    model
+                        .aliases
+                        .as_ref()
+                        .is_some_and(|aliases| aliases.iter().any(|name| name == alias))
+                })
+                .map(|model| model.slug.clone())
+        };
+        assert_eq!(slug_for_alias("opus").as_deref(), Some("claude-opus-5-6"));
+        assert_eq!(
+            slug_for_alias("sonnet").as_deref(),
+            Some("claude-sonnet-5-6")
+        );
+        let slugs: Vec<&str> = catalog
+            .models
+            .iter()
+            .map(|model| model.slug.as_str())
+            .collect();
+        for slug in [
+            "claude-opus-5-6",
+            "claude-sonnet-5-6",
+            "claude-opus-5-5",
+            "claude-sonnet-5-5",
+        ] {
+            assert!(slugs.contains(&slug), "{slug}");
+        }
+        for slug in ["claude-opus-5-6", "claude-sonnet-5-6"] {
+            let model = catalog
+                .models
+                .iter()
+                .find(|model| model.slug == slug)
+                .unwrap();
+            let options = &model.capabilities.as_ref().unwrap()["optionDescriptors"][0]["options"];
+            assert!(
+                options
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|option| option["id"] == "medium" && option["isDefault"] == true),
+                "{slug}"
+            );
+            assert_eq!(
+                model.profile_adapter.as_ref().unwrap()["claudeCode"]["fixedContextWindowTokens"],
+                json!(1_000_000),
+                "{slug}"
+            );
+        }
+    }
+
+    #[test]
     fn rejects_values_the_schema_rejects() {
         for manifest in [
             json!({ "version": 2, "currentModels": {} }),
