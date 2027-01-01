@@ -43,8 +43,9 @@ fn start(turn: &StartTurn, project_id: &str) -> (&'static str, Value) {
             "text": turn.text,
             "attachments": [],
             "modelSelection": model_selection(turn),
-            "deliveryIntent": "auto",
-            "dispatchMode": { "type": "start_immediately" },
+            // Waits for the running turn: each request needs a turn and an answer of its own, and
+            // some harnesses end the turn before they read a message sent into it.
+            "dispatchMode": { "type": "queue_after_active" },
         });
         return (DISPATCH_COMMAND, command);
     };
