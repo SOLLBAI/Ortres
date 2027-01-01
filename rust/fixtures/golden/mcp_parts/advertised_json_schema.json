@@ -5061,6 +5061,10 @@
       "type": "object",
       "properties": {
         "threadId": { "anyOf": [{ "type": "string" }, { "type": "null" }] },
+        "clientRequestId": {
+          "anyOf": [{ "type": "string" }, { "type": "null" }],
+          "description": "Reuse it to retry the same call. A new call gets a new key."
+        },
         "message": { "anyOf": [{ "type": "string", "maxLength": 120000 }, { "type": "null" }] },
         "attachments": {
           "type": "array",
@@ -5114,6 +5118,10 @@
       "type": "object",
       "properties": {
         "threadId": { "type": "string" },
+        "clientRequestId": {
+          "type": "string",
+          "description": "Reuse it to retry the same call. A new call gets a new key."
+        },
         "message": { "type": "string", "maxLength": 120000 },
         "attachments": {
           "type": "array",

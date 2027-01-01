@@ -201,6 +201,49 @@ async fn attachments_are_sent_to_a_thread() {
 }
 
 #[tokio::test]
+async fn a_retry_with_the_same_client_request_id_replays_the_first_send() {
+    let fixture = Fixture::new().await;
+    let tool = "t3_thread_send_attachments";
+    let parent = || scope(Some("parent"));
+    let mut arguments = send(PENDING);
+    arguments["clientRequestId"] = json!("retry-1");
+    let first = succeeded(call(fixture.tools(), parent(), tool, arguments.clone()).await);
+    assert!(
+        first["messageId"]
+            .as_str()
+            .unwrap()
+            .starts_with("message:mcp:attachments:")
+    );
+
+    let again = succeeded(call(fixture.tools(), parent(), tool, arguments.clone()).await);
+    assert_eq!(again, first);
+    let messages = fixture
+        .world
+        .runtime
+        .threads
+        .get_thread_records(
+            "other",
+            &[ProjectionRecordField::Messages],
+            ProjectionRecordFilter::default(),
+        )
+        .await
+        .unwrap()
+        .messages;
+    assert_eq!(messages.len(), 1);
+
+    let mut different = arguments;
+    different["message"] = json!("another message");
+    assert_eq!(
+        refusal(call(fixture.tools(), parent(), tool, different).await),
+        (
+            "invalid_request".to_owned(),
+            "This clientRequestId was already used for another send. Use a new key for a new message."
+                .to_owned()
+        )
+    );
+}
+
+#[tokio::test]
 async fn what_may_not_be_sent_is_refused() {
     let fixture = Fixture::new().await;
     let tool = "t3_thread_send_attachments";
