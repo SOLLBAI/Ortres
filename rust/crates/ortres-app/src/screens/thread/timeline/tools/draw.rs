@@ -153,6 +153,22 @@ fn tool_line(
         )
 }
 
+/// A click on `line` opens or closes `key`. The press counts as well when the line moved away
+/// before the button came up, which drops the click: new steps push the lines up all the time.
+fn toggles(line: Stateful<Div>, key: String, cx: &mut Context<TimelineView>) -> Stateful<Div> {
+    let pressed = key.clone();
+    line.on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |this, event: &MouseDownEvent, _, _| {
+            this.pressed = Some((pressed.clone(), event.position));
+        }),
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.pressed = None;
+        this.toggle(&key, cx);
+    }))
+}
+
 /// The mark at the end of a step that opens.
 fn disclosure(is_open: bool, theme: &Theme) -> Div {
     let icon = if is_open {
@@ -335,7 +351,7 @@ impl TimelineView {
                 tool_line(id(&row.key, "group"), &line, plain(&group.label), theme)
                     .relative()
                     .children(time.map(|time| time.absolute().right_0()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx))),
+                    .map(|line| toggles(line, key, cx)),
             )
             .into_any_element()
     }
@@ -355,8 +371,8 @@ impl TimelineView {
             () if group.failed => colors.destructive,
             () => colors.muted_foreground,
         };
-        let key = group.key.clone();
-        pressable(id(&row.key, "agents"), group.label.clone(), theme)
+        let line = pressable(id(&row.key, "agents"), group.label.clone(), theme);
+        toggles(line, group.key.clone(), cx)
             .aria_expanded(group.expanded)
             .w_full()
             .min_w_0()
@@ -401,7 +417,6 @@ impl TimelineView {
                 .flex_shrink_0()
                 .text_color(colors.muted_foreground),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx)))
             .into_any_element()
     }
 
@@ -465,9 +480,7 @@ impl TimelineView {
             .children(time.map(|time| time.absolute().right(end)))
             .children(open)
             .children(line.open.map(|open| disclosure(open, &theme)))
-            .when(step.expands, |this| {
-                this.on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx)))
-            });
+            .when(step.expands, |this| toggles(this, key, cx));
         let body = step.body.clone().map(|body| {
             let diff = step.diff.as_ref();
             self.details(&row.key, &body, step.fetch.as_ref(), diff, cx)
