@@ -66,6 +66,26 @@ pub struct Picks {
     pub(super) shows_legacy: bool,
 }
 
+impl Picks {
+    pub fn new(model: Option<Value>, runtime_mode: Option<String>, profile: Option<Value>) -> Self {
+        Self {
+            model,
+            runtime_mode,
+            profile,
+            ..Self::default()
+        }
+    }
+
+    /// What a message that is not sent keeps of them while its window is closed.
+    pub fn kept(&self) -> Self {
+        Self::new(
+            self.model.clone(),
+            self.runtime_mode.clone(),
+            self.profile.clone(),
+        )
+    }
+}
+
 /// The default model of a new thread was passed over, its usage window being used up.
 pub struct Fallback {
     /// The `ModelSelection` it would have been.
