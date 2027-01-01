@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::future::BoxFuture;
 use futures::{FutureExt, StreamExt, stream};
@@ -677,6 +677,28 @@ fn status(session: &str, status: &str) -> Value {
     )
 }
 
+fn retry_status(session: &str, attempt: u64, message: &str, next_ms: f64, reason: &str) -> Value {
+    event(
+        "session.status",
+        json!({
+            "sessionID": session,
+            "status": {
+                "type": "retry",
+                "attempt": attempt,
+                "message": message,
+                "next": next_ms,
+                "action": { "reason": reason },
+            },
+        }),
+    )
+}
+
+fn now_epoch_millis() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
+}
+
 fn session_idle(session: &str) -> Value {
     event("session.idle", json!({ "sessionID": session }))
 }
@@ -1077,6 +1099,63 @@ async fn classifies_api_error_429_as_a_usage_limit() {
     let events = harness.until_terminal().await;
     assert_eq!(terminal(&events)["status"], "failed");
     assert_eq!(terminal(&events)["failure"]["class"], "usage_limit");
+}
+
+#[tokio::test]
+async fn reports_open_code_retry_as_a_visible_turn_item() {
+    let harness = Harness::plain("root").await;
+    harness.start(harness.turn("main", "hello")).await;
+    let next = now_epoch_millis() + 30_000.0;
+    harness
+        .push(retry_status(
+            "root",
+            2,
+            "Rate limit exceeded. Resets at 2026-12-19T16:21:00-06:00.",
+            next,
+            "account_rate_limit",
+        ))
+        .await;
+    let events = harness
+        .until(|event| {
+            event["type"] == "turn_item.updated"
+                && event["turnItem"]["type"] == "error"
+                && event["turnItem"]["title"] == "Provider retry"
+        })
+        .await;
+    let item = all(&events, "turn_item.updated", "turnItem").pop().unwrap();
+    assert_eq!(item["status"], "running");
+    assert_eq!(item["retry"]["attempt"], 2);
+    assert!(item["retry"]["retryDelayMs"].as_u64().unwrap() > 0);
+    assert_eq!(item["failure"]["class"], "usage_limit");
+    assert_eq!(item["failure"]["resetAt"], "2026-12-19T22:21:00.000Z");
+}
+
+#[tokio::test]
+async fn a_429_usage_limit_keeps_the_reset_time_from_the_retry() {
+    let harness = Harness::plain("root").await;
+    harness.start(harness.turn("main", "hello")).await;
+    let next = now_epoch_millis() + 30_000.0;
+    harness
+        .push(retry_status(
+            "root",
+            2,
+            "Rate limit exceeded. Resets at 2026-12-19T16:21:00-06:00.",
+            next,
+            "account_rate_limit",
+        ))
+        .await;
+    harness
+        .push(session_error(
+            "root",
+            "APIError",
+            json!({ "message": "Rate limit exceeded", "statusCode": 429 }),
+        ))
+        .await;
+    let events = harness.until_terminal().await;
+    let terminal = terminal(&events);
+    assert_eq!(terminal["status"], "failed");
+    assert_eq!(terminal["failure"]["class"], "usage_limit");
+    assert_eq!(terminal["failure"]["resetAt"], "2026-12-19T22:21:00.000Z");
 }
 
 /// The rules a policy gives a root session.

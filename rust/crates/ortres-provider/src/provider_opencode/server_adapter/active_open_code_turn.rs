@@ -19,6 +19,7 @@ use ortres_shared::js_text::js_trim;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
+use super::open_code_retry::ActiveOpenCodeRetry;
 use super::{OPENCODE_PROVIDER, OPENCODE_SDK_PROTOCOL, OpenCodeTurnTokenUsageAccumulator};
 use crate::claude_result_failure::iso_from_epoch_ms;
 use crate::provider_adapter_error::ProviderAdapterV2Error;
@@ -113,6 +114,8 @@ pub struct ActiveOpenCodeTurnState {
     pub admission_status_sequence: u64,
     pub admission_settled: watch::Sender<bool>,
     pub admission_abort_controller: Option<watch::Sender<bool>>,
+    /// OpenCode's retry for the current turn, while its `session.status` says `retry`.
+    pub retry: Option<ActiveOpenCodeRetry>,
 }
 
 /// `OpenCodeSubagentContext`.
@@ -752,6 +755,7 @@ mod tests {
                 admission_status_sequence: 0,
                 admission_settled: watch::Sender::new(false),
                 admission_abort_controller: None,
+                retry: None,
             }),
             admission: Mutex::default(),
         })
