@@ -1425,7 +1425,7 @@ impl PullRequestScreen {
             Progress::Unsure => copy::UNSURE,
         };
         let now = (self.detail.value.as_ref())
-            .is_some_and(takes_one_comment)
+            .is_some_and(|detail| takes_one_comment(detail))
             .then(|| {
                 Button::new(format!("pull-request-code-now-{id}"))
                     .label(copy::COMMENT_NOW)
