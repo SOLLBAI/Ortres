@@ -92,6 +92,34 @@ fn revert(id: u64, native_thread_id: &str) -> [Entry; 4] {
     [asked, listed, reverts, reverted]
 }
 
+/// Drops the turn newer than `native-turn-first`, which is the turn the rollback keeps.
+fn revert_after_kept(id: u64, native_thread_id: &str) -> [Entry; 4] {
+    let [asked, listed] = exchange(
+        id,
+        "thread/turns/list",
+        json!({
+            "threadId": native_thread_id,
+            "cursor": null,
+            "limit": 2,
+            "sortDirection": "desc",
+            "itemsView": "summary",
+        }),
+        json!({
+            "result": {
+                "data": [{ "id": "native-turn-second" }, { "id": "native-turn-first" }],
+                "nextCursor": null,
+            },
+        }),
+    );
+    let [reverts, reverted] = exchange(
+        id + 1,
+        "thread/revert",
+        json!({ "threadId": native_thread_id, "beforeTurnId": "native-turn-second" }),
+        thread_result(native_thread_id),
+    );
+    [asked, listed, reverts, reverted]
+}
+
 fn opened(native_thread_id: &str) -> Vec<Entry> {
     preamble(native_thread_id, "unused", "unused")[..5].to_vec()
 }
@@ -203,7 +231,7 @@ async fn unarchives_an_unloaded_thread_before_rolling_it_back() {
         resume,
         thread_result(native_thread_id),
     ));
-    entries.extend(revert(7, native_thread_id));
+    entries.extend(revert_after_kept(7, native_thread_id));
     let harness = Setup::new("codex-archived-rollback", entries).start().await;
     let thread = &harness.provider_thread;
     let first = provider_turn("first", 1, "completed", &thread["id"]);
@@ -220,6 +248,59 @@ async fn unarchives_an_unloaded_thread_before_rolling_it_back() {
         rolled_back["nativeConversationHeadRef"],
         first["nativeTurnRef"]
     );
+}
+
+// CodexAdapterV2.test.ts:12307
+#[tokio::test]
+async fn does_not_revert_the_kept_turn_when_a_rollback_is_retried() {
+    let native_thread_id = "retried-rollback-thread";
+    let mut entries = opened(native_thread_id);
+    entries.extend(read(
+        3,
+        json!({ "id": native_thread_id, "historyMode": "paginated" }),
+    ));
+    entries.extend(exchange(
+        4,
+        "thread/turns/list",
+        json!({
+            "threadId": native_thread_id,
+            "cursor": null,
+            "limit": 100,
+            "sortDirection": "desc",
+            "itemsView": "summary",
+        }),
+        json!({ "result": { "data": [{ "id": "native-turn-1" }], "nextCursor": null } }),
+    ));
+    entries.extend(read(
+        5,
+        json!({
+            "id": native_thread_id,
+            "createdAt": 1_782_622_440,
+            "updatedAt": 1_782_622_440,
+            "status": { "type": "idle" },
+            "turns": [],
+        }),
+    ));
+    let harness = Setup::new("codex-retried-rollback", entries).start().await;
+    let thread = &harness.provider_thread;
+    let kept_turn = provider_turn("1", 1, "completed", &thread["id"]);
+    let turns: Vec<Value> = (1_u64..=101)
+        .map(|ordinal| provider_turn(&ordinal.to_string(), ordinal, "completed", &thread["id"]))
+        .collect();
+    // A failed file restore retries after the first attempt already reverted every newer turn.
+    // 100 newer turns hit the page-size cap, so a count-based revert sends this same request.
+    let turn_refs: Vec<&Value> = turns.iter().collect();
+    let input = rollback_to(thread, &kept_turn, &turn_refs);
+    let snapshot = harness
+        .session
+        .rollback_thread(serde_json::from_value(input).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot.provider_thread["nativeConversationHeadRef"],
+        kept_turn["nativeTurnRef"]
+    );
+    assert_eq!(harness.seen.params_of("thread/revert"), Vec::<Value>::new());
 }
 
 // CodexAdapterV2.test.ts:12121
