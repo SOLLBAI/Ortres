@@ -1,14 +1,17 @@
 //! Who works next: queued cards for free members, replies for whoever asked, and reminders for a
 //! manager whose team stands idle.
 
+use serde_json::json;
+
 use super::super::batching::pending_batches;
 use super::super::inbox::{InboxTurn, idle_manager_turn, inbox_turn, team_stands_idle};
 use super::super::requests::{Handoff, failed_request_of, merge_deferred_turns};
 use super::super::task_queue::{
     queue_dispatch, queued_task_text, requests_to_retry, take_queued_task,
 };
+use super::super::words::msg;
 use super::delivery::{Outgoing, takeover_turn};
-use super::{LEASE_RENEW_MS, LEASE_TIMER, Runtime};
+use super::{CallError, LEASE_RENEW_MS, LEASE_TIMER, Runtime};
 
 fn wake_key(group_id: &str, agent_id: &str) -> String {
     format!("wake {group_id}|{agent_id}")
@@ -213,7 +216,9 @@ impl Runtime {
                 .collect()
         };
         for id in retried {
-            self.retry_request(&id);
+            if let Some((again, _)) = self.retried(&id) {
+                self.send(again);
+            }
         }
         let picks = {
             let inner = self.0.borrow();
@@ -251,24 +256,51 @@ impl Runtime {
     }
 
     /// `retryFailedRequest`: runs a failed member's last request again in its session.
+    fn retried(&self, request_id: &str) -> Option<(Outgoing, String)> {
+        self.read(|state| {
+            let agent = state.agent(&state.request(request_id)?.agent_id)?;
+            let failed =
+                failed_request_of(state, &agent.id).filter(|latest| latest.id == request_id)?;
+            let again = Outgoing {
+                group_id: failed.group_id.clone(),
+                agent_id: failed.agent_id.clone(),
+                text: failed.text.clone(),
+                hidden: true,
+                retries_request_id: Some(failed.id.clone()),
+                ..Outgoing::default()
+            };
+            Some((again, agent.name.clone()))
+        })
+    }
+
+    /// The user's Retry. When the server cannot take the request, the chat says so and why.
     pub(super) fn retry_request(&self, request_id: &str) -> Option<String> {
-        let failed = self.read(|state| {
-            let failed = state
-                .request(request_id)
-                .filter(|request| request.status == "failed")?;
-            failed_request_of(state, &failed.agent_id)
-                .filter(|latest| latest.id == failed.id)
-                .cloned()
-        })?;
-        self.send(Outgoing {
-            group_id: failed.group_id.clone(),
-            agent_id: failed.agent_id,
-            text: failed.text,
-            hidden: true,
-            retries_request_id: Some(failed.id),
-            ..Outgoing::default()
+        let (mut again, name) = self.retried(request_id)?;
+        let group_id = again.group_id.clone();
+        let new_id = self.new_id();
+        again.request_id = Some(new_id.clone());
+        // Until the server answers, nobody else may start this member.
+        self.0.borrow_mut().starting.insert(again.agent_id.clone());
+        let runtime = self.clone();
+        self.spawn(async move {
+            let mut claimed = runtime.try_claim(&new_id).await;
+            if claimed.is_err() {
+                claimed = runtime.try_claim(&new_id).await;
+            }
+            let Err(CallError { message, .. }) = claimed else {
+                runtime.start(again).await;
+                return;
+            };
+            runtime.0.borrow_mut().starting.remove(&again.agent_id);
+            runtime.change(|state, stamp| {
+                let note = stamp.note(msg(
+                    "@{name} was not started again: {reason} Press Retry once that is fixed.",
+                    &[("name", json!(name)), ("reason", json!(message))],
+                ));
+                state.log_mut(&again.group_id).push(note);
+            });
         });
-        Some(failed.group_id)
+        Some(group_id)
     }
 
     /// `releaseTeam`: lets a team held since the app started work again: what its runs' ends held

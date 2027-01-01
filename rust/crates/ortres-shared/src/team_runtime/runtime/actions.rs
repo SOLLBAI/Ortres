@@ -9,7 +9,7 @@ use super::super::state::{Request, State};
 use super::super::taking_back::{CARD_RETURNED_REASON, apply_cancels, return_cards};
 use super::super::task_queue::{QueueChange, apply_queue_ops};
 use super::super::turn::{Cancel, QueueOp, Return};
-use super::delivery::{Outgoing, Stopped};
+use super::delivery::{Outgoing, Stopped, continue_key};
 use super::settling::End;
 use super::{Call, CallError, Runtime};
 
@@ -242,6 +242,23 @@ impl Runtime {
             return;
         }
         self.change(|state, _| mark_stop_requested(state, request_id, team_stop));
+        // It only waits for its provider, so there is no run that would report its end.
+        if self.wake_now(&continue_key(request_id)) {
+            self.spawn(async move {
+                if runtime.claim(&request.id).await {
+                    runtime.settle(
+                        &request.id,
+                        End {
+                            status: Some("interrupted".into()),
+                            work_so_far: Some(String::new()),
+                            turn: request.turn_message_id,
+                            ..End::default()
+                        },
+                    );
+                }
+            });
+            return;
+        }
         let Some(thread_id) = request.thread_id else {
             return;
         };

@@ -57,6 +57,11 @@ impl Group {
         self.backup_models.as_deref().unwrap_or_default()
     }
 
+    /// "Decide and report": the user does not want to be asked while the team can go on itself.
+    pub fn decides_alone(&self) -> bool {
+        self.decide_policy() == "decide"
+    }
+
     pub fn decide_policy(&self) -> &str {
         self.decide_policy.as_deref().unwrap_or("balanced")
     }

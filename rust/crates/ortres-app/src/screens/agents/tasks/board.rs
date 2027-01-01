@@ -8,8 +8,8 @@ use serde_json::Value;
 use super::strings as s;
 use crate::screens::agents::strings::with;
 use crate::screens::agents::workspace::cards::{
-    BoardCard, Stage, board_cards, board_tasks, card_number, is_waiting_in_queue, rests_in_working,
-    team_tasks,
+    BoardCard, Stage, board_cards, board_tasks, card_number, is_looked_after, is_waiting_in_queue,
+    rests_in_working, task_group, team_tasks,
 };
 use crate::screens::agents::workspace::document::{
     agent, by_id, flag, group, list, manager_id, members, millis, some_text, text, texts,
@@ -180,12 +180,16 @@ impl<'a> Reader<'a> {
         self.cards.get(&card_number(task, "card")?)
     }
 
+    fn is_looked_after(&self, task: &Value) -> bool {
+        task_group(self.doc, task).is_some_and(|group| is_looked_after(self.doc, group, task))
+    }
+
     fn stage(&self, task: &'a Value) -> Stage {
         let status = self.status(task);
         if status == "stopped" {
             let mut shown = task.clone();
             shown["status"] = "stopped".into();
-            if rests_in_working(&shown) {
+            if rests_in_working(&shown) || self.is_looked_after(task) {
                 return Stage::Working;
             }
             if !flag(task, "returned") {
@@ -199,6 +203,7 @@ impl<'a> Reader<'a> {
             "queued" => Stage::Todo,
             "running" => Stage::Working,
             "completed" => Stage::Done,
+            _ if self.is_looked_after(task) => Stage::Working,
             _ => Stage::NeedsYou,
         }
     }

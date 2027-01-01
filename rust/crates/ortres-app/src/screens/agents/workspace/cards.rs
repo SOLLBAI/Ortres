@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use ortres_shared::team_work::{CardTask, card_reference};
 use serde_json::{Value, json};
 
-use super::document::{agent, flag, list, list_mut, some_text, text};
+use super::document::{agent, flag, group, list, list_mut, some_text, text};
 
 pub fn card_number(value: &Value, key: &str) -> Option<u64> {
     value.get(key).and_then(Value::as_u64)
@@ -352,6 +352,32 @@ fn stage_of<'a>(tasks: &[&'a Value]) -> (Stage, Option<&'a str>) {
     }
 }
 
+/// Whether the team still deals with work whose run failed, so its card does not wait for the user:
+/// its manager works and may decide without asking.
+pub fn is_looked_after(doc: &Value, group_id: &str, task: &Value) -> bool {
+    let requests = || {
+        list(doc, "groupRequests")
+            .iter()
+            .filter(|request| text(request, "groupId") == group_id)
+    };
+    let Some(group) = group(doc, group_id) else {
+        return false;
+    };
+    let manager = some_text(group, "deputyId");
+    let failed = requests()
+        .rfind(|request| some_text(request, "handoffTaskId") == Some(text(task, "id")))
+        .is_some_and(|request| text(request, "status") == "failed");
+    failed
+        && some_text(group, "decidePolicy") != Some("ask")
+        && group.get("takeOverStopped") != Some(&Value::Bool(false))
+        && requests().any(|request| {
+            Some(text(request, "agentId")) == manager
+                && text(request, "status") == "running"
+                && request.get("interrupted").is_none()
+                && !flag(request, "stopRequested")
+        })
+}
+
 /// `boardCards`
 pub fn board_cards<'a>(doc: &'a Value, group_id: &str) -> BTreeMap<u64, BoardCard<'a>> {
     let mut on_card: BTreeMap<u64, Vec<&Value>> = BTreeMap::new();
@@ -392,7 +418,14 @@ pub fn board_cards<'a>(doc: &'a Value, group_id: &str) -> BTreeMap<u64, BoardCar
     let mut cards = BTreeMap::new();
     for (number, tasks) in &on_card {
         let Some(first) = tasks.first() else { continue };
-        let (stage, reviewer) = stage_of(tasks);
+        let (mut stage, reviewer) = stage_of(tasks);
+        if stage == Stage::NeedsYou
+            && tasks
+                .last()
+                .is_some_and(|task| is_looked_after(doc, group_id, task))
+        {
+            stage = Stage::Working;
+        }
         cards.insert(
             *number,
             BoardCard {

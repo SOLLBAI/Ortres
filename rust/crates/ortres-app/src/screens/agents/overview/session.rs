@@ -337,7 +337,7 @@ impl MemberSession {
                 )
             })
             .flatten();
-        let retry = (status == Status::Failed && workspace.can_edit())
+        let retry = (status != Status::Completed && workspace.can_edit())
             .then(|| super::retry_button("session-retry".into(), &self.workspace, agent, cx))
             .flatten();
         let backup = runs::backup(doc, agent).map(|(backup, original)| {

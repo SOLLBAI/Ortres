@@ -47,6 +47,11 @@ pub const COMPACT_COMMAND: &str = "/compact";
 pub const CUT_OFF: &str = "cut off";
 pub const NOT_PUSHED: &str = "not pushed";
 const CAPACITY_WAITS_MS: [i64; 3] = [20_000, 45_000, 90_000];
+/// A team that decides alone sits a busy provider out, about an hour in all, before the work moves
+/// on: the other members mostly run on the same provider.
+const PATIENT_WAITS_MS: [i64; 8] = [
+    20_000, 45_000, 90_000, 180_000, 300_000, 600_000, 900_000, 1_200_000,
+];
 const MAX_PROCESS_LOSS_CONTINUES: u64 = 5;
 const NEXT_STEP_MAX_LENGTH: usize = 400;
 
@@ -195,18 +200,28 @@ pub fn recovery_step(
     }
     let attempt = request.attempt.unwrap_or(0);
     let tries_left = attempt < group.retry_stopped();
+    let out_of_capacity = failure.is_some_and(RunFailure::out_of_capacity);
+    let place = usize::try_from(attempt).unwrap_or(usize::MAX);
     let wait = || {
-        let place = usize::try_from(attempt).unwrap_or(usize::MAX);
         let place = place.min(CAPACITY_WAITS_MS.len() - 1);
         RecoveryStep::Continue {
             wait_ms: Some(CAPACITY_WAITS_MS[place]),
         }
     };
+    let patient = group.decides_alone() && group.retry_stopped() > 0 && backup.is_none();
+    if out_of_capacity
+        && patient
+        && request.tried_models.is_none()
+        && let Some(wait_ms) = PATIENT_WAITS_MS.get(place)
+    {
+        return Some(RecoveryStep::Continue {
+            wait_ms: Some(*wait_ms),
+        });
+    }
     // Refused before the model: a backup at once, else wait, since a gateway block often lifts.
     if failure.is_some_and(RunFailure::access_blocked) {
         return backup.or_else(|| tries_left.then(wait));
     }
-    let out_of_capacity = failure.is_some_and(RunFailure::out_of_capacity);
     if request.tried_models.is_none() && tries_left {
         return Some(if out_of_capacity {
             wait()

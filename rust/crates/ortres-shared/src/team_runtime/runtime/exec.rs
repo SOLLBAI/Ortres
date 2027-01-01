@@ -129,6 +129,18 @@ impl Runtime {
         slot
     }
 
+    /// Ends a sleep now. `false` when nothing sleeps under this key.
+    pub(super) fn wake_now(&self, key: &str) -> bool {
+        let mut inner = self.0.borrow_mut();
+        let Some(at) = inner.timers.iter().position(|timer| timer.key == key) else {
+            return false;
+        };
+        let timer = inner.timers.remove(at);
+        drop(inner);
+        (timer.run)(self);
+        true
+    }
+
     pub(super) fn run_timers(&self) {
         loop {
             let mut inner = self.0.borrow_mut();
