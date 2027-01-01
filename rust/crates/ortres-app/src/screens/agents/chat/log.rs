@@ -487,6 +487,8 @@ impl Chat {
             None => face,
         };
         let stored = words::shown_text(text(message, "text"));
+        let compact_bubble =
+            matches!(self.conversation, Conversation::Team(_)) && !stored.trim().contains('\n');
         let cards = self
             .cards
             .iter()
@@ -585,6 +587,7 @@ impl Chat {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .when(compact_bubble, |column| column.flex().flex_col())
                     .child(
                         div()
                             .flex()
@@ -615,6 +618,9 @@ impl Chat {
                         div()
                             .mt(px(2.))
                             .min_w_0()
+                            .when(compact_bubble, |bubble| {
+                                bubble.self_start().max_w_full().flex().flex_col()
+                            })
                             .rounded(theme.sizes.radius_2xl)
                             .rounded_tl(theme.sizes.radius_sm)
                             .border_1()
