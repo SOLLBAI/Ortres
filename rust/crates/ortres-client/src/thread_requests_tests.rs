@@ -215,6 +215,42 @@ fn reads_approvals_oldest_first_with_what_their_items_say() {
 
 // describe("pending user input question progress")
 #[test]
+fn advances_past_an_unselected_optional_single_choice() {
+    let extras = PendingUserInputQuestion {
+        id: "extras".to_owned(),
+        options: vec![
+            PendingUserInputOption {
+                label: "true".to_owned(),
+                value: Some("true".to_owned()),
+            },
+            PendingUserInputOption {
+                label: "false".to_owned(),
+                value: Some("false".to_owned()),
+            },
+        ],
+        allow_custom_answer: Some(false),
+        required: Some(false),
+        ..choice("extras", &["true", "false"]).question
+    };
+    let mixed = [extras, choice("scope", &["Orchestration-first"])];
+    let empty = HashMap::new();
+    let first = question_progress(&mixed, &empty, 0);
+    assert!(first.can_advance() && !first.is_complete && first.resolved.is_none());
+    let blocked = HashMap::from([(
+        "extras".to_owned(),
+        PendingUserInputDraftAnswer {
+            attachments_blocked: Some(true),
+            ..PendingUserInputDraftAnswer::default()
+        },
+    )]);
+    assert!(!question_progress(&mixed, &blocked, 0).can_advance());
+    assert!(!question_progress(&mixed, &empty, 1).can_advance());
+    let answered = HashMap::from([("scope".to_owned(), picked("Orchestration-first"))]);
+    let last = question_progress(&mixed, &answered, 1);
+    assert!(last.can_advance() && last.is_complete);
+}
+
+#[test]
 fn counts_a_deliberately_cleared_answer_as_answered() {
     let mut question = choice("scope", &["Orchestration-first"]);
     question.question.initial_answer = Some("  Proposed message\n".to_owned());
@@ -248,6 +284,7 @@ fn derives_the_active_question_and_advancement_state() {
             answered: 1,
             is_last: false,
             is_complete: false,
+            can_advance: true,
         }
     );
     assert!(progress.can_submit());

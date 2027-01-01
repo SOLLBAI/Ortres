@@ -153,7 +153,11 @@ pub fn extract_omp_elicitation_form(
                 Some(id) => id,
                 None => return json!({ "action": "cancel" }),
             };
-            let answer = answers.get(id).and_then(Value::as_str);
+            let answer = match answers.get(id) {
+                Some(answer) => answer,
+                None => continue,
+            };
+            let answer = answer.as_str();
             let answer = match answer {
                 Some(answer) if !js_trim(answer).is_empty() => answer,
                 _ => return json!({ "action": "cancel" }),
@@ -277,10 +281,16 @@ mod tests {
     }
 
     #[test]
-    fn cancels_when_an_answer_is_missing_or_blank() {
+    fn skips_a_missing_answer_and_cancels_a_blank_one() {
         let (_, respond) = extract_omp_elicitation_form(&form_request()).expect("form");
         let missing = Map::from_iter([("q1".to_string(), json!("postgres"))]);
-        assert_eq!(respond(&missing), json!({"action": "cancel"}));
+        assert_eq!(
+            respond(&missing),
+            json!({
+                "action": "accept",
+                "content": {"q1": "postgres"},
+            })
+        );
         let blank = Map::from_iter([
             ("q1".to_string(), json!("   ")),
             ("q2".to_string(), json!("us")),

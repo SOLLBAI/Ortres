@@ -241,11 +241,12 @@ pub struct QuestionProgress {
     pub answered: usize,
     pub is_last: bool,
     pub is_complete: bool,
+    pub can_advance: bool,
 }
 
 impl QuestionProgress {
     pub fn can_advance(&self) -> bool {
-        self.resolved.is_some()
+        self.can_advance
     }
 
     /// Whether the button under the question does something.
@@ -293,6 +294,9 @@ pub fn question_progress(
             .count(),
         is_last: index >= last,
         is_complete: build_pending_user_input_answers(&plain(questions), drafts).is_some(),
+        can_advance: active.is_some_and(|question| {
+            build_pending_user_input_answers(std::slice::from_ref(question), drafts).is_some()
+        }),
     }
 }
 

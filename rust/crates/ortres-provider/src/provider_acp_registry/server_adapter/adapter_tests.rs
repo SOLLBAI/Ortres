@@ -527,6 +527,7 @@ fn omp_form(scenario: &'static str, answers: Value, content: Value) -> Form {
                 },
                 { "label": "Hold", "value": "Hold", "description": "Hold" },
             ],
+            "required": false,
         }]),
         answers: Some(answers),
         content: Some(content),
@@ -587,6 +588,8 @@ fn forms() -> Vec<Form> {
             json!({ "q0": "Please wait" }),
             json!({ "q0__other": "Please wait" }),
         ),
+        // regression: #43335 a choice the schema leaves optional could not be skipped
+        omp_form("OMP skipped optional choice", json!({}), json!({})),
         unrelated_form("OMP unrelated form uses generic mapping", omp()),
         droid_form(
             "preserves selected IDs and encodes custom answers",
@@ -660,9 +663,92 @@ fn forms() -> Vec<Form> {
                     { "label": "Blue", "description": "Blue", "value": "blue" },
                 ],
                 "allowCustomAnswer": true,
+                "required": false,
             }]),
             answers: Some(json!({ "q0": "blue" })),
             content: Some(json!({ "q0": "blue" })),
+        },
+        Form {
+            scenario: "OpenCode skipped optional choice",
+            config: {
+                let mut config = local("/usr/local/bin/opencode");
+                config["commandArgs"] = json!(["acp"]);
+                config
+            },
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "q0": {
+                        "type": "string",
+                        "title": "Color preference",
+                        "description": "Which color do you prefer?",
+                        "oneOf": [
+                            { "const": "red", "title": "Red", "description": "Choose the color red" },
+                            { "const": "blue", "title": "Blue" },
+                        ],
+                    },
+                    "q0_custom": {
+                        "type": "string",
+                        "title": "Color preference (other)",
+                        "description": "Type your own answer",
+                        "minLength": 1,
+                    },
+                },
+            }),
+            questions: json!([{
+                "id": "q0",
+                "header": "Color preference",
+                "question": "Which color do you prefer?",
+                "options": [
+                    { "label": "Red", "description": "Choose the color red", "value": "red" },
+                    { "label": "Blue", "description": "Blue", "value": "blue" },
+                ],
+                "allowCustomAnswer": true,
+                "required": false,
+            }]),
+            answers: Some(json!({})),
+            content: Some(json!({})),
+        },
+        Form {
+            scenario: "OpenCode required choice left unanswered is cancelled",
+            config: {
+                let mut config = local("/usr/local/bin/opencode");
+                config["commandArgs"] = json!(["acp"]);
+                config
+            },
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "q0": {
+                        "type": "string",
+                        "title": "Color preference",
+                        "description": "Which color do you prefer?",
+                        "oneOf": [
+                            { "const": "red", "title": "Red", "description": "Choose the color red" },
+                            { "const": "blue", "title": "Blue" },
+                        ],
+                    },
+                    "q0_custom": {
+                        "type": "string",
+                        "title": "Color preference (other)",
+                        "description": "Type your own answer",
+                        "minLength": 1,
+                    },
+                },
+                "required": ["q0"],
+            }),
+            questions: json!([{
+                "id": "q0",
+                "header": "Color preference",
+                "question": "Which color do you prefer?",
+                "options": [
+                    { "label": "Red", "description": "Choose the color red", "value": "red" },
+                    { "label": "Blue", "description": "Blue", "value": "blue" },
+                ],
+                "allowCustomAnswer": true,
+            }]),
+            answers: Some(json!({})),
+            content: None,
         },
         Form {
             scenario: "Devin allowOther choice accepts a typed answer",
