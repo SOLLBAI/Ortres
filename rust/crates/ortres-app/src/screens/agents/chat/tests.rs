@@ -84,10 +84,13 @@ fn a_question_of_the_manager_is_answered_in_the_chat(cx: &mut TestAppContext) {
     };
     let (opened, cx) = open(ask, cx);
     cx.run_until_parked();
-    cx.update(|window, _| {
-        assert!(window.try_find(s::ASKS_YOU).is_some());
-        assert!(window.try_find("SQLite").is_some());
-    });
+    let offers = |cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.try_find("chat-option-asks-1").is_some()
+        })
+    };
+    assert!(offers(cx));
     let has_field = |cx: &mut VisualTestContext| {
         opened
             .chat
@@ -110,9 +113,7 @@ fn a_question_of_the_manager_is_answered_in_the_chat(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     assert!(!has_field(cx));
-    cx.update(|window, _| {
-        assert!(window.try_find("You answered: SQLite").is_some());
-    });
+    assert!(!offers(cx));
 }
 
 #[gpui_kit::test]

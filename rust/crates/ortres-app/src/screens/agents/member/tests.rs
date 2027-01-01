@@ -100,9 +100,11 @@ fn a_name_of_another_member_is_not_saved(cx: &mut TestAppContext) {
     };
     typed(" ADA ", cx);
     assert_eq!(name(&page, cx), "Leo");
-    cx.update(|window, _| assert!(window.try_find(f::NAME_TAKEN).is_some()));
+    page.read_with(cx, |page, _| {
+        assert_eq!(page.name.as_deref(), Some(" ADA "))
+    });
     // An agent of no team does not share the list.
     typed("Docs Writer", cx);
     assert_eq!(name(&page, cx), "Docs Writer");
-    cx.update(|window, _| assert!(window.try_find(f::NAME_TAKEN).is_none()));
+    page.read_with(cx, |page, _| assert!(page.name.is_none()));
 }

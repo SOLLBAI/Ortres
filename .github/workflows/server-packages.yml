@@ -1,0 +1,174 @@
+# Packs ortresd for Linux and macOS with its checksums. The native app installs such a package on a
+# computer it reaches over SSH, and scripts/install.sh installs the same one by hand. Both take it
+# from the release with the app's own version. Started by hand:
+#   gh workflow run server-packages.yml --ref <tag> -f version=0.1.13-beta.2 -f tag=v0.1.13-beta.2
+# Without a tag the result is only an artifact of the run.
+name: Server packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version in the packages, the same as the app's, for example 0.1.13-beta.2
+        type: string
+        required: true
+      tag:
+        description: Release to add the packages to. Leave empty to only build them.
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: server-packages-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: ${{ matrix.key }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      matrix:
+        include:
+          - key: linux-x64
+            runner: ubuntu-24.04
+            platform: linux
+            arch: x64
+            rust_target: x86_64-unknown-linux-gnu
+          - key: linux-arm64
+            runner: ubuntu-24.04-arm
+            platform: linux
+            arch: arm64
+            rust_target: aarch64-unknown-linux-gnu
+          - key: darwin-arm64
+            runner: macos-latest
+            platform: mac
+            arch: arm64
+            rust_target: aarch64-apple-darwin
+          - key: darwin-x64
+            runner: macos-latest
+            platform: mac
+            arch: x64
+            rust_target: x86_64-apple-darwin
+    env:
+      VERSION: ${{ inputs.version }}
+      RUST_TARGET: ${{ matrix.rust_target }}
+      PLATFORM: ${{ matrix.platform }}
+      ARCH: ${{ matrix.arch }}
+      KEY: ${{ matrix.key }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Install
+        run: vp install
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust_target }}
+
+      # ortresd compiles in the version of apps/server/package.json.
+      - name: Align package versions to the version of the packages
+        run: node .github/scripts/set-release-version.cjs "$VERSION"
+
+      - name: Build the web app
+        run: vp run --filter @ortres/web build
+
+      - name: Build the resource monitor
+        run: |
+          cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target "$RUST_TARGET"
+          mkdir -p "$RUNNER_TEMP/resource-monitor/$KEY"
+          cp "native/resource-monitor/target/$RUST_TARGET/release/t3-resource-monitor" "$RUNNER_TEMP/resource-monitor/$KEY/"
+
+      # As native-installer.yml: a pre-release builds faster, and somewhat larger.
+      - name: Build ortresd
+        env:
+          CARGO_PROFILE_RELEASE_LTO: ${{ contains(inputs.version, '-') && 'off' || 'fat' }}
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ contains(inputs.version, '-') && '16' || '1' }}
+        run: |
+          if [ "$PLATFORM" = linux ]; then
+            scripts/build-linux-ortresd.sh
+          else
+            cargo build --locked --release --manifest-path rust/crates/ortresd/Cargo.toml --target "$RUST_TARGET"
+          fi
+
+      - name: Pack
+        run: >-
+          node scripts/build-cli-archive.ts --platform "$PLATFORM" --arch "$ARCH" --version "$VERSION"
+          --resource-monitor-dir "$RUNNER_TEMP/resource-monitor" --output-dir release-cli
+
+      # The Mac runner has the other processor.
+      - name: Try the package
+        if: matrix.key != 'darwin-x64'
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "$VERSION"
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-package-${{ matrix.key }}
+          path: release-cli/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  # One checksum file names every package, so they are published together or not at all.
+  checksums:
+    name: Checksums
+    needs: package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - name: Download the packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: server-package-*
+          merge-multiple: true
+          path: packages
+
+      - name: Write the checksums
+        working-directory: packages
+        run: |
+          sha256sum t3-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 4
+
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: server-packages-${{ inputs.version }}
+          path: packages/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - name: Add them to the release
+        if: inputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::The app looks for v$VERSION, not $TAG."
+            exit 1
+          fi
+          gh release upload "$TAG" packages/* --repo "$GITHUB_REPOSITORY"

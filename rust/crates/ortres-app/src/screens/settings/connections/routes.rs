@@ -20,6 +20,7 @@ pub(super) fn route_name(address: &str) -> String {
         _ => host,
     };
     match route_kind(address) {
+        _ if scheme == "ssh" => "SSH".to_owned(),
         Some(ConnectionRouteKind::Loopback) => copy::THIS_DEVICE.to_owned(),
         Some(ConnectionRouteKind::Lan) => copy::LAN.to_owned(),
         Some(ConnectionRouteKind::Tailnet) if scheme == "https" => copy::TAILSCALE_HTTPS.to_owned(),
@@ -143,5 +144,6 @@ mod tests {
             route_name("https://ortres.example.com/"),
             "ortres.example.com"
         );
+        assert_eq!(route_name("ssh://dev@box.example.test:2222"), "SSH");
     }
 }

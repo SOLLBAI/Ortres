@@ -278,6 +278,8 @@ fn a_project_is_added_on_the_machine_that_was_picked(cx: &mut TestAppContext) {
     cx.update(|cx| request(Start::Machine, cx));
     desk.settle(cx);
     assert!(desk.sent("filesystem.browse").is_empty(), "no machine yet");
+    // This computer comes first.
+    desk.press("down", cx);
     desk.press("down", cx);
     desk.press("enter", cx);
     assert_eq!(
@@ -288,4 +290,35 @@ fn a_project_is_added_on_the_machine_that_was_picked(cx: &mut TestAppContext) {
     );
     desk.click("add-project-add", cx);
     assert_eq!(desk.asked_of("projects.mutate"), ["laptop"]);
+}
+
+#[gpui_kit::test]
+fn a_host_that_cannot_be_reached_says_why(cx: &mut TestAppContext) {
+    use crate::live::Live;
+    use crate::live::ssh::Ssh;
+
+    let home =
+        std::env::temp_dir().join(format!("ortres-hosts-{}", crate::live::commands::new_id()));
+    std::fs::create_dir_all(home.join(".ssh")).unwrap();
+    std::fs::write(
+        home.join(".ssh/config"),
+        "Host box\n  HostName box.example.test\n",
+    )
+    .unwrap();
+    let desk = Desk::open(&[], folders, cx);
+    let ssh = Ssh::new(home.join("no-such-program"), home.clone(), None);
+    cx.update(|cx| {
+        cx.update_global::<Live, _>(|live, _| live.set_ssh(ssh));
+        request(Start::Machine, cx);
+    });
+    desk.settle(cx);
+    let shows = |id: gpui_kit::ElementId, cx: &mut TestAppContext| {
+        desk.on(cx, |window, _| window.try_find(id).is_some())
+    };
+    assert!(!shows("add-project-ssh-error".into(), cx));
+    // This computer is the first row, the host of the config the second.
+    desk.click(("machine", 1_usize), cx);
+    assert!(shows("add-project-ssh-error".into(), cx));
+    assert!(shows(("machine", 1_usize).into(), cx));
+    std::fs::remove_dir_all(home).unwrap();
 }

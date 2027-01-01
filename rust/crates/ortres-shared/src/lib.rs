@@ -110,6 +110,7 @@ pub mod server_settings;
 pub mod server_settings_pick_override_keys;
 pub mod shell;
 pub mod small_shared;
+pub mod ssh_hosts;
 pub mod startup_progress;
 pub mod string;
 pub mod r#struct;

@@ -11,6 +11,7 @@ mod preferences;
 mod profiles;
 mod routing;
 mod saved;
+pub mod ssh;
 
 pub use options::{Options, ServerTarget, Usage};
 pub use preferences::{Preferences, PreferencesError};
@@ -18,6 +19,7 @@ pub use profiles::report_profiles;
 pub use routing::set_routing_permission;
 pub use saved::SavedEnvironment;
 
+use std::collections::HashMap;
 use std::future::Future;
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -49,6 +51,11 @@ pub enum LiveError {
     Interrupted,
     #[error(transparent)]
     Preferences(#[from] PreferencesError),
+    /// What ssh or the other computer said.
+    #[error("{0}")]
+    Ssh(String),
+    #[error("Could not start the SSH connection: {0}")]
+    SshProgram(#[source] std::io::Error),
 }
 
 pub struct Live {
@@ -60,6 +67,10 @@ pub struct Live {
     /// `None` runs requests on the caller's own executor, as tests need.
     runtime: Option<tokio::runtime::Runtime>,
     wake: Option<Task<()>>,
+    ssh: Option<ssh::Ssh>,
+    /// The open connections over SSH by environment; letting go of one closes it.
+    tunnels: HashMap<String, Task<()>>,
+    ssh_problems: HashMap<String, String>,
 }
 
 impl Global for Live {}
@@ -84,6 +95,9 @@ impl Live {
             error: None,
             runtime: None,
             wake: None,
+            ssh: None,
+            tunnels: HashMap::new(),
+            ssh_problems: HashMap::new(),
         }
     }
 
@@ -103,6 +117,7 @@ impl Live {
     pub fn start(options: &Options, cx: &mut App) {
         let mut live = Self::offline();
         if let Some(path) = preferences::default_path(|name| std::env::var(name).ok()) {
+            live.ssh = path.parent().and_then(ssh::Ssh::of_this_copy);
             let (saved, saved_error) = SavedEnvironments::load(path.with_file_name(saved::FILE));
             let (mut preferences, error) = Preferences::load(path);
             let user_home = ortres_shared::host_process::home_directory();
@@ -166,6 +181,10 @@ impl Live {
         environment: &SavedEnvironment,
         cx: &mut App,
     ) -> Result<(), LiveError> {
+        if let Some(target) = &environment.ssh {
+            self.open_ssh(&environment.id, target, cx);
+            return Ok(());
+        }
         self.data_for_connecting(cx)?.connect_with_standby(
             &environment.id,
             &environment.address,
@@ -200,6 +219,11 @@ impl Live {
         // Trust does not carry over to an address it was not given for.
         let is_new_route = known.is_some_and(|it| it.addresses().all(|known| known != address));
         let environment = match known.cloned() {
+            // An address of its own takes the place of the tunnel.
+            Some(known) if known.ssh.is_some() => {
+                self.let_go(&known.id);
+                SavedEnvironment::new(known.id, paired.label, address.to_owned(), &paired.token)
+            }
             Some(mut known) => {
                 known.add_route(address, &paired.token);
                 (known.label, known.enabled) = (paired.label, true);
@@ -446,6 +470,9 @@ pub fn set_environment_enabled(cx: &mut App, id: &str, enabled: bool) -> Result<
         } else if let Some(data) = &live.data {
             data.remove(id);
         }
+        if !enabled {
+            live.let_go(id);
+        }
         live.saved.list[at].enabled = enabled;
         Ok(live.saved.save()?)
     })
@@ -473,6 +500,7 @@ pub fn remove_environment(cx: &mut App, id: &str) -> Result<(), LiveError> {
         if let Some(data) = &live.data {
             data.remove(id);
         }
+        live.let_go(id);
         live.keep_routing(id, None)?;
         live.saved.list.retain(|it| it.id != id);
         Ok(live.saved.save()?)
