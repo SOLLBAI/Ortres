@@ -480,7 +480,7 @@ impl Orchestrator {
             .await?;
 
         if let Some(run) = plan.parent_run.filter(|_| plan.offer) {
-            self.offer_delegated_completion_delivery(parent_thread_id, required(&run, "id"))
+            self.offer_delegated_completion_delivery(parent_thread_id, required(&run, "id"), None)
                 .await?;
         }
         Ok(())

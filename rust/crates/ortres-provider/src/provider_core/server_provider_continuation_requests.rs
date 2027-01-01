@@ -69,6 +69,8 @@ pub struct ProviderContinuationRequest {
     pub detail: Option<String>,
     pub notification: Option<Value>,
     pub delegated_completion: Option<DelegatedCompletion>,
+    /// Optional backoff before dispatching a retried delegated completion wake.
+    pub delay_ms: Option<u64>,
     pub delivery: Option<ContinuationDelivery>,
     pub message_id: Option<String>,
     pub dispatch_if_current: Option<DispatchIfCurrent>,
@@ -92,6 +94,7 @@ impl ProviderContinuationRequest {
             detail,
             notification: None,
             delegated_completion: None,
+            delay_ms: None,
             delivery: None,
             message_id: None,
             dispatch_if_current: None,

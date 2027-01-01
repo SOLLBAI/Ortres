@@ -398,6 +398,26 @@ async fn retries_a_failed_delegated_completion_after_a_growing_delay() {
 }
 
 #[tokio::test]
+async fn delays_a_delegated_completion_retry_and_ignores_duplicates_while_waiting() {
+    let accepted = Queue::default();
+    let world = world(accepting(delegated_records("open"), &accepted));
+    let mut delayed = delegated_request();
+    delayed.delay_ms = Some(5_000);
+    world.requests.offer(delayed.clone());
+    settle().await;
+    assert_eq!(accepted.poll(), None);
+    world.requests.offer(delayed);
+    settle().await;
+    world.clock.adjust(4_999).await;
+    assert_eq!(accepted.poll(), None);
+    world.clock.adjust(1).await;
+    let command = accepted.take().await;
+    assert_eq!(command["type"], "message.dispatch");
+    assert_eq!(command["messageId"], DELEGATED_MESSAGE);
+    assert_eq!(accepted.poll(), None);
+}
+
+#[tokio::test]
 async fn drops_stopped_and_disposed_delegated_completions_instead_of_reviving_them() {
     for disposition in ["stopped", "disposed"] {
         let accepted = Queue::default();
