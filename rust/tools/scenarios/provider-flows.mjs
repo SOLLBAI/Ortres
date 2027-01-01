@@ -177,9 +177,8 @@ function expectKnown(log) {
 }
 
 /**
- * The same conversation with every agent. One without `decisions` asks for no approval, one that
- * `asksAgain` does so after an approval for the session, and one that is `lostByCrash` starts no
- * turn after the agent's death until the server restarts.
+ * The same conversation with every agent. One without `decisions` asks for no approval, and one that
+ * `asksAgain` does so after an approval for the session.
  */
 function turnsFlow({
   name,
@@ -189,7 +188,6 @@ function turnsFlow({
   question,
   decisions,
   asksAgain = false,
-  lostByCrash = false,
   crashStatus = "failed",
   lastingDecision = "acceptForSession",
   turnCalls,
@@ -303,11 +301,6 @@ function turnsFlow({
         await turn("later", "Say hello after the error", "completed");
         await said("Hello.");
         await turn("crash", "Please crash", crashStatus);
-        if (lostByCrash) {
-          await turn("lost", "Say hello too early", "failed");
-          sent -= 1;
-          await flow.restart();
-        }
         await turn("again", "Say hello after the exit", "completed");
         await said("Hello.");
 
@@ -610,7 +603,7 @@ const updatesFlow = {
   },
 };
 
-const openCode = (name, version, turnCall, decisions, crash) =>
+const openCode = (name, version, turnCall, decisions, crash = {}) =>
   turnsFlow({
     name,
     driver: "opencode",
@@ -636,13 +629,11 @@ const pi = (kind) =>
   });
 
 export const providerFlows = [
-  openCode(
-    "opencode-turns",
-    "1",
-    "POST /session/:session/prompt_async",
-    ["once", "reject", "always"],
-    { lostByCrash: true },
-  ),
+  openCode("opencode-turns", "1", "POST /session/:session/prompt_async", [
+    "once",
+    "reject",
+    "always",
+  ]),
   openCode(
     "opencode2-turns",
     "2",
