@@ -374,6 +374,8 @@ impl CreateAgent {
         self.creating = Some(text(&agent, "id").to_owned());
         self.workspace.update(cx, |workspace, cx| {
             workspace.edit(move |doc| edits::add_agent(doc, &agent), cx);
+            // An earlier save that failed says nothing about this one.
+            workspace.retry_save(cx);
         });
         self.follow_save(cx);
         cx.notify();

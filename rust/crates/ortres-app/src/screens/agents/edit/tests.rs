@@ -51,18 +51,23 @@ fn an_agent_needs_a_name_before_the_next_step(cx: &mut TestAppContext) {
 }
 
 /// The window of a new agent named Zelda, on a server that answers.
-fn create_zelda(
-    cx: &mut TestAppContext,
+fn create_zelda<'a>(
+    cx: &'a mut TestAppContext,
     refuses: bool,
-) -> (Arc<Server>, Entity<CreateAgent>, &mut VisualTestContext) {
+    team: Option<&str>,
+) -> (Arc<Server>, Entity<CreateAgent>, &'a mut VisualTestContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);
         crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
     });
     let (server, workspace) = open_on_server(cx);
     server.refuse(refuses);
-    let (page, cx) = cx
-        .add_window_view(|window, cx| CreateAgent::new(workspace, Request::default(), window, cx));
+    let request = Request {
+        group: team.map(Into::into),
+        ..Request::default()
+    };
+    let (page, cx) =
+        cx.add_window_view(|window, cx| CreateAgent::new(workspace, request, window, cx));
     cx.update(|window, cx| window.render_frame(cx));
     page.update(cx, |page, cx| {
         let fields = page.fields.clone().unwrap();
@@ -71,7 +76,6 @@ fn create_zelda(
         });
         page.create(cx);
         assert!(page.creating.is_some());
-        page.workspace.update(cx, Workspace::save_now);
     });
     cx.run_until_parked();
     (server, page, cx)
@@ -79,7 +83,7 @@ fn create_zelda(
 
 #[gpui_kit::test]
 fn the_window_goes_on_once_the_server_has_the_agent(cx: &mut TestAppContext) {
-    let (server, page, cx) = create_zelda(cx, false);
+    let (server, page, cx) = create_zelda(cx, false, None);
     assert!(server.has_agent("Zelda"));
     page.read_with(cx, |page, _| {
         assert!(page.creating.is_none());
@@ -89,23 +93,20 @@ fn the_window_goes_on_once_the_server_has_the_agent(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_agent_that_cannot_be_saved_says_why_and_can_be_tried_again(cx: &mut TestAppContext) {
-    let (server, page, cx) = create_zelda(cx, true);
-    page.read_with(cx, |page, cx| {
-        assert!(page.creating.is_none());
-        assert_eq!(page.error.as_deref(), Some("The disk is full."));
-        let names = agent_names(page.workspace.read(cx).doc(), None, None);
-        assert!(!is_taken("Zelda", &names));
-    });
+    let (server, page, cx) = create_zelda(cx, true, Some("team-shop"));
+    for _ in 0..2 {
+        page.update(cx, |page, cx| {
+            assert!(page.creating.is_none());
+            assert_eq!(page.error.as_deref(), Some("The disk is full."));
+            let names = agent_names(page.workspace.read(cx).doc(), Some("team-shop"), None);
+            assert!(!is_taken("Zelda", &names));
+            page.create(cx);
+            assert!(page.creating.is_some());
+        });
+        cx.run_until_parked();
+    }
     server.refuse(false);
-    // Taking the agent out again is saved first, which also ends the error.
-    page.update(cx, |page, cx| {
-        page.workspace.update(cx, Workspace::save_now)
-    });
-    cx.run_until_parked();
-    page.update(cx, |page, cx| {
-        page.create(cx);
-        page.workspace.update(cx, Workspace::save_now);
-    });
+    page.update(cx, |page, cx| page.create(cx));
     cx.run_until_parked();
     assert!(server.has_agent("Zelda"));
     page.read_with(cx, |page, _| assert!(page.creating.is_none()));

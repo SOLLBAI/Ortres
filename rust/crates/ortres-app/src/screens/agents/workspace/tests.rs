@@ -155,7 +155,9 @@ fn an_agent_whose_hour_is_over_does_not_come_back() {
     edits::end_agent_undo(&mut doc, "a");
     assert_eq!(edits::restore_agent(&mut doc, "a"), None);
     assert!(list(&doc, "agents").is_empty());
-    assert_eq!(list(&doc, "deletedAgents").len(), 1);
+    let deleted = &list(&doc, "deletedAgents")[0];
+    let ago = now_ms() - document::millis(text(deleted, "deletedAt")).unwrap();
+    assert!(ago < 2 * 60 * 60 * 1_000, "{deleted}");
 }
 
 fn list_mut_agents(doc: &mut Value) -> &mut Vec<Value> {

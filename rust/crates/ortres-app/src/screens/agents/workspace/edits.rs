@@ -7,11 +7,12 @@ use std::collections::HashSet;
 use serde_json::{Map, Value, json};
 
 use super::document::{
-    NO_ACTIVE_TASK, Status, agent, by_id, deletion_remaining_ms, flag, group, is_deleted, list,
-    list_mut, manager_id, members, normalized_name, number, some_text, text,
+    NO_ACTIVE_TASK, Status, TEAM_DELETION_UNDO_MS, agent, by_id, deletion_remaining_ms, flag,
+    group, is_deleted, list, list_mut, manager_id, members, normalized_name, number, some_text,
+    text,
 };
 use super::team_form::{agent_names, is_taken, live_agent_names, unique_name};
-use super::{iso_now, new_id, now_ms};
+use super::{iso, iso_now, new_id, now_ms};
 
 pub fn set_updated(doc: &mut Value) {
     doc["updatedAt"] = json!(iso_now());
@@ -256,11 +257,9 @@ fn take_agent(doc: &mut Value, id: &str) -> Option<Value> {
     Some(json!({ "id": id, "agent": taken, "edges": edges, "tasks": tasks, "messages": messages }))
 }
 
-/// Removes an agent that is in no team and never worked, without a way back.
+/// Removes an agent that never worked, without a way back.
 pub fn remove_agent(doc: &mut Value, id: &str) {
-    if agent(doc, id).is_some_and(|agent| some_text(agent, "groupId").is_none()) {
-        take_agent(doc, id);
-    }
+    take_agent(doc, id);
 }
 
 /// Whether an agent can be deleted now: a member only while its team rests.
@@ -289,7 +288,8 @@ pub fn delete_agent(doc: &mut Value, id: &str, threads: &[String], of_profile: &
 /// Ends the hour to undo of a deleted agent.
 pub fn end_agent_undo(doc: &mut Value, id: &str) {
     if let Some(entry) = item_mut(doc, "deletedAgents", id) {
-        entry["deletedAt"] = json!("1970-01-01T00:00:00.000Z");
+        // Not longer ago: chats that cannot be deleted are given up on after some days.
+        entry["deletedAt"] = json!(iso(now_ms() - TEAM_DELETION_UNDO_MS));
         set_updated(doc);
     }
 }
