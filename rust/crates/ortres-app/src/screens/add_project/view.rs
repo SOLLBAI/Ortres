@@ -8,6 +8,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{AddProjectDialog, Source, Step, model, strings};
+use crate::screens::thread::git::machine;
 use crate::theme::Theme;
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize, Spinner, SpinnerSize,
@@ -305,34 +306,53 @@ impl AddProjectDialog {
     }
 
     fn machine(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let (dot, detail) = if self.connected {
-            (theme.colors.success, strings::THIS_COMPUTER)
-        } else {
-            (muted(theme), strings::NOT_CONNECTED)
-        };
-        let status = h_flex()
-            .gap_1p5()
-            .text_xs()
-            .text_color(muted(theme))
-            .child(div().size_1p5().rounded_full().bg(dot))
-            .child(detail);
-        let machine = picker_row(
-            theme,
-            "machine",
-            IconName::Monitor,
-            self.label().to_owned().into(),
-            Some(status),
-            self.highlight.is_some(),
-            !self.connected,
-        )
-        .when(self.connected, |row| {
-            row.on_click(cx.listener(|this, _, window, cx| this.show(Step::Folder, window, cx)))
-        });
+        let machines = self
+            .machines(cx)
+            .into_iter()
+            .enumerate()
+            .map(|(at, machine)| {
+                let (dot, detail) = match (machine.connected, machine.primary) {
+                    (true, true) => (theme.colors.success, strings::THIS_COMPUTER),
+                    (true, false) => (theme.colors.success, strings::CONNECTED),
+                    (false, _) => (muted(theme), strings::NOT_CONNECTED),
+                };
+                let status = h_flex()
+                    .gap_1p5()
+                    .text_xs()
+                    .text_color(muted(theme))
+                    .child(div().size_1p5().rounded_full().bg(dot))
+                    .child(detail);
+                let icon = machine::icon(machine.kind());
+                let is_lit = self.highlight == Some(at);
+                picker_row(
+                    theme,
+                    ("machine", at),
+                    icon,
+                    machine.label.into(),
+                    Some(status),
+                    is_lit,
+                    !machine.connected,
+                )
+                .when(at > 0, |row| {
+                    row.border_t_1().border_color(theme.colors.border)
+                })
+                .when(machine.connected, |row| {
+                    row.on_click(
+                        cx.listener(move |this, _, window, cx| this.pick_machine(at, window, cx)),
+                    )
+                })
+            });
+        // The web's `max-h-80`.
+        let list = bordered(theme)
+            .id("add-project-machines")
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .children(machines);
         dialog(
             theme,
             strings::ADD_PROJECT.to_owned(),
             strings::WHERE,
-            vec![bordered(theme).child(machine).into_any_element()],
+            vec![list.into_any_element()],
             vec![
                 Button::new("add-project-sources")
                     .label(strings::CLONE_OR_CREATE)

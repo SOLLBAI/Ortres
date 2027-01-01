@@ -89,3 +89,22 @@ fn an_unchanged_workflow_closes_without_a_question(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.click("designer-cancel", cx));
     assert!(closed.get());
 }
+
+#[gpui_kit::test]
+fn a_working_team_only_shows_its_workflow(cx: &mut TestAppContext) {
+    let (workspace, designer, cx) = open(cx);
+    cx.update(|window, cx| {
+        workspace.update(cx, |workspace, cx| {
+            workspace.update_agent("leo", json!({ "status": "running" }), cx);
+        });
+        window.render_frame(cx);
+        designer.update(cx, |designer, cx| {
+            designer
+                .board()
+                .update(cx, |board, cx| board.select_only(Some("leo".into()), cx));
+        });
+        window.render_frame(cx);
+        assert!(window.try_find("node-leo").is_some());
+        assert!(window.try_find("designer-name").is_none());
+    });
+}

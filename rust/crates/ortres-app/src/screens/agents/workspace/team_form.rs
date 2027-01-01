@@ -1,4 +1,4 @@
-//! The rules of the team form (`teamDraft.ts`, `teamTemplates.ts`, `managerPackage.ts`).
+//! The rules of the team form (`teamDraft.ts`, `managerPackage.ts`).
 
 use ortres_shared::team_workflow::{WorkflowExtractLink as WorkflowLink, layout_workflow_nodes};
 use serde_json::{Value, json};
@@ -17,77 +17,6 @@ const MANAGER_ROLE: &str = "Manager";
 const MAX_ROWS: usize = 4;
 const COLUMN: f64 = 300.;
 const ROW: f64 = 170.;
-
-pub struct TeamTemplate {
-    pub id: &'static str,
-    pub name: &'static str,
-    pub description: &'static str,
-    /// Name, job title and instructions. The first is the manager and has no job title.
-    pub members: [(&'static str, Option<&'static str>, &'static str); 3],
-}
-
-const COORDINATOR: (&str, Option<&str>, &str) = (
-    "Coordinator",
-    None,
-    "Plan the work, hand it to the others, and tell me when it is done.",
-);
-
-pub const TEAM_TEMPLATES: [TeamTemplate; 3] = [
-    TeamTemplate {
-        id: "build",
-        name: "Build team",
-        description: "Makes changes and checks them.",
-        members: [
-            COORDINATOR,
-            (
-                "Builder",
-                Some("Does the work"),
-                "Make the change that was asked for, and keep it small.",
-            ),
-            (
-                "Reviewer",
-                Some("Checks the work"),
-                "Check the work for mistakes and say what needs fixing.",
-            ),
-        ],
-    },
-    TeamTemplate {
-        id: "review",
-        name: "Review team",
-        description: "Finds problems in work that already exists.",
-        members: [
-            COORDINATOR,
-            (
-                "Reviewer",
-                Some("Checks the work"),
-                "Read the work carefully. List each problem and why it matters.",
-            ),
-            (
-                "Tester",
-                Some("Tries it out"),
-                "Try the work as a user would. Report what breaks and how to see it.",
-            ),
-        ],
-    },
-    TeamTemplate {
-        id: "research",
-        name: "Research team",
-        description: "Looks things up and writes them down.",
-        members: [
-            COORDINATOR,
-            (
-                "Researcher",
-                Some("Finds the facts"),
-                "Find the facts and say where each one comes from.",
-            ),
-            (
-                "Writer",
-                Some("Writes it up"),
-                "Write the findings in plain, short words.",
-            ),
-        ],
-    },
-];
 
 /// `MANAGER_DEFAULTS`
 pub fn manager_defaults() -> Value {
@@ -181,7 +110,29 @@ pub fn team_name_problem(
     same().any(undoable).then_some(NameProblem::Deleted)
 }
 
-fn is_taken(name: &str, taken: &[String]) -> bool {
+/// The names of the agents an agent of `team` shares a list with: its team, or the agents on
+/// their own.
+pub fn agent_names(doc: &Value, team: Option<&str>, except: Option<&str>) -> Vec<String> {
+    super::document::list(doc, "agents")
+        .iter()
+        .filter(|agent| some_text(agent, "groupId") == team && Some(text(agent, "id")) != except)
+        .map(|agent| text(agent, "name").to_owned())
+        .collect()
+}
+
+/// Whether a new name of an agent is one that another agent of its list has. Agents that share
+/// a name already keep it until it changes.
+pub fn is_name_taken(doc: &Value, id: &str, name: &str) -> bool {
+    agent(doc, id).is_some_and(|agent| {
+        normalized_name(text(agent, "name")) != normalized_name(name)
+            && is_taken(
+                name,
+                &agent_names(doc, some_text(agent, "groupId"), Some(id)),
+            )
+    })
+}
+
+pub fn is_taken(name: &str, taken: &[String]) -> bool {
     let key = normalized_name(name);
     !key.is_empty() && taken.iter().any(|other| normalized_name(other) == key)
 }
@@ -220,8 +171,6 @@ pub struct Entry {
     pub copies: Option<String>,
     /// The fields set for this member; for a new one also its name, provider, model and colour.
     pub settings: Value,
-    /// Still as a template made it, so another template may replace it.
-    pub from_template: bool,
 }
 
 pub fn new_entry(name: &str, provider: Option<&Provider>, model: &str, index: usize) -> Entry {
@@ -237,7 +186,6 @@ pub fn new_entry(name: &str, provider: Option<&Provider>, model: &str, index: us
             "harness": label,
             "color": ROLE_COLORS[index % ROLE_COLORS.len()],
         }),
-        from_template: false,
     }
 }
 
@@ -246,7 +194,6 @@ pub fn existing_entry(agent_id: &str) -> Entry {
         key: format!("existing:{agent_id}"),
         copies: Some(agent_id.to_owned()),
         settings: json!({}),
-        from_template: false,
     }
 }
 
@@ -257,34 +204,7 @@ pub fn entries_for_roles(roles: &[&str], provider: Option<&Provider>) -> Vec<Ent
         .enumerate()
         .map(|(index, role)| {
             let name = role.strip_suffix("Agent").map_or(*role, str::trim);
-            let mut entry = new_entry(name, provider, first_model(provider), index);
-            entry.from_template = true;
-            entry
-        })
-        .collect()
-}
-
-/// The members of a team template, under names the picked members do not have.
-pub fn entries_for_template(
-    template: &TeamTemplate,
-    provider: Option<&Provider>,
-    mut taken: Vec<String>,
-) -> Vec<Entry> {
-    let own = taken.len();
-    template
-        .members
-        .iter()
-        .enumerate()
-        .map(|(index, (name, job, instructions))| {
-            let name = unique_name(name, &taken);
-            let mut entry = new_entry(&name, provider, first_model(provider), own + index);
-            taken.push(name);
-            entry.settings["instructions"] = json!(instructions);
-            if let Some(job) = job {
-                entry.settings["role"] = json!(job);
-            }
-            entry.from_template = true;
-            entry
+            new_entry(name, provider, first_model(provider), index)
         })
         .collect()
 }
@@ -380,6 +300,13 @@ pub fn build_team(doc: &Value, draft: &TeamDraft) -> Option<(Value, Vec<Value>, 
             .filter(|member| member.key != draft.manager_key)
             .filter_map(|member| member_agent(doc, member, Some(&manager_id))),
     );
+
+    let mut taken = Vec::new();
+    for member in &mut members {
+        let name = unique_name(text(member, "name"), &taken);
+        taken.push(name.clone());
+        member["name"] = json!(name);
+    }
 
     let ids: Vec<String> = members
         .iter()
@@ -513,5 +440,18 @@ mod tests {
         assert_eq!(problem("shop", Some("t1")), None);
         assert_eq!(problem(" ", None), Some(NameProblem::Missing));
         assert_eq!(unique_name("Leo", &["leo".into(), "Leo 2".into()]), "Leo 3");
+    }
+
+    #[test]
+    fn an_agent_added_late_gets_the_next_free_name() {
+        let mut doc = json!({
+            "agents": [{ "id": "a", "name": "Leo", "groupId": null }],
+            "groups": [], "edges": [],
+        });
+        let late = json!({ "id": "b", "name": "leo", "groupId": null });
+        super::super::edits::add_agent(&mut doc, &late);
+        assert_eq!(agent_names(&doc, None, None), ["Leo", "leo 2"]);
+        assert!(is_name_taken(&doc, "b", "LEO"));
+        assert!(!is_name_taken(&doc, "b", "Leo 2"));
     }
 }

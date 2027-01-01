@@ -14,10 +14,10 @@ use serde_json::Value;
 use super::super::fields::controls::Block;
 use super::super::strings::with;
 use super::super::workspace::document::{self as document, text};
-use super::super::workspace::lock::lock_reason;
 use super::super::workspace::{Conversation, PageEvent, Workspace, workflow};
 use super::board::Board;
 use super::strings as s;
+use super::view_only;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
 
@@ -220,7 +220,7 @@ impl Render for MermaidPanel {
         let theme = Theme::installed(cx).clone();
         let code = self.typed(cx);
         let doc = self.workspace.read(cx).doc();
-        let lock = lock_reason(doc, &self.team);
+        let lock = view_only(self.workspace.read(cx), &self.team);
         let locked = lock.is_some();
         let can_edit = self.workspace.read(cx).can_edit()
             && document::group(doc, &self.team)

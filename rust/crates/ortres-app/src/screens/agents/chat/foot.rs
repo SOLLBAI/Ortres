@@ -13,7 +13,7 @@ use super::super::menus::{self, Entry, Pick, Place};
 use super::super::strings::with;
 use super::super::team_settings::panel::{REPLY_DELAYS, delay_label};
 use super::super::workspace::document::{self as document, flag, number, some_text, text};
-use super::super::workspace::form::provider_switch;
+use super::super::workspace::form::{fit_effort, provider_switch};
 use super::super::workspace::messages::deadline;
 use super::super::workspace::providers::{Provider, model_label};
 use super::super::workspace::{Conversation, PageEvent, cards, runs};
@@ -64,11 +64,13 @@ fn model_patch(
     model: &str,
     providers: &[Provider],
 ) -> Option<Value> {
-    if provider == text(agent, "providerInstanceId") {
-        return Some(json!({ "model": model }));
-    }
-    let mut patch = provider_switch(agent, provider, providers)?;
+    let mut patch = if provider == text(agent, "providerInstanceId") {
+        json!({})
+    } else {
+        provider_switch(agent, provider, providers)?
+    };
     patch["model"] = json!(model);
+    fit_effort(agent, &mut patch, providers);
     Some(patch)
 }
 
@@ -728,12 +730,12 @@ impl Chat {
         let controls = match &self.conversation {
             Conversation::Agent(id) => document::agent(doc, id).map(|agent| {
                 div()
-                    .flex_none()
+                    .min_w_0()
                     .flex()
                     .items_center()
                     .gap_1()
-                    .child(self.any_model(agent, cx))
-                    .children(menus::effort(&self.workspace, agent, cx))
+                    .child(menus::bounded(self.any_model(agent, cx)))
+                    .child(menus::effort(&self.workspace, agent, cx))
                     .children(self.model_note(agent, cx).map(|note| {
                         div()
                             .min_w_0()

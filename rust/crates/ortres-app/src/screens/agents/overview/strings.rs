@@ -68,7 +68,6 @@ pub const TEAM_CHAT: &str = "Team chat";
 pub const BACKUP: &str = "Backup";
 pub const BACKUP_DETAIL: &str = "Switched to a backup model ({backup}) after a stop; returns to {original} when this request finishes.";
 pub const MODEL_LOCKED: &str = "Model can only be changed while this agent is idle.";
-pub const NO_EFFORT: &str = "No effort levels";
 
 pub const MAIN_CHAT: &str = "Main chat";
 pub const NEW_SESSION: &str = "New session";

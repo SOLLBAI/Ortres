@@ -19,7 +19,9 @@ use super::team_settings::strings::POLICIES;
 use super::workspace::Workspace;
 use super::workspace::access::{mode_denial, mode_detail, resolve_mode, set_team_mode, team_mode};
 use super::workspace::document::{self as document, text};
-use super::workspace::form::{EXECUTION_MODES, effort_options, mode_label, shown_effort};
+use super::workspace::form::{
+    EXECUTION_MODES, effort_options, fit_effort, mode_label, shown_effort,
+};
 use super::workspace::providers::{find, model_label};
 use crate::theme::Theme;
 
@@ -366,12 +368,15 @@ pub fn model(
     Some(menu.show(move |slug, _, cx| {
         let (agent_id, slug) = (agent_id.clone(), slug.to_owned());
         held.update(cx, |workspace, cx| {
+            let mut patch = serde_json::json!({ "model": slug });
+            if let Some(agent) = document::agent(workspace.doc(), &agent_id) {
+                fit_effort(agent, &mut patch, workspace.providers());
+            }
             workspace.edit(
                 move |doc| {
                     let free = document::agent(doc, &agent_id)
                         .is_some_and(|agent| document::can_change_model(doc, agent));
                     if free {
-                        let patch = serde_json::json!({ "model": slug });
                         super::workspace::edits::update_agent(doc, &agent_id, &patch);
                     }
                 },
@@ -381,10 +386,33 @@ pub fn model(
     }))
 }
 
-/// The thinking level of the agent's model; `None` when the model has no choice of it.
-pub fn effort(workspace: &Entity<Workspace>, agent: &Value, cx: &App) -> Option<AnyElement> {
+/// A model button that gives way to the controls beside it when its name is long.
+pub fn bounded(model: AnyElement) -> Div {
+    div()
+        .min_w_0()
+        .max_w(px(200.))
+        .overflow_hidden()
+        .child(model)
+}
+
+/// The thinking level of the agent's model, or words that the model has no choice of it.
+pub fn effort(workspace: &Entity<Workspace>, agent: &Value, cx: &App) -> AnyElement {
     let read = workspace.read(cx);
-    let levels = effort_options(read.providers(), agent)?;
+    let Some(levels) = effort_options(read.providers(), agent) else {
+        let theme = Theme::installed(cx);
+        return div()
+            .flex_none()
+            .whitespace_nowrap()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.colors.border.opacity(0.7))
+            .px_2()
+            .py_1()
+            .text_size(theme.typography.text_3xs)
+            .text_color(theme.colors.muted_foreground)
+            .child(s::NO_EFFORT)
+            .into_any_element();
+    };
     let value = shown_effort(agent, levels).to_owned();
     let options: Vec<Entry> = document::list(levels, "options")
         .iter()
@@ -407,7 +435,7 @@ pub fn effort(workspace: &Entity<Workspace>, agent: &Value, cx: &App) -> Option<
         id: "member-effort".into(),
         name: format!("{}: {label}", super::fields::strings::EFFORT).into(),
         label,
-        icon: None,
+        icon: Some(IconName::Gauge),
         heading: None,
         note: None,
         options,
@@ -415,8 +443,8 @@ pub fn effort(workspace: &Entity<Workspace>, agent: &Value, cx: &App) -> Option<
         place: Place::Bar,
         disabled: !read.can_edit(),
     };
-    Some(menu.show(move |level, _, cx| {
+    menu.show(move |level, _, cx| {
         let patch = serde_json::json!({ "effort": level });
         held.update(cx, |workspace, cx| workspace.update_agent(&id, patch, cx));
-    }))
+    })
 }

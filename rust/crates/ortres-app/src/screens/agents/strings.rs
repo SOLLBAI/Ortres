@@ -96,6 +96,7 @@ pub const DELETE: &str = "Delete";
 pub const TEAM_CHAT: &str = "Team Chat";
 pub const CHAT: &str = "Chat";
 pub const WORKFLOW: &str = "Workflow";
+pub const NO_EFFORT: &str = "No effort levels";
 pub const TASKS: &str = "Tasks";
 
 pub const DELETE_TITLE: &str = "Delete {name}?";

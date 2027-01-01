@@ -67,6 +67,10 @@ impl Composer {
         let (colors, sizes) = (theme.colors, theme.sizes);
         let is_light = theme.appearance == Appearance::Light;
         let (fill, outline) = (banner::fill(theme), banner::outline(theme));
+        let has_focus = self
+            .active_draft()
+            .is_some_and(|draft| draft.input.focus_handle(cx).is_focused(window));
+        let border = if has_focus { colors.ring } else { outline };
         let hero = self.thread_id().is_none().then(|| self.draw_hero(cx));
         let mut banners = self.draw_banner_stack(cx);
         banners.extend(self.draw_notices(cx));
@@ -94,7 +98,7 @@ impl Composer {
             .flex_col()
             .rounded(sizes.radius_2xl)
             .border_1()
-            .border_color(outline)
+            .border_color(border)
             .bg(fill)
             .when(is_light, |surface| surface.shadow_sm())
             .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(colors.ring))

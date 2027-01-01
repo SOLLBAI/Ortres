@@ -8,6 +8,7 @@ pub const AVATAR: &str = "Avatar";
 pub const AGENT_COLOR: &str = "Agent color";
 pub const PROVIDER: &str = "Provider";
 pub const MODEL: &str = "Model";
+pub const NAME_TAKEN: &str = "Another agent already has this name.";
 pub const EFFORT: &str = "Reasoning effort";
 pub const CHOOSE_EFFORT: &str = "Choose effort";
 pub const CHOOSE_MODEL: &str = "Choose a model.";

@@ -92,7 +92,7 @@ pub(super) fn draw(theme: &Theme, bare: &Bare, cx: &mut Context<Shell>) -> AnyEl
     let add = action("home-add-project", IconName::Plus, ADD_PROJECT)
         .primary()
         .on_click(|_, _, cx| {
-            crate::screens::add_project::request(crate::screens::add_project::Start::Sources, cx);
+            crate::screens::add_project::request(crate::screens::add_project::Start::Machine, cx);
         });
     let start = bare.scratch.clone().map(|scratch| {
         let fill = if cx.theme().is_dark() {

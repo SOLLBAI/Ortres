@@ -27,6 +27,7 @@ use super::detail::{Loaded, PullRequestScreen, allowed, decode, now_ms};
 use super::timeline::TabList;
 use super::timeline::model::Outcome;
 use crate::live::{self, Live};
+use crate::screens::add_project::{self, Start};
 use crate::shell::route::Route;
 use crate::shell::{Kept, Shell};
 use crate::theme::Theme;
@@ -803,7 +804,7 @@ impl PullRequestList {
                         .label(copy::ADD_PROJECT)
                         .icon(Icon::new(AssetIcon::Plus))
                         .size(ButtonSize::Sm)
-                        .on_click(|_, _, cx| crate::shell::navigate("/settings/projects", cx)),
+                        .on_click(|_, _, cx| add_project::request(Start::Machine, cx)),
                 )
                 .into_any_element();
         }

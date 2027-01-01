@@ -2,16 +2,11 @@
 
 pub const NEW_TEAM: &str = "New team";
 pub const NEW_TEAM_HINT: &str = "You and your AI members.";
-pub const RAIL_NOTE: &str =
-    "Start from a template or pick your own members. You can change them later.";
+pub const RAIL_NOTE: &str = "Pick your own members. You can change them later.";
 pub const TITLE: &str = "Create a team";
 pub const TITLE_HINT: &str =
     "You lead the team. The manager gets your messages and hands out the work.";
 pub const CLOSE: &str = "Close";
-pub const START_FROM_TEMPLATE: &str = "Start from a template";
-pub const EMPTY_TEAM: &str = "Empty team";
-pub const PICK_YOUR_OWN: &str = "Or pick your own members below.";
-pub const CAN_CHANGE: &str = "{summary} You can change everything before creating the team.";
 pub const TEAM: &str = "Team";
 pub const TEAM_NAME: &str = "Team name";
 pub const TEAM_NAME_EXAMPLE: &str = "e.g. Development Team";

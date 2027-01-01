@@ -70,7 +70,7 @@ use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 pub use kept::{Guarded, Proceed};
 use navigator::{Navigator, Step};
 use rail::RailCapabilities;
-use route::{Route, ThreadRouteTarget};
+use route::{Route, ThreadRouteTarget, own_window_label};
 use shortcuts::{CommandAction, ModifierState as KeyModifiers};
 use titlebar::{MenuAction, MenuId, MenuRow};
 
@@ -682,7 +682,7 @@ impl Shell {
         // Adding a project is a dialog over the page, as the web app's "New project".
         if screen_id == "U7" {
             self.close_menu(cx);
-            let start = crate::screens::add_project::Start::Folder;
+            let start = crate::screens::add_project::Start::Machine;
             return crate::screens::add_project::request(start, cx);
         }
         let Some(spec) = registry::screen_by_id(screen_id) else {
@@ -1150,19 +1150,28 @@ impl Shell {
             .into_any_element()
     }
 
+    /// Whether the page is a chat, sent or new. The page without a project has none.
+    fn shows_chat(&self) -> bool {
+        let route = self.route();
+        route.is_chat() && !(self.bare.is_some() && no_projects::is_home(route))
+    }
+
+    /// The thread of the chat shown. New thread has its id already, so its panels and terminals
+    /// work before it is sent.
+    fn chat_thread(&self, cx: &App) -> Option<String> {
+        if !self.shows_chat() {
+            return None;
+        }
+        thread_of(self.route()).1.or_else(|| draft_id::peek(cx))
+    }
+
     /// `PanelLayoutControls`: the thread details, the terminal drawer and the right panel,
     /// before the window's own buttons. Only a chat has them.
     fn layout_buttons(&mut self, cx: &mut Context<Self>) -> Option<Div> {
-        let route = self.route();
-        if !route.has_thread() && !matches!(route.pathname(), "/" | "/new") {
+        if !self.shows_chat() {
             return None;
         }
-        // The page without a project has no thread to lay out.
-        if self.bare.is_some() && no_projects::is_home(route) {
-            return None;
-        }
-        // New thread has its id already, so its panels work before it is sent.
-        let thread = thread_of(route).1.or_else(|| draft_id::peek(cx));
+        let thread = self.chat_thread(cx);
         let details_on = Layout::details_shown(cx);
         let panel_on = thread
             .as_deref()
@@ -1254,7 +1263,7 @@ impl Shell {
         theme: &Theme,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let has_thread = self.route().has_thread();
+        let has_thread = self.chat_thread(cx).is_some();
         let is_mac = self.is_mac;
         let mut rows: Vec<AnyElement> = Vec::new();
         for (index, row) in menu.rows.iter().enumerate() {
@@ -1520,8 +1529,8 @@ impl Shell {
             None => self.render_not_found(theme, cx),
         };
         let pathname = route.pathname();
-        let (label, content) = if pathname == "/usage" {
-            (crate::screens::usage::strings::USAGE, page)
+        let (label, content) = if let Some(label) = own_window_label(&route) {
+            (label, page)
         } else {
             let nav = self.settings_nav.clone().unwrap_or_else(|| {
                 let nav = cx.new(|cx| settings_nav::SettingsNav::new(theme.clone(), window, cx));

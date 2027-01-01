@@ -271,3 +271,21 @@ fn enter_picks_the_marked_machine(cx: &mut TestAppContext) {
         "the folder step is shown"
     );
 }
+
+#[gpui_kit::test]
+fn a_project_is_added_on_the_machine_that_was_picked(cx: &mut TestAppContext) {
+    let desk = Desk::open(&["laptop"], folders, cx);
+    cx.update(|cx| request(Start::Machine, cx));
+    desk.settle(cx);
+    assert!(desk.sent("filesystem.browse").is_empty(), "no machine yet");
+    desk.press("down", cx);
+    desk.press("enter", cx);
+    assert_eq!(
+        desk.asked_of("filesystem.browse")
+            .last()
+            .map(String::as_str),
+        Some("laptop")
+    );
+    desk.click("add-project-add", cx);
+    assert_eq!(desk.asked_of("projects.mutate"), ["laptop"]);
+}

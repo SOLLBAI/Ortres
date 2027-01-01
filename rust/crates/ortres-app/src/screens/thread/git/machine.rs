@@ -24,6 +24,19 @@ pub struct Known {
     pub projects: Vec<Row>,
 }
 
+impl Known {
+    /// What [`icon`] draws for it.
+    pub fn kind(&self) -> &str {
+        let config = self.config.as_deref();
+        let kind = config.and_then(|config| {
+            config["settings"]["environmentIcon"]
+                .as_str()
+                .or_else(|| config["environment"]["platform"]["machine"].as_str())
+        });
+        kind.unwrap_or("server")
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Machine {
     pub id: String,
@@ -52,39 +65,7 @@ impl Machines {
         let Some(active) = data.active_id() else {
             return Self::default();
         };
-        let known: Vec<Known> = data
-            .environments()
-            .iter()
-            .map(|environment| {
-                let id = environment.id().to_owned();
-                let config = environment.server_config();
-                let named = config
-                    .as_ref()
-                    .and_then(|config| config["environment"]["label"].as_str())
-                    .filter(|label| !label.trim().is_empty());
-                let saved = live.saved().iter().find(|saved| saved.id == id);
-                let primary = id == LOCAL_ENVIRONMENT;
-                let label = named
-                    .or_else(|| saved.map(|saved| saved.label.as_str()))
-                    .unwrap_or(if primary { strings::THIS_DEVICE } else { &id })
-                    .to_owned();
-                let shell = environment.shell();
-                let projects = shell
-                    .as_ref()
-                    .and_then(|shell| shell.snapshot.as_ref())
-                    .map(|snapshot| snapshot.projects.to_vec())
-                    .unwrap_or_default();
-                Known {
-                    primary,
-                    connected: environment.status()
-                        == ortres_client::connection::ConnectionStatus::Connected,
-                    label,
-                    config,
-                    projects,
-                    id,
-                }
-            })
-            .collect();
+        let known = known(live);
         let separate = live
             .preferences()
             .values()
@@ -115,6 +96,44 @@ impl Machines {
     pub fn is_shown(&self) -> bool {
         self.list.len() > 1 || self.current().is_some_and(|machine| !machine.primary)
     }
+}
+
+/// Every environment, as the server names it or as it was saved.
+pub fn known(live: &Live) -> Vec<Known> {
+    let data = live.data();
+    let environments = data.map(|data| data.environments()).unwrap_or_default();
+    environments
+        .iter()
+        .map(|environment| {
+            let id = environment.id().to_owned();
+            let config = environment.server_config();
+            let named = config
+                .as_ref()
+                .and_then(|config| config["environment"]["label"].as_str())
+                .filter(|label| !label.trim().is_empty());
+            let saved = live.saved().iter().find(|saved| saved.id == id);
+            let primary = id == LOCAL_ENVIRONMENT;
+            let label = named
+                .or_else(|| saved.map(|saved| saved.label.as_str()))
+                .unwrap_or(if primary { strings::THIS_DEVICE } else { &id })
+                .to_owned();
+            let shell = environment.shell();
+            let projects = shell
+                .as_ref()
+                .and_then(|shell| shell.snapshot.as_ref())
+                .map(|snapshot| snapshot.projects.to_vec())
+                .unwrap_or_default();
+            Known {
+                primary,
+                connected: environment.status()
+                    == ortres_client::connection::ConnectionStatus::Connected,
+                label,
+                config,
+                projects,
+                id,
+            }
+        })
+        .collect()
 }
 
 /// What makes two folders on two machines the same project.
@@ -160,17 +179,11 @@ fn machines_of(
                 let found = projects.find(|row| repository(row) == Some(key))?;
                 Some(found.id().to_owned())
             };
-            let config = environment.config.as_deref();
-            let kind = config.and_then(|config| {
-                config["settings"]["environmentIcon"]
-                    .as_str()
-                    .or_else(|| config["environment"]["platform"]["machine"].as_str())
-            });
             Some(Machine {
                 id: environment.id.clone(),
                 label: environment.label.clone(),
                 primary: environment.primary,
-                kind: kind.unwrap_or("server").to_owned(),
+                kind: environment.kind().to_owned(),
                 project_id,
             })
         })

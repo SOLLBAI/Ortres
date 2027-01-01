@@ -44,7 +44,7 @@ impl Composer {
                 .label(copy::ADD_PROJECT)
                 .size(ButtonSize::Sm)
                 .on_click(|_, window, cx| {
-                    add_project::open(add_project::Start::Folder, window, cx);
+                    add_project::open(add_project::Start::Machine, window, cx);
                 });
             return row.child(add).into_any_element();
         }

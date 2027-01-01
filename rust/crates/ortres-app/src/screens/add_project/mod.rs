@@ -1,6 +1,6 @@
 //! Adding a project: `AddProjectDialog.tsx`, the add-project views of `CommandPalette.tsx` and
 //! `ProjectCloneToastCoordinator.tsx`, as one dialog. The app has one server and no desktop
-//! bridge, so it browses the server's folders like the web app in a browser.
+//! bridge, so it browses the servers' folders like the web app in a browser.
 
 pub mod clones;
 pub mod model;
@@ -13,12 +13,16 @@ use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
+use ortres_client::connection::ConnectionStatus;
+use ortres_client::locale_compare::locale_compare;
 use serde_json::{Value, json};
 
-use crate::data::{ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
-use crate::live::commands::{holds, new_id, notify, notify_failure, now_ms, reason};
+use crate::data::{Environment, ORCHESTRATION_OPERATE, PermissionStatus, SOURCE_CONTROL_WRITE};
+use crate::live::commands::{new_id, notify, notify_failure, now_ms, reason};
 use crate::live::{self, Live};
 use crate::screens::snooze::iso_from_ms;
+use crate::screens::thread::git::machine::{self, Known};
+use crate::shell::sidebar::encode;
 use crate::shell::{Shell, navigate, render_placeholder};
 use crate::theme::Theme;
 use crate::ui::dialog::open_with_content;
@@ -37,9 +41,11 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
 /// Where the dialog starts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Start {
-    /// The folders of the server, as the web app's "New project" button.
+    /// Where the project is, as "New project" and "Add project" of the web app.
+    Machine,
+    /// The folders of the page's own server.
     Folder,
-    /// The list of sources, as "Add project" in the scope picker.
+    /// The list of sources, as the palette's "Clone repository".
     Sources,
     /// The name of a new repository, as the palette's "New project".
     New,
@@ -63,6 +69,7 @@ fn show(start: Start, added: Option<Added>, window: &mut Window, cx: &mut App) {
         dialog.added = added;
         dialog.connect(cx);
         match start {
+            Start::Machine => dialog.show(Step::Machine, window, cx),
             Start::Folder => dialog.show(Step::Folder, window, cx),
             Start::Sources => dialog.show(Step::Sources, window, cx),
             Start::New => dialog.show(Step::New, window, cx),
@@ -183,6 +190,8 @@ struct Listing {
 
 pub struct AddProjectDialog {
     step: Step,
+    /// The environment picked on the first step; `None` is the one of the page.
+    environment: Option<String>,
     input: Entity<InputState>,
     /// The server's `subscribeServerConfig` value.
     config: Option<Arc<Value>>,
@@ -239,6 +248,7 @@ impl AddProjectDialog {
         });
         Self {
             step: Step::Machine,
+            environment: None,
             input,
             config: None,
             connected: false,
@@ -263,24 +273,92 @@ impl AddProjectDialog {
         cx.observe_global::<Live>(|this, cx| this.read_server(cx))
             .detach();
         self.read_server(cx);
-        live::call(
+        self.discover(cx);
+    }
+
+    fn discover(&mut self, cx: &mut Context<Self>) {
+        let asked = self.environment.clone();
+        live::call_in(
             cx,
+            asked.clone(),
             "server.discoverSourceControl",
             json!({}),
-            |this, answer, cx| {
-                this.discovery = Some(answer.unwrap_or(Value::Null));
-                cx.notify();
+            move |this, answer, cx| {
+                // Another machine was picked in the meantime.
+                if this.environment == asked {
+                    this.discovery = Some(answer.unwrap_or(Value::Null));
+                    cx.notify();
+                }
             },
         );
     }
 
+    /// The environment the project goes to.
+    fn target(&self, cx: &App) -> Option<Arc<Environment>> {
+        let data = Live::get(cx).and_then(Live::data)?;
+        data.environment(self.environment.as_deref()).ok()
+    }
+
+    fn holds(&self, scope: &str, cx: &App) -> bool {
+        match self.target(cx).map(|it| it.permission_status()) {
+            Some(PermissionStatus::Granted(held)) => held.iter().any(|held| held == scope),
+            Some(PermissionStatus::Unknown) => true,
+            None => false,
+        }
+    }
+
+    /// The environments to choose from, the own computer first.
+    fn machines(&self, cx: &App) -> Vec<Known> {
+        let recorded = || Known {
+            id: crate::data::LOCAL_ENVIRONMENT.to_owned(),
+            label: self.label().to_owned(),
+            primary: true,
+            connected: self.connected,
+            config: self.config.clone(),
+            projects: Vec::new(),
+        };
+        let Some(live) = Live::get(cx).filter(|live| !self.recorded && live.data().is_some())
+        else {
+            return vec![recorded()];
+        };
+        let mut machines = machine::known(live);
+        if self.added.is_some() {
+            // The caller takes the project on the page's own machine only.
+            let active = live.data().and_then(|data| data.active_id());
+            machines.retain(|it| Some(&it.id) == active.as_ref());
+        }
+        machines.sort_by(|a, b| {
+            let own = b.primary.cmp(&a.primary);
+            own.then_with(|| locale_compare(&a.label, &b.label))
+        });
+        machines
+    }
+
+    /// Goes on to the folders of a machine.
+    fn pick_machine(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(machine) = self.machines(cx).into_iter().nth(at) else {
+            return;
+        };
+        if !machine.connected {
+            return;
+        }
+        if !self.recorded && self.environment.as_ref() != Some(&machine.id) {
+            self.environment = Some(machine.id);
+            self.discovery = None;
+            // What is held came from another machine.
+            self.connected = false;
+            self.read_server(cx);
+            self.discover(cx);
+        }
+        self.show(Step::Folder, window, cx);
+    }
+
     fn read_server(&mut self, cx: &mut Context<Self>) {
-        let live = Live::get(cx);
-        let connected = matches!(
-            live.and_then(Live::connection),
-            Some(ortres_client::connection::ConnectionStatus::Connected)
-        );
-        let config = live.and_then(Live::server_config);
+        let target = self.target(cx);
+        let connected = target
+            .as_ref()
+            .is_some_and(|it| it.status() == ConnectionStatus::Connected);
+        let config = target.and_then(|it| it.server_config());
         let reconnected = connected && !self.connected;
         if connected == self.connected && config == self.config {
             return;
@@ -394,24 +472,31 @@ impl AddProjectDialog {
         }
         self.asked = Some(directory.clone());
         let request = json!({ "partialPath": directory });
-        live::call(cx, "filesystem.browse", request, move |this, answer, cx| {
-            // A later folder was asked for in the meantime.
-            if this.asked.as_ref() != Some(&directory) {
-                return;
-            }
-            this.asked = None;
-            match answer {
-                Ok(found) => {
-                    this.listing = Some(parse_listing(directory, &found));
-                    this.listing_error = None;
+        let asked_of = self.environment.clone();
+        live::call_in(
+            cx,
+            asked_of.clone(),
+            "filesystem.browse",
+            request,
+            move |this, answer, cx| {
+                // A later folder was asked for in the meantime.
+                if this.asked.as_ref() != Some(&directory) || this.environment != asked_of {
+                    return;
                 }
-                Err(error) => {
-                    this.listing = None;
-                    this.listing_error = Some(reason(&error));
+                this.asked = None;
+                match answer {
+                    Ok(found) => {
+                        this.listing = Some(parse_listing(directory, &found));
+                        this.listing_error = None;
+                    }
+                    Err(error) => {
+                        this.listing = None;
+                        this.listing_error = Some(reason(&error));
+                    }
                 }
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     /// The rows of the folder list: `..` first, then the folders inside.
@@ -472,7 +557,7 @@ impl AddProjectDialog {
         let count = match self.step {
             Step::Folder | Step::Browse | Step::Destination(_) => self.rows(cx).len(),
             Step::Sources => self.shown_sources(cx).len(),
-            Step::Machine => 1,
+            Step::Machine => self.machines(cx).len(),
             Step::Repository(_) | Step::New => return false,
         };
         self.highlight = match (self.highlight, down) {
@@ -533,7 +618,7 @@ impl AddProjectDialog {
                 self.open_folder(at, window, cx)
             }
             (Step::Sources, _) => self.pick_source(self.highlight.unwrap_or_default(), window, cx),
-            (Step::Machine, Some(_)) => self.show(Step::Folder, window, cx),
+            (Step::Machine, Some(at)) => self.pick_machine(at, window, cx),
             (Step::Machine, None) => {}
             (Step::Folder | Step::Browse, None) => self.add_folder(cx),
             (Step::Repository(_), _) => self.lookup(window, cx),
@@ -569,7 +654,7 @@ impl AddProjectDialog {
     fn hand_over(&self, project: &str, cx: &mut App) {
         match &self.added {
             Some(added) => added(project, cx),
-            None => open_draft(project, cx),
+            None => open_draft(project, self.environment.as_deref(), cx),
         }
     }
 
@@ -587,7 +672,7 @@ impl AddProjectDialog {
             Ok(_) => return,
             Err(message) => return self.warn(strings::FAILED_ADD, message, cx),
         };
-        let shell = Live::get(cx).and_then(Live::shell);
+        let shell = self.target(cx).and_then(|it| it.shell());
         let snapshot = shell.as_ref().and_then(|shell| shell.snapshot.as_ref());
         let existing = snapshot.and_then(|snapshot| {
             let project = snapshot.projects.iter().find(|project| {
@@ -620,11 +705,17 @@ impl AddProjectDialog {
                     "archived": false,
                 });
                 let window = self.window;
-                live::call(cx, "projects.mutate", command, move |_, answer, cx| {
-                    if let Err(error) = answer {
-                        notify_failure(window, strings::FAILED_UNARCHIVE, &error, cx);
-                    }
-                });
+                live::call_in(
+                    cx,
+                    self.environment.clone(),
+                    "projects.mutate",
+                    command,
+                    move |_, answer, cx| {
+                        if let Err(error) = answer {
+                            notify_failure(window, strings::FAILED_UNARCHIVE, &error, cx);
+                        }
+                    },
+                );
             }
             match latest.filter(|_| self.added.is_none()) {
                 Some(thread) => {
@@ -636,7 +727,7 @@ impl AddProjectDialog {
             }
             return self.close(cx);
         }
-        if !holds(cx, ORCHESTRATION_OPERATE) {
+        if !self.holds(ORCHESTRATION_OPERATE, cx) {
             return self.warn(strings::CANNOT_ADD_TITLE, strings::CANNOT_ADD, cx);
         }
         let project = new_id();
@@ -651,21 +742,27 @@ impl AddProjectDialog {
         });
         self.busy = true;
         cx.notify();
-        live::call(cx, "projects.mutate", command, move |this, answer, cx| {
-            this.busy = false;
-            match answer {
-                Ok(_) => {
-                    this.hand_over(&project, cx);
-                    this.close(cx);
+        live::call_in(
+            cx,
+            self.environment.clone(),
+            "projects.mutate",
+            command,
+            move |this, answer, cx| {
+                this.busy = false;
+                match answer {
+                    Ok(_) => {
+                        this.hand_over(&project, cx);
+                        this.close(cx);
+                    }
+                    Err(error) => this.warn(strings::FAILED_ADD, &reason(&error), cx),
                 }
-                Err(error) => this.warn(strings::FAILED_ADD, &reason(&error), cx),
-            }
-            cx.notify();
-        });
+                cx.notify();
+            },
+        );
     }
 
     fn can_clone(&self, cx: &App) -> bool {
-        holds(cx, SOURCE_CONTROL_WRITE) && holds(cx, ORCHESTRATION_OPERATE)
+        self.holds(SOURCE_CONTROL_WRITE, cx) && self.holds(ORCHESTRATION_OPERATE, cx)
     }
 
     /// The first step of a clone: finds the repository a name or URL means.
@@ -694,8 +791,9 @@ impl AddProjectDialog {
         cx.notify();
         let request = json!({ "provider": kind, "repository": typed });
         let handle = self.window;
-        live::call(
+        live::call_in(
             cx,
+            self.environment.clone(),
             "sourceControl.lookupRepository",
             request,
             move |this, answer, cx| {
@@ -753,8 +851,9 @@ impl AddProjectDialog {
         });
         self.busy = true;
         cx.notify();
-        live::call(
+        live::call_in(
             cx,
+            self.environment.clone(),
             "projectClone.start",
             request,
             move |this, answer, cx| {
@@ -787,8 +886,9 @@ impl AddProjectDialog {
         self.busy = true;
         cx.notify();
         let request = json!({ "name": name });
-        live::call(
+        live::call_in(
             cx,
+            self.environment.clone(),
             "projects.createNew",
             request,
             move |this, answer, cx| {
@@ -815,7 +915,7 @@ impl AddProjectDialog {
                 let window = this.window;
                 cx.defer(move |cx| notify(window, note, cx));
                 if let Some((host, owner)) = target {
-                    publish(window, host, owner, &root, cx);
+                    publish(window, this.environment.clone(), host, owner, &root, cx);
                 }
                 if let Some(project) = text(value, "/projectId") {
                     this.hand_over(project, cx);
@@ -940,13 +1040,16 @@ fn picked(
 }
 
 /// A new thread in the project.
-fn open_draft(project: &str, cx: &mut App) {
+fn open_draft(project: &str, environment: Option<&str>, cx: &mut App) {
     // Project ids are UUIDs, which need no escaping.
-    navigate(format!("/new?project={project}"), cx);
+    let machine = environment.map(|id| format!("&environment={}", encode(id)));
+    let path = format!("/new?project={project}{}", machine.unwrap_or_default());
+    navigate(path, cx);
 }
 
 fn publish(
     window: AnyWindowHandle,
+    environment: Option<String>,
     host: &'static Host,
     owner: Option<String>,
     root: &str,
@@ -970,7 +1073,8 @@ fn publish(
     // The dialog closes at once, so the answer must not depend on it.
     let runtime = data.runtime().clone();
     let task = runtime.spawn(async move {
-        data.call(None, "sourceControl.publishRepository", request)
+        let to = environment.as_deref();
+        data.call(to, "sourceControl.publishRepository", request)
             .await
     });
     cx.spawn(async move |_, cx| {

@@ -10,6 +10,7 @@ use super::document::{
     NO_ACTIVE_TASK, Status, agent, flag, group, is_deleted, list, list_mut, manager_id, members,
     normalized_name, number, some_text, text,
 };
+use super::team_form::{agent_names, unique_name};
 use super::{iso_now, new_id};
 
 pub fn set_updated(doc: &mut Value) {
@@ -193,6 +194,9 @@ pub fn add_agent(doc: &mut Value, new_agent: &Value) {
         .filter(|parent| agent(doc, parent).is_some())
         .map(str::to_owned);
     new_agent["parentId"] = json!(parent);
+    // Another window may have taken the name meanwhile.
+    let taken = agent_names(doc, some_text(&new_agent, "groupId"), None);
+    new_agent["name"] = json!(unique_name(text(&new_agent, "name"), &taken));
     let id = text(&new_agent, "id").to_owned();
     if let Some(agents) = list_mut(doc, "agents") {
         agents.push(new_agent);
