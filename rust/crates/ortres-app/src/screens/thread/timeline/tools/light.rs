@@ -42,6 +42,8 @@ pub fn colors(
 
 #[cfg(test)]
 mod tests {
+    use core::prelude::v1::test;
+
     use super::*;
 
     fn lit(now: i64) -> Vec<usize> {
