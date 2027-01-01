@@ -45,6 +45,51 @@ fn cards_stand_in_the_column_of_their_work() {
     assert_eq!(cards[&4].stage, Stage::NeedsYou);
 }
 
+/// Leo's first run failed and Mia took it over; the run she handed on was taken back to To do,
+/// whose card stands first in the list.
+#[test]
+fn a_card_taken_back_to_to_do_hides_its_older_runs() {
+    let mut doc = doc();
+    let run = |id: &str, at: u32, more: Value| {
+        let mut task = json!({
+            "id": id, "agentId": "leo", "title": "card #90: Fix the login", "status": "stopped",
+            "progress": 0, "startedAt": format!("2026-12-31T10:{at:02}:00.000Z"),
+            "finishedAt": null, "result": "", "assignedBy": "mia", "card": 90,
+        });
+        for (key, value) in more.as_object().unwrap() {
+            task[key] = value.clone();
+        }
+        task
+    };
+    let waiting = json!({
+        "agentId": "mia", "status": "queued", "supersedes": "second",
+        "queue": { "groupId": "team-shop", "key": "card-90", "manual": true },
+    });
+    let takeover = json!({
+        "agentId": "mia", "status": "completed", "assignedBy": null,
+        "supersedes": "first", "takeover": true,
+    });
+    let second = json!({ "supersedes": "takeover", "returned": true });
+    let mut takeover = run("takeover", 2, takeover);
+    takeover.as_object_mut().unwrap().remove("assignedBy");
+    let tasks = doc["tasks"].as_array_mut().unwrap();
+    tasks.insert(0, run("second:todo", 4, waiting));
+    tasks.extend([
+        run("first", 1, json!({})),
+        takeover,
+        run("second", 3, second),
+    ]);
+
+    let tasks = team_tasks(&doc, "team-shop");
+    let shown: Vec<&str> = board_tasks(&tasks)
+        .into_iter()
+        .filter(|task| task["card"] == 90)
+        .map(|task| text(task, "id"))
+        .collect();
+    assert_eq!(shown, ["second:todo"]);
+    assert_eq!(board_cards(&doc, "team-shop")[&90].stage, Stage::Todo);
+}
+
 #[test]
 fn deleting_a_team_can_be_undone() {
     let mut doc = doc();

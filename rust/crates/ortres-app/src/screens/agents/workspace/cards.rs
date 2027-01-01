@@ -244,15 +244,27 @@ pub fn board_tasks<'a>(tasks: &[&'a Value]) -> Vec<&'a Value> {
         .into_iter()
         .filter(|task| !taken_over.contains(text(task, "id")))
         .collect();
-    let newest: HashMap<u64, &str> = latest
-        .iter()
-        .filter_map(|task| Some((card_number(task, "card")?, text(task, "id"))))
-        .collect();
+    // The list's order says nothing about age: a waiting card stands where its queue puts it.
+    let age = |task: &Value| {
+        let open = matches!(text(task, "status"), "running" | "queued");
+        (open, text(task, "startedAt").to_owned())
+    };
+    let mut newest: HashMap<u64, &Value> = HashMap::new();
+    for &task in &latest {
+        let Some(card) = card_number(task, "card") else {
+            continue;
+        };
+        let held = newest.entry(card).or_insert(task);
+        if age(task) >= age(held) {
+            *held = task;
+        }
+    }
     latest
         .into_iter()
         .filter(|task| {
             card_number(task, "card")
-                .is_none_or(|card| newest.get(&card) == Some(&text(task, "id")))
+                .and_then(|card| newest.get(&card))
+                .is_none_or(|newest| text(newest, "id") == text(task, "id"))
         })
         .collect()
 }
@@ -398,6 +410,7 @@ pub fn board_cards<'a>(doc: &'a Value, group_id: &str) -> BTreeMap<u64, BoardCar
         }
     };
     for (number, tasks) in &mut on_card {
+        tasks.sort_by_key(|task| text(task, "startedAt"));
         *tasks = card_work(tasks);
         add_child(
             tasks
