@@ -47,6 +47,24 @@ fn field<'a>(value: &'a Value, key: &str) -> &'a Value {
     pi_record_field(value, key).unwrap_or(&Value::Null)
 }
 
+/// The text of one OMP `SingleResult`: its `output`, or the failure reason when it failed.
+fn omp_subagent_output(result: &Value, failed: bool) -> String {
+    if failed
+        && let Some(failure) = ["error", "abortReason", "stderr"]
+            .into_iter()
+            .filter_map(|key| pi_record_string(result, key))
+            .find(|value| !value.is_empty())
+    {
+        return failure.to_owned();
+    }
+    ["output", "stderr"]
+        .into_iter()
+        .filter_map(|key| pi_record_string(result, key))
+        .find(|value| !value.trim().is_empty())
+        .unwrap_or_default()
+        .to_owned()
+}
+
 /// What `emitSubagent` is told about one subagent.
 pub(super) struct SubagentTask {
     pub agent: String,
@@ -444,22 +462,82 @@ impl PiSession {
         }
         self.emit_turn_item(patched(shared, item));
         if tool_name == "subagent" {
-            self.emit_subagent_tasks(turn, tool_call_id, result_record, completed);
+            self.emit_subagent_tasks(turn, tool_call_id, result_record, completed, false);
+        } else if tool_name == "task" {
+            self.emit_subagent_tasks(turn, tool_call_id, result_record, completed, true);
         }
     }
 
-    /// `emitSubagentTasks`.
+    /// `emitSubagentTasks`. OMP's `task` tool reports `SingleResult`s in the same `details.results`
+    /// list, with `output`, `error` and `aborted` instead of Pi's `stopReason` and `messages`.
     fn emit_subagent_tasks(
         &self,
         turn: &Arc<ActivePiTurn>,
         tool_call_id: &str,
         result_record: &Value,
         completed: bool,
+        omp_task: bool,
     ) {
         let details = field(result_record, "details");
         let Some(results) = pi_record_field(details, "results").and_then(Value::as_array) else {
             return;
         };
+        if omp_task {
+            for (index, result) in results.iter().enumerate() {
+                let (Some(agent), Some(task)) = (
+                    pi_record_string(result, "agent"),
+                    pi_record_string(result, "task"),
+                ) else {
+                    continue;
+                };
+                let finished =
+                    completed || pi_record_field(result, "finished") == Some(&Value::Bool(true));
+                let stop_reason = pi_record_string(result, "stopReason");
+                let interrupted = finished
+                    && (pi_record_field(result, "aborted") == Some(&Value::Bool(true))
+                        || stop_reason == Some("aborted"));
+                let failed = finished
+                    && !interrupted
+                    && (pi_record_number(result, "exitCode").unwrap_or(0.0) != 0.0
+                        || pi_record_string(result, "error")
+                            .is_some_and(|error| !error.is_empty())
+                        || stop_reason == Some("error"));
+                let status = match (interrupted, failed, finished) {
+                    (true, _, _) => "interrupted",
+                    (false, true, _) => "failed",
+                    (false, false, true) => "completed",
+                    (false, false, false) => "running",
+                };
+                let text = omp_subagent_output(result, failed || interrupted);
+                let output_text = if text.is_empty() {
+                    pi_subagent_output(result)
+                } else {
+                    text
+                };
+                let key = pi_record_string(result, "id")
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| index.to_string());
+                let model = pi_record_string(result, "resolvedModel")
+                    .or_else(|| pi_record_string(result, "model"))
+                    .or_else(|| pi_record_string(result, "modelOverride"));
+                self.emit_subagent(
+                    turn,
+                    tool_call_id,
+                    &key,
+                    SubagentTask {
+                        agent: agent.to_owned(),
+                        task: task.to_owned(),
+                        model: model.map(str::to_owned),
+                        status,
+                        progress: (!finished && !output_text.is_empty())
+                            .then(|| utf16_prefix(&output_text, 200).to_owned()),
+                        result: (finished && !output_text.is_empty())
+                            .then(|| utf16_prefix(&output_text, 10_000).to_owned()),
+                    },
+                );
+            }
+            return;
+        }
         let mut emitted = false;
         for (index, result) in results.iter().enumerate() {
             let (Some(agent), Some(task)) = (
