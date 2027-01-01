@@ -3,14 +3,22 @@
 
 use ortres_client::pin_order_key::pin_order_key_between;
 use ortres_client::store::Row;
+use ortres_client::thread_sort::{PinnedReorderAssignment, plan_pinned_reorder};
 use serde_json::{Value, json};
 
+use super::model::Section;
 use super::strings;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Op {
     Pin {
         order_key: Option<String>,
+    },
+    ReorderPin {
+        order_key: String,
+    },
+    ReorderActive {
+        order_key: String,
     },
     Unpin,
     Settle,
@@ -41,6 +49,8 @@ impl Op {
     pub fn payload(&self, thread_id: &str) -> Value {
         let kind = match self {
             Self::Pin { .. } => "thread.pin",
+            Self::ReorderPin { .. } => "thread.pin.reorder",
+            Self::ReorderActive { .. } => "thread.active.reorder",
             Self::Unpin => "thread.unpin",
             Self::Settle => "thread.settle",
             Self::Unsettle => "thread.unsettle",
@@ -59,6 +69,9 @@ impl Op {
             Self::Pin {
                 order_key: Some(key),
             } => payload["orderKey"] = key.as_str().into(),
+            Self::ReorderPin { order_key } | Self::ReorderActive { order_key } => {
+                payload["orderKey"] = order_key.as_str().into();
+            }
             Self::AutoSettle { enabled } => payload["enabled"] = (*enabled).into(),
             Self::Rename { title } => payload["title"] = title.as_str().into(),
             Self::RegenerateTitle => payload["regenerateTitle"] = true.into(),
@@ -73,6 +86,8 @@ impl Op {
     pub fn failure(&self) -> &'static str {
         match self {
             Self::Pin { .. } => strings::FAILED_PIN,
+            Self::ReorderPin { .. } => strings::FAILED_REORDER_PIN,
+            Self::ReorderActive { .. } => strings::FAILED_REORDER_ACTIVE,
             Self::Unpin => strings::FAILED_UNPIN,
             Self::Settle => strings::FAILED_SETTLE,
             Self::Unsettle => strings::FAILED_UNSETTLE,
@@ -101,6 +116,42 @@ impl Op {
             _ => return None,
         })
     }
+}
+
+/// Whether rows of `section` can be reordered by dragging. Search results rank by match, and the
+/// Active section is time-ordered inside project folders and when the Working shelf is on.
+pub fn can_reorder(section: Section, searching: bool, flat: bool, working_shelf: bool) -> bool {
+    if searching {
+        return false;
+    }
+    match section {
+        Section::Pinned => true,
+        Section::Active => flat && !working_shelf,
+        Section::Snoozed | Section::Settled => false,
+    }
+}
+
+/// The order-key writes for dropping `moved_id` onto `over_id` among `ordered_ids`, like the web:
+/// the row is removed and put at the target's old index. `keys_by_id` holds every row's stored key.
+pub fn plan_reorder(
+    ordered_ids: &[String],
+    keys_by_id: &[(String, Option<String>)],
+    moved_id: &str,
+    over_id: &str,
+) -> Vec<PinnedReorderAssignment> {
+    let Some(from) = ordered_ids.iter().position(|id| id.as_str() == moved_id) else {
+        return Vec::new();
+    };
+    let Some(to) = ordered_ids.iter().position(|id| id.as_str() == over_id) else {
+        return Vec::new();
+    };
+    if from == to {
+        return Vec::new();
+    }
+    let mut order = ordered_ids.to_vec();
+    let moved = order.remove(from);
+    order.insert(to, moved);
+    plan_pinned_reorder(&order, keys_by_id, moved_id)
 }
 
 /// `topOfPinnedRunOrderKey`: above every pinned thread.

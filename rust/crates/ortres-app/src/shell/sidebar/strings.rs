@@ -98,6 +98,8 @@ pub const ASK_DIRTY_WORKTREE_DETAIL: &str = "Delete it and lose them? Its branch
 pub const FAILED_DELETE_WORKTREE: &str = "Failed to delete worktree";
 
 pub const FAILED_PIN: &str = "Failed to pin thread";
+pub const FAILED_REORDER_PIN: &str = "Failed to reorder pinned threads";
+pub const FAILED_REORDER_ACTIVE: &str = "Failed to reorder active threads";
 pub const FAILED_UNPIN: &str = "Failed to unpin thread";
 pub const FAILED_SETTLE: &str = "Failed to settle thread";
 pub const FAILED_UNSETTLE: &str = "Failed to un-settle thread";

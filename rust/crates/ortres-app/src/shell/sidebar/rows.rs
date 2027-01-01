@@ -13,7 +13,7 @@ use gpui_kit::*;
 
 use super::card;
 use super::cards::status_icon;
-use super::commands::Op;
+use super::commands::{Op, can_reorder};
 use super::list::{Dot, Entry, Kind, Shelf, ThreadRow};
 use super::menu::{OnPick, Pick, fill, project_entries};
 use super::model::{Section, Status};
@@ -56,6 +56,29 @@ pub(super) fn entry_key(entry: &Entry) -> String {
         Entry::Recent { .. } => "recent".to_owned(),
         Entry::More { .. } => "more".to_owned(),
         Entry::Thread { row, .. } => thread_key(&row.id),
+    }
+}
+
+/// The thread a sidebar row drag carries.
+#[derive(Clone)]
+struct DraggedThread {
+    id: String,
+    title: SharedString,
+}
+
+impl Render for DraggedThread {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx);
+        div()
+            .px_2()
+            .py_1()
+            .rounded(theme.sizes.control_radius)
+            .border_1()
+            .border_color(theme.colors.border)
+            .bg(theme.colors.card)
+            .text_sm()
+            .text_color(theme.colors.foreground)
+            .child(self.title.clone())
     }
 }
 
@@ -535,6 +558,21 @@ impl SidebarView {
         let hover = thread.clone();
         let target = id.clone();
         let selected = theme.colors.sidebar_row_selected;
+        let drop_bg = theme.colors.sidebar_row_selected;
+        let can_drag = !nested
+            && kind == Kind::Card
+            && self.can_operate(cx)
+            && can_reorder(
+                thread.section,
+                searching,
+                self.settings.flat,
+                self.preference("sidebarWorkingShelfEnabled", true),
+            )
+            && match thread.section {
+                Section::Pinned => self.capability("threadPinReorder"),
+                Section::Active => self.capability("threadActiveReorder"),
+                Section::Snoozed | Section::Settled => false,
+            };
         let ground = if open {
             theme.colors.sidebar_row_active
         } else {
@@ -553,6 +591,22 @@ impl SidebarView {
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.on_thread_click(&click, event, window, cx);
             }));
+        let row = if can_drag {
+            let dragged = DraggedThread {
+                id: id.clone(),
+                title: thread.title.clone().into(),
+            };
+            let target = id.clone();
+            row.cursor_grab()
+                .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
+                .drag_over::<DraggedThread>(move |style, _, _, _| style.bg(drop_bg))
+                .on_drop(cx.listener(move |this, dragged: &DraggedThread, window, cx| {
+                    cx.stop_propagation();
+                    this.drop_thread(&dragged.id, &target, window.window_handle(), cx);
+                }))
+        } else {
+            row
+        };
         let icon = self.row_project_icon(thread, kind, cx);
         let theme = &self.theme;
         let title = div()

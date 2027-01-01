@@ -11,10 +11,10 @@ use ortres_client::store::{OlderSettled, Row, ShellSnapshot};
 use serde_json::{Value, json};
 
 use super::actions::{encode, has_local_changes, orphaned_worktree, worktree_name};
-use super::commands::{Op, top_of_pinned_order_key};
+use super::commands::{Op, can_reorder, plan_reorder, top_of_pinned_order_key};
 use super::list::{self, Dot, Entry, Settings, View, build, instance_name};
 use super::menu::{Pick, ThreadMenu, thread_entries};
-use super::model::Status;
+use super::model::{Section, Status};
 use super::*;
 use crate::data::{Data, EnvironmentTransport};
 use crate::live::commands::from_local;
@@ -485,6 +485,20 @@ fn payloads_match_the_web_commands() {
         Op::Unpin.payload("t"),
         json!({ "type": "thread.unpin", "threadId": "t" })
     );
+    assert_eq!(
+        Op::ReorderPin {
+            order_key: "m".to_owned(),
+        }
+        .payload("t"),
+        json!({ "type": "thread.pin.reorder", "threadId": "t", "orderKey": "m" })
+    );
+    assert_eq!(
+        Op::ReorderActive {
+            order_key: "m".to_owned(),
+        }
+        .payload("t"),
+        json!({ "type": "thread.active.reorder", "threadId": "t", "orderKey": "m" })
+    );
     assert_eq!(Op::Archive.payload("t")["type"], "thread.archive");
     let rename = Op::Rename {
         title: "New".to_owned(),
@@ -493,6 +507,31 @@ fn payloads_match_the_web_commands() {
         rename.payload("t"),
         json!({ "type": "thread.metadata.update", "threadId": "t", "title": "New" })
     );
+}
+
+#[test]
+fn a_drop_between_two_rows_gets_a_key_between_them() {
+    let ordered: Vec<String> = ["a", "b", "c"].map(str::to_owned).to_vec();
+    let keys = [
+        ("a".to_owned(), Some("f".to_owned())),
+        ("b".to_owned(), Some("t".to_owned())),
+        ("c".to_owned(), Some("z".to_owned())),
+    ];
+    let assignments = plan_reorder(&ordered, &keys, "c", "b");
+    assert_eq!(assignments.len(), 1);
+    assert_eq!(assignments[0].id, "c");
+    assert!(assignments[0].order_key.as_str() > "f");
+    assert!(assignments[0].order_key.as_str() < "t");
+
+    // Search shows matches in rank order; folders' Active rows and the Working shelf are time-ordered.
+    assert!(!can_reorder(Section::Pinned, true, true, false));
+    assert!(!can_reorder(Section::Active, true, true, false));
+    assert!(can_reorder(Section::Pinned, false, true, false));
+    assert!(can_reorder(Section::Pinned, false, false, false));
+    assert!(can_reorder(Section::Active, false, true, false));
+    assert!(!can_reorder(Section::Active, false, false, false));
+    assert!(!can_reorder(Section::Active, false, true, true));
+    assert!(!can_reorder(Section::Settled, false, true, false));
 }
 
 fn with_older(mut snapshot: ShellSnapshot, counts: &[(&str, u64)]) -> ShellSnapshot {

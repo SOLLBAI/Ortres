@@ -14,8 +14,8 @@ use ortres_shared::project_settings::resolve_worktree_cleanup;
 use ortres_shared::thread_links::{ScopedThreadRef, hosted_thread_link};
 use serde_json::{Value, json};
 
-use super::commands::{Op, top_of_pinned_order_key};
-use super::list::Entry as Listed;
+use super::commands::{Op, can_reorder, plan_reorder, top_of_pinned_order_key};
+use super::list::{Entry as Listed, Kind};
 use super::menu::{BulkMenu, Entry, Pick, ThreadMenu, bulk_entries, thread_entries};
 use super::model::{self, Section, field};
 use super::{Rename, SidebarView, Undo, groups, snooze, strings};
@@ -108,7 +108,7 @@ impl SidebarView {
         self.fixed_time || holds(cx, ORCHESTRATION_OPERATE)
     }
 
-    fn capability(&self, name: &str) -> bool {
+    pub(super) fn capability(&self, name: &str) -> bool {
         let capabilities = self.config.as_ref().and_then(|config| {
             config
                 .get("environment")?
@@ -634,6 +634,90 @@ impl SidebarView {
             let handle = window.window_handle();
             let _ = view.update(cx, |this, cx| this.send(&id, op.clone(), handle, cx));
         });
+    }
+
+    /// Drops `moved_id` onto `over_id` in the pinned or active section and writes the new order
+    /// keys. Search results, folders' active rows and the Working shelf do not reorder.
+    pub(super) fn drop_thread(
+        &mut self,
+        moved_id: &str,
+        over_id: &str,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        if moved_id == over_id || !self.can_operate(cx) {
+            return;
+        }
+        let searching = !self.query(cx).is_empty();
+        let working_shelf = self.preference("sidebarWorkingShelfEnabled", true);
+        let section_of = |id: &str| {
+            self.list.entries.iter().find_map(|entry| match entry {
+                Listed::Thread { row, kind, .. }
+                    if row.id.as_str() == id && *kind == Kind::Card =>
+                {
+                    Some(row.section)
+                }
+                _ => None,
+            })
+        };
+        let Some(section) = section_of(moved_id) else {
+            return;
+        };
+        if !can_reorder(section, searching, self.settings.flat, working_shelf) {
+            return;
+        }
+        let capability = match section {
+            Section::Pinned => "threadPinReorder",
+            Section::Active => "threadActiveReorder",
+            Section::Snoozed | Section::Settled => return,
+        };
+        if !self.capability(capability) {
+            return;
+        }
+        let ordered: Vec<String> = self
+            .list
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Listed::Thread { row, kind, .. }
+                    if row.section == section && *kind == Kind::Card =>
+                {
+                    Some(row.id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        if !ordered.iter().any(|id| id.as_str() == over_id) {
+            return;
+        }
+        let key_field = match section {
+            Section::Pinned => "pinOrderKey",
+            Section::Active => "activeOrderKey",
+            Section::Snoozed | Section::Settled => return,
+        };
+        let assignments = {
+            let Some(snapshot) = self.snapshot() else {
+                return;
+            };
+            let keys: Vec<(String, Option<String>)> = snapshot
+                .threads
+                .iter()
+                .map(|row| (row.id().to_owned(), row.str(key_field).map(str::to_owned)))
+                .collect();
+            plan_reorder(&ordered, &keys, moved_id, over_id)
+        };
+        for assignment in assignments {
+            let op = match section {
+                Section::Pinned => Op::ReorderPin {
+                    order_key: assignment.order_key,
+                },
+                Section::Active => Op::ReorderActive {
+                    order_key: assignment.order_key,
+                },
+                Section::Snoozed | Section::Settled => return,
+            };
+            self.send(&assignment.id, op, window, cx);
+        }
     }
 
     /// Sends one change, and offers to take it back once the server has it.
