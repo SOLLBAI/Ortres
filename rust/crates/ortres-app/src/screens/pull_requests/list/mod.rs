@@ -7,7 +7,7 @@ pub mod strings;
 mod tests;
 mod views;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,6 +19,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use self::views::Views;
+use super::code;
 use super::detail::model::{
     ChecksState, Reference, Target, host_label, readable_failure, relative_time,
 };
@@ -36,7 +37,7 @@ use crate::ui::{
     Alert, AlertVariant, Button, ButtonSize, ButtonVariant, Empty, EmptyMediaVariant, Failed,
     IconButton, InputField, InputSize,
 };
-use model::{Answer, Entry, MAX_PAGE, PAGE, Role as GroupRole, Search, Sort};
+use model::{Answer, Count, Entry, MAX_PAGE, PAGE, Quick, Role as GroupRole, Search, Sort};
 use parts::{Chip, Choice, Filter, Pick, Project, RowLines};
 use strings as copy;
 
@@ -47,8 +48,8 @@ const LIST: &str = "pullRequests.list";
 const STATS: &str = "pullRequests.listStats";
 /// The most pull requests one `listStats` takes.
 const STATS_LIMIT: usize = 500;
-/// The project and the order, which come back on the next visit; a remembered filter would hide
-/// new work without saying so (`pullRequestListPreferences.ts`).
+/// The project, the order and the quick filter, which come back on the next visit. A filter of the
+/// menu does not: it would hide new work without saying so (`pullRequestListPreferences.ts`).
 const PREFERENCE: &str = "t3.pullRequests.preferences";
 
 impl Search {
@@ -69,12 +70,16 @@ impl Search {
                     .is_none_or(|known| known.iter().any(|it| it.id == *id))
             });
             search.sort = Sort::parse(held["sort"].as_str().unwrap_or_default());
+            if let Some(quick) = held["quick"].as_str().and_then(Quick::parse) {
+                quick.apply(&mut search);
+            }
         }
         search
     }
 
     fn remember(&self, cx: &mut App) {
-        let held = json!({ "projectId": self.project, "sort": self.sort.name() });
+        let quick = Quick::of(self).unwrap_or(Quick::All).name();
+        let held = json!({ "projectId": self.project, "sort": self.sort.name(), "quick": quick });
         // Without the file the list only opens on everything next time.
         let _ = live::save_preferences(cx, &[(PREFERENCE, held)]);
     }
@@ -87,8 +92,11 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
     let theme = shell.theme().clone();
     let search = Search::opening(shell.route(), cx);
     let key = format!("{SCREEN_ID}:{}", shell.route().search());
+    let remembered = shell.route().search().is_empty() && Quick::of(&search) != Some(Quick::All);
     shell.kept_view(key, window, cx, |window, cx| {
-        PullRequestList::live(theme, search, window, cx)
+        let mut list = PullRequestList::live(theme, search, window, cx);
+        list.remembered = remembered;
+        list
     })
 }
 
@@ -115,6 +123,11 @@ pub struct PullRequestList {
     epoch: u64,
     authored: Vec<Entry>,
     reviewing: Vec<Entry>,
+    counts: HashMap<Quick, Count>,
+    /// The filter came from the last visit, and gives way to everything when it holds nothing.
+    remembered: bool,
+    /// How many comments of each pull request are kept on this computer only.
+    unsent: HashMap<String, usize>,
     /// Pull requests whose line counts were asked for.
     measured: HashSet<String>,
     /// What the footer says while more rows are on their way.
@@ -127,6 +140,7 @@ pub struct PullRequestList {
     /// The pull request open beside the list, and whether the panel shows it.
     detail: Option<Entity<PullRequestScreen>>,
     detail_shown: bool,
+    detail_changes: Option<Subscription>,
     /// The page was left and is only kept, so it does not ask on a timer.
     away: bool,
     fixed_now: Option<i64>,
@@ -164,6 +178,9 @@ impl PullRequestList {
             epoch: 0,
             authored: Vec::new(),
             reviewing: Vec::new(),
+            counts: HashMap::new(),
+            remembered: false,
+            unsent: HashMap::new(),
             measured: HashSet::new(),
             loading_more: None,
             refreshing: false,
@@ -173,6 +190,7 @@ impl PullRequestList {
             views: Views::default(),
             detail: None,
             detail_shown: false,
+            detail_changes: None,
             away: false,
             fixed_now: None,
             live: None,
@@ -248,8 +266,19 @@ impl PullRequestList {
         if self.search == before {
             return;
         }
-        if (&before.project, before.sort) != (&self.search.project, self.search.sort) {
+        let kept = |it: &Search| (it.project.clone(), it.sort, Quick::of(it));
+        // What gives way to everything by itself stays the last choice.
+        if !std::mem::take(&mut self.remembered) && kept(&before) != kept(&self.search) {
             self.search.remember(cx);
+        }
+        let without_quick = |it: &Search| {
+            let mut it = it.clone();
+            it.sort = Sort::default();
+            Quick::All.apply(&mut it);
+            it
+        };
+        if without_quick(&before) != without_quick(&self.search) {
+            self.counts.clear();
         }
         let sort_only = Search {
             sort: before.sort,
@@ -285,6 +314,15 @@ impl PullRequestList {
             if this.list.finish(turn, result) {
                 this.refreshing = false;
                 this.loading_more = None;
+                if answered && this.remembered {
+                    let empty = (this.list.value.as_ref())
+                        .is_some_and(|it| it.entries.is_empty() && !it.has_more());
+                    if empty {
+                        this.change(cx, |search| Quick::All.apply(search));
+                        return;
+                    }
+                    this.remembered = false;
+                }
                 if answered {
                     this.load_partitions(cx);
                 }
@@ -318,7 +356,11 @@ impl PullRequestList {
                 }
                 match involvement {
                     "authored" => this.authored = answer.entries,
-                    _ => this.reviewing = answer.entries,
+                    _ => {
+                        let count = model::reviewing_count(&answer);
+                        this.counts.insert(Quick::NeedsMyReview, count);
+                        this.reviewing = answer.entries;
+                    }
                 }
                 this.arrived(cx);
             });
@@ -380,6 +422,11 @@ impl PullRequestList {
     }
 
     fn arrived(&mut self, cx: &mut Context<Self>) {
+        if let Some(answer) = &self.list.value {
+            self.counts
+                .extend(model::quick_counts(&self.search, answer));
+        }
+        self.unsent = code::unsent(cx);
         self.load_stats(cx);
         let wait = self
             .list
@@ -477,7 +524,7 @@ impl PullRequestList {
     }
 
     fn footer(&self, answer: &Answer) -> Option<Row> {
-        let more = answer.truncated || !answer.next_cursors.is_empty();
+        let more = answer.has_more();
         if let Some(text) = self.loading_more {
             Some(Row::Note(true, text))
         } else if more && answer.next_cursors.is_empty() && self.limit >= MAX_PAGE {
@@ -584,6 +631,7 @@ impl PullRequestList {
                         copy::CHANGES_REQUESTED,
                         AssetIcon::CircleX,
                     ),
+                    Choice::new("undecided", copy::NEEDS_REVIEW, AssetIcon::Eye),
                     Choice::new("review-required", copy::REVIEW_REQUIRED, AssetIcon::Eye),
                     Choice::new("none", copy::NO_REVIEWS, AssetIcon::CircleDashed),
                 ],
@@ -624,7 +672,12 @@ impl PullRequestList {
     }
 
     fn chips(&self, cx: &Context<Self>) -> Vec<Chip> {
-        let search = &self.search;
+        let mut search = self.search.clone();
+        // The quick filter in force is seen above the list.
+        if Quick::of(&search).is_some() {
+            Quick::All.apply(&mut search);
+        }
+        let search = &search;
         let mut chips = Vec::new();
         let mut add = |key: &str, label: String, off: Box<dyn Fn(&mut Search)>| {
             let remove = Self::pick(cx, move |search, _| off(search));
@@ -693,6 +746,7 @@ impl PullRequestList {
             let label = match review.as_str() {
                 "approved" => copy::APPROVED,
                 "changes-requested" => copy::CHANGES_REQUESTED,
+                "undecided" => copy::NEEDS_REVIEW,
                 "review-required" => copy::REVIEW_REQUIRED,
                 _ => copy::NO_REVIEWS,
             };
@@ -770,6 +824,35 @@ impl PullRequestList {
                     .aria_label(copy::SEARCH_LABEL),
             );
         parts::toolbar(field, buttons)
+    }
+
+    fn quick_filters(&self, cx: &mut Context<Self>) -> AnyElement {
+        let names_reviewers = (self.list.value.as_ref()).is_none_or(|it| it.names_reviewers());
+        let filters = Quick::ALL
+            .iter()
+            .filter(|(_, quick)| *quick != Quick::NeedsMyReview || names_reviewers)
+            .map(|(id, quick)| {
+                let name = match quick {
+                    Quick::All => copy::ALL,
+                    Quick::NeedsMyReview => copy::NEEDS_MY_REVIEW,
+                    Quick::NeedsReview => copy::NEEDS_REVIEW,
+                    Quick::ChangesRequested => copy::CHANGES_REQUESTED,
+                    Quick::Approved => copy::APPROVED,
+                    Quick::Mine => copy::MINE,
+                };
+                (
+                    *id,
+                    model::count_label(name, self.counts.get(quick).copied()),
+                )
+            })
+            .collect();
+        let current = Quick::of(&self.search).map(Quick::name);
+        let pick = Self::pick(cx, |search, id| {
+            if let Some(quick) = Quick::parse(id) {
+                quick.apply(search);
+            }
+        });
+        parts::quick_filters(filters, current, pick)
     }
 
     fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -869,6 +952,27 @@ impl PullRequestList {
             .description(copy::NOTHING_MATCHES_DESCRIPTION)
             .action(actions.child(clear).child(again))
             .into_any_element();
+        }
+        let quick = Quick::of(&self.search).filter(|quick| *quick != Quick::All);
+        let mut others = self.search.clone();
+        Quick::All.apply(&mut others);
+        if let Some(quick) = quick.filter(|_| others.cleared() == others) {
+            let title = match quick {
+                Quick::NeedsMyReview => copy::NOTHING_FOR_ME,
+                Quick::NeedsReview => copy::NOTHING_TO_REVIEW,
+                Quick::ChangesRequested => copy::NO_CHANGES_REQUESTED,
+                Quick::Approved => copy::NOTHING_APPROVED,
+                Quick::Mine | Quick::All => copy::NOTHING_MINE,
+            };
+            let all = Button::new("list-show-all")
+                .label(copy::SHOW_ALL)
+                .size(ButtonSize::Sm)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.change(cx, |search| Quick::All.apply(search));
+                }));
+            return empty("list-empty-quick", title.to_owned())
+                .action(actions.child(all).child(again))
+                .into_any_element();
         }
         let filtered = self.search.cleared() != self.search;
         let project = self.project_title();
@@ -1030,6 +1134,15 @@ impl PullRequestList {
         }
 
         let mut meta = Vec::new();
+        if let Some(count) = self.unsent.get(&code::review_key(&reference(entry))) {
+            meta.push(
+                div()
+                    .flex_none()
+                    .text_color(theme.colors.warning_foreground)
+                    .child(copy::comments_waiting(*count))
+                    .into_any_element(),
+            );
+        }
         if model::matched_elsewhere(entry, &self.search.text()) {
             meta.push(
                 div()
@@ -1100,7 +1213,18 @@ impl PullRequestList {
             return;
         };
         let theme = self.theme.clone();
-        self.detail = Some(cx.new(|cx| PullRequestScreen::live(theme, Some(target), cx)));
+        let detail = cx.new(|cx| PullRequestScreen::live(theme, Some(target), cx));
+        self.detail_changes = Some(cx.observe(&detail, |this, detail, cx| {
+            let Some((key, count)) = detail.read(cx).unsent() else {
+                return;
+            };
+            if this.unsent.get(&key).copied().unwrap_or(0) != count {
+                this.unsent.insert(key, count);
+                this.unsent.retain(|_, count| *count > 0);
+                cx.notify();
+            }
+        }));
+        self.detail = Some(detail);
         self.detail_shown = true;
         cx.notify();
     }
@@ -1151,6 +1275,7 @@ impl Render for PullRequestList {
             .pt_6()
             .pb_4()
             .child(self.toolbar(cx))
+            .child(self.quick_filters(cx))
             .children(chips)
             .children(self.alert(cx));
         let toggle = IconButton::new("list-panel", Icon::new(AssetIcon::PanelRight))

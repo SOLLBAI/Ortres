@@ -57,7 +57,8 @@
                         "approved",
                         "changes-requested",
                         "review-required",
-                        "none"
+                        "none",
+                        "undecided"
                       ]
                     },
                     {

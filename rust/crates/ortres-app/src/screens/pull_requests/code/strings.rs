@@ -38,6 +38,31 @@ pub const NO_CHANGES_IN_COMMIT: &str = "This commit has no file changes.";
 pub const NOT_ON_DIFF: &str = "Conversations not on the current diff";
 pub const NOT_ON_LOADED_DIFF: &str = "Conversations not on the diff loaded so far";
 pub const ADD_TO_REVIEW: &str = "Add to review";
+pub const COMMENT_NOW: &str = "Comment now";
+pub const SENDING: &str = "Sending…";
+pub const UNSURE: &str = "No answer from the host. Checking whether it has this comment…";
+pub const COMMENT_POSTED: &str = "Comment posted";
+pub const COMMENT_NOT_POSTED: &str = "Comment not posted";
+pub const COMMENT_REFUSED: &str = "The host did not take the comment.";
+pub const SUBMIT_REVIEW: &str = "Submit review";
+pub const DISCARD_ALL: &str = "Discard";
+pub const DISCARD_TITLE: &str = "Discard the comments that are not sent?";
+pub const DISCARD_NOTE: &str = "They are only on this computer, and cannot be brought back.";
+pub const CANCEL: &str = "Cancel";
+pub const READING_PULL_REQUEST: &str = "Reading the pull request…";
+pub const NOT_IN_PULL_REQUEST: &str = "These lines are not part of the pull request.";
+pub const MAY_NOT_COMMENT: &str = "You cannot comment on lines of this pull request.";
+pub const POST_TO_PULL_REQUEST: &str = "Post to pull request";
+pub const KEPT_AS_PENDING: &str = "{reason} The text is kept with the pull request.";
+
+pub fn not_on_host(count: usize, host: &str) -> String {
+    if count == 1 {
+        format!("1 comment is not on {host} yet")
+    } else {
+        format!("{count} comments are not on {host} yet")
+    }
+}
+
 pub const PENDING: &str = "Pending. Sent when you submit the review";
 pub const DISCARD: &str = "Discard this comment";
 pub const RATE_LIMIT_TITLE: &str = "{host} rate limit reached";

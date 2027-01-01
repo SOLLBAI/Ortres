@@ -40,7 +40,14 @@ const PullRequestQualifierValues = Schema.Array(PullRequestQualifierValue).check
 export const PullRequestListFilters = Schema.Struct({
   draft: Schema.optional(Schema.Literals(["only", "hide"])),
   review: Schema.optional(
-    Schema.Literals(["approved", "changes-requested", "review-required", "none"]),
+    Schema.Literals([
+      "approved",
+      "changes-requested",
+      "review-required",
+      "none",
+      // Neither approved nor sent back, whether or not the host requires a review.
+      "undecided",
+    ]),
   ),
   checks: Schema.optional(Schema.Literals(["passing", "failing"])),
   /** GitHub label qualifiers: every group must match; any name within a group suffices. */

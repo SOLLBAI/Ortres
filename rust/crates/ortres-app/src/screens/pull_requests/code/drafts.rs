@@ -1,12 +1,13 @@
 //! Comments that wait for their review, kept in a file beside the preferences so that they
 //! survive a restart (`pullRequestReviewStore.ts`).
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use ortres_shared::atomic_write::write_file_string_atomically;
 use serde_json::{Map, Value, json};
 
-use super::model::PendingComment;
+use super::model::{PendingComment, Progress};
 
 pub const FILE: &str = "pull-request-review-drafts.json";
 pub const SUMMARIES: &str = "pull-request-review-summaries.json";
@@ -43,15 +44,29 @@ pub fn load(path: &Path, key: &str) -> Vec<PendingComment> {
                 entry["place"].as_str()?,
                 entry["body"].as_str()?,
                 entry["payload"].as_object()?,
+                entry["sent"] == true,
             ))
         })
         .zip(1..)
-        .map(|((place, body, payload), id)| PendingComment {
+        .map(|((place, body, payload, sent), id)| PendingComment {
             id,
             place: place.to_owned(),
             body: body.to_owned(),
             payload: Value::Object(payload.clone()),
+            // The app ended before the host answered.
+            progress: if sent {
+                Progress::Unsure
+            } else {
+                Progress::Waiting
+            },
         })
+        .collect()
+}
+
+/// How many comments each pull request holds, by its [`key`].
+pub fn counts(path: &Path) -> HashMap<String, usize> {
+    let held = read(path).unwrap_or_default().into_iter();
+    held.filter_map(|(key, comments)| Some((key, comments.as_array()?.len())))
         .collect()
 }
 
@@ -72,7 +87,13 @@ pub fn store_summary(path: &Path, key: &str, summary: &str) -> std::io::Result<(
 /// A file that cannot be read is left as it is.
 pub fn store(path: &Path, key: &str, comments: &[PendingComment]) -> std::io::Result<()> {
     let entries = comments.iter().map(|comment| {
-        json!({ "place": comment.place, "body": comment.body, "payload": comment.payload })
+        let sent = comment.progress != Progress::Waiting;
+        json!({
+            "place": comment.place,
+            "body": comment.body,
+            "payload": comment.payload,
+            "sent": sent,
+        })
     });
     let held = (!comments.is_empty()).then(|| entries.collect());
     change(path, key, held)

@@ -199,7 +199,13 @@ const FILTERS: &[Field] = &[
     optional("review", |value| {
         literal(
             value,
-            &["approved", "changes-requested", "review-required", "none"],
+            &[
+                "approved",
+                "changes-requested",
+                "review-required",
+                "none",
+                "undecided",
+            ],
         )
     }),
     optional("checks", |value| literal(value, &["passing", "failing"])),

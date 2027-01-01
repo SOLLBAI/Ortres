@@ -19,6 +19,19 @@ pub const APPROVED: &str = "Approved";
 pub const CHANGES_REQUESTED: &str = "Changes requested";
 pub const REVIEW_REQUIRED: &str = "Review required";
 pub const NO_REVIEWS: &str = "No reviews";
+pub const QUICK_FILTERS: &str = "Quick filters";
+pub const NEEDS_MY_REVIEW: &str = "Needs my review";
+pub const NEEDS_REVIEW: &str = "Needs review";
+pub const SHOW_ALL: &str = "Show all";
+pub const NOTHING_FOR_ME: &str = "Nothing needs your review";
+pub const NOTHING_TO_REVIEW: &str = "Nothing waits for a review";
+pub const NO_CHANGES_REQUESTED: &str = "No changes are requested";
+pub const NOTHING_APPROVED: &str = "Nothing is approved yet";
+pub const NOTHING_MINE: &str = "You have no open pull requests";
+
+pub fn comments_waiting(count: usize) -> String {
+    format!("{count} not sent")
+}
 pub const CHECKS: &str = "Checks";
 pub const PASSING: &str = "Passing";
 pub const FAILING: &str = "Failing";

@@ -12,6 +12,7 @@ use serde_json::json;
 use super::strings as copy;
 use super::textarea::{MarkdownTextarea, TextStart, TextareaChange};
 use crate::live;
+use crate::screens::pull_requests::code::model::{PendingComment, Progress};
 use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::pull_requests::detail::model::{Detail, readable_failure};
 use crate::ui::select::{SelectList, SelectState, select_state};
@@ -248,7 +249,8 @@ impl PullRequestScreen {
         };
         let verdict = composer.verdict;
         let provider = self.detail.value.as_ref().map_or("", |it| &it.provider);
-        let comments = &self.code.pending;
+        let waiting = |comment: &&PendingComment| comment.progress == Progress::Waiting;
+        let comments: Vec<_> = self.code.pending.iter().filter(waiting).collect();
         let body = composer.summary.read(cx).value(cx);
         if composer.submitting || !can_submit(verdict, provider, &body, comments.len()) {
             return;
@@ -541,7 +543,7 @@ impl PullRequestScreen {
                 composer.verdict,
                 provider,
                 &summary,
-                self.code.pending.len(),
+                self.waiting_comments().count(),
             );
         div()
             .flex()

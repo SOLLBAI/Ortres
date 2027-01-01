@@ -390,6 +390,9 @@ impl PullRequestScreen {
                     if let Some(activity) = &this.activity.value {
                         this.conversations = Arc::new(conversations(activity));
                     }
+                    if this.activity.error.is_none() {
+                        this.settle_unsure(cx);
+                    }
                     this.comments.settle_reactions();
                     this.changed(cx);
                 }
@@ -802,11 +805,13 @@ impl Render for PullRequestScreen {
                     .border_color(self.theme.colors.border)
                     .child(self.header(&detail, window, cx))
                     .children(self.new_commits(&detail, cx))
+                    .children(self.unsent_bar(&detail, cx))
                     .child(self.tab_bar(&detail, cx)),
             )
             .child(div().relative().flex_1().min_h_0().child(body))
             .children(self.composer(&detail, window, cx))
             .children(self.action_dialogs(&detail, cx))
+            .children(self.discard_dialog(cx))
             .children(has_toasts.then(|| div().absolute().bottom_4().right_4().child(toasts)))
             .into_any_element()
     }
