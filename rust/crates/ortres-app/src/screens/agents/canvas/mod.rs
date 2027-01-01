@@ -2,6 +2,7 @@
 //! page.
 
 pub mod board;
+pub(super) mod chat_preview;
 pub mod designer;
 mod geometry;
 mod mermaid;

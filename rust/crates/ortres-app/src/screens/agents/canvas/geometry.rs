@@ -34,11 +34,11 @@ pub struct Rect {
 }
 
 impl Rect {
-    fn right(self) -> f32 {
+    pub(super) fn right(self) -> f32 {
         self.x + self.width
     }
 
-    fn bottom(self) -> f32 {
+    pub(super) fn bottom(self) -> f32 {
         self.y + self.height
     }
 
@@ -62,7 +62,7 @@ impl Rect {
         (self.x..=self.right()).contains(&spot.0) && (self.y..=self.bottom()).contains(&spot.1)
     }
 
-    fn around(rects: impl IntoIterator<Item = Self>) -> Option<Self> {
+    pub(super) fn around(rects: impl IntoIterator<Item = Self>) -> Option<Self> {
         rects.into_iter().reduce(|a, b| {
             let (x, y) = (a.x.min(b.x), a.y.min(b.y));
             Self {

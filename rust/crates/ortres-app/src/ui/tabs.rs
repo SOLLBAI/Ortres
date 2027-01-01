@@ -302,7 +302,7 @@ impl RenderOnce for SegmentedTabs {
                         .child(badge),
                 );
             }
-            list = list.child(button);
+            list = list.child(button.test_support());
         }
         div()
             .flex()

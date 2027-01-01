@@ -77,6 +77,46 @@ fn the_way_to_the_first_message_hides_no_message(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_team_reply_opens_its_workflow_in_design_and_can_show_its_code(cx: &mut TestAppContext) {
+    let (opened, cx) = open(
+        |doc| {
+            doc["messages"]["team-shop"] = json!([{
+                "id": "proposed-workflow",
+                "role": "agent",
+                "senderId": "mia",
+                "at": "2027-01-01T10:00:00.000Z",
+                "text": "Proposed workflow:\n\n```mermaid\nflowchart LR\n  mia[Maker] -->|delegates| leo[Reviewer]\n  %% prompt leo: Check results before reporting.\n```",
+            }]);
+        },
+        cx,
+    );
+    let before = opened
+        .workspace
+        .read_with(cx, |workspace, _| workspace.doc().clone());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let _ = window.find("workflow-node-mia").bounds();
+        let _ = window.find("workflow-node-leo").bounds();
+        window.click("team-workflow-display-1", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let _ = window.find("team-workflow-code").bounds();
+        window.click("team-workflow-display-0", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let _ = window.find("workflow-canvas").bounds();
+    });
+    opened
+        .workspace
+        .read_with(cx, |workspace, _| assert_eq!(workspace.doc(), &before));
+}
+
+#[gpui_kit::test]
 fn a_message_waits_for_the_manager(cx: &mut TestAppContext) {
     let (opened, cx) = open(|_| {}, cx);
     write(&opened.chat, "Ship it", cx);

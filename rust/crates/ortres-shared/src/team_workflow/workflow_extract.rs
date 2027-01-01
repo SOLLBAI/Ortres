@@ -46,6 +46,17 @@ pub fn layout_workflow_nodes(
     links: &[WorkflowLink],
     origin: Option<(i32, i32)>,
 ) -> HashMap<String, (i32, i32)> {
+    layout_workflow_nodes_with_rows(node_ids, links, origin, WORKFLOW_MAX_ROWS_PER_COLUMN)
+}
+
+/// Uses the same layered layout with a caller-selected fan-out per column.
+pub fn layout_workflow_nodes_with_rows(
+    node_ids: &[String],
+    links: &[WorkflowLink],
+    origin: Option<(i32, i32)>,
+    rows_per_column: usize,
+) -> HashMap<String, (i32, i32)> {
+    let rows_per_column = rows_per_column.max(1);
     let (ox, oy) = origin.unwrap_or((80, 80));
     let mut level: HashMap<String, usize> = node_ids.iter().map(|id| (id.clone(), 0)).collect();
     for _ in 0..node_ids.len() {
@@ -79,7 +90,7 @@ pub fn layout_workflow_nodes(
     for col in sorted_cols {
         level_start.insert(col, next_column);
         let count = per_level[&col];
-        next_column += count.div_ceil(WORKFLOW_MAX_ROWS_PER_COLUMN);
+        next_column += count.div_ceil(rows_per_column);
     }
     let mut rows: BTreeMap<usize, usize> = BTreeMap::new();
     let mut positions: HashMap<String, (i32, i32)> = HashMap::new();
@@ -87,13 +98,12 @@ pub fn layout_workflow_nodes(
         let col = *level.get(id).unwrap_or(&0);
         let idx = *rows.get(&col).unwrap_or(&0);
         rows.insert(col, idx + 1);
-        let visual_col =
-            level_start.get(&col).cloned().unwrap_or(col) + idx / WORKFLOW_MAX_ROWS_PER_COLUMN;
+        let visual_col = level_start.get(&col).cloned().unwrap_or(col) + idx / rows_per_column;
         positions.insert(
             id.clone(),
             (
                 ox + visual_col as i32 * 300,
-                oy + (idx % WORKFLOW_MAX_ROWS_PER_COLUMN) as i32 * 170,
+                oy + (idx % rows_per_column) as i32 * 170,
             ),
         );
     }
