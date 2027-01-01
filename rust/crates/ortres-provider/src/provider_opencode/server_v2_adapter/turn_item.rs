@@ -15,7 +15,7 @@ use super::{
     TurnRetry, TurnUsage, WorkStatus, now_iso, within,
 };
 use crate::adapter_event::{
-    OrchestrationV2ProviderFailure, OrchestrationV2ProviderFailureClass,
+    CommandOutputDelta, OrchestrationV2ProviderFailure, OrchestrationV2ProviderFailureClass,
     OrchestrationV2ProviderRetry, ProviderAdapterV2Event, ProviderTurnUpdated, SubagentUpdated,
     TurnItemUpdated,
 };
@@ -561,6 +561,25 @@ impl OpenCode2Session {
             }));
         }
         shell.fields().published = true;
+    }
+
+    /// Publishes only the new bytes a poll read; the full output waits for the shell to end.
+    pub fn emit_shell_delta(&self, id: &str, chunk: &str) {
+        let Some(shell) = self.shell(id) else {
+            return;
+        };
+        let thread_id = shell
+            .state
+            .app_thread_id()
+            .unwrap_or_else(|| self.input.thread_id.clone());
+        self.emit(ProviderAdapterV2Event::CommandOutputDelta(
+            CommandOutputDelta {
+                driver: OPENCODE_PROVIDER.to_owned(),
+                thread_id,
+                item_id: derive::turn_item_from_provider_item(OPENCODE_PROVIDER, id),
+                chunk: chunk.to_owned(),
+            },
+        ));
     }
 }
 
