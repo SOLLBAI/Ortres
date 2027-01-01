@@ -16,6 +16,7 @@ use ortres_shared::server_settings::ServerSettings;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub mod checkpoint_scratch;
 pub mod files;
 #[cfg(test)]
 mod folder_report_tests;
