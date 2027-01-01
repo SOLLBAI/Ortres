@@ -39,7 +39,7 @@ pub const ANTIGRAVITY_DEFAULT_MODEL: &str = "antigravity-default";
 pub fn default_model_by_provider(driver: &str) -> Option<&'static str> {
     Some(match driver {
         "codex" => DEFAULT_MODEL,
-        "claudeAgent" => "claude-opus-5-5",
+        "claudeAgent" => "claude-opus-5-6",
         "cursor" => "auto",
         "grok" => "grok-build",
         "fx" | "kiro" | "muse" | "acpRegistry" | "pi" | "omp" => "default",
