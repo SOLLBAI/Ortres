@@ -1,13 +1,21 @@
 import { resolveUserMessagePresentation } from "@ortres/client-runtime/user-message";
 import {
   EnvironmentContextRecord,
+  type KnownComposerContextRecord,
   type OrchestrationMessageContext,
+  type ResponseContextRecord,
   ThreadContextRecord,
 } from "@ortres/contracts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
+  formatComposerContextReference,
 } from "@ortres/shared/composerContextReferences";
+import {
+  asKnownContextRecord,
+  isResponseContextRecord,
+  resolveUserMessageContext,
+} from "../../lib/composerContextRecords";
 import { Schema } from "effect";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
@@ -163,6 +171,71 @@ export function recallComposerMessage(
       environmentContexts: environmentRecords.filter((record) => referenced.has(record.contextId)),
     },
   };
+}
+
+export interface RewindComposerMessage {
+  readonly prompt: string;
+  readonly records: ReadonlyArray<KnownComposerContextRecord>;
+  readonly replyTo: ResponseContextRecord | null;
+}
+
+/** A rewound message's prompt with every context record and chip it carried. */
+export function rewindComposerMessage(
+  message: Pick<ComposerPromptHistoryMessage, "text" | "context">,
+): RewindComposerMessage {
+  const resolved = resolveUserMessageContext(message);
+  let prompt = resolved.text.trim();
+  if (prompt.startsWith(CLAUDE_ULTRATHINK_PREFIX)) {
+    prompt = prompt.slice(CLAUDE_ULTRATHINK_PREFIX.length);
+  }
+  const records = resolved.records
+    .map(asKnownContextRecord)
+    .filter((record): record is KnownComposerContextRecord => record !== undefined);
+  const replyTo =
+    records.find(
+      (record) =>
+        isResponseContextRecord(record) &&
+        collectComposerContextReferences(prompt).some(
+          (reference) => reference.contextId === record.contextId,
+        ),
+    ) ?? null;
+  if (replyTo !== null) {
+    for (const reference of collectComposerContextReferences(prompt).toReversed()) {
+      if (reference.contextId !== replyTo.contextId) continue;
+      let { start, end } = reference;
+      if (prompt[end] === " ") end += 1;
+      else if (prompt[start - 1] === " ") start -= 1;
+      prompt = prompt.slice(0, start) + prompt.slice(end);
+    }
+  }
+  const referenced = new Set(
+    collectComposerContextReferences(prompt).map((reference) => reference.contextId),
+  );
+  for (const record of records) {
+    if (
+      isResponseContextRecord(record) ||
+      record.kind === "image" ||
+      record.kind === "file" ||
+      referenced.has(record.contextId)
+    ) {
+      continue;
+    }
+    const chip = formatComposerContextReference({
+      kind: record.kind,
+      contextId: record.contextId,
+      label: record.label,
+    });
+    prompt = prompt.length > 0 ? `${prompt} ${chip}` : chip;
+    referenced.add(record.contextId);
+  }
+  prompt = prompt.trim();
+  if (
+    prompt === ATTACHMENT_ONLY_BOOTSTRAP_PROMPT ||
+    prompt.startsWith(PLAN_IMPLEMENTATION_PROMPT_PREFIX)
+  ) {
+    prompt = "";
+  }
+  return { prompt, records, replyTo };
 }
 
 export function buildComposerPromptHistoryEntries(

@@ -131,6 +131,19 @@ fn strip_trailing_legacy_context(prompt: &mut String) -> bool {
     true
 }
 
+/// `rewindComposerPrompt`: what a rewound message puts back, keeping every chip it carried.
+pub fn rewindable_composer_prompt(text: &str) -> String {
+    let text = js_trim(text);
+    let prompt = text.strip_prefix(CLAUDE_ULTRATHINK_PREFIX).unwrap_or(text);
+    let trimmed = js_trim(prompt);
+    if trimmed == ATTACHMENT_ONLY_BOOTSTRAP_PROMPT
+        || trimmed.starts_with(PLAN_IMPLEMENTATION_PROMPT_PREFIX)
+    {
+        return String::new();
+    }
+    trimmed.to_owned()
+}
+
 /// `recallableComposerPrompt`: what the user typed, without what sending added. `keeps` says
 /// which context records the box can hold; other references would name nothing.
 pub fn recallable_composer_prompt(text: &str, keeps: impl Fn(&str) -> bool) -> String {
