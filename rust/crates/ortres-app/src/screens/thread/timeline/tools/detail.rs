@@ -285,8 +285,9 @@ fn changes(item: &Row, workspace: Option<&str>, blocks: &mut Vec<Block>) {
     }
 }
 
-/// Whether [`blocks`] or [`output`] would show more than the row does, without making them.
-pub fn has_detail(item: &Row, tool: &Tool) -> bool {
+/// `turnItemHasDetail`: whether [`blocks`] or [`output`] has something to show, without making
+/// them. Words that the row says already count too, as the row may cut them off.
+pub fn has_detail(item: &Row) -> bool {
     let has_text = |key: &str| activity::text(item.get(key)).is_some();
     let is_filled = |key: &str| {
         item.get(key).is_some_and(|value| match value {
@@ -299,17 +300,23 @@ pub fn has_detail(item: &Row, tool: &Tool) -> bool {
     };
     let is_omitted = item.get("outputOmitted") == Some(&Value::Bool(true));
     match item.str("type").unwrap_or_default() {
-        "command_execution" => is_omitted || has_text("input") || has_text("output"),
+        "command_execution" => {
+            let code = item.get("exitCode").and_then(Value::as_i64);
+            is_omitted
+                || has_text("input")
+                || has_text("output")
+                || code.is_some_and(|code| code != 0)
+        }
         "file_change" => true,
         "file_search" => is_filled("results") || has_text("pattern"),
         "web_search" => is_filled("results") || is_filled("patterns"),
+        "dynamic_tool" if item.str("toolName") == Some("Skill") => {
+            let args = item.get("input").and_then(|input| input.get("args"));
+            is_omitted || activity::text(args).is_some()
+        }
         "dynamic_tool" => is_omitted || is_filled("input") || is_filled("output"),
-        "reasoning" => item
-            .str("text")
-            .is_some_and(|text| js_trim(text) != tool.label),
-        "approval_request" => item
-            .str("prompt")
-            .is_some_and(|text| !js_trim(text).is_empty() && js_trim(text) != tool.label),
+        "reasoning" => has_text("text"),
+        "approval_request" => has_text("prompt"),
         "user_input_request" => is_filled("questionAnswer") || is_filled("questions"),
         "notification" => has_text("detail"),
         "todo_list" => is_filled("steps"),

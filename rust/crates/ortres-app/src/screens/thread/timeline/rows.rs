@@ -777,7 +777,7 @@ impl Shown<'_> {
             source_thread_id,
             ..
         } = self.row;
-        let expands = tool_detail::has_detail(item, tool);
+        let expands = tool_detail::has_detail(item);
         let is_open = expands && (self.step.open || self.step.bare);
         let body = is_open.then(|| tool_detail::blocks(item, tool, workspace, i18n).into());
         let fetch = || tool_detail::fetch(source_thread_id, source_item_id, item);
@@ -785,6 +785,12 @@ impl Shown<'_> {
             key: entry_key(source_item_id),
             icon: tool.icon,
             label: match &self.step.title {
+                // Its words are below.
+                _ if is_open && item.str("type") == Some("reasoning") => i18n.t(if tool.active {
+                    msg("Thinking")
+                } else {
+                    msg("Thought")
+                }),
                 Some(title) => tool_labels::titled(item, title, i18n),
                 None if self.step.alone => tool.alone.clone(),
                 None => tool.label.clone(),
