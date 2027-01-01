@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-20T23:50:00Z",
+  "updatedAt": "2027-01-01T10:30:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -543,12 +543,12 @@
                 "options": [
                   {
                     "id": "200k",
-                    "label": "200k"
+                    "label": "200k",
+                    "isDefault": true
                   },
                   {
                     "id": "1m",
-                    "label": "1M",
-                    "isDefault": true
+                    "label": "1M"
                   }
                 ]
               }
