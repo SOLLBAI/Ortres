@@ -63,6 +63,7 @@ impl Engine<RemoteDefinition> for NodeEngine {
     fn build(
         &self,
         definitions: Vec<RemoteDefinition>,
+        _before: Option<Vec<RemoteDefinition>>,
     ) -> BoxFuture<'static, Result<Arc<dyn RunningEngine>, String>> {
         let ids: Vec<String> = definitions.iter().map(|one| one.id().to_owned()).collect();
         let registered = definitions

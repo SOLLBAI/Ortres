@@ -418,7 +418,11 @@ fn link_of(core: &Weak<Core>) -> EngineLinkCurrent {
 }
 
 /// `make`. Everything that can fail comes before anything is left running.
-async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<Core>> {
+async fn make(
+    options: EngineOptions,
+    registered: Vec<Registered>,
+    before_ids: Option<Vec<String>>,
+) -> Done<Arc<Core>> {
     let EngineOptions {
         sql,
         clock,
@@ -449,7 +453,6 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
         let tag = engine_tag(&one.name, one.version);
         handlers.insert(tag, one.definition.layer(services.clone()));
     }
-    // A schedule taken out and put back is new again: its first run is one interval away.
     let kept: Vec<String> = latest
         .iter()
         .flat_map(|&at| {
@@ -460,7 +463,24 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
                 .filter_map(|trigger| Some(format!("{}/{}", one.name, trigger.id()?)))
         })
         .collect();
-    store.triggers_keep(&kept).await?;
+    // A schedule taken out and put back is new again: its first run is one interval away. While a
+    // file is missing, a saved trigger may be its own, so only what ran before is known to be out.
+    match before_ids {
+        None => store.triggers_keep(&kept).await?,
+        Some(before) if !before.is_empty() => {
+            let current: HashSet<&String> = kept.iter().collect();
+            let out: HashSet<String> = before
+                .into_iter()
+                .filter(|id| !current.contains(id))
+                .collect();
+            if !out.is_empty() {
+                let saved = store.trigger_ids().await?;
+                let keep: Vec<String> = saved.into_iter().filter(|id| !out.contains(id)).collect();
+                store.triggers_keep(&keep).await?;
+            }
+        }
+        Some(_) => {}
+    }
     let mut hooks = Vec::new();
     for &at in latest {
         let one = &registered[at];
@@ -565,8 +585,25 @@ impl<D: Definition + EngineDefinition> Engine<D> for WorkflowEngine {
     fn build(
         &self,
         definitions: Vec<D>,
+        before: Option<Vec<D>>,
     ) -> BoxFuture<'static, Result<Arc<dyn RunningEngine>, String>> {
         let options = self.options.clone();
+        let before_ids = before.map(|definitions| {
+            let mut latest: HashMap<String, (f64, Vec<String>)> = HashMap::new();
+            for definition in definitions {
+                let name = definition.name().to_owned();
+                let version = definition.version();
+                if latest.get(&name).is_none_or(|(known, _)| version > *known) {
+                    let ids = (definition.triggers().into_iter())
+                        .filter_map(|trigger| trigger.id().map(|id| format!("{name}/{id}")))
+                        .collect();
+                    latest.insert(name, (version, ids));
+                }
+            }
+            (latest.into_values())
+                .flat_map(|(_, ids)| ids)
+                .collect::<Vec<_>>()
+        });
         let definitions = definitions
             .into_iter()
             .map(|definition| Registered {
@@ -576,7 +613,7 @@ impl<D: Definition + EngineDefinition> Engine<D> for WorkflowEngine {
             })
             .collect();
         async move {
-            let core = make(options, definitions)
+            let core = make(options, definitions, before_ids)
                 .await
                 .map_err(|fault| text(&Cause::die(fault.message())))?;
             Ok(Arc::new(Built { core }) as Arc<dyn RunningEngine>)
