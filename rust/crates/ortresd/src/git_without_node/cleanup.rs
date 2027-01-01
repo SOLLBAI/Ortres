@@ -28,6 +28,10 @@ impl Server {
             "worktreesDir": path_join(base, "worktrees"),
             "browserArtifactsDir": path_join(&state, "browser-artifacts"),
             "logsDir": path_join(&state, "logs"),
+            "providerEventLogPath": path_join(
+                &path_join(&path_join(&state, "logs"), "provider"),
+                "events.log",
+            ),
             "homeDirectory": self.inputs.home,
         })
     }

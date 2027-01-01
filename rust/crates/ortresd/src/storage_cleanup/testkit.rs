@@ -590,6 +590,7 @@ pub async fn fixture_with(policy: Value) -> Fixture {
         worktrees_dir: worktrees_dir.clone(),
         browser_artifacts_dir: below("home/browser-artifacts"),
         logs_dir: below("home/logs"),
+        provider_event_log_path: below("home/logs/provider/events.log"),
         home_directory: below("home"),
     };
     for directory in [&repo, &worktrees_dir, &config.state_dir] {

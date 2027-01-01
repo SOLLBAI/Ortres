@@ -1,5 +1,6 @@
 //! Expired browser artifacts and rotated logs.
 
+use std::collections::HashSet;
 use std::fs;
 
 use futures::future::BoxFuture;
@@ -9,8 +10,9 @@ use super::git_checks::{exists, real_path};
 use super::inputs::StorageCleanupInputs;
 use super::measure::OnReadDirectory;
 use super::measure::modified_millis;
-use super::{CleanupError, DAY_MS, inside};
+use super::{CleanupError, DAY_MS, inside, path_key};
 use crate::project::project_service::blocking;
+use crate::provider::event_ndjson_logger::{provider_log_prefix, provider_thread_log_path};
 use crate::worktrees_directory::{basename, dirname, join};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -19,12 +21,73 @@ pub struct Removed {
     pub bytes: u64,
 }
 
+/// Per-thread provider event logs that retention may remove even without a rotated suffix: logs of
+/// deleted threads, and logs no thread owns. A live thread's log stays.
+#[derive(Debug, Clone, Default)]
+pub struct ProviderLogFiles {
+    provider_path: String,
+    provider_dir: String,
+    prefix: String,
+    live: HashSet<String>,
+    deleted: HashSet<String>,
+}
+
+impl ProviderLogFiles {
+    pub fn new(provider_event_log_path: &str, threads: &[(String, bool)]) -> Self {
+        let provider_path = path_key(provider_event_log_path);
+        let provider_dir = path_key(&dirname(provider_event_log_path));
+        let prefix = provider_log_prefix(provider_event_log_path);
+        let live: HashSet<String> = threads
+            .iter()
+            .filter(|(_, deleted)| !deleted)
+            .map(|(thread_id, _)| {
+                path_key(&provider_thread_log_path(
+                    provider_event_log_path,
+                    thread_id,
+                ))
+            })
+            .collect();
+        let deleted: HashSet<String> = threads
+            .iter()
+            .filter(|(_, deleted)| *deleted)
+            .map(|(thread_id, _)| {
+                path_key(&provider_thread_log_path(
+                    provider_event_log_path,
+                    thread_id,
+                ))
+            })
+            .filter(|path| !live.contains(path))
+            .collect();
+        Self {
+            provider_path,
+            provider_dir,
+            prefix,
+            live,
+            deleted,
+        }
+    }
+
+    fn is_deletable_base(&self, target: &str, name: &str) -> bool {
+        let key = path_key(target);
+        if self.deleted.contains(&key) {
+            return true;
+        }
+        if self.live.contains(&key) || key == self.provider_path {
+            return false;
+        }
+        path_key(&dirname(target)) == self.provider_dir
+            && name.starts_with(&self.prefix)
+            && name.ends_with(".log")
+    }
+}
+
 struct Visit<'a> {
     inputs: &'a dyn StorageCleanupInputs,
     root: String,
     days: i64,
     now: i64,
     rotated_logs: bool,
+    provider_logs: Option<&'a ProviderLogFiles>,
     on_read_directory: Option<OnReadDirectory>,
 }
 
@@ -78,7 +141,11 @@ impl Visit<'_> {
                 if metadata.is_dir() && self.rotated_logs {
                     self.directory(target, removed).await?;
                 } else if metadata.is_file()
-                    && (!self.rotated_logs || is_rotated_log(&name))
+                    && (!self.rotated_logs
+                        || is_rotated_log(&name)
+                        || self
+                            .provider_logs
+                            .is_some_and(|logs| logs.is_deletable_base(&target, &name)))
                     && modified_millis(&metadata)
                         .is_some_and(|modified| modified < self.now - self.days * DAY_MS)
                 {
@@ -111,6 +178,7 @@ pub async fn clean_files(
     days: Option<i64>,
     now: i64,
     rotated_logs: bool,
+    provider_logs: Option<&ProviderLogFiles>,
     removed: &mut Removed,
     on_read_directory: Option<OnReadDirectory>,
 ) -> Result<(), CleanupError> {
@@ -132,6 +200,7 @@ pub async fn clean_files(
         days,
         now,
         rotated_logs,
+        provider_logs,
         on_read_directory,
     };
     visit.directory(real_root, removed).await
