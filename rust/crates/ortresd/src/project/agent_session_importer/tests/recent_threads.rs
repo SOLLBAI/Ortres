@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::super::AgentSessionImportError;
 use super::super::inputs::{AgentSessionRecentThread, HistoryRole, ScanOperation, SessionWorktree};
 use super::super::recent_threads::decode_imported_transcript_payload;
-use super::fakes::Gate;
+use super::fakes::{FakeScanner, Gate};
 use super::fixture::*;
 use crate::project::project_service::test_fixture::Fixture;
 
@@ -28,7 +28,7 @@ fn imported_transcripts(runtime: &ProviderSessionRuntime) -> Vec<AgentSessionImp
 }
 
 #[tokio::test]
-async fn ignores_owned_sessions_including_archived_and_deleted_threads_but_imports_other_instances_and_unowned_sessions()
+async fn ignores_owned_sessions_including_archived_threads_but_imports_deleted_owners_other_instances_and_unowned_sessions()
  {
     let fixture = Fixture::new();
     let active = candidate(CODEX, "active", "codex");
@@ -77,8 +77,8 @@ async fn ignores_owned_sessions_including_archived_and_deleted_threads_but_impor
         .to_vec(),
     );
 
-    assert_eq!(importer.imported().await, counts(3, 0));
-    for source in [&active, &archived, &deleted, &owned_pi] {
+    assert_eq!(importer.imported().await, counts(4, 0));
+    for source in [&active, &archived, &owned_pi] {
         let thread_id = import_id(source);
         assert_no_thread(&fixture, &thread_id).await;
         assert_eq!(events(&fixture, &thread_id).await, Vec::<Vec<Value>>::new());
@@ -93,12 +93,13 @@ async fn ignores_owned_sessions_including_archived_and_deleted_threads_but_impor
     assert_eq!(
         published_threads(&importer),
         BTreeSet::from([
+            import_id(&deleted),
             import_id(&other_instance),
             import_id(&unowned),
             import_id(&unowned_pi),
         ])
     );
-    for source in [&other_instance, &unowned, &unowned_pi] {
+    for source in [&deleted, &other_instance, &unowned, &unowned_pi] {
         let thread_id = import_id(source);
         let stored = records(
             &fixture,
@@ -168,6 +169,60 @@ async fn ignores_owned_sessions_including_archived_and_deleted_threads_but_impor
             std::slice::from_ref(&source.source)
         );
     }
+}
+
+#[tokio::test]
+async fn brings_back_a_deleted_import_with_its_continued_transcript() {
+    let fixture = Fixture::new();
+    let first = candidate(CODEX, "deleted-reimport", "codex");
+    let thread_id = import_id(&first);
+    let initial = Import::of(&fixture, vec![first.importable()]);
+    assert_eq!(initial.imported().await, counts(1, 0));
+
+    let mut deleted = thread(&fixture, &thread_id).await.unwrap();
+    deleted["deletedAt"] = json!(TIMESTAMP);
+    deleted["updatedAt"] = json!(TIMESTAMP);
+    write(
+        &fixture,
+        vec![event(&thread_id, "deleted", "thread.deleted", deleted)],
+    )
+    .await;
+
+    let continued = continued(&first, ["Continue outside", "Continued outside"]);
+    let scanner = FakeScanner::new(move |completed| {
+        assert!(completed.is_empty(), "{completed:?}");
+        vec![continued.importable()]
+    });
+    let importer = Import::new(
+        &fixture,
+        Parts {
+            scanner,
+            ..Parts::new(Vec::new())
+        },
+    );
+
+    assert_eq!(importer.imported().await, counts(1, 0));
+    let restored = records(
+        &fixture,
+        &thread_id,
+        &[
+            ProjectionRecordField::Messages,
+            ProjectionRecordField::ProviderThreads,
+        ],
+    )
+    .await;
+    assert!(restored.thread["deletedAt"].is_null());
+    assert_eq!(restored.thread["title"], json!("Imported thread"));
+    assert_eq!(
+        message_texts(&fixture, &thread_id).await,
+        ["Fix it", "Fixed", "Continue outside", "Continued outside"]
+    );
+    let saved = runtime(&fixture, &thread_id).await.unwrap();
+    assert!(
+        imported_transcripts(&saved)
+            .iter()
+            .any(|source| source.size == 200)
+    );
 }
 
 #[tokio::test]

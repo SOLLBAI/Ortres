@@ -12,7 +12,7 @@ use ortres_orchestration::event_sink::write_effect::{
 };
 use ortres_orchestration::orchestrator::OrchestratorError;
 use ortres_paths::normalize_project_path_for_comparison;
-use ortres_provider::provider_core::server_id_allocator::derive;
+use ortres_provider::provider_core::server_id_allocator::{allocate, derive};
 use ortres_shared::js_text::js_trim;
 use ortres_shared::project_settings::resolve_project_settings;
 use ortres_shared::server_settings::{DEFAULT_MODEL, default_model_by_provider};
@@ -35,6 +35,8 @@ use super::{
     AgentSessionImporter, BoxError,
 };
 use crate::provider::codex_managed_token_broker::is_provider_instance_id;
+use crate::storage_cleanup::DELETED_THREAD_TITLE;
+use crate::storage_cleanup::records::purge_deleted_thread_content_for;
 
 const RUNTIME_MODES: [RuntimeMode; 4] = [
     RuntimeMode::ApprovalRequired,
@@ -386,7 +388,10 @@ impl AgentSessionImporter {
                 .get_thread_records(&runtime.thread_id, &[])
                 .await
             {
-                Ok(records) if records.thread["projectId"] == project_id => {
+                Ok(records)
+                    if records.thread["projectId"] == project_id
+                        && records.thread["deletedAt"].is_null() =>
+                {
                     completed.extend(imported);
                 }
                 Ok(_) => {}
@@ -408,7 +413,12 @@ impl AgentSessionImporter {
             }));
         }
         let fields = [ProjectionRecordField::Messages];
-        if let Ok(existing) = self.threads.get_thread_records(thread_id, &fields).await {
+        let existing = self
+            .threads
+            .get_thread_records(thread_id, &fields)
+            .await
+            .ok();
+        if let Some(existing) = &existing {
             let actual_project_id = existing.thread["projectId"].as_str().unwrap_or_default();
             if actual_project_id != session.project_id {
                 return Err(Box::new(SessionImportError::ProjectConflict {
@@ -422,13 +432,25 @@ impl AgentSessionImporter {
                     thread_id: thread_id.to_owned(),
                 }));
             }
-            // A transcript can change after the import, so record it only when the thread already
-            // holds exactly its messages.
-            if !holds_exactly(&existing.messages, &thread.messages) {
+            if existing.thread["deletedAt"].is_null() {
+                // A transcript can change after the import, so record it only when the thread
+                // already holds exactly its messages.
+                if !holds_exactly(&existing.messages, &thread.messages) {
+                    return Ok(Import::Changed);
+                }
+                self.persist(session).await?;
+                return Ok(Import::Recorded);
+            }
+            if self.has_pending_teardown(thread_id).await? {
                 return Ok(Import::Changed);
             }
-            self.persist(session).await?;
-            return Ok(Import::Recorded);
+            purge_deleted_thread_content_for(&self.sql, thread_id)
+                .await
+                .map_err(|error| std::io::Error::other(error.to_string()))?;
+            let kept = self.threads.get_thread_records(thread_id, &fields).await?;
+            if kept.thread["deletedAt"].is_null() || kept.thread["title"] != DELETED_THREAD_TITLE {
+                return Ok(Import::Changed);
+            }
         }
 
         let native_thread_id = session.native_thread_id();
@@ -438,7 +460,7 @@ impl AgentSessionImporter {
             native_thread_id,
         );
         let default_model = || default_model_by_provider(&thread.source).unwrap_or(DEFAULT_MODEL);
-        let events = ImportedThread {
+        let mut events = ImportedThread {
             thread_id,
             project_id: session.project_id,
             provider_thread_id: &provider_thread_id,
@@ -449,6 +471,14 @@ impl AgentSessionImporter {
             worktree: session.worktree,
         }
         .events();
+        if existing.is_some() {
+            for event in &mut events {
+                event["id"] = json!(allocate::event(allocate::EventInput {
+                    thread_id: Some(thread_id),
+                    ..allocate::EventInput::default()
+                }));
+            }
+        }
         let write = self.event_sink.write(WriteWithEffectsInput {
             unless_native_thread_owned: Some(UnlessNativeThreadOwned {
                 driver: thread.source.clone(),
@@ -466,6 +496,23 @@ impl AgentSessionImporter {
         }
         self.persist(session).await?;
         Ok(Import::Added)
+    }
+
+    async fn has_pending_teardown(&self, thread_id: &str) -> Result<bool, BoxError> {
+        let pending = self
+            .sql
+            .read(|connection| {
+                connection.query_row(
+                    "SELECT EXISTS (
+                       SELECT 1 FROM orchestration_v2_effect_outbox
+                       WHERE thread_id = ?1 AND status IN ('pending', 'running')
+                     )",
+                    [thread_id],
+                    |row| row.get::<_, bool>(0),
+                )
+            })
+            .await?;
+        Ok(pending)
     }
 
     /// Lets the thread resume the session, then records its transcript as imported.

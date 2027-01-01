@@ -399,6 +399,40 @@ async fn a_thread_that_already_has_the_tombstone_title_is_not_written_again() {
     );
 }
 
+#[tokio::test]
+async fn purges_only_the_deleted_thread_asked_for() {
+    let sql = database();
+    add_row(&sql, "one", true, &json!({})).await;
+    add_row(&sql, "two", true, &json!({})).await;
+    for table in CONTENT {
+        for id in ["one", "two"] {
+            insert(
+                &sql,
+                table,
+                &format!("{table}:{id}"),
+                &[("thread_id", Some(id))],
+            )
+            .await;
+        }
+    }
+
+    purge_deleted_thread_content_for(&sql, "one").await.unwrap();
+
+    for table in CONTENT {
+        let query = format!("SELECT DISTINCT thread_id FROM {table} ORDER BY thread_id");
+        assert_eq!(texts(&sql, &query).await, ["two"], "{table}");
+    }
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT thread_id FROM orchestration_v2_projection_threads
+             WHERE title = 'Deleted thread' ORDER BY thread_id"
+        )
+        .await,
+        ["one"]
+    );
+}
+
 // Checkpoint ref cleanup.
 
 async fn git(cwd: &str, args: &[&str], stdin: Option<String>) -> String {

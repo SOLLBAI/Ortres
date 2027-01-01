@@ -338,12 +338,16 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
         };
         let owner = lock(&self.connection)
             .query_row(
-                "SELECT provider_thread_id
-                 FROM orchestration_v2_projection_provider_threads
-                 WHERE driver = ?1
-                   AND provider_instance_id = ?2
-                   AND thread_id IS NOT ?3
-                   AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ?4
+                "SELECT p.provider_thread_id
+                 FROM orchestration_v2_projection_provider_threads p
+                 WHERE p.driver = ?1
+                   AND p.provider_instance_id = ?2
+                   AND p.thread_id IS NOT ?3
+                   AND json_extract(p.payload_json, '$.nativeThreadRef.nativeId') = ?4
+                   AND NOT EXISTS (
+                     SELECT 1 FROM orchestration_v2_projection_threads t
+                     WHERE t.thread_id = p.thread_id AND t.deleted_at IS NOT NULL
+                   )
                  LIMIT 1",
                 params![
                     imported.driver,
