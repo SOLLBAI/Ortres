@@ -78,6 +78,15 @@ impl CardMenu {
         if let Some(queued) = &self.card.queued {
             menu = self.queue_items(menu, queued.urgent, queued.pool.clone(), window, cx);
         }
+        if !self.inline && self.card.can_send {
+            let id = id.clone();
+            menu = menu.item(
+                self.item(s::SEND, IconName::Send, move |view, cx| {
+                    view.send(&id, cx);
+                })
+                .accessibility_label(send_words(&self.card)),
+            );
+        }
         if !self.inline && self.card.can_complete {
             let id = id.clone();
             menu = menu.item(
@@ -220,6 +229,11 @@ impl CardMenu {
 }
 
 impl TeamTasks {
+    fn send(&mut self, task: &str, cx: &mut Context<Self>) {
+        self.workspace
+            .update(cx, |workspace, cx| workspace.send_task(task, cx));
+    }
+
     fn complete(&mut self, task: &str, cx: &mut Context<Self>) {
         self.workspace
             .update(cx, |workspace, cx| workspace.complete_task(task, cx));
@@ -233,7 +247,7 @@ impl TeamTasks {
     fn menu(&self, card: &Card, inline: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let has_menu = card.queued.is_some()
             || card.can_remove.is_some()
-            || (!inline && (card.can_complete || card.can_return));
+            || (!inline && (card.can_send || card.can_complete || card.can_return));
         if !has_menu {
             return None;
         }
@@ -333,9 +347,10 @@ impl TeamTasks {
                 )
             })
             .child(draw_holder(card, &theme))
-            .when(inline && (card.can_complete || card.can_return), |this| {
-                this.child(self.draw_actions(card, cx))
-            })
+            .when(
+                inline && (card.can_send || card.can_complete || card.can_return),
+                |this| this.child(self.draw_actions(card, cx)),
+            )
             .children(self.draw_answers(card, &theme, cx));
         let body = match (&card.queued, card.place) {
             (Some(_), Some(place)) => {
@@ -405,7 +420,7 @@ impl TeamTasks {
     }
 
     fn draw_actions(&self, card: &Card, cx: &mut Context<Self>) -> Div {
-        let button = |name: &str, label, spoken, icon| {
+        let button = |name: &str, label, spoken: SharedString, icon| {
             Button::new(format!("{name}-{}", card.task_id))
                 .label(label)
                 .aria_label(spoken)
@@ -414,21 +429,33 @@ impl TeamTasks {
                 .size(ButtonSize::Micro)
         };
         let (done, back) = (card.task_id.clone(), card.task_id.clone());
+        let sent = card.task_id.clone();
         div()
             .mt(px(6.))
             .flex()
             .flex_wrap()
             .justify_end()
             .gap_1()
+            .when(card.can_send, |this| {
+                this.child(
+                    button("send", s::SEND, send_words(card).into(), IconName::Send)
+                        .on_click(cx.listener(move |this, _, _, cx| this.send(&sent, cx))),
+                )
+            })
             .when(card.can_complete, |this| {
                 this.child(
-                    button("done", s::MARK_DONE, s::MARK_AS_DONE, IconName::CircleCheck)
-                        .on_click(cx.listener(move |this, _, _, cx| this.complete(&done, cx))),
+                    button(
+                        "done",
+                        s::MARK_DONE,
+                        s::MARK_AS_DONE.into(),
+                        IconName::CircleCheck,
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| this.complete(&done, cx))),
                 )
             })
             .when(card.can_return, |this| {
                 this.child(
-                    button("return", s::RETURN, s::TAKE_BACK, IconName::Undo2)
+                    button("return", s::RETURN, s::TAKE_BACK.into(), IconName::Undo2)
                         .on_click(cx.listener(move |this, _, _, cx| this.take_back(&back, cx))),
                 )
             })
@@ -501,6 +528,11 @@ impl TeamTasks {
             })
             .collect()
     }
+}
+
+fn send_words(card: &Card) -> String {
+    let name = card.owner.as_ref().map_or("", |owner| owner.name.as_str());
+    with(s::SEND_TASK_TO, "name", name)
 }
 
 /// The issue the title names, then the title.

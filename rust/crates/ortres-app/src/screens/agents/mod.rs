@@ -361,6 +361,13 @@ impl AgentsPage {
         self.set_overview(true, window, cx);
     }
 
+    fn rename_team(&mut self, team_id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_overview(team_id, window, cx);
+        if let Some((_, overview)) = &self.overview {
+            overview.update(cx, |overview, cx| overview.edit_team(window, cx));
+        }
+    }
+
     fn set_overview(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.overview = match (open, self.selection.clone()) {
             (true, Some(conversation)) => {
@@ -452,6 +459,18 @@ impl AgentsPage {
                     toast.refuse(s::STOP_BEFORE_MOVE, s::STOP_ALL, stop, cx);
                 });
             }
+            PageEvent::RestoredAs(team, name) => {
+                let (workspace, renamed) = (self.workspace.clone(), team.clone());
+                self.toast.update(cx, |toast, cx| {
+                    let rename = move |cx: &mut App| {
+                        let event = PageEvent::RenameTeam(renamed.clone());
+                        workspace.update(cx, |_, cx| cx.emit(event));
+                    };
+                    toast.offer(s::with(s::RESTORED_AS, "name", name), s::RENAME, rename, cx);
+                });
+                self.rename_team(team, window, cx);
+            }
+            PageEvent::RenameTeam(team) => self.rename_team(team, window, cx),
             PageEvent::Delete(conversation) => self.ask_delete(
                 matches!(conversation, Conversation::Team(_)),
                 conversation.id(),

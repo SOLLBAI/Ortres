@@ -102,6 +102,33 @@ fn a_failed_card_waits_for_the_user_only_when_the_manager_does_not_look_after_it
 }
 
 #[test]
+fn a_planned_task_can_be_sent_while_its_member_is_free() {
+    let mut doc = doc();
+    doc["groupRequests"] = json!([]);
+    let item = doc["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|item| text(item, "id") == "t2")
+        .unwrap();
+    item["agentId"] = json!("leo");
+    assert!(!card(&doc, "t2").can_send);
+    let item = by_id(list(&doc, "tasks"), "t2").unwrap();
+    let mut planned = item.clone();
+    planned.as_object_mut().unwrap().remove("queue");
+    for item in doc["tasks"].as_array_mut().unwrap() {
+        if text(item, "id") == "t2" {
+            *item = planned.clone();
+        }
+    }
+    assert!(card(&doc, "t2").can_send);
+    doc["groupRequests"] = json!([{
+        "id": "r1", "agentId": "leo", "groupId": TEAM, "status": "running",
+    }]);
+    assert!(!card(&doc, "t2").can_send);
+}
+
+#[test]
 fn a_run_the_user_stopped_needs_the_user() {
     let mut doc = doc();
     doc["groupRequests"] = json!([{

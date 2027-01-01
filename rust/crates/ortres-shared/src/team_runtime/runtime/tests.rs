@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
-use super::super::state::{State, iso, millis, parse};
+use super::super::state::{State, Task, iso, millis, parse};
 use super::super::turn::{Item, Run, Said, View};
 use super::{Call, CallError, Effect, Facts, Notice, Place, Runtime, Session, StartTurn};
 
@@ -694,6 +694,39 @@ fn a_retry_the_server_cannot_take_says_so_and_can_be_pressed_again() {
     app.retry(&id, server.now);
     server.run();
     assert_eq!(server.turns.len(), 1);
+}
+
+#[test]
+fn the_user_sends_a_planned_task_to_its_member_once() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    // As an approved plan leaves it: for Leo, outside the queue.
+    app.edit(server.now, |state| {
+        state.tasks.push(Task {
+            id: "plan-1".into(),
+            agent_id: "leo".into(),
+            title: "Draw the login form".into(),
+            description: Some("Use the shared inputs.".into()),
+            status: "queued".into(),
+            progress: json!(0),
+            started_at: iso(START),
+            assigned_by: Some("mia".into()),
+            depth: Some(0),
+            ..Task::default()
+        });
+    });
+    server.run();
+    app.send_task("plan-1", server.now);
+    app.send_task("plan-1", server.now);
+    server.run();
+    app.send_task("plan-1", server.now);
+    server.run();
+    assert_eq!(server.turns.len(), 1);
+    let sent = server.turn_of(0, "leo").text;
+    assert!(sent.contains("Draw the login form") && sent.contains("Use the shared inputs."));
+    server.end("leo", "completed", "Drawn.", &[]);
+    let status = app.read(|state| state.task("plan-1").unwrap().status.clone());
+    assert_eq!(status, "completed");
 }
 
 #[test]

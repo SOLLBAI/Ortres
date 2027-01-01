@@ -1101,7 +1101,7 @@ impl Overview {
                     .on_click(cx.listener(|this, _, _, cx| {
                         let team = this.team().to_owned();
                         this.workspace.update(cx, |workspace, cx| {
-                            workspace.edit(move |doc| edits::restore_group(doc, &team), cx);
+                            workspace.restore_team(&team, cx);
                         });
                     })),
             )

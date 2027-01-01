@@ -3,7 +3,8 @@
 use super::super::batching::{pending_batches, queue_message};
 use super::super::recovery::RecoveryStep;
 use super::super::requests::{
-    complete_team_task, interrupted_requests, mark_stop_requested, resume_members, working_requests,
+    Handoff, complete_team_task, interrupted_requests, mark_stop_requested, resume_members,
+    working_requests,
 };
 use super::super::state::{Request, State};
 use super::super::taking_back::{CARD_RETURNED_REASON, apply_cancels, return_cards};
@@ -333,6 +334,56 @@ impl Runtime {
             if let Some(group_id) = done.group_id {
                 this.dispatch_queue(&group_id);
             }
+        });
+    }
+
+    /// `sendTeamTask`: the user hands a planned task to the member it is for. A task in the queue
+    /// goes out with [`QueueOp::Send`] instead, and a member at work gets it once it is free.
+    pub fn send_task(&self, task_id: &str, now: i64) {
+        self.at(now, |this| {
+            let outgoing = this.read(|state| {
+                let task = state.task(task_id).filter(|task| {
+                    task.status == "queued" && task.queue.is_none() && !task.returned
+                })?;
+                let member = state.agent(&task.agent_id)?;
+                let group = state
+                    .group(member.group_id.as_deref()?)
+                    .filter(|group| !group.is_deleted())?;
+                let busy = state
+                    .group_requests
+                    .iter()
+                    .any(|request| request.agent_id == member.id && request.is_running());
+                if busy {
+                    return None;
+                }
+                let details = task.description.as_deref().unwrap_or_default().trim();
+                Some(Outgoing {
+                    group_id: group.id.clone(),
+                    agent_id: member.id.clone(),
+                    text: if details.is_empty() {
+                        task.title.clone()
+                    } else {
+                        format!("{}\n\n{details}", task.title)
+                    },
+                    handoff: Some(Handoff {
+                        from_agent_id: task.assigned_by.clone().or(group.deputy_id.clone())?,
+                        task_id: task.id.clone(),
+                    }),
+                    depth: Some(task.depth.unwrap_or(1)),
+                    ..Outgoing::default()
+                })
+            });
+            let Some(outgoing) = outgoing else {
+                return;
+            };
+            // Until the server answers, nothing else may start this member.
+            let member = outgoing.agent_id.clone();
+            if !this.0.borrow_mut().starting.insert(member) {
+                return;
+            }
+            let group_id = outgoing.group_id.clone();
+            this.send_handoff(outgoing);
+            this.release_team(&group_id);
         });
     }
 

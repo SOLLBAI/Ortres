@@ -21,6 +21,8 @@ pub const RECENTLY_DELETED: &str = "Recently deleted";
 pub const AWAITING_DELETION: &str = "Awaiting permanent deletion";
 pub const DELETES_IN: &str = "Deletes in {time}";
 pub const UNDO: &str = "Undo";
+pub const RESTORED_AS: &str = "Restored as \"{name}\" because the name is in use.";
+pub const RENAME: &str = "Rename";
 pub const SHOW_SESSIONS_OF: &str = "Show {name}'s sessions";
 pub const HIDE_SESSIONS_OF: &str = "Hide {name}'s sessions";
 

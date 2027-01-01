@@ -81,6 +81,8 @@ pub struct Card {
     /// What the member wrote, folded: a heading, the text and the words that open it.
     pub answers: Vec<(Option<&'static str>, String, &'static str)>,
     pub queued: Option<Queued>,
+    /// A planned task that waits for the user to hand it to its member, who is free.
+    pub can_send: bool,
     pub can_complete: bool,
     pub can_return: bool,
     /// The number that takes the card off the board.
@@ -178,6 +180,12 @@ impl<'a> Reader<'a> {
 
     fn card(&self, task: &Value) -> Option<&BoardCard<'a>> {
         self.cards.get(&card_number(task, "card")?)
+    }
+
+    fn is_at_work(&self, member: &str) -> bool {
+        list(self.doc, "groupRequests").iter().any(|request| {
+            text(request, "agentId") == member && text(request, "status") == "running"
+        })
     }
 
     fn is_looked_after(&self, task: &Value) -> bool {
@@ -360,6 +368,10 @@ impl<'a> Reader<'a> {
                 pool: texts(queue, "pool").into_iter().next(),
                 urgent,
             }),
+            can_send: self.can_edit
+                && status == "queued"
+                && !waiting
+                && owner.is_some_and(|owner| !self.is_at_work(text(owner, "id"))),
             can_complete: self.can_edit && matches!(status, "running" | "stopped"),
             can_return: self.can_edit
                 && !matches!(status, "completed" | "queued")

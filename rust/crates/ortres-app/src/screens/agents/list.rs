@@ -908,8 +908,7 @@ impl AgentsPage {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let id = id.clone();
                                     this.workspace.update(cx, |workspace, cx| {
-                                        workspace
-                                            .edit(move |doc| edits::restore_group(doc, &id), cx);
+                                        workspace.restore_team(&id, cx);
                                     });
                                 })),
                         )
