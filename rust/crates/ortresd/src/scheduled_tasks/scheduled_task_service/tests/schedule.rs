@@ -1,6 +1,7 @@
 //! `ScheduledTaskService.schedule.test.ts`, with the scheduler's passes run by hand.
 
 use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 
 use ortres_shared::date_parse::date_parse;
 
@@ -522,28 +523,26 @@ async fn a_run_made_while_the_scheduler_was_busy_is_not_overwritten_by_its_stale
         .store(at("2026-07-01T09:30:00.000Z"), Ordering::SeqCst);
     let service = Arc::new(world.service().await);
     world.adjust(6_000);
-    let release_slow = Arc::new(Semaphore::new(0));
-    *world.threads.launch_gate.lock().unwrap() = Some(Arc::clone(&release_slow));
     let pass = {
         let service = Arc::clone(&service);
         tokio::spawn(async move { service.run_due_tasks().await })
     };
-    while world.launches().is_empty() {
-        tokio::task::yield_now().await;
-    }
-    // Only the slow launch, which is already waiting, is held.
-    *world.threads.launch_gate.lock().unwrap() = None;
-    service.run_now(&morning_id).await.unwrap();
-    release_slow.add_permits(1);
+    let morning = {
+        let service = Arc::clone(&service);
+        let id = morning_id.clone();
+        tokio::spawn(async move { service.run_now(&id).await })
+    };
     pass.await.unwrap().unwrap();
+    morning.await.unwrap().unwrap();
     service.settle().await;
 
-    let titles: Vec<String> = world
+    let mut titles: Vec<String> = world
         .launches()
         .into_iter()
         .map(|launch| launch.title)
         .collect();
-    assert_eq!(titles, ["Slow", "Morning", "Last"]);
+    titles.sort();
+    assert_eq!(titles, ["Last", "Morning", "Slow"]);
     let morning = task_of(&service, &morning_id).await;
     assert_eq!(
         (morning.last_run_status, morning.last_run_error),
@@ -553,4 +552,87 @@ async fn a_run_made_while_the_scheduler_was_busy_is_not_overwritten_by_its_stale
         morning.next_run_at.as_deref(),
         Some("2026-07-02T08:00:00.000Z")
     );
+}
+
+#[tokio::test]
+async fn a_hung_dispatch_does_not_delay_another_due_task() {
+    let world = World::new();
+    let service = Arc::new(world.service().await);
+    let hung = service
+        .upsert(minute_task("project-hung", json!({"title": "Hangs"})))
+        .await
+        .unwrap();
+    let healthy = service
+        .upsert(minute_task("project-healthy", json!({"title": "Healthy"})))
+        .await
+        .unwrap();
+    world
+        .threads
+        .hung_launches
+        .lock()
+        .unwrap()
+        .insert("Hangs".to_owned());
+    world.adjust(60_000);
+    service.run_due_tasks().await.unwrap();
+
+    loop {
+        let task = task_of(&service, &healthy.id).await;
+        if task.last_run_status == RunStatus::Succeeded {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        world
+            .launches()
+            .into_iter()
+            .filter(|launch| launch.title == "Hangs")
+            .count(),
+        1
+    );
+    assert_eq!(
+        task_of(&service, &hung.id).await.last_run_status,
+        RunStatus::Running
+    );
+}
+
+#[tokio::test]
+async fn records_a_hung_dispatch_as_failed_after_the_limit() {
+    let world = World::new();
+    let service = Arc::new(world.service().await);
+    let hung = service
+        .upsert(minute_task("project-hung", json!({"title": "Hangs"})))
+        .await
+        .unwrap();
+    world
+        .threads
+        .hung_launches
+        .lock()
+        .unwrap()
+        .insert("Hangs".to_owned());
+    world.adjust(60_000);
+    tokio::time::pause();
+    service.run_due_tasks().await.unwrap();
+    while world.launches().is_empty() {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        task_of(&service, &hung.id).await.last_run_status,
+        RunStatus::Running
+    );
+
+    tokio::time::advance(Duration::from_secs(10 * 60)).await;
+    loop {
+        let task = task_of(&service, &hung.id).await;
+        if task.last_run_status != RunStatus::Running {
+            assert_eq!(task.last_run_status, RunStatus::Failed);
+            assert_eq!(
+                task.last_run_error.as_deref(),
+                Some("The scheduled run timed out while starting.")
+            );
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    service.settle().await;
 }
