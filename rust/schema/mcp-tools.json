@@ -9895,6 +9895,10 @@
           "generateTitle": {
             "type": "boolean"
           },
+          "notifyOnCompletion": {
+            "type": "boolean",
+            "description": "Wake you once when its first run ends, only to act on its result. Best effort."
+          },
           "modelSelection": {
             "type": "object",
             "properties": {

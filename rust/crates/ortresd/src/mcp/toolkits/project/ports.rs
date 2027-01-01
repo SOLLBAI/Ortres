@@ -5,12 +5,15 @@ use std::sync::Arc;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use ortres_orchestration::orchestrator::OrchestratorError;
+use ortres_orchestration::orchestrator::{OrchestratorError, OrchestratorV2DispatchResult};
 use ortres_orchestration::provider_turn_start_service::ProviderTurnStartProviders as _;
 use ortres_orchestration::thread_launch_service::{
     CheckWorktreeBaseInput, ThreadLaunchService, WorktreeBaseError,
 };
-use ortres_orchestration::thread_management_service::{ProjectThread, ThreadManagementError};
+use ortres_orchestration::thread_management_service::{
+    ProjectThread, ThreadManagementError, ThreadManagementFailure, ThreadManagementWaitInput,
+    ThreadManagementWaitResult,
+};
 use ortres_orchestration::thread_message_intake::{ThreadLaunchResult, ThreadMessageIntakeError};
 use ortres_shared::server_settings::{ServerProvider, ServerSettings};
 use ortres_store::thread_records::records::ThreadRecords;
@@ -94,6 +97,16 @@ pub trait ProjectPorts: ThreadAccessReads {
         &self,
         input: Value,
     ) -> Answer<'_, Result<ThreadLaunchResult, ThreadMessageIntakeError>>;
+    /// `waitForThread`.
+    fn wait_for_thread(
+        &self,
+        input: ThreadManagementWaitInput,
+    ) -> Answer<'_, Result<ThreadManagementWaitResult, ThreadManagementError>>;
+    /// `dispatch`.
+    fn dispatch(
+        &self,
+        command: Value,
+    ) -> Answer<'_, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>>;
 }
 
 pub struct LivePorts {
@@ -271,7 +284,29 @@ impl ProjectPorts for LivePorts {
         &self,
         input: Value,
     ) -> Answer<'_, Result<ThreadLaunchResult, ThreadMessageIntakeError>> {
-        async move { self.threads.files.intake.launch_thread(&input).await }.boxed()
+        async move { self.threads.launches.launch_thread(input).await }.boxed()
+    }
+
+    fn wait_for_thread(
+        &self,
+        input: ThreadManagementWaitInput,
+    ) -> Answer<'_, Result<ThreadManagementWaitResult, ThreadManagementError>> {
+        async move {
+            let management = self.threads.runtime.threads.management();
+            management.wait_for_thread(&input).await
+        }
+        .boxed()
+    }
+
+    fn dispatch(
+        &self,
+        command: Value,
+    ) -> Answer<'_, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
+        async move {
+            let management = self.threads.runtime.threads.management();
+            management.dispatch(&command).await
+        }
+        .boxed()
     }
 }
 
