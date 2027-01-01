@@ -119,10 +119,19 @@ pub fn mentioned_names(text: &str, names: &[&str]) -> Vec<usize> {
 pub const USER: &str = "user";
 
 /// Whether a message is for the user: `@user` outside code, in a team where no member has that name.
+/// `@user/pkg` is the name of a package.
 pub fn mentions_user(text: &str, names: &[&str]) -> bool {
-    let mut names = names.to_vec();
-    names.push(USER);
-    mentioned_names(text, &names).contains(&(names.len() - 1))
+    let package = |rest: &str| {
+        rest.strip_prefix('/')
+            .is_some_and(|name| name.starts_with(is_name_letter))
+    };
+    outside_code(text)
+        .into_iter()
+        .flat_map(at_signs)
+        .any(|after| {
+            after_name(after, USER).is_some_and(|rest| !package(rest))
+                && starting_name(after, names).is_none()
+        })
 }
 
 /// `MENTION_ALL`: `@all`, which the manager writes to reach every member but itself.

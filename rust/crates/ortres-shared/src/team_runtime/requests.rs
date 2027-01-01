@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::json;
 
 use super::sessions::start_agent;
+use super::settle::tell_waiting;
 use super::stamp::Stamp;
 use super::state::{Agent, Group, Message, Reply, Request, State, Task};
 use super::task_queue::{QueueChange, apply_queue_ops, latest_task_of};
@@ -391,6 +392,7 @@ pub fn retire_orphaned(state: &mut State, request_id: &str, at: &str) -> bool {
         }
     }
     rest_when_free(state, &agent_id);
+    tell_waiting(state, &agent_id);
     state.updated_at = at.into();
     true
 }
@@ -432,6 +434,7 @@ pub fn complete_team_task(state: &mut State, task_id: &str, at: &str) -> Option<
         request.status = "done".into();
     }
     rest_when_free(state, &agent_id);
+    tell_waiting(state, &agent_id);
     done.group_id = state
         .agent(&agent_id)
         .and_then(|agent| agent.group_id.clone())

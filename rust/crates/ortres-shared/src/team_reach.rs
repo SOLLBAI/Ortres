@@ -266,6 +266,7 @@ mod tests {
             assert_eq!(reach().refusal(message, &[]).as_deref(), Some(refused));
         }
         assert_eq!(reach().refusal("Set `@user` in the config", &[]), None);
+        assert_eq!(reach().refusal("Bump @user/pkg to 2.0", &[]), None);
         let mut reach = reach();
         reach.member = "m";
         assert_eq!(reach.refusal("@user: which branch?", &[]), None);

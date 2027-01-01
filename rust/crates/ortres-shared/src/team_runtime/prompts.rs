@@ -397,10 +397,17 @@ fn team_rules(turn: &TeamTurn, manager: Option<&Agent>, paths: &[String]) -> Str
             "- Every task is a card on the team's board (card #N in your task list). To hand on, retry or review the work of a card, name it in the task as `card #N`: one member holds a card at a time. Work several members do side by side, such as variants of one thing, is a card each; never name one card for all of them.",
             "- The board follows the chat: finished work you hand with `card #N` to someone who checks it (such as a reviewer) moves the card to Checking. A reviewer approves by answering without handing it on (the card is Done), or sends it back by handing `card #N` to whoever did it, with what to fix (Working again).",
             "- No greetings, thanks, acknowledgements or status pings, and never hand off just to confirm, say hello or report that you started.",
-            "- When you hand work off, do not do it yourself in the same reply; just say whom you asked. When someone asks you, reply to them with the result only.",
         ]
         .map(str::to_owned),
     );
+    // A member decides where its result goes, so only the manager is told to answer whoever asks.
+    let mut handed =
+        "- When you hand work off, do not do it yourself in the same reply; just say whom you asked."
+            .to_owned();
+    if is_deputy {
+        handed.push_str(" When someone asks you, reply to them with the result only.");
+    }
+    lines.push(handed);
     lines.join("\n")
 }
 

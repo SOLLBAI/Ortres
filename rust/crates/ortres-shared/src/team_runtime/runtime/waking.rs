@@ -6,6 +6,7 @@ use serde_json::json;
 use super::super::batching::pending_batches;
 use super::super::inbox::{InboxTurn, idle_manager_turn, inbox_turn, team_stands_idle};
 use super::super::requests::{Handoff, failed_request_of, merge_deferred_turns};
+use super::super::state::Agent;
 use super::super::task_queue::{
     queue_dispatch, queued_task_text, requests_to_retry, take_queued_task,
 };
@@ -33,6 +34,7 @@ fn read_inbox(turn: InboxTurn, status_wake: bool) -> Outgoing {
         reports_task_ids: turn.reports_task_ids,
         status_wake,
         hidden: true,
+        reads_inbox: true,
         ..Outgoing::default()
     }
 }
@@ -88,14 +90,32 @@ impl Runtime {
 
     fn inbox(&self, group_id: &str, agent_id: &str) -> Option<InboxTurn> {
         let worktrees = self.inbox_worktrees(group_id);
+        if self.0.borrow().reading.contains(agent_id) {
+            return None;
+        }
         self.read(|state| inbox_turn(state, agent_id, group_id, worktrees))
+    }
+
+    /// The inbox turn as it stands once claimed: a reply that came in meanwhile, such as from a
+    /// member that finished at the same moment, goes with it instead of waking the agent again.
+    pub(super) fn read_again(&self, claimed: Outgoing) -> Outgoing {
+        if !claimed.reads_inbox {
+            return claimed;
+        }
+        match self.inbox(&claimed.group_id, &claimed.agent_id) {
+            Some(due) => {
+                let status_wake = due.still_working;
+                read_inbox(due, status_wake)
+            }
+            None => claimed,
+        }
     }
 
     /// `wakeAsker`: while others still work it waits the team's manager wake delay, timed from the
     /// first reply, so close replies are read in one turn. The last reply wakes it right away.
     pub(super) fn wake_asker(&self, turn: InboxTurn) {
         // Letting a held team go reads every inbox again.
-        if self.is_held(&turn.group_id) {
+        if self.is_held(&turn.group_id) || self.0.borrow().reading.contains(&turn.agent_id) {
             return;
         }
         let key = wake_key(&turn.group_id, &turn.agent_id);
@@ -119,6 +139,27 @@ impl Runtime {
                 this.send(read_inbox(due, status_wake));
             }
         });
+    }
+
+    /// The members that wanted to hand this one work while it was busy.
+    pub(super) fn waiting_for(&self, agent_id: &str) -> Vec<String> {
+        self.read(|state| {
+            let waits = |agent: &&Agent| agent.waits_for.iter().any(|it| it.agent_id == agent_id);
+            let waiting = state.agents.iter().filter(waits);
+            waiting.map(|agent| agent.id.clone()).collect()
+        })
+    }
+
+    /// Wakes those just told that a member is free. One already starting reads it in that turn.
+    pub(super) fn wake_waiting(&self, group_id: &str, waiting: Vec<String>) {
+        for id in waiting {
+            if self.0.borrow().starting.contains(&id) {
+                continue;
+            }
+            if let Some(turn) = self.inbox(group_id, &id) {
+                self.wake_asker(turn);
+            }
+        }
     }
 
     /// `readWaitingTurns`: what reached an agent while it was busy or paused, in one turn: a

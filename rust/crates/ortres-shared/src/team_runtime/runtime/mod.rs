@@ -257,6 +257,8 @@ struct Inner {
     delivering: HashSet<String>,
     /// Members whose request is being claimed: not running yet, but not free for queued work.
     starting: HashSet<String>,
+    /// Members whose inbox turn is being claimed. It reads whatever arrived until it starts.
+    reading: HashSet<String>,
     deferred: HashMap<(String, String), Vec<DeferredTurn>>,
     /// Teams the user let work since the app started. All others wait (`teamStartupHold.ts`).
     released: HashSet<String>,
@@ -310,6 +312,7 @@ impl Runtime {
             recheck: false,
             delivering: HashSet::new(),
             starting: HashSet::new(),
+            reading: HashSet::new(),
             deferred: HashMap::new(),
             released: HashSet::new(),
             held_follow_ups: HashMap::new(),

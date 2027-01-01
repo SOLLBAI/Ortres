@@ -911,6 +911,8 @@ fn passed_on() -> Server {
         leo.contains("@Ana (Developer): when \"code changed\""),
         "{leo}"
     );
+    // Nothing beside that choice tells a member to answer whoever asked.
+    assert!(!leo.contains("reply to them with the result only"), "{leo}");
     server.end("leo", "completed", "Ana checks it.", &["@Ana: Check it"]);
     server
 }
@@ -1076,4 +1078,188 @@ fn a_member_hears_when_the_one_it_wanted_to_hand_work_to_is_free() {
     let leo = server.turn_of(0, "leo").text;
     assert!(leo.contains("is free now"), "{leo}");
     assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
+}
+
+/// Ends the newest runs of these agents before the app hears of any of them.
+fn end_together(server: &mut Server, ends: &[(&str, &str)]) {
+    let mut threads = Vec::new();
+    for (agent, text) in ends {
+        let thread = server.turn_of(0, agent).thread_id;
+        let view = server.threads.get_mut(&thread).unwrap();
+        let run = view.runs.last_mut().unwrap();
+        run.status = "completed".into();
+        let run_id = Some(run.id.clone());
+        view.messages.push(Said {
+            run_id,
+            role: "assistant".into(),
+            text: (*text).into(),
+            streaming: false,
+        });
+        threads.push(thread);
+    }
+    server.now += 1_000;
+    for thread_id in threads {
+        for client in &server.clients {
+            let session = Session {
+                view: server.threads[&thread_id].clone(),
+                ..Session::default()
+            };
+            client.session(&thread_id, session, server.now);
+        }
+    }
+    server.run();
+}
+
+#[test]
+fn two_members_that_finish_at_once_wake_whoever_asked_once() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Both are on it.",
+        &["@Leo: Fix it\n@Ana: Write the notes"],
+    );
+    end_together(&mut server, &[("leo", "Fixed."), ("ana", "Written.")]);
+    assert_eq!(server.turns.len(), 4);
+    let mia = server.turn_of(0, "mia").text;
+    assert!(mia.contains("Fixed.") && mia.contains("Written."), "{mia}");
+    assert!(mia.contains("[Everyone you asked has replied]"), "{mia}");
+}
+
+#[test]
+fn a_member_hears_of_one_that_got_free_while_its_own_turn_still_ran() {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Both are on it.",
+        &["@Leo: Fix it\n@Ana: Write the notes"],
+    );
+    // Leo is refused while Ana works, and Ana ends before Leo's turn does.
+    let leo = server.turn_of(0, "leo");
+    let view = server.threads.get_mut(&leo.thread_id).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: "failed".into(),
+        tool_name: "team_send".into(),
+        input: json!({ "message": "@Ana: Check it" }),
+        ..Item::default()
+    });
+    server.end("ana", "completed", "Written.", &[]);
+    server.end("leo", "completed", "Fixed; Ana is busy.", &[]);
+    let leo = server.turn_of(0, "leo").text;
+    assert!(leo.contains("is free now"), "{leo}");
+    assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
+}
+
+/// A `team_send` call of the newest run of an agent, which has not ended.
+fn call_team_send(server: &mut Server, agent: &str, status: &str, input: Value) {
+    let thread = server.turn_of(0, agent).thread_id;
+    let view = server.threads.get_mut(&thread).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: status.into(),
+        tool_name: "team_send".into(),
+        input,
+        ..Item::default()
+    });
+}
+
+#[test]
+fn what_the_manager_tells_the_user_survives_a_run_that_fails_and_goes_on() {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Build the shop", server.now);
+    server.run();
+    let ask =
+        json!({ "message": "I recommend Postgres.", "ask": { "question": "Which database?" } });
+    let news = json!({ "message": "@user the deploy window closed." });
+    call_team_send(&mut server, "mia", "completed", ask.clone());
+    call_team_send(&mut server, "mia", "completed", news.clone());
+    server.end("mia", "failed", "", &[]);
+    assert_eq!(server.turns.len(), 2, "the run is continued");
+    server.wait(5_000);
+    let for_user = |server: &Server| {
+        let saved = server.saved();
+        let log = saved.log("shop").iter();
+        log.filter(|message| message.for_user)
+            .map(|message| message.text.clone())
+            .collect::<Vec<_>>()
+    };
+    let both = ["I recommend Postgres.", "@user the deploy window closed."];
+    assert_eq!(for_user(&server), both);
+    // The continued run says both again.
+    call_team_send(&mut server, "mia", "completed", ask);
+    call_team_send(&mut server, "mia", "completed", news);
+    server.end("mia", "completed", "", &[]);
+    server.wait(5_000);
+    assert_eq!(for_user(&server), both);
+    let notices = server.notices.iter();
+    let told = notices.filter(|notice| matches!(notice, Notice::ForUser { .. }));
+    assert_eq!(told.count(), 2);
+}
+
+/// Mia gave Leo and Ana work, and Leo was refused as he wanted to hand Ana more.
+fn waiting_for_ana() -> (Server, Runtime) {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Both are on it.",
+        &["@Leo: Fix it\n@Ana: Write the notes"],
+    );
+    call_team_send(
+        &mut server,
+        "leo",
+        "failed",
+        json!({ "message": "@Ana: Check it" }),
+    );
+    server.end("leo", "completed", "Fixed; Ana is busy.", &[]);
+    assert_eq!(server.saved().agent("leo").unwrap().waits_for.len(), 1);
+    (server, app)
+}
+
+fn heard_ana_is_free(server: &Server) {
+    let leo = server.turn_of(0, "leo").text;
+    assert!(leo.contains("is free now"), "{leo}");
+    assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
+}
+
+#[test]
+fn a_member_hears_that_one_whose_run_was_lost_is_free() {
+    let (mut server, _app) = waiting_for_ana();
+    let ana = server.turn_of(0, "ana").thread_id;
+    let run = &mut server.threads.get_mut(&ana).unwrap().runs[0];
+    run.user_message_id = "gone".into();
+    run.status = "completed".into();
+    server.wait(10 * LEASE_MS);
+    server.show(&ana);
+    heard_ana_is_free(&server);
+}
+
+#[test]
+fn a_member_hears_that_one_whose_task_the_user_marked_done_is_free() {
+    let (mut server, app) = waiting_for_ana();
+    let task = app.read(|state| {
+        let mut tasks = state.tasks.iter();
+        tasks
+            .find(|task| task.agent_id == "ana")
+            .unwrap()
+            .id
+            .clone()
+    });
+    app.complete_task(&task, server.now);
+    server.run();
+    heard_ana_is_free(&server);
 }
