@@ -246,6 +246,7 @@ pub struct AcpSessionState {
     pub native_response_acknowledgements: AcpOrderedMap<AcpNativeResponseAcknowledgement>,
     pub pending_runtime_requests: AcpOrderedMap<PendingRuntimeRequest>,
     pub next_elicitation_ordinal: u64,
+    pub elicitation_session_nonce: u64,
     pub snapshot: SnapshotMessageState,
 
     pub last_turn_route: Option<AcpTurnRoute>,
@@ -370,6 +371,12 @@ impl AcpItemIds<'_> {
     }
 }
 
+static NEXT_ELICITATION_SESSION_NONCE: AtomicU64 = AtomicU64::new(1);
+
+fn next_elicitation_session_nonce() -> u64 {
+    NEXT_ELICITATION_SESSION_NONCE.fetch_add(1, Ordering::Relaxed)
+}
+
 impl AcpSession {
     /// Lines 2259–2501 of `openSession`, without starting a runtime.
     pub async fn open(input: AcpSessionInput) -> Arc<Self> {
@@ -434,6 +441,7 @@ impl AcpSession {
             native_response_acknowledgements: AcpOrderedMap::default(),
             pending_runtime_requests: AcpOrderedMap::default(),
             next_elicitation_ordinal: 0,
+            elicitation_session_nonce: next_elicitation_session_nonce(),
             snapshot: empty_snapshot_state(),
             last_turn_route: None,
             wake_buffer: Vec::new(),
