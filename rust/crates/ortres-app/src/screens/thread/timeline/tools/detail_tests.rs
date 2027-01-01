@@ -110,3 +110,25 @@ fn long_text_is_cut_into_lines() {
     assert_eq!(&block.text[block.lines[1].clone()], "b");
     assert!(Block::new("a\nb", Tone::Muted).lines.is_empty());
 }
+
+#[test]
+fn whatever_has_words_opens() {
+    let opens = |item: Value| has_detail(&Row::from(item));
+    for item in [
+        json!({"type": "reasoning", "text": "No task handed, just answer."}),
+        json!({"type": "approval_request", "prompt": "Run it?"}),
+        json!({"type": "command_execution", "input": "", "exitCode": 1}),
+        json!({"type": "dynamic_tool", "toolName": "Skill", "input": {"skill": "a", "args": "b"}}),
+        json!({"type": "dynamic_tool", "toolName": "team", "input": {}, "output": "{}"}),
+    ] {
+        assert!(opens(item.clone()), "{item}");
+    }
+    for item in [
+        json!({"type": "reasoning", "text": " "}),
+        json!({"type": "approval_request"}),
+        json!({"type": "dynamic_tool", "toolName": "Skill", "input": {"skill": "a"}}),
+        json!({"type": "dynamic_tool", "toolName": "team", "input": {}}),
+    ] {
+        assert!(!opens(item.clone()), "{item}");
+    }
+}

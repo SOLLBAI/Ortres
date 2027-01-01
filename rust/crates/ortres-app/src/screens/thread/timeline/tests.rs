@@ -708,6 +708,25 @@ fn a_click_opens_a_step_and_brings_what_it_shows_into_view(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_thought_of_one_line_opens(cx: &mut TestAppContext) {
+    let thought = json!({"id": "t1", "type": "reasoning", "runId": "r1", "status": "completed",
+        "text": "No task handed, just answer."});
+    let items = vec![message(0), thought, command("c1"), message(1)];
+    let (view, window) = open(running(items), cx);
+    view.update(cx, open_everything);
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        let step = view.rows.items.iter().find_map(|row| match &row.kind {
+            RowKind::Step(step) if *row.key.item == *"t1" => Some(step),
+            _ => None,
+        });
+        let step = step.expect("the thought");
+        assert!(step.expands && step.body.is_some());
+        assert_eq!(step.label, "Thought");
+    });
+}
+
+#[gpui_kit::test]
 fn a_step_that_moves_during_the_click_opens_and_stays_open(cx: &mut TestAppContext) {
     let mut items: Vec<Value> = (0..30).map(message).collect();
     items.push(command("c1"));
