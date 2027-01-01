@@ -35,6 +35,8 @@ pub use inputs::{
 };
 
 const MAX_ATTEMPTS: i64 = 5;
+/// `SQLITE_FULL`: a full disk can be freed while the server keeps running.
+const SQLITE_FULL: i64 = 13;
 const LIVENESS_POLL: Duration = Duration::from_secs(30);
 const SLOT_WAIT: Duration = Duration::from_secs(30);
 const DELEGATED_TASKS_STOP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -67,6 +69,12 @@ pub struct EffectWorker {
 /// extended codes.
 fn is_sqlite_lock(errcode: i64) -> bool {
     matches!(errcode & 0xff, 5 | 6)
+}
+
+/// A settlement that fails for a lock or a full disk can succeed once either clears; waiting is
+/// the only way to free the thread while this worker owns the running row.
+fn is_sqlite_lock_or_full(errcode: i64) -> bool {
+    is_sqlite_lock(errcode) || errcode & 0xff == SQLITE_FULL
 }
 
 impl EffectWorker {
@@ -252,7 +260,7 @@ impl EffectWorker {
                         .cause
                         .as_ref()
                         .and_then(|cause| cause["errcode"].as_i64())
-                        .is_some_and(is_sqlite_lock) =>
+                        .is_some_and(is_sqlite_lock_or_full) =>
                 {
                     tokio::time::sleep(Duration::from_millis(100)).await;
                 }
