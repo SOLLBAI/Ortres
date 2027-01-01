@@ -387,7 +387,10 @@ pub fn build_codex_turn_start_params(
         None
     } else {
         let selection = serde_json::to_value(input.model_selection).ok();
-        get_codex_service_tier_option_value(selection.as_ref())
+        Some(
+            get_codex_service_tier_option_value(selection.as_ref())
+                .unwrap_or_else(|| "default".to_owned()),
+        )
     };
     // A chosen program goes as is, even one the model lacks, so Codex rejects it visibly.
     let cyber_access_program = input.cyber_access.and_then(|access| {
