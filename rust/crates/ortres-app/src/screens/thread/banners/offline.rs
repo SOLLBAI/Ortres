@@ -142,13 +142,9 @@ impl Composer {
             } else {
                 copy::RECONNECT
             };
-            let button = InlineButton::new("environment-retry", words).on_click(cx.listener(
-                |_, _, _, cx| {
-                    if let Some(data) = Live::get(cx).and_then(Live::data) {
-                        data.retry(None);
-                    }
-                },
-            ));
+            let id = unavailable.id.clone();
+            let button = InlineButton::new("environment-retry", words)
+                .on_click(cx.listener(move |_, _, _, cx| crate::live::ssh::retry(cx, &id)));
             actions.push(button.into_any_element());
         }
         // The server of this computer cannot be switched off from here.

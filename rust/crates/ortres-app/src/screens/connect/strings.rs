@@ -24,3 +24,12 @@ pub fn failed(error: &str) -> String {
         "{error} If the backend accepted this one-time token, request a new pairing link before retrying."
     )
 }
+
+pub const SSH_TITLE: &str = "SSH verification required";
+pub const SSH_DESCRIPTION: &str = "Enter the password or verification code required by {target}. Ortres passes your response to the local SSH process and keeps it in memory to reuse for this host. Ortres does not write it to disk.";
+pub const SSH_NOTE: &str =
+    "SSH keys may replace a password, but your server can still require a verification code.";
+pub const SSH_EXPIRED: &str = "Expired";
+pub const SSH_EXPIRED_NOTE: &str = "This SSH verification prompt expired. Try connecting again.";
+pub const DISMISS: &str = "Dismiss";
+pub const CONTINUE: &str = "Continue";
