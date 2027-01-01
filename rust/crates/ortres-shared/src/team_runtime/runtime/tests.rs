@@ -1160,6 +1160,79 @@ fn workflow() -> Value {
     state
 }
 
+/// Mia manages Leo and Ana, who hand work back and forth; Ana to Leo may happen twice.
+fn looped_workflow() -> Value {
+    let mut state = team();
+    let link = |source: &str, target: &str, max: Value| {
+        let mut link = json!({
+            "id": format!("{source}-{target}"), "source": source, "target": target,
+            "kind": "delegation", "condition": "always", "label": Value::Null,
+        });
+        if !max.is_null() {
+            link["maxLoops"] = max;
+        }
+        link
+    };
+    state["groups"][0]["handoffLimit"] = json!(20);
+    state["edges"] = json!([
+        link("mia", "leo", Value::Null),
+        link("leo", "ana", Value::Null),
+        link("ana", "leo", json!(2)),
+    ]);
+    state
+}
+
+#[test]
+fn a_loop_past_its_max_loops_is_refused_and_wakes_the_manager() {
+    let mut server = Server::new(looped_workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end("mia", "completed", "Leo starts.", &["@Leo: Start the loop"]);
+    let leo_thread = server.turn_of(0, "leo").thread_id;
+    server.end("leo", "completed", "To Ana 1.", &["@Ana: Round 1"]);
+    server.end("ana", "completed", "To Leo 1.", &["@Leo: Round 2"]);
+    server.end("leo", "completed", "To Ana 2.", &["@Ana: Round 3"]);
+    server.end("ana", "completed", "To Leo 2.", &["@Leo: Round 4"]);
+    server.end("leo", "completed", "To Ana 3.", &["@Ana: Round 5"]);
+    let leo_turns = server
+        .turns
+        .iter()
+        .filter(|turn| turn.thread_id == leo_thread)
+        .count();
+    let before = server.turns.len();
+    server.end("ana", "completed", "One more.", &["@Leo: Round 6"]);
+
+    let leo_after = server
+        .turns
+        .iter()
+        .filter(|turn| turn.thread_id == leo_thread)
+        .count();
+    assert_eq!(
+        leo_after, leo_turns,
+        "the third Ana-to-Leo hand-off is not started"
+    );
+    assert_eq!(server.turns.len(), before + 1, "only the manager is woken");
+    let manager_turn = &server.turns[before];
+    assert!(manager_turn.text.contains("limit of 2 hand-offs"));
+    let chat = told(&server.saved());
+    assert!(
+        chat.iter().any(|text| {
+            text.contains("Not handed out to @Leo")
+                && text.contains("limit of 2 hand-offs")
+                && text.contains("@Mia was woken to decide")
+        }),
+        "{chat:?}"
+    );
+    let saved = server.saved();
+    let trips = saved
+        .tasks
+        .iter()
+        .filter(|task| task.assigned_by.as_deref() == Some("ana") && task.agent_id == "leo")
+        .count();
+    assert_eq!(trips, 2);
+}
+
 /// Leo did what Mia gave it and handed the next work to Ana.
 fn passed_on() -> Server {
     let mut server = Server::new(workflow());
