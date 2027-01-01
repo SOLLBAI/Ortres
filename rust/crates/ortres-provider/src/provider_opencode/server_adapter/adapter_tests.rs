@@ -910,6 +910,21 @@ async fn reads_a_flavors_own_option_ids_and_reports_its_session_errors() {
     );
 }
 
+#[tokio::test]
+async fn names_the_flavor_in_its_errors_and_sends_no_nul() {
+    let mut options = Options::new("ses_named");
+    options.model = "free/coder";
+    options.flavor.text.name = "Kilo Code";
+    let harness = Harness::open(options, NativeEvents::new(), |_, _| None).await;
+    harness.start(harness.turn("main", "a\0b")).await;
+    let input = &harness.called("session.promptAsync")[0];
+    assert_eq!(input["parts"][0]["text"], "ab");
+    harness.native.close();
+    let events = harness.until_terminal().await;
+    let message = &events.last().unwrap()["failure"]["message"];
+    assert_eq!(message, "Kilo Code event stream ended unexpectedly.");
+}
+
 // adapter.test.ts:508
 #[tokio::test]
 async fn reuses_successful_model_variants_and_retries_failed_inventories() {

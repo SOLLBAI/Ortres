@@ -118,9 +118,9 @@ pub fn make_provider_ref(driver: &str, native_id: &str, strength: &str) -> Value
 }
 
 /// `openCodeErrorMessage` of a `session.error` event.
-pub fn open_code_error_message(event: &Value) -> String {
+pub fn open_code_error_message(name: &str, event: &Value) -> String {
     let Some(error) = event["properties"].get("error") else {
-        return "OpenCode session failed without an error payload.".to_owned();
+        return format!("{name} session failed without an error payload.");
     };
     let data = &error["data"];
     readable_provider_error_message(
@@ -1134,13 +1134,16 @@ mod tests {
             |properties: Value| json!({ "type": "session.error", "properties": properties });
         let none = event(json!({}));
         assert_eq!(
-            open_code_error_message(&none),
+            open_code_error_message("OpenCode", &none),
             "OpenCode session failed without an error payload."
         );
         let api = event(json!({ "error": { "name": "APIError", "data": { "message": "no" } } }));
-        assert_eq!(open_code_error_message(&api), "no");
+        assert_eq!(open_code_error_message("OpenCode", &api), "no");
         let aborted = event(json!({ "error": { "name": "MessageAbortedError", "data": {} } }));
-        assert_eq!(open_code_error_message(&aborted), "MessageAbortedError");
+        assert_eq!(
+            open_code_error_message("OpenCode", &aborted),
+            "MessageAbortedError"
+        );
         for (event, interrupted, expected) in [
             (&api, false, TerminalTurnStatus::Failed),
             (&api, true, TerminalTurnStatus::Interrupted),

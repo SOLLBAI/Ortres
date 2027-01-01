@@ -371,9 +371,10 @@ impl OpenCodeSession {
         };
         let cleanup = self.cleanup_session_work(state, root_abort).await;
         if cleanup.is_err() && !*lock(&wake.state).settled.borrow() {
-            let message =
-                "OpenCode cancellation failed before native idle; reconnect the provider session.";
-            self.fail_native_stream(message);
+            self.fail_native_stream(&format!(
+                "{} cancellation failed before native idle; reconnect the provider session.",
+                self.context.flavor.text.name
+            ));
         }
         cleanup
     }
@@ -668,7 +669,7 @@ impl OpenCodeSession {
         let properties = &event["properties"];
         let session_id = str_field(properties, "sessionID");
         let error = &properties["error"];
-        let message = open_code_error_message(event);
+        let message = open_code_error_message(self.context.flavor.text.name, event);
         let state = session_id.and_then(|session_id| self.thread(session_id));
         let failed_turn = state
             .as_ref()

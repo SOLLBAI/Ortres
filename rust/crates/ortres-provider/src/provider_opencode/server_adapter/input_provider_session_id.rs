@@ -91,9 +91,6 @@ use crate::provider_options::get_model_selection_string_option_value;
 use crate::server_attachment_prompt::provider_message_text_with_attachment_paths;
 use crate::server_mcp_provider_sessions::McpProviderSessions;
 
-const STREAM_ENDED: &str =
-    "OpenCode event stream has ended; reconnect the provider session before starting another turn.";
-
 type EventStream = BoxStream<'static, Result<Value, OpenCodeRuntimeError>>;
 type OperationResult<T> = Result<T, OpenCodeFailure>;
 
@@ -159,7 +156,7 @@ struct PromptSubmission {
 
 impl OpenCodeSession {
     /// The end of the event stream or of the server: nothing can finish the open turns any more.
-    async fn fail_open_turns(&self, detail: &str, settles_launches: bool) {
+    async fn fail_open_turns(&self, detail: &str) {
         let terminal = self.fail_native_stream(detail);
         for state in self.threads() {
             let turn = {
@@ -173,18 +170,16 @@ impl OpenCodeSession {
                 self.finalize_turn(&state, &turn, TerminalTurnStatus::Failed, terminal)
                     .await;
             }
-            if settles_launches {
-                let settled = self
-                    .settle_launched_subagents(
-                        &state.native_session_id,
-                        Some(TerminalTurnStatus::Failed),
-                    )
-                    .await;
-                self.log_ignored(
-                    "OpenCode subagent settlement failed.",
-                    settled.map_err(Into::into),
-                );
-            }
+            let settled = self
+                .settle_launched_subagents(
+                    &state.native_session_id,
+                    Some(TerminalTurnStatus::Failed),
+                )
+                .await;
+            self.log_ignored(
+                "OpenCode subagent settlement failed.",
+                settled.map_err(Into::into),
+            );
         }
     }
 
@@ -210,18 +205,21 @@ impl OpenCodeSession {
             }
         }
         let detail = failure.map_or_else(
-            || "OpenCode event stream ended unexpectedly.".to_owned(),
+            || format!("{} event stream ended unexpectedly.", self.name()),
             |error| error.detail,
         );
-        self.fail_open_turns(&detail, true).await;
+        self.fail_open_turns(&detail).await;
         self.events.end();
     }
 
     async fn watch_exit(self: Arc<Self>, exit_code: BoxFuture<'static, i64>) {
         let code = exit_code.await;
         if !self.state().closing {
-            let detail = format!("OpenCode server exited unexpectedly ({code}).");
-            self.fail_open_turns(&detail, false).await;
+            let detail = format!("{} server exited unexpectedly ({code}).", self.name());
+            self.fail_open_turns(&detail).await;
+            // The event stream of a dead server can stay open. Without this the session stays in
+            // use and every later turn goes to an address nobody answers.
+            self.events.end();
         }
     }
 
@@ -440,6 +438,8 @@ impl OpenCodeSession {
                 .as_ref()
                 .map(|resolve| resolve as &dyn Fn(&str) -> Option<String>),
         );
+        // Models refuse a prompt with a NUL, and the session would keep it in its history.
+        let text = text.replace('\0', "");
         let text = js_trim(&text);
         let mut parts = Vec::new();
         if !text.is_empty() {
@@ -711,7 +711,10 @@ impl OpenCodeSession {
         }
         let error = OpenCodeFailure::Runtime(OpenCodeRuntimeError::with_cause(
             "session.command",
-            "OpenCode command admission did not complete within 10 seconds.",
+            format!(
+                "{} command admission did not complete within 10 seconds.",
+                self.name()
+            ),
             "Operation timed out",
         ));
         settle(&prompt.abort);
@@ -759,6 +762,18 @@ impl OpenCodeSession {
         protocol_error(&self.driver, detail, None).into()
     }
 
+    /// The product this session runs, which its errors name.
+    fn name(&self) -> &'static str {
+        self.context.flavor.text.name
+    }
+
+    fn stream_ended(&self) -> OpenCodeFailure {
+        self.protocol_error(format!(
+            "{} event stream has ended; reconnect the provider session before starting another turn.",
+            self.name()
+        ))
+    }
+
     fn stopped(&self) -> OpenCodeFailure {
         let driver = self.driver.clone();
         ProviderAdapterV2Error::SessionStopped { driver }.into()
@@ -800,7 +815,10 @@ impl OpenCodeSession {
         let thread_id = id_of(provider_thread);
         ProviderAdapterV2Error::Protocol {
             driver: self.driver.clone(),
-            detail: format!("OpenCode provider thread {thread_id} already has an active turn"),
+            detail: format!(
+                "{} provider thread {thread_id} already has an active turn",
+                self.name()
+            ),
             reason: Some(ProviderAdapterFailureReason::PreviousTurnActive),
             payload: None,
             cause: None,
@@ -811,7 +829,8 @@ impl OpenCodeSession {
     fn parse_model(&self, model: &str) -> OperationResult<ParsedOpenCodeModelSlug> {
         parse_open_code_model_slug(Some(model)).ok_or_else(|| {
             self.protocol_error(format!(
-                "OpenCode model '{model}' must use provider/model format"
+                "{} model '{model}' must use provider/model format",
+                self.name()
             ))
         })
     }
@@ -933,7 +952,7 @@ impl OpenCodeSession {
             // Checked and installed under one lock, so the end of the stream finds the turn.
             let session = self.state();
             if session.has_ended() {
-                return Err(self.protocol_error(STREAM_ENDED));
+                return Err(self.stream_ended());
             }
             let mut fields = lock(&state.state);
             if fields.active_turn.is_some() {
@@ -1011,8 +1030,10 @@ impl OpenCodeSession {
             }
             settle(&active.admission_settled);
         }
-        let terminal = self
-            .fail_native_stream("OpenCode buffered replay failed; reconnect the provider session.");
+        let terminal = self.fail_native_stream(&format!(
+            "{} buffered replay failed; reconnect the provider session.",
+            self.name()
+        ));
         let cleanup = self
             .cleanup_session_work(state, self.abort_root_session(state))
             .await;
@@ -1027,13 +1048,14 @@ impl OpenCodeSession {
         is_continuation: bool,
     ) -> OperationResult<()> {
         if self.state().has_ended() {
-            return Err(self.protocol_error(STREAM_ENDED));
+            return Err(self.stream_ended());
         }
         let session_id = native_thread_id(&input.provider_thread)?;
         let Some(state) = self.thread(&session_id) else {
-            return Err(
-                self.protocol_error(format!("OpenCode session {session_id} is not registered"))
-            );
+            return Err(self.protocol_error(format!(
+                "{} session {session_id} is not registered",
+                self.name()
+            )));
         };
         if lock(&state.state).active_turn.is_some() {
             return Err(self.previous_turn_active(&input.provider_thread));
@@ -1049,7 +1071,10 @@ impl OpenCodeSession {
             Vec::new()
         } else {
             self.message_parts(&input.message).ok_or_else(|| {
-                self.protocol_error("OpenCode turns require text or at least one valid attachment")
+                self.protocol_error(format!(
+                    "{} turns require text or at least one valid attachment",
+                    self.name()
+                ))
             })?
         };
         let started_at = now_iso();
@@ -1261,7 +1286,8 @@ impl OpenCodeSession {
         let session_id = native_thread_id(&input.provider_thread)?;
         let not_active = || {
             self.protocol_error(format!(
-                "OpenCode turn {} is not active",
+                "{} turn {} is not active",
+                self.name(),
                 input.provider_turn_id
             ))
         };
@@ -1277,7 +1303,10 @@ impl OpenCodeSession {
             return Err(not_active());
         }
         let parts = parts.ok_or_else(|| {
-            self.protocol_error("OpenCode steering requires text or an attachment")
+            self.protocol_error(format!(
+                "{} steering requires text or an attachment",
+                self.name()
+            ))
         })?;
         let message_id = self.message_id();
         let abort = watch::Sender::new(false);
@@ -1364,9 +1393,10 @@ impl OpenCodeSession {
         let restarts_runtime = input.request_runtime_restart == Some(true);
         let Some(state) = self.thread(&session_id) else {
             if !restarts_runtime {
-                return Err(
-                    self.protocol_error(format!("OpenCode session {session_id} is not registered"))
-                );
+                return Err(self.protocol_error(format!(
+                    "{} session {session_id} is not registered",
+                    self.name()
+                )));
             }
             self.abort_commands(&session_id);
             let descendants = self.abort_descendants(&session_id).await;
@@ -1390,7 +1420,8 @@ impl OpenCodeSession {
         }
         let Some(turn) = turn.filter(|turn| turn.provider_turn_id == input.provider_turn_id) else {
             return Err(self.protocol_error(format!(
-                "OpenCode turn {} is not active",
+                "{} turn {} is not active",
+                self.name(),
                 input.provider_turn_id
             )));
         };
@@ -1453,12 +1484,15 @@ impl OpenCodeSession {
             .find(|pending| pending.request_id == *request_id)
             .cloned();
         let Some(pending) = pending else {
-            return Err(self.protocol_error(format!("No pending OpenCode request {request_id}")));
+            return Err(
+                self.protocol_error(format!("No pending {} request {request_id}", self.name()))
+            );
         };
         let (method, parameters) = if let Some(question) = &pending.question {
             let Some(answers) = &input.answers else {
                 return Err(self.protocol_error(format!(
-                    "OpenCode question request {request_id} requires answers"
+                    "{} question request {request_id} requires answers",
+                    self.name()
                 )));
             };
             let answers = to_open_code_question_answers(
@@ -1473,7 +1507,8 @@ impl OpenCodeSession {
                 .and_then(|decision| serde_json::to_value(decision).ok());
             let Some(decision) = decision.as_ref().and_then(Value::as_str) else {
                 return Err(self.protocol_error(format!(
-                    "OpenCode approval request {request_id} requires a decision"
+                    "{} approval request {request_id} requires a decision",
+                    self.name()
                 )));
             };
             let reply = to_open_code_permission_reply(decision).as_str();
@@ -1541,9 +1576,10 @@ impl OpenCodeSession {
                 .sdk_data("session.messages", json!({ "sessionID": fork_id }))
                 .await?;
             if retained.as_array().map_or(0, Vec::len) != boundary_index {
-                return Err(
-                    self.protocol_error("OpenCode did not preserve the requested rewind boundary.")
-                );
+                return Err(self.protocol_error(format!(
+                    "{} did not preserve the requested rewind boundary.",
+                    self.name()
+                )));
             }
             let permission =
                 self.permission_rules(&policy_json(&self.context.input.runtime_policy));
@@ -1582,7 +1618,8 @@ impl OpenCodeSession {
             let turns = input.source_provider_turns.as_deref().unwrap_or_default();
             if !turns.iter().any(|turn| id_of(turn) == turn_id) {
                 return Err(self.protocol_error(format!(
-                    "OpenCode fork boundary turn {turn_id} was not found"
+                    "{} fork boundary turn {turn_id} was not found",
+                    self.name()
                 )));
             }
             if let Some(boundary) = open_code_boundary_after_provider_turn(turns, turn_id) {

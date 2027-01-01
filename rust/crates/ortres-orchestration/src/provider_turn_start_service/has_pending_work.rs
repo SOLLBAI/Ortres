@@ -29,6 +29,18 @@ use crate::run_execution_service::RunExecutionCause;
 
 const INVALID_ENCRYPTED_CONTENT: &str = "invalid_encrypted_content";
 
+/// Whether `failure` comes back on every turn that sends this history again.
+fn rejects_history(driver: &str, failure: &Value) -> bool {
+    // A tool's output can leave a NUL in the history, which model APIs refuse.
+    if text(failure, "message").is_some_and(|message| message.contains("U+0000")) {
+        return true;
+    }
+    driver == "codex"
+        && (text(failure, "code") == Some(INVALID_ENCRYPTED_CONTENT)
+            || classify_codex_managed_error(&failure["message"])
+                .is_some_and(|error| error.code == INVALID_ENCRYPTED_CONTENT))
+}
+
 /// The delivery's own failure as a cause. The error is what one of its callbacks failed with.
 pub(super) fn delivery_cause<E>(
     error: DeliverContextHandoffsError<E>,
@@ -104,9 +116,6 @@ impl Loading {
     /// Whether the provider rejected the history of the last turn on this native thread. The
     /// native resume RPC can succeed while persisted input still rejects every turn.
     async fn rejected_history(&self) -> Result<bool, Stop> {
-        if self.opened.session.driver() != "codex" {
-            return Ok(false);
-        }
         let starting = &self.starting;
         let records = starting.records();
         let provider_thread_id = starting.provider_thread_id();
@@ -149,12 +158,9 @@ impl Loading {
             .get_turn_start_history(&starting.input.thread_id, Some(previous_id))
             .await?;
         Ok(history.iter().any(|item| {
-            let failure = &item["failure"];
             text(item, "type") == Some("error")
                 && item["nodeId"] == previous["rootNodeId"]
-                && (text(failure, "code") == Some(INVALID_ENCRYPTED_CONTENT)
-                    || classify_codex_managed_error(&failure["message"])
-                        .is_some_and(|error| error.code == INVALID_ENCRYPTED_CONTENT))
+                && rejects_history(self.opened.session.driver(), &item["failure"])
         }))
     }
 
