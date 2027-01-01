@@ -454,11 +454,11 @@ impl Render for Account {
         let colors = &Theme::installed(cx).colors;
         let mark = match (&self.picture, &self.login) {
             (Some(picture), _) => img(Arc::clone(picture))
-                .size_6()
+                .size(px(22.))
                 .rounded_full()
                 .into_any_element(),
             (None, Some(login)) => div()
-                .size_6()
+                .size(px(22.))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -469,7 +469,7 @@ impl Render for Account {
                 .child(login.chars().take(1).collect::<String>().to_uppercase())
                 .into_any_element(),
             (None, None) => Icon::new(IconName::UserRound)
-                .size_5()
+                .size(super::rail::ICON_SIZE)
                 .text_color(colors.sidebar_muted_foreground)
                 .into_any_element(),
         };
