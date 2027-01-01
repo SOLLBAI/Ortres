@@ -883,6 +883,15 @@ fn main() -> anyhow::Result<()> {
     if argv.first().map(String::as_str) == Some(without_node::no_name_agent::ARGUMENT) {
         std::process::exit(without_node::no_name_agent::run());
     }
+    if argv.first().map(String::as_str) == Some(ssh_tunnel::ARGUMENT) {
+        std::process::exit(ssh_tunnel::run());
+    }
+    if argv
+        .first()
+        .is_some_and(|first| ssh_tunnel::is_askpass(first))
+    {
+        std::process::exit(ssh_tunnel::answer_askpass());
+    }
     if argv.first().map(String::as_str) == Some("__process-launcher") {
         std::process::exit(process::process_launcher_worker::run_process_launcher());
     }
@@ -1487,6 +1496,7 @@ mod os_jank;
 mod output_protocol;
 mod process;
 mod projects_write_file;
+mod ssh_tunnel;
 #[path = "terminal/launch.rs"]
 mod terminal_launch;
 #[path = "terminal/native_pty.rs"]

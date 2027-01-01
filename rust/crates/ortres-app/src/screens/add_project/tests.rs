@@ -278,6 +278,8 @@ fn a_project_is_added_on_the_machine_that_was_picked(cx: &mut TestAppContext) {
     cx.update(|cx| request(Start::Machine, cx));
     desk.settle(cx);
     assert!(desk.sent("filesystem.browse").is_empty(), "no machine yet");
+    // This computer comes first.
+    desk.press("down", cx);
     desk.press("down", cx);
     desk.press("enter", cx);
     assert_eq!(
