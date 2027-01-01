@@ -220,6 +220,14 @@ fn the_foot_of_every_member_session_is_as_high(cx: &mut TestAppContext) {
         })
         .collect();
     assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");
+
+    // On a wide page it keeps the width of a chat, in the middle.
+    cx.simulate_resize(size(px(2000.), px(900.)));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let end = window.find("session-team-chat").bounds().right();
+        assert!(end < px(1600.), "{end:?}");
+    });
 }
 
 #[gpui_kit::test]

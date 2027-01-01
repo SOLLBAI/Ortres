@@ -45,13 +45,6 @@ pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) 
     Some(view(context, window, cx).into())
 }
 
-/// The messages as wide as their place, for one whose width the user chooses.
-pub fn wide(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> AnyView {
-    let view = view(context, window, cx);
-    view.update(cx, |view, _| view.is_wide = true);
-    view.into()
-}
-
 fn view(
     context: &Entity<ThreadContext>,
     window: &mut Window,
