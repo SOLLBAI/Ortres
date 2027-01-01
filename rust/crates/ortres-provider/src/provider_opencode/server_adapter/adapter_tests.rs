@@ -1810,6 +1810,25 @@ fn completed_tool(input: Value, output: &str, title: &str) -> Value {
     })
 }
 
+#[tokio::test]
+async fn a_call_marked_as_pruned_in_a_later_turn_stays_with_its_own() {
+    let harness = Harness::plain("prune").await;
+    harness.start(harness.turn("main", "hello")).await;
+    let sent = completed_tool(json!({ "message": "Done" }), "Posted", "Send");
+    let mut pruned = sent.clone();
+    pruned["time"]["compacted"] = json!(3);
+    harness
+        .push(tool_part("prune", "earlier", "old", "team_send", pruned))
+        .await;
+    harness
+        .push(tool_part("prune", "answer", "new", "team_send", sent))
+        .await;
+    let events = harness.until(|event| is_item(event, "dynamic_tool")).await;
+    let calls = items(&events, "dynamic_tool");
+    assert_eq!(calls.len(), 1);
+    assert!(calls[0]["nativeItemRef"].to_string().contains("part-new"));
+}
+
 // adapter.test.ts:3093
 #[tokio::test]
 async fn projects_open_code_read_output_and_search_titles_from_native_tool_calls() {

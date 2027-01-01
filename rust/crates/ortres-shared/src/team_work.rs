@@ -1,6 +1,7 @@
 use serde_json::Value;
 
 use crate::js_text::{is_js_space, js_trim};
+use crate::team_runtime::mentions::starting_name;
 
 fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
@@ -193,8 +194,9 @@ pub struct SendLines {
 }
 
 /// `teamSendLineTasks`: a line for a member the same call gives a board card is that card's
-/// message, not a second task. `cards` are `(card, to)` pairs.
-pub fn team_send_lines(message: &str, cards: &[(u64, &str)]) -> SendLines {
+/// message, not a second task. `cards` are `(card, to)` pairs. With the team's names in `roster`,
+/// what follows the longest name that fits is part of the work: `@Kilo Code 1 #4185: done`.
+pub fn team_send_lines(message: &str, cards: &[(u64, &str)], roster: &[&str]) -> SendLines {
     let mut lines = Vec::new();
     let mut rest: Vec<&str> = Vec::new();
     let mut fence = false;
@@ -208,10 +210,20 @@ pub fn team_send_lines(message: &str, cards: &[(u64, &str)]) -> SendLines {
         match found {
             Some((name, work)) => {
                 let to = js_trim(name);
-                if to.is_empty() || to.eq_ignore_ascii_case("all") {
-                    rest.push(line);
-                } else {
-                    lines.push((to.to_owned(), js_trim(work).to_owned()));
+                match starting_name(to, roster) {
+                    Some((index, after)) => {
+                        let after = js_trim(after);
+                        let between = if after.is_empty() { "" } else { ": " };
+                        let work = format!("{after}{between}{}", js_trim(work));
+                        lines.push((js_trim(roster[index]).to_owned(), work));
+                    }
+                    None if to.is_empty()
+                        || to.eq_ignore_ascii_case("all")
+                        || (!roster.is_empty() && to.contains('/')) =>
+                    {
+                        rest.push(line);
+                    }
+                    None => lines.push((to.to_owned(), js_trim(work).to_owned())),
                 }
             }
             None => rest.push(line),
@@ -258,12 +270,16 @@ pub fn team_send_lines(message: &str, cards: &[(u64, &str)]) -> SendLines {
 
 /// The tasks in a `team_send` message.
 pub fn team_send_tasks(message: &str) -> Vec<SendTask> {
-    team_send_lines(message, &[]).tasks
+    team_send_lines(message, &[], &[]).tasks
 }
 
 /// The tasks a `team_send`'s lines hand out besides its board cards.
-pub fn team_send_line_tasks(message: &str, cards: &[(u64, &str)]) -> Vec<SendTask> {
-    team_send_lines(message, cards).tasks
+pub fn team_send_line_tasks(
+    message: &str,
+    cards: &[(u64, &str)],
+    roster: &[&str],
+) -> Vec<SendTask> {
+    team_send_lines(message, cards, roster).tasks
 }
 
 /// The `#123` numbers a text names, without those of pull requests.

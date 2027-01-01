@@ -32,6 +32,8 @@ pub struct Answer {
     pub mark: Option<Mark>,
     pub rules: Vec<RuleChange>,
     pub sends: Vec<Send>,
+    /// `team_send` calls the server refused.
+    pub refused: Vec<Send>,
     /// A take-over turn edited files or ran a write command instead of handing the work on.
     pub overstepped: bool,
     /// The run is still going but looping: settle and stop it, with this shown in the session.
@@ -254,6 +256,7 @@ pub fn turn_outcome(view: &View, turn_message_id: &str, takeover: bool) -> Outco
             mark: turn::task_mark(view, &run.id),
             rules: turn::rule_changes(view, &run.id),
             sends,
+            refused: turn::refused_sends(view, &run.id),
             stop_run: looping.then_some(WORK_AFTER_HANDOFF_REASON),
         });
     }
@@ -268,7 +271,7 @@ pub fn turn_outcome(view: &View, turn_message_id: &str, takeover: bool) -> Outco
         failure: run_failure(view, &run.id),
         // A Stop the server did not live to finish leaves its interrupt request.
         process_lost: run.status == "cancelled"
-            && run.started
+            && run.started_at.is_some()
             && !view
                 .items(&run.id)
                 .any(|item| item.kind == "run_interrupt_request"),

@@ -10,10 +10,6 @@ use serde_json::Value;
 
 use crate::js_text::js_trim;
 
-fn filled<'de, D: Deserializer<'de>>(value: D) -> Result<bool, D::Error> {
-    Ok(!Value::deserialize(value)?.is_null())
-}
-
 fn or_empty<'de, D: Deserializer<'de>>(value: D) -> Result<String, D::Error> {
     Ok(Option::deserialize(value)?.unwrap_or_default())
 }
@@ -25,8 +21,8 @@ pub struct Run {
     #[serde(deserialize_with = "or_empty")]
     pub user_message_id: String,
     pub status: String,
-    #[serde(rename = "startedAt", deserialize_with = "filled")]
-    pub started: bool,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
     #[serde(deserialize_with = "is_true")]
     pub queue_held: bool,
 }
@@ -59,6 +55,7 @@ pub struct Item {
     #[serde(deserialize_with = "or_empty")]
     pub title: String,
     pub failure: Value,
+    pub started_at: Option<String>,
 }
 
 /// `SessionTurnView`
@@ -82,9 +79,31 @@ impl View {
         &'a self,
         run_id: &'a str,
     ) -> impl DoubleEndedIterator<Item = (&'static str, &'a Item)> {
+        self.team_calls(run_id)
+            .filter(|(_, item)| item.status != "failed")
+    }
+
+    fn team_calls<'a>(
+        &'a self,
+        run_id: &'a str,
+    ) -> impl DoubleEndedIterator<Item = (&'static str, &'a Item)> {
         self.items(run_id)
-            .filter(|item| item.kind == "dynamic_tool" && item.status != "failed")
+            .filter(move |item| {
+                item.kind == "dynamic_tool" && !self.is_of_earlier_run(item, run_id)
+            })
             .filter_map(|item| Some((team_tool(&item.tool_name)?, item)))
+    }
+
+    /// Whether another run made this call. A harness may report a finished call again in a later
+    /// turn, and the thread then files it under that turn: what it asked for is done already.
+    fn is_of_earlier_run(&self, item: &Item, run_id: &str) -> bool {
+        item.started_at.as_ref().is_some_and(|at| {
+            self.runs.iter().any(|run| {
+                run.id != run_id
+                    && run.started_at.as_ref().is_some_and(|from| from <= at)
+                    && run.completed_at.as_ref().is_some_and(|to| at < to)
+            })
+        })
     }
 }
 
@@ -343,7 +362,17 @@ pub struct Send {
 
 /// `runSends`
 pub fn sends(view: &View, run_id: &str) -> Vec<Send> {
-    view.calls(run_id)
+    sent_in(view.calls(run_id))
+}
+
+/// The `team_send` calls the server refused: nothing of them went out.
+pub fn refused_sends(view: &View, run_id: &str) -> Vec<Send> {
+    let calls = view.team_calls(run_id);
+    sent_in(calls.filter(|(_, item)| item.status == "failed"))
+}
+
+fn sent_in<'a>(calls: impl Iterator<Item = (&'static str, &'a Item)>) -> Vec<Send> {
+    calls
         .filter(|(tool, _)| *tool == "team_send")
         .filter_map(|(_, item)| {
             let input = &item.input;
@@ -480,4 +509,54 @@ pub fn rule_changes(view: &View, run_id: &str) -> Vec<RuleChange> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn view(calls: Value) -> View {
+        serde_json::from_value(json!({
+            "runs": [
+                { "id": "one", "startedAt": "2026-12-29T22:40:00.000Z", "completedAt": "2026-12-29T22:44:00.000Z" },
+                { "id": "two", "startedAt": "2026-12-30T02:50:00.000Z", "completedAt": null },
+            ],
+            "turnItems": calls,
+        }))
+        .unwrap_or_default()
+    }
+
+    fn call(run: &str, started_at: Value) -> Value {
+        json!({
+            "runId": run, "type": "dynamic_tool", "status": "completed", "startedAt": started_at,
+            "toolName": "t3-code_team_send", "input": { "message": "@Leo: fix the login" },
+        })
+    }
+
+    #[test]
+    fn a_call_reported_again_in_a_later_turn_is_not_sent_again() {
+        let moved = view(json!([call("two", json!("2026-12-29T22:43:00.000Z"))]));
+        assert!(sends(&moved, "two").is_empty());
+        let meant = view(json!([
+            call("one", json!("2026-12-29T22:43:00.000Z")),
+            call("two", json!("2026-12-30T02:53:00.000Z")),
+        ]));
+        assert_eq!(sends(&meant, "one").len(), 1);
+        assert_eq!(sends(&meant, "two").len(), 1);
+        assert_eq!(
+            sends(&view(json!([call("two", Value::Null)])), "two").len(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_refused_call_is_read_on_its_own() {
+        let mut refused = call("two", Value::Null);
+        refused["status"] = json!("failed");
+        let view = view(json!([refused]));
+        assert!(sends(&view, "two").is_empty());
+        assert_eq!(refused_sends(&view, "two").len(), 1);
+    }
 }

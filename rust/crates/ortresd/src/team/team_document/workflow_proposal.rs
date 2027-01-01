@@ -5,12 +5,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use ortres_shared::js_text::{js_trim, js_trim_end};
 use ortres_shared::team_planning::TeamMemberStatus;
+use ortres_shared::team_reach::{Link, Reach, longest_path};
 use ortres_shared::team_work::{
     CardTask, card_holders, card_of_key, card_reference, card_work, member_has_work_out,
     member_held_after_failure, same_card_work, same_team_work,
 };
 use serde_json::{Value, json};
 
+use super::board_and_rules::running_handoff_task;
 use super::build_member_brief::{WorkflowPreview, stable_id, workflow_signature};
 use super::{
     TeamDocument, TeamDocumentAgent, TeamDocumentGroup, TeamDocumentTask, TeamProposal,
@@ -248,7 +250,8 @@ pub fn handoff_refusal(
         .as_ref()
         .and_then(Value::as_f64)
         .filter(|raw| raw.fract() == 0.0 && *raw >= 1.0)
-        .unwrap_or(DEFAULT_HANDOFF_LIMIT as f64);
+        .unwrap_or(DEFAULT_HANDOFF_LIMIT as f64)
+        .max(longest_path(&links_of(doc, group)) as f64);
     let depth = request.get("depth").and_then(Value::as_f64).unwrap_or(0.0) + 1.0;
     if depth <= limit {
         return None;
@@ -578,6 +581,54 @@ pub fn cancel_refusal(
         ));
     }
     None
+}
+
+fn links_of<'a>(doc: &'a TeamDocument, group: &TeamDocumentGroup) -> Vec<Link<'a>> {
+    let inside: HashSet<&str> = doc
+        .agents
+        .iter()
+        .filter(|agent| agent.group_id.as_deref() == Some(group.id.as_str()))
+        .map(|agent| agent.id.as_str())
+        .collect();
+    doc.edges
+        .iter()
+        .filter(|edge| {
+            inside.contains(edge.source.as_str()) && inside.contains(edge.target.as_str())
+        })
+        .map(|edge| Link {
+            source: &edge.source,
+            target: &edge.target,
+            kind: edge.kind.as_str(),
+        })
+        .collect()
+}
+
+/// Whom a member reaches with the task it works on now.
+pub fn reach_of<'a>(
+    doc: &'a TeamDocument,
+    group: &'a TeamDocumentGroup,
+    member_id: &'a str,
+) -> Reach<'a> {
+    let mut above: Vec<&str> = Vec::new();
+    let mut seen = HashSet::new();
+    let mut next = running_handoff_task(doc, member_id);
+    while let Some(id) = next.filter(|id| seen.insert(*id)) {
+        let task = doc.tasks.iter().find(|task| task.id == id);
+        above.extend(task.and_then(|task| task.assigned_by.as_deref()));
+        next = task.and_then(|task| task.parent_task_id.as_deref());
+    }
+    Reach {
+        member: member_id,
+        manager: group.deputy_id.as_deref().or(group.leader_id.as_deref()),
+        members: doc
+            .agents
+            .iter()
+            .filter(|agent| agent.group_id.as_deref() == Some(group.id.as_str()))
+            .map(|agent| (agent.id.as_str(), agent.name.as_str()))
+            .collect(),
+        links: links_of(doc, group),
+        above,
+    }
 }
 
 /// Why these hand-off targets break "one task at a time per member", or null when none do.

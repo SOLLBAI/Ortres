@@ -34,7 +34,7 @@ use crate::team_document::issue_references::{quoted_issue_references, quoted_tit
 use crate::team_document::live_work::{is_live_shell, members_to_check, without_member};
 use crate::team_document::workflow_proposal::{
     cancel_refusal, handoff_duplicate_refusal, handoff_refusal, handoff_target_refusal,
-    missing_card_refusal, queue_key_check, return_refusal, task_plan_proposal,
+    missing_card_refusal, queue_key_check, reach_of, return_refusal, task_plan_proposal,
     team_workflow_lock_reason, workflow_failure_message, workflow_proposal,
 };
 use crate::team_document::{
@@ -446,6 +446,9 @@ fn edge_summary(edge: &TeamDocumentEdge) -> Value {
     if let Some(max_loops) = edge.max_loops {
         summary.insert("maxLoops".into(), json!(max_loops));
     }
+    if let Some(label) = &edge.label {
+        summary.insert("label".into(), json!(label));
+    }
     Value::Object(summary)
 }
 
@@ -495,11 +498,12 @@ fn edge_key(edge: &TeamDocumentEdge) -> String {
         .max_loops
         .map_or_else(String::new, |loops| loops.to_string());
     format!(
-        "{}>{}>{}>{}>{max_loops}",
+        "{}>{}>{}>{}>{max_loops}>{}",
         edge.source,
         edge.target,
         edge.kind.as_str(),
-        edge.condition.as_str()
+        edge.condition.as_str(),
+        edge.label.as_deref().unwrap_or_default()
     )
 }
 
@@ -917,7 +921,8 @@ async fn handoff_check<H: TeamHost>(
             .iter()
             .map(|(to, task)| (to.as_str(), task.as_str()))
             .collect();
-        Ok(handoff_refusal(doc, group, &agent.id, &caller.thread_id)
+        let limited = handoff_refusal(doc, group, &agent.id, &caller.thread_id);
+        Ok(limited
             .or_else(|| handoff_target_refusal(doc, group, &agent.id, &targets))
             .or_else(|| handoff_duplicate_refusal(doc, group, &agent.id, &pairs)))
     };
@@ -974,11 +979,19 @@ fn reply_refusal(doc: &TeamDocument, group_id: &str, reply: &str) -> Option<Stri
 
 async fn send<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Send) -> Answer {
     let cards = input.tasks.unwrap_or_default();
+    // `@name: what to do` lines hand out work, with the rest of the message as a shared brief.
+    // Board cards by number go out like `@name: card #N` lines, the message as their brief.
+    let given: Vec<(u64, &str)> = cards
+        .iter()
+        .map(|entry| (entry.card, entry.to.as_str()))
+        .collect();
+    let mut lines: Vec<(String, String)> = Vec::new();
     let checked = async {
-        let (caller, workspace, _, group) = match calling_member(host, scope, "team_send").await? {
-            Ok(found) => found,
-            Err(refusal) => return Ok(Some(refusal)),
-        };
+        let (caller, workspace, member_id, group) =
+            match calling_member(host, scope, "team_send").await? {
+                Ok(found) => found,
+                Err(refusal) => return Ok(Some(refusal)),
+            };
         let numbers: Vec<u64> = cards.iter().map(|entry| entry.card).collect();
         let key = promised_key(&caller.project_id, &group.id);
         let missing = with_promised(host, &key, |promised| {
@@ -987,25 +1000,29 @@ async fn send<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Send) ->
         if missing.is_some() {
             return Ok(missing);
         }
-        Ok(input
-            .reply
-            .as_deref()
-            .and_then(|reply| reply_refusal(&workspace.doc, &group.id, reply)))
+        if let Some(refusal) = (input.reply.as_deref())
+            .and_then(|reply| reply_refusal(&workspace.doc, &group.id, reply))
+        {
+            return Ok(Some(refusal));
+        }
+        let reach = reach_of(&workspace.doc, &group, &member_id);
+        if let Some(refusal) = reach.refusal(&input.message, &given) {
+            return Ok(Some(refusal));
+        }
+        let roster: Vec<&str> = reach.members.iter().map(|(_, name)| *name).collect();
+        lines = team_send_line_tasks(&input.message, &given, &roster)
+            .into_iter()
+            // A line for the manager is a report, which it gets also while it is busy.
+            .filter(|line| !reach.is_report(&line.to))
+            .map(|line| (line.to, line.task))
+            .collect();
+        Ok(None)
     };
     refuse(or_message(
         checked.await,
         "team_send did nothing because the team workspace could not be read.",
     )?)?;
-    // `@name: what to do` lines hand out work, with the rest of the message as a shared brief.
-    // Board cards by number go out like `@name: card #N` lines, the message as their brief.
-    let given: Vec<(u64, &str)> = cards
-        .iter()
-        .map(|entry| (entry.card, entry.to.as_str()))
-        .collect();
-    let mut tasks: Vec<(String, String)> = team_send_line_tasks(&input.message, &given)
-        .into_iter()
-        .map(|line| (line.to, line.task))
-        .collect();
+    let mut tasks = lines;
     tasks.extend(cards.iter().map(|entry| {
         let task = format!("card #{}: {}", entry.card, input.message);
         (entry.to.clone(), task)
@@ -1021,7 +1038,7 @@ async fn send<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Send) ->
         }));
     }
     Ok(json!({
-        "message": "Posted to the team chat when your turn ends; every member you mentioned and may reach is told. End your turn unless you have more to do.",
+        "message": "Posted to the team chat when your turn ends; every member you mentioned is told. End your turn unless you have more to do.",
     }))
 }
 

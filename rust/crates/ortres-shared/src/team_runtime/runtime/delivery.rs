@@ -2,11 +2,9 @@
 
 use serde_json::Value;
 
-use super::super::inbox::{
-    chain_above, free_members, next_step_members, stopped_work_taken_by, takeover_turn_text,
-};
+use super::super::inbox::{chain_above, free_members, stopped_work_taken_by, takeover_turn_text};
 use super::super::prompts::{
-    NewWorktree, TeamTurn, handoff_turn_text, provider_switch_summary, replies_block,
+    NewWorktree, TeamTurn, handoff_turn_text, next_steps, provider_switch_summary, replies_block,
     standalone_turn_text, team_turn_text, turn_heading,
 };
 use super::super::recovery::{
@@ -258,7 +256,12 @@ impl Runtime {
                         &input.text,
                         &further,
                         message_id,
-                        &next_step_members(state, &agent.id, &except),
+                        &next_steps(state, &agent.id, &except),
+                        group
+                            .as_ref()
+                            .and_then(|group| state.agent(group.deputy_id.as_deref()?))
+                            .filter(|manager| manager.id != agent.id)
+                            .map(|manager| manager.name.as_str()),
                     )
                 },
             );

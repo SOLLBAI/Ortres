@@ -795,6 +795,30 @@ async fn team_send_takes_a_line_about_a_card_in_tasks_as_that_cards_message() {
     succeeded(&sent);
 }
 
+#[tokio::test]
+async fn team_send_refuses_at_once_whom_the_member_is_not_linked_to() {
+    let harness = harness(&doc());
+    for input in [
+        json!({ "message": "@Other: test it" }),
+        json!({ "message": "@Other which branch?" }),
+        json!({ "message": "@Manager done.\n@Other: test it" }),
+    ] {
+        let error = harness.call_as("team_send", input, WORKER_THREAD_ID).await;
+        refused(&error, "invalid_request");
+        has(&error, "@Manager (the manager)");
+        has(&error, "Nothing was posted");
+    }
+    let report = json!({ "message": "@Manager: done" });
+    let sent = harness.call_as("team_send", report, WORKER_THREAD_ID).await;
+    succeeded(&sent);
+    let error = harness.call("team_send", json!({ "message": "@Nobody: go" }));
+    let error = error.await;
+    refused(&error, "invalid_request");
+    has(&error, "@Worker, @Other");
+    let long = json!({ "message": "@Worker #4185 Settings: done" });
+    succeeded(&harness.call("team_send", long).await);
+}
+
 fn taken_by_worker() -> Value {
     with(
         "tasks",
