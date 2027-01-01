@@ -548,6 +548,25 @@ async fn a_folder_counts_as_leftovers_only_without_anything_else() {
 }
 
 #[tokio::test]
+async fn finishes_a_stopped_removal_and_gives_the_next_turn_a_complete_checkout() {
+    let harness = harness().await;
+    harness.recreated_at().await;
+    let trash = native(format!("{}.trash-000001", harness.worktree));
+    std::fs::rename(&harness.worktree, &trash).unwrap();
+    // The part of the checkout a removal deleted before it stopped.
+    std::fs::remove_file(native(format!("{trash}/README.md"))).unwrap();
+    let recreated = harness.restore(&harness.thread()).await.unwrap().unwrap();
+    assert_eq!(recreated.worktree_path, harness.worktree);
+    assert_eq!(read_directory(&harness.worktree), [".git", "README.md"]);
+    assert_eq!(
+        read(&native(format!("{}/README.md", harness.worktree))),
+        "readme\n"
+    );
+    assert_eq!(git(&harness.worktree, &["status", "--porcelain"]), "");
+    assert_eq!(harness.beside(), ["feature"]);
+}
+
+#[tokio::test]
 async fn sets_a_folder_with_other_files_aside_while_its_worktree_is_recreated() {
     let harness = harness_with(
         TestTaskFolders::default(),

@@ -200,6 +200,15 @@ async fn answers_what_node_was_recorded_to_answer() {
         }
         let exit = renamed(&case["exit"], &names);
         let expected = match exit.get("err") {
+            Some(cause) if name == "folder.remove.dirty" => {
+                let checkout = format!("{}/api", names[0].1);
+                let mut error = cause["reasons"][0]["error"].clone();
+                error["detail"] = json!(format!(
+                    "Kept {checkout} ({}).",
+                    crate::git_worktree_remove::modified_detail(&checkout)
+                ));
+                Err(Failure::Fail(error))
+            }
             Some(cause) => Err(Failure::Fail(cause["reasons"][0]["error"].clone())),
             None => Ok(Some(exit.get("ok").cloned().unwrap_or_default())),
         };

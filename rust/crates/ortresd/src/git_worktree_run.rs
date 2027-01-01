@@ -1678,8 +1678,7 @@ async fn remove_linked_worktree_inner(
             return Err(refuse(cwd, &replace_failed_detail(git_file)));
         }
     }
-    let linked =
-        cfg!(windows) && std::fs::metadata(git_file).is_ok_and(|metadata| metadata.is_file());
+    let linked = std::fs::metadata(git_file).is_ok_and(|metadata| metadata.is_file());
     if !linked {
         return match run_removal(git, cwd, remove_args(worktree_path, force)).await {
             Err(GitFailure::HandBack) if wrote => {
@@ -1764,6 +1763,11 @@ async fn remove_linked_worktree_inner(
         }
     }
 
+    let stale = worktree_path.to_owned();
+    let _ = outlive(blocking(move || {
+        crate::worktree_trash::clean_trash_siblings(&stale);
+    }))
+    .await;
     let trash = join(
         &dirname(worktree_path),
         &trash_name(basename(worktree_path), random_u24()),
@@ -1771,9 +1775,11 @@ async fn remove_linked_worktree_inner(
     if std::fs::rename(worktree_path, &trash).is_err() {
         return Err(refuse(cwd, &busy_detail(worktree_path)));
     }
-    // `remove_dir_all` unlinks symlinks and NTFS junctions without following them.
-    let doomed = trash.clone();
-    let deleted = outlive(blocking(move || std::fs::remove_dir_all(&doomed))).await;
+    let doomed = std::path::PathBuf::from(&trash);
+    let deleted = outlive(blocking(move || {
+        crate::worktree_trash::remove_tree(&doomed)
+    }))
+    .await;
     let deleted = matches!(deleted, Ok(Ok(())));
     // Deleting takes time, and Node may have given the workspace to someone else meanwhile.
     if !still_held() {
@@ -2438,60 +2444,35 @@ mod tests {
         let failure = remove_worktree("git", &f.repo, &path, false)
             .await
             .expect_err("modified");
-        if cfg!(windows) {
-            assert_eq!(
-                error_value(failure),
-                json!({
-                    "_tag": "GitCommandError",
-                    "operation": "GitVcsDriver.removeWorktree",
-                    "command": "git worktree remove",
-                    "cwd": f.repo,
-                    "detail": format!("fatal: '{path}' contains modified or untracked files, use --force to delete it")
-                })
-            );
-        } else {
-            assert_eq!(
-                without_stderr_length(failure),
-                json!({
-                    "_tag": "GitCommandError",
-                    "operation": "GitVcsDriver.removeWorktree",
-                    "command": "git",
-                    "cwd": f.repo,
-                    "argumentCount": 6,
-                    "exitCode": 128,
-                    "stdoutLength": 0,
-                    "detail": "git worktree remove failed"
-                })
-            );
-        }
+        assert_eq!(
+            error_value(failure),
+            json!({
+                "_tag": "GitCommandError",
+                "operation": "GitVcsDriver.removeWorktree",
+                "command": "git worktree remove",
+                "cwd": f.repo,
+                "detail": format!("fatal: '{path}' contains modified or untracked files, use --force to delete it")
+            })
+        );
         assert!(exists(&join(&path, "new.txt")));
 
         run(&f.repo, &["worktree", "lock", "--reason", "in use", &path]);
         let failure = remove_worktree("git", &f.repo, &path, true)
             .await
             .expect_err("locked");
-        if cfg!(windows) {
-            assert_eq!(
-                error_value(failure)["detail"],
-                "fatal: cannot remove a locked working tree, lock reason: in use\nuse 'remove -f -f' to override or unlock first"
-            );
-        } else {
-            assert_eq!(
-                without_stderr_length(failure)["detail"],
-                "git worktree remove failed"
-            );
-        }
+        assert_eq!(
+            error_value(failure)["detail"],
+            "fatal: cannot remove a locked working tree, lock reason: in use\nuse 'remove -f -f' to override or unlock first"
+        );
         run(&f.repo, &["worktree", "unlock", &path]);
         run(&f.repo, &["worktree", "lock", &path]);
         let failure = remove_worktree("git", &f.repo, &path, true)
             .await
             .expect_err("locked");
-        if cfg!(windows) {
-            assert_eq!(
-                error_value(failure)["detail"],
-                "fatal: cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
-            );
-        }
+        assert_eq!(
+            error_value(failure)["detail"],
+            "fatal: cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
+        );
         run(&f.repo, &["worktree", "unlock", &path]);
         remove_worktree("git", &f.repo, &path, true)
             .await
@@ -2504,25 +2485,73 @@ mod tests {
         let failure = remove_worktree("git", &f.repo, &plain, true)
             .await
             .expect_err("not a worktree");
-        if cfg!(windows) {
-            assert_eq!(
-                error_value(failure)["detail"],
-                format!("fatal: '{plain}' is not a working tree")
-            );
-        } else {
-            assert_eq!(
-                without_stderr_length(failure)["detail"],
-                "git worktree remove failed"
-            );
-        }
+        assert_eq!(
+            error_value(failure)["detail"],
+            format!("fatal: '{plain}' is not a working tree")
+        );
         assert!(exists(&plain));
     }
 
-    #[cfg(windows)]
     #[tokio::test]
-    async fn refuses_worktrees_with_submodule_metadata_and_busy_folders() {
-        use std::os::windows::fs::OpenOptionsExt;
+    async fn removes_a_worktree_holding_a_read_only_folder_or_leaves_it_untouched() {
+        let f = fixture();
+        let path = join(&f.root, "readonly");
+        run(&f.repo, &["worktree", "add", "-q", "-b", "readonly", &path]);
+        let locked = join(&path, "locked");
+        let file = join(&locked, "file.txt");
+        std::fs::create_dir(&locked).expect("locked folder");
+        std::fs::write(&file, "kept\n").expect("file");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let probe = tempfile::tempdir().expect("probe");
+            let probe_path = probe.path().to_string_lossy().into_owned();
+            std::fs::set_permissions(&probe_path, std::fs::Permissions::from_mode(0o555))
+                .expect("probe mode");
+            let ignored = std::fs::read_dir(&probe_path).is_err();
+            std::fs::set_permissions(&probe_path, std::fs::Permissions::from_mode(0o755))
+                .expect("probe restore");
+            if ignored {
+                return;
+            }
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))
+                .expect("read-only folder");
+        }
+        #[cfg(windows)]
+        {
+            let mut permissions = std::fs::metadata(&file).expect("file").permissions();
+            permissions.set_readonly(true);
+            std::fs::set_permissions(&file, permissions).expect("read-only file");
+        }
+        let failure = remove_worktree("git", &f.repo, &path, true).await;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            if exists(&locked) {
+                std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
+                    .expect("restore mode");
+            }
+        }
+        #[cfg(windows)]
+        if exists(&file) {
+            let mut permissions = std::fs::metadata(&file).expect("file").permissions();
+            permissions.set_readonly(false);
+            std::fs::set_permissions(&file, permissions).expect("restore file");
+        }
+        match failure {
+            Ok(()) => assert!(!exists(&path)),
+            Err(_) => {
+                assert_eq!(std::fs::read_to_string(&file).expect("kept"), "kept\n");
+                assert_eq!(
+                    std::fs::read_to_string(join(&path, "a.txt")).expect("a"),
+                    "a\n"
+                );
+            }
+        }
+    }
 
+    #[tokio::test]
+    async fn refuses_worktrees_with_submodule_metadata() {
         let f = fixture();
         let path = join(&f.root, "sub");
         run(&f.repo, &["worktree", "add", "-q", "-b", "sub", &path]);
@@ -2537,7 +2566,19 @@ mod tests {
             "fatal: working trees containing submodules cannot be moved or removed"
         );
         std::fs::remove_dir(&modules).expect("rm modules");
+        remove_worktree("git", &f.repo, &path, true)
+            .await
+            .expect("removed");
+    }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn refuses_busy_folders() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let f = fixture();
+        let path = join(&f.root, "busy");
+        run(&f.repo, &["worktree", "add", "-q", "-b", "busy", &path]);
         let held = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(0)

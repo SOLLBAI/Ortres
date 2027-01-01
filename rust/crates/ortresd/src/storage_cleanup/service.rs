@@ -196,6 +196,7 @@ impl Cleanup {
         if let Err(error) = Box::pin(clean_checkpoint_scratch(inputs, now)).await {
             tracing::warn!(%error, "checkpoint scratch cleanup failed");
         }
+        self.clean_worktree_trash(&settings).await;
         let leftovers = self.leftovers_path();
         if let Err(error) = Box::pin(retry_leftovers(inputs, &leftovers, &mut entries)).await {
             let reason = format!(

@@ -1342,6 +1342,12 @@ impl Cleanup {
         .await
     }
 
+    /// Finishes removing trash folders that stopped worktree removals left under the managed roots.
+    pub(super) async fn clean_worktree_trash(&self, settings: &ServerSettings) {
+        let roots = self.managed_roots(settings).await;
+        blocking(move || crate::worktree_trash::sweep_trash(&roots)).await;
+    }
+
     /// The folders cleanup may remove from. A git worktree's dev home is seeded from real data, so
     /// its threads and copied settings can point at the developer's real worktrees.
     async fn managed_roots(&self, settings: &ServerSettings) -> Vec<String> {
