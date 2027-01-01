@@ -199,6 +199,7 @@ struct Typed {
     reply_to: Option<Value>,
     machine: Option<String>,
     place: Option<NewThread>,
+    picks: Picks,
 }
 
 /// What New thread was set up with while its message is not sent, for the next page that shows
@@ -259,6 +260,7 @@ pub fn release(cx: &mut App) {
                 reply_to: draft.reply_to.clone(),
                 machine: composer.machine.clone(),
                 place: composer.place.clone(),
+                picks: composer.picks.kept(),
             };
             closed.insert((key.clone(), id.clone()), typed);
         }
@@ -300,6 +302,11 @@ pub fn keep_drafts(path: PathBuf, cx: &mut App) {
             reply_to: Some(draft["replyTo"].clone()).filter(|reply| !reply.is_null()),
             machine: text("machine"),
             place: serde_json::from_value(draft["place"].clone()).ok(),
+            picks: Picks::new(
+                Some(draft["model"].clone()).filter(Value::is_object),
+                text("runtimeMode"),
+                Some(draft["profile"].clone()).filter(Value::is_object),
+            ),
         };
         closed.0.insert((key, BoxId::Thread), typed);
     }
@@ -323,6 +330,9 @@ fn stored_draft(key: &Key, typed: &Typed) -> Value {
         "replyTo": typed.reply_to,
         "machine": typed.machine,
         "place": typed.place,
+        "model": typed.picks.model,
+        "runtimeMode": typed.picks.runtime_mode,
+        "profile": typed.picks.profile,
     })
 }
 
@@ -353,6 +363,7 @@ fn write_drafts(cx: &mut App) {
             reply_to: draft.reply_to.clone(),
             machine: composer.machine.clone(),
             place: composer.place.clone(),
+            picks: composer.picks.kept(),
         };
         // An emptied box takes its draft along.
         if typed.text.is_empty() && typed.reply_to.is_none() {
@@ -576,6 +587,9 @@ pub struct Composer {
     /// One side chat starts at a time.
     pub(super) starting_side_chat: bool,
     pub picks: Picks,
+    /// The machine and the project of picks that came back with an unsent message, until the
+    /// page shows them.
+    picks_from: Option<(Option<String>, Option<String>)>,
     /// The environment the new thread's picks were made on.
     machine: Option<String>,
     /// The project, branch and folder of a new thread, as its page had them last.
@@ -626,6 +640,7 @@ impl Composer {
             stopping: None,
             starting_side_chat: false,
             picks: Picks::default(),
+            picks_from: None,
             machine: None,
             place: None,
             uncertain: HashSet::new(),
@@ -738,6 +753,11 @@ impl Composer {
             self.project = None;
         }
         self.machine = active;
+        let from = self.picks_from.as_ref();
+        if from.is_some_and(|(machine, _)| *machine != self.machine) {
+            self.picks_from = None;
+            self.picks = Picks::default();
+        }
     }
 
     /// A new thread is about one project, which the branch bar and the header can change too.
@@ -762,9 +782,17 @@ impl Composer {
             .cloned()
         {
             self.project = Some(project);
-            self.picks = Default::default();
+            let from = self.picks_from.take().and_then(|(_, project)| project);
+            if from.as_ref() != Some(&asked) {
+                self.picks = Default::default();
+            }
             cx.notify();
         }
+    }
+
+    pub(super) fn start_picks_over(&mut self) {
+        self.picks_from = None;
+        self.picks = Picks::default();
     }
 
     /// Tells the rest of the page which project was picked here. Its folder and branch start
@@ -972,6 +1000,17 @@ impl Composer {
                     self.new_thread_id = before.new_thread_id;
                 }
                 self.next_attachment = self.next_attachment.max(before.next_attachment);
+                if *id == BoxId::Thread
+                    && (self.machine.is_none() || self.machine == before.machine)
+                {
+                    self.picks = before.picks;
+                    // The server was asked for the mode of a thread when it was picked.
+                    if !self.key.1.is_empty() {
+                        self.picks.runtime_mode = None;
+                    }
+                    let project = before.place.and_then(|place| place.project_id);
+                    self.picks_from = Some((before.machine, project));
+                }
             }
             draft
         })

@@ -248,7 +248,7 @@ impl Composer {
         if let Some(project) = self.found_projects(cx).get(index).cloned() {
             self.project = Some(project);
             // The new project has its own defaults.
-            self.picks = Default::default();
+            self.start_picks_over();
             self.tell_project(cx);
         }
         self.close_popup(window, cx);

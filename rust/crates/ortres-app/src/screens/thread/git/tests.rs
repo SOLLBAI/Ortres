@@ -272,7 +272,9 @@ mod new_thread {
     use std::sync::{Arc, Mutex};
 
     use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{AppContext as _, BorrowAppContext as _, TestAppContext, px, size};
+    use gpui_kit::{
+        AnyWindowHandle, AppContext as _, BorrowAppContext as _, Entity, TestAppContext, px, size,
+    };
     use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
     use ortres_client::store::{Row, ShellSnapshot, ShellState};
     use serde_json::{Value, json};
@@ -280,6 +282,7 @@ mod new_thread {
     use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
     use crate::live::Live;
     use crate::screens::thread::composer;
+    use crate::screens::thread::composer::state::Composer;
     use crate::screens::thread::git::bar::{BranchBar, Shows};
     use crate::screens::thread::git::checkout::Checkout;
     use crate::screens::thread::git::commit::CommitDialog;
@@ -378,8 +381,8 @@ mod new_thread {
         assert_ne!(strips[1], strips[2]);
     }
 
-    #[gpui_kit::test]
-    fn an_unsent_message_keeps_its_project_while_another_page_is_open(cx: &mut TestAppContext) {
+    /// A machine with the projects `p` and `q`, and the runtime its connection lives on.
+    fn two_projects(cx: &mut TestAppContext) -> tokio::runtime::Runtime {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
             .unwrap();
@@ -392,36 +395,76 @@ mod new_thread {
             apply_to_gpui_kit(&Theme::dark(), cx);
             cx.set_global(Live::with_data(Arc::new(data)));
         });
-        let window = cx.add_window(|_, _| gpui_kit::Empty);
-        let mut open = |address: &str, typed: Option<&str>| {
-            let route = Route::parse(address);
-            let page = cx
-                .update_window(window.into(), |_, window, cx| {
-                    cx.new(|cx| ThreadPage::new(&route, Theme::dark(), window, cx))
-                })
-                .unwrap();
-            cx.run_until_parked();
-            cx.update_window(window.into(), |_, window, cx| {
-                let context = page.read(cx).context().clone();
-                let held = composer::state::for_context(&context, window, cx);
-                if let Some(typed) = typed {
-                    composer::recorded::write(&held, typed, window, cx);
-                }
-                let sends_to = held.read(cx).project.as_ref().map(|it| it.id().to_owned());
-                assert_eq!(context.read(cx).new_thread().project_id, sends_to);
-                sends_to
+        runtime
+    }
+
+    /// The box for a new thread at `address`, and the project it sends to.
+    fn box_at(
+        address: &str,
+        window: AnyWindowHandle,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Composer>, Option<String>) {
+        let route = Route::parse(address);
+        let page = cx
+            .update_window(window, |_, window, cx| {
+                cx.new(|cx| ThreadPage::new(&route, Theme::dark(), window, cx))
             })
-            .unwrap()
-        };
-        assert_eq!(open("/new", None).as_deref(), Some("p"));
-        assert_eq!(
-            open("/new?project=q", Some("a thought")).as_deref(),
-            Some("q")
-        );
-        assert_eq!(open("/new", None).as_deref(), Some("q"));
+            .unwrap();
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| {
+            let context = page.read(cx).context().clone();
+            let held = composer::state::for_context(&context, window, cx);
+            let sends_to = held.read(cx).project.as_ref().map(|it| it.id().to_owned());
+            assert_eq!(context.read(cx).new_thread().project_id, sends_to);
+            (held, sends_to)
+        })
+        .unwrap()
+    }
+
+    fn type_into(held: &Entity<Composer>, window: AnyWindowHandle, cx: &mut TestAppContext) {
+        cx.update_window(window, |_, window, cx| {
+            composer::recorded::write(held, "a thought", window, cx);
+        })
+        .unwrap();
+    }
+
+    #[gpui_kit::test]
+    fn an_unsent_message_keeps_its_project_while_another_page_is_open(cx: &mut TestAppContext) {
+        let _runtime = two_projects(cx);
+        let window = cx.add_window(|_, _| gpui_kit::Empty).into();
+        assert_eq!(box_at("/new", window, cx).1.as_deref(), Some("p"));
+        let (held, project) = box_at("/new?project=q", window, cx);
+        type_into(&held, window, cx);
+        assert_eq!(project.as_deref(), Some("q"));
+        assert_eq!(box_at("/new", window, cx).1.as_deref(), Some("q"));
         // An address that names a project takes the message there.
-        assert_eq!(open("/new?project=p", None).as_deref(), Some("p"));
-        assert_eq!(open("/new", None).as_deref(), Some("p"));
+        let project = box_at("/new?project=p", window, cx).1;
+        assert_eq!(project.as_deref(), Some("p"));
+        assert_eq!(box_at("/new", window, cx).1.as_deref(), Some("p"));
+    }
+
+    #[gpui_kit::test]
+    fn an_unsent_message_keeps_its_access_when_its_window_closes(cx: &mut TestAppContext) {
+        let _runtime = two_projects(cx);
+        let first = cx.add_window(|_, _| gpui_kit::Empty).into();
+        let (held, _) = box_at("/new?project=q", first, cx);
+        type_into(&held, first, cx);
+        held.update(cx, |composer, _| {
+            composer.picks.runtime_mode = Some("approval-required".into());
+        });
+        drop(held);
+        cx.update(composer::state::release);
+
+        let second = cx.add_window(|_, _| gpui_kit::Empty).into();
+        let (held, project) = box_at("/new", second, cx);
+        assert_eq!(project.as_deref(), Some("q"));
+        let mode = |held: &Entity<Composer>, cx: &mut TestAppContext| {
+            held.read_with(cx, |composer, cx| composer.runtime_mode(cx))
+        };
+        assert_eq!(mode(&held, cx), "approval-required");
+        // Another project starts with its own.
+        let (held, _) = box_at("/new?project=p", second, cx);
+        assert_eq!(mode(&held, cx), "full-access");
     }
 
     #[gpui_kit::test]
