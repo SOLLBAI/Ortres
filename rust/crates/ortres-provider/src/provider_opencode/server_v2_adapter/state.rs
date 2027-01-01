@@ -20,7 +20,7 @@ use super::take_reports::settle_steer;
 use super::turn_item::ShellOutput;
 use super::wake::string_field;
 use super::window::{
-    Asked, ends_execution, failed, session_of_event, starts_execution, success_of,
+    Asked, ends_execution, failed, native_failure, session_of_event, starts_execution, success_of,
 };
 use super::{
     ActiveTurn, BlockKind, BlockRef, CallStatus, ImageJobStatus, OpenCode2Failure,
@@ -48,12 +48,15 @@ pub struct ServerLink {
 }
 
 /// What a turn's history says of its end.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Backfill {
     /// OpenCode no longer knows the session.
     Missing,
-    /// The `outcome` of its `idle` message.
-    Ended(String),
+    /// The `outcome` of its `idle` message and its `error`, when failed.
+    Ended {
+        outcome: String,
+        error: Option<Value>,
+    },
 }
 
 /// One page of `OpenCode2Client.paginate`; `next` becomes the input of the page after it.
@@ -213,7 +216,10 @@ impl OpenCode2Session {
             }
         }
         let idle = recent.iter().find(|it| it["type"] == "idle");
-        Ok(idle.map(|idle| Backfill::Ended(text_at(idle, "outcome"))))
+        Ok(idle.map(|idle| Backfill::Ended {
+            outcome: text_at(idle, "outcome"),
+            error: idle.get("error").filter(|error| !error.is_null()).cloned(),
+        }))
     }
 
     fn backfill_retry(&self, state: &ThreadState, turn: &ActiveTurn, assistant: &Value) {
@@ -442,11 +448,14 @@ impl OpenCode2Session {
                 self.finish_turn(state, &interrupted, ThreadDisposition::Broken);
                 return Ok(());
             }
-            Some(Backfill::Ended(outcome)) if outcome == "succeeded" => success_of(&turn),
-            Some(Backfill::Ended(outcome)) if outcome == "failed" => failed(
-                "OpenCode ended the turn with an error while Ortres was reconnecting.",
-                OrchestrationV2ProviderFailureClass::ProviderError,
-            ),
+            Some(Backfill::Ended { outcome, .. }) if outcome == "succeeded" => success_of(&turn),
+            Some(Backfill::Ended { outcome, error }) if outcome == "failed" => match error {
+                Some(error) => native_failure(&error),
+                None => failed(
+                    "OpenCode ended the turn with an error while Ortres was reconnecting.",
+                    OrchestrationV2ProviderFailureClass::ProviderError,
+                ),
+            },
             _ => TurnTerminal::Interrupted,
         };
         self.end_execution(state, &turn, terminal);

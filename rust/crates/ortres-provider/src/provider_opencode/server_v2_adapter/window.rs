@@ -8,7 +8,9 @@ use std::time::Duration;
 use serde::Deserialize as _;
 use serde_json::{Value, json};
 
-use super::claude_usage_limit::{claude_usage_limit, deliver, is_usage_limit};
+use super::claude_usage_limit::{
+    claude_usage_limit, deliver, is_usage_limit, usage_limit_reset_at,
+};
 use super::replaying::{ToolResult, ordinal_of};
 use super::wake::{
     FORM_GONE, PERMISSION_GONE, form_questions, native_ref, session_grant_label, string_field,
@@ -808,7 +810,7 @@ pub(super) fn success_of(turn: &ActiveTurn) -> TurnTerminal {
     }
 }
 
-fn native_failure(error: &Value) -> TurnTerminal {
+pub(super) fn native_failure(error: &Value) -> TurnTerminal {
     let message = error["message"].as_str();
     let readable = readable_provider_error_message(
         message,
@@ -820,7 +822,9 @@ fn native_failure(error: &Value) -> TurnTerminal {
     } else {
         OrchestrationV2ProviderFailureClass::ProviderError
     };
-    let reset_at = claude_usage_limit(message).flatten();
+    let reset_at = claude_usage_limit(message)
+        .flatten()
+        .or_else(|| usage_limit_reset_at(error["response"]["body"].as_str()));
     TurnTerminal::Failed(make_provider_failure(&ProviderFailureInput {
         message: readable.as_deref(),
         code: error["type"].as_str(),
