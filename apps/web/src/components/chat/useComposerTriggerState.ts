@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 
-import type { ComposerTrigger } from "../../composer-logic";
+import { continueComposerTrigger, type ComposerTrigger } from "../../composer-logic";
 
 const isSameTrigger = (a: ComposerTrigger | null, b: ComposerTrigger | null) =>
   a !== null && b !== null && a.kind === b.kind && a.rangeStart === b.rangeStart;
@@ -31,6 +31,15 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
     activate(candidate);
   };
 
+  /** After a text edit, keeping an active `@` query open across spaces while it still matches. */
+  const continueTrigger = (
+    candidate: ComposerTrigger | null,
+    text: string,
+    cursor: number,
+    matches: (query: string) => boolean,
+  ) =>
+    candidate ?? continueComposerTrigger(activeTriggerRef.current, text, cursor, matches);
+
   /** After the caret moved without an edit, with the trigger at the caret. */
   const followCaret = (candidate: ComposerTrigger | null) => {
     if (!isSameTrigger(dismissedTriggerRef.current, candidate)) {
@@ -49,5 +58,13 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
     activate(candidate);
   };
 
-  return { trigger, setTrigger, followCaret, resolveTrigger, dismissTrigger, resetTrigger };
+  return {
+    trigger,
+    setTrigger,
+    continueTrigger,
+    followCaret,
+    resolveTrigger,
+    dismissTrigger,
+    resetTrigger,
+  };
 }

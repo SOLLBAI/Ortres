@@ -16,6 +16,8 @@ use gpui_kit::Task;
 use ortres_client::composer_pull_requests::PullRequest;
 use ortres_client::provider_skills::Plan;
 use ortres_shared::composer_trigger::{ComposerTrigger, ComposerTriggerKind};
+use ortres_shared::js_text::js_trim;
+use ortres_shared::palette_search::nfc;
 use serde_json::Value;
 
 use self::commands::{Catalog, Catalogs};
@@ -141,6 +143,27 @@ impl Menu {
         self.is_open() && !self.items.is_empty()
     }
 
+    /// Whether a suggestion shown for the active `@` search still matches `query` across spaces.
+    pub fn matches_path_query(&self, query: &str) -> bool {
+        let wanted = nfc(js_trim(query).trim_start_matches(['@', '.', '/'])).to_lowercase();
+        if wanted.is_empty() {
+            return true;
+        }
+        if self.files.is_searching() {
+            return true;
+        }
+        self.items.iter().any(|item| {
+            let label = nfc(&item.label).to_lowercase();
+            let description = nfc(&item.description).to_lowercase();
+            let path = if description.is_empty() {
+                label.clone()
+            } else {
+                format!("{description}/{label}")
+            };
+            label.contains(&wanted) || path.contains(&wanted)
+        })
+    }
+
     /// The caret is not in a word the menu is for.
     pub fn leave(&mut self) {
         self.dismissed_at = None;
@@ -200,7 +223,7 @@ impl Menu {
     }
 
     pub fn rebuild(&mut self, place: &Place<'_>) {
-        let Some(trigger) = &self.trigger else {
+        let Some(trigger) = self.trigger.clone() else {
             return;
         };
         let query = &trigger.query;
@@ -208,11 +231,20 @@ impl Menu {
             ComposerTriggerKind::Path => self.files.items(query),
             ComposerTriggerKind::PullRequest => self.pull_requests.items(place, query),
             ComposerTriggerKind::SlashCommand => {
-                commands::slash_items(&self.catalogs, place, trigger)
+                commands::slash_items(&self.catalogs, place, &trigger)
             }
             ComposerTriggerKind::Skill => commands::skill_items(&self.catalogs, place, query),
         };
-        let searching = self.is_searching(trigger);
+        let searching = self.is_searching(&trigger);
+        let continued = trigger.kind == ComposerTriggerKind::Path
+            && query
+                .chars()
+                .any(|ch| matches!(ch, ' ' | '\n' | '\t' | '\r'));
+        if continued && !searching && self.items.is_empty() {
+            self.close();
+            return;
+        }
+        let query = &trigger.query;
         self.empty_text = match trigger.kind {
             ComposerTriggerKind::PullRequest => self.pull_requests.empty_text(place, query),
             ComposerTriggerKind::Path => match self.files.failure() {
