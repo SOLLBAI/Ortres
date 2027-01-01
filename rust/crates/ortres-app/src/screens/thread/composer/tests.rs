@@ -233,6 +233,40 @@ fn the_keys_pick_a_model_and_then_its_effort(cx: &mut TestAppContext) {
     composer.update(cx, |composer, _| assert!(composer.popup.is_none()));
 }
 
+#[gpui_kit::test]
+fn the_effort_shortcut_opens_the_choices_on_a_new_thread(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    composer.update_in(cx, |composer, window, cx| {
+        composer.run_command("composer.effort", window, cx);
+    });
+    composer.read_with(cx, |composer, _| {
+        assert!(
+            composer
+                .popup
+                .as_ref()
+                .is_some_and(|popup| popup.kind == super::popup::PopupKind::Effort)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn the_effort_shortcut_opens_the_choices_on_a_thread(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(Some(json!({})), cx);
+    composer.update_in(cx, |composer, window, cx| {
+        composer.run_command("composer.effort", window, cx);
+    });
+    composer.read_with(cx, |composer, _| {
+        assert!(
+            composer
+                .popup
+                .as_ref()
+                .is_some_and(|popup| popup.kind == super::popup::PopupKind::Effort)
+        );
+    });
+}
+
 #[test]
 fn a_handover_joins_what_the_box_holds() {
     use super::state::handed_text;

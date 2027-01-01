@@ -307,6 +307,14 @@ impl Composer {
         }
     }
 
+    pub fn open_effort(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(effort) = self.effort(cx).filter(|effort| !effort.is_switch()) else {
+            return;
+        };
+        let current = effort.current_level().unwrap_or_default();
+        self.toggle_popup_at(PopupKind::Effort, current, window, cx);
+    }
+
     pub fn open_models(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let has_favorites = self
             .config(cx)

@@ -962,6 +962,7 @@ impl Shell {
             "thread.stop",
             "composer.increaseEffort",
             "composer.decreaseEffort",
+            "composer.effort",
             "modelPicker.toggle",
             "composer.dictation",
             "terminal.toggle",
