@@ -432,6 +432,72 @@ async fn archived_with_trunk_remote() -> Fixture {
 }
 
 #[tokio::test]
+async fn removes_a_settled_worktree_whose_commits_landed_by_cherry_pick() {
+    let fixture = fixture_with(json!({
+        "worktreeOnMerge": true,
+        "worktreeUnchanged": true,
+        "worktreeAfterDays": null,
+    }))
+    .await;
+    let repo = fixture.repo.as_str();
+    let worktree = fixture.worktree.as_str();
+    add_remote(&fixture, "main").await;
+    git(repo, &["push", "origin", "main"]).await;
+    fs::write(format!("{repo}/other.txt"), "someone else's work\n").unwrap();
+    git(repo, &["add", "other.txt"]).await;
+    git(repo, &["commit", "-m", "other work"]).await;
+    git(repo, &["push", "origin", "main"]).await;
+    fs::write(format!("{worktree}/tracked.txt"), "landed work\n").unwrap();
+    git(worktree, &["commit", "-am", "landed work"]).await;
+    git(repo, &["cherry-pick", "feature"]).await;
+    git(repo, &["push", "origin", "main"]).await;
+    fixture.set_threads(vec![shell(json!({
+        "branch": "feature",
+        "worktreePath": worktree,
+        "status": "completed",
+        "settledAt": at(-DAY_MS),
+    }))]);
+
+    let report = fixture.run().await;
+
+    assert_eq!(first(&report).1, Outcome::Removed);
+    assert!(!fixture.exists(worktree));
+}
+
+#[tokio::test]
+async fn keeps_a_worktree_with_a_commit_missing_from_the_default_branch() {
+    let fixture = fixture_with(json!({
+        "worktreeOnMerge": true,
+        "worktreeUnchanged": true,
+        "worktreeAfterDays": null,
+    }))
+    .await;
+    let repo = fixture.repo.as_str();
+    let worktree = fixture.worktree.as_str();
+    add_remote(&fixture, "main").await;
+    git(repo, &["push", "origin", "main"]).await;
+    fs::write(format!("{worktree}/tracked.txt"), "landed work\n").unwrap();
+    git(worktree, &["commit", "-am", "landed work"]).await;
+    let landed = git(worktree, &["rev-parse", "HEAD"]).await;
+    fs::write(format!("{worktree}/missing.txt"), "missing work\n").unwrap();
+    git(worktree, &["add", "missing.txt"]).await;
+    git(worktree, &["commit", "-m", "missing work"]).await;
+    git(repo, &["cherry-pick", landed.trim()]).await;
+    git(repo, &["push", "origin", "main"]).await;
+    fixture.set_threads(vec![shell(json!({
+        "branch": "feature",
+        "worktreePath": worktree,
+        "status": "completed",
+        "settledAt": at(-DAY_MS),
+    }))]);
+
+    let report = fixture.run().await;
+
+    assert_eq!(first(&report).1, Outcome::Kept);
+    assert!(fixture.exists(worktree));
+}
+
+#[tokio::test]
 async fn discovers_trunk_without_a_remote_head_or_tracking_ref() {
     let fixture = archived_with_trunk_remote().await;
     let repo = fixture.repo.as_str();
