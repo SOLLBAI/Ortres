@@ -78,8 +78,8 @@ async fn dropped_before_command<T>(
 
 #[tokio::test]
 async fn an_interrupted_restore_resets_the_index_only_after_git_restore_ran() {
-    // It runs rev-parse, ls-files, config, restore, clean, reset.
-    for (commands, is_reset, file) in [(3, false, "later\n"), (4, true, "unstaged\n")] {
+    // It runs rev-parse, log, ls-files, config, restore, clean, reset.
+    for (commands, is_reset, file) in [(4, false, "later\n"), (5, true, "unstaged\n")] {
         let repository = checkpoint_fixture();
         let cwd = repository.cwd();
         let checkpoints = checkpoints();

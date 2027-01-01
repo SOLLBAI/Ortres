@@ -551,7 +551,9 @@ async fn keeps_an_ineligible_age_or_delete_only_worktree_without_git() {
         let entry = &report.entries[0];
         assert_eq!(said(entry), (Outcome::Kept, reason));
         assert_eq!(entry.bytes, None);
-        assert_eq!(f.fake.counts.git_inspections.load(Ordering::SeqCst), 0);
+        // The sweep of old checkpoint files asks Git about the project, not about this worktree.
+        let folders = f.fake.counts.git_folders.lock().unwrap().clone();
+        assert!(!folders.contains(&f.worktree), "{folders:?}");
         assert!(f.exists(&f.worktree));
     }
 }

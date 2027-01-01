@@ -240,7 +240,8 @@ pub struct State {
 
 #[derive(Default)]
 pub struct Counts {
-    pub git_inspections: AtomicUsize,
+    /// The folders Git ran in.
+    pub git_folders: Mutex<Vec<String>>,
     pub status_commands: AtomicUsize,
     pub snapshot_reads: AtomicUsize,
     pub session_live_checks: AtomicUsize,
@@ -453,7 +454,7 @@ impl StorageCleanupInputs for Fake {
     }
     fn execute<'a>(&'a self, run: GitRun<'a>) -> Answer<'a, GitResult> {
         Box::pin(async move {
-            self.counts.git_inspections.fetch_add(1, Ordering::SeqCst);
+            lock(&self.counts.git_folders).push(run.cwd.to_owned());
             if run.args.first().is_some_and(|arg| arg == "status") {
                 self.counts.status_commands.fetch_add(1, Ordering::SeqCst);
             }
