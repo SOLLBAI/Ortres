@@ -699,7 +699,7 @@ async fn leaves_nested_checkouts_that_have_their_own_checkpoints_out_of_a_captur
 async fn leaves_untracked_files_over_the_size_limit_out_of_the_checkpoint() {
     let repository = TestRepository::new();
     repository.write("small.txt", "small\n");
-    repository.write("huge.bin", &"x".repeat(100));
+    repository.write("huge.bin", "x".repeat(100));
     let checkpoints = GitCheckpoints::new("git").with_untracked_size_limits(16, 1000);
     let input = input(&repository.cwd(), REF);
     let outcome = checkpoints
@@ -716,8 +716,8 @@ async fn leaves_untracked_files_over_the_size_limit_out_of_the_checkpoint() {
 #[tokio::test]
 async fn leaves_untracked_files_over_the_checkpoint_total_out_of_the_checkpoint() {
     let repository = TestRepository::new();
-    repository.write("a.txt", &"a".repeat(8));
-    repository.write("b.txt", &"b".repeat(8));
+    repository.write("a.txt", "a".repeat(8));
+    repository.write("b.txt", "b".repeat(8));
     let checkpoints = GitCheckpoints::new("git").with_untracked_size_limits(16, 10);
     let outcome = checkpoints
         .capture_checkpoint_with_report(&input(&repository.cwd(), REF))
