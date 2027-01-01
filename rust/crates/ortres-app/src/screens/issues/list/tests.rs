@@ -177,3 +177,22 @@ fn hidden_projects_and_the_order_come_back_on_the_next_visit(cx: &mut TestAppCon
     assert!(next.created_first);
     assert_eq!(next.status, "open");
 }
+
+#[gpui_kit::test]
+fn a_filter_picked_before_the_first_answer_is_remembered(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Live::offline());
+    });
+    let (list, cx) = cx.add_window_view(|window, cx| {
+        let mut list = IssueList::live(Theme::light(), Search::default(), window, cx);
+        list.remembered = true;
+        list
+    });
+    list.update(cx, |list, cx| {
+        list.change(cx, |search| search.set_quick("mentioned"));
+    });
+    let next = cx.update(|_, cx| Search::opening(&Route::parse("/issues"), cx));
+    assert_eq!(next.who, "mentioned");
+}

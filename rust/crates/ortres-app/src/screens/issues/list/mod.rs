@@ -368,6 +368,12 @@ impl IssueList {
     }
 
     fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Search)) {
+        self.ask(cx, true, change);
+    }
+
+    /// [`Self::change`]; `keeps` is false where the list gives way to everything by itself, which
+    /// stays the last choice.
+    fn ask(&mut self, cx: &mut Context<Self>, keeps: bool, change: impl FnOnce(&mut Search)) {
         let before = self.search.clone();
         change(&mut self.search);
         if self.search == before {
@@ -377,8 +383,9 @@ impl IssueList {
             let quick = it.quick().map(str::to_owned);
             (it.hidden.clone(), it.created_first, quick)
         };
-        // What gives way to everything by itself stays the last choice.
-        if !std::mem::take(&mut self.remembered) && kept(&before) != kept(&self.search) {
+        // What the person picks ends the wait for the remembered filter.
+        self.remembered = false;
+        if keeps && kept(&before) != kept(&self.search) {
             self.search.remember(cx);
         }
         let without_quick = |it: &Search| {
@@ -436,7 +443,7 @@ impl IssueList {
             if answered && this.remembered {
                 let empty = this.issues().next().is_none() && !this.has_more();
                 if empty {
-                    this.change(cx, |search| search.set_quick("all"));
+                    this.ask(cx, false, |search| search.set_quick("all"));
                     return;
                 }
                 this.remembered = false;
