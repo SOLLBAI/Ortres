@@ -500,6 +500,10 @@ fn parse_status(stdout: &str) -> ParsedStatus {
     let mut parsed = ParsedStatus::default();
     let mut seen = HashSet::new();
     let mut add = |parsed: &mut ParsedStatus, path: &str| {
+        // A lossily decoded name cannot be handed back to Git; skip it rather than break status.
+        if path.contains('\u{FFFD}') {
+            return;
+        }
         if seen.insert(path.to_string()) {
             parsed.changed_files.push(path.to_string());
         }
@@ -605,6 +609,9 @@ fn parse_numstat(stdout: &str) -> Option<Vec<NumstatEntry>> {
         } else {
             path
         };
+        if path.contains('\u{FFFD}') {
+            continue;
+        }
         files.push(NumstatEntry {
             path: path.to_string(),
             additions: additions?,
@@ -1439,6 +1446,14 @@ mod tests {
             ]
         );
         assert_eq!(parsed.untracked_roots, ["untracked dir/"]);
+    }
+
+    #[test]
+    fn status_skips_lossy_names_and_lists_the_other_changes() {
+        let stdout = "# branch.oid 1\0# branch.head main\0? changed.txt\0? bad-\u{FFFD}.txt\0";
+        let parsed = parse_status(stdout);
+        assert!(parsed.has_working_tree_changes);
+        assert_eq!(parsed.changed_files, ["changed.txt"]);
     }
 
     #[test]
