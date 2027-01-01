@@ -911,6 +911,8 @@ fn passed_on() -> Server {
         leo.contains("@Ana (Developer): when \"code changed\""),
         "{leo}"
     );
+    // Nothing beside that choice tells a member to answer whoever asked.
+    assert!(!leo.contains("reply to them with the result only"), "{leo}");
     server.end("leo", "completed", "Ana checks it.", &["@Ana: Check it"]);
     server
 }
