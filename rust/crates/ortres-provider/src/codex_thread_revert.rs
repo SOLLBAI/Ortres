@@ -72,6 +72,64 @@ where
     }
 }
 
+/// Reverts every turn newer than `kept_turn_id` in the live thread. Unlike a turn count, this is
+/// safe to retry: once the kept turn is the newest, nothing more is reverted.
+/// `expected_reverted_turns` only sizes the pages read.
+pub async fn revert_codex_thread_after_turn<Answer, Error>(
+    request: impl Fn(&'static str, Value) -> Answer,
+    thread_id: &str,
+    kept_turn_id: &str,
+    expected_reverted_turns: usize,
+) -> Result<Value, Error>
+where
+    Answer: Future<Output = Result<Value, Error>>,
+    Error: From<CodexAppServerError>,
+{
+    let mut oldest_reverted_turn_id: Option<String> = None;
+    let mut cursor: Option<String> = None;
+    let mut visited: HashSet<Option<String>> = HashSet::new();
+    loop {
+        if !visited.insert(cursor.clone()) {
+            return Err(history_error("Thread history pagination repeated a cursor.").into());
+        }
+        let params = json!({
+            "threadId": thread_id,
+            "cursor": cursor,
+            "limit": expected_reverted_turns.saturating_add(1).min(100),
+            "sortDirection": "desc",
+            "itemsView": "summary",
+        });
+        let page = request("thread/turns/list", params).await?;
+        let turns = page["data"]
+            .as_array()
+            .ok_or_else(|| history_error("Thread history is unreadable."))?;
+        for turn in turns {
+            let turn_id = turn["id"]
+                .as_str()
+                .ok_or_else(|| history_error("Thread history is unreadable."))?;
+            if turn_id == kept_turn_id {
+                return match oldest_reverted_turn_id {
+                    None => {
+                        let params = json!({ "threadId": thread_id, "includeTurns": false });
+                        request("thread/read", params).await
+                    }
+                    Some(before_turn_id) => {
+                        let params =
+                            json!({ "threadId": thread_id, "beforeTurnId": before_turn_id });
+                        request("thread/revert", params).await
+                    }
+                };
+            }
+            oldest_reverted_turn_id = Some(turn_id.to_owned());
+        }
+        cursor = page["nextCursor"].as_str().map(str::to_owned);
+        if cursor.is_none() {
+            let message = format!("Turn {kept_turn_id} is not in Codex thread {thread_id}.");
+            return Err(history_error(&message).into());
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
@@ -155,5 +213,61 @@ mod tests {
         assert_eq!(result, Ok(json!({ "thread": {} })));
         let read = json!({ "threadId": "thread", "includeTurns": false });
         assert_eq!(asked, [list(None, 3), ("thread/read", read)]);
+    }
+
+    fn revert_after_turn(
+        answers: Vec<Value>,
+        kept_turn_id: &str,
+    ) -> (Vec<(&'static str, Value)>, Result<Value, String>) {
+        let answers = RefCell::new(VecDeque::from(answers));
+        let asked = RefCell::new(Vec::new());
+        let request = |method, params| {
+            asked.borrow_mut().push((method, params));
+            std::future::ready(Ok(answers.borrow_mut().pop_front().unwrap()))
+        };
+        let result: Result<Value, CodexAppServerError> = block_on(revert_codex_thread_after_turn(
+            request,
+            "thread",
+            kept_turn_id,
+            1,
+        ));
+        (
+            asked.into_inner(),
+            result.map_err(|error| error.to_string()),
+        )
+    }
+
+    // CodexThreadRevert.test.ts:91
+    #[test]
+    fn reverts_from_the_turn_just_newer_than_the_kept_turn_across_pages() {
+        let (asked, result) = revert_after_turn(
+            vec![
+                page(&["newest", "unrecorded"], Some("older")),
+                page(&["kept", "oldest"], None),
+                json!({ "thread": { "id": "thread" } }),
+            ],
+            "kept",
+        );
+        assert_eq!(result, Ok(json!({ "thread": { "id": "thread" } })));
+        let reverted = json!({ "threadId": "thread", "beforeTurnId": "unrecorded" });
+        assert_eq!(
+            asked,
+            [
+                list(None, 2),
+                list(Some("older"), 2),
+                ("thread/revert", reverted),
+            ]
+        );
+    }
+
+    // CodexThreadRevert.test.ts:127
+    #[test]
+    fn fails_instead_of_reverting_when_the_kept_turn_is_not_in_the_thread() {
+        let (asked, result) = revert_after_turn(vec![page(&["newest", "older"], None)], "kept");
+        assert_eq!(
+            result,
+            Err("Turn kept is not in Codex thread thread.".to_owned())
+        );
+        assert_eq!(asked, [list(None, 2)]);
     }
 }
