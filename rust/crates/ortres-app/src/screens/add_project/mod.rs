@@ -1,6 +1,6 @@
 //! Adding a project: `AddProjectDialog.tsx`, the add-project views of `CommandPalette.tsx` and
-//! `ProjectCloneToastCoordinator.tsx`, as one dialog. The app has one server and no desktop
-//! bridge, so it browses the servers' folders like the web app in a browser.
+//! `ProjectCloneToastCoordinator.tsx`, as one dialog. It browses the servers' folders like the web
+//! app in a browser, and offers the hosts of `~/.ssh` like the desktop app.
 
 pub mod clones;
 pub mod model;
@@ -15,11 +15,13 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::*;
 use ortres_client::connection::ConnectionStatus;
 use ortres_client::locale_compare::locale_compare;
+use ortres_shared::ssh_hosts::{SshHost, discover_ssh_hosts};
 use serde_json::{Value, json};
 
 use crate::data::{Environment, ORCHESTRATION_OPERATE, PermissionStatus, SOURCE_CONTROL_WRITE};
 use crate::live::commands::{new_id, notify, notify_failure, now_ms, reason};
-use crate::live::{self, Live};
+use crate::live::ssh::{self, SshTarget};
+use crate::live::{self, Live, LiveError};
 use crate::screens::snooze::iso_from_ms;
 use crate::screens::thread::git::machine::{self, Known};
 use crate::shell::sidebar::encode;
@@ -79,7 +81,10 @@ fn show(start: Start, added: Option<Added>, window: &mut Window, cx: &mut App) {
     open_with_content(window, cx, move |dialog, _, cx| {
         let theme = Theme::installed(cx);
         // The palette's views have no close button.
-        let close = matches!(body.read(cx).step, Step::Machine | Step::Folder);
+        let close = matches!(
+            body.read(cx).step,
+            Step::Machine | Step::Connecting(_) | Step::Folder
+        );
         dialog
             .w(px(576.))
             .p_0()
@@ -157,6 +162,8 @@ pub fn recorded(picture: Picture, window: &mut Window, cx: &mut App) -> AnyView 
 #[derive(Clone, PartialEq)]
 enum Step {
     Machine,
+    /// A host of `~/.ssh` that was picked.
+    Connecting(SshTarget),
     /// The dialog's folder list.
     Folder,
     Sources,
@@ -207,6 +214,12 @@ pub struct AddProjectDialog {
     busy: bool,
     /// Who takes the project; `None` opens a new thread in it.
     added: Option<Added>,
+    /// The hosts of `~/.ssh`, also those that are saved already.
+    hosts: Vec<SshHost>,
+    /// Why the host picked last could not be reached.
+    ssh_error: Option<String>,
+    /// The connection being made; letting go of it stops it.
+    connecting: Option<Task<()>>,
     /// Recorded data for pictures, which asks no server.
     recorded: bool,
     focus: FocusHandle,
@@ -261,6 +274,9 @@ impl AddProjectDialog {
             publish_kind: None,
             busy: false,
             added: None,
+            hosts: Vec::new(),
+            ssh_error: None,
+            connecting: None,
             recorded: false,
             focus: cx.focus_handle(),
             scroll: UniformListScrollHandle::new(),
@@ -326,6 +342,22 @@ impl AddProjectDialog {
             // The caller takes the project on the page's own machine only.
             let active = live.data().and_then(|data| data.active_id());
             machines.retain(|it| Some(&it.id) == active.as_ref());
+        } else {
+            // A saved host is not among the environments before its tunnel is there.
+            let waiting = live.saved().iter().filter(|saved| {
+                saved.enabled && saved.ssh.is_some() && machines.iter().all(|it| it.id != saved.id)
+            });
+            let waiting: Vec<Known> = waiting
+                .map(|saved| Known {
+                    id: saved.id.clone(),
+                    label: saved.label.clone(),
+                    primary: false,
+                    connected: false,
+                    config: None,
+                    projects: Vec::new(),
+                })
+                .collect();
+            machines.extend(waiting);
         }
         machines.sort_by(|a, b| {
             let own = b.primary.cmp(&a.primary);
@@ -336,14 +368,22 @@ impl AddProjectDialog {
 
     /// Goes on to the folders of a machine.
     fn pick_machine(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(machine) = self.machines(cx).into_iter().nth(at) else {
+        let machines = self.machines(cx);
+        let Some(machine) = machines.get(at) else {
+            let host = self.new_hosts(cx).into_iter().nth(at - machines.len());
+            if let Some(host) = host {
+                self.connect_host(SshTarget::from(&host), window, cx);
+            }
             return;
         };
-        if !machine.connected {
-            return;
+        if machine.connected {
+            self.go_to(machine.id.clone(), window, cx);
         }
-        if !self.recorded && self.environment.as_ref() != Some(&machine.id) {
-            self.environment = Some(machine.id);
+    }
+
+    fn go_to(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.recorded && self.environment.as_ref() != Some(&id) {
+            self.environment = Some(id);
             self.discovery = None;
             // What is held came from another machine.
             self.connected = false;
@@ -351,6 +391,71 @@ impl AddProjectDialog {
             self.discover(cx);
         }
         self.show(Step::Folder, window, cx);
+    }
+
+    /// The hosts of `~/.ssh` that no saved environment reaches.
+    fn new_hosts(&self, cx: &App) -> Vec<SshHost> {
+        match Live::get(cx) {
+            Some(live) => ssh::unsaved_hosts(self.hosts.clone(), live.saved()),
+            None => Vec::new(),
+        }
+    }
+
+    /// Whether this copy of the app can connect to hosts over SSH here.
+    fn offers_ssh(&self, cx: &App) -> bool {
+        let can = Live::get(cx).is_some_and(|live| live.ssh().is_some());
+        can && !self.recorded && self.added.is_none()
+    }
+
+    /// Reads the hosts each time the machines are shown, as the user may have changed the files.
+    fn read_hosts(&mut self, cx: &mut Context<Self>) {
+        if !self.offers_ssh(cx) {
+            return;
+        }
+        let Some(home) = Live::get(cx).and_then(|live| live.ssh().map(|ssh| ssh.home.clone()))
+        else {
+            return;
+        };
+        let found = cx.background_spawn(async move { discover_ssh_hosts(&home) });
+        cx.spawn(async move |this, cx| {
+            let found = found.await;
+            let _ = this.update(cx, |this, cx| {
+                this.hosts = found;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn connect_host(&mut self, target: SshTarget, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(Step::Connecting(target.clone()), window, cx);
+        self.connecting = Some(ssh::connect(cx, target, |this, result, cx| {
+            let (window, dialog) = (this.window, cx.entity());
+            cx.defer(move |cx| {
+                let _ = window.update(cx, |_, window, cx| {
+                    dialog.update(cx, |this, cx| this.host_answered(result, window, cx));
+                });
+            });
+        }));
+    }
+
+    fn host_answered(
+        &mut self,
+        result: Result<String, LiveError>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The user went back in the meantime.
+        if self.connecting.take().is_none() {
+            return;
+        }
+        match result {
+            Ok(id) => self.go_to(id, window, cx),
+            Err(error) => {
+                self.show(Step::Machine, window, cx);
+                self.ssh_error = Some(error.to_string());
+            }
+        }
     }
 
     fn read_server(&mut self, cx: &mut Context<Self>) {
@@ -422,7 +527,7 @@ impl AddProjectDialog {
             Step::Repository(kind) => (placeholder_for(*kind), String::new()),
             Step::New => (strings::PROJECT_NAME.to_owned(), String::new()),
             Step::Sources => (strings::SEARCH.to_owned(), String::new()),
-            Step::Machine => (String::new(), String::new()),
+            Step::Machine | Step::Connecting(_) => (String::new(), String::new()),
         };
         self.step = step;
         self.highlight = None;
@@ -433,7 +538,11 @@ impl AddProjectDialog {
             input.set_placeholder(placeholder, window, cx);
             input.set_value(value, window, cx);
         });
+        self.ssh_error = None;
         if self.step == Step::Machine {
+            self.read_hosts(cx);
+        }
+        if matches!(self.step, Step::Machine | Step::Connecting(_)) {
             self.focus.focus(window, cx);
         } else {
             self.input.update(cx, |input, cx| input.focus(window, cx));
@@ -557,8 +666,8 @@ impl AddProjectDialog {
         let count = match self.step {
             Step::Folder | Step::Browse | Step::Destination(_) => self.rows(cx).len(),
             Step::Sources => self.shown_sources(cx).len(),
-            Step::Machine => self.machines(cx).len(),
-            Step::Repository(_) | Step::New => return false,
+            Step::Machine => self.machines(cx).len() + self.new_hosts(cx).len(),
+            Step::Repository(_) | Step::New | Step::Connecting(_) => return false,
         };
         self.highlight = match (self.highlight, down) {
             (None, true) if count > 0 => Some(0),
@@ -619,7 +728,7 @@ impl AddProjectDialog {
             }
             (Step::Sources, _) => self.pick_source(self.highlight.unwrap_or_default(), window, cx),
             (Step::Machine, Some(at)) => self.pick_machine(at, window, cx),
-            (Step::Machine, None) => {}
+            (Step::Machine, None) | (Step::Connecting(_), _) => {}
             (Step::Folder | Step::Browse, None) => self.add_folder(cx),
             (Step::Repository(_), _) => self.lookup(window, cx),
             (Step::Destination(_), None) => self.clone_repository(cx),
@@ -631,6 +740,10 @@ impl AddProjectDialog {
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let step = match &self.step {
             Step::Folder => Step::Machine,
+            Step::Connecting(_) => {
+                self.connecting = None;
+                Step::Machine
+            }
             Step::Browse | Step::Repository(_) | Step::New => Step::Sources,
             Step::Destination(picked) => Step::Repository(picked.host),
             Step::Machine | Step::Sources => return,

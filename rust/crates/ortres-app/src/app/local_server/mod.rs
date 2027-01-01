@@ -60,7 +60,7 @@ impl Programs {
         programs.ortresd().is_file().then_some(programs)
     }
 
-    fn ortresd(&self) -> PathBuf {
+    pub(crate) fn ortresd(&self) -> PathBuf {
         executable(&self.0.join("ortresd"), "ortresd")
     }
 

@@ -1,7 +1,6 @@
 //! Settings → Environments (S2, #4166): `EnvironmentsMap.tsx` and, as a list, `ConnectionsSettings.tsx`,
 //! `SavedEnvironmentRows.tsx`, `LinkedEnvironmentsSettings.tsx` and `LoadBalancingSettings.tsx`.
-//! Ortres Connect is left out because the web app of this fork has no sign-in for it, and SSH
-//! because `ortres-client` has no such transport.
+//! Ortres Connect is left out because the web app of this fork has no sign-in for it.
 
 mod add;
 pub(crate) mod diagnosis;
@@ -25,8 +24,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ortres_client::connection::ConnectionStatus;
 use ortres_client::supervisor::reducer::{
-    ConnectionAttemptError, ConnectionTransientReason, NetworkStatus, SupervisorConnectionPhase,
-    SupervisorConnectionState,
+    ConnectionAttemptError, ConnectionAttemptStage, ConnectionTransientReason, NetworkStatus,
+    SupervisorConnectionPhase, SupervisorConnectionState,
 };
 use serde_json::{Value, json};
 
@@ -152,9 +151,40 @@ fn places(cx: &App) -> Vec<Place> {
         });
     let saved = live.saved().iter().map(|it| {
         let routes = it.addresses().map(str::to_owned).collect();
-        read(&it.id, &it.label, routes, true)
+        let mut place = read(&it.id, &it.label, routes, true);
+        if let Some(ssh) = &it.ssh {
+            over_ssh(
+                &mut place,
+                &ssh.display(),
+                it.enabled,
+                live.ssh_problem(&it.id),
+            );
+        }
+        place
     });
     own.into_iter().chain(saved).collect()
+}
+
+/// A computer reached over SSH shows its host: the address is the end of a tunnel here, which no
+/// one else can use. There is no connection before the tunnel is there.
+fn over_ssh(place: &mut Place, host: &str, is_enabled: bool, problem: &str) {
+    let route = format!("ssh://{host}");
+    place.address = None;
+    place.active = place.active.take().map(|_| route.clone());
+    place.routes = vec![route];
+    if is_enabled && place.status.is_none() {
+        place.status = Some(if problem.is_empty() {
+            ConnectionStatus::Connecting {
+                stage: ConnectionAttemptStage::Opening,
+                last_failure: None,
+            }
+        } else {
+            ConnectionStatus::Offline {
+                reason: problem.to_owned(),
+                retry_at_ms: None,
+            }
+        });
+    }
 }
 
 /// `EnvironmentConnectionPhase`
@@ -401,9 +431,7 @@ impl ConnectionsScreen {
     }
 
     fn retry(&mut self, key: &str, cx: &mut Context<Self>) {
-        if let Some(data) = Live::get(cx).and_then(Live::data) {
-            data.retry(Some(key));
-        }
+        live::ssh::retry(cx, key);
     }
 
     fn toggle_diagnosis(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -827,7 +855,7 @@ impl ConnectionsScreen {
             phase: phase(place),
             enabled: place.status.is_some(),
             waits_for_approval: place.state.as_ref().is_some_and(waits_for_approval),
-            route: place.address.as_deref().map_or("", route_label),
+            route: place.routes.first().map_or("", |it| route_label(it)),
             outgoing,
             offers_links: offers,
             can_write: place.holds(ACCESS_WRITE),
@@ -936,12 +964,17 @@ impl ConnectionsScreen {
         };
         // The route in use is the one the row talks about.
         let active = place.active.clone().filter(|_| place.is_connected());
-        let address = active.or_else(|| place.address.clone()).unwrap_or_default();
+        let address = active.or_else(|| place.routes.first().cloned());
+        let address = address.unwrap_or_default();
         let diagnosis = place.diagnosis();
         // The headline below names the failure in full.
         let state = diagnosis.is_none().then_some(state);
         let secured = place.is_connected().then(|| security(&address)).flatten();
-        let said: Vec<&str> = [Some(address.as_str()), state.as_deref(), secured]
+        let shown = match address.strip_prefix("ssh://") {
+            Some(host) => format!("SSH {host}"),
+            None => address,
+        };
+        let said: Vec<&str> = [Some(shown.as_str()), state.as_deref(), secured]
             .into_iter()
             .flatten()
             .collect();
