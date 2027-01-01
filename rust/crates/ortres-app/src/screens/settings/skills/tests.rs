@@ -32,6 +32,23 @@ fn only_a_skill_the_library_lacks_can_be_added() {
 }
 
 #[test]
+fn a_server_of_a_harness_is_named_with_its_file() {
+    let server = |origin: &str, source: &str| json!({ "name": "docs", "origin": origin, "source": source, "path": "/home/.x.json" });
+    let (claude, library) = (
+        server("harness", "Claude Code"),
+        server("library", "Library"),
+    );
+    assert!(!rules::is_shared_server(&claude) && rules::can_remove(&claude));
+    assert!(!rules::can_switch(&claude) && rules::can_switch(&library));
+    assert!(rules::can_switch(&server("harness", "Kilo Code")));
+    assert!(!rules::can_remove(&server("harness", "Codex")));
+    assert!(!rules::can_remove(&server("project", "Project")));
+    let input = |server| rules::server_input(server, &json!([]));
+    assert_eq!(input(&claude)["path"], "/home/.x.json");
+    assert!(input(&library).get("path").is_none());
+}
+
+#[test]
 fn an_update_is_found_by_the_name_the_marketplace_installs_under() {
     let marketplace = json!({ "items": [
         { "id": "x:Org/My  Skill", "category": "skill", "installation": { "updateAvailable": true } },

@@ -185,11 +185,26 @@ fn failure(error: AgentAssetsError) -> Failure {
 }
 
 enum Edit {
-    Install { directory: String },
-    Remove { slug: String },
-    Update { slug: String, directory: String },
-    RemoveServer { name: String },
-    EnableServer { name: String, enabled: bool },
+    Install {
+        directory: String,
+    },
+    Remove {
+        slug: String,
+    },
+    Update {
+        slug: String,
+        directory: String,
+    },
+    /// `path`: the harness's own file, for a server that is not in the library.
+    RemoveServer {
+        name: String,
+        path: Option<String>,
+    },
+    EnableServer {
+        name: String,
+        path: Option<String>,
+        enabled: bool,
+    },
 }
 
 impl Edit {
@@ -204,9 +219,13 @@ impl Edit {
                 slug: get("slug")?,
                 directory: get("directory")?,
             },
-            REMOVE_AGENT_MCP_SERVER => Self::RemoveServer { name: get("name")? },
+            REMOVE_AGENT_MCP_SERVER => Self::RemoveServer {
+                name: get("name")?,
+                path: get("path"),
+            },
             SET_AGENT_MCP_SERVER_ENABLED => Self::EnableServer {
                 name: get("name")?,
+                path: get("path"),
                 enabled: payload.get("enabled")?.as_bool()?,
             },
             _ => return None,
@@ -296,9 +315,24 @@ impl Scan {
             Edit::Install { directory } => scanner.install_skill(directory, roots).await,
             Edit::Remove { slug } => scanner.remove_skill(slug, roots).await,
             Edit::Update { slug, directory } => scanner.update_skill(slug, directory, roots).await,
-            Edit::RemoveServer { name } => scanner.remove_mcp_server(name, roots).await,
-            Edit::EnableServer { name, enabled } => {
-                scanner.set_mcp_server_enabled(name, *enabled, roots).await
+            Edit::RemoveServer { name, path: None } => scanner.remove_mcp_server(name, roots).await,
+            Edit::RemoveServer {
+                name,
+                path: Some(path),
+            } => scanner.remove_harness_mcp_server(name, path, roots).await,
+            Edit::EnableServer {
+                name,
+                path: None,
+                enabled,
+            } => scanner.set_mcp_server_enabled(name, *enabled, roots).await,
+            Edit::EnableServer {
+                name,
+                path: Some(path),
+                enabled,
+            } => {
+                scanner
+                    .set_harness_mcp_server_enabled(name, path, *enabled, roots)
+                    .await
             }
         };
         let result = result.map_err(failure);

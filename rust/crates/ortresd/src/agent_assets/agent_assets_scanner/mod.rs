@@ -3,6 +3,7 @@
 //! AgentAssetsScanInput, AgentAssetsProjectRoot, AgentAssetOrigin, AgentAssetSkill,
 //! AgentAssetMcpServer, AgentAssetsResult, dataDirectoryOf, scanAgentAssets.
 
+pub mod harness_config;
 pub mod is_offered_skill_directory;
 pub mod layer;
 pub use ortres_provider::provider_core::server_mcp_scope as marketplace_mcp_scope;
@@ -25,6 +26,7 @@ use super::skill_library::{
 const MAX_NAME_LENGTH: usize = 200;
 const LIBRARY_SOURCE: &str = "Ortres library";
 const MCP_FILE_NAME: &str = "mcp.json";
+const MCP_GROUPS: [&str; 3] = ["mcpServers", "mcp", "servers"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -201,6 +203,8 @@ fn harness_mcp_files(home_directory: &str) -> Vec<(&'static str, PathBuf)> {
             "OpenCode",
             home.join(".config").join("opencode").join("opencode.json"),
         ),
+        ("Codex", home.join(".codex").join("config.toml")),
+        ("Cursor", home.join(".cursor").join("mcp.json")),
     ]
 }
 
@@ -363,7 +367,7 @@ fn read_mcp_servers_from_value(parsed: &Value) -> Vec<AgentAssetMcpServer> {
     };
     let mut seen = HashSet::new();
     let mut servers = Vec::new();
-    for group in ["mcpServers", "mcp", "servers"] {
+    for group in MCP_GROUPS {
         if let Some(value) = record.get(group) {
             servers.extend(read_mcp_entries(value, &mut seen));
         }
@@ -516,13 +520,26 @@ pub async fn scan_agent_assets(input: AgentAssetsScanInput) -> AgentAssetsResult
         let Some(contents) = read_file_or_null(&path).await else {
             continue;
         };
-        let Some(parsed) = parse_json_or_jsonc(&contents) else {
+        let parsed = if name == "Codex" {
+            harness_config::codex_servers(&contents)
+        } else if let Some(parsed) = parse_json_or_jsonc(&contents) {
+            parsed
+        } else {
             continue;
+        };
+        let is_off = |server: &str| {
+            MCP_GROUPS
+                .iter()
+                .filter_map(|group| parsed[*group].as_object())
+                .flatten()
+                .find(|(key, _)| bounded(key) == server)
+                .is_some_and(|(_, entry)| entry["enabled"] == false)
         };
         let path_string = path_to_string(&path);
         let servers: Vec<_> = read_mcp_servers_from_value(&parsed)
             .into_iter()
             .map(|mut server| {
+                server.disabled |= is_off(&server.name);
                 server.source = name.to_string();
                 server.origin = Some(AgentAssetOrigin::Harness);
                 server.path = path_string.clone();

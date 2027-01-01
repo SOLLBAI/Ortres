@@ -43,9 +43,9 @@ pub enum RpcError {
 }
 
 fn text_of(error: &Value) -> Option<&str> {
-    error
-        .get("message")
-        .and_then(Value::as_str)
+    ["message", "detail"]
+        .into_iter()
+        .find_map(|key| error.get(key).and_then(Value::as_str))
         .or_else(|| error.as_str())
         .filter(|text| !text.trim().is_empty())
 }
@@ -413,6 +413,12 @@ struct Unreadable;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used, clippy::panic)]
 mod tests {
+    #[test]
+    fn a_failure_says_its_reason_also_when_it_only_has_a_detail() {
+        let error = serde_json::json!({ "_tag": "AgentAssetsError", "detail": "No such file." });
+        assert_eq!(super::RpcError::Fail(error).to_string(), "No such file.");
+    }
+
     use super::*;
     use futures::channel::mpsc as pipe;
     use serde_json::json;
