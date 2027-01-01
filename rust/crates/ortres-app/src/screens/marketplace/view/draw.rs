@@ -360,7 +360,13 @@ impl MarketplaceView {
         row
     }
 
-    fn card(&self, item: &MarketplaceItem, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// `count` is the number the shelf of the card is about.
+    fn card(
+        &self,
+        item: &MarketplaceItem,
+        count: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let theme = Theme::installed(cx).clone();
         let colors = theme.colors;
         let can = self.state.can_operate();
@@ -375,6 +381,9 @@ impl MarketplaceView {
         let mut meta = item.publisher.clone();
         if let Some(version) = &item.version {
             meta = format!("{meta} · v{version}");
+        }
+        if let Some(count) = count {
+            meta = format!("{count} · {meta}");
         }
         let head = h_flex()
             .items_start()
@@ -504,6 +513,19 @@ impl MarketplaceView {
             }))
     }
 
+    fn shelf_title(&self, title: &'static str, hint: Option<&'static str>, cx: &App) -> Div {
+        v_flex()
+            .min_w_0()
+            .gap_0p5()
+            .child(
+                div()
+                    .text_lg()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .children(hint.map(|hint| self.note(hint, cx)))
+    }
+
     /// The cards, or why there are none.
     fn catalog(&self, columns: u16, cx: &mut Context<Self>) -> Div {
         if let CatalogLoad::Failed(message) = &self.state.catalog {
@@ -540,10 +562,55 @@ impl MarketplaceView {
                     .description(s::NO_RESOURCES_DESC),
             )
         } else {
-            grid().children(items.iter().map(|item| self.card(item, cx)))
+            grid().children(items.iter().map(|item| {
+                let count = self.state.shelf.and_then(|shelf| shelf.note(item));
+                self.card(item, count, cx)
+            }))
         };
+        if let Some(shelf) = self.state.shelf {
+            let back = Button::new("marketplace-shelf-back")
+                .label(s::BACK_TO_DISCOVER)
+                .icon(IconName::ArrowLeft)
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.act(UiAction::CloseShelf, window, cx);
+                }));
+            let title = self.shelf_title(shelf.label(), Some(shelf.description()), cx);
+            return v_flex()
+                .gap_5()
+                .child(h_flex().gap_3().child(back).child(title))
+                .child(body);
+        }
+        let shelves = self.state.shelves();
+        let has_shelves = !shelves.is_empty();
+        let shelves: Vec<_> = (shelves.into_iter())
+            .map(|(shelf, items)| {
+                let cards: Vec<_> = (items.iter())
+                    .map(|item| self.card(item, shelf.note(item), cx))
+                    .collect();
+                let all = Button::new(key("see-all", shelf.label()))
+                    .label(s::SEE_ALL)
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Xs)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.act(UiAction::OpenShelf(shelf), window, cx);
+                    }));
+                let title = self.shelf_title(shelf.label(), Some(shelf.description()), cx);
+                // The same card also stands under All, so each shelf has ids of its own.
+                v_flex()
+                    .id(key("shelf", shelf.label()))
+                    .gap_3()
+                    .child(h_flex().justify_between().gap_3().child(title).child(all))
+                    .child(grid().children(cards))
+            })
+            .collect();
         v_flex()
             .gap_5()
+            .children(shelves)
+            .when(has_shelves, |page| {
+                page.child(self.shelf_title(s::ALL, None, cx).pt_2())
+            })
             .when(self.state.section != Section::Installed, |page| {
                 page.child(self.filters(cx))
             })

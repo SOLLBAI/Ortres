@@ -29,7 +29,7 @@ Deliver:
 Do not invent customer research. Mark assumptions explicitly."#;
 
 pub static MARKETPLACE_CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
-    vec![
+    let mut catalog = vec![
         json!({
             "id": "integration:github",
             "name": "GitHub",
@@ -1065,7 +1065,9 @@ pub static MARKETPLACE_CATALOG: LazyLock<Vec<Value>> = LazyLock::new(|| {
             "skill": null,
             "installation": null,
         }),
-    ]
+    ];
+    catalog.extend(super::added_servers::items());
+    catalog
 });
 
 /// `findMarketplaceItem`: first catalog entry whose `id` matches `item_id`.
@@ -1095,10 +1097,27 @@ mod tests {
     }
 
     #[test]
-    fn is_the_catalog_that_node_sends() {
+    fn starts_with_the_catalog_that_node_sends() {
         let sent = include_str!("../../../../../fixtures/golden/marketplace/node_catalog.json");
         let sent: Vec<Value> = serde_json::from_str(sent).unwrap();
-        assert_eq!(*MARKETPLACE_CATALOG, sent);
+        assert_eq!(MARKETPLACE_CATALOG.get(..sent.len()), Some(sent.as_slice()));
+    }
+
+    #[test]
+    fn the_list_the_daily_job_reads_names_every_item_and_its_repository() {
+        let listed = include_str!("../../../../../schema/marketplace-items.json");
+        let listed: Vec<Value> = serde_json::from_str(listed).unwrap();
+        let listed: Vec<_> = (listed.iter())
+            .map(|item| (item["id"].clone(), item["repository"].clone()))
+            .collect();
+        let catalog: Vec<_> = (MARKETPLACE_CATALOG.iter())
+            .map(|item| {
+                let url = item["repositoryUrl"].as_str();
+                let repository = url.and_then(|url| url.strip_prefix("https://github.com/"));
+                (item["id"].clone(), Value::from(repository))
+            })
+            .collect();
+        assert_eq!(listed, catalog);
     }
 
     #[test]

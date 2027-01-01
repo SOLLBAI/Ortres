@@ -7,6 +7,7 @@
 //! out here (its heading and description remain).
 
 mod server;
+pub mod shelves;
 pub mod strings;
 mod view;
 pub use view::{MarketplaceView, Picture};
@@ -14,6 +15,7 @@ pub use view::{MarketplaceView, Picture};
 #[cfg(test)]
 mod tests;
 
+use shelves::Shelf;
 use std::collections::{HashMap, HashSet};
 use strings as s;
 
@@ -354,6 +356,15 @@ pub struct AgentTemplateInfo {
     pub suggested_mcp_server_ids: Vec<String>,
     pub instructions: String,
 }
+/// What the daily file says about an item.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ItemStats {
+    pub stars: Option<u64>,
+    /// In the last seven days.
+    pub new_stars: Option<u64>,
+    /// `YYYY-MM-DD`
+    pub added_at: Option<String>,
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MarketplaceItem {
     pub id: String,
@@ -378,6 +389,7 @@ pub struct MarketplaceItem {
     pub agent_template: Option<AgentTemplateInfo>,
     pub installation: Option<Installation>,
     pub credential_fields: Vec<CredentialField>,
+    pub stats: Option<ItemStats>,
 }
 impl MarketplaceItem {
     pub fn installed(&self) -> bool {
@@ -946,6 +958,10 @@ pub struct ScreenState {
     pub projects: Vec<(String, String, String)>,
     pub providers: HashMap<String, Vec<(String, Option<String>)>>,
     pub section: Section,
+    /// The shelf of Discover whose whole list is open.
+    pub shelf: Option<Shelf>,
+    /// What New counts back from.
+    pub now_ms: i64,
     pub query: String,
     pub sort: Sort,
     pub tag: Option<String>,
@@ -972,6 +988,8 @@ impl ScreenState {
             projects: Vec::new(),
             providers: HashMap::new(),
             section: Section::Discover,
+            shelf: None,
+            now_ms: 0,
             query: String::new(),
             sort: Sort::Recommended,
             tag: None,
@@ -1070,7 +1088,22 @@ impl ScreenState {
                 .count(),
         }
     }
+    /// The shelves above the full list: only on Discover, and not while it is searched.
+    pub fn shelves(&self) -> Vec<(Shelf, Vec<MarketplaceItem>)> {
+        let browsing = self.section == Section::Discover
+            && self.shelf.is_none()
+            && self.tag.is_none()
+            && self.query.trim().is_empty();
+        if browsing {
+            shelves::shelves(&self.items, self.now_ms)
+        } else {
+            Vec::new()
+        }
+    }
     pub fn visible_items(&self) -> Vec<MarketplaceItem> {
+        if let Some(shelf) = self.shelf {
+            return shelf.list(&self.items, self.now_ms);
+        }
         let category = category_of(self.section);
         let options = FilterOptions {
             category: if self.section == Section::Discover {
@@ -1237,6 +1270,8 @@ pub fn dispatch(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UiAction {
     SetSection(Section),
+    OpenShelf(Shelf),
+    CloseShelf,
     SetQuery(String),
     SetSort(Sort),
     SetTag(Option<String>),
@@ -1263,17 +1298,28 @@ pub fn apply_ui(
     match action {
         UiAction::SetSection(section) => {
             state.section = section;
+            state.shelf = None;
             state.focus_card = 0;
             state.tag = None;
             state.selected_id = None;
         }
+        UiAction::OpenShelf(shelf) => {
+            state.shelf = Some(shelf);
+            state.focus_card = 0;
+        }
+        UiAction::CloseShelf => {
+            state.shelf = None;
+            state.focus_card = 0;
+        }
         UiAction::SetQuery(query) => {
+            state.shelf = None;
             state.query = query;
             state.suggestions_open = state.query.trim().chars().count() >= 2;
             state.focus_card = 0;
         }
         UiAction::SetSort(sort) => state.sort = sort,
         UiAction::SetTag(tag) => {
+            state.shelf = None;
             state.tag = tag;
             state.section = if state.section == Section::Installed {
                 Section::Discover

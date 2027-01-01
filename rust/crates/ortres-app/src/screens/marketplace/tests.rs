@@ -31,6 +31,7 @@ fn base_item(id: &str, category: Category) -> MarketplaceItem {
         agent_template: None,
         installation: None,
         credential_fields: Vec::new(),
+        stats: None,
     }
 }
 fn installation(scope: InstallScope, health: Health, enabled: bool, update: bool) -> Installation {
@@ -1618,4 +1619,73 @@ fn an_assignment_sends_only_the_ids_of_its_scope() {
             serde_json::json!({ "key": "old", "value": "" }),
         ]
     );
+}
+
+fn with_stats(
+    id: &str,
+    stars: Option<u64>,
+    new_stars: Option<u64>,
+    added: &str,
+) -> MarketplaceItem {
+    let mut item = base_item(id, Category::Mcp);
+    item.stats = Some(ItemStats {
+        stars,
+        new_stars,
+        added_at: Some(added.into()),
+    });
+    item
+}
+
+#[test]
+fn discover_has_shelves_only_for_what_the_daily_file_says() {
+    let ids = |items: &[MarketplaceItem]| -> Vec<String> {
+        items.iter().map(|item| item.id.clone()).collect()
+    };
+    let mut state = ready();
+    assert!(state.shelves().is_empty(), "no file, no shelves");
+
+    state.now_ms = 1_798_761_600_000; // 2027-01-01
+    state.items = vec![
+        with_stats("old-big", Some(900), Some(0), "2026-11-01"),
+        with_stats("rising", Some(500), Some(40), "2026-12-30"),
+        with_stats("new", Some(700), None, "2026-12-20"),
+        with_stats("newest", None, None, "2026-12-31"),
+        base_item("plain", Category::Skill),
+    ];
+    let shelves = state.shelves();
+    let shown: Vec<_> = (shelves.iter())
+        .map(|(shelf, items)| (*shelf, ids(items)))
+        .collect();
+    // Each item once, on the first of Trending, New and Popular that has it.
+    assert_eq!(
+        shown,
+        vec![
+            (Shelf::Trending, vec!["rising".to_owned()]),
+            (Shelf::Popular, vec!["old-big".to_owned()]),
+            (Shelf::New, vec!["newest".to_owned(), "new".to_owned()]),
+        ]
+    );
+    assert_eq!(state.visible_items().len(), 5);
+
+    let mut rec = recorder();
+    apply_ui(&mut state, UiAction::OpenShelf(Shelf::Popular), &mut rec);
+    assert_eq!(ids(&state.visible_items()), ["old-big", "new", "rising"]);
+    assert!(state.shelves().is_empty());
+    apply_ui(&mut state, UiAction::CloseShelf, &mut rec);
+    assert_eq!(state.shelves().len(), 3);
+    apply_ui(&mut state, UiAction::SetQuery("new".into()), &mut rec);
+    assert!(
+        state.shelves().is_empty(),
+        "a search shows only its results"
+    );
+}
+
+#[test]
+fn star_counts_are_short_and_never_overstated() {
+    assert_eq!(s::stars(1), "1 star");
+    assert_eq!(s::stars(999), "999 stars");
+    assert_eq!(s::stars(1_000), "1k stars");
+    assert_eq!(s::stars(41_799), "41.7k stars");
+    assert_eq!(s::stars(123_999), "123k stars");
+    assert_eq!(s::new_stars(312), "+312 this week");
 }

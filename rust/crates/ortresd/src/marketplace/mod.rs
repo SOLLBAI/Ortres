@@ -4,6 +4,7 @@
 //! differently, is `None`: the request goes to Node.
 pub mod catalog;
 pub mod manager;
+pub mod stats;
 
 use crate::methods::is_untrimmed;
 use ortres_fs::metadata::namespaced_path;

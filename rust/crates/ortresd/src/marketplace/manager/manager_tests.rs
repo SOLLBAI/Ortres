@@ -87,6 +87,7 @@ impl Setup {
                     Ok(Arc::clone(&service.0))
                 })
             }),
+            fetch_stats: Arc::new(|| Box::pin(async { None })),
             fetch: Arc::new(move |request| {
                 let headers: BTreeMap<_, _> = request.headers.into_iter().collect();
                 answering.requests.lock().unwrap().push(json!({
@@ -925,6 +926,7 @@ async fn hands_back_without_a_catalog() {
         secrets_directory: setup.base.join("secrets"),
         agent_profiles: Arc::new(|| panic!("no profile is needed")),
         fetch: Arc::new(|_| Box::pin(async { None })),
+        fetch_stats: Arc::new(|| Box::pin(async { None })),
         node: None,
     });
     let handed_back = Err(MarketplaceFailure::HandBack(HandBack::Unsupported));

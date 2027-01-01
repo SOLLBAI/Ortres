@@ -222,3 +222,34 @@ pub fn dependency_error(label: &str, error: &str) -> String {
 
 pub const LIBRARY_TITLE: &str = "Skills & MCP servers";
 pub const LIBRARY_HINT: &str = "Install once: MCP servers reach Claude Code, Codex, Cursor, OpenCode, Muse, and ACP agents, and skills reach Claude Code, Kilo, OpenCode, and Codex. Project skills and MCP servers only apply inside their project.";
+
+// The shelves of Discover, which the web page does not have.
+pub const TRENDING: &str = "Trending";
+pub const POPULAR: &str = "Popular";
+pub const NEW: &str = "New";
+pub const ALL: &str = "All";
+pub const SEE_ALL: &str = "See all";
+pub const BACK_TO_DISCOVER: &str = "Back to Discover";
+pub const TRENDING_DESC: &str = "The most new GitHub stars in the last 7 days.";
+pub const POPULAR_DESC: &str = "The most GitHub stars.";
+pub const NEW_DESC: &str = "Added to the catalog in the last 30 days.";
+pub fn stars(count: u64) -> String {
+    match count {
+        1 => "1 star".to_owned(),
+        _ => format!("{} stars", short(count)),
+    }
+}
+pub fn new_stars(count: u64) -> String {
+    format!("+{} this week", short(count))
+}
+/// `41725` as `41.7k`, rounded down so a count is never overstated.
+fn short(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..100_000 => match (count / 1_000, count % 1_000 / 100) {
+            (thousands, 0) => format!("{thousands}k"),
+            (thousands, tenth) => format!("{thousands}.{tenth}k"),
+        },
+        _ => format!("{}k", count / 1_000),
+    }
+}

@@ -2,7 +2,7 @@
 
 Ortres sends no product analytics, crash reports, traces, Clerk auth beacons, Expo OTA pings, or
 background upstream catalog/price fetches anywhere. Nothing leaves your machine except the traffic
-you or your tools explicitly initiate:
+you or your tools explicitly initiate, and the calls listed here:
 
 - **Provider traffic**: your prompts, replies, and file context go to the model providers you
   configure (Anthropic, OpenAI, local servers, and so on), under their own privacy policies.
@@ -40,6 +40,10 @@ you or your tools explicitly initiate:
   milestones with a webhook, the server sends those milestones to the address the agent gave, until
   the subscription runs out or you revoke the agent. The address must be public HTTPS, unless you
   list its host in `ORTRES_MCP_WEBHOOK_ALLOWED_HOSTS`.
+- **Marketplace star counts**: while the Marketplace is open in the native app, the environment
+  downloads one small public file from `raw.githubusercontent.com`, at most once a day. Trending,
+  Popular and New come from it. The request does not say who you are or what you installed. Without
+  internet the last file is used.
 - **Explicit update / release lookups**: if you explicitly trigger a provider CLI update check or
   open the update-track dialog, Ortres queries your configured npm registry.
 - **Remote access**: Ortres Connect links your devices through a relay, and reaches your machine

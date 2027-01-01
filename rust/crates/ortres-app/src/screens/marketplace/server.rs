@@ -161,6 +161,11 @@ fn item(value: &Value) -> Option<MarketplaceItem> {
         }),
         installation: installation(&value["installation"]),
         credential_fields: list(credential_fields).iter().map(field).collect(),
+        stats: value["stats"].is_object().then(|| ItemStats {
+            stars: value["stats"]["stars"].as_u64(),
+            new_stars: value["stats"]["newStars"].as_u64(),
+            added_at: optional(&value["stats"]["addedAt"]),
+        }),
     })
 }
 
