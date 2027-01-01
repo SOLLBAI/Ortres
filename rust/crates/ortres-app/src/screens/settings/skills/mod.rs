@@ -17,8 +17,8 @@ use crate::data::{DataError, LOCAL_ENVIRONMENT, ORCHESTRATION_OPERATE};
 use crate::live::{self, Live};
 use crate::theme::Theme;
 use crate::ui::{
-    Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, IconButton, SettingsPageContainer,
-    SettingsSection, Spinner, SpinnerSize, SpinnerTone, Switch,
+    AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, IconButton,
+    SettingsPageContainer, SettingsSection, Spinner, SpinnerSize, SpinnerTone, Switch,
 };
 
 use strings as copy;
@@ -41,6 +41,8 @@ pub struct SkillsScreen {
     /// The skill folder or server name that a call is changing.
     busy: Option<String>,
     folded: HashSet<&'static str>,
+    /// The server of a harness that the user is asked about.
+    asked: Option<Value>,
     notice: Option<Notice>,
     _live: Subscription,
 }
@@ -70,7 +72,8 @@ impl SkillsScreen {
             marketplace: Value::Null,
             roots: Value::Null,
             busy: None,
-            folded: HashSet::new(),
+            folded: HashSet::from(["projects"]),
+            asked: None,
             notice: None,
             _live: cx.observe_global::<Live>(|this, cx| {
                 this.sync(cx);
@@ -230,13 +233,23 @@ impl SkillsScreen {
         );
     }
 
-    fn remove_server(&mut self, name: String, cx: &mut Context<Self>) {
-        let input = json!({ "name": name, "projectRoots": self.roots });
+    /// Asks first when the server is in a harness's own file.
+    fn ask_remove_server(&mut self, server: &Value, cx: &mut Context<Self>) {
+        if rules::is_shared_server(server) {
+            self.remove_server(server, cx);
+        } else {
+            self.asked = Some(server.clone());
+            cx.notify();
+        }
+    }
+
+    fn remove_server(&mut self, server: &Value, cx: &mut Context<Self>) {
+        let name = word(server, "name").to_owned();
         let failed = (copy::COULD_NOT_REMOVE_MCP, copy::THE_REMOVAL_FAILED);
         self.change(
-            name.clone(),
+            server_id(server),
             "server.removeAgentMcpServer",
-            input,
+            rules::server_input(server, &self.roots),
             failed,
             cx,
             move |this, result, _| {
@@ -246,17 +259,48 @@ impl SkillsScreen {
         );
     }
 
-    fn enable_server(&mut self, name: String, enabled: bool, cx: &mut Context<Self>) {
-        let input = json!({ "name": name, "enabled": enabled, "projectRoots": self.roots });
+    fn enable_server(&mut self, server: &Value, enabled: bool, cx: &mut Context<Self>) {
+        let mut input = rules::server_input(server, &self.roots);
+        input["enabled"] = json!(enabled);
         let failed = (copy::COULD_NOT_UPDATE_MCP, copy::THE_UPDATE_FAILED);
         self.change(
-            name,
+            server_id(server),
             "server.setAgentMcpServerEnabled",
             input,
             failed,
             cx,
             |this, result, _| this.scan = Scan::Done(result),
         );
+    }
+
+    fn question(&self, cx: &mut Context<Self>) -> Option<AlertDialog> {
+        let server = self.asked.as_ref()?;
+        let screen = cx.weak_entity();
+        Some(
+            AlertDialog::new("mcp-remove")
+                .open(true)
+                .title(copy::remove_question(
+                    word(server, "name"),
+                    word(server, "source"),
+                ))
+                .description(copy::remove_note(word(server, "path")))
+                .cancel_label(copy::CANCEL)
+                .confirm_label(copy::REMOVE)
+                .destructive(true)
+                .on_open_change(move |is_open, _, cx| {
+                    let _ = screen.update(cx, |this, cx| {
+                        if !is_open {
+                            this.asked = None;
+                            cx.notify();
+                        }
+                    });
+                })
+                .on_confirm(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    if let Some(server) = this.asked.take() {
+                        this.remove_server(&server, cx);
+                    }
+                })),
+        )
     }
 
     fn section(
@@ -378,10 +422,10 @@ impl SkillsScreen {
         cx: &mut Context<Self>,
     ) -> Div {
         let (name, path) = (word(server, "name").to_owned(), word(server, "path"));
-        let is_busy = self.busy.as_ref() == Some(&name);
+        let id = server_id(server);
+        let is_busy = self.busy.as_ref() == Some(&id);
         let is_shared = rules::is_shared_server(server);
         let is_disabled = flag(server, "disabled") == Some(true);
-        let id = format!("{path}:{name}");
         let title = div()
             .flex()
             .flex_wrap()
@@ -395,15 +439,15 @@ impl SkillsScreen {
         let detail = ["url", "command", "transport"]
             .into_iter()
             .find_map(|key| text(server, key));
-        let actions = (is_shared && can_change).then(|| {
-            let (screen, toggled, removed) = (cx.weak_entity(), name.clone(), name.clone());
+        let actions = (rules::can_remove(server) && can_change).then(|| {
+            let (screen, toggled, removed) = (cx.weak_entity(), server.clone(), server.clone());
             div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap_1()
                 .children(is_busy.then(|| spinner("busy-server")))
-                .child(
+                .children(rules::can_switch(server).then(|| {
                     Switch::new(format!("enabled-{id}"))
                         .checked(!is_disabled)
                         .disabled(is_busy)
@@ -414,15 +458,15 @@ impl SkillsScreen {
                         })
                         .on_change(move |enabled, _, cx| {
                             let _ = screen.update(cx, |this, cx| {
-                                this.enable_server(toggled.clone(), *enabled, cx);
+                                this.enable_server(&toggled, *enabled, cx);
                             });
-                        }),
-                )
+                        })
+                }))
                 .child(
                     remove_button(&id, &name)
                         .disabled(is_busy)
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.remove_server(removed.clone(), cx);
+                            this.ask_remove_server(&removed, cx);
                         })),
                 )
         });
@@ -450,6 +494,10 @@ impl SkillsScreen {
 
 fn word<'a>(value: &'a Value, key: &str) -> &'a str {
     text(value, key).unwrap_or_default()
+}
+
+fn server_id(server: &Value) -> String {
+    format!("{}:{}", word(server, "path"), word(server, "name"))
 }
 
 fn spinner(id: &'static str) -> Spinner {
@@ -592,6 +640,7 @@ impl Render for SkillsScreen {
         let mut skills = self.section("skills", copy::SKILLS_TITLE, cx);
         let mut servers = self.section("mcp", copy::MCP_TITLE, cx);
         let mut failure = None;
+        let mut projects = Vec::new();
         match &self.scan {
             Scan::Waiting | Scan::Scanning => {
                 skills = skills.child(scanning_row("skills-wait", copy::LOADING_SKILLS, &theme));
@@ -601,8 +650,17 @@ impl Render for SkillsScreen {
             Scan::Failed(reason) => failure = Some(reason.clone()),
             Scan::Done(result) => {
                 let path = word(result, "libraryPath");
-                let found = list(result, "skills");
-                for skill in found {
+                let (of_projects, found): (Vec<_>, Vec<_>) = list(result, "skills")
+                    .iter()
+                    .partition(|skill| rules::is_of_project(skill));
+                for skill in of_projects {
+                    // One that the library has is listed there.
+                    if rules::can_add(result, skill) {
+                        let row = self.skill_row(result, skill, can_change, &theme, cx);
+                        projects.push(row);
+                    }
+                }
+                for skill in &found {
                     skills = skills.child(self.skill_row(result, skill, can_change, &theme, cx));
                 }
                 if found.is_empty() {
@@ -614,8 +672,13 @@ impl Render for SkillsScreen {
                         &theme,
                     ));
                 }
-                let found = list(result, "mcpServers");
-                for server in found {
+                let (of_projects, found): (Vec<_>, Vec<_>) = list(result, "mcpServers")
+                    .iter()
+                    .partition(|server| rules::is_of_project(server));
+                for server in of_projects {
+                    projects.push(self.server_row(server, can_change, &theme, cx));
+                }
+                for server in &found {
                     servers = servers.child(self.server_row(server, can_change, &theme, cx));
                 }
                 if found.is_empty() {
@@ -642,6 +705,12 @@ impl Render for SkillsScreen {
         }
         parts.push(skills.into_any_element());
         parts.push(servers.into_any_element());
+        if !projects.is_empty() {
+            let section = self.section("projects", copy::PROJECTS_TITLE, cx);
+            let section = projects.into_iter().fold(section, SettingsSection::child);
+            parts.push(section.into_any_element());
+        }
+        parts.extend(self.question(cx).map(IntoElement::into_any_element));
         if let Some(failure) = failure {
             parts.push(
                 div()

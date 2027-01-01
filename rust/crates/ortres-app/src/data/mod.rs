@@ -118,7 +118,7 @@ pub enum DataError {
     /// An HTTP route of the environment failed; its own words.
     #[error("{0}")]
     Http(String),
-    #[error("The request failed: {error}")]
+    #[error("{error}")]
     Rpc { method: String, error: RpcError },
 }
 

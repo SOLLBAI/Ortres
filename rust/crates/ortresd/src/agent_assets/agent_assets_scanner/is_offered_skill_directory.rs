@@ -22,8 +22,8 @@ use super::marketplace_mcp_scope::{
 };
 use super::{
     AgentAssetsProjectRoot, AgentAssetsResult, AgentAssetsScanInput, MCP_FILE_NAME,
-    data_directory_of, harness_skill_directories, path_to_string, read_file_or_null,
-    scan_agent_assets,
+    data_directory_of, harness_config, harness_mcp_files, harness_skill_directories,
+    parse_json_or_jsonc, path_to_string, read_file_or_null, scan_agent_assets,
 };
 use crate::shared_file_turn::StillHeld;
 
@@ -407,6 +407,78 @@ impl AgentAssetsScanner {
         // The entry is gone, so any Marketplace record for it is stale: drop it.
         self.check_turn()?;
         forget_marketplace_mcp_installation(&self.library_directory(), name).await;
+        Ok(self.scan(requested_roots).await)
+    }
+
+    /// Changes one entry of a harness's own file, which must be one that the scan reads.
+    async fn edit_harness_config(
+        &self,
+        path: &str,
+        name: &str,
+        change: impl Fn(&str) -> Option<String>,
+    ) -> Result<(), AgentAssetsError> {
+        let wanted = normalized_path(path);
+        let file = harness_mcp_files(&self.home_directory)
+            .into_iter()
+            .filter(|(harness, _)| *harness != "Codex")
+            .map(|(_, file)| file)
+            .find(|file| normalized_path(&path_to_string(file)) == wanted)
+            .ok_or_else(|| error(format!("{path} is no file that can be changed here.")))?;
+        // A linked file stays a link.
+        let file = tokio::fs::canonicalize(&file).await.unwrap_or(file);
+        let cannot = |cause: std::io::Error| error(format!("{path} cannot be changed: {cause}"));
+        let before = tokio::fs::read_to_string(&file).await.map_err(cannot)?;
+        let after = change(&before)
+            .filter(|after| parse_json_or_jsonc(after).is_some())
+            .ok_or_else(|| {
+                error(format!(
+                    "{name} was not found in {path}, or the file is unreadable. Nothing was changed."
+                ))
+            })?;
+        let mut copy = file.clone().into_os_string();
+        copy.push(".ortres-tmp");
+        let copy = PathBuf::from(copy);
+        // A copy keeps the file's permissions.
+        tokio::fs::copy(&file, &copy).await.map_err(cannot)?;
+        let written = async {
+            tokio::fs::write(&copy, &after).await.map_err(cannot)?;
+            self.check_turn()?;
+            if tokio::fs::read_to_string(&file).await.map_err(cannot)? != before {
+                return Err(error(format!(
+                    "{path} was changed meanwhile. Nothing was changed; try again."
+                )));
+            }
+            tokio::fs::rename(&copy, &file).await.map_err(cannot)
+        }
+        .await;
+        if written.is_err() {
+            let _ = tokio::fs::remove_file(&copy).await;
+        }
+        written
+    }
+
+    /// Takes a server out of a harness's own file.
+    pub async fn remove_harness_mcp_server(
+        &self,
+        name: &str,
+        path: &str,
+        requested_roots: &[AgentAssetsProjectRoot],
+    ) -> Result<AgentAssetsResult, AgentAssetsError> {
+        let without = |text: &str| harness_config::without_server(text, name);
+        self.edit_harness_config(path, name, without).await?;
+        Ok(self.scan(requested_roots).await)
+    }
+
+    /// Switches a server in a harness's own file, where the harness has such a setting.
+    pub async fn set_harness_mcp_server_enabled(
+        &self,
+        name: &str,
+        path: &str,
+        enabled: bool,
+        requested_roots: &[AgentAssetsProjectRoot],
+    ) -> Result<AgentAssetsResult, AgentAssetsError> {
+        let switched = |text: &str| harness_config::with_enabled(text, name, enabled);
+        self.edit_harness_config(path, name, switched).await?;
         Ok(self.scan(requested_roots).await)
     }
 
@@ -1036,6 +1108,44 @@ mod tests {
         assert_eq!(scanner.remove_mcp_server("memory", &[]).await, lost);
         assert_ne!(read_json(&mcp_path), config);
         assert_eq!(read_json(&state), record);
+    }
+
+    #[tokio::test]
+    async fn a_harness_server_is_removed_only_from_the_file_that_was_named() {
+        let roots = roots();
+        let scanner = roots.scanner(&[]).await;
+        let home = Path::new(&scanner.home_directory).to_path_buf();
+        let claude = home.join(".claude.json");
+        let kilo = home.join(".config").join("kilo").join("kilo.jsonc");
+        write_file(
+            &claude,
+            r#"{ "theme": "dark", "mcpServers": { "docs": { "command": "a" } } }"#,
+        );
+        let kept = "{ // mine\n  \"mcp\": { \"docs\": { \"url\": \"https://a.test\" } }\n}";
+        write_file(&kilo, kept);
+        let path = path_to_string(&claude);
+        let result = scanner.remove_harness_mcp_server("docs", &path, &[]).await;
+        let sources: Vec<String> = (result.unwrap().mcp_servers.into_iter())
+            .map(|server| server.source)
+            .collect();
+        assert_eq!(sources, ["Kilo Code"]);
+        assert_eq!(
+            read_json(&claude),
+            json!({ "theme": "dark", "mcpServers": {} })
+        );
+        assert_eq!(std::fs::read_to_string(&kilo).unwrap(), kept);
+
+        let kilo_path = path_to_string(&kilo);
+        let off = scanner.set_harness_mcp_server_enabled("docs", &kilo_path, false, &[]);
+        assert!(off.await.unwrap().mcp_servers[0].disabled);
+
+        let other = home.join("other.json");
+        write_file(&other, r#"{ "mcpServers": { "docs": {} } }"#);
+        for path in [path_to_string(&other), path] {
+            let refused = scanner.remove_harness_mcp_server("docs", &path, &[]).await;
+            assert!(refused.is_err());
+        }
+        assert_eq!(read_json(&other), json!({ "mcpServers": { "docs": {} } }));
     }
 
     #[tokio::test]

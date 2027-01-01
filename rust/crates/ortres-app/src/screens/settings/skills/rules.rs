@@ -1,6 +1,6 @@
 //! What the app library holds and which of it can change.
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::super::connected::{flag, list, text};
 use super::strings as copy;
@@ -11,7 +11,36 @@ pub fn is_shared_skill(skill: &Value) -> bool {
 }
 
 pub fn is_shared_server(server: &Value) -> bool {
-    text(server, "origin") != Some("project")
+    !matches!(text(server, "origin"), Some("project" | "harness"))
+}
+
+/// What lies in a project's folder, and is not installed.
+pub fn is_of_project(asset: &Value) -> bool {
+    text(asset, "origin") == Some("project")
+}
+
+fn is_of_harness(server: &Value) -> bool {
+    text(server, "origin") == Some("harness")
+}
+
+/// Codex keeps its servers in a TOML file, which is only read.
+pub fn can_remove(server: &Value) -> bool {
+    is_shared_server(server) || is_of_harness(server) && text(server, "source") != Some("Codex")
+}
+
+/// Only these harnesses have a setting that turns a server off.
+pub fn can_switch(server: &Value) -> bool {
+    is_shared_server(server)
+        || is_of_harness(server) && matches!(text(server, "source"), Some("Kilo Code" | "OpenCode"))
+}
+
+/// The request about a server; one of a harness is named with its file.
+pub fn server_input(server: &Value, roots: &Value) -> Value {
+    let mut input = json!({ "name": server["name"], "projectRoots": roots });
+    if !is_shared_server(server) {
+        input["path"] = server["path"].clone();
+    }
+    input
 }
 
 fn is_named(skill: &Value, other: &Value) -> bool {

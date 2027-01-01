@@ -25,6 +25,16 @@ pub const COULD_NOT_UPDATE_MCP: &str = "Could not update MCP server";
 pub const THE_SCAN_FAILED: &str = "The scan failed.";
 pub const SKILLS_TITLE: &str = "Skills";
 pub const MCP_TITLE: &str = "MCP servers";
+pub const PROJECTS_TITLE: &str = "Available in your projects";
+pub const CANCEL: &str = "Cancel";
+
+pub fn remove_question(name: &str, harness: &str) -> String {
+    format!("Remove {name} from {harness}?")
+}
+
+pub fn remove_note(path: &str) -> String {
+    format!("This changes {path}.")
+}
 
 pub fn updated_name(name: &str) -> String {
     format!("Updated {name}")
