@@ -7,10 +7,10 @@ use std::collections::HashSet;
 use serde_json::{Map, Value, json};
 
 use super::document::{
-    NO_ACTIVE_TASK, Status, agent, flag, group, is_deleted, list, list_mut, manager_id, members,
-    normalized_name, number, some_text, text,
+    NO_ACTIVE_TASK, Status, agent, by_id, flag, group, is_deleted, list, list_mut, manager_id,
+    members, normalized_name, number, some_text, text,
 };
-use super::team_form::{agent_names, unique_name};
+use super::team_form::{agent_names, is_taken, live_agent_names, unique_name};
 use super::{iso_now, new_id};
 
 pub fn set_updated(doc: &mut Value) {
@@ -210,30 +210,141 @@ pub fn add_agent(doc: &mut Value, new_agent: &Value) {
     set_updated(doc);
 }
 
-/// `removeAgentsFromWorkspace` for one standalone agent. A team member stays.
-pub fn remove_agent(doc: &mut Value, id: &str) {
-    if agent(doc, id).is_none_or(|agent| some_text(agent, "groupId").is_some()) {
-        return;
+/// Takes an agent out of the document with its links, tasks and chat. What was taken out comes
+/// back, without work that was still open.
+fn take_agent(doc: &mut Value, id: &str) -> Option<Value> {
+    let mut taken = agent(doc, id)?.clone();
+    taken["status"] = json!("idle");
+    taken["progress"] = json!(0);
+    taken["currentTask"] = json!(NO_ACTIVE_TASK);
+    if let Some(fields) = taken.as_object_mut() {
+        fields.shift_remove("pendingReplies");
+        fields.shift_remove("waitsFor");
     }
+    let at_agent = |edge: &Value| text(edge, "source") == id || text(edge, "target") == id;
+    let edges: Vec<Value> = list(doc, "edges")
+        .iter()
+        .filter(|edge| at_agent(edge))
+        .cloned()
+        .collect();
+    let tasks: Vec<Value> = list(doc, "tasks")
+        .iter()
+        .filter(|task| {
+            text(task, "agentId") == id && !matches!(text(task, "status"), "queued" | "running")
+        })
+        .cloned()
+        .collect();
     retain(doc, "agents", |agent| text(agent, "id") != id);
     for agent in list_mut(doc, "agents").into_iter().flatten() {
         if text(agent, "parentId") == id {
             agent["parentId"] = Value::Null;
         }
     }
-    retain(doc, "edges", |edge| {
-        text(edge, "source") != id && text(edge, "target") != id
-    });
+    retain(doc, "edges", |edge| !at_agent(edge));
     retain(doc, "tasks", |task| text(task, "agentId") != id);
     retain(doc, "groupRequests", |request| {
         text(request, "agentId") != id
     });
-    if let Some(messages) = doc.get_mut("messages").and_then(Value::as_object_mut) {
-        messages.shift_remove(id);
-    }
+    let messages = doc
+        .get_mut("messages")
+        .and_then(Value::as_object_mut)
+        .and_then(|messages| messages.shift_remove(id))
+        .unwrap_or_else(|| json!([]));
     enforce_managers(doc);
     add_tombstones(doc, "agents", &[id.to_owned()]);
     set_updated(doc);
+    Some(json!({ "id": id, "agent": taken, "edges": edges, "tasks": tasks, "messages": messages }))
+}
+
+/// Removes an agent that is in no team and never worked, without a way back.
+pub fn remove_agent(doc: &mut Value, id: &str) {
+    if agent(doc, id).is_some_and(|agent| some_text(agent, "groupId").is_none()) {
+        take_agent(doc, id);
+    }
+}
+
+/// Whether an agent can be deleted now: a member only while its team rests.
+pub fn can_delete_agent(doc: &Value, id: &str) -> bool {
+    agent(doc, id).is_some_and(|agent| some_text(agent, "groupId").is_none())
+        || can_leave_team(doc, id)
+}
+
+/// Deletes an agent, on its own or in a team. It can come back for an hour; then the chats in
+/// `threads` go, and those in `of_profile` unless another agent uses the profile.
+pub fn delete_agent(doc: &mut Value, id: &str, threads: &[String], of_profile: &[String]) {
+    if !can_delete_agent(doc, id) {
+        return;
+    }
+    let Some(mut entry) = take_agent(doc, id) else {
+        return;
+    };
+    entry["deletedAt"] = json!(iso_now());
+    entry["threadIds"] = json!(threads);
+    entry["profileThreadIds"] = json!(of_profile);
+    if let Some(deleted) = list_mut(doc, "deletedAgents") {
+        deleted.push(entry);
+    }
+}
+
+/// Ends the hour to undo of a deleted agent.
+pub fn end_agent_undo(doc: &mut Value, id: &str) {
+    if let Some(entry) = item_mut(doc, "deletedAgents", id) {
+        entry["deletedAt"] = json!("1970-01-01T00:00:00.000Z");
+        set_updated(doc);
+    }
+}
+
+/// Brings a deleted agent back, into its team when that is still there. It gets a new id, since
+/// other copies of the document know the old one as deleted. The answer is the new name when
+/// another agent took its own.
+pub fn restore_agent(doc: &mut Value, id: &str) -> Option<String> {
+    let entry = by_id(list(doc, "deletedAgents"), id)?;
+    let new = new_id();
+    let entry = entry
+        .to_string()
+        .replace(&json!(id).to_string(), &json!(new).to_string());
+    let mut entry: Value = serde_json::from_str(&entry).ok()?;
+    let mut back = entry["agent"].take();
+    let team = some_text(&back, "groupId")
+        .filter(|team| group(doc, team).is_some_and(|group| !is_deleted(group)))
+        .map(str::to_owned);
+    let parent = some_text(&back, "parentId")
+        .filter(|parent| team.is_some() && agent(doc, parent).is_some())
+        .map(str::to_owned);
+    let taken = live_agent_names(doc, team.as_deref(), None);
+    let name = text(&back, "name").trim().to_owned();
+    let renamed = is_taken(&name, &taken).then(|| {
+        std::iter::once(format!("{name} (restored)"))
+            .chain((2..).map(|index| format!("{name} (restored {index})")))
+            .find(|name| !is_taken(name, &taken))
+            .unwrap_or_default()
+    });
+    if let Some(name) = &renamed {
+        back["name"] = json!(name);
+    }
+    back["groupId"] = json!(team);
+    back["parentId"] = json!(parent);
+    back["updatedAt"] = json!(iso_now());
+    list_mut(doc, "agents")?.push(back);
+    for edge in list(&entry, "edges") {
+        let has_ends = ["source", "target"].iter().all(|end| {
+            agent(doc, text(edge, end))
+                .is_some_and(|agent| some_text(agent, "groupId") == team.as_deref())
+        });
+        if has_ends {
+            let mut edge = edge.clone();
+            edge["id"] = json!(new_id());
+            list_mut(doc, "edges")?.push(edge);
+        }
+    }
+    list_mut(doc, "tasks")?.extend(list(&entry, "tasks").iter().cloned());
+    if !list(&entry, "messages").is_empty() {
+        doc["messages"][&new] = entry["messages"].take();
+    }
+    retain(doc, "deletedAgents", |entry| text(entry, "id") != id);
+    enforce_managers(doc);
+    set_updated(doc);
+    renamed
 }
 
 /// Whether a member can leave its team now (`agentRemovalBlock`).
@@ -261,23 +372,6 @@ pub fn can_leave_team(doc: &Value, agent_id: &str) -> bool {
         )
     });
     !has_work && !working
-}
-
-/// `removeAgentFromTeamInState`: the agent stays, on its own.
-pub fn remove_from_team(doc: &mut Value, agent_id: &str) {
-    if !can_leave_team(doc, agent_id) {
-        return;
-    }
-    if let Some(agent) = item_mut(doc, "agents", agent_id) {
-        agent["groupId"] = Value::Null;
-        agent["parentId"] = Value::Null;
-        agent["updatedAt"] = json!(iso_now());
-    }
-    retain(doc, "edges", |edge| {
-        text(edge, "source") != agent_id && text(edge, "target") != agent_id
-    });
-    enforce_managers(doc);
-    set_updated(doc);
 }
 
 /// `duplicateAgent`: the configuration only, without its profile, session, worktree and work.

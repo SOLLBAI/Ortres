@@ -595,6 +595,25 @@ impl Tombstones {
     }
 }
 
+/// A deleted agent with all that left the document with it, until the hour to undo is over.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DeletedAgent {
+    /// The agent's own id.
+    pub id: String,
+    pub deleted_at: String,
+    pub agent: Agent,
+    pub edges: Vec<Edge>,
+    pub tasks: Vec<Task>,
+    pub messages: Vec<Message>,
+    /// The sessions it worked in.
+    pub thread_ids: Vec<String>,
+    /// Chats started with its profile, which another agent on the same profile keeps.
+    pub profile_thread_ids: Vec<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct State {
@@ -608,6 +627,8 @@ pub struct State {
     pub cards: Vec<Card>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub proposals: Vec<Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deleted_agents: Vec<DeletedAgent>,
     #[serde(skip_serializing_if = "Tombstones::is_empty")]
     pub tombstones: Tombstones,
     pub messages: BTreeMap<String, Vec<Message>>,

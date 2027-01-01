@@ -854,7 +854,7 @@ impl AgentsPage {
             .max_h(px(224.))
             .overflow_y_scroll();
         for (row, remaining) in rows {
-            let id = row.id.clone();
+            let (id, is_team, ends) = (row.id.clone(), row.is_team, row.id.clone());
             let when = if *remaining == 0 {
                 s::AWAITING_DELETION.to_owned()
             } else {
@@ -908,10 +908,31 @@ impl AgentsPage {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let id = id.clone();
                                     this.workspace.update(cx, |workspace, cx| {
-                                        workspace.restore_team(&id, cx);
+                                        if is_team {
+                                            workspace.restore_team(&id, cx);
+                                        } else {
+                                            workspace.restore_agent(&id, cx);
+                                        }
                                     });
                                 })),
                         )
+                        .when(!is_team, |this| {
+                            this.child(
+                                IconButton::new(
+                                    SharedString::from(format!("delete-now-{ends}")),
+                                    IconName::Trash,
+                                )
+                                .label(s::DELETE_NOW)
+                                .tooltip(s::DELETE_NOW)
+                                .variant(ButtonVariant::GhostMuted)
+                                .size(ButtonSize::IconSm)
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.ask_delete_now(&ends, window, cx);
+                                    },
+                                )),
+                            )
+                        })
                     }),
             );
         }
@@ -1085,9 +1106,13 @@ fn member(
         let id = session.agent_id.clone();
         entries.push(MenuEntry {
             danger: true,
-            ..entry(IconName::Trash, s::REMOVE_FROM_TEAM, move |page, _, cx| {
-                page.remove_from_team(&id, cx);
-            })
+            ..entry(
+                IconName::Trash,
+                s::REMOVE_FROM_TEAM,
+                move |page, window, cx| {
+                    page.ask_delete(false, &id, window, cx);
+                },
+            )
         });
     }
     let entries: Rc<[MenuEntry]> = entries.into();

@@ -23,8 +23,10 @@ pub mod team_form;
 mod tests;
 pub mod workflow;
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{BuildHasher, Hash, Hasher};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -230,6 +232,8 @@ pub enum PageEvent {
     StopBeforeMove(String),
     /// Say that this team came back under another name, which was taken meanwhile.
     RestoredAs(String, String),
+    /// Say that an agent came back under this name, since its own was taken.
+    AgentRestoredAs(String),
     /// Open the window that changes this team's name.
     RenameTeam(String),
 }
@@ -1113,25 +1117,64 @@ impl Workspace {
         );
     }
 
-    /// Deletes an agent that is in no team, with every thread it leaves.
+    /// Deletes an agent and stops its work. It can come back for an hour.
     pub fn delete_agent(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(agent) = document::agent(&self.doc, id) else {
             return;
         };
-        if some_text(agent, "groupId").is_some() || !self.can_edit() {
+        if !edits::can_delete_agent(&self.doc, id) || !self.can_edit() {
             return;
         }
-        let threads = document::owned_thread_ids(&self.doc, agent, self.threads());
-        let agent_id = id.to_owned();
-        self.edit(move |doc| edits::remove_agent(doc, &agent_id), cx);
-        for thread_id in threads {
+        let (own, of_profile) = document::owned_thread_ids(agent, self.threads());
+        let only_one = some_text(agent, "profileId").is_none_or(|profile| {
+            let agents = list(&self.doc, "agents").iter();
+            agents
+                .filter(|other| some_text(other, "profileId") == Some(profile))
+                .count()
+                == 1
+        });
+        let of_profile_now = of_profile.iter().filter(|_| only_one);
+        let at_work: Vec<String> = own
+            .iter()
+            .chain(of_profile_now)
+            .filter(|id| {
+                self.thread(id).is_some_and(|it| {
+                    matches!(thread_activity(it), Activity::Running | Activity::NeedsYou)
+                })
+            })
+            .cloned()
+            .collect();
+        for thread_id in at_work {
             let command = json!({
-                "type": "thread.delete",
+                "type": "thread.stop",
                 "commandId": command_id(),
                 "threadId": thread_id,
-                "deleteProviderHistory": true,
             });
             self.dispatch(command, cx);
         }
+        let agent_id = id.to_owned();
+        self.edit(
+            move |doc| edits::delete_agent(doc, &agent_id, &own, &of_profile),
+            cx,
+        );
+    }
+
+    /// Takes back the deletion of an agent.
+    pub fn restore_agent(&mut self, id: &str, cx: &mut Context<Self>) {
+        let (id, renamed) = (id.to_owned(), Rc::new(RefCell::new(None)));
+        let told = Rc::clone(&renamed);
+        self.edit(
+            move |doc| *told.borrow_mut() = edits::restore_agent(doc, &id),
+            cx,
+        );
+        if let Some(name) = renamed.take() {
+            cx.emit(PageEvent::AgentRestoredAs(name));
+        }
+    }
+
+    /// Deletes a deleted agent's chats without waiting for the end of its hour.
+    pub fn end_agent_undo(&mut self, id: &str, cx: &mut Context<Self>) {
+        let id = id.to_owned();
+        self.edit(move |doc| edits::end_agent_undo(doc, &id), cx);
     }
 }

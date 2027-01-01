@@ -101,6 +101,8 @@ pub enum Call {
     },
     DeleteThread {
         thread_id: String,
+        /// Also what its provider keeps of it.
+        with_history: bool,
     },
     StartQueuedRun {
         thread_id: String,
@@ -233,6 +235,8 @@ struct Inner {
     /// A refresh waits for its turn; another one would read the same.
     refresh_waits: bool,
     work_out: HashSet<String>,
+    /// Deleted agents whose chats are being deleted now.
+    purging: HashSet<String>,
 
     sessions: HashMap<String, Rc<Session>>,
     /// The requests this client holds the lease of.
@@ -290,6 +294,7 @@ impl Runtime {
             lane_busy: false,
             refresh_waits: false,
             work_out: HashSet::new(),
+            purging: HashSet::new(),
             sessions: HashMap::new(),
             mine: HashSet::new(),
             settled_turns: HashSet::new(),

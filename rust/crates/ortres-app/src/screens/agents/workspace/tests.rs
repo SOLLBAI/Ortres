@@ -90,13 +90,44 @@ fn a_manager_stays_in_its_team_and_others_can_leave() {
     }
     assert!(!edits::can_leave_team(&doc, "mia"));
     assert!(edits::can_leave_team(&doc, "ada"));
-    edits::remove_from_team(&mut doc, "ada");
-    assert!(some_text(document::agent(&doc, "ada").unwrap(), "groupId").is_none());
-    assert!(
-        !list(&doc, "edges")
-            .iter()
-            .any(|edge| text(edge, "source") == "ada" || text(edge, "target") == "ada")
-    );
+    let links = list(&doc, "edges").len();
+    edits::delete_agent(&mut doc, "ada", &["t1".into()], &[]);
+    assert!(document::agent(&doc, "ada").is_none());
+    let at_ada = |edge: &&Value| text(edge, "source") == "ada" || text(edge, "target") == "ada";
+    assert!(!list(&doc, "edges").iter().any(|edge| at_ada(&edge)));
+    assert_eq!(list(&doc, "deletedAgents").len(), 1);
+
+    assert_eq!(edits::restore_agent(&mut doc, "ada"), None);
+    assert!(list(&doc, "deletedAgents").is_empty());
+    let back = list(&doc, "agents").last().unwrap();
+    assert_eq!(text(back, "name"), "Ada");
+    assert!(some_text(back, "groupId").is_some() && text(back, "id") != "ada");
+    assert_eq!(list(&doc, "edges").len(), links);
+}
+
+#[test]
+fn a_deleted_agent_comes_back_with_its_chat_and_under_a_free_name() {
+    let mut doc = json!({
+        "agents": [{ "id": "a", "name": "Leo", "groupId": null, "parentId": null }],
+        "groups": [], "edges": [], "messages": { "a": [{ "id": "m", "text": "Hi" }] },
+        "tasks": [{ "id": "t", "agentId": "a", "status": "completed" }],
+        "groupRequests": [{ "id": "r", "agentId": "a", "status": "running" }],
+    });
+    edits::delete_agent(&mut doc, "a", &[], &[]);
+    assert!(list(&doc, "agents").is_empty() && list(&doc, "groupRequests").is_empty());
+    assert!(document::messages(&doc, "a").is_empty());
+    assert!(team_form::is_name_deleted(&doc, None, "leo"));
+    let other = json!({ "id": "b", "name": "Leo", "groupId": null });
+    list_mut_agents(&mut doc).push(other);
+    let name = edits::restore_agent(&mut doc, "a");
+    assert_eq!(name.as_deref(), Some("Leo (restored)"));
+    let id = text(list(&doc, "agents").last().unwrap(), "id").to_owned();
+    assert_eq!(document::messages(&doc, &id).len(), 1);
+    assert_eq!(text(&list(&doc, "tasks")[0], "agentId"), id);
+}
+
+fn list_mut_agents(doc: &mut Value) -> &mut Vec<Value> {
+    document::list_mut(doc, "agents").unwrap()
 }
 
 #[test]

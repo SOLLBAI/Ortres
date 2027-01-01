@@ -9,6 +9,8 @@ pub const AGENT_COLOR: &str = "Agent color";
 pub const PROVIDER: &str = "Provider";
 pub const MODEL: &str = "Model";
 pub const NAME_TAKEN: &str = "Another agent already has this name.";
+pub const NAME_DELETED: &str =
+    "A deleted agent still waiting for undo uses this name. Undo it, or pick another name.";
 pub const EFFORT: &str = "Reasoning effort";
 pub const CHOOSE_EFFORT: &str = "Choose effort";
 pub const CHOOSE_MODEL: &str = "Choose a model.";

@@ -209,6 +209,26 @@ fn team_row(doc: &Value, group: &Value, providers: &[Provider]) -> Row {
     }
 }
 
+fn agent_row(doc: &Value, agent: &Value, providers: &[Provider]) -> Row {
+    let id = text(agent, "id");
+    Row {
+        key: format!("agent:{id}"),
+        is_team: false,
+        id: id.to_owned(),
+        name: text(agent, "name").to_owned(),
+        subtitle: agent_subtitle(agent),
+        color: text(agent, "color").to_owned(),
+        avatar: some_text(agent, "avatar").map(str::to_owned),
+        status: Status::parse(text(agent, "status")),
+        favorite: flag(agent, "favorite"),
+        editable: false,
+        last_message: last_message(doc, id),
+        sessions: sessions(doc, &[agent], None, providers),
+        profile_id: some_text(agent, "profileId").map(str::to_owned),
+        project_id: None,
+    }
+}
+
 /// The teams of one workspace, then its agents that are in no team.
 fn rows_of(doc: &Value, providers: &[Provider]) -> Vec<Row> {
     let teams = list(doc, "groups")
@@ -218,25 +238,7 @@ fn rows_of(doc: &Value, providers: &[Provider]) -> Vec<Row> {
     let agents = list(doc, "agents")
         .iter()
         .filter(|agent| some_text(agent, "groupId").is_none())
-        .map(|agent| {
-            let id = text(agent, "id");
-            Row {
-                key: format!("agent:{id}"),
-                is_team: false,
-                id: id.to_owned(),
-                name: text(agent, "name").to_owned(),
-                subtitle: agent_subtitle(agent),
-                color: text(agent, "color").to_owned(),
-                avatar: some_text(agent, "avatar").map(str::to_owned),
-                status: Status::parse(text(agent, "status")),
-                favorite: flag(agent, "favorite"),
-                editable: false,
-                last_message: last_message(doc, id),
-                sessions: sessions(doc, &[agent], None, providers),
-                profile_id: some_text(agent, "profileId").map(str::to_owned),
-                project_id: None,
-            }
-        });
+        .map(|agent| agent_row(doc, agent, providers));
     teams.chain(agents).collect()
 }
 
@@ -274,13 +276,15 @@ pub fn all_rows(workspace: &Workspace) -> (Vec<Row>, usize) {
     (rows, pinned)
 }
 
-/// The deleted teams that can still come back or wait for their end, newest first.
+/// The deleted teams and agents that can still come back or wait for their end, newest first.
 pub fn deleted_rows(doc: &Value) -> Vec<(Row, &Value)> {
     let mut rows: Vec<(Row, &Value)> = list(doc, "groups")
         .iter()
         .filter(|group| document::is_deleted(group))
         .map(|group| (team_row(doc, group, &[]), group))
         .collect();
+    let agents = list(doc, "deletedAgents").iter();
+    rows.extend(agents.map(|entry| (agent_row(doc, &entry["agent"], &[]), entry)));
     rows.sort_by(|(_, left), (_, right)| text(right, "deletedAt").cmp(text(left, "deletedAt")));
     rows
 }

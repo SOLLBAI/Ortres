@@ -24,7 +24,7 @@ use super::strings::{CONFIRM, with};
 use super::workspace::document::{self as document, Status, flag, list, number, some_text, text};
 use super::workspace::form::DEFAULT_DELEGATION_DEPTH;
 use super::workspace::providers::find;
-use super::workspace::team_form::is_name_taken;
+use super::workspace::team_form::{is_name_deleted, is_name_taken};
 use super::workspace::{Conversation, PageEvent, Workspace};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
@@ -323,6 +323,11 @@ impl MemberWindow {
             .collect();
         let status = Status::parse(text(agent, "status"));
         let in_team = some_text(agent, "groupId").is_some();
+        let remove = if in_team {
+            s::KICK_AGENT
+        } else {
+            s::DELETE_AGENT
+        };
         let task = text(agent, "currentTask").trim();
         let id = self.id.clone();
         let workspace = self.workspace.read(cx);
@@ -366,15 +371,11 @@ impl MemberWindow {
                 .children(profile)
                 .child(
                     IconButton::new("member-delete", IconName::Trash)
-                        .label(s::DELETE_AGENT)
-                        .tooltip(if in_team {
-                            s::REMOVE_FIRST
-                        } else {
-                            s::DELETE_AGENT
-                        })
+                        .label(remove)
+                        .tooltip(remove)
                         .variant(ButtonVariant::GhostMuted)
                         .size(ButtonSize::Icon)
-                        .disabled(in_team || !can_edit)
+                        .disabled(!can_edit)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let event = PageEvent::Delete(Conversation::Agent(id.clone()));
                             this.workspace.update(cx, |_, cx| cx.emit(event));
@@ -510,6 +511,16 @@ impl MemberWindow {
         let changed = || Some((f::CHANGED.into(), false));
         let team_default = group.and_then(|group| some_text(group, "defaultExecutionMode"));
         let taken = self.name.is_some();
+        let team = some_text(agent, "groupId");
+        let is_deleted = self
+            .name
+            .as_deref()
+            .is_some_and(|name| is_name_deleted(self.workspace.read(cx).doc(), team, name));
+        let name_problem = if is_deleted {
+            f::NAME_DELETED
+        } else {
+            f::NAME_TAKEN
+        };
         self.fields.update(cx, |fields, cx| {
             let name = fields.line("name", f::NAME, "", taken, window, cx);
             let job = fields.line(
@@ -538,7 +549,7 @@ impl MemberWindow {
             .show(
                 vec![
                     field(f::NAME, None, name, &theme)
-                        .when(taken, |this| this.child(problem(f::NAME_TAKEN, &theme)))
+                        .when(taken, |this| this.child(problem(name_problem, &theme)))
                         .into_any_element(),
                     labelled(f::JOB_TITLE, Some(s::SHOWN_UNDER_NAME), job, cx),
                     labelled(f::DESCRIPTION, None, does, cx),

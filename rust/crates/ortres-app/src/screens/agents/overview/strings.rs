@@ -20,13 +20,11 @@ pub const PAUSED: &str = "Paused";
 pub const ACTIONS_FOR: &str = "Actions for {name}";
 pub const EDIT_AGENT: &str = "Edit agent";
 pub const MAKE_MANAGER: &str = "Make manager";
-pub const REMOVE_FROM_TEAM: &str = "Remove from team";
+pub const REMOVE_FROM_TEAM: &str = "Kick from team";
 pub const RETRY: &str = "Retry";
 pub const CHANGE_MODEL: &str = "Change model";
 pub const IS_MANAGER: &str = "Assign the team leader or manager role to another member first.";
 pub const TEAM_IS_WORKING: &str = "The team is working. Stop it before removing members.";
-pub const REMOVE_TITLE: &str = "Remove {name} from the team?";
-pub const REMOVE_DETAIL: &str = "{name} leaves this team but is not deleted; it becomes a standalone agent.\nIts workflow links (incoming and outgoing) are removed, and every branch after it in the workflow is removed too.\nAgents downstream may be left without a path back into the team workflow (orphaned).";
 
 pub const RULES_COUNT: &str = "Rules ({count})";
 pub const NO_RULES: &str = "Tell every member how you want the work done.";

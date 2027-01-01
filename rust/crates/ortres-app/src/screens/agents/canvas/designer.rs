@@ -10,11 +10,11 @@ use serde_json::json;
 use super::super::confirm::{Answer, Confirm};
 use super::super::fields::controls::{Block, Line, field, problem};
 use super::super::fields::labelled;
-use super::super::fields::strings::NAME_TAKEN;
+use super::super::fields::strings::{NAME_DELETED, NAME_TAKEN};
 use super::super::kit;
 use super::super::strings::with;
-use super::super::workspace::document::{self as document, text};
-use super::super::workspace::team_form::is_name_taken;
+use super::super::workspace::document::{self as document, some_text, text};
+use super::super::workspace::team_form::{is_name_deleted, is_name_taken};
 use super::super::workspace::workflow::{self, Snapshot};
 use super::super::workspace::{Conversation, Workspace};
 use super::board::{Board, Open};
@@ -344,6 +344,13 @@ impl Designer {
             &prompt.id,
             &prompt.name.state.read(cx).value(),
         );
+        let doc = self.workspace.read(cx).doc();
+        let team = document::agent(doc, &prompt.id).and_then(|it| some_text(it, "groupId"));
+        let why = if is_name_deleted(doc, team, &prompt.name.state.read(cx).value()) {
+            NAME_DELETED
+        } else {
+            NAME_TAKEN
+        };
         let named = |label: &'static str, field: AnyElement| labelled(label, None, field, cx);
         div()
             .w(px(288.))
@@ -386,7 +393,7 @@ impl Designer {
                     prompt.name.field("designer-name", s::NAME).invalid(taken),
                     theme,
                 )
-                .when(taken, |this| this.child(problem(NAME_TAKEN, theme))),
+                .when(taken, |this| this.child(problem(why, theme))),
             )
             .child(named(
                 s::ROLE,

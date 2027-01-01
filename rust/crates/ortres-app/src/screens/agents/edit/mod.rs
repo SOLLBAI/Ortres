@@ -20,7 +20,7 @@ use super::strings::with;
 use super::workspace::document::{self, some_text, text};
 use super::workspace::form::{self, Issue};
 use super::workspace::providers::find;
-use super::workspace::team_form::{agent_names, is_taken};
+use super::workspace::team_form::{agent_names, is_name_deleted, is_taken};
 use super::workspace::{Conversation, Workspace, catalog, edits};
 use crate::shell::Shell;
 use crate::theme::Theme;
@@ -238,6 +238,12 @@ impl CreateAgent {
             }),
         );
         fields.update(cx, |fields, _| fields.follow(&values));
+    }
+
+    fn is_name_deleted(&self, fields: &Entity<AgentFields>, cx: &App) -> bool {
+        let doc = self.workspace.read(cx).doc();
+        let team = self.team(doc).and_then(|team| some_text(team, "id"));
+        is_name_deleted(doc, team, text(fields.read(cx).values(), "name"))
     }
 
     fn issues(&self, fields: &Entity<AgentFields>, cx: &App) -> Vec<Issue> {
@@ -490,7 +496,11 @@ impl CreateAgent {
         self.name_touched |= self.name_had_focus && !focused;
         self.name_had_focus = focused;
         let name_error = if issues.contains(&Issue::NameTaken) {
-            Some(f::NAME_TAKEN)
+            Some(if self.is_name_deleted(fields, cx) {
+                f::NAME_DELETED
+            } else {
+                f::NAME_TAKEN
+            })
         } else {
             (issues.contains(&Issue::Name) && (self.name_touched || self.tried_next))
                 .then_some(s::NAME_MISSING)

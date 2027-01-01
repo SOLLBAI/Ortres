@@ -123,10 +123,16 @@ pub fn request(call: &Call, caller: &Caller) -> (&'static str, Value) {
             }
             (DISPATCH_COMMAND, command)
         }
-        Call::DeleteThread { thread_id } => (
-            DISPATCH_COMMAND,
-            json!({ "type": "thread.delete", "threadId": thread_id }),
-        ),
+        Call::DeleteThread {
+            thread_id,
+            with_history,
+        } => {
+            let mut command = json!({ "type": "thread.delete", "threadId": thread_id });
+            if *with_history {
+                command["deleteProviderHistory"] = json!(true);
+            }
+            (DISPATCH_COMMAND, command)
+        }
         Call::StartQueuedRun { thread_id, run_id } => (
             DISPATCH_COMMAND,
             json!({ "type": "queued-run.start", "threadId": thread_id, "runId": run_id }),
