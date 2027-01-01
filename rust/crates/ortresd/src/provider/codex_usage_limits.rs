@@ -209,14 +209,33 @@ pub fn merge_codex_rate_limits(previous: Option<&Value>, update: &Value) -> Opti
     Some(merged)
 }
 
-/// `codexUsageLimitResetAt`. All exhausted windows must reset before a continuation can run.
-pub fn codex_usage_limit_reset_at(snapshot: Option<&Value>) -> Option<String> {
+/// A usage limit that still holds: the latest reset among exhausted windows, or `None` when every
+/// exhausted window has already reset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActiveCodexUsageLimit {
+    pub reset_at: Option<String>,
+}
+
+/// `activeCodexUsageLimit`. All exhausted windows must reset before a continuation can run.
+/// Expired windows are ignored when `now` is given; a window without a reset leaves it unknown.
+pub fn active_codex_usage_limit(
+    snapshot: Option<&Value>,
+    now: Option<Timestamp>,
+) -> Option<ActiveCodexUsageLimit> {
+    let now = now.map(|now| now.as_millisecond());
     let mut latest: Option<String> = None;
     for window in codex_rate_limits_to_windows(snapshot?) {
         if window.used_percent < 100.0 {
             continue;
         }
-        let resets_at = window.resets_at?;
+        let Some(resets_at) = window.resets_at else {
+            return Some(ActiveCodexUsageLimit { reset_at: None });
+        };
+        if let (Some(now), Some(resets_ms)) = (now, date_parse(&resets_at))
+            && resets_ms <= now
+        {
+            continue;
+        }
         if latest
             .as_deref()
             .is_none_or(|latest| date_parse(&resets_at) > date_parse(latest))
@@ -224,7 +243,14 @@ pub fn codex_usage_limit_reset_at(snapshot: Option<&Value>) -> Option<String> {
             latest = Some(resets_at);
         }
     }
-    latest
+    latest.map(|reset_at| ActiveCodexUsageLimit {
+        reset_at: Some(reset_at),
+    })
+}
+
+/// `codexUsageLimitResetAt`. All exhausted windows must reset before a continuation can run.
+pub fn codex_usage_limit_reset_at(snapshot: Option<&Value>) -> Option<String> {
+    active_codex_usage_limit(snapshot, None).and_then(|limit| limit.reset_at)
 }
 
 static RESET_TEXT: LazyLock<Option<Regex>> = LazyLock::new(|| {
@@ -705,6 +731,35 @@ mod tests {
             assert_eq!(codex_usage_limit_reset_at(Some(&unknown)), None);
         }
         assert_eq!(codex_usage_limit_reset_at(None), None);
+    }
+
+    #[test]
+    fn ignores_exhausted_windows_that_already_reset() {
+        let expired = json!({
+            "primary": { "usedPercent": 100, "resetsAt": 300 },
+        });
+        let active = json!({
+            "primary": { "usedPercent": 100, "resetsAt": 2_000_000_000 },
+        });
+        let now = at("2027-01-01T00:00:00Z");
+        assert_eq!(active_codex_usage_limit(Some(&expired), Some(now)), None);
+        assert_eq!(
+            active_codex_usage_limit(Some(&active), Some(now)),
+            Some(ActiveCodexUsageLimit {
+                reset_at: Some("2033-05-18T03:33:20.000Z".to_owned()),
+            })
+        );
+        assert_eq!(
+            active_codex_usage_limit(Some(&active), None),
+            Some(ActiveCodexUsageLimit {
+                reset_at: Some("2033-05-18T03:33:20.000Z".to_owned()),
+            })
+        );
+        let unknown = json!({ "primary": { "usedPercent": 100 } });
+        assert_eq!(
+            active_codex_usage_limit(Some(&unknown), Some(now)),
+            Some(ActiveCodexUsageLimit { reset_at: None })
+        );
     }
 
     fn at(iso: &str) -> Timestamp {
