@@ -159,7 +159,8 @@ pub enum ThreadEvent {
 /// What a thread that was not sent yet starts with. The address says it first
 /// (`/new?project=&branch=&worktreePath=`), the branch bar changes it, and the message box
 /// sends it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default, rename_all = "camelCase")]
 pub struct NewThread {
     pub project_id: Option<String>,
     pub branch: Option<String>,
@@ -331,6 +332,15 @@ pub struct ThreadPage {
 impl ThreadPage {
     pub fn new(route: &Route, theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let context = cx.new(|cx| ThreadContext::new(route, cx));
+        let names_place = ["project", "branch", "worktreePath"]
+            .iter()
+            .any(|name| route.query(name).is_some());
+        if context.read(cx).thread_id().is_none()
+            && !names_place
+            && let Some(place) = composer::state::kept_place(window, cx)
+        {
+            context.update(cx, |context, cx| context.set_new_thread(place, cx));
+        }
         Self {
             theme,
             git: git::part(&context, window, cx),

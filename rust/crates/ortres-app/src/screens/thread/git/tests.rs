@@ -379,6 +379,52 @@ mod new_thread {
     }
 
     #[gpui_kit::test]
+    fn an_unsent_message_keeps_its_project_while_another_page_is_open(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let server = Arc::new(Server::default());
+        *server.1.lock().unwrap() = Some("q");
+        let data = Data::new(runtime.handle(), || {});
+        data.add_transport(LOCAL_ENVIRONMENT, server, None);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            apply_to_gpui_kit(&Theme::dark(), cx);
+            cx.set_global(Live::with_data(Arc::new(data)));
+        });
+        let window = cx.add_window(|_, _| gpui_kit::Empty);
+        let mut open = |address: &str, typed: Option<&str>| {
+            let route = Route::parse(address);
+            let page = cx
+                .update_window(window.into(), |_, window, cx| {
+                    cx.new(|cx| ThreadPage::new(&route, Theme::dark(), window, cx))
+                })
+                .unwrap();
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, window, cx| {
+                let context = page.read(cx).context().clone();
+                let held = composer::state::for_context(&context, window, cx);
+                if let Some(typed) = typed {
+                    composer::recorded::write(&held, typed, window, cx);
+                }
+                let sends_to = held.read(cx).project.as_ref().map(|it| it.id().to_owned());
+                assert_eq!(context.read(cx).new_thread().project_id, sends_to);
+                sends_to
+            })
+            .unwrap()
+        };
+        assert_eq!(open("/new", None).as_deref(), Some("p"));
+        assert_eq!(
+            open("/new?project=q", Some("a thought")).as_deref(),
+            Some("q")
+        );
+        assert_eq!(open("/new", None).as_deref(), Some("q"));
+        // An address that names a project takes the message there.
+        assert_eq!(open("/new?project=p", None).as_deref(), Some("p"));
+        assert_eq!(open("/new", None).as_deref(), Some("p"));
+    }
+
+    #[gpui_kit::test]
     fn the_details_of_a_new_thread_in_a_git_project_have_every_row(cx: &mut TestAppContext) {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .build()
