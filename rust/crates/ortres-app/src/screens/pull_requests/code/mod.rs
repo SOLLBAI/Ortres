@@ -2,12 +2,13 @@
 //! viewer of the thread's right panel; this reads the pages, the ticks and the comments.
 
 mod drafts;
-mod model;
+mod from_chat;
+pub(super) mod model;
 mod strings;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,7 +26,7 @@ use ortres_shared::changed_file_kind::is_test_changed_file;
 use serde_json::{Value, json};
 
 use super::detail::PullRequestScreen;
-use super::detail::model::{Detail, counted, host_label, short_sha};
+use super::detail::model::{Detail, Reference, counted, host_label, readable_failure, short_sha};
 use super::detail::parts::{hinted, icon};
 use crate::data::{Data, DataError};
 use crate::live;
@@ -34,13 +35,18 @@ use crate::screens::thread::panel::diff::expand::Wanted;
 use crate::screens::thread::panel::diff::files::ChangedFiles;
 use crate::screens::thread::panel::diff::patch::{Document, File, Section};
 use crate::screens::thread::panel::diff::strings as file_copy;
-use crate::screens::thread::panel::diff::view::{DiffOptions, DiffView, Note, note_place};
+use crate::screens::thread::panel::diff::view::{DiffOptions, DiffView, Note, Post, note_place};
 use crate::screens::thread::panel::shared::{
     failure, loading, menu_button, message, preference, tool_button,
 };
-use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, EmptySize, IconButton, ToastType};
-use model::{PendingComment, Viewed, is_rate_limit, pending_comment};
+use crate::ui::{
+    Alert, AlertDialog, AlertVariant, Button, ButtonSize, ButtonVariant, Empty, EmptySize,
+    IconButton, ToastType,
+};
+pub(in crate::screens) use from_chat::FromChat;
+use model::{PendingComment, Progress, Viewed, is_rate_limit, pending_comment};
 use strings as copy;
+pub(in crate::screens) use strings::POST_TO_PULL_REQUEST;
 
 pub const SCREEN_ID: &str = "P2";
 pub const IMPLEMENTED: bool = true;
@@ -90,6 +96,8 @@ pub(super) struct Code {
     /// Files folded once because they were ticked.
     folded_as_viewed: HashSet<String>,
     pub pending: Vec<PendingComment>,
+    /// The reader is asked whether to drop them all.
+    discarding: bool,
     comment_count: u64,
 }
 
@@ -110,6 +118,60 @@ fn document(patches: &[String], hide_whitespace: bool) -> Document {
         document.hide_whitespace();
     }
     document
+}
+
+const SUBMIT: &str = "pullRequests.submitReview";
+
+/// The name under which a pull request's comments are kept.
+pub(super) fn review_key(reference: &Reference) -> String {
+    drafts::key(
+        &reference.project_id,
+        reference.host.as_deref(),
+        &reference.repository,
+        reference.number,
+    )
+}
+
+/// How many comments of each pull request are only on this computer, by [`review_key`].
+pub(super) fn unsent(cx: &App) -> HashMap<String, usize> {
+    live::Live::get(cx)
+        .and_then(|live| live.preferences().beside(drafts::FILE))
+        .map(|path| drafts::counts(&path))
+        .unwrap_or_default()
+}
+
+/// Whether the host takes a line comment without a verdict or a summary.
+fn takes_one_comment(detail: &Detail) -> bool {
+    detail.verdicts().contains(&"comment")
+        && detail.capabilities.review.inline_comment
+        && detail.viewer_permissions.comment
+}
+
+/// A review that is only this comment, which is how the hosts take a single one.
+fn review_of_one(reference: &Reference, comment: &PendingComment, head: Option<&str>) -> Value {
+    let mut payload = reference.with(json!({
+        "verdict": "comment",
+        "body": "",
+        "comments": [comment.payload],
+    }));
+    if let Some(head) = head {
+        payload["expectedHeadSha"] = json!(head);
+    }
+    payload
+}
+
+/// The server answered, and the answer was no.
+fn is_refusal(error: &DataError) -> bool {
+    match error {
+        DataError::Rpc { error, .. } => match error {
+            RpcError::Interrupted | RpcError::Disconnected | RpcError::Overflow => false,
+            _ => {
+                let reason = error.to_string().to_lowercase();
+                !reason.contains("timed out") && !reason.contains("timeout")
+            }
+        },
+        _ => true,
+    }
 }
 
 /// Reads one page of the diff and lays it out behind the pages before it.
@@ -233,13 +295,18 @@ impl PullRequestScreen {
     fn drafts_file(&self, name: &str, cx: &App) -> Option<(std::path::PathBuf, String)> {
         let reference = self.reference.as_ref()?;
         let path = live::Live::get(cx)?.preferences().beside(name)?;
-        let key = drafts::key(
-            &reference.project_id,
-            reference.host.as_deref(),
-            &reference.repository,
-            reference.number,
-        );
-        Some((path, key))
+        Some((path, review_key(reference)))
+    }
+
+    /// This pull request's [`review_key`] and how many comments it holds.
+    pub(super) fn unsent(&self) -> Option<(String, usize)> {
+        let key = review_key(self.reference.as_ref()?);
+        Some((key, self.code.pending.len()))
+    }
+
+    pub(super) fn waiting_comments(&self) -> impl Iterator<Item = &PendingComment> {
+        let pending = self.code.pending.iter();
+        pending.filter(|comment| comment.progress == Progress::Waiting)
     }
 
     /// The comments that waited for this pull request's review when the app was closed.
@@ -351,11 +418,29 @@ impl PullRequestScreen {
             let mut view = DiffView::new(options, cx);
             if can_comment {
                 let screen = screen.clone();
+                let now = screen.clone();
                 view = view.comment_label(copy::ADD_TO_REVIEW).on_comment(Rc::new(
                     move |comment, _, cx| {
-                        let _ = screen.update(cx, |this, cx| this.add_to_review(&comment, cx));
+                        let _ = screen.update(cx, |this, cx| {
+                            this.add_to_review(&comment, cx);
+                        });
                     },
                 ));
+                if takes_one_comment(&detail) {
+                    let post = Post {
+                        label: copy::COMMENT_NOW,
+                        send: Rc::new(move |comment, _, cx| {
+                            let _ = now.update(cx, |this, cx| {
+                                if let Some(id) = this.add_to_review(&comment, cx) {
+                                    this.comment_now(id, cx);
+                                }
+                            });
+                        }),
+                        refuses: Rc::new(|_, _| None),
+                        first: true,
+                    };
+                    view.set_post(Some(post), cx);
+                }
             }
             let reads = screen.clone();
             view = view.on_expand(Rc::new(move |wanted, _, cx| {
@@ -581,23 +666,147 @@ impl PullRequestScreen {
         self.redraw_diff(cx);
     }
 
-    fn add_to_review(&mut self, comment: &Comment, cx: &mut Context<Self>) {
+    /// Keeps the comment on this computer. Gives its number.
+    fn add_to_review(&mut self, comment: &Comment, cx: &mut Context<Self>) -> Option<u64> {
         let ranges = self
             .detail
             .value
             .as_ref()
             .is_some_and(|detail| detail.capabilities.review.range_comment);
-        let Some(viewer) = &self.code.viewer else {
-            return;
-        };
+        let viewer = self.code.viewer.as_ref()?;
         let document = viewer.diff.read(cx).document().clone();
         self.code.comment_count += 1;
         let id = self.code.comment_count;
-        self.code
-            .pending
-            .extend(pending_comment(id, &document, comment, ranges));
+        let comment = pending_comment(id, &document, comment, ranges)?;
+        self.code.pending.push(comment);
         self.keep_pending(cx);
         cx.notify();
+        Some(id)
+    }
+
+    /// Sends one comment by itself. It stays here until the host has it.
+    fn comment_now(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(reference) = self.reference.clone() else {
+            return;
+        };
+        let held = self.code.pending.iter_mut().find(|it| it.id == id);
+        let Some(comment) = held.filter(|it| it.progress == Progress::Waiting) else {
+            return;
+        };
+        comment.progress = Progress::Sending;
+        let payload = review_of_one(&reference, comment, self.shown_head.as_deref());
+        self.keep_pending(cx);
+        live::call(cx, SUBMIT, payload, move |this, result, cx| {
+            match result {
+                Ok(_) => {
+                    this.code.pending.retain(|comment| comment.id != id);
+                    this.keep_pending(cx);
+                    this.toast(ToastType::Success, copy::COMMENT_POSTED, None, cx);
+                }
+                Err(error) => {
+                    let refused = is_refusal(&error);
+                    for comment in &mut this.code.pending {
+                        if comment.id == id {
+                            comment.progress = if refused {
+                                Progress::Waiting
+                            } else {
+                                Progress::Unsure
+                            };
+                        }
+                    }
+                    this.keep_pending(cx);
+                    let reason = readable_failure(&error, copy::COMMENT_REFUSED);
+                    let title = copy::COMMENT_NOT_POSTED;
+                    this.toast(ToastType::Error, title, Some(reason), cx);
+                }
+            }
+            // A refusal usually means new commits, so show what the host has now.
+            this.load(cx);
+        });
+        cx.notify();
+    }
+
+    /// The host's conversations are new: a comment without an answer is there, or is not.
+    pub(super) fn settle_unsure(&mut self, cx: &mut Context<Self>) {
+        if !(self.code.pending.iter()).any(|comment| comment.progress == Progress::Unsure) {
+            return;
+        }
+        let conversations = self.conversations.clone();
+        self.code.pending.retain(|comment| {
+            let posted = || {
+                conversations.iter().any(|item| {
+                    item.thread.as_ref().is_some_and(|place| {
+                        comment.is_on_host(place.path.as_deref(), place.line, &item.root.body)
+                    })
+                })
+            };
+            comment.progress != Progress::Unsure || !posted()
+        });
+        for comment in &mut self.code.pending {
+            if comment.progress == Progress::Unsure {
+                comment.progress = Progress::Waiting;
+            }
+        }
+        self.keep_pending(cx);
+    }
+
+    /// Says on every tab that comments wait on this computer.
+    pub(super) fn unsent_bar(&self, detail: &Detail, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let count = self.code.pending.len();
+        if count == 0 {
+            return None;
+        }
+        let host = host_label(&detail.provider).unwrap_or("the host");
+        let submit = (!detail.verdicts().is_empty()).then(|| {
+            Button::new("pull-request-unsent-submit")
+                .label(copy::SUBMIT_REVIEW)
+                .size(ButtonSize::Xs)
+                .variant(ButtonVariant::Outline)
+                .on_click(cx.listener(|this, _, window, cx| this.open_review(window, cx)))
+        });
+        let discard = Button::new("pull-request-unsent-discard")
+            .label(copy::DISCARD_ALL)
+            .size(ButtonSize::Xs)
+            .variant(ButtonVariant::GhostMuted)
+            .disabled(self.waiting_comments().next().is_none())
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.code.discarding = true;
+                cx.notify();
+            }));
+        let actions = div().flex().gap_1().children(submit).child(discard);
+        let bar = Alert::new("pull-request-unsent")
+            .variant(AlertVariant::Warning)
+            .description(copy::not_on_host(count, host))
+            .action(actions);
+        Some(div().px_4().pb_2().child(bar).into_any_element())
+    }
+
+    pub(super) fn discard_dialog(&self, cx: &mut Context<Self>) -> Option<AlertDialog> {
+        let screen = cx.weak_entity();
+        self.code.discarding.then(|| {
+            AlertDialog::new("pull-request-unsent-dialog")
+                .open(true)
+                .title(copy::DISCARD_TITLE)
+                .description(copy::DISCARD_NOTE)
+                .cancel_label(copy::CANCEL)
+                .confirm_label(copy::DISCARD_ALL)
+                .destructive(true)
+                .on_open_change(move |open, _, cx| {
+                    let _ = screen.update(cx, |this, cx| {
+                        this.code.discarding = open;
+                        cx.notify();
+                    });
+                })
+                .on_confirm(cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.code.discarding = false;
+                    // One that is on its way is decided by the host.
+                    this.code
+                        .pending
+                        .retain(|comment| comment.progress != Progress::Waiting);
+                    this.keep_pending(cx);
+                    cx.notify();
+                }))
+        })
     }
 
     pub(super) fn select_commit(&mut self, commit: Option<String>, cx: &mut Context<Self>) {
@@ -1209,6 +1418,22 @@ impl PullRequestScreen {
         let colors = &self.theme.colors;
         let muted = colors.muted_foreground;
         let id = comment.id;
+        let waiting = comment.progress == Progress::Waiting;
+        let state = match comment.progress {
+            Progress::Waiting => copy::PENDING,
+            Progress::Sending => copy::SENDING,
+            Progress::Unsure => copy::UNSURE,
+        };
+        let now = (self.detail.value.as_ref())
+            .is_some_and(takes_one_comment)
+            .then(|| {
+                Button::new(format!("pull-request-code-now-{id}"))
+                    .label(copy::COMMENT_NOW)
+                    .size(ButtonSize::Xs)
+                    .variant(ButtonVariant::GhostMuted)
+                    .disabled(!waiting)
+                    .on_click(cx.listener(move |this, _, _, cx| this.comment_now(id, cx)))
+            });
         div()
             .flex_none()
             .p_3()
@@ -1226,7 +1451,7 @@ impl PullRequestScreen {
                     .text_xs()
                     .text_color(muted)
                     .child(icon(AssetIcon::MessageSquare, 14., muted))
-                    .child(copy::PENDING)
+                    .child(state)
                     .child(
                         div()
                             .flex_1()
@@ -1234,12 +1459,14 @@ impl PullRequestScreen {
                             .truncate()
                             .child(comment.place.clone()),
                     )
+                    .children(now)
                     .child(
                         IconButton::new(
                             format!("pull-request-code-discard-{id}"),
                             Icon::new(AssetIcon::Trash),
                         )
                         .label(copy::DISCARD)
+                        .disabled(!waiting)
                         .size(ButtonSize::IconXs)
                         .variant(ButtonVariant::Ghost)
                         .on_click(cx.listener(move |this, _, _, cx| {

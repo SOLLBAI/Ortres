@@ -39,13 +39,15 @@ use self::links::commit_url;
 use self::load::{Commit, Loaded, Selection, Target, read_commits, read_patch, read_refs};
 use self::repositories::{Reached, Repository};
 use self::turns::{Turn, turns};
-use self::view::{DiffOptions, DiffView, stat};
+use self::view::{DiffOptions, DiffView, Post, stat};
+use super::linked;
 use super::shared::{
     READ_FILES, code_font, failed, failure, folder, is_connected, may, menu_button, message,
     notice, preference, tool_button, toolbar,
 };
 use crate::live::commands::{notify, now_ms};
 use crate::live::{self, Live};
+use crate::screens::pull_requests::code::{FromChat, POST_TO_PULL_REQUEST};
 use crate::screens::pull_requests::detail::model::relative_time;
 use crate::screens::thread::page::{PanelTab, ThreadContext, ThreadEvent, ToolDiff};
 use crate::theme::Theme;
@@ -118,7 +120,11 @@ pub struct DiffPanel {
     files: Entity<ChangedFiles>,
     show_files: bool,
     hide_tests: bool,
-    _context: Subscription,
+    /// The pull request that a comment can be posted to.
+    pull_request: Entity<FromChat>,
+    /// A comment was being written when this was last looked at.
+    was_writing: bool,
+    _subscriptions: [Subscription; 3],
 }
 
 fn options(hide_tests: bool, cx: &App) -> DiffOptions {
@@ -231,7 +237,21 @@ impl DiffPanel {
                 cx,
             )
         });
-        let follow = cx.observe(&context, |this: &mut Self, _, cx| this.follow(cx));
+        let pull_request = cx.new(|_| FromChat::new());
+        let subscriptions = [
+            cx.observe(&context, |this: &mut Self, _, cx| this.follow(cx)),
+            // The button that posts says what the pull request says.
+            cx.observe(&pull_request, |this: &mut Self, _, cx| {
+                this.diff.update(cx, |_, cx| cx.notify());
+            }),
+            cx.observe(&diff, |this: &mut Self, diff, cx| {
+                let writing = diff.read(cx).is_writing();
+                if writing && !std::mem::replace(&mut this.was_writing, writing) {
+                    this.pull_request.update(cx, |it, cx| it.read(cx));
+                }
+                this.was_writing = writing;
+            }),
+        ];
         let repository = context.read(cx).thread_id().and_then(|thread| {
             let chosen = cx.try_global::<Chosen>()?;
             chosen.0.get(thread).cloned()
@@ -260,7 +280,9 @@ impl DiffPanel {
             files,
             show_files: false,
             hide_tests: false,
-            _context: follow,
+            pull_request,
+            was_writing: false,
+            _subscriptions: subscriptions,
         };
         this.follow(cx);
         this
@@ -330,6 +352,7 @@ impl DiffPanel {
         let options = options(self.hide_tests, cx);
         self.diff
             .update(cx, |diff, cx| diff.set_options(options, cx));
+        self.offer_post(cx);
         self.ask_folders(cx);
         let target = self.wanted(cx);
         // The files of a branch may be others after a turn; a turn or a commit stays what it is.
@@ -341,6 +364,26 @@ impl DiffPanel {
             self.load(cx);
         }
         self.list(cx);
+    }
+
+    /// Lets a comment go to the pull request while the thread has an open one.
+    fn offer_post(&mut self, cx: &mut Context<Self>) {
+        let link = linked::open_pull_request(self.context.read(cx), cx);
+        let can_post = (self.pull_request).update(cx, |it, cx| it.follow(link.as_ref(), cx));
+        if can_post == self.diff.read(cx).offers_post() {
+            return;
+        }
+        let (send, refuses) = (self.pull_request.clone(), self.pull_request.clone());
+        let post = can_post.then(|| Post {
+            label: POST_TO_PULL_REQUEST,
+            send: Rc::new(move |comment, window, cx| {
+                let window = window.window_handle();
+                send.update(cx, |it, cx| it.post(&comment, window, cx));
+            }),
+            refuses: Rc::new(move |comment, cx| refuses.read(cx).refusal(comment)),
+            first: false,
+        });
+        self.diff.update(cx, |diff, cx| diff.set_post(post, cx));
     }
 
     fn wanted(&self, cx: &App) -> Option<Target> {

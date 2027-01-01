@@ -1,7 +1,7 @@
 use core::prelude::v1::test;
 use serde_json::json;
 
-use super::model::{Viewed, is_rate_limit, pending_comment};
+use super::model::{Viewed, is_rate_limit, on_pull_request, pending_comment};
 use crate::screens::thread::panel::diff::comment::on_diff;
 use crate::screens::thread::panel::diff::patch::{Document, LineKind, Section};
 
@@ -41,6 +41,42 @@ fn a_comment_names_the_line_the_way_the_host_counts() {
         comment_on([LineKind::Context, LineKind::Context], true)["position"],
         json!({ "kind": "context", "oldLine": 36, "newLine": 36, "side": "right" })
     );
+}
+
+/// A comment on the first added line of `src/pump.ts` of `document`.
+fn on_added(document: &Document) -> crate::screens::thread::panel::diff::comment::Comment {
+    let file = document.files.iter().find(|it| it.path == "src/pump.ts");
+    let file = file.unwrap();
+    let added = |it: &crate::screens::thread::panel::diff::patch::Line| it.kind == LineKind::Added;
+    let at = file.lines.iter().position(added).unwrap();
+    on_diff(document, file, at, at, "Why?").unwrap()
+}
+
+#[test]
+fn a_comment_of_a_chat_goes_only_to_the_same_lines() {
+    let document = document();
+    let comment = on_added(&document);
+    let found = on_pull_request(&document, &comment).unwrap();
+    assert_eq!(found, comment);
+
+    // The chat has changed the line since it was pushed.
+    let mut other = comment.clone();
+    other.excerpt.push_str(" // later");
+    assert_eq!(on_pull_request(&document, &other), None);
+    let mut moved = comment.clone();
+    moved.excerpt = moved.excerpt.replace("+39,", "+40,");
+    assert_eq!(on_pull_request(&document, &moved), None);
+    moved.path = "src/other.ts".to_owned();
+    assert_eq!(on_pull_request(&document, &moved), None);
+}
+
+#[test]
+fn a_comment_is_known_on_the_host_by_its_place_and_words() {
+    let document = document();
+    let held = pending_comment(1, &document, &on_added(&document), true).unwrap();
+    assert!(held.is_on_host(Some("src/pump.ts"), Some(39), "Why?\n"));
+    assert!(!held.is_on_host(Some("src/pump.ts"), Some(40), "Why?"));
+    assert!(!held.is_on_host(Some("src/pump.ts"), Some(39), "Why not?"));
 }
 
 #[test]
@@ -83,8 +119,8 @@ fn tells_a_rate_limit_from_another_failure() {
 
 #[test]
 fn comments_that_wait_are_read_back() {
-    use super::drafts::{FILE, key, load, store};
-    use super::model::PendingComment;
+    use super::drafts::{FILE, counts, key, load, store};
+    use super::model::{PendingComment, Progress};
     let folder = std::env::temp_dir().join(format!("ortres-review-drafts-{}", std::process::id()));
     let path = folder.join(FILE);
     let held = PendingComment {
@@ -92,11 +128,20 @@ fn comments_that_wait_are_read_back() {
         place: "a.rs:3".to_owned(),
         body: "Why?".to_owned(),
         payload: serde_json::json!({ "path": "a.rs" }),
+        progress: Progress::Waiting,
     };
     let one = key("project", Some("Example.com"), "Owner/Name", 7);
     assert_eq!(one, key("project", Some("example.com"), "owner/name", 7));
     store(&path, &one, std::slice::from_ref(&held)).expect("written");
-    assert_eq!(load(&path, &one), [held]);
+    assert_eq!(load(&path, &one), [held.clone()]);
+    assert_eq!(counts(&path)[&one], 1);
+    // The app was closed while the comment was on its way.
+    let sending = PendingComment {
+        progress: Progress::Sending,
+        ..held
+    };
+    store(&path, &one, &[sending]).expect("written");
+    assert_eq!(load(&path, &one)[0].progress, Progress::Unsure);
     store(&path, &one, &[]).expect("written");
     assert!(load(&path, &one).is_empty());
     let _ = std::fs::remove_dir_all(folder);

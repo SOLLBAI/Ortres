@@ -112,6 +112,17 @@ impl Answer {
         self.next_cursors = page.next_cursors;
     }
 
+    pub fn has_more(&self) -> bool {
+        self.truncated || !self.next_cursors.is_empty()
+    }
+
+    /// Forgejo and Bitbucket lists do not tell whose review is asked.
+    pub fn names_reviewers(&self) -> bool {
+        let mut configured = self.providers.iter().filter(|it| it.configured).peekable();
+        configured.peek().is_none()
+            || configured.any(|it| !matches!(it.kind.as_str(), "forgejo" | "bitbucket"))
+    }
+
     fn is_mine(&self, entry: &Entry) -> bool {
         self.viewers.get(&entry.host).is_some_and(|login| {
             let login = login.trim();
@@ -250,7 +261,13 @@ impl Search {
             draft: one_of("draft", &["only", "hide"]),
             review: one_of(
                 "review",
-                &["approved", "changes-requested", "review-required", "none"],
+                &[
+                    "approved",
+                    "changes-requested",
+                    "review-required",
+                    "none",
+                    "undecided",
+                ],
             ),
             checks: one_of("checks", &["passing", "failing"]),
             author: find("author"),
@@ -351,6 +368,129 @@ impl Search {
     pub fn wants_partitions(&self) -> bool {
         self.involvement == "all" && self.query.trim().is_empty()
     }
+}
+
+/// The filters above the list, one of which is in force unless the menu says something else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Quick {
+    All,
+    NeedsMyReview,
+    NeedsReview,
+    ChangesRequested,
+    Approved,
+    Mine,
+}
+
+impl Quick {
+    pub const ALL: [(&'static str, Self); 6] = [
+        ("all", Self::All),
+        ("needs-my-review", Self::NeedsMyReview),
+        ("needs-review", Self::NeedsReview),
+        ("changes-requested", Self::ChangesRequested),
+        ("approved", Self::Approved),
+        ("mine", Self::Mine),
+    ];
+
+    pub fn parse(name: &str) -> Option<Self> {
+        let found = Self::ALL.iter().find(|(id, _)| *id == name);
+        found.map(|(_, quick)| *quick)
+    }
+
+    pub fn name(self) -> &'static str {
+        let found = Self::ALL.iter().find(|(_, quick)| *quick == self);
+        found.map_or("all", |(id, _)| *id)
+    }
+
+    /// Involvement, review and draft, as the menu sets them.
+    fn parts(self) -> (&'static str, Option<&'static str>, Option<&'static str>) {
+        match self {
+            Self::All => ("all", None, None),
+            Self::NeedsMyReview => ("reviewing", None, Some("hide")),
+            Self::NeedsReview => ("all", Some("undecided"), Some("hide")),
+            Self::ChangesRequested => ("all", Some("changes-requested"), None),
+            Self::Approved => ("all", Some("approved"), None),
+            Self::Mine => ("authored", None, None),
+        }
+    }
+
+    pub fn of(search: &Search) -> Option<Self> {
+        let set = (
+            search.involvement.as_str(),
+            search.review.as_deref(),
+            search.draft.as_deref(),
+        );
+        let found = Self::ALL.iter().find(|(_, quick)| quick.parts() == set);
+        found.map(|(_, quick)| *quick)
+    }
+
+    pub fn apply(self, search: &mut Search) {
+        let (involvement, review, draft) = self.parts();
+        search.involvement = involvement.to_owned();
+        search.review = review.map(str::to_owned);
+        search.draft = draft.map(str::to_owned);
+    }
+
+    fn holds(self, entry: &Entry, answer: &Answer) -> bool {
+        let decision = entry.review_decision.as_deref();
+        match self {
+            Self::All => true,
+            Self::NeedsMyReview => !entry.is_draft,
+            Self::NeedsReview => {
+                !entry.is_draft && !matches!(decision, Some("approved" | "changes-requested"))
+            }
+            Self::ChangesRequested => decision == Some("changes-requested"),
+            Self::Approved => decision == Some("approved"),
+            Self::Mine => answer.is_mine(entry),
+        }
+    }
+}
+
+/// How many entries a filter has, and whether the host has more of them.
+pub type Count = (usize, bool);
+
+pub fn count_label(name: &str, count: Option<Count>) -> String {
+    match count {
+        Some((count, more)) => format!("{name} {count}{}", if more { "+" } else { "" }),
+        None => name.to_owned(),
+    }
+}
+
+/// The numbers that `answer` to `search` tells, without asking a host for them.
+pub fn quick_counts(search: &Search, answer: &Answer) -> HashMap<Quick, Count> {
+    let more = answer.has_more();
+    let mut counts = HashMap::new();
+    let Some(current) = Quick::of(search) else {
+        return counts;
+    };
+    counts.insert(current, (answer.entries.len(), more));
+    if current != Quick::All || more {
+        return counts;
+    }
+    let all =
+        |tells: fn(&Entry, &Answer) -> bool| answer.entries.iter().all(|it| tells(it, answer));
+    let count = |quick: Quick| {
+        let held = answer.entries.iter().filter(|it| quick.holds(it, answer));
+        (held.count(), false)
+    };
+    // Another host does not summarise reviews, and its rows are not judged on them.
+    if all(|entry, _| matches!(entry.provider.as_str(), "github" | "gitlab")) {
+        for quick in [Quick::NeedsReview, Quick::ChangesRequested, Quick::Approved] {
+            counts.insert(quick, count(quick));
+        }
+    }
+    if all(|entry, answer| answer.viewers.contains_key(&entry.host)) {
+        counts.insert(Quick::Mine, count(Quick::Mine));
+    }
+    counts
+}
+
+/// The number for [`Quick::NeedsMyReview`] from the page of requested reviews.
+pub fn reviewing_count(page: &Answer) -> Count {
+    let held = page
+        .entries
+        .iter()
+        .filter(|it| Quick::NeedsMyReview.holds(it, page));
+    (held.count(), page.has_more())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

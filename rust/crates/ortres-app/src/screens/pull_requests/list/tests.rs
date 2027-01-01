@@ -146,6 +146,61 @@ fn the_next_page_follows_the_rows_already_held(cx: &mut TestAppContext) {
         .unwrap();
 }
 
+#[test]
+fn the_numbers_of_the_quick_filters_are_exact_or_left_out() {
+    let mut answer = answer();
+    answer.truncated = true;
+    let counts = model::quick_counts(&Search::default(), &answer);
+    assert_eq!(counts.len(), 1);
+    let all = counts[&Quick::All];
+    assert_eq!(all, (answer.entries.len(), true));
+    assert_eq!(
+        model::count_label("All", Some(all)),
+        format!("All {}+", all.0)
+    );
+
+    answer.truncated = false;
+    answer.next_cursors.clear();
+    for entry in &mut answer.entries {
+        entry.provider = "github".to_owned();
+        entry.review_decision = None;
+        entry.is_draft = false;
+    }
+    answer.entries[0].review_decision = Some("approved".to_owned());
+    answer.entries[1].is_draft = true;
+    let counts = model::quick_counts(&Search::default(), &answer);
+    assert_eq!(counts[&Quick::Approved], (1, false));
+    assert_eq!(
+        counts[&Quick::NeedsReview],
+        (answer.entries.len() - 2, false)
+    );
+}
+
+#[gpui_kit::test]
+fn a_quick_filter_is_the_same_as_the_menu(cx: &mut TestAppContext) {
+    let (_runtime, server, window) = open(cx, false);
+    let before = lists(&server).len();
+    window
+        .update(cx, |screen, _, cx| {
+            screen.change(cx, |search| Quick::NeedsReview.apply(search));
+            assert!(screen.chips(cx).is_empty());
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let asked = lists(&server)[before].clone();
+    assert_eq!(asked["state"], "open");
+    assert_eq!(
+        asked["filters"],
+        json!({ "draft": "hide", "review": "undecided" })
+    );
+    for (name, quick) in Quick::ALL {
+        let mut search = Search::default();
+        quick.apply(&mut search);
+        assert_eq!(Quick::of(&search), Some(quick));
+        assert_eq!(Quick::parse(name), Some(quick));
+    }
+}
+
 #[gpui_kit::test]
 fn a_filter_asks_again_and_an_order_does_not(cx: &mut TestAppContext) {
     let (_runtime, server, window) = open(cx, false);

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use gpui_kit::assets::IconName as AssetIcon;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::component::scroll::ScrollableElement as _;
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -43,6 +44,17 @@ const BAR_WIDTH: f32 = 4.;
 const HORIZONTAL_STEP: f32 = 40.;
 
 pub type OnComment = Rc<dyn Fn(Comment, &mut Window, &mut App)>;
+/// A second way to send a comment, on a button of its own.
+#[derive(Clone)]
+pub struct Post {
+    pub label: &'static str,
+    pub send: OnComment,
+    /// Why a comment cannot go this way, if so.
+    pub refuses: Rc<dyn Fn(&Comment, &App) -> Option<SharedString>>,
+    /// It is the main button, and what Ctrl+Enter does.
+    pub first: bool,
+}
+
 /// What a page adds at the end of the row that names a file.
 pub type FileExtra = Rc<dyn Fn(&File, &mut App) -> AnyElement>;
 pub type OnOpenFile = Rc<dyn Fn(&str, &mut Window, &mut App)>;
@@ -121,6 +133,7 @@ pub struct DiffView {
     mark: Option<usize>,
     draft: Option<Draft>,
     on_comment: Option<OnComment>,
+    post: Option<Post>,
     on_open_file: Option<OnOpenFile>,
     on_expand: Option<OnExpand>,
     on_patch: Option<OnPatch>,
@@ -157,6 +170,7 @@ impl DiffView {
             mark: None,
             draft: None,
             on_comment: None,
+            post: None,
             on_open_file: None,
             on_expand: None,
             on_patch: None,
@@ -174,6 +188,16 @@ impl DiffView {
     pub fn on_comment(mut self, handler: OnComment) -> Self {
         self.on_comment = Some(handler);
         self
+    }
+
+    /// Offers the second button, or takes it away.
+    pub fn set_post(&mut self, post: Option<Post>, cx: &mut Context<Self>) {
+        self.post = post;
+        cx.notify();
+    }
+
+    pub fn offers_post(&self) -> bool {
+        self.post.is_some()
     }
 
     /// Makes the name of a file open that file.
@@ -607,7 +631,8 @@ impl DiffView {
                 secondary: true, ..
             } = event
             {
-                this.send_comment(window, cx);
+                let post = this.post.as_ref().is_some_and(|post| post.first);
+                this.send_comment(post, window, cx);
             }
         });
         self.draft = Some(Draft {
@@ -623,19 +648,30 @@ impl DiffView {
         }
     }
 
-    fn send_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (Some(draft), Some(handler)) = (&self.draft, self.on_comment.clone()) else {
+    fn written(&self, cx: &App) -> Option<Comment> {
+        let draft = self.draft.as_ref()?;
+        let file = self.document.files.get(draft.file)?;
+        let text = draft.input.read(cx).value();
+        on_diff(&self.document, file, draft.first, draft.last, &text)
+    }
+
+    fn refusal(&self, cx: &App) -> Option<SharedString> {
+        (self.post.as_ref()?.refuses)(&self.written(cx)?, cx)
+    }
+
+    fn send_comment(&mut self, post: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let handler = if post {
+            self.post.as_ref().map(|post| post.send.clone())
+        } else {
+            self.on_comment.clone()
+        };
+        let (Some(draft), Some(handler)) = (&self.draft, handler) else {
             return;
         };
-        let text = draft.input.read(cx).value();
-        if text.trim().is_empty() {
+        if draft.input.read(cx).value().trim().is_empty() || post && self.refusal(cx).is_some() {
             return;
         }
-        let comment = self
-            .document
-            .files
-            .get(draft.file)
-            .and_then(|file| on_diff(&self.document, file, draft.first, draft.last, &text));
+        let comment = self.written(cx);
         self.close_draft(window, cx);
         if let Some(comment) = comment {
             handler(comment, window, cx);
@@ -1170,10 +1206,32 @@ impl DiffView {
                         Button::new("diff-comment-send")
                             .label(self.comment_label)
                             .size(ButtonSize::Xs)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.send_comment(window, cx)),
-                            ),
-                    ),
+                            .when(self.post.as_ref().is_some_and(|it| it.first), |button| {
+                                button.variant(ButtonVariant::Outline)
+                            })
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.send_comment(false, window, cx);
+                            })),
+                    )
+                    .children(self.post.as_ref().map(|post| {
+                        let refusal = self.refusal(cx);
+                        let button = Button::new("diff-comment-post")
+                            .label(post.label)
+                            .size(ButtonSize::Xs)
+                            .disabled(refusal.is_some())
+                            .when(!post.first, |button| button.variant(ButtonVariant::Outline))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.send_comment(true, window, cx);
+                            }));
+                        div().id("diff-comment-post-hint").child(button).when_some(
+                            refusal,
+                            |button, why| {
+                                button.tooltip(move |window, cx| {
+                                    Tooltip::new(why.clone()).build(window, cx)
+                                })
+                            },
+                        )
+                    })),
             )
             .into_any_element()
     }

@@ -209,6 +209,33 @@ pub struct Chip {
     pub remove: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
+/// One-click filters, of which the one in force stands out.
+pub fn quick_filters(
+    filters: Vec<(&'static str, String)>,
+    current: Option<&'static str>,
+    pick: Pick,
+) -> AnyElement {
+    div()
+        .id("quick-filters")
+        .aria_label(copy::QUICK_FILTERS)
+        .flex()
+        .flex_wrap()
+        .gap_1()
+        .children(filters.into_iter().map(|(id, label)| {
+            let pick = pick.clone();
+            Button::new(format!("quick-{id}"))
+                .label(label)
+                .size(ButtonSize::Xs)
+                .variant(if current == Some(id) {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::GhostMuted
+                })
+                .on_click(move |_, window, cx| pick(id, window, cx))
+        }))
+        .into_any_element()
+}
+
 /// Every filter in force, each with its own way off.
 pub fn filter_chips(
     chips: Vec<Chip>,

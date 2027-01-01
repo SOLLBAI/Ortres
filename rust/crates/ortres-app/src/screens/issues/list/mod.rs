@@ -4,6 +4,7 @@ pub mod strings;
 #[cfg(test)]
 mod tests;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +24,7 @@ use crate::live::{self, Live};
 use crate::screens::pull_requests::detail::model::{readable_failure, relative_time};
 use crate::screens::pull_requests::detail::parts::{hinted, icon};
 use crate::screens::pull_requests::detail::{Loaded, allowed, now_ms};
+use crate::screens::pull_requests::list::model::{Count, count_label};
 use crate::screens::pull_requests::list::parts::{
     self, Chip, Choice, Filter, Pick, Project, RowLines,
 };
@@ -53,13 +55,25 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
     let theme = shell.theme().clone();
     let search = Search::opening(shell.route(), cx);
     let key = format!("{SCREEN_ID}:{}", shell.route().search());
+    let remembered = shell.route().search().is_empty() && search.who != "all";
     shell.view("main", key, window, cx, |window, cx| {
-        IssueList::live(theme, search, window, cx)
+        let mut list = IssueList::live(theme, search, window, cx);
+        list.remembered = remembered;
+        list
     })
 }
 
-/// The hidden projects and the order, which come back on the next visit; a remembered filter
-/// would hide new work without saying so (`issueListPreferences.ts`).
+/// The quick filters, by the involvement they set.
+const QUICK: [(&str, &str); 4] = [
+    ("all", copy::ALL),
+    ("assigned", copy::ASSIGNED_TO_ME),
+    ("authored", copy::OPENED_BY_ME),
+    ("mentioned", copy::MENTIONING_ME),
+];
+
+/// The hidden projects, the order and the quick filter, which come back on the next visit. A
+/// filter of the menu does not: it would hide new work without saying so
+/// (`issueListPreferences.ts`).
 const PREFERENCE: &str = "t3.issues.preferences";
 
 /// What the list is narrowed to, under the names the address of the web page uses.
@@ -127,15 +141,28 @@ impl Search {
         if let Some(held) = held {
             search.hidden = serde_json::from_value(held["hidden"].clone()).unwrap_or_default();
             search.created_first = held["order"] == "created";
+            let who = held["who"].as_str().unwrap_or_default();
+            if QUICK.iter().any(|(id, _)| *id == who) {
+                search.who = who.to_owned();
+            }
         }
         search
     }
 
     fn remember(&self, cx: &mut App) {
         let order = self.created_first.then_some("created");
-        let held = json!({ "hidden": self.hidden, "order": order });
+        let held = json!({ "hidden": self.hidden, "order": order, "who": self.quick() });
         // Without the file the list only opens on everything next time.
         let _ = live::save_preferences(cx, &[(PREFERENCE, held)]);
+    }
+
+    fn quick(&self) -> Option<&str> {
+        self.assignee.is_none().then_some(self.who.as_str())
+    }
+
+    fn set_quick(&mut self, who: &str) {
+        self.who = who.to_owned();
+        self.assignee = None;
     }
 
     /// Without its filters; the project, the order and what was typed have their own controls.
@@ -223,6 +250,9 @@ pub struct IssueList {
     /// The host whose next page is on its way.
     loading_more: Option<String>,
     refreshing: bool,
+    counts: HashMap<String, Count>,
+    /// The filter came from the last visit, and gives way to everything when it holds nothing.
+    remembered: bool,
     rows: TabList<Row>,
     debounce: Option<Task<()>>,
     poll: Option<Task<()>>,
@@ -262,6 +292,8 @@ impl IssueList {
             epoch: 0,
             loading_more: None,
             refreshing: false,
+            counts: HashMap::new(),
+            remembered: false,
             rows: TabList::default(),
             debounce: None,
             poll: None,
@@ -341,10 +373,22 @@ impl IssueList {
         if self.search == before {
             return;
         }
-        if (&before.hidden, before.created_first)
-            != (&self.search.hidden, self.search.created_first)
-        {
+        let kept = |it: &Search| {
+            let quick = it.quick().map(str::to_owned);
+            (it.hidden.clone(), it.created_first, quick)
+        };
+        // What gives way to everything by itself stays the last choice.
+        if !std::mem::take(&mut self.remembered) && kept(&before) != kept(&self.search) {
             self.search.remember(cx);
+        }
+        let without_quick = |it: &Search| {
+            let mut it = it.clone();
+            it.created_first = false;
+            it.set_quick("all");
+            it
+        };
+        if without_quick(&before) != without_quick(&self.search) {
+            self.counts.clear();
         }
         self.list.value = None;
         self.list.error = None;
@@ -389,6 +433,14 @@ impl IssueList {
             }
             this.poll_later(cx);
             this.rebuild();
+            if answered && this.remembered {
+                let empty = this.issues().next().is_none() && !this.has_more();
+                if empty {
+                    this.change(cx, |search| search.set_quick("all"));
+                    return;
+                }
+                this.remembered = false;
+            }
             cx.notify();
         });
         cx.notify();
@@ -523,7 +575,15 @@ impl IssueList {
                 let text = if !self.search.query.is_empty() {
                     copy::NOTHING_MATCHES
                 } else if self.search.cleared() != self.search {
-                    copy::NO_ISSUES_MATCH_FILTERS
+                    let mut others = self.search.clone();
+                    others.set_quick("all");
+                    match self.search.quick() {
+                        _ if others.cleared() != others => copy::NO_ISSUES_MATCH_FILTERS,
+                        Some("assigned") => copy::NONE_ASSIGNED,
+                        Some("authored") => copy::NONE_AUTHORED,
+                        Some("mentioned") => copy::NONE_MENTIONED,
+                        _ => copy::NO_ISSUES_MATCH_FILTERS,
+                    }
                 } else {
                     copy::NO_OPEN_ISSUES
                 };
@@ -546,6 +606,57 @@ impl IssueList {
             }
         }
         self.rows.sync(rows);
+        self.count();
+    }
+
+    fn has_more(&self) -> bool {
+        (self.pages.first()).is_some_and(|(_, page)| !page.next_cursors.is_empty())
+    }
+
+    /// The numbers that the rows tell, without asking a tracker for them.
+    fn count(&mut self) {
+        let Some(quick) = self.search.quick().map(str::to_owned) else {
+            return;
+        };
+        let Some(answer) = self.list.value.clone() else {
+            return;
+        };
+        let more = self.has_more();
+        let all = quick == "all" && !more;
+        let shown = self.issues().count();
+        self.counts.insert(quick, (shown, more));
+        let login = |issue: &Issue| {
+            let login = answer["viewers"][issue.host.as_str()].as_str()?.trim();
+            (!login.is_empty()).then(|| login.to_lowercase())
+        };
+        if !all || self.issues().any(|issue| login(issue).is_none()) {
+            return;
+        }
+        let is_me = |issue: &Issue, actor: &str| login(issue) == Some(actor.trim().to_lowercase());
+        let authored = self
+            .issues()
+            .filter(|it| it.author.as_ref().is_some_and(|by| is_me(it, &by.login)))
+            .count();
+        let assigned = self
+            .issues()
+            .filter(|it| it.assignees.iter().any(|by| is_me(it, &by.login)))
+            .count();
+        self.counts.insert("authored".to_owned(), (authored, false));
+        self.counts.insert("assigned".to_owned(), (assigned, false));
+    }
+
+    fn quick_filters(&self, cx: &mut Context<Self>) -> AnyElement {
+        let filters = QUICK
+            .iter()
+            .map(|(id, name)| (*id, count_label(name, self.counts.get(*id).copied())))
+            .collect();
+        let current = self.search.quick();
+        let current = QUICK
+            .iter()
+            .map(|(id, _)| *id)
+            .find(|id| current == Some(*id));
+        let pick = Self::pick(cx, |search, who| search.set_quick(who));
+        parts::quick_filters(filters, current, pick)
     }
 
     fn pick(cx: &Context<Self>, set: impl Fn(&mut Search, &str) + 'static) -> Pick {
@@ -727,6 +838,8 @@ impl IssueList {
             );
         }
         let who = match search.who.as_str() {
+            // The quick filter in force is seen above the list.
+            _ if search.quick().is_some() => None,
             "authored" => Some(copy::OPENED_BY_ME.to_owned()),
             "mentioned" => Some(copy::MENTIONING_ME.to_owned()),
             "assigned" => Some(copy::ASSIGNED_TO.replace("{who}", copy::ME)),
@@ -1041,6 +1154,7 @@ impl Render for IssueList {
             .pt_6()
             .pb_4()
             .child(self.toolbar(cx))
+            .child(self.quick_filters(cx))
             .children(chips)
             .children(alert);
         parts::page(&self.theme)

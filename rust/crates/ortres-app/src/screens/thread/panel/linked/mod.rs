@@ -56,6 +56,12 @@ fn pull_requests(place: &Place) -> Vec<Value> {
     rules::ordered(&shown.cloned().collect::<Vec<_>>())
 }
 
+/// The first open pull request of the thread.
+pub fn open_pull_request(context: &ThreadContext, cx: &App) -> Option<Value> {
+    let links = pull_requests(&Place::read(context, cx));
+    links.into_iter().find(is_open)
+}
+
 fn issues(place: &Place) -> &[Value] {
     list(place, "issues")
 }

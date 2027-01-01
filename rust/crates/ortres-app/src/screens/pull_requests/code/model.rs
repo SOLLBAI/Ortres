@@ -5,10 +5,20 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
-use crate::screens::thread::panel::diff::comment::Comment;
+use crate::screens::thread::panel::diff::comment::{Comment, on_diff};
 use crate::screens::thread::panel::diff::patch::{Document, Line, LineKind};
 
-/// A comment on lines that goes out with the review.
+/// How far a comment is on its way to the host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Progress {
+    #[default]
+    Waiting,
+    Sending,
+    /// It was sent and no answer came, so the host may have it.
+    Unsure,
+}
+
+/// A comment on lines that goes out with the review, or on its own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingComment {
     pub id: u64,
@@ -17,6 +27,62 @@ pub struct PendingComment {
     pub body: String,
     /// `PullRequestReviewCommentDraft`
     pub payload: Value,
+    pub progress: Progress,
+}
+
+impl PendingComment {
+    /// Whether `path`, `line` and `body` of a comment on the host are this one.
+    pub fn is_on_host(&self, path: Option<&str>, line: Option<u64>, body: &str) -> bool {
+        let position = &self.payload["position"];
+        let number = if position["kind"] == "deleted" {
+            &position["oldLine"]
+        } else {
+            &position["newLine"]
+        };
+        self.payload["path"].as_str() == path
+            && number.as_u64() == line
+            && self.body.trim() == body.trim()
+    }
+}
+
+/// `comment`, written on another diff, as a comment on the pull request's own. `None` when the
+/// lines are not the same there.
+pub fn on_pull_request(document: &Document, comment: &Comment) -> Option<Comment> {
+    let file = document.files.iter().find(|it| it.path == comment.path)?;
+    let mut lines = comment.excerpt.lines();
+    let mut starts = lines.next()?.split([' ', ',']).filter_map(|word| {
+        let number = word.strip_prefix(['-', '+'])?;
+        number.parse::<u32>().ok()
+    });
+    let (old, new) = (starts.next()?, starts.next()?);
+    let lines: Vec<&str> = lines.collect();
+    let only_removed = lines.iter().all(|line| line.starts_with('-'));
+    // The new side says which file was read; a removed line is only found by the old one.
+    let (start, skipped) = if only_removed { (old, '+') } else { (new, '-') };
+    let wanted = lines.iter().filter(|line| !line.starts_with(skipped));
+    let mut found = Vec::new();
+    for (number, line) in (start..).zip(wanted) {
+        let text = line.get(1..)?;
+        let index = file.lines.iter().position(|it| {
+            let (kind, at) = if only_removed {
+                (it.kind == LineKind::Removed, it.old)
+            } else {
+                (
+                    matches!(it.kind, LineKind::Added | LineKind::Context),
+                    it.new,
+                )
+            };
+            kind && at == number && document.text(file, it) == text
+        })?;
+        found.push(index);
+    }
+    on_diff(
+        document,
+        file,
+        *found.first()?,
+        *found.last()?,
+        &comment.text,
+    )
 }
 
 fn position(line: &Line) -> Value {
@@ -69,6 +135,7 @@ pub fn pending_comment(
         place: format!("{}:{number}", comment.path),
         body: comment.text.clone(),
         payload,
+        progress: Progress::Waiting,
     })
 }
 

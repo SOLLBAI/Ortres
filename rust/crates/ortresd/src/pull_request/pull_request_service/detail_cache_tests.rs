@@ -357,6 +357,7 @@ async fn judges_review_and_checks_filters_only_on_a_host_that_summarises_them() 
     .build();
     for (filters, expected) in [
         (json!({ "review": "none" }), &[1, 3][..]),
+        (json!({ "review": "undecided" }), &[1, 3]),
         (json!({ "review": "approved" }), &[2, 3]),
         (json!({ "checks": "failing" }), &[1, 3]),
         (json!({ "checks": "passing" }), &[3]),

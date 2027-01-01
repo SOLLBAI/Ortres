@@ -186,6 +186,10 @@ fn filter_qualifiers(filters: Option<&PullRequestListFilters>, viewer: &str) -> 
     if let Some(review) = filters.review.as_deref().and_then(review_qualifier) {
         qualifiers.push(format!("review:{review}"));
     }
+    if filters.review.as_deref() == Some("undecided") {
+        qualifiers.push("-review:approved".to_owned());
+        qualifiers.push("-review:changes_requested".to_owned());
+    }
     if let Some(checks) = &filters.checks {
         let status = if checks == "passing" {
             "success"
@@ -218,10 +222,11 @@ fn matches_filters(
         .as_deref()
         .is_none_or(|draft| item.is_draft == (draft == "only"))
         && filters.review.as_deref().is_none_or(|review| {
-            if review == "none" {
-                item.review_decision.is_none()
-            } else {
-                item.review_decision.as_deref() == Some(review)
+            let decision = item.review_decision.as_deref();
+            match review {
+                "none" => decision.is_none(),
+                "undecided" => !matches!(decision, Some("approved" | "changes-requested")),
+                _ => decision == Some(review),
             }
         })
         && filters

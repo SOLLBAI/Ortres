@@ -78,10 +78,11 @@ pub fn matches_row_filters(item: &Value, filters: Option<&Value>, viewer: &str) 
         .is_none_or(|draft| item["isDraft"] == json!(draft == "only"));
     let review = optional_text(filters, "review").is_none_or(|wanted| {
         item.get("reviewDecision").is_none_or(|decision| {
-            if wanted == "none" {
-                decision.is_null()
-            } else {
-                decision == wanted
+            match wanted {
+                "none" => decision.is_null(),
+                // Nobody decided yet, whether or not the host requires a review.
+                "undecided" => decision != "approved" && decision != "changes-requested",
+                _ => decision == wanted,
             }
         })
     });
