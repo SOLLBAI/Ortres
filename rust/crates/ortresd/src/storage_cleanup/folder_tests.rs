@@ -712,6 +712,24 @@ async fn keeps_nested_submodule_files_protected_by_the_current_keep_rule() {
     assert_eq!(read(&env), "local secret\n");
 
     fs::remove_file(&env).unwrap();
+    // A paused rebase in a submodule keeps its autostash only there; status is clean meanwhile.
+    f.set_policy(json!({ "worktreeKeepWhen": "uncommitted-changes" }));
+    write(&tracked, "autostashed\n");
+    let pause = [
+        "-c",
+        "sequence.editor=echo break >",
+        "rebase",
+        "--autostash",
+        "-i",
+        "HEAD",
+    ];
+    git(child, &pause).await;
+    assert_eq!(stdout(child, &["status", "--porcelain"]).await, "");
+    kept_for(f, "git operation in progress").await;
+    git(child, &["rebase", "--abort"]).await;
+    assert_eq!(read(&tracked), "autostashed\n");
+    write(&tracked, "original\n");
+
     git(&s.submodule, &["submodule", "deinit", "child"]).await;
     write(&env, "secret after deinit\n");
     let outcome = outcome_of_worktree(f).await;
