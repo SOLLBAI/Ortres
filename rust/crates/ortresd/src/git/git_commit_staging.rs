@@ -1,7 +1,6 @@
 //! `stageCommitChanges` and `prepareCommitContext` of `GitVcsDriverCore.ts`: what a commit takes,
 //! staged in the checkout's index or in one of its own, so that a look leaves nothing behind.
 
-use std::collections::HashSet;
 use std::fs::{File, FileTimes};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -77,31 +76,62 @@ pub fn supports_pathspec_from_file(version: &str) -> bool {
     }
 }
 
-/// The index of the line of `file` that `git diff --check` reports a conflict marker on.
-fn marker_line(report: &str, file: &str) -> Option<usize> {
-    let rest = report.strip_prefix(file)?.strip_prefix(':')?;
-    let number = rest.strip_suffix(": leftover conflict marker")?;
-    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
+/// The width of a conflict marker from a `conflict-marker-size` attribute, read as Git reads it:
+/// `atoi` clamped to a `long`, cut to an `int`, and 7 unless positive.
+fn conflict_marker_size(attribute: &str) -> usize {
+    let bytes = attribute.as_bytes();
+    let mut end = usize::from(
+        bytes
+            .first()
+            .is_some_and(|byte| *byte == b'+' || *byte == b'-'),
+    );
+    let digits = end;
+    while bytes.get(end).is_some_and(|byte| byte.is_ascii_digit()) {
+        end += 1;
     }
-    number.parse::<usize>().ok()?.checked_sub(1)
+    if end == digits {
+        return 7;
+    }
+    attribute[..end]
+        .parse::<i64>()
+        .ok()
+        .map(|long| long as i32)
+        .filter(|size| *size > 0)
+        .map_or(7, |size| size as usize)
 }
 
-/// Whether both ends of a conflict are among the reported lines. Git also reports a lone
-/// `=======`, which is valid content such as a heading underline.
-fn is_conflicted(diff: &str, markers: &HashSet<usize>) -> bool {
-    let hunk = diff.split('\n').position(|line| line.starts_with("@@"));
-    let lines = (diff.split('\n'))
-        .skip(hunk.map_or(0, |index| index + 1))
-        .filter_map(|line| line.strip_prefix('+'));
+/// Whether both ends of a conflict were added to "ours". Git also reports a lone `=======`,
+/// which is valid content such as a heading underline. `--output-indicator-new=~` marks added
+/// lines; records end at LF alone, and a bare CR closes the marker run as Git takes it.
+fn is_conflicted(diff: &str, marker_size: usize) -> bool {
     let (mut opened, mut closed) = (false, false);
-    for (index, line) in lines.enumerate() {
-        if markers.contains(&index) {
-            opened |= line.starts_with('<');
-            closed |= line.starts_with('>');
+    for line in diff.split_inclusive('\n') {
+        let Some(rest) = line.strip_prefix('~') else {
+            continue;
+        };
+        let marker = match rest.as_bytes().first() {
+            Some(&b'<') => b'<',
+            Some(&b'>') => b'>',
+            _ => continue,
+        };
+        let run = rest.bytes().take_while(|byte| *byte == marker).count();
+        let ends = matches!(
+            rest.as_bytes().get(run).copied(),
+            Some(b' ' | b'\t' | b'\r' | b'\n')
+        );
+        if run != marker_size || !ends {
+            continue;
+        }
+        if marker == b'<' {
+            opened = true;
+        } else {
+            closed = true;
+        }
+        if opened && closed {
+            return true;
         }
     }
-    opened && closed
+    false
 }
 
 /// `privateObjectDirectoryEnv`: new objects go to `private`, and the repository's are still read.
@@ -320,42 +350,39 @@ impl CommitGit<'_> {
             return Ok(());
         }
         const OPERATION: &str = "GitVcsDriver.commit.conflictMarkers";
-        let args = [
-            &WHOLE_REPOSITORY[..],
-            &["diff", "--check", "--no-color", "--"],
-        ]
-        .concat();
-        let mut run = self.command(OPERATION, &args);
-        run.args
-            .extend(unmerged.iter().map(|file| format!(":(top,literal){file}")));
-        run.env.clone_from(env);
-        run.allow_non_zero_exit = true;
-        run.max_output = MAX_OUTPUT;
-        run.append_truncation_marker = true;
-        let check = self.run(run).await?.stdout;
+        // check-attr reads paths from its own directory; unmerged paths start at the root.
+        let toplevel = self
+            .read(OPERATION, &["rev-parse", "--show-toplevel"])
+            .await?;
+        let root = toplevel.strip_suffix('\n').unwrap_or(&toplevel);
+        let mut check_attr = GitRun::new(
+            OPERATION,
+            root,
+            strings(&["check-attr", "-z", "--stdin", "conflict-marker-size"]),
+        );
+        check_attr.env.clone_from(env);
+        let mut input = unmerged.join("\0");
+        input.push('\0');
+        check_attr.stdin = Some(input);
+        check_attr.max_output = usize::MAX;
+        let attributes = self.run(check_attr).await?.stdout;
+        let attributes: Vec<&str> = attributes.split('\0').collect();
         let mut conflicted = Vec::new();
-        let mut empty_tree: Option<String> = None;
-        for file in unmerged {
-            let markers: HashSet<usize> = (check.split('\n'))
-                .filter_map(|report| marker_line(report, file))
-                .collect();
-            if markers.is_empty() {
-                continue;
-            }
-            if empty_tree.is_none() {
-                empty_tree = Some(self.empty_tree().await?);
-            }
-            let tree = empty_tree.as_deref().unwrap_or_default();
-            // --check numbers lines after clean filters; a diff from the empty tree prints that
-            // view. It is read in full so large resolved files can still be committed.
+        for (index, file) in unmerged.iter().enumerate() {
+            // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read the
+            // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
+            // lines "ours" already holds are content.
             let path = format!(":(top,literal){file}");
             let shown = [
                 "diff",
+                "--ours",
+                "--text",
                 "--no-color",
                 "--no-ext-diff",
                 "--no-textconv",
-                "--text",
-                tree,
+                "--submodule=short",
+                "--unified=0",
+                "--output-indicator-new=~",
                 "--",
                 &path,
             ];
@@ -370,8 +397,9 @@ impl CommitGit<'_> {
                     self.refused(OPERATION, &detail)
                 }
             })?;
-            if is_conflicted(&diff.stdout, &markers) {
-                conflicted.push(file);
+            let attribute = attributes.get(index * 3 + 2).copied().unwrap_or_default();
+            if is_conflicted(&diff.stdout, conflict_marker_size(attribute)) {
+                conflicted.push(*file);
             }
         }
         if conflicted.is_empty() {
@@ -382,15 +410,6 @@ impl CommitGit<'_> {
             conflicted.join(", ")
         );
         Err(self.refused(COMMIT, &detail))
-    }
-
-    /// `readEmptyTreeHash`, over an empty stdin: Git for Windows finds no `NUL` in a subfolder.
-    async fn empty_tree(&self) -> Result<String, Stop> {
-        let args = ["hash-object", "-t", "tree", "--stdin"];
-        let mut run = self.command("GitVcsDriver.review.emptyTree", &args);
-        run.stdin = Some(String::new());
-        let hash = self.run(run).await?.stdout;
-        Ok(js_trim(&hash).to_owned())
     }
 
     /// Whether a merge is under way: like git commit, one resolved to HEAD's tree still records

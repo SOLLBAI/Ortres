@@ -254,3 +254,38 @@ async fn commits_nothing_once_the_checkout_went_to_somebody_else() {
     let status = fixture.git("repos/staged", &["status", "--porcelain"]);
     assert_eq!(status, "M  a.txt\n M sub/b.txt\n?? new.txt");
 }
+
+#[tokio::test]
+async fn refuses_conflict_markers_that_a_diff_attribute_hides() {
+    let fixture = written_fixture();
+    let attributes = format!("{}/repos/conflicted/.git/info/attributes", fixture.root);
+    std::fs::write(&attributes, "a.txt -diff\n").unwrap();
+    let mut conflicted = payload(&fixture, "conflicted");
+    conflicted["commitMessage"] = json!("Finish merge");
+    let head = fixture.head("repos/conflicted");
+    let unmerged = fixture.git("repos/conflicted", &["ls-files", "--unmerged"]);
+    let (_, failure) = fixture.run(&conflicted).await;
+    let Some(Failure::Fail(error)) = failure else {
+        panic!("{failure:?}");
+    };
+    assert_eq!(
+        error["detail"],
+        "Cannot commit with unresolved merge conflicts in a.txt. Resolve them, then commit."
+    );
+    assert_eq!(fixture.head("repos/conflicted"), head);
+    assert_eq!(
+        fixture.git("repos/conflicted", &["ls-files", "--unmerged"]),
+        unmerged
+    );
+
+    let attributes = format!("{}/repos/headed/.git/info/attributes", fixture.root);
+    std::fs::write(&attributes, "a.txt -diff\n").unwrap();
+    let mut headed = payload(&fixture, "headed");
+    headed["commitMessage"] = json!("Finish merge");
+    let (_, failure) = fixture.run(&headed).await;
+    assert_eq!(failure, None);
+    assert_eq!(
+        fixture.git("repos/headed", &["show", "HEAD:a.txt"]),
+        "Title\n=======\ntext"
+    );
+}
