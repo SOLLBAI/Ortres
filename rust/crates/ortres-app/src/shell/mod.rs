@@ -61,6 +61,7 @@ use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::pull_requests::list::PullRequestList;
 use crate::screens::search::{self, SearchEvent, SearchMode, SearchScreen};
 use crate::screens::settings::themes;
+use crate::screens::thread::composer::state::kept_place;
 use crate::screens::thread::page::{Layout, ThreadEvent, ThreadPage, thread_of};
 use crate::screens::thread::{draft_id, voice};
 use crate::screens::usage::UsageScreen;
@@ -762,6 +763,10 @@ impl Shell {
     fn default_new_thread(&self, path: &str, cx: &App) -> Option<String> {
         let route = self.route();
         if path != "/new" || route.has_thread() || route.query("project").is_some() {
+            return None;
+        }
+        // The page opens where the unsent message was written for.
+        if window(cx).is_some_and(|window| kept_place(window, cx).is_some()) {
             return None;
         }
         let live = Live::get(cx)?;

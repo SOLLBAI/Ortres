@@ -340,7 +340,7 @@ impl ThreadPage {
             .any(|name| route.query(name).is_some());
         if context.read(cx).thread_id().is_none()
             && !names_place
-            && let Some(place) = composer::state::kept_place(window, cx)
+            && let Some(place) = composer::state::kept_place(window.window_handle(), cx)
         {
             context.update(cx, |context, cx| context.set_new_thread(place, cx));
         }

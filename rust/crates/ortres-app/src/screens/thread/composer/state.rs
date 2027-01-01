@@ -203,9 +203,9 @@ struct Typed {
 
 /// What New thread was set up with while its message is not sent, for the next page that shows
 /// it: an address without a project would start over in the one last worked in.
-pub fn kept_place(window: &Window, cx: &App) -> Option<NewThread> {
+pub fn kept_place(window: AnyWindowHandle, cx: &App) -> Option<NewThread> {
     let key = Key::default();
-    let id = (window.window_handle().window_id(), key.clone());
+    let id = (window.window_id(), key.clone());
     let held = cx.try_global::<Composers>();
     let (machine, place) = if let Some(composer) = held.and_then(|held| held.0.get(&id)) {
         let composer = composer.read(cx);
