@@ -690,6 +690,7 @@ impl Board {
                 .child(
                     div()
                         .line_clamp(2)
+                        .text_ellipsis()
                         .text_size(typography.text_2xs * zoom)
                         .line_height(relative(1.375))
                         .child(about),

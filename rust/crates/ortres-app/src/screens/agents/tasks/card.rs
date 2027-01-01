@@ -297,7 +297,7 @@ impl TeamTasks {
             .iter()
             .map(|(line, most)| {
                 div()
-                    .when_some(*most, |this, most| this.line_clamp(most))
+                    .when_some(*most, |this, most| this.line_clamp(most).text_ellipsis())
                     .child(line.clone())
                     .into_any_element()
             })
@@ -328,6 +328,7 @@ impl TeamTasks {
                 div()
                     .mt(px(2.))
                     .line_clamp(2)
+                    .text_ellipsis()
                     .text_xs()
                     .line_height(relative(1.375))
                     .when(done, |this| this.text_color(colors.muted_foreground))
@@ -498,7 +499,7 @@ impl TeamTasks {
                             .text_color(colors.muted_foreground)
                             .child(
                                 div()
-                                    .when(!open, |this| this.line_clamp(3))
+                                    .when(!open, |this| this.line_clamp(3).text_ellipsis())
                                     .child(words.clone()),
                             ),
                     )

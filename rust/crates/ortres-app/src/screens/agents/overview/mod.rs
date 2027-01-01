@@ -892,6 +892,7 @@ impl Overview {
                                     .mt(px(2.))
                                     .line_height(relative(1.625))
                                     .line_clamp(2)
+                                    .text_ellipsis()
                                     .child(detail),
                             ),
                     )

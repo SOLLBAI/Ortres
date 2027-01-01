@@ -1525,6 +1525,7 @@ impl Scene<'_> {
                     .child(
                         div()
                             .line_clamp(2)
+                            .text_ellipsis()
                             .text_size(self.z(12.))
                             .line_height(self.z(16.))
                             .font_weight(FontWeight::SEMIBOLD)

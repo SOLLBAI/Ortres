@@ -358,6 +358,7 @@ impl SkillsScreen {
         let about = text(skill, "description").map(|about| {
             div()
                 .line_clamp(2)
+                .text_ellipsis()
                 .text_xs()
                 .text_color(theme.colors.muted_foreground)
                 .child(about.to_owned())
