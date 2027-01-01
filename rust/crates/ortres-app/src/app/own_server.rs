@@ -66,7 +66,7 @@ impl Global for OwnServer {}
 
 /// What stands where the screens would be, while there is no server to show.
 pub enum Waiting {
-    Starting(SharedString),
+    Starting,
     Failed(SharedString),
 }
 
@@ -149,8 +149,7 @@ fn renew(cx: &mut App) {
 /// `None` without a server of its own, or once it is ready.
 pub fn waiting(cx: &App) -> Option<Waiting> {
     match &cx.try_global::<OwnServer>()?.status {
-        Status::Starting => Some(Waiting::Starting(STARTING.into())),
-        Status::Progress(message) => Some(Waiting::Starting(message.clone().into())),
+        Status::Starting | Status::Progress(_) => Some(Waiting::Starting),
         Status::Failed(reason) => Some(Waiting::Failed(reason.clone().into())),
         Status::Ready { .. } => None,
     }
@@ -213,7 +212,7 @@ mod tests {
         cx.executor().advance_clock(Duration::from_secs(5));
         cx.run_until_parked();
         cx.update(|cx| {
-            assert!(matches!(waiting(cx), Some(Waiting::Starting(_))));
+            assert!(matches!(waiting(cx), Some(Waiting::Starting)));
             assert!(welcome::recovery(&Theme::dark(), cx).is_none());
             cx.update_global::<OwnServer, _>(|own, _| {
                 own.status = Status::Ready {
