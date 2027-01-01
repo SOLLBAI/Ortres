@@ -36,6 +36,7 @@ const OPENED_HEIGHT: f32 = 24.0;
 pub(super) const RELAXED: f32 = 1.625;
 /// The width from which the actions of a message fit beside it, 37 rem.
 const FLOATING_ACTIONS: Pixels = px(592.);
+const SYNC_LINE_HEIGHT: Pixels = px(24.);
 /// The rows of a picture grid, 12 rem for two and 6 for more.
 const PICTURE_HEIGHT: Pixels = px(192.);
 const PICTURES_WIDTH: Pixels = px(320.);
@@ -111,11 +112,16 @@ impl Render for TimelineView {
             this.follow_hold(cx);
             this.keep_focus(window, cx);
             this.show_opened(cx);
+            this.follow_width(cx);
         });
         let window = window.viewport_size().width;
         self.is_narrow = window < px(640.);
         let width = self.list.viewport_bounds().size.width;
-        self.width = if width > px(0.) { width } else { window };
+        self.width = match cx.try_global::<LastWidth>() {
+            _ if width > px(0.) => width,
+            Some(last) => last.0,
+            None => window,
+        };
         let theme = Rc::clone(&self.theme);
         let body = match self.instead() {
             Some(Instead::Loading) => {
@@ -149,7 +155,30 @@ impl Render for TimelineView {
     }
 }
 
+/// The width of the timeline that was drawn last. A new one most often takes its place, and has
+/// no width of its own before its first draw.
+struct LastWidth(Pixels);
+
+impl Global for LastWidth {}
+
 impl TimelineView {
+    /// Draws again at once when the rows were drawn for another width than the list got.
+    fn follow_width(&mut self, cx: &mut Context<Self>) {
+        let width = self.list.viewport_bounds().size.width;
+        if width <= px(0.) {
+            return;
+        }
+        if cx
+            .try_global::<LastWidth>()
+            .is_none_or(|last| last.0 != width)
+        {
+            cx.set_global(LastWidth(width));
+        }
+        if width != self.width {
+            cx.notify();
+        }
+    }
+
     fn messages(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let list = list(
             self.list.clone(),
@@ -176,9 +205,13 @@ impl TimelineView {
                     .children(self.draw_minimap(cx))
                     .when(self.is_away_from_end(), |this| {
                         this.child(self.scroll_to_end_button(cx))
-                    }),
+                    })
+                    // Over the messages, so that they keep their place when it comes and goes.
+                    .children(
+                        self.sync_line()
+                            .map(|line| line.absolute().bottom_0().left_0().right_0()),
+                    ),
             )
-            .children(self.sync_line())
             .into_any_element()
     }
 
@@ -211,8 +244,9 @@ impl TimelineView {
             .flex()
             .items_center()
             .gap_1p5()
+            .h(SYNC_LINE_HEIGHT)
             .px_1()
-            .pb_2()
+            .bg(self.theme.colors.background)
             .text_xs()
             .text_color(muted)
             .child(Icon::new(icon).size_3p5().flex_shrink_0().text_color(muted))
@@ -221,9 +255,14 @@ impl TimelineView {
     }
 
     fn scroll_to_end_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let below = if self.syncing().is_some() {
+            SYNC_LINE_HEIGHT
+        } else {
+            px(0.)
+        };
         div()
             .absolute()
-            .bottom_0()
+            .bottom(below)
             .left_0()
             .right_0()
             .py_1p5()

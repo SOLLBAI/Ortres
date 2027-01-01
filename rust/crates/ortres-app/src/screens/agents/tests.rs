@@ -198,3 +198,26 @@ fn a_question_is_answered_in_the_chat_from_the_top(cx: &mut TestAppContext) {
         assert!(page.overview.is_none());
     });
 }
+
+#[gpui_kit::test]
+fn the_foot_of_every_member_session_is_as_high(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx, team());
+    cx.simulate_resize(size(px(1400.), px(900.)));
+    let members: Vec<String> = page.read_with(cx, |page, cx| {
+        let members = document::members(page.workspace.read(cx).doc(), "team-shop");
+        let ids = members.iter().map(|member| text(member, "id").to_owned());
+        ids.collect()
+    });
+    assert!(members.len() > 1);
+    let tops: Vec<Pixels> = members
+        .iter()
+        .map(|id| {
+            page.update(cx, |page, cx| page.show_session(id, None, cx));
+            cx.update(|window, cx| {
+                window.render_frame(cx);
+                window.find("session-team-chat").bounds().origin.y
+            })
+        })
+        .collect();
+    assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");
+}
