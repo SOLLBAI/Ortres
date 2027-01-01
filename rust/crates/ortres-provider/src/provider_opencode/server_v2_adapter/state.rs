@@ -24,8 +24,7 @@ use super::window::{
 };
 use super::{
     ActiveTurn, BlockKind, BlockRef, CallStatus, ImageJobStatus, OpenCode2Failure,
-    OpenCode2Session, ThreadState, Tool, TurnTerminal, WorkStatus, epoch_ms, now_iso, text_at,
-    within,
+    OpenCode2Session, ThreadState, TurnTerminal, WorkStatus, epoch_ms, text_at, within,
 };
 use crate::adapter_event::{OrchestrationV2ProviderFailureClass, ThreadDisposition};
 use crate::provider_opencode::server_adapter::abort_descendants::lock;
@@ -209,7 +208,7 @@ impl OpenCode2Session {
         }
         for message in recent.iter().rev() {
             if message["type"] == "assistant" && state.is_active(&turn) {
-                self.backfill_message(state, &turn, message);
+                self.backfill_message(state, &turn, message).await;
             }
         }
         let idle = recent.iter().find(|it| it["type"] == "idle");
@@ -233,7 +232,12 @@ impl OpenCode2Session {
         }
     }
 
-    fn backfill_message(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, message: &Value) {
+    async fn backfill_message(
+        self: &Arc<Self>,
+        state: &Arc<ThreadState>,
+        turn: &Arc<ActiveTurn>,
+        message: &Value,
+    ) {
         let content = message["content"].as_array().map_or(&[][..], Vec::as_slice);
         let streams = message["time"].get("streamed").is_none();
         let (mut texts, mut reasonings) = (0, 0);
@@ -242,7 +246,7 @@ impl OpenCode2Session {
                 Some("text") => (BlockKind::Text, &mut texts),
                 Some("reasoning") => (BlockKind::Reasoning, &mut reasonings),
                 Some("tool") => {
-                    self.backfill_tool(state, turn, part);
+                    self.backfill_tool(state, turn, part).await;
                     continue;
                 }
                 _ => continue,
@@ -267,36 +271,41 @@ impl OpenCode2Session {
         }
     }
 
-    fn backfill_tool(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, part: &Value) {
+    async fn backfill_tool(
+        self: &Arc<Self>,
+        state: &Arc<ThreadState>,
+        turn: &Arc<ActiveTurn>,
+        part: &Value,
+    ) {
         let id = text_at(part, "id");
+        let name = text_at(part, "name");
         let native = &part["state"];
-        {
-            let mut fields = turn.fields();
-            fields.closing_text = None;
-            if !fields.tools.contains_key(&id) {
-                let tool = Tool {
-                    name: text_at(part, "name"),
-                    input: json!({}),
-                };
-                fields.tools.insert(id.as_str(), tool);
-                fields.started_at.insert(id.clone(), now_iso());
-            }
-            if native["input"].is_object()
-                && let Some(tool) = fields.tools.get_mut(&id)
-            {
-                tool.input = native["input"].clone();
-            }
+        self.on_tool_started(state, turn, &json!({ "id": id, "name": name }));
+        if name == "question" {
+            return;
         }
-        let metadata = native.get("metadata");
+        let input = if native["input"].is_object() {
+            native["input"].clone()
+        } else {
+            json!({})
+        };
+        self.on_tool_called(state, turn, &json!({ "id": id, "input": input }));
         match native["status"].as_str() {
             Some("completed") => {
-                self.complete_tool(state, turn, &id, &native["content"], metadata);
+                let mut data = json!({ "id": id, "content": native["content"].clone() });
+                if let Some(metadata) = native.get("metadata") {
+                    data["metadata"] = metadata.clone();
+                }
+                self.on_tool_success(state, turn, &data).await;
             }
             Some("error") => {
-                let message = text_at(&native["error"], "message");
-                self.fail_tool(state, turn, &id, WorkStatus::Failed, message, metadata);
+                let mut data = json!({ "id": id, "error": native["error"].clone() });
+                if let Some(metadata) = native.get("metadata") {
+                    data["metadata"] = metadata.clone();
+                }
+                self.on_tool_failed(state, turn, &data);
             }
-            _ => self.emit_tool(state, turn, &id, WorkStatus::Running, None),
+            _ => {}
         }
     }
 
