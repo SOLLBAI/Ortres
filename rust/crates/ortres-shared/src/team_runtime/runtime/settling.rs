@@ -18,7 +18,7 @@ use super::super::session::{
 };
 use super::super::sessions::{is_member_worktree, member_task_settled, recovery_worktree};
 use super::super::settle::{Settle, settle_request};
-use super::super::state::{KeptWorktree, Request, State, Task, Worktree};
+use super::super::state::{KeptWorktree, Message, Request, State, Task, Worktree};
 use super::super::taking_back::{apply_cancels, return_cards};
 use super::super::task_queue::manager_wakes;
 use super::super::turn::{Cancel, Mark, QueueOp, Return, RuleChange, Send};
@@ -417,7 +417,7 @@ impl Runtime {
             Some(held) if acts => join_unfinished_reply(Some(held), &end.text),
             _ => end.text.clone(),
         };
-        let (settled, stopped, stale) = self.change(|state, stamp| {
+        let (settled, stopped, stale, for_user) = self.change(|state, stamp| {
             // Cancels apply first, so work the manager cancels and queues again in one reply is
             // not refused as running. Cards taken back stop the members on them like cancels.
             let mut cancelled = Vec::new();
@@ -461,7 +461,10 @@ impl Runtime {
                 overstepped: end.overstepped,
                 harness: harness.as_ref(),
             };
+            let said = state.log(group_id).len();
             let settled = settle_request(state, &input, stamp);
+            let new = state.log(group_id).iter().skip(said);
+            let for_user: Vec<Message> = new.filter(|it| it.for_user).cloned().collect();
             if settled && acts {
                 apply_rule_changes(state, group_id, agent_id, &end.rules, stamp);
             }
@@ -469,7 +472,7 @@ impl Runtime {
                 .iter()
                 .filter_map(|id| state.request(id).cloned())
                 .collect();
-            (settled, cancelled, stale)
+            (settled, cancelled, stale, for_user)
         });
         self.end_cancelled(stopped);
         if !settled {
@@ -488,6 +491,16 @@ impl Runtime {
             return;
         };
         self.keep_folder(&request, &end);
+        for message in for_user {
+            let team = self.group(group_id).map(|group| group.name);
+            let asks = message.ask.is_some();
+            self.tell(Notice::ForUser {
+                group_id: group_id.clone(),
+                team: team.unwrap_or_default(),
+                text: message.ask.map_or(message.text, |ask| ask.question),
+                asks,
+            });
+        }
         self.tell_finished(&request);
         let leads = self
             .group(group_id)

@@ -115,6 +115,16 @@ pub fn mentioned_names(text: &str, names: &[&str]) -> Vec<usize> {
     found_names
 }
 
+/// Stands for the user in a message of the team's manager. No new member can be called that.
+pub const USER: &str = "user";
+
+/// Whether a message is for the user: `@user` outside code, in a team where no member has that name.
+pub fn mentions_user(text: &str, names: &[&str]) -> bool {
+    let mut names = names.to_vec();
+    names.push(USER);
+    mentioned_names(text, &names).contains(&(names.len() - 1))
+}
+
 /// `MENTION_ALL`: `@all`, which the manager writes to reach every member but itself.
 pub fn mentions_all(text: &str) -> bool {
     at_signs(text).any(|after| after_name(after, "all").is_some())

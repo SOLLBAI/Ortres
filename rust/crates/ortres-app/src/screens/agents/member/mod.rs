@@ -24,7 +24,7 @@ use super::strings::{CONFIRM, with};
 use super::workspace::document::{self as document, Status, flag, list, number, some_text, text};
 use super::workspace::form::DEFAULT_DELEGATION_DEPTH;
 use super::workspace::providers::find;
-use super::workspace::team_form::{is_name_deleted, is_name_taken};
+use super::workspace::team_form::{is_name_deleted, is_name_taken, taken_words};
 use super::workspace::{Conversation, PageEvent, Workspace};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
@@ -519,7 +519,7 @@ impl MemberWindow {
         let name_problem = if is_deleted {
             f::NAME_DELETED
         } else {
-            f::NAME_TAKEN
+            taken_words(self.name.as_deref().unwrap_or_default())
         };
         self.fields.update(cx, |fields, cx| {
             let name = fields.line("name", f::NAME, "", taken, window, cx);

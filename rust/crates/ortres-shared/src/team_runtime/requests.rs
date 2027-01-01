@@ -49,6 +49,8 @@ pub struct StartRequest {
     /// A failed hand-off the user told this member to carry on with.
     pub resumes_task_id: Option<String>,
     pub reports_task_ids: Vec<String>,
+    /// The message with the question of the agent that this answers.
+    pub answers_message_id: Option<String>,
 }
 
 /// `startGroupRequest`: delivers a request to one member and starts its session. `false` when the
@@ -182,6 +184,7 @@ fn post_opening(state: &mut State, input: &StartRequest, name: &str, at: &str) {
         at: at.into(),
         recipient_id: Some(input.agent_id.clone()),
         request_id: Some(input.request_id.clone()),
+        reply_to_id: input.answers_message_id.clone(),
         visibility: Some(if input.hidden { "session" } else { "group" }.into()),
         ..Message::default()
     };

@@ -20,7 +20,7 @@ use super::strings::with;
 use super::workspace::document::{self, some_text, text};
 use super::workspace::form::{self, Issue};
 use super::workspace::providers::find;
-use super::workspace::team_form::{agent_names, is_name_deleted, is_taken};
+use super::workspace::team_form::{agent_names, is_name_deleted, is_taken, taken_words};
 use super::workspace::{Conversation, Workspace, catalog, edits};
 use crate::shell::Shell;
 use crate::theme::Theme;
@@ -499,7 +499,7 @@ impl CreateAgent {
             Some(if self.is_name_deleted(fields, cx) {
                 f::NAME_DELETED
             } else {
-                f::NAME_TAKEN
+                taken_words(text(fields.read(cx).values(), "name"))
             })
         } else {
             (issues.contains(&Issue::Name) && (self.name_touched || self.tried_next))

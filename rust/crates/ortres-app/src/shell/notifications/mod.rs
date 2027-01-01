@@ -29,6 +29,8 @@ use ortres_shared::team_runtime::runtime::Notice;
 
 /// Members of one team that finish together make one alert.
 const TEAM_ALERT_GAP_MS: i64 = 5_000;
+/// How much of a team's message a notification shows.
+const MOST_TOLD: usize = 200;
 
 pub const SCREEN_ID: &str = "U6";
 pub const IMPLEMENTED: bool = true;
@@ -341,6 +343,12 @@ impl Coordinator {
                     thread_id,
                     group_id,
                 } => self.team_finished(name, thread_id.as_deref(), group_id.as_deref(), cx),
+                Notice::ForUser {
+                    group_id,
+                    team,
+                    text,
+                    asks,
+                } => self.team_writes(group_id, format!("{team}: {text}"), *asks, cx),
                 Notice::WorkflowUndone(_) | Notice::Cleared(_) => {}
             },
             TeamEvent::WorktreeKept { agent_name, .. } => {
@@ -350,6 +358,32 @@ impl Coordinator {
             }
             TeamEvent::Changed { .. } | TeamEvent::Unread { .. } => {}
         }
+    }
+
+    /// The manager of a team wrote to the user.
+    fn team_writes(&mut self, team: &str, body: String, asks: bool, cx: &mut Context<Self>) {
+        // The same turn also ends now, and this is the better thing to tell about it.
+        self.team_told.insert(team.to_owned(), now_ms());
+        let path = Conversation::Team(team.to_owned()).path();
+        let here = self
+            .shell
+            .upgrade()
+            .is_some_and(|shell| shell.read(cx).route().href() == path);
+        let (kind, title) = if asks {
+            (Kind::Input, strings::TEAM_ASKS)
+        } else {
+            (Kind::Completion, strings::TEAM_WRITES)
+        };
+        let alert = Alert {
+            kind,
+            failed: false,
+            title,
+            body: body.chars().take(MOST_TOLD).collect(),
+            tag: rules::tag(&self.environment_id, team),
+            path,
+            action: strings::OPEN_TEAM,
+        };
+        self.show(alert, here, cx);
     }
 
     /// `presentWorkspaceCompletion`: a member's alert opens its session, a team's its chat.

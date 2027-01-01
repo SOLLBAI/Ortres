@@ -10,11 +10,11 @@ use serde_json::json;
 use super::super::confirm::{Answer, Confirm};
 use super::super::fields::controls::{Block, Line, field, problem};
 use super::super::fields::labelled;
-use super::super::fields::strings::{NAME_DELETED, NAME_TAKEN};
+use super::super::fields::strings::NAME_DELETED;
 use super::super::kit;
 use super::super::strings::with;
 use super::super::workspace::document::{self as document, some_text, text};
-use super::super::workspace::team_form::{is_name_deleted, is_name_taken};
+use super::super::workspace::team_form::{is_name_deleted, is_name_taken, taken_words};
 use super::super::workspace::workflow::{self, Snapshot};
 use super::super::workspace::{Conversation, Workspace};
 use super::board::{Board, Open};
@@ -349,7 +349,7 @@ impl Designer {
         let why = if is_name_deleted(doc, team, &prompt.name.state.read(cx).value()) {
             NAME_DELETED
         } else {
-            NAME_TAKEN
+            taken_words(&prompt.name.state.read(cx).value())
         };
         let named = |label: &'static str, field: AnyElement| labelled(label, None, field, cx);
         div()

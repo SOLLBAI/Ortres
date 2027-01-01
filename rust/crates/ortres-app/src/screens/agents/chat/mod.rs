@@ -13,7 +13,9 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::time::Duration;
 
-use gpui_kit::component::input::{Enter, Escape, IndentInline, InputEvent, MoveDown, MoveUp};
+use gpui_kit::component::input::{
+    Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp,
+};
 use gpui_kit::component::input::{Textarea, TextareaState};
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -35,6 +37,7 @@ use crate::screens::thread::composer::state::preference;
 use crate::screens::thread::page::ThreadContext;
 use crate::screens::thread::timeline::clock::now_ms;
 use crate::theme::Theme;
+use crate::ui::input::input_state;
 use strings as s;
 
 pub const SCREEN_ID: &str = "A3";
@@ -141,6 +144,11 @@ struct Session {
     _changes: Subscription,
 }
 
+struct TypedAnswer {
+    input: Entity<InputState>,
+    _sent: Subscription,
+}
+
 /// The provider, model and effort of an agent, and its access.
 fn runs_with(agent: &Value) -> (Value, Value) {
     let model = ["providerInstanceId", "model", "effort"].map(|key| agent[key].clone());
@@ -165,6 +173,8 @@ pub struct Chat {
     /// Where each card stands, and its title.
     cards: BTreeMap<u64, (&'static str, String)>,
     sessions: BTreeMap<String, Session>,
+    /// What is typed for the manager's open questions, by message.
+    answers: BTreeMap<String, TypedAnswer>,
     /// A folder that was just added, until the workspace knows its project and the team can move.
     added: Option<String>,
     /// How a lone agent ran when its chat opened.
@@ -242,6 +252,7 @@ impl Chat {
             unseen: 0,
             cards: BTreeMap::new(),
             sessions: BTreeMap::new(),
+            answers: BTreeMap::new(),
             added: None,
             before,
             picked: None,
@@ -341,6 +352,15 @@ impl Chat {
                 (id("threadId"), id("id"))
             }));
         }
+        // The app that runs the team knows the messages of the document; older pages are only read.
+        let asking: Vec<String> = match &self.conversation {
+            Conversation::Team(team) => document::messages(doc, team)
+                .iter()
+                .filter(|message| document::is_asking(message))
+                .map(|message| text(message, "id").to_owned())
+                .collect(),
+            Conversation::Agent(_) => Vec::new(),
+        };
         let ends_at = self.group(doc).and_then(|group| deadline(doc, group));
         if has_older {
             ids.insert(0, "older".to_owned());
@@ -374,6 +394,20 @@ impl Chat {
                 },
             );
         }
+        self.answers.retain(|id, _| asking.contains(id));
+        for id in asking {
+            if self.answers.contains_key(&id) {
+                continue;
+            }
+            let input = input_state(window, cx, s::WRITE_AN_ANSWER);
+            let asked = id.clone();
+            let sent = cx.subscribe(&input, move |this, _, event, cx| match event {
+                InputEvent::PressEnter { .. } => this.send_answer(&asked, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            });
+            self.answers.insert(id, TypedAnswer { input, _sent: sent });
+        }
         self.count_down(ends_at, cx);
         if self.typed.is_some() {
             self.suggest(cx);
@@ -387,6 +421,24 @@ impl Chat {
             self.ask_move(&project, window, cx);
         }
         cx.notify();
+    }
+
+    /// Sends what was typed for a question of the manager.
+    fn send_answer(&mut self, message: &str, cx: &mut Context<Self>) {
+        let Some(typed) = self.answers.get(message) else {
+            return;
+        };
+        let words = typed.input.read(cx).value().trim().to_owned();
+        if !words.is_empty() {
+            self.answer_question(message, Some(&words), cx);
+        }
+    }
+
+    fn answer_question(&mut self, message: &str, answer: Option<&str>, cx: &mut Context<Self>) {
+        let team = self.conversation.id().to_owned();
+        self.workspace.update(cx, |workspace, cx| {
+            workspace.answer_question(&team, message, answer, cx);
+        });
     }
 
     fn load_older(&mut self, cx: &mut Context<Self>) {

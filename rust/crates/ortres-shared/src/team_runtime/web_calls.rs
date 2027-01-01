@@ -218,6 +218,7 @@ fn repeat(call: &Value, ids: &[String]) -> (Value, Value) {
                 supersedes_task_id: text(&input["supersedesTaskId"]),
                 resumes_task_id: text(&input["resumesTaskId"]),
                 reports_task_ids: texts(&input["reportsTaskIds"]),
+                answers_message_id: None,
             };
             start_request(&mut state, start, &mut stamp);
             if input["threadId"].is_null() {
@@ -247,6 +248,7 @@ fn repeat(call: &Value, ids: &[String]) -> (Value, Value) {
                         .map(|task| (task["card"].as_u64().unwrap(), string(&task["to"])))
                         .collect(),
                     worktree: send["worktree"].as_bool(),
+                    ask: None,
                 })
                 .collect();
             let ops: Vec<QueueOp> = list(&input["queueOps"]).iter().map(queue_op).collect();

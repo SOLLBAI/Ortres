@@ -72,6 +72,49 @@ fn a_message_waits_for_the_manager(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_question_of_the_manager_is_answered_in_the_chat(cx: &mut TestAppContext) {
+    let ask = |doc: &mut Value| {
+        let log = doc["messages"]["team-shop"].as_array_mut().unwrap();
+        log.push(json!({
+            "id": "asks", "role": "agent", "senderId": "mia", "at": "2027-01-01T10:00:00.000Z",
+            "text": "I recommend the first.", "visibility": "group", "forUser": true,
+            "ask": { "question": "Which database?", "options": ["Postgres", "SQLite"] },
+        }));
+    };
+    let (opened, cx) = open(ask, cx);
+    cx.run_until_parked();
+    cx.update(|window, _| {
+        assert!(window.try_find(s::ASKS_YOU).is_some());
+        assert!(window.try_find("SQLite").is_some());
+    });
+    let has_field = |cx: &mut VisualTestContext| {
+        opened
+            .chat
+            .read_with(cx, |chat, _| chat.answers.contains_key("asks"))
+    };
+    assert!(has_field(cx));
+    opened.workspace.update(cx, |workspace, cx| {
+        workspace.edit(
+            |doc| {
+                if let Some(message) = doc["messages"]["team-shop"]
+                    .as_array_mut()
+                    .unwrap()
+                    .last_mut()
+                {
+                    message["ask"]["answer"] = json!("SQLite");
+                }
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert!(!has_field(cx));
+    cx.update(|window, _| {
+        assert!(window.try_find("You answered: SQLite").is_some());
+    });
+}
+
+#[gpui_kit::test]
 fn a_client_that_may_only_read_sends_nothing(cx: &mut TestAppContext) {
     let (opened, cx) = open(|_| {}, cx);
     let before = log(&opened, cx).len();

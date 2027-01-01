@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use crate::js_text::{is_js_space, js_trim};
-use crate::team_runtime::mentions::starting_name;
+use crate::team_runtime::mentions::{USER, starting_name};
 
 fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
@@ -219,6 +219,7 @@ pub fn team_send_lines(message: &str, cards: &[(u64, &str)], roster: &[&str]) ->
                     }
                     None if to.is_empty()
                         || to.eq_ignore_ascii_case("all")
+                        || (!roster.is_empty() && to.eq_ignore_ascii_case(USER))
                         || (!roster.is_empty() && to.contains('/')) =>
                     {
                         rest.push(line);

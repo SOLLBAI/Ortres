@@ -161,6 +161,13 @@ pub enum Notice {
         thread_id: Option<String>,
         group_id: Option<String>,
     },
+    /// The manager of a team wrote to the user, or asks something.
+    ForUser {
+        group_id: String,
+        team: String,
+        text: String,
+        asks: bool,
+    },
     /// A deleted team is gone for good; the worktrees of these members can go too.
     Cleared(Vec<PurgedMember>),
 }

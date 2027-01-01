@@ -483,6 +483,9 @@ fn join_log(held: &mut Vec<Message>, theirs: &[Message]) {
                 ours.pending = false;
                 ours.request_id.clone_from(&message.request_id);
             }
+            if ours.open_question().is_some() && message.ask.is_some() {
+                ours.ask.clone_from(&message.ask);
+            }
             continue;
         }
         let at = millis(&message.at);

@@ -965,6 +965,89 @@ fn the_last_member_may_answer_whoever_gave_it_the_work() {
     assert!(server.turn_of(0, "leo").text.contains("It all works."));
 }
 
+/// Mia asked the user which database to use; the id of that message.
+fn asked() -> (Server, Runtime, String) {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Build the shop", server.now);
+    server.run();
+    let mia = server.turn_of(0, "mia");
+    assert!(mia.text.contains("call team_send with `ask`"));
+    let view = server.threads.get_mut(&mia.thread_id).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: "completed".into(),
+        tool_name: "team_send".into(),
+        input: json!({
+            "message": "I recommend Postgres.",
+            "ask": { "question": "Which database?", "options": ["Postgres", "SQLite"] },
+        }),
+        ..Item::default()
+    });
+    server.end("mia", "completed", "", &[]);
+    let saved = server.saved();
+    let question = saved.log("shop").iter().find(|it| it.ask.is_some());
+    let question = question.unwrap();
+    assert!(question.for_user);
+    assert_eq!(question.ask.as_ref().unwrap().options.len(), 2);
+    let id = question.id.clone();
+    (server, app, id)
+}
+
+#[test]
+fn an_answer_reaches_the_manager_with_its_question() {
+    let (mut server, app, question) = asked();
+    assert_eq!(server.turns.len(), 1);
+    app.answer_question("shop", &question, Some("SQLite"), server.now);
+    server.run();
+    assert_eq!(server.turns.len(), 2);
+    let turn = server.turn_of(0, "mia").text;
+    assert!(
+        turn.contains("[The user answers your question \"Which database?\"]\nSQLite"),
+        "{turn}"
+    );
+    assert!(!turn.contains("has not answered yet"), "{turn}");
+    // It is answered once.
+    app.answer_question("shop", &question, Some("Postgres"), server.now);
+    server.run();
+    assert_eq!(server.turns.len(), 2);
+}
+
+#[test]
+fn a_question_stays_open_after_a_restart_and_can_be_dismissed() {
+    let (mut server, _, question) = asked();
+    server.close_all();
+    let app = server.open();
+    server.run();
+    let still_open = |app: &Runtime| {
+        app.read(|state| {
+            let mut log = state.log("shop").iter();
+            log.any(|message| message.open_question().is_some())
+        })
+    };
+    assert!(still_open(&app));
+    app.say("shop", "mia", "How is it going?", server.now);
+    server.run();
+    let listed = |server: &Server| {
+        let turns = server.turns.iter();
+        turns
+            .filter(|it| it.text.contains("has not answered yet"))
+            .count()
+    };
+    assert_eq!(listed(&server), 1);
+    app.answer_question("shop", &question, None, server.now);
+    server.run();
+    assert!(!still_open(&app));
+    let last = server.turns.last().unwrap();
+    assert!(
+        last.text
+            .contains("dismissed your question \"Which database?\""),
+        "{}",
+        last.text
+    );
+}
+
 #[test]
 fn a_member_hears_when_the_one_it_wanted_to_hand_work_to_is_free() {
     let mut server = Server::new(workflow());
