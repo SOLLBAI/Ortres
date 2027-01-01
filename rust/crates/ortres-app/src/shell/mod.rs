@@ -1449,7 +1449,7 @@ impl Shell {
     fn render_plugins_button(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
         let count = self.plugins.read(cx).active_count();
         let icon = Icon::new(IconName::Puzzle)
-            .size_5()
+            .size(rail::ICON_SIZE)
             .text_color(theme.colors.sidebar_muted_foreground);
         let button = IconButton::new("rail-plugins", icon)
             .own_icon_size()
@@ -2028,14 +2028,16 @@ impl Render for Shell {
     }
 }
 
-/// A rail destination's icon: 20px, muted until it is the page shown.
+/// A rail destination's icon, muted until it is the page shown.
 fn rail_icon(theme: &Theme, item: &rail::RailItem, active: bool) -> Icon {
     let colors = &theme.colors;
-    Icon::new(item.icon).size_5().text_color(if active {
-        colors.sidebar_foreground
-    } else {
-        colors.sidebar_muted_foreground
-    })
+    Icon::new(item.icon)
+        .size(rail::ICON_SIZE)
+        .text_color(if active {
+            colors.sidebar_foreground
+        } else {
+            colors.sidebar_muted_foreground
+        })
 }
 
 /// Placeholder screen entry point: every unwritten screen folder calls this.

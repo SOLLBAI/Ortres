@@ -6,6 +6,8 @@ use gpui_kit::assets::IconName;
 
 use super::route::Route;
 
+pub const ICON_SIZE: gpui_kit::Pixels = gpui_kit::px(18.);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RailSlot {
     Top,
