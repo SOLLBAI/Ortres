@@ -108,6 +108,9 @@ pub struct Agent {
     pub pending_replies: Vec<Reply>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reported_task_ids: Vec<String>,
+    /// Members that were busy when it wanted to hand them work; it is told when they are free.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub waits_for: Vec<WaitsFor>,
     pub instructions: String,
     pub status: String,
     #[serde(default = "progress_start")]
@@ -143,8 +146,19 @@ pub struct Edge {
     pub condition: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_loops: Option<i64>,
+    /// When work goes along it, in the user's words: "docs only".
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct WaitsFor {
+    pub agent_id: String,
+    /// The place in the chain of the turn that wanted to hand work out.
+    pub depth: u64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

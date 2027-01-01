@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
-use super::inbox::takeovers_not_handed_on;
+use super::inbox::{next_step_members, reach_of, takeovers_not_handed_on};
 use super::mentions::without_task_blocks;
 use super::state::{Agent, Edge, Group, Message, Reply, State, Task};
 use super::text::{at_names, clipped, head, join_parts, task_headline, utf16_len};
@@ -14,6 +14,7 @@ use super::words::shown;
 use super::workflow::drawn;
 use crate::js_json;
 use crate::js_text::{collapse_js_spaces, js_trim};
+use crate::team_reach::Link;
 use crate::team_work::team_message_ref;
 
 /// `deputyInstructions`: the rule the deputy follows for questions it could answer itself.
@@ -76,19 +77,45 @@ fn description(member: &Agent) -> String {
     clipped(text, 300)
 }
 
-/// `mayHandTo`: the manager reaches anyone; other members follow the workflow's links.
-pub fn may_hand_to<'a>(
-    group: &Group,
-    from: &str,
-    to: &str,
-    edges: impl IntoIterator<Item = &'a Edge>,
-) -> bool {
-    from != to
-        && (group.is_manager(from)
-            || edges.into_iter().any(|edge| {
-                (edge.source == from && edge.target == to)
-                    || (edge.source == to && edge.target == from)
-            }))
+/// When work goes along a link, from its label and its condition; empty when always.
+fn when_of(edge: &Edge) -> String {
+    let when = match (&edge.label, edge.condition.as_str()) {
+        (Some(label), _) => format!("when \"{label}\""),
+        (None, "success") => "when the work succeeded".into(),
+        (None, "failure") => "when it failed".into(),
+        (None, "approval") => "once it is approved".into(),
+        _ => String::new(),
+    };
+    let most = edge
+        .max_loops
+        .map(|most| format!("at most {most} times"))
+        .unwrap_or_default();
+    join_parts([when, most], ", ")
+}
+
+/// A member the links lead to, and when: `@Tester (QA): when "code changed"`.
+fn path_line(state: &State, from: &str, to: &Agent) -> String {
+    let mut whens: Vec<String> = Vec::new();
+    for edge in &state.edges {
+        let link = Link {
+            source: &edge.source,
+            target: &edge.target,
+            kind: &edge.kind,
+        };
+        if link.hands(from, &to.id) {
+            let when = when_of(edge);
+            if !when.is_empty() && !whens.contains(&when) {
+                whens.push(when);
+            }
+        }
+    }
+    let role = if to.role.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", to.role)
+    };
+    let when = labelled_unless_empty(": ", &whens.join(" or "));
+    format!("@{}{role}{when}", to.name)
 }
 
 /// What a session knows about its team; compared part by part to send only what changed.
@@ -122,10 +149,11 @@ fn snapshot(state: &State, turn: &TeamTurn) -> Snapshot {
         .iter()
         .filter(|edge| ids.contains(edge.source.as_str()) && ids.contains(edge.target.as_str()))
         .collect();
+    let reach = reach_of(state, group, &agent.id, None);
     let contacts: Vec<&Agent> = everyone
         .iter()
         .copied()
-        .filter(|member| may_hand_to(group, &agent.id, &member.id, edges.iter().copied()))
+        .filter(|member| reach.can_tell(&member.id))
         .collect();
     let line = |member: &Agent| {
         let mut line = format!("- @{}", member.name);
@@ -158,7 +186,8 @@ fn snapshot(state: &State, turn: &TeamTurn) -> Snapshot {
         .iter()
         .filter(|task| ids.contains(task.agent_id.as_str()))
         .collect();
-    let mut mode = vec![team_rules(turn, manager, &contacts)];
+    let paths = next_steps(state, &agent.id, &[]);
+    let mut mode = vec![team_rules(turn, manager, &paths)];
     if sees_all {
         mode.push(
             if applies_workflows(&agent.id, group) {
@@ -261,29 +290,60 @@ fn open_tasks(turn: &TeamTurn, everyone: &[&Agent], tasks: &[&Task], is_deputy: 
     format!("Open team tasks:\n{}", lines.join("\n"))
 }
 
-/// `teamRules`: how agents talk in a team.
-fn team_rules(turn: &TeamTurn, manager: Option<&Agent>, contacts: &[&Agent]) -> String {
-    let is_deputy = manager.is_some_and(|manager| manager.id == turn.agent.id);
-    let reach = if is_deputy {
-        "You may hand work to any member.".to_owned()
-    } else if contacts.is_empty() {
-        "There is no one you can hand work to, so do the work yourself.".to_owned()
+const HAND_OFF: &str = "Hand off with one team_send call listing everything you hand out now, so the members start at the same time: write what the tasks share once (context, rules, how to report), then one `@name: what to do` line per task, with the name as in the roster; each member gets its line with the shared part. One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a ```tasks block: start each task with an `@name: what to do` line; its details may follow on the lines below, up to the next `@name:` line.";
+
+/// Where a member's finished work goes: its own choice.
+fn choices(manager: Option<&Agent>, has_paths: bool) -> String {
+    let mut choices = Vec::new();
+    if has_paths {
+        choices.push("hand the next work to one or more members your links lead to".to_owned());
+    }
+    if let Some(manager) = manager {
+        choices.push(format!(
+            "report to @{0}, the team manager (team_send with `@{0}` in it)",
+            manager.name
+        ));
+    }
+    choices.push("answer whoever gave you the task, by just writing your answer".to_owned());
+    let last = choices.pop().unwrap_or_default();
+    let choices = if choices.is_empty() {
+        last
     } else {
-        let names = at_names(contacts.iter().map(|member| &member.name));
-        format!("You may hand work only to: {names}.")
+        format!("{}, or {last}", choices.join(", "))
     };
+    format!(
+        "- Where your finished work goes is your decision: {choices}. One is enough and none is preferred; choose what the work needs. Only the ones you choose are told, so when you handed the work on you need not report it too. Work you could not finish always goes back to whoever gave it to you: mark it `blocked` and say why. To raise a problem in earlier work you may also go straight to someone further up the task (they are named when you are asked)."
+    )
+}
+
+/// `teamRules`: how agents talk in a team. `paths`: the members the links of this one lead to.
+fn team_rules(turn: &TeamTurn, manager: Option<&Agent>, paths: &[String]) -> String {
+    let is_deputy = manager.is_some_and(|manager| manager.id == turn.agent.id);
     let mut lines = vec![
         "Team rules:".to_owned(),
         "- You are one member of a group chat. Work in your own session; only your reply is posted.".to_owned(),
         if is_deputy {
-            "- You are the team manager: the user leads the team and you report to them. You hand work to members and hear their replies; you may go straight to any member, such as the one who raised a problem."
+            "- You are the team manager: the user leads the team and you report to them. You hand work to members and hear their replies; you may go straight to any member, such as the one who raised a problem.".to_owned()
         } else {
-            "- Whoever hands you work is who you report to. Hand work on along the workflow; only to raise a problem in earlier work may you go straight to someone further up the task (they are named when you are asked)."
-        }
-        .to_owned(),
+            choices(manager, !paths.is_empty())
+        },
         "- A task handed to you is Working on the board until you say otherwise. Right before your final answer call team_task_status: `done` only when all of it is finished and checked, `blocked` when something keeps you from finishing (say what), `working` when it is not finished yet. Your final answer is always posted to the team chat, so do not also send it with team_send.".to_owned(),
-        format!("- {reach} Hand off with one team_send call listing everything you hand out now, so the members start at the same time: write what the tasks share once (context, rules, how to report), then one `@name: what to do` line per task, with the name as in the roster; each member gets its line with the shared part. One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a ```tasks block: start each task with an `@name: what to do` line; its details may follow on the lines below, up to the next `@name:` line."),
     ];
+    if is_deputy {
+        lines.push(format!("- You may hand work to any member. {HAND_OFF}"));
+    } else if paths.is_empty() {
+        lines.push("- There is no one you can hand work to, so do the work yourself.".to_owned());
+    } else {
+        lines.push(format!(
+            "- You can hand work to:\n{}",
+            paths
+                .iter()
+                .map(|path| format!("  - {path}"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        ));
+        lines.push(format!("- For them you work like a manager: you choose who gets what, you are woken with their replies, and then you decide what comes next. {HAND_OFF}"));
+    }
     if is_deputy {
         lines.push("- When the work has more than one piece, put all of it in To do before you hand anything out: one team_queue_add call, one card per issue, fix or part, never several bundled into one, each with everything a member needs. It answers with the card numbers; then, in the same turn, hand out one card per free member with one team_send `tasks: [{ card: N, to: name }]`. The rest waits in To do. Members get nothing by themselves: each time one reports back you are woken, so give it its next card then, until To do is empty. Change waiting cards with team_queue_edit, team_queue_move (their order) and team_queue_remove.".to_owned());
         lines.push("- Work that is still needed but went wrong (the wrong member, a wrong text, stuck or failing): take the card back with one team_task_return call, which stops the member and can give the card new text, and a place in To do; then hand it out again with team_send. Work nobody should do any more, or the same work given to two: end the run with team_cancel and a one-sentence reason.".to_owned());
@@ -293,14 +353,16 @@ fn team_rules(turn: &TeamTurn, manager: Option<&Agent>, contacts: &[&Agent]) -> 
     }
     let when = if is_deputy {
         "Hand work out only when it is worth it: small or single tasks (reading the project, answering, a short look, a change to a few files) you do yourself; split work across members only when it is large and its parts can run at the same time. Never bring members in just to keep them busy."
+    } else if paths.is_empty() {
+        "Do the whole task yourself."
     } else {
-        "A task you can do yourself, do yourself: hand part of it on only when that part is large and someone you may hand to fits it better. Finished work goes on to the next step your workflow links you to (such as a reviewer) without waiting for the manager to send it there."
+        "Do your own part yourself and do not pass it on unfinished just to be rid of it. When it is done and the workflow has a next step for it (a link whose label fits), hand it on without waiting for the manager to send it there."
     };
     lines.push(format!("- {when}"));
     let tells = if is_deputy {
         ", or @all for every member. That only tells them: work you want done, also stopped work to go on with, goes out as a task for each member"
     } else {
-        "; you may mention only members you may hand work to, and whoever asked you"
+        "; you may mention only the members you can talk to, and whoever asked you. A call that names anyone else is refused and nothing of it is posted"
     };
     lines.push(format!("- To tell members something (a question, a blocker, or finished work for the next step in the workflow), call the team_send tool: @name each member who should get it{tells}. Set `reply` to the id shown in front of the message you answer (such as #m4f2a9c) instead of quoting it."));
     lines.extend(
@@ -681,14 +743,24 @@ pub fn turn_heading(
     }
 }
 
+/// The members a member's links lead to next, and when, apart from `except`.
+pub fn next_steps(state: &State, agent_id: &str, except: &[&str]) -> Vec<String> {
+    next_step_members(state, agent_id, except)
+        .into_iter()
+        .map(|member| path_line(state, agent_id, member))
+        .collect()
+}
+
 /// `handoffTurnText`: what a member's session is told when another agent asks it something.
+/// `next_steps` are the members its links lead to, and `manager` the one it may report to.
 pub fn handoff_turn_text(
     from: &Agent,
     is_manager: bool,
     task: &str,
     further_up: &[&Agent],
     message_id: &str,
-    next_steps: &[&Agent],
+    next_steps: &[String],
+    manager: Option<&str>,
 ) -> String {
     let from = &from.name;
     let mut lines = vec![
@@ -703,11 +775,21 @@ pub fn handoff_turn_text(
         ),
         task.to_owned(),
     ];
-    let names = at_names(next_steps.iter().map(|member| &member.name));
-    lines.push(if next_steps.is_empty() {
+    let manager = manager.filter(|_| !is_manager);
+    lines.push(if next_steps.is_empty() && manager.is_none() {
         format!("Reply to @{from} with the result only.")
     } else {
-        format!("When it is done, the workflow's next step is {names}: hand your result on to them with team_send (an `@name: what to check` line), then reply to @{from} with the result only.")
+        let mut choices = Vec::new();
+        if !next_steps.is_empty() {
+            choices.push(format!(
+                "hand it on with team_send (an `@name: what to do` line) to {}",
+                next_steps.join("; or ")
+            ));
+        }
+        if let Some(manager) = manager {
+            choices.push(format!("report to @{manager} with team_send"));
+        }
+        format!("When it is done, you decide where it goes: {}; or answer @{from} with the result only. If you just answer, it goes to @{from}.", choices.join("; or "))
     });
     if !further_up.is_empty() {
         let names = at_names(further_up.iter().map(|member| &member.name));

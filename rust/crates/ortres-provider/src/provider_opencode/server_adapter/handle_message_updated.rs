@@ -207,6 +207,11 @@ impl OpenCodeSession {
             return Ok(());
         }
         if part_type == "tool" {
+            // Pruning marks calls of earlier turns as it makes room. They ended in their own turn,
+            // and reported again here they would move to this one.
+            if part["state"]["time"]["compacted"].is_number() {
+                return Ok(());
+            }
             if let (Some(call_id), Some(tool)) =
                 (str_field(part, "callID"), str_field(part, "tool"))
             {

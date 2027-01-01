@@ -66,6 +66,7 @@ pub fn drawn(members: &[&Agent], edges: &[&Edge]) -> String {
             kind: kind_of(&edge.kind),
             condition: condition_of(&edge.condition),
             max_loops: edge.max_loops,
+            label: edge.label.clone(),
         })
         .collect();
     workflow_to_mermaid(&agents, &edges)
@@ -185,6 +186,7 @@ pub fn apply_mermaid(
             kind: link.kind.as_str().into(),
             condition: link.condition.as_str().into(),
             max_loops: link.max_loops,
+            label: link.label.clone(),
             ..Edge::default()
         });
     }

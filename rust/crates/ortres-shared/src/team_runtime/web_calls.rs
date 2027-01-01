@@ -262,6 +262,7 @@ fn repeat(call: &Value, ids: &[String]) -> (Value, Value) {
                 mark: mark.as_ref(),
                 unanswered: flag(&input["unanswered"]),
                 sends: &sends,
+                refused: &[],
                 queue_ops: &ops,
                 overstepped: flag(&input["overstepped"]),
                 harness: None,
@@ -490,6 +491,13 @@ fn differences(ours: &Value, theirs: &Value, path: &str, out: &mut Vec<String>) 
     }
 }
 
+/// Answers that are not the web's on purpose, and why.
+const CHANGED: [(usize, &str); 3] = [
+    (22, "whoever found a member busy is told when it is free"),
+    (509, "a member reaches its manager without a link"),
+    (561, "a name ends where the member's name does"),
+];
+
 #[test]
 fn the_rules_answer_as_the_web_app_does() {
     let recorded: Value = serde_json::from_str(include_str!("web_calls.json")).unwrap();
@@ -498,6 +506,10 @@ fn the_rules_answer_as_the_web_app_does() {
     for (at, call) in list(&recorded["calls"]).iter().enumerate() {
         let call = whole(call, values);
         let mut found = compared(&call);
+        if let Some((_, why)) = CHANGED.iter().find(|(changed, _)| *changed == at) {
+            assert!(!found.is_empty(), "{at} is the web's answer again: {why}");
+            continue;
+        }
         if !found.is_empty() {
             found.truncate(6);
             wrong.push(format!(

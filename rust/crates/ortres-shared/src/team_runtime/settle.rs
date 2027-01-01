@@ -5,14 +5,14 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::json;
 
-use super::inbox::{chain_above, open_takeover, stopped_work_taken_by};
-use super::mentions::{mentioned_member_ids, mentions_all};
-use super::prompts::{applies_workflows, may_hand_to};
+use super::inbox::{open_takeover, reach_of, stopped_work_taken_by};
+use super::mentions::{mentioned_member_ids, mentions_all, starting_name};
+use super::prompts::applies_workflows;
 use super::recovery::{HELD_STOP_NOTICE, RunFailure, release_backup_model};
 use super::requests::{complete_superseded, stopped_task_ids};
 use super::stamp::Stamp;
 use super::state::{
-    Agent, CardBatch, Group, Mention, Message, Reply, Request, State, Task, Unfinished,
+    Agent, CardBatch, Group, Mention, Message, Reply, Request, State, Task, Unfinished, WaitsFor,
     model_key_of,
 };
 use super::task_cards::take_pool_cards;
@@ -24,6 +24,7 @@ use super::turn::{Mark, QueueOp, Send};
 use super::words::msg;
 use super::workflow::{Harness, apply_mermaid};
 use crate::js_text::{js_trim, js_trim_end};
+use crate::team_reach::Reach;
 use crate::team_work::{card_reference, find_team_message_by_ref, same_team_work, team_send_lines};
 use crate::team_workflow::{extract_mermaid_block, parse_workflow_mermaid};
 
@@ -50,6 +51,8 @@ pub struct Settle<'a> {
     /// It answered nothing and sent nothing: `text` only says so, and the task is not done.
     pub unanswered: bool,
     pub sends: &'a [Send],
+    /// `team_send` calls the server refused.
+    pub refused: &'a [Send],
     pub queue_ops: &'a [QueueOp],
     pub overstepped: bool,
     /// The harness new members get when an applied workflow adds them.
@@ -69,7 +72,7 @@ struct Given {
 }
 
 /// The `@name: what to do` lines of a reply's tasks blocks; a task runs on over the lines below it.
-fn task_lines(text: &str) -> Vec<Given> {
+fn task_lines(text: &str, roster: &[&str]) -> Vec<Given> {
     let mut out: Vec<(String, String, Vec<&str>)> = Vec::new();
     for fence in fences(text) {
         let lang = js_trim(fence.lang).to_lowercase();
@@ -80,7 +83,13 @@ fn task_lines(text: &str) -> Vec<Given> {
         for line in fence.body.split('\n') {
             let line = line.strip_suffix('\r').unwrap_or(line);
             if let Some((name, first)) = at_line(line) {
-                out.push((name.to_owned(), first.to_owned(), Vec::new()));
+                let (name, first) = match starting_name(name, roster) {
+                    Some((index, after)) if !js_trim(after).is_empty() => {
+                        (roster[index], format!("{}: {first}", js_trim(after)))
+                    }
+                    _ => (name, first.to_owned()),
+                };
+                out.push((name.to_owned(), first, Vec::new()));
                 inside = true;
             } else if let Some((_, _, rest)) = out.last_mut().filter(|_| inside) {
                 rest.push(js_trim_end(line));
@@ -101,6 +110,7 @@ fn task_lines(text: &str) -> Vec<Given> {
 fn sent_work(
     state: &State,
     request: &Request,
+    team: &Team,
     sends: &[Send],
     queued: &QueueChanged,
 ) -> (Vec<Given>, Vec<u64>) {
@@ -112,7 +122,9 @@ fn sent_work(
             .iter()
             .map(|(card, to)| (*card, to.as_str()))
             .collect();
-        let sent = team_send_lines(&send.message, &given);
+        let mut sent = team_send_lines(&send.message, &given, &team.roster());
+        // A line for the manager is a report, not work.
+        sent.tasks.retain(|line| !team.reach.is_report(&line.to));
         for (at, (card, to)) in given.iter().enumerate() {
             let card = queued.renumbered.get(card).unwrap_or(card);
             let own = sent
@@ -196,11 +208,24 @@ struct Handouts {
 
 struct Team<'a> {
     others: Vec<&'a Agent>,
-    reachable: HashSet<&'a str>,
+    reach: Reach<'a>,
     sender: &'a str,
 }
 
-impl Team<'_> {
+impl<'a> Team<'a> {
+    fn roster(&self) -> Vec<&'a str> {
+        self.others
+            .iter()
+            .map(|member| member.name.as_str())
+            .collect()
+    }
+
+    /// Whether a `team_send` message has a line for the manager.
+    fn reports_up(&self, message: &str) -> bool {
+        let lines = team_send_lines(message, &[], &self.roster()).tasks;
+        lines.iter().any(|line| self.reach.is_report(&line.to))
+    }
+
     fn name(&self, id: &str) -> &str {
         self.others
             .iter()
@@ -252,7 +277,7 @@ fn hand_out(
             (!to.is_empty() && !task.is_empty()).then_some(Given { to, task, ..given })
         })
         .collect();
-    given.extend(task_lines(text));
+    given.extend(task_lines(text, &team.roster()));
     let (mut unknown, mut doubled, mut unlinked, mut busy) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let mut wanted: Vec<(String, Given)> = Vec::new();
@@ -284,7 +309,7 @@ fn hand_out(
     // Refused as a duplicate, yet still the owner of its work for the lines after it.
     let mut owners: Vec<(&str, &str)> = Vec::new();
     for (id, given) in &wanted {
-        if !team.reachable.contains(id.as_str()) {
+        if !team.reach.can_hand_to(id) {
             unlinked.push(id.clone());
             continue;
         }
@@ -444,7 +469,7 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
         && matches!(input.status, Some("interrupted" | "cancelled"));
     let stopped_run = !input.succeeded && input.work_so_far.is_some();
     let depth = request.depth.unwrap_or(0) + 1;
-    let limit = group.as_ref().map_or(0, Group::handoff_limit);
+    let limit = group.as_ref().map_or(0, |group| state.handoff_limit(group));
     let is_manager = group
         .as_ref()
         .is_some_and(|group| group.is_manager(&request.agent_id));
@@ -480,25 +505,17 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
         } else {
             Vec::new()
         };
-        let above = chain_above(state, request.handoff_task_id.as_deref());
-        let reachable = others
-            .iter()
-            .filter(|member| {
-                above.iter().any(|agent| agent.id == member.id)
-                    || group.as_ref().is_some_and(|group| {
-                        may_hand_to(group, &request.agent_id, &member.id, &state.edges)
-                    })
-            })
-            .map(|member| member.id.as_str())
-            .collect();
+        let task_id = request.handoff_task_id.as_deref();
         Team {
             others,
-            reachable,
+            reach: group.as_ref().map_or_else(Reach::default, |group| {
+                reach_of(state, group, &request.agent_id, task_id)
+            }),
             sender: &sender_name,
         }
     };
     let handouts = if input.succeeded && group.is_some() {
-        let sent = sent_work(state, &request, input.sends, &queued);
+        let sent = sent_work(state, &request, &team, input.sends, &queued);
         hand_out(state, &team, input.text, sent, depth > limit)
     } else {
         Handouts::default()
@@ -641,7 +658,8 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                     find_team_message_by_ref(log.iter().map(|message| message.id.as_str()), reply)
                 })
                 .and_then(|id| log.iter().find(|message| message.id == id));
-            let hidden = shown_as_handoffs(&handouts, &team, index);
+            let hidden =
+                shown_as_handoffs(&handouts, &team, index) && !team.reports_up(&send.message);
             Message {
                 id: stamp.id(),
                 role: "agent".into(),
@@ -733,29 +751,47 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
             ],
         ));
     }
-    if !mentions.is_empty() && depth > limit {
+    // Work another member gave it can be reported to the manager instead: in the manager's own
+    // place in the chain, and past the limit too.
+    let reports_up = manager_id
+        .as_deref()
+        .filter(|id| !is_manager && asked_by.as_deref().is_some_and(|asker| asker != *id));
+    let (mentions, past_limit): (Heard, Heard) = mentions
+        .into_iter()
+        .partition(|(id, _)| depth <= limit || reports_up == Some(id.as_str()));
+    if !past_limit.is_empty() {
         notes.push(msg(
             "Not told: this request already went through {count} hand-offs, the team's limit, so {names} were not woken.",
             &[
                 ("count", json!(limit)),
-                ("names", json!(team.names(mentions.iter().map(|(id, _)| id)))),
+                ("names", json!(team.names(past_limit.iter().map(|(id, _)| id)))),
             ],
         ));
-    } else {
-        for (id, posts) in mentions {
-            let replies = posts.into_iter().map(|post| Reply {
-                from_name: sender_name.clone(),
-                text: post.text.clone(),
-                message_id: Some(post.id.clone()),
-                mention: Some(Mention {
-                    depth,
-                    by_manager: is_manager,
-                    report: false,
-                }),
-                ..Reply::default()
-            });
-            told.mentions.insert(id, replies.collect());
-        }
+    }
+    let chose_manager = reports.is_empty()
+        && mentions
+            .iter()
+            .any(|(id, _)| reports_up == Some(id.as_str()))
+        && input.mark.is_none_or(|mark| mark.status == "done");
+    for (id, posts) in mentions {
+        let up = reports_up == Some(id.as_str());
+        let replies = posts.into_iter().map(|post| Reply {
+            from_name: sender_name.clone(),
+            text: post.text.clone(),
+            message_id: Some(post.id.clone()),
+            mention: Some(Mention {
+                depth: if up {
+                    place_of(state, request.handoff_task_id.as_deref(), &id)
+                } else {
+                    depth
+                },
+                by_manager: is_manager,
+                report: up,
+            }),
+            ..Reply::default()
+        });
+        let replies = replies.collect();
+        told.mentions.insert(id, replies);
     }
     let stopped_reply = Reply {
         from_name: sender_name.clone(),
@@ -780,8 +816,10 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
     told.stopped = told_of_stop.map(|agent| (agent.id.clone(), stopped_reply));
     let no_report = input.failure.is_some_and(RunFailure::is_no_report) && take_over.is_none();
     // A reply that only handed the work on is not an answer yet; the asker hears the real one.
-    let heard =
-        (input.succeeded || no_report) && assigned.is_empty() && (!silent || !reports.is_empty());
+    let heard = (input.succeeded || no_report)
+        && assigned.is_empty()
+        && !chose_manager
+        && (!silent || !reports.is_empty());
     told.report = reports_to.filter(|_| heard).map(|id| {
         let message = reports.last().copied().or(final_message.as_ref());
         let reply = Reply {
@@ -798,6 +836,9 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
         };
         (id.clone(), reply)
     });
+
+    let waits_for = busy_members(state, &team, input, &handouts);
+    let handed: Vec<String> = handouts.accepted.iter().cloned().collect();
 
     let mut lines: Vec<Message> = final_message.into_iter().chain(posts).collect();
     notes.extend(queued.notes.iter().cloned());
@@ -867,8 +908,101 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
             candidate.status = "stopped".into();
         }
     }
+    if input.succeeded
+        && let Some(agent) = state.agent_mut(&request.agent_id)
+    {
+        agent
+            .waits_for
+            .retain(|wait| !handed.contains(&wait.agent_id) && !waits_for.contains(&wait.agent_id));
+        agent
+            .waits_for
+            .extend(waits_for.into_iter().map(|agent_id| WaitsFor {
+                agent_id,
+                depth: depth - 1,
+            }));
+    }
+    tell_waiting(state, &request, &sender_name);
     state.updated_at = stamp.at.into();
     true
+}
+
+/// How deep in the chain an agent further up stands, so that what it hands out next counts from
+/// there.
+fn place_of(state: &State, task_id: Option<&str>, agent_id: &str) -> u64 {
+    let mut seen = HashSet::new();
+    let mut next = task_id.and_then(|id| state.task(id));
+    while let Some(task) = next.filter(|task| seen.insert(task.id.as_str())) {
+        if task.assigned_by.as_deref() == Some(agent_id) {
+            return task.depth.unwrap_or(1).saturating_sub(1);
+        }
+        next = task.parent_task_id.as_deref().and_then(|id| state.task(id));
+    }
+    0
+}
+
+/// The members this turn wanted to hand work to, and could not because they are at work.
+fn busy_members(state: &State, team: &Team, input: &Settle, handouts: &Handouts) -> Vec<String> {
+    let roster = team.roster();
+    let mut names: Vec<String> = Vec::new();
+    for send in input.refused {
+        let lines = team_send_lines(&send.message, &[], &roster).tasks;
+        names.extend(lines.into_iter().map(|line| line.to));
+        names.extend(send.tasks.iter().map(|(_, to)| to.clone()));
+    }
+    let refused = handouts
+        .wanted
+        .iter()
+        .filter(|(id, _)| !handouts.accepted.contains(id))
+        .map(|(id, _)| team.name(id).to_owned());
+    names.extend(refused);
+    let mut ids = Vec::new();
+    for name in &names {
+        let member = team
+            .others
+            .iter()
+            .rfind(|member| plain_name(&member.name) == plain_name(name));
+        if let Some(member) = member
+            && !team.reach.is_report(name)
+            && !handouts.accepted.contains(&member.id)
+            && team.reach.can_hand_to(&member.id)
+            && state.has_work_out(&member.id)
+        {
+            pushed_once(&mut ids, &member.id);
+        }
+    }
+    ids
+}
+
+/// Tells whoever wanted to hand this member work while it was busy that it is free now.
+fn tell_waiting(state: &mut State, request: &Request, name: &str) {
+    if state.has_work_out(&request.agent_id) {
+        return;
+    }
+    for agent in &mut state.agents {
+        let Some(at) = (agent.waits_for.iter()).position(|wait| wait.agent_id == request.agent_id)
+        else {
+            continue;
+        };
+        let wait = agent.waits_for.remove(at);
+        // Its answer says as much.
+        if agent
+            .pending_replies
+            .iter()
+            .any(|reply| reply.from_name == name)
+        {
+            continue;
+        }
+        agent.pending_replies.push(Reply {
+            from_name: name.to_owned(),
+            text: format!("[@{name} was busy when you wanted to hand it work, and is free now. Hand it out now if it is still needed.]"),
+            mention: Some(Mention {
+                depth: wait.depth,
+                by_manager: false,
+                report: true,
+            }),
+            ..Reply::default()
+        });
+    }
 }
 
 type Heard<'a> = Vec<(String, Vec<&'a Message>)>;
@@ -887,7 +1021,7 @@ fn told_members<'a>(
     let mut not_linked = Vec::new();
     for post in posts {
         // Its `@name:` lines are hand-offs, told as tasks; only the rest of it mentions anyone.
-        let sent = team_send_lines(&post.text, &[]);
+        let sent = team_send_lines(&post.text, &[], &team.roster());
         let said = if sent.tasks.is_empty() {
             &post.text
         } else {
@@ -898,6 +1032,9 @@ fn told_members<'a>(
         } else {
             mentioned_member_ids(said, &team.others)
         };
+        if let Some(manager) = team.reach.manager.filter(|_| team.reports_up(&post.text)) {
+            pushed_once(&mut targets, manager);
+        }
         if let Some(id) = &post.recipient_id {
             pushed_once(&mut targets, id);
         }
@@ -911,7 +1048,7 @@ fn told_members<'a>(
             {
                 continue;
             }
-            if !team.reachable.contains(id.as_str()) {
+            if !team.reach.can_tell(&id) {
                 pushed_once(&mut not_linked, &id);
             } else if let Some((_, heard)) = told.iter_mut().find(|(held, _)| *held == id) {
                 heard.push(post);

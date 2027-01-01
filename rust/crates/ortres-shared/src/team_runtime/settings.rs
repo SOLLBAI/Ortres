@@ -1,6 +1,7 @@
 //! A team's settings with their defaults (`managerPackage.ts`).
 
-use super::state::{BackupModel, Group, number};
+use super::state::{BackupModel, Group, State, number};
+use crate::team_reach::{Link, longest_path};
 
 const HANDOFF_LIMIT: u64 = 6;
 const RETRY_STOPPED: u64 = 1;
@@ -64,5 +65,32 @@ impl Group {
 
     pub fn decide_policy(&self) -> &str {
         self.decide_policy.as_deref().unwrap_or("balanced")
+    }
+}
+
+impl State {
+    /// The links between the members of a team.
+    pub fn links(&self, group_id: &str) -> Vec<Link<'_>> {
+        let inside = |id: &str| {
+            self.agent(id)
+                .is_some_and(|agent| agent.group_id.as_deref() == Some(group_id))
+        };
+        self.edges
+            .iter()
+            .filter(|edge| inside(&edge.source) && inside(&edge.target))
+            .map(|edge| Link {
+                source: &edge.source,
+                target: &edge.target,
+                kind: &edge.kind,
+            })
+            .collect()
+    }
+
+    /// How often work may change hands: the team's setting, or its longest path when that is more,
+    /// so that the setting never ends a workflow halfway.
+    pub fn handoff_limit(&self, group: &Group) -> u64 {
+        group
+            .handoff_limit()
+            .max(longest_path(&self.links(&group.id)))
     }
 }

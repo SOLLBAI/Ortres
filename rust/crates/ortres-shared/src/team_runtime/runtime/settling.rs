@@ -52,6 +52,7 @@ pub(super) struct End {
     pub returns: Vec<Return>,
     pub rules: Vec<RuleChange>,
     pub sends: Vec<Send>,
+    pub refused: Vec<Send>,
     pub overstepped: bool,
     /// The run is looping: settle it, then stop it in its session for this reason.
     pub stop_run: Option<&'static str>,
@@ -455,6 +456,7 @@ impl Runtime {
                 mark: end.mark.as_ref(),
                 unanswered: end.unanswered,
                 sends: &end.sends,
+                refused: &end.refused,
                 queue_ops: &end.queue_ops,
                 overstepped: end.overstepped,
                 harness: harness.as_ref(),
@@ -735,6 +737,7 @@ fn answered(request: &Request, answer: Answer, name: &str) -> End {
         returns: answer.returns,
         rules: answer.rules,
         sends: answer.sends,
+        refused: answer.refused,
         overstepped: answer.overstepped,
         stop_run: answer.stop_run,
         ..End::default()

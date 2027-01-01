@@ -165,6 +165,9 @@ pub struct TeamDocumentEdge {
     pub condition: WorkflowEdgeCondition,
     #[serde(rename = "maxLoops", default, skip_serializing_if = "Option::is_none")]
     pub max_loops: Option<u64>,
+    /// When work goes along it, in the user's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 /// `TeamDocumentTask`.
@@ -457,6 +460,7 @@ pub fn build_brief(
             kind: edge_kind(&edge.kind),
             condition: edge.condition,
             max_loops: edge.max_loops.map(|n| n as i64),
+            label: edge.label.clone(),
         })
         .collect();
     let validation_issues: Vec<String> = validate_workflow(
@@ -651,6 +655,7 @@ mod tests {
                     kind: TeamEdgeKind::Delegation,
                     condition: WorkflowEdgeCondition::Always,
                     max_loops: None,
+                    label: None,
                 },
                 TeamDocumentEdge {
                     id: "e2".to_string(),
@@ -659,6 +664,7 @@ mod tests {
                     kind: TeamEdgeKind::Delegation,
                     condition: WorkflowEdgeCondition::Always,
                     max_loops: None,
+                    label: None,
                 },
             ],
             groups: vec![group()],
@@ -706,6 +712,7 @@ mod tests {
             kind: TeamEdgeKind::Delegation,
             condition: WorkflowEdgeCondition::Always,
             max_loops: None,
+            label: None,
         });
         doc.tasks.push(TeamDocumentTask {
             id: "task-2".to_string(),

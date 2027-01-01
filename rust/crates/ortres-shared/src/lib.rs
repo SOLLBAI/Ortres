@@ -116,6 +116,7 @@ pub mod r#struct;
 pub mod symlink;
 pub mod t3_project_file;
 pub mod team_planning;
+pub mod team_reach;
 pub mod team_runtime;
 pub mod team_work;
 pub mod team_workflow;

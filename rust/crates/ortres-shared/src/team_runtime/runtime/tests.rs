@@ -160,8 +160,8 @@ impl Server {
                     id: format!("run-{}", turn.message_id),
                     user_message_id: turn.message_id.clone(),
                     status: "running".into(),
-                    started: true,
-                    queue_held: false,
+                    started_at: Some(iso(self.now)),
+                    ..Run::default()
                 });
                 self.turns.push(*turn);
                 Ok(Value::Null)
@@ -818,4 +818,116 @@ fn refreshes_that_wait_for_the_same_read_are_one() {
     server.run();
     let reads = server.calls.iter().filter(|call| **call == Call::Load);
     assert_eq!(reads.count(), 2);
+}
+
+/// Mia gives Leo work, and Leo hands it on to Ana.
+fn workflow() -> Value {
+    let mut state = team();
+    let link = |source: &str, target: &str, label: Value| {
+        json!({
+            "id": format!("{source}-{target}"), "source": source, "target": target,
+            "kind": "delegation", "condition": "always", "label": label,
+        })
+    };
+    state["edges"] = json!([
+        link("mia", "leo", Value::Null),
+        link("leo", "ana", json!("code changed")),
+    ]);
+    state
+}
+
+/// Leo did what Mia gave it and handed the next work to Ana.
+fn passed_on() -> Server {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end("mia", "completed", "Leo is on it.", &["@Leo: Fix it"]);
+    let leo = server.turn_of(0, "leo").text;
+    assert!(
+        leo.contains("@Ana (Developer): when \"code changed\""),
+        "{leo}"
+    );
+    server.end("leo", "completed", "Ana checks it.", &["@Ana: Check it"]);
+    server
+}
+
+#[test]
+fn a_member_hands_its_work_on_and_the_manager_is_not_woken_for_it() {
+    let server = passed_on();
+    assert_eq!(server.turns.len(), 3);
+    let ana = server.turn_of(0, "ana").text;
+    assert!(
+        ana.contains("There is no one you can hand work to"),
+        "{ana}"
+    );
+    assert!(ana.contains("report to @Mia with team_send"), "{ana}");
+}
+
+#[test]
+fn the_last_member_may_report_to_the_manager_and_nobody_else_is_woken() {
+    let mut server = passed_on();
+    server.end("ana", "completed", "Told Mia.", &["@Mia it all works"]);
+    assert_eq!(server.turns.len(), 4);
+    assert!(server.turn_of(0, "mia").text.contains("it all works"));
+    let saved = server.saved();
+    assert!(saved.tasks.iter().all(|task| task.status == "completed"));
+    assert!(saved.agent("leo").unwrap().pending_replies.is_empty());
+}
+
+#[test]
+fn a_line_for_the_manager_is_a_report_and_no_work() {
+    let mut server = passed_on();
+    server.end("ana", "completed", "Told Mia.", &["@Mia: it all works"]);
+    assert!(server.turn_of(0, "mia").text.contains("it all works"));
+    let saved = server.saved();
+    assert!(
+        saved
+            .tasks
+            .iter()
+            .all(|task| task.agent_id != "mia" || task.assigned_by.is_none())
+    );
+    assert!(
+        told(&saved)
+            .iter()
+            .any(|text| text.contains("it all works"))
+    );
+}
+
+#[test]
+fn the_last_member_may_answer_whoever_gave_it_the_work() {
+    let mut server = passed_on();
+    server.end("ana", "completed", "It all works.", &[]);
+    assert_eq!(server.turns.len(), 4);
+    assert!(server.turn_of(0, "leo").text.contains("It all works."));
+}
+
+#[test]
+fn a_member_hears_when_the_one_it_wanted_to_hand_work_to_is_free() {
+    let mut server = Server::new(workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end(
+        "mia",
+        "completed",
+        "Both are on it.",
+        &["@Leo: Fix it\n@Ana: Write the notes"],
+    );
+    let leo = server.turn_of(0, "leo");
+    let view = server.threads.get_mut(&leo.thread_id).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: "failed".into(),
+        tool_name: "team_send".into(),
+        input: json!({ "message": "@Ana: Check it" }),
+        ..Item::default()
+    });
+    server.end("leo", "completed", "Fixed; Ana is busy.", &[]);
+    assert_eq!(server.saved().agent("leo").unwrap().waits_for.len(), 1);
+    server.end("ana", "completed", "Written.", &[]);
+    let leo = server.turn_of(0, "leo").text;
+    assert!(leo.contains("is free now"), "{leo}");
+    assert!(server.saved().agent("leo").unwrap().waits_for.is_empty());
 }

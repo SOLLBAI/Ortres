@@ -243,6 +243,7 @@ pub fn to_mermaid(doc: &Value, team: &str) -> String {
                 _ => WorkflowEdgeCondition::Always,
             },
             max_loops: max_loops(edge),
+            label: some_text(edge, "label").map(str::to_owned),
         })
         .collect();
     workflow_to_mermaid(&exported(&members), &links)
@@ -303,6 +304,9 @@ pub fn apply_mermaid(doc: &mut Value, team: &str, code: &str, provider: Option<&
         let mut edge = new_edge(from, to, link.kind.as_str(), link.condition.as_str());
         if let Some(most) = link.max_loops {
             edge["maxLoops"] = json!(most);
+        }
+        if let Some(words) = &link.label {
+            edge["label"] = json!(words);
         }
         links.push(edge);
         if link.kind == WorkflowEdgeKind::Delegation {

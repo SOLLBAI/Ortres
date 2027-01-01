@@ -222,7 +222,7 @@ impl Runtime {
         }
         let picks = {
             let inner = self.0.borrow();
-            let limit = group.handoff_limit();
+            let limit = inner.state.handoff_limit(&group);
             queue_dispatch(&inner.state, group_id, &manager_id, limit, &inner.starting)
         };
         if picks.is_empty() {

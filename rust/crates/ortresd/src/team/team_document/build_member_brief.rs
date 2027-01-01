@@ -401,6 +401,7 @@ pub fn preview_workflow(
                 kind: team_edge_kind(link.kind),
                 condition: link.condition,
                 max_loops: link.max_loops.and_then(|loops| u64::try_from(loops).ok()),
+                label: link.label.clone(),
             });
         }
     }

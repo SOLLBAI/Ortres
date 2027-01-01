@@ -13,6 +13,7 @@ use super::task_queue::{
 };
 use super::text::{at_names, head, join_parts, task_headline};
 use crate::js_text::js_trim;
+use crate::team_reach::Reach;
 
 /// `chainAbove`: who is above a hand-off, nearest first, up to the start.
 pub fn chain_above<'a>(state: &'a State, task_id: Option<&str>) -> Vec<&'a Agent> {
@@ -29,8 +30,30 @@ pub fn chain_above<'a>(state: &'a State, task_id: Option<&str>) -> Vec<&'a Agent
     out
 }
 
-/// `nextStepMembers`: the members a member's finished work goes on to next, apart from the manager
-/// and whoever asked.
+/// Whom an agent reaches while it works on a task of its team.
+pub fn reach_of<'a>(
+    state: &'a State,
+    group: &'a Group,
+    agent_id: &'a str,
+    task_id: Option<&str>,
+) -> Reach<'a> {
+    Reach {
+        member: agent_id,
+        manager: group.deputy_id.as_deref(),
+        members: state
+            .members(&group.id)
+            .map(|member| (member.id.as_str(), member.name.as_str()))
+            .collect(),
+        links: state.links(&group.id),
+        above: chain_above(state, task_id)
+            .into_iter()
+            .map(|agent| agent.id.as_str())
+            .collect(),
+    }
+}
+
+/// `nextStepMembers`: the members the workflow lets a member hand its finished work to, apart from
+/// the manager and whoever asked.
 pub fn next_step_members<'a>(state: &'a State, agent_id: &str, except: &[&str]) -> Vec<&'a Agent> {
     let group = state
         .agent(agent_id)
@@ -38,15 +61,14 @@ pub fn next_step_members<'a>(state: &'a State, agent_id: &str, except: &[&str]) 
     let Some(group) = group.filter(|group| !group.is_manager(agent_id)) else {
         return Vec::new();
     };
+    let links = state.links(&group.id);
     state
         .members(&group.id)
         .filter(|member| {
             member.id != agent_id
                 && !except.contains(&member.id.as_str())
                 && !group.is_manager(&member.id)
-                && state.edges.iter().any(|edge| {
-                    edge.source == agent_id && edge.kind != "result" && edge.target == member.id
-                })
+                && links.iter().any(|link| link.hands(agent_id, &member.id))
         })
         .collect()
 }
@@ -54,7 +76,7 @@ pub fn next_step_members<'a>(state: &'a State, agent_id: &str, except: &[&str]) 
 /// Whether work has changed hands as often as the team allows. One card is taken over only so often
 /// until the user writes again; its depth does not grow, so failures do not use up the hand-offs.
 fn is_passed_on_enough(state: &State, group: &Group, request: &Request) -> bool {
-    let limit = group.handoff_limit();
+    let limit = state.handoff_limit(group);
     let Some(card) = state.handoff_of(request).and_then(|task| task.card) else {
         return request.depth.unwrap_or(0) + 1 > limit;
     };
@@ -675,7 +697,7 @@ pub fn team_stands_idle(state: &State, group: &Group, starting: &HashSet<String>
         && !proposed
         // A failed run would fail again, and past the limit the chain waits for the user.
         && last.is_none_or(|request| request.status != "failed")
-        && depth < group.handoff_limit()
+        && depth < state.handoff_limit(group)
         && !state
             .members(&group.id)
             .any(|agent| user_stop_stands(state, &group.id, &agent.id, wrote_at))

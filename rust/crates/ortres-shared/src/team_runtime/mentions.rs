@@ -65,29 +65,54 @@ fn outside_code(text: &str) -> Vec<&str> {
     parts
 }
 
+/// The longest of these names `text` starts with, by its place in the list, and what follows it.
+pub fn starting_name<'a>(text: &'a str, names: &[&str]) -> Option<(usize, &'a str)> {
+    let mut best: Option<(usize, usize, &str)> = None;
+    for (index, name) in names.iter().enumerate() {
+        let name = js_trim(name);
+        let length = name.encode_utf16().count();
+        if length > best.map_or(0, |(length, ..)| length)
+            && let Some(rest) = after_name(text, name)
+        {
+            best = Some((length, index, rest));
+        }
+    }
+    best.map(|(_, index, rest)| (index, rest))
+}
+
 /// `mentionedMemberIds`: the members mentioned outside code, in order and once each.
 pub fn mentioned_member_ids(text: &str, members: &[&Agent]) -> Vec<String> {
-    let mut named: Vec<(&str, &Agent)> = members
+    let names: Vec<&str> = members.iter().map(|member| member.name.as_str()).collect();
+    mentioned_names(text, &names)
+        .into_iter()
+        .map(|index| members[index].id.clone())
+        .collect()
+}
+
+/// The names mentioned outside code, by their place in the list, in order and once each.
+pub fn mentioned_names(text: &str, names: &[&str]) -> Vec<usize> {
+    let mut named: Vec<(&str, usize)> = names
         .iter()
-        .map(|member| (js_trim(&member.name), *member))
+        .enumerate()
+        .map(|(index, name)| (js_trim(name), index))
         .filter(|(name, _)| !name.is_empty() && !name.contains(['[', ']']))
         .collect();
     // The longest first, so "@Kilo Code 10" is not "@Kilo Code 1".
     named.sort_by_key(|(name, _)| std::cmp::Reverse(name.encode_utf16().count()));
-    let mut ids: Vec<String> = Vec::new();
+    let mut found_names: Vec<usize> = Vec::new();
     for part in outside_code(text) {
         for after in at_signs(part) {
             let found = named
                 .iter()
                 .find(|(name, _)| after_name(after, name).is_some());
-            if let Some((_, member)) = found
-                && !ids.contains(&member.id)
+            if let Some((_, index)) = found
+                && !found_names.contains(index)
             {
-                ids.push(member.id.clone());
+                found_names.push(*index);
             }
         }
     }
-    ids
+    found_names
 }
 
 /// `MENTION_ALL`: `@all`, which the manager writes to reach every member but itself.

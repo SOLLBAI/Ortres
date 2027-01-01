@@ -78,6 +78,8 @@ pub struct WorkflowLink {
     pub condition: WorkflowEdgeCondition,
     /// `"max 3"` in the link label: the loop through this link repeats at most 3 times.
     pub max_loops: Option<i64>,
+    /// The rest of the link label, in the writer's own words: "docs only".
+    pub label: Option<String>,
 }
 
 /// `ParsedWorkflow`. TS `ReadonlyMap<string, string>` is an ordered `BTreeMap` here.
@@ -106,6 +108,7 @@ pub struct WorkflowEdgeExport {
     pub kind: WorkflowEdgeKind,
     pub condition: WorkflowEdgeCondition,
     pub max_loops: Option<i64>,
+    pub label: Option<String>,
 }
 
 /// `MermaidWorkflowPlan`.
@@ -192,6 +195,8 @@ static RESULT_WORDS_RE: OnceLock<Option<Regex>> = OnceLock::new();
 static DEPENDENCY_WORDS_RE: OnceLock<Option<Regex>> = OnceLock::new();
 static TALK_WORDS_RE: OnceLock<Option<Regex>> = OnceLock::new();
 static MAX_LOOPS_RE: OnceLock<Option<Regex>> = OnceLock::new();
+static CAP_RE: OnceLock<Option<Regex>> = OnceLock::new();
+static KIND_WORDS_RE: OnceLock<Option<Regex>> = OnceLock::new();
 static FAIL_RE: OnceLock<Option<Regex>> = OnceLock::new();
 static APPROVAL_RE: OnceLock<Option<Regex>> = OnceLock::new();
 static SUCCESS_RE: OnceLock<Option<Regex>> = OnceLock::new();
@@ -267,6 +272,17 @@ fn max_loops_of(label: Option<&str>) -> Option<i64> {
     let regex = cached(&MAX_LOOPS_RE, pattern)?;
     let captures = regex.captures(label.unwrap_or(""))?;
     captures.get(1)?.as_str().parse::<i64>().ok()
+}
+
+/// What a link label says besides its kind, its condition and its cap.
+fn own_words_of(label: Option<&str>) -> Option<String> {
+    let caps = concat!(r"(?i)\bmax", js_space!(), r"*[0-9]{1,3}(?-u:\b)");
+    let words = r"(?i)^(?:(?:delegates|reports)(?: to)?|then|talks(?: to| with)?)(?-u:\b)|^(?:success|failure|approval|always)$|(?-u:\b)on (?:success|failure|approval)(?-u:\b)";
+    let text = js_trim(label?);
+    let text = cached(&CAP_RE, caps)?.replace_all(text, "");
+    let text = cached(&KIND_WORDS_RE, words)?.replace_all(js_trim(&text), "");
+    let text = text.trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ':' | ';' | '"'));
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// `conditionOf`.
@@ -402,6 +418,7 @@ pub fn parse_workflow_mermaid(source: &str) -> ParsedWorkflow {
             kind: WorkflowEdgeKind,
             condition: WorkflowEdgeCondition,
             max_loops: Option<i64>,
+            label: Option<String>,
         }
         let mut arrows: Vec<ArrowSpec> = Vec::new();
         let mut rest = statement.as_str();
@@ -432,6 +449,7 @@ pub fn parse_workflow_mermaid(source: &str) -> ParsedWorkflow {
                 kind: kind_of_arrow(arrow, label),
                 condition: condition_of(label),
                 max_loops,
+                label: own_words_of(label),
             });
             rest = &rest[whole.end()..];
         }
@@ -451,6 +469,7 @@ pub fn parse_workflow_mermaid(source: &str) -> ParsedWorkflow {
                 kind: arrow.kind,
                 condition: arrow.condition,
                 max_loops: arrow.max_loops,
+                label: arrow.label,
             });
         }
     }
@@ -568,7 +587,10 @@ pub fn workflow_to_mermaid(agents: &[WorkflowAgentExport], edges: &[WorkflowEdge
         if edge.condition != WorkflowEdgeCondition::Always {
             label_parts.push(format!("on {}", edge.condition.as_str()));
         }
-        let label = label_parts.join(" ");
+        let mut label = label_parts.join(" ");
+        if let Some(words) = &edge.label {
+            label.push_str(&format!(": {}", escape_label(words)));
+        }
         let loops = match edge.max_loops {
             Some(max_loops) => format!(", max {max_loops}"),
             None => String::new(),
@@ -705,7 +727,40 @@ mod tests {
             kind,
             condition,
             max_loops,
+            label: None,
         }
+    }
+
+    #[test]
+    fn a_links_own_words_are_kept_and_read_back() {
+        let code = "flowchart LR\n a -->|\"code changed\"| b\n b -->|delegates on failure: tests fail, max 3| a\n b -->|then| c\n a -->|reports to| m";
+        let words: Vec<Option<String>> = parse_workflow_mermaid(code)
+            .links
+            .into_iter()
+            .map(|link| link.label)
+            .collect();
+        let own = |words: &str| Some(words.to_owned());
+        assert_eq!(words, [own("code changed"), own("tests fail"), None, None]);
+        let agents = ["a", "b"].map(|id| WorkflowAgentExport {
+            id: id.into(),
+            name: id.into(),
+            instructions: None,
+        });
+        let mut link = edge(
+            "a",
+            "b",
+            WorkflowEdgeKind::Delegation,
+            WorkflowEdgeCondition::Always,
+            Some(2),
+        );
+        link.label = own("docs only");
+        let drawn = workflow_to_mermaid(&agents, std::slice::from_ref(&link));
+        assert!(
+            drawn.contains("a -->|delegates: docs only, max 2| b"),
+            "{drawn}"
+        );
+        let read = &parse_workflow_mermaid(&drawn).links[0];
+        assert_eq!((&read.label, read.max_loops), (&link.label, Some(2)));
     }
 
     #[test]
@@ -729,6 +784,7 @@ mod tests {
                 kind: WorkflowEdgeKind::Delegation,
                 condition: WorkflowEdgeCondition::Always,
                 max_loops: None,
+                label: None,
             }]
         );
         assert!(parsed.errors.is_empty());
