@@ -818,11 +818,13 @@ fn read_file_json(answer: ReadFile) -> Result<Value, ReadFailure> {
             contents,
             byte_length,
             truncated,
+            content_hash,
         } => Ok(json!({
             "relativePath": relative_path,
             "contents": contents,
             "byteLength": byte_length,
             "truncated": truncated,
+            "contentHash": content_hash,
         })),
         ReadFile::Absent { relative_path } => Ok(json!({
             "relativePath": relative_path,

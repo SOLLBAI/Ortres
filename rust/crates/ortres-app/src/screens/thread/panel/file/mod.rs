@@ -27,7 +27,6 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::component::{Icon, IconName};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ortres_client::store::Rows;
 use serde_json::json;
 
 use self::comment::{FileDraft, Marked, Marks, Sent};
@@ -122,6 +121,8 @@ pub struct FileView {
     other_mode: bool,
     /// The text as the server has it.
     saved: String,
+    saved_hash: Option<String>,
+    conflict: bool,
     saves: Saves,
     save: Option<Task<()>>,
     could_write: bool,
@@ -130,8 +131,6 @@ pub struct FileView {
     show_explorer: bool,
     markdown_scroll: ScrollHandle,
     window: AnyWindowHandle,
-    /// The checkpoints when the file was read; new ones mean that an agent may have changed it.
-    checkpoints: Rows,
     typed: Option<Subscription>,
     _subscriptions: [Subscription; 2],
 }
@@ -276,6 +275,8 @@ impl FileView {
             editor_bounds: Rc::default(),
             other_mode: false,
             saved: String::new(),
+            saved_hash: None,
+            conflict: false,
             saves: Saves::default(),
             save: None,
             could_write: false,
@@ -284,7 +285,6 @@ impl FileView {
             show_explorer: false,
             markdown_scroll: ScrollHandle::new(),
             window: window.window_handle(),
-            checkpoints: Rows::default(),
             typed: None,
             _subscriptions: [follow, closed],
         };
@@ -313,16 +313,7 @@ impl FileView {
                 path: self.path.clone(),
             })
         });
-        let checkpoints = context
-            .timeline()
-            .and_then(|timeline| Some(timeline.state().projection.as_ref()?.checkpoints.clone()));
         let can_read = is_connected(cx) && may(READ_FILES, cx);
-        let turn_ended = checkpoints
-            .as_ref()
-            .is_some_and(|rows| !Arc::ptr_eq(rows, &self.checkpoints));
-        if let Some(rows) = checkpoints {
-            self.checkpoints = rows;
-        }
         let environment = Live::get(cx)
             .and_then(Live::data)
             .and_then(|data| data.active_id());
@@ -336,9 +327,9 @@ impl FileView {
             self.load(cx);
         } else if self.place.is_some()
             && can_read
-            && turn_ended
             && !is_attachment
             && !self.saves.is_dirty()
+            && !self.conflict
         {
             self.load(cx);
         }
@@ -458,16 +449,18 @@ impl FileView {
             return;
         }
         self.body = match content {
-            Content::Text(text) => {
+            Content::Text { text, hash } => {
                 if let Body::Text(editor) = &self.body {
                     // Someone may have typed while the file was read again.
                     if !self.saves.is_dirty() && text != self.saved {
                         self.saved.clone_from(&text);
+                        self.saved_hash = hash;
                         editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
                     }
                     return;
                 }
                 self.saved.clone_from(&text);
+                self.saved_hash = hash;
                 let draft = self.draft_key().filter(|_| self.can_edit(cx));
                 let draft = draft.and_then(|key| cx.default_global::<Drafts>().0.remove(&key));
                 let draft = draft.filter(|draft| *draft != self.saved);
@@ -614,19 +607,36 @@ impl FileView {
         let Some(text) = self.saves.start() else {
             return;
         };
+        let expected = self.saved_hash.clone();
+        let mut payload = write_request(&place.cwd, &place.path, &text);
+        if let Some(expected) = expected {
+            payload["expectedHash"] = json!(expected);
+        }
         live::call_in(
             cx,
             self.environment.clone(),
             "projects.writeFile",
-            write_request(&place.cwd, &place.path, &text),
+            payload,
             move |this: &mut Self, answer, cx| {
                 // The view moved on to another folder, and `leave` took the text with it.
                 if this.place.as_ref() != Some(&place) {
                     return;
                 }
+                if answer
+                    .as_ref()
+                    .is_err_and(|error| load::read_failure(error) == Some("stale_file"))
+                {
+                    this.conflict = true;
+                    this.saves.ended_conflict(text);
+                    this.refresh_conflict_disk(cx);
+                    cx.notify();
+                    return;
+                }
                 let written = answer.is_ok();
                 if written {
                     this.saved.clone_from(&text);
+                    this.saved_hash = Some(hash_text(&text));
+                    this.conflict = false;
                 }
                 this.saves.ended(text, written);
                 // After a failure the next edit or a click on the notice tries again.
@@ -637,6 +647,30 @@ impl FileView {
             },
         );
         cx.notify();
+    }
+
+    fn refresh_conflict_disk(&mut self, cx: &mut Context<Self>) {
+        let Some(place) = self.place.clone() else {
+            return;
+        };
+        live::run(
+            cx,
+            move |data| async move { Ok(read(data, place).await) },
+            move |this, answer, cx| {
+                if let Ok(Content::Text { text, hash }) = answer {
+                    this.saved = text;
+                    this.saved_hash = hash;
+                    this.conflict = true;
+                    cx.notify();
+                }
+            },
+        );
+    }
+
+    fn keep_mine(&mut self, cx: &mut Context<Self>) {
+        self.conflict = false;
+        self.saved_hash = None;
+        self.write(cx);
     }
 
     fn text(&self, cx: &App) -> Option<String> {
@@ -942,6 +976,11 @@ fn wraps(cx: &App) -> bool {
     preference("wordWrap", true, cx)
 }
 
+fn hash_text(text: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    format!("{:x}", Sha256::digest(text.as_bytes()))
+}
+
 fn write_request(cwd: &str, path: &str, text: &str) -> serde_json::Value {
     json!({ "cwd": cwd, "relativePath": path, "contents": text })
 }
@@ -961,7 +1000,16 @@ impl Render for FileView {
             .when(read_only, |view| {
                 view.child(notice(strings::READ_ONLY, &theme))
             })
-            .when(self.saves.failed, |view| {
+            .when(self.conflict, |view| {
+                view.child(
+                    div().flex_none().p_2().child(
+                        Failed::new("file-save-conflict", strings::CONFLICT)
+                            .retry_label(strings::KEEP_MINE)
+                            .on_retry(cx.listener(|this, _, _, cx| this.keep_mine(cx))),
+                    ),
+                )
+            })
+            .when(!self.conflict && self.saves.failed, |view| {
                 view.child(
                     div().flex_none().p_2().child(
                         Failed::new("file-save-failed", strings::SAVE_FAILED)

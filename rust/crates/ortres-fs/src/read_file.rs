@@ -8,6 +8,8 @@
 use std::fs::{self, File};
 use std::io::{self, Read};
 
+use sha2::{Digest, Sha256};
+
 use ortres_paths::{expand_home_path, is_network_path};
 
 use crate::collation::alone;
@@ -26,6 +28,7 @@ pub enum ReadFile {
         contents: String,
         byte_length: u64,
         truncated: bool,
+        content_hash: String,
     },
     /// An optional file that is not there (`allowMissing`).
     Absent { relative_path: String },
@@ -295,6 +298,7 @@ fn read_real_file(
     let truncated = size > READ_FILE_MAX_BYTES;
     match decode(&bytes, truncated) {
         Some(contents) => ReadFile::Read {
+            content_hash: content_hash(&contents),
             relative_path,
             contents,
             byte_length: size,
@@ -302,6 +306,11 @@ fn read_real_file(
         },
         None => ReadFile::Defer(ReadFailure::Binary),
     }
+}
+
+/// SHA-256 of the decoded text, the same bytes an editor saves back.
+pub fn content_hash(contents: &str) -> String {
+    format!("{:x}", Sha256::digest(contents.as_bytes()))
 }
 
 /// `new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: truncated })`:

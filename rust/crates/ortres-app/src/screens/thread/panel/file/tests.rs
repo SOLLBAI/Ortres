@@ -1,4 +1,5 @@
 use core::prelude::v1::test;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use gpui_kit::TestAppContext;
@@ -9,15 +10,30 @@ use super::*;
 use crate::screens::thread::page::PanelTab;
 use crate::screens::thread::panel::tests::{Opened, open_panel};
 
+static CONFLICT_READS: AtomicUsize = AtomicUsize::new(0);
+
 fn text_file(method: &str, payload: &Value) -> Result<Value, RpcError> {
     match method {
         "projects.readFile" if payload["relativePath"] == "gone.rs" => {
             Err(RpcError::Fail(json!({"failure": "operation_failed"})))
         }
+        "projects.readFile" if payload["relativePath"] == "conflict.rs" => {
+            let disk = CONFLICT_READS.fetch_add(1, Ordering::SeqCst) > 0;
+            Ok(json!({"relativePath": payload["relativePath"],
+                "contents": if disk { "disk\n" } else { "one\ntwo\n" },
+                "byteLength": if disk { 5 } else { 8 }, "truncated": false,
+                "contentHash": if disk { "new" } else { "old" }}))
+        }
         "projects.readFile" => Ok(json!({"relativePath": payload["relativePath"],
             "contents": "one\ntwo\n", "byteLength": 8, "truncated": false})),
         "projects.writeFile" if payload["relativePath"] == "locked.rs" => {
             Err(RpcError::Fail(json!({"failure": "operation_failed"})))
+        }
+        "projects.writeFile"
+            if payload["relativePath"] == "conflict.rs"
+                && payload["expectedHash"] == json!("old") =>
+        {
+            Err(RpcError::Fail(json!({"failure": "stale_file"})))
         }
         "projects.writeFile" => Ok(json!({"relativePath": payload["relativePath"]})),
         _ => Err(RpcError::Interrupted),
@@ -62,6 +78,21 @@ fn type_text(opened: &Opened, view: &Entity<FileView>, text: &str, cx: &mut Test
     .unwrap();
     cx.simulate_input(opened.window, text);
     cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_conflicting_save_keeps_both_the_local_edit_and_the_disk_text(cx: &mut TestAppContext) {
+    CONFLICT_READS.store(0, Ordering::SeqCst);
+    let (opened, view) = open_file("conflict.rs", None, cx);
+    type_text(&opened, &view, "x", cx);
+    cx.executor().advance_clock(Duration::from_millis(600));
+    cx.run_until_parked();
+    view.read_with(cx, |view, cx| {
+        assert!(view.conflict);
+        assert_eq!(view.text(cx).as_deref(), Some("one\nxtwo\n"));
+        assert_eq!(view.saved, "disk\n");
+        assert_eq!(view.saved_hash.as_deref(), Some("new"));
+    });
 }
 
 #[gpui_kit::test]
