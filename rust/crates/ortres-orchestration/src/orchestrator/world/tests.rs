@@ -27,7 +27,7 @@ async fn the_services_parse_pull_requests_and_judge_a_restore() {
     assert_eq!(git_cafe["url"], "https://git.cafe/a/b/pulls/3");
     let isolated = |worktree_path| {
         let safety = &services.checkpoint_restore_safety;
-        safety.is_checkpoint_restore_isolated("a", worktree_path, "/work/tree", &[])
+        safety.is_checkpoint_restore_isolated("a", worktree_path, "/work/tree", &[], false)
     };
     assert!(isolated(Some("/work/tree")).await.unwrap());
     assert!(!isolated(None).await.unwrap());

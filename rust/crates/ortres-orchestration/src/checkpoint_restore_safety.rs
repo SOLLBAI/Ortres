@@ -341,6 +341,7 @@ pub async fn is_checkpoint_restore_isolated<S: RestoreSafetyStores>(
     worktree_path: Option<&str>,
     scope_cwd: &str,
     repository_worktree_paths: &[String],
+    managed_worktree: bool,
     stores: &S,
 ) -> Result<bool, S::Error> {
     let Some(worktree_path) = worktree_path else {
@@ -431,15 +432,20 @@ pub async fn is_checkpoint_restore_isolated<S: RestoreSafetyStores>(
             paths.push(workspace_root);
         }
         for candidate in paths {
-            if checked_paths.contains(&candidate) {
+            // A cwd that only encloses a managed worktree does not own that separate checkout;
+            // another thread's own worktree still does.
+            let owns_enclosed = !managed_worktree
+                || other_thread.worktree_path.as_deref() == Some(candidate.as_str());
+            let key = (owns_enclosed, candidate.clone());
+            if checked_paths.contains(&key) {
                 continue;
             }
+            checked_paths.insert(key);
             let other_cwd = real_path(&candidate).await?;
-            checked_paths.insert(candidate);
             if let Some(other_cwd) = other_cwd
-                && restored
-                    .iter()
-                    .any(|folder| contains(folder, &other_cwd) || contains(&other_cwd, folder))
+                && restored.iter().any(|folder| {
+                    contains(folder, &other_cwd) || (owns_enclosed && contains(&other_cwd, folder))
+                })
             {
                 return Ok(false);
             }
@@ -483,6 +489,7 @@ mod tests {
 
     struct Stores {
         threads: Vec<ThreadShell>,
+        archived: Vec<ThreadShell>,
         context: CheckpointContext,
         sessions: Vec<ProviderSession>,
         workspace_root: Option<String>,
@@ -493,6 +500,7 @@ mod tests {
         fn with(threads: Vec<ThreadShell>) -> Self {
             Self {
                 threads,
+                archived: Vec::new(),
                 context: CheckpointContext::default(),
                 sessions: Vec::new(),
                 workspace_root: None,
@@ -507,7 +515,7 @@ mod tests {
         async fn get_shell_snapshot(&self) -> Result<ShellSnapshot, io::Error> {
             Ok(ShellSnapshot {
                 threads: self.threads.clone(),
-                archived_threads: Vec::new(),
+                archived_threads: self.archived.clone(),
             })
         }
 
@@ -588,6 +596,7 @@ mod tests {
                 Some(&text(&cwd)),
                 &text(&cwd),
                 &[],
+                false,
                 &stores,
             )
             .await
@@ -606,6 +615,7 @@ mod tests {
                 Some(&worktree_path),
                 &worktree_path,
                 &[],
+                false,
                 &Stores::with(Vec::new()),
             )
             .await
@@ -619,13 +629,13 @@ mod tests {
         let stores = Stores::with(Vec::new());
         let root = text(&parent.0);
         assert!(
-            !is_checkpoint_restore_isolated("current", None, &root, &[], &stores)
+            !is_checkpoint_restore_isolated("current", None, &root, &[], false, &stores)
                 .await
                 .unwrap()
         );
         let worktree = text(&parent.0.join("worktree"));
         assert!(
-            !is_checkpoint_restore_isolated("current", Some(&worktree), &root, &[], &stores)
+            !is_checkpoint_restore_isolated("current", Some(&worktree), &root, &[], false, &stores)
                 .await
                 .unwrap()
         );
@@ -653,12 +663,92 @@ mod tests {
                 Some(&text(&worktree)),
                 &text(&worktree),
                 &[],
+                false,
                 &stores,
             )
             .await
             .unwrap();
             assert_eq!(result, isolated);
         }
+    }
+
+    #[tokio::test]
+    async fn a_managed_worktree_ignores_a_folder_above_it() {
+        let parent = TempFolder::new("t3-v2-restore-managed-");
+        let worktree = parent.0.join("worktrees").join("repo").join("feature");
+        let nested = worktree.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let worktree_path = text(&worktree);
+        let mut stores = Stores::with(Vec::new());
+        stores.workspace_root = Some(text(&parent.0));
+        stores.archived = vec![ThreadShell {
+            id: "archived-home".to_owned(),
+            project_id: "home".to_owned(),
+            ..ThreadShell::default()
+        }];
+        assert!(
+            is_checkpoint_restore_isolated(
+                "current",
+                Some(&worktree_path),
+                &worktree_path,
+                &[],
+                true,
+                &stores,
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            !is_checkpoint_restore_isolated(
+                "current",
+                Some(&worktree_path),
+                &worktree_path,
+                &[],
+                false,
+                &stores,
+            )
+            .await
+            .unwrap()
+        );
+        // A thread working inside the worktree still blocks it.
+        stores.archived.clear();
+        stores.threads = vec![ThreadShell {
+            id: "inside".to_owned(),
+            project_id: "home".to_owned(),
+            worktree_path: Some(text(&nested)),
+            ..ThreadShell::default()
+        }];
+        assert!(
+            !is_checkpoint_restore_isolated(
+                "current",
+                Some(&worktree_path),
+                &worktree_path,
+                &[],
+                true,
+                &stores,
+            )
+            .await
+            .unwrap()
+        );
+        // Another thread's own worktree at the enclosing folder still owns what it encloses.
+        stores.threads = vec![ThreadShell {
+            id: "enclosing".to_owned(),
+            project_id: "home".to_owned(),
+            worktree_path: Some(text(&parent.0)),
+            ..ThreadShell::default()
+        }];
+        assert!(
+            !is_checkpoint_restore_isolated(
+                "current",
+                Some(&worktree_path),
+                &worktree_path,
+                &[],
+                true,
+                &stores,
+            )
+            .await
+            .unwrap()
+        );
     }
 
     #[cfg(unix)]
@@ -702,6 +792,7 @@ mod tests {
                 Some(&text(&named.join("shop"))),
                 &text(&real.join("shop")),
                 &repositories,
+                false,
                 &stores,
             )
             .await
@@ -738,6 +829,7 @@ mod tests {
                 Some(&worktree_path),
                 &worktree_path,
                 &[],
+                false,
                 &stores,
             )
             .await
@@ -909,6 +1001,7 @@ mod tests {
                 Some(&worktree_path),
                 &worktree_path,
                 &[],
+                false,
                 &stores,
             )
             .await

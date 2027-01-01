@@ -215,9 +215,21 @@ fn serves_as_the_restore_safety_of_the_orchestrator() {
     takes::<SqlClient>();
 }
 
+async fn isolated_with(sql: &SqlClient, worktree: &str, managed_worktree: bool) -> bool {
+    is_checkpoint_restore_isolated(
+        "current",
+        Some(worktree),
+        worktree,
+        &[],
+        managed_worktree,
+        sql,
+    )
+    .await
+    .unwrap()
+}
+
 async fn isolated(sql: &SqlClient, worktree: &str) -> bool {
-    let checked = is_checkpoint_restore_isolated("current", Some(worktree), worktree, &[], sql);
-    checked.await.unwrap()
+    isolated_with(sql, worktree, false).await
 }
 
 /// `current` works in its own worktree; `other` is set up by `arrange`.
@@ -276,6 +288,29 @@ async fn a_thread_with_only_a_legacy_pull_request_link_does_not_block_every_rest
 }
 
 #[tokio::test]
+async fn a_managed_worktree_ignores_an_archived_thread_rooted_above_it() {
+    let folder = Folder::new();
+    let worktree = folder.child("worktrees/repo/feature");
+    let connection = database(&folder.0.join("state.sqlite"));
+    project(&connection, folder.0.to_str().unwrap());
+    thread(&connection, "other", None);
+    connection
+        .execute_batch(
+            "UPDATE orchestration_v2_projection_threads
+               SET payload_json = json_set(payload_json, '$.archivedAt', '2026-10-06T15:00:00.000Z')
+               WHERE thread_id = 'other'",
+        )
+        .unwrap();
+    let sql = SqlClient::new(connection);
+    assert!(isolated_with(&sql, &worktree, true).await);
+    assert!(!isolated_with(&sql, &worktree, false).await);
+    let inside = folder.child("worktrees/repo/feature/nested");
+    sql.run(|connection| thread(connection, "inside", Some(&inside)))
+        .await;
+    assert!(!isolated_with(&sql, &worktree, true).await);
+}
+
+#[tokio::test]
 async fn a_thread_without_a_worktree_works_in_its_projects_root() {
     let folder = Folder::new();
     let worktree = folder.child("project/worktree");
@@ -322,7 +357,8 @@ async fn fails_rather_than_guessing_when_the_database_cannot_be_read() {
         .execute_batch("DROP TABLE orchestration_v2_projection_checkpoints")
         .unwrap();
     let sql = SqlClient::new(connection);
-    let checked = is_checkpoint_restore_isolated("current", Some(&worktree), &worktree, &[], &sql);
+    let checked =
+        is_checkpoint_restore_isolated("current", Some(&worktree), &worktree, &[], false, &sql);
     assert!(matches!(
         checked.await.unwrap_err(),
         RestoreSafetyStoreError::Projection(ControlReadError::Read(_))
