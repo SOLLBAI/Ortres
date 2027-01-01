@@ -76,6 +76,78 @@
               "type": "null"
             }
           ]
+        },
+        "labelChanges": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "add": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 50
+                },
+                "remove": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 1000
+                }
+              },
+              "required": [
+                "add",
+                "remove"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "assigneeChanges": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "add": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "login": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "login"
+                    ]
+                  },
+                  "maxItems": 25
+                },
+                "remove": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 1000
+                }
+              },
+              "required": [
+                "add",
+                "remove"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

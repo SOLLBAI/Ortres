@@ -9,7 +9,8 @@ use pretty_assertions::assert_eq;
 use serde_json::json;
 
 use super::host_accounts::{
-    IssueCommentInput, IssueCommentsPageInput, IssueReactionInput, IssueRef, IssueSetStateInput,
+    IssueAssigneeChange, IssueAssigneeChanges, IssueCommentInput, IssueCommentsPageInput,
+    IssueLabelChanges, IssueReactionInput, IssueRef, IssueSetStateInput, IssueUpdateInput,
 };
 use super::*;
 use crate::forge::source_control_core::server_issue_tracker_host::current_issue_tracker_account;
@@ -19,7 +20,7 @@ use crate::forge::source_control_definitions::registry::built_in_source_control_
 use crate::server_issue_tracker::{
     IssueCommentQuery, IssueCommentsPage, IssueCommentsQuery, IssueCreateQuery, IssueCreateResult,
     IssueReactionContent, IssueReactionQuery, IssueSetStateQuery, IssueTarget,
-    IssueTrackerProbeResult, ParsedIssueUrl, StandaloneIssueTrackerApi,
+    IssueTrackerProbeResult, IssueUpdateQuery, ParsedIssueUrl, StandaloneIssueTrackerApi,
     StandaloneIssueTrackerCredential, StandaloneIssueTrackerDescriptor, TrackerIssueDetail,
     TrackerIssuePage,
 };
@@ -30,6 +31,7 @@ type Listing =
 type Reading =
     Box<dyn Fn(&IssueTarget) -> Result<TrackerIssueDetail, IssueTrackerError> + Send + Sync>;
 type Parsing = Box<dyn Fn(&str, Option<&str>) -> Option<ParsedIssueUrl> + Send + Sync>;
+type Updating = Box<dyn Fn(&IssueUpdateQuery) -> Result<(), IssueTrackerError> + Send + Sync>;
 type Calls = Arc<Mutex<Vec<String>>>;
 
 pub(crate) struct Fake {
@@ -40,6 +42,7 @@ pub(crate) struct Fake {
     pub(crate) listing: Listing,
     pub(crate) reading: Reading,
     pub(crate) parsing: Parsing,
+    pub(crate) updating: Updating,
     pub(crate) base_url: Option<Box<dyn Fn() -> String + Send + Sync>>,
     pub(crate) calls: Calls,
 }
@@ -107,6 +110,7 @@ pub(crate) fn fake(name: &str) -> Fake {
         listing: Box::new(|_| Ok(page(Vec::new(), None))),
         reading: Box::new(|target| Ok(plain(&target.key))),
         parsing: Box::new(|_, _| None),
+        updating: Box::new(|_| Ok(())),
         base_url: None,
         calls: Calls::default(),
     }
@@ -250,6 +254,12 @@ impl IssueTrackerApi for Fake {
             self.record(format!("state {}", input.state));
             Ok(())
         }))
+    }
+    fn update<'a>(
+        &'a self,
+        input: &'a IssueUpdateQuery,
+    ) -> Option<BoxFuture<'a, Result<(), IssueTrackerError>>> {
+        Some(Box::pin(async move { (self.updating)(input) }))
     }
     fn set_reaction<'a>(
         &'a self,
@@ -1417,4 +1427,66 @@ fn a_project_is_listed_whatever_its_stored_identity_lacks() {
     ] {
         assert_eq!(project(unreadable).repository_identity, None);
     }
+}
+
+#[tokio::test]
+async fn label_and_assignee_changes_apply_to_the_trackers_current_set() {
+    let writes: Arc<Mutex<Vec<IssueUpdateQuery>>> = Arc::default();
+    let captured = Arc::clone(&writes);
+    let tracker = Fake {
+        reading: Box::new(|target| {
+            let mut issue = plain(&target.key);
+            issue.summary.labels = serde_json::from_value(json!([
+                { "name": "bug", "color": null },
+                { "name": "needs-triage", "color": null },
+            ]))
+            .expect("labels decode");
+            issue.summary.assignees = serde_json::from_value(json!([
+                { "login": "Sam", "name": null, "avatarUrl": null },
+                { "login": "4321", "name": null, "avatarUrl": null },
+                { "login": "1234", "name": null, "avatarUrl": null },
+                { "login": "Alex", "name": null, "avatarUrl": null },
+            ]))
+            .expect("assignees decode");
+            Ok(issue)
+        }),
+        updating: Box::new(move |query| {
+            captured.lock().unwrap().push(query.clone());
+            Ok(())
+        }),
+        ..fake("github")
+    };
+    let service = service(vec![repo("web", "acme/web")], vec![tracker]);
+    service
+        .update(&IssueUpdateInput {
+            issue: reference("web", "github", "acme/web", "42"),
+            title: None,
+            body: None,
+            labels: None,
+            assignees: None,
+            label_changes: Some(IssueLabelChanges {
+                add: vec!["area:web".to_owned()],
+                remove: vec!["needs-triage".to_owned()],
+            }),
+            assignee_changes: Some(IssueAssigneeChanges {
+                add: vec![IssueAssigneeChange {
+                    id: "99".to_owned(),
+                    login: "Pat".to_owned(),
+                }],
+                remove: vec!["4321".to_owned(), "Alex".to_owned()],
+            }),
+        })
+        .await
+        .unwrap();
+    let writes = writes.lock().unwrap();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(
+        writes[0].labels,
+        Some(vec!["bug".to_owned(), "area:web".to_owned()])
+    );
+    assert_eq!(
+        writes[0].assignees,
+        Some(vec!["Sam".to_owned(), "1234".to_owned(), "99".to_owned()])
+    );
+    assert_eq!(writes[0].held_assignees, Some(2));
 }

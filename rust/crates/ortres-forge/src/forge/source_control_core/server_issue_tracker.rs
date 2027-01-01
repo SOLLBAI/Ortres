@@ -678,6 +678,9 @@ pub struct IssueUpdateQuery {
     pub labels: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub assignees: Option<Vec<String>>,
+    /// How many of `assignees`, from the start, are logins the issue holds, not candidate ids.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_assignees: Option<usize>,
 }
 
 /// The `setState` input: the state name must be one `getIssue` listed.
@@ -1392,6 +1395,7 @@ mod tests {
                     body: None,
                     labels: None,
                     assignees: None,
+                    held_assignees: None,
                 })
                 .is_none()
         );
