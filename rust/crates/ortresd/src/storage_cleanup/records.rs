@@ -117,6 +117,110 @@ const PURGEABLE: &str = "
           )
       ";
 
+const TOOL_OUTPUT_BATCH: i64 = 500;
+const TOOL_OUTPUT_RETENTION_KEYS: [&str; 9] = [
+    "toolCallsAfterDays",
+    "toolCallItemsAfterDays",
+    "toolOutputAfterDays",
+    "toolOutputsAfterDays",
+    "oldToolCallsAfterDays",
+    "toolItemsAfterDays",
+    "stepsAfterDays",
+    "finishedToolCallsAfterDays",
+    "toolCallOutputAfterDays",
+];
+
+fn tool_output_retention_days(
+    settings: &ortres_shared::server_settings::ServerSettings,
+) -> Option<i64> {
+    let cleanup = settings.get("storageCleanup");
+    let configured = TOOL_OUTPUT_RETENTION_KEYS
+        .iter()
+        .find_map(|key| {
+            cleanup
+                .and_then(|value| value.get(*key))
+                .and_then(Value::as_i64)
+        })
+        .or_else(|| {
+            TOOL_OUTPUT_RETENTION_KEYS
+                .iter()
+                .find_map(|key| settings.get(*key).and_then(Value::as_i64))
+        });
+    if let Some(days) = configured {
+        return (days > 0).then_some(days);
+    }
+    cleanup
+        .and_then(|value| value.get("deleteOldToolCalls"))
+        .and_then(Value::as_bool)
+        .or_else(|| settings.get("deleteOldToolCalls").and_then(Value::as_bool))
+        .filter(|enabled| *enabled)
+        .map(|_| 30)
+}
+
+/// Removes the output of tool calls in finished runs older than the retention setting, in batches,
+/// keeping the calls and messages so forks that show inherited history still load. The item says
+/// its output was omitted so the timeline shows the detail was removed.
+pub async fn expire_old_tool_outputs(
+    sql: &SqlClient,
+    inputs: &dyn StorageCleanupInputs,
+    now: i64,
+) -> Result<(), CleanupError> {
+    let settings = inputs.get_settings().await?;
+    let Some(days) = tool_output_retention_days(&settings) else {
+        return Ok(());
+    };
+    let cutoff = format_iso_millis(now.saturating_sub(days.saturating_mul(DAY_MS)));
+    let mut expired = 0usize;
+    loop {
+        let updated = sql
+            .run(|connection| {
+                connection.execute(
+                    "
+        UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(
+          json_remove(payload_json, '$.output'),
+          '$.outputOmitted', json('true')
+        )
+        WHERE turn_item_id IN (
+          SELECT item.turn_item_id
+          FROM orchestration_v2_projection_turn_items AS item
+          JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+          WHERE item.type IN ('command_execution', 'dynamic_tool')
+            AND item.run_id IS NOT NULL
+            AND json_valid(item.payload_json) = 1
+            AND json_type(item.payload_json, '$.output') IS NOT NULL
+            AND coalesce(json_extract(item.payload_json, '$.outputOmitted'), 0) != 1
+            AND coalesce(run.completed_at, item.updated_at) < ?1
+            AND run.status IN ('completed', 'failed', 'cancelled', 'rolled_back', 'interrupted')
+          ORDER BY item.turn_item_id
+          LIMIT ?2
+        )
+      ",
+                    params![cutoff, TOOL_OUTPUT_BATCH],
+                )
+            })
+            .await
+            .map_err(failed)?;
+        expired += updated;
+        if updated < TOOL_OUTPUT_BATCH as usize {
+            break;
+        }
+    }
+    if expired > 0 {
+        sql.run(|connection| {
+            let auto_vacuum =
+                connection.query_row("PRAGMA auto_vacuum", [], |row| row.get::<_, i64>(0))?;
+            if auto_vacuum == 2 {
+                connection.execute("PRAGMA incremental_vacuum", [])?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(failed)?;
+    }
+    Ok(())
+}
+
 /// `cleanThreadRecords`, for the process that owns the threads.
 pub async fn clean_thread_records(
     sql: &SqlClient,
