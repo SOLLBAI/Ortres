@@ -28,7 +28,7 @@ use super::simulated::{self, has_simulated_work};
 use super::stamp::Stamp;
 use super::state::{Group, State, empty, iso};
 use super::sync::Base;
-use super::taking_back::arrive_returned_cards;
+use super::taking_back::{arrive_returned_cards, return_left_cards};
 use super::task_cards::number_cards;
 use super::turn::View;
 use super::workflow::Harness;
@@ -468,6 +468,7 @@ impl Runtime {
     fn changed(&self) {
         let mut inner = self.0.borrow_mut();
         let state = &mut inner.state;
+        return_left_cards(state);
         arrive_returned_cards(state);
         number_cards(state);
         retain(state);
