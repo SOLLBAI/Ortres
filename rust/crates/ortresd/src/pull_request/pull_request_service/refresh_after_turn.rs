@@ -477,10 +477,12 @@ impl PullRequestService {
     async fn mutate(&self, input: &Value, write: impl Future<Output = Read<()>>) -> Read<()> {
         let reference = self.canonical_ref(input).await?;
         self.forget_reference(&reference).await;
-        ensuring(write, self.forgets(&reference)).await?;
+        let written = ensuring(write, self.forgets(&reference)).await;
+        // The host may have taken a write that failed, as one that timed out, so readers ask it
+        // again either way.
         let revision = self.bump_reference(&reference);
         self.tell_readers(revision);
-        Ok(())
+        written
     }
 
     /// `selectChecks`: the failing checks, or those of the name `input` gives.
