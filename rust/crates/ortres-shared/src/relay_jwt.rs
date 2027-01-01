@@ -5,6 +5,7 @@
 use std::fmt;
 
 use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
 
 pub const RELAY_LINK_PROOF_TYP: &str = "t3-env-link+jwt";
 pub const RELAY_MINT_REQUEST_TYP: &str = "t3-cloud-mint+jwt";
@@ -87,6 +88,27 @@ pub fn normalize_relay_issuer(value: &str) -> String {
 
 fn normalize_pem(value: &str) -> String {
     value.replace("\\n", "\n").trim().to_owned()
+}
+
+fn base64url_encode(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut output = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let mut buffer = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        let count = chunk.len() + 1;
+        for _ in 0..count {
+            output.push(ALPHABET[(buffer >> 18) as usize & 0x3f] as char);
+            buffer <<= 6;
+        }
+    }
+    output
+}
+
+/// SHA-256 of the text as unpadded base64url, as Node's `digest("base64url")`.
+pub fn sha256_base64url(text: &str) -> String {
+    base64url_encode(&Sha256::digest(text.as_bytes()))
 }
 
 pub fn base64url_decode(segment: &str) -> Option<Vec<u8>> {
