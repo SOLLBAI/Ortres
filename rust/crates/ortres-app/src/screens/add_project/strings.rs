@@ -2,6 +2,7 @@ pub const ADD_PROJECT: &str = "Add project";
 pub const WHERE: &str = "Where is the project?";
 pub const THIS_COMPUTER: &str = "This computer";
 pub const CONNECTING: &str = "Connecting…";
+pub const CONNECTED: &str = "Connected";
 pub const NOT_CONNECTED: &str = "Not connected";
 pub const CLONE_OR_CREATE: &str = "Clone or create new…";
 pub const CANCEL: &str = "Cancel";

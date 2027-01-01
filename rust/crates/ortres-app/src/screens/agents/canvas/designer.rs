@@ -1,5 +1,6 @@
 //! The workflow designer over the page (`TeamDialogs.tsx`, `LegacyWorkflowDesigner.tsx`). It
-//! changes the team at once; Cancel puts back what it was when the designer opened.
+//! changes the team at once; Cancel puts back what it was when the designer opened. While the
+//! team works it only shows the workflow.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -7,18 +8,19 @@ use gpui_kit::*;
 use serde_json::json;
 
 use super::super::confirm::{Answer, Confirm};
-use super::super::fields::controls::{Block, Line};
+use super::super::fields::controls::{Block, Line, field, problem};
 use super::super::fields::labelled;
+use super::super::fields::strings::NAME_TAKEN;
 use super::super::kit;
 use super::super::strings::with;
 use super::super::workspace::document::{self as document, text};
-use super::super::workspace::lock::lock_reason;
+use super::super::workspace::team_form::is_name_taken;
 use super::super::workspace::workflow::{self, Snapshot};
 use super::super::workspace::{Conversation, Workspace};
 use super::board::{Board, Open};
 use super::mermaid::{MermaidPanel, checks};
 use super::strings as s;
-use super::{ZOOM_STEP, percent};
+use super::{ZOOM_STEP, percent, view_only};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, SegmentedTab, SegmentedTabs};
 
@@ -125,6 +127,11 @@ impl Designer {
                 let Some(prompt) = &this.prompt else {
                     return;
                 };
+                if key == "name" && is_name_taken(this.workspace.read(cx).doc(), &prompt.id, &value)
+                {
+                    cx.notify();
+                    return;
+                }
                 let (id, patch) = (prompt.id.clone(), json!({ key: value }));
                 this.workspace
                     .update(cx, |workspace, cx| workspace.update_agent(&id, patch, cx));
@@ -270,7 +277,7 @@ impl Designer {
                     });
                 },
             ))
-            .when(self.prompt.is_some(), |this| {
+            .when(self.prompt.is_some() && !locked, |this| {
                 let (icon, label) = if self.prompt_open {
                     (IconName::PanelRightClose, s::HIDE_PANEL)
                 } else {
@@ -332,6 +339,11 @@ impl Designer {
     }
 
     fn prompt_panel(&self, prompt: &Prompt, theme: &Theme, cx: &Context<Self>) -> Div {
+        let taken = is_name_taken(
+            self.workspace.read(cx).doc(),
+            &prompt.id,
+            &prompt.name.state.read(cx).value(),
+        );
         let named = |label: &'static str, field: AnyElement| labelled(label, None, field, cx);
         div()
             .w(px(288.))
@@ -367,13 +379,15 @@ impl Designer {
                             })),
                     ),
             )
-            .child(named(
-                s::NAME,
-                prompt
-                    .name
-                    .field("designer-name", s::NAME)
-                    .into_any_element(),
-            ))
+            .child(
+                field(
+                    s::NAME,
+                    None,
+                    prompt.name.field("designer-name", s::NAME).invalid(taken),
+                    theme,
+                )
+                .when(taken, |this| this.child(problem(NAME_TAKEN, theme))),
+            )
             .child(named(
                 s::ROLE,
                 prompt
@@ -401,8 +415,13 @@ impl Render for Designer {
             cx.defer_in(window, |this, window, cx| this.leave(false, window, cx));
             return Empty.into_any_element();
         };
-        let title = with(s::TITLE, "team", text(group, "name"));
-        let lock = lock_reason(doc, &self.team);
+        let lock = view_only(self.workspace.read(cx), &self.team);
+        let title = if lock.is_some() {
+            s::VIEW_TITLE
+        } else {
+            s::TITLE
+        };
+        let title = with(title, "team", text(group, "name"));
         let checked = checks(doc, &self.team, &theme);
         let dirty = self.is_changed(cx);
         if self.board.read(cx).locked != lock.is_some() {
@@ -480,11 +499,12 @@ impl Render for Designer {
                 .children(
                     self.prompt
                         .as_ref()
-                        .filter(|_| self.prompt_open)
+                        .filter(|_| self.prompt_open && lock.is_none())
                         .map(|prompt| self.prompt_panel(prompt, &theme, cx)),
                 )
                 .into_any_element(),
         };
+        let can_save = dirty || lock.is_none();
         let footer = div()
             .flex_none()
             .flex()
@@ -501,23 +521,29 @@ impl Render for Designer {
                     .truncate()
                     .text_size(theme.typography.text_3xs)
                     .text_color(theme.colors.muted_foreground)
-                    .child(if dirty { s::UNSAVED } else { s::NO_CHANGES }),
+                    .child(match (dirty, &lock) {
+                        (true, _) => s::UNSAVED.to_owned(),
+                        (false, None) => s::NO_CHANGES.to_owned(),
+                        (false, Some(lock)) => lock.clone(),
+                    }),
             )
             .child(
                 Button::new("designer-cancel")
-                    .label(s::CANCEL)
+                    .label(if can_save { s::CANCEL } else { s::CLOSE })
                     .variant(ButtonVariant::Outline)
                     .size(ButtonSize::Sm)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.ask_leave(true, window, cx);
                     })),
             )
-            .child(
-                Button::new("designer-save")
-                    .label(s::SAVE)
-                    .size(ButtonSize::Sm)
-                    .on_click(cx.listener(|this, _, window, cx| this.leave(false, window, cx))),
-            );
+            .when(can_save, |this| {
+                this.child(
+                    Button::new("designer-save")
+                        .label(s::SAVE)
+                        .size(ButtonSize::Sm)
+                        .on_click(cx.listener(|this, _, window, cx| this.leave(false, window, cx))),
+                )
+            });
         let (width, height) = if narrow {
             (size.width, size.height)
         } else {

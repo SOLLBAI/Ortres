@@ -17,13 +17,14 @@ use serde_json::{Value, json};
 
 use self::strings as s;
 use super::confirm::{Answer, Confirm};
-use super::fields::controls::{Group, field};
+use super::fields::controls::{Group, field, problem};
 use super::fields::{AgentFields, Changed, frame, labelled, strings as f};
 use super::kit::{self, AvatarSize};
 use super::strings::{CONFIRM, with};
 use super::workspace::document::{self as document, Status, flag, list, number, some_text, text};
 use super::workspace::form::DEFAULT_DELEGATION_DEPTH;
 use super::workspace::providers::find;
+use super::workspace::team_form::is_name_taken;
 use super::workspace::{Conversation, PageEvent, Workspace};
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
@@ -83,6 +84,8 @@ pub struct MemberWindow {
     draft: Draft,
     avatar_open: bool,
     avatar_before: Option<String>,
+    /// A typed name that is not saved, because another agent has it.
+    name: Option<String>,
     confirm: Option<Entity<Confirm>>,
     back: Option<FocusHandle>,
     focus: FocusHandle,
@@ -127,6 +130,7 @@ impl MemberWindow {
             draft,
             avatar_open: false,
             avatar_before: None,
+            name: None,
             confirm: None,
             back,
             focus,
@@ -144,7 +148,14 @@ impl MemberWindow {
             self.draft.instructions = instructions.as_str().unwrap_or_default().to_owned();
         } else if let Some(avatar) = patch.get("avatar") {
             self.draft.avatar = avatar.as_str().map(str::to_owned);
+        } else if let Some(name) = patch.get("name").and_then(Value::as_str)
+            && is_name_taken(self.workspace.read(cx).doc(), &self.id, name)
+        {
+            self.name = Some(name.to_owned());
         } else {
+            if patch.get("name").is_some() {
+                self.name = None;
+            }
             self.write(patch.clone(), cx);
         }
         cx.notify();
@@ -498,8 +509,9 @@ impl MemberWindow {
                 && provider.is_none_or(|provider| provider.label != harness);
         let changed = || Some((f::CHANGED.into(), false));
         let team_default = group.and_then(|group| some_text(group, "defaultExecutionMode"));
+        let taken = self.name.is_some();
         self.fields.update(cx, |fields, cx| {
-            let name = fields.line("name", f::NAME, "", false, window, cx);
+            let name = fields.line("name", f::NAME, "", taken, window, cx);
             let job = fields.line(
                 "role",
                 f::JOB_TITLE,
@@ -525,7 +537,9 @@ impl MemberWindow {
             }
             .show(
                 vec![
-                    labelled(f::NAME, None, name, cx),
+                    field(f::NAME, None, name, &theme)
+                        .when(taken, |this| this.child(problem(f::NAME_TAKEN, &theme)))
+                        .into_any_element(),
                     labelled(f::JOB_TITLE, Some(s::SHOWN_UNDER_NAME), job, cx),
                     labelled(f::DESCRIPTION, None, does, cx),
                     fields
@@ -641,6 +655,9 @@ impl Render for MemberWindow {
         let mut shown = agent.clone();
         shown["instructions"] = json!(self.draft.instructions);
         shown["avatar"] = json!(self.draft.avatar);
+        if let Some(name) = &self.name {
+            shown["name"] = json!(name);
+        }
         self.fields.update(cx, |fields, _| fields.follow(&shown));
 
         let (label, hint, _) = self.tab.words();

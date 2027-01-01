@@ -29,7 +29,6 @@ use super::workspace::document::{
     self as document, MemberBadge, Status, flag, list, manager_id, member_badge, number,
     shown_status, some_text, text,
 };
-use super::workspace::lock::lock_reason;
 use super::workspace::providers::harness_label;
 use super::workspace::team_form::{Entry, build_members};
 use super::workspace::{Conversation, PageEvent, Workspace, edits, runs};
@@ -228,7 +227,6 @@ impl Overview {
         &self,
         icon: IconName,
         label: &'static str,
-        disabled: bool,
         theme: &Theme,
         cx: &Context<Self>,
         act: Act,
@@ -242,9 +240,7 @@ impl Overview {
             .rounded(theme.sizes.radius_lg)
             .bg(theme.colors.muted)
             .text_color(theme.colors.foreground)
-            .when(!disabled, |this| {
-                this.group_hover(label, move |style| style.bg(accent))
-            })
+            .group_hover(label, move |style| style.bg(accent))
             .child(Icon::new(icon).size_4());
         let look = |this: Div| {
             this.w(px(64.))
@@ -258,13 +254,6 @@ impl Overview {
                 .line_height(px(14.))
                 .text_color(theme.colors.muted_foreground)
         };
-        if disabled {
-            return look(div())
-                .opacity(0.5)
-                .child(face)
-                .child(label)
-                .into_any_element();
-        }
         div()
             .group(label)
             .child(
@@ -305,7 +294,6 @@ impl Overview {
         if !can_edit {
             return head.child(face).child(title);
         }
-        let lock = lock_reason(self.workspace.read(cx).doc(), text(group, "id"));
         head.child(
             pressable("team-avatar", theme)
                 .aria_label(s::CHANGE_AVATAR)
@@ -356,7 +344,6 @@ impl Overview {
                 .child(self.quick_action(
                     IconName::UserPlus,
                     s::ADD_AGENT,
-                    false,
                     theme,
                     cx,
                     |this, _, window, cx| this.open_add(window, cx),
@@ -364,7 +351,6 @@ impl Overview {
                 .child(self.quick_action(
                     IconName::Workflow,
                     s::WORKFLOW,
-                    lock.is_some(),
                     theme,
                     cx,
                     |this, _, _, cx| this.tell(PageEvent::DesignWorkflow, cx),
@@ -372,7 +358,6 @@ impl Overview {
                 .child(self.quick_action(
                     IconName::ListChecks,
                     s::RULES,
-                    false,
                     theme,
                     cx,
                     |this, _, _, cx| this.open_rules(cx),
@@ -380,7 +365,6 @@ impl Overview {
                 .child(self.quick_action(
                     IconName::Settings,
                     s::SETTINGS,
-                    false,
                     theme,
                     cx,
                     |this, _, _, cx| {
@@ -389,16 +373,6 @@ impl Overview {
                     },
                 )),
         )
-        .when_some(lock, |this, lock| {
-            this.child(
-                div()
-                    .text_center()
-                    .text_size(theme.typography.text_3xs)
-                    .line_height(px(14.))
-                    .text_color(theme.colors.muted_foreground)
-                    .child(lock),
-            )
-        })
     }
 
     fn fold(

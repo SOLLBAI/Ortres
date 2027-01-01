@@ -20,7 +20,6 @@ use super::super::strings::with;
 use super::super::workspace::document::{
     self as document, Status, list, shown_status, some_text, text,
 };
-use super::super::workspace::form::effort_options;
 use super::super::workspace::providers::model_label;
 use super::super::workspace::{PageEvent, Workspace, runs};
 use super::strings as s;
@@ -386,23 +385,7 @@ impl MemberSession {
     fn controls(&self, agent: &Value, theme: &Theme, cx: &Context<Self>) -> Div {
         let workspace = self.workspace.read(cx);
         let group = some_text(agent, "groupId").and_then(|id| document::group(workspace.doc(), id));
-        let effort = match effort_options(workspace.providers(), agent) {
-            Some(_) => menus::effort(&self.workspace, agent, cx),
-            None => Some(
-                div()
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .rounded_full()
-                    .border_1()
-                    .border_color(theme.colors.border.opacity(0.7))
-                    .px_2()
-                    .py_1()
-                    .text_size(theme.typography.text_3xs)
-                    .text_color(theme.colors.muted_foreground)
-                    .child(s::NO_EFFORT)
-                    .into_any_element(),
-            ),
-        };
+        let effort = menus::effort(&self.workspace, agent, cx);
         div()
             .flex()
             .items_center()
@@ -418,15 +401,18 @@ impl MemberSession {
                     .items_center()
                     .gap(px(6.))
                     .min_w_0()
-                    .children(menus::model(
-                        "session-model",
-                        None,
-                        Place::Bar,
-                        &self.workspace,
-                        agent,
-                        cx,
-                    ))
-                    .children(effort),
+                    .children(
+                        menus::model(
+                            "session-model",
+                            None,
+                            Place::Bar,
+                            &self.workspace,
+                            agent,
+                            cx,
+                        )
+                        .map(menus::bounded),
+                    )
+                    .child(effort),
             )
     }
 

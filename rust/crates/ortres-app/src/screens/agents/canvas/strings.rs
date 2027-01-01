@@ -14,18 +14,13 @@ pub const CONNECT_FROM: &str = "Connect from {agent}";
 pub const COLLAPSED: &str = "{count} agents · collapsed";
 pub const HOW_TO: &str = "Drag to select · Space or middle-drag to pan · Wheel or pinch to zoom";
 
-pub const NO_WORKFLOW: &str = "No workflow yet";
 pub const CANNOT_EDIT: &str = "This workflow cannot be edited in this session.";
-pub const DESIGN_ONE: &str = "Design a workflow to connect this team's agents.";
 pub const DESIGN: &str = "Design workflow";
-pub const READ_ONLY: &str = "Read-only";
-pub const PAUSED: &str = "Running: editing is paused";
-pub const CONNECT_AGENTS: &str = "Connect agents";
-pub const FIT_WORKFLOW: &str = "Fit workflow";
 pub const ZOOM_OUT: &str = "Zoom out";
 pub const ZOOM_IN: &str = "Zoom in";
 
 pub const TITLE: &str = "Design workflow · {team}";
+pub const VIEW_TITLE: &str = "Workflow · {team}";
 pub const DESIGNER: &str = "Designer";
 pub const MERMAID: &str = "Mermaid";
 pub const CONNECT: &str = "Connect";

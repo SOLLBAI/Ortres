@@ -34,6 +34,7 @@ pub const WILL_JOIN: &str = "{name} will be added to {team}.";
 pub const WILL_STAND_ALONE: &str = "{name} will be created as a standalone agent.";
 
 pub const NAME_ISSUE: &str = "Name is missing (Basics)";
+pub const NAME_TAKEN_ISSUE: &str = "Name is taken (Basics)";
 pub const PROVIDER_ISSUE: &str = "Choose a provider (Model)";
 pub const MODEL_ISSUE: &str = "Choose a model (Model)";
 pub const BEFORE_SAVE: &str = "Before you can save:";

@@ -1,17 +1,18 @@
 //! Changes one member before its team is made (`MemberConfigDialog.tsx`).
 
 use gpui_kit::assets::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use super::super::fields::controls::{caption, columns};
+use super::super::fields::controls::{caption, columns, field, problem};
 use super::super::fields::{AgentFields, Changed, Kind, frame, labelled, strings as f};
 use super::super::kit;
 use super::super::strings::with;
 use super::super::workspace::Workspace;
-use super::super::workspace::document::some_text;
+use super::super::workspace::document::{some_text, text};
 use super::super::workspace::form::merge;
-use super::super::workspace::team_form::{Entry, entry_values};
+use super::super::workspace::team_form::{Entry, entry_values, is_taken};
 use super::strings as s;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Dialog, DialogPanel};
@@ -23,6 +24,8 @@ pub struct Done(pub Option<Value>);
 
 pub struct MemberDialog {
     fields: Entity<AgentFields>,
+    /// The names of the other members.
+    others: Vec<String>,
     changed: Value,
     focus: FocusHandle,
     back: Option<FocusHandle>,
@@ -34,6 +37,7 @@ impl MemberDialog {
     pub fn new(
         workspace: Entity<Workspace>,
         entry: &Entry,
+        others: Vec<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -51,6 +55,7 @@ impl MemberDialog {
         window.focus(&focus, cx);
         Self {
             fields,
+            others,
             changed: json!({}),
             focus,
             back,
@@ -65,6 +70,18 @@ impl MemberDialog {
         });
     }
 
+    #[cfg(test)]
+    pub fn rename(&self, name: &str, cx: &mut Context<Self>) {
+        let patch = json!({ "name": name });
+        self.fields
+            .update(cx, |fields, cx| fields.change(patch, cx));
+    }
+
+    /// Whether the name was changed to the one of another member.
+    fn name_taken(&self) -> bool {
+        is_taken(text(&self.changed, "name"), &self.others)
+    }
+
     fn close(&mut self, save: bool, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(back) = self.back.take() {
             window.focus(&back, cx);
@@ -75,6 +92,7 @@ impl MemberDialog {
     fn content(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = Theme::installed(cx).clone();
         let narrow = frame::is_narrow(window);
+        let taken = self.name_taken();
         self.fields.update(cx, |fields, cx| {
             let values = fields.values();
             let name = some_text(values, "name")
@@ -91,7 +109,7 @@ impl MemberDialog {
                 )
                 .into_any_element();
             let picker = fields.avatar("Member", cx);
-            let line = fields.line("name", f::NAME, "", false, window, cx);
+            let line = fields.line("name", f::NAME, "", taken, window, cx);
             let job = fields.line(
                 "role",
                 f::JOB_TITLE,
@@ -127,7 +145,9 @@ impl MemberDialog {
                 columns(
                     narrow,
                     [
-                        labelled(f::NAME, None, line, cx),
+                        field(f::NAME, None, line, &theme)
+                            .when(taken, |this| this.child(problem(f::NAME_TAKEN, &theme)))
+                            .into_any_element(),
                         labelled(f::JOB_TITLE, Some(s::SHOWN_UNDER_NAME), job, cx),
                     ],
                 )
@@ -236,6 +256,7 @@ impl Render for MemberDialog {
                             .label(s::SAVE_MEMBER)
                             .icon(IconName::Check)
                             .size(ButtonSize::Sm)
+                            .disabled(self.name_taken())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.close(true, window, cx);
                             })),

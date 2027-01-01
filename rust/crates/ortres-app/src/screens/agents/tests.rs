@@ -187,7 +187,7 @@ fn a_plan_that_waits_shows_on_its_team_and_opens_from_the_top(cx: &mut TestAppCo
 fn a_question_is_answered_in_the_chat_from_the_top(cx: &mut TestAppContext) {
     // The recorded team has a member's question open, and a plan.
     let (page, cx) = page_with(cx, |_| {});
-    page.update(cx, |page, _| page.tab = Tab::Workflow);
+    page.update(cx, |page, _| page.tab = Tab::Tasks);
     cx.update(|window, cx| {
         window.render_frame(cx);
         window.click("agents-status", cx);

@@ -7,7 +7,7 @@ pub mod bar;
 pub mod checkout;
 mod commit;
 mod header;
-mod machine;
+pub mod machine;
 pub mod place;
 mod publish;
 pub mod rules;

@@ -74,7 +74,6 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
 enum Tab {
     #[default]
     Chat,
-    Workflow,
     Tasks,
 }
 
@@ -82,14 +81,12 @@ impl Tab {
     fn id(self) -> &'static str {
         match self {
             Self::Chat => "chat",
-            Self::Workflow => "workflow",
             Self::Tasks => "tasks",
         }
     }
 
     fn parse(id: &str) -> Self {
         match id {
-            "workflow" => Self::Workflow,
             "tasks" => Self::Tasks,
             _ => Self::Chat,
         }
@@ -383,15 +380,11 @@ impl AgentsPage {
         cx.notify();
     }
 
-    /// Opens the workflow designer, unless the team works.
+    /// Opens the workflow designer. While the team works, it only shows the workflow.
     pub fn open_designer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Conversation::Team(team)) = self.selection.clone() else {
             return;
         };
-        let read = self.workspace.read(cx);
-        if !read.can_edit() || workspace::lock::lock_reason(read.doc(), &team).is_some() {
-            return;
-        }
         let workspace = self.workspace.clone();
         let designer = cx.new(|cx| canvas::designer::Designer::new(workspace, team, window, cx));
         cx.subscribe(&designer, |this, _, _: &canvas::designer::Closed, cx| {
@@ -563,9 +556,6 @@ impl AgentsPage {
         let workspace = &self.workspace;
         let view = match &shown {
             Shown::Tab(conversation, Tab::Chat) => chat::part(workspace, conversation, window, cx),
-            Shown::Tab(conversation, Tab::Workflow) => {
-                canvas::part(workspace, conversation, window, cx)
-            }
             Shown::Tab(conversation, Tab::Tasks) => {
                 tasks::part(workspace, conversation, window, cx)
             }
@@ -912,7 +902,6 @@ impl AgentsPage {
                     "agents-tabs",
                     vec![
                         SegmentedTab::new(Tab::Chat.id(), chat),
-                        SegmentedTab::new(Tab::Workflow.id(), s::WORKFLOW),
                         SegmentedTab::new(Tab::Tasks.id(), s::TASKS).badge(tasks.to_string()),
                     ],
                     self.tab.id(),

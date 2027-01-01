@@ -476,7 +476,7 @@ export function CreateWorkspaceFrame({
             />
             {kind === "team" ? (
               <p className="mt-4 px-1 text-3xs leading-relaxed text-muted-foreground">
-                <T>Start from a template or pick your own members. You can change them later.</T>
+                <T>Pick your own members. You can change them later.</T>
               </p>
             ) : (
               <ol className="mt-4 space-y-0.5">

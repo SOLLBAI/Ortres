@@ -207,6 +207,11 @@ impl Route {
         segments.len() == 2 && !is_non_chat_segment(segments[0])
     }
 
+    /// A chat, sent or new: the pages that have panels and terminals.
+    pub fn is_chat(&self) -> bool {
+        self.has_thread() || matches!(self.pathname(), "/" | "/new")
+    }
+
     /// Read one query value, percent-decoding `+` as space. Only used for the
     /// handful of routes whose page depends on a query key.
     pub fn query_value(&self, key: &str) -> Option<String> {
@@ -294,6 +299,21 @@ fn is_non_chat_segment(segment: &str) -> bool {
             | "workflows"
             | "agents"
     )
+}
+
+/// What a modal page is called that is a window of its own, without the frame of Settings.
+pub fn own_window_label(route: &Route) -> Option<&'static str> {
+    let pathname = route.pathname();
+    if pathname == "/usage" {
+        Some("Usage")
+    } else if pathname == "/agents/new" {
+        let is_team = route.query_value("type").as_deref() == Some("team");
+        Some(if is_team { "New team" } else { "New agent" })
+    } else if pathname.starts_with("/agents/") && is_app_modal_page(pathname) {
+        Some("Team settings")
+    } else {
+        None
+    }
 }
 
 pub fn is_app_modal_page(pathname: &str) -> bool {
@@ -508,6 +528,42 @@ mod tests {
         assert!(!Route::parse("/new").has_thread());
         assert!(!Route::parse("/linked/a/b/c").has_thread());
         assert!(!Route::parse("/agents").has_thread());
+    }
+
+    #[test]
+    fn a_sent_and_a_new_chat_have_terminals() {
+        for page in [
+            "/",
+            "/new",
+            "/new?project=a",
+            "/draft/d-1",
+            "/env-1/thread-2",
+        ] {
+            assert!(Route::parse(page).is_chat(), "{page}");
+        }
+        for page in [
+            "/agents",
+            "/settings/general",
+            "/usage",
+            "/pull-requests",
+            "/marketplace",
+        ] {
+            assert!(!Route::parse(page).is_chat(), "{page}");
+        }
+    }
+
+    #[test]
+    fn only_settings_pages_get_the_frame_of_settings() {
+        let label = |page| own_window_label(&Route::parse(page));
+        assert_eq!(label("/agents/new?type=agent&groupId=a"), Some("New agent"));
+        assert_eq!(
+            label("/agents/new?type=team&template=software-dev"),
+            Some("New team")
+        );
+        assert_eq!(label("/agents/teams/a/settings"), Some("Team settings"));
+        assert_eq!(label("/usage"), Some("Usage"));
+        assert_eq!(label("/settings"), None);
+        assert_eq!(label("/settings/projects?project=a"), None);
     }
 
     #[test]

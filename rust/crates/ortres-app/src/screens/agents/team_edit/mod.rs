@@ -29,8 +29,8 @@ use super::team_settings::panel::{ManagerPanel, PanelEvent};
 use super::workspace::document::{self, some_text, text};
 use super::workspace::form::{self, ROLE_COLORS, merge};
 use super::workspace::team_form::{
-    Entry, NameProblem, TEAM_TEMPLATES, TeamDraft, build_team, entries_for_roles,
-    entries_for_template, entry_values, manager_defaults, team_name_problem, unique_name,
+    Entry, NameProblem, TeamDraft, build_team, entries_for_roles, entry_values, manager_defaults,
+    team_name_problem,
 };
 use super::workspace::{Conversation, Workspace, edits, now_ms};
 use crate::shell::Shell;
@@ -50,13 +50,6 @@ pub fn render(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) -
     })
 }
 
-/// What a team template filled in, so the next one replaces only that.
-struct Applied {
-    id: &'static str,
-    name: String,
-    description: &'static str,
-}
-
 pub struct CreateTeam {
     workspace: Entity<Workspace>,
     template: Option<String>,
@@ -69,7 +62,6 @@ pub struct CreateTeam {
     members: Vec<Entry>,
     manager: Option<String>,
     settings: Value,
-    applied: Option<Applied>,
     picker: Option<Entity<MemberPicker>>,
     panel: Option<Entity<ManagerPanel>>,
     editing: Option<(String, Entity<MemberDialog>)>,
@@ -99,7 +91,6 @@ impl CreateTeam {
             members: Vec::new(),
             manager: None,
             settings: manager_defaults(),
-            applied: None,
             picker: None,
             panel: None,
             editing: None,
@@ -107,7 +98,7 @@ impl CreateTeam {
         }
     }
 
-    /// The form with the first template picked, for pictures.
+    /// The form as a link to the built-in template fills it, for pictures.
     pub fn show(
         &mut self,
         member: bool,
@@ -115,8 +106,8 @@ impl CreateTeam {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.template = Some("software-dev".into());
         self.start(window, cx);
-        self.apply_template(Some(0), window, cx);
         if advanced {
             self.show_advanced(window, cx);
         }
@@ -173,69 +164,26 @@ impl CreateTeam {
         team_name_problem(&self.typed_name(cx), teams, None, now_ms())
     }
 
-    fn apply_template(
-        &mut self,
-        index: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let next = index.and_then(|index| TEAM_TEMPLATES.get(index));
-        if next.map(|next| next.id) == self.applied.as_ref().map(|applied| applied.id) {
-            return;
-        }
-        let workspace = self.workspace.read(cx);
-        let mut members = std::mem::take(&mut self.members);
-        members.retain(|member| !member.from_template);
-        if let Some(next) = next {
-            let taken = members
-                .iter()
-                .filter_map(|member| entry_values(workspace.doc(), member))
-                .map(|values| text(&values, "name").to_owned())
-                .collect();
-            let mut added = entries_for_template(next, workspace.providers().first(), taken);
-            self.manager = added.first().map(|member| member.key.clone());
-            added.append(&mut members);
-            members = added;
-        }
-        self.members = members;
-        let teams: Vec<String> = document::list(workspace.doc(), "groups")
-            .iter()
-            .map(|team| text(team, "name").to_owned())
-            .collect();
-        // What the user typed stays; what is empty or came from a template follows.
-        let before = self.applied.take();
-        let name = next.map_or_else(String::new, |next| unique_name(next.name, &teams));
-        let description = next.map_or("", |next| next.description);
-        let typed = self.typed_name(cx);
-        if typed.trim().is_empty() || before.as_ref().is_some_and(|it| it.name == typed) {
-            self.name.follow(&name, window, cx);
-        }
-        let typed = self.description.state.read(cx).value().to_string();
-        if typed.trim().is_empty() || before.is_some_and(|it| it.description == typed) {
-            self.description.follow(description, window, cx);
-        }
-        self.applied = next.map(|next| Applied {
-            id: next.id,
-            name,
-            description,
-        });
-        cx.notify();
-    }
-
     fn edit_member(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(entry) = self.members.iter().find(|member| member.key == key) else {
             return;
         };
+        let doc = self.workspace.read(cx).doc();
+        let others = self
+            .members
+            .iter()
+            .filter(|member| member.key != key)
+            .filter_map(|member| entry_values(doc, member))
+            .map(|values| text(&values, "name").to_owned())
+            .collect();
         let workspace = self.workspace.clone();
-        let dialog = cx.new(|cx| MemberDialog::new(workspace, entry, window, cx));
+        let dialog = cx.new(|cx| MemberDialog::new(workspace, entry, others, window, cx));
         cx.subscribe(&dialog, |this, _, Done(patch), cx| {
             if let Some((key, _)) = this.editing.take()
                 && let Some(patch) = patch
                 && let Some(member) = this.members.iter_mut().find(|member| member.key == key)
             {
                 merge(&mut member.settings, patch);
-                // An edited member is the user's own now.
-                member.from_template = false;
             }
             cx.notify();
         })
@@ -291,43 +239,6 @@ impl CreateTeam {
             );
         });
         crate::shell::navigate(Conversation::Team(id).path(), cx);
-    }
-
-    fn templates(&self, theme: &Theme, cx: &Context<Self>) -> Div {
-        let applied = self.applied.as_ref().map(|applied| applied.id);
-        let all = std::iter::once(None).chain((0..TEAM_TEMPLATES.len()).map(Some));
-        let buttons = all.map(|index| {
-            let template = index.and_then(|index| TEAM_TEMPLATES.get(index));
-            let picked = template.map(|template| template.id) == applied;
-            Button::new(format!(
-                "team-template-{}",
-                template.map_or("empty", |template| template.id)
-            ))
-            .label(template.map_or(s::EMPTY_TEAM, |template| template.name))
-            .variant(if picked {
-                ButtonVariant::Secondary
-            } else {
-                ButtonVariant::Outline
-            })
-            .size(ButtonSize::Sm)
-            .on_click(
-                cx.listener(move |this, _, window, cx| this.apply_template(index, window, cx)),
-            )
-        });
-        let words = TEAM_TEMPLATES
-            .iter()
-            .find(|template| Some(template.id) == applied)
-            .map_or_else(
-                || s::PICK_YOUR_OWN.to_owned(),
-                |template| with(s::CAN_CHANGE, "summary", template.description),
-            );
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(caption(s::START_FROM_TEMPLATE))
-            .child(div().flex().flex_wrap().gap(px(6.)).children(buttons))
-            .child(small(words, theme))
     }
 
     fn identity(
@@ -699,7 +610,6 @@ impl Render for CreateTeam {
         if let Some(picker) = &self.picker {
             picker.update(cx, |picker, _| picker.follow(&self.members));
         }
-        let has_provider = !self.workspace.read(cx).providers().is_empty();
         let read_only = !self.workspace.read(cx).can_operate();
         let members = div()
             .flex()
@@ -721,7 +631,6 @@ impl Render for CreateTeam {
             .flex()
             .flex_col()
             .gap_5()
-            .when(has_provider, |this| this.child(self.templates(&theme, cx)))
             .child(self.identity(wrong, frame::is_narrow(window), &theme, cx))
             .child(members)
             .child(self.advanced(&theme, cx));

@@ -98,3 +98,21 @@ fn the_technical_fields_of_a_new_agent_are_folded(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.render_frame(cx));
     assert!(drawn(cx));
 }
+
+#[gpui_kit::test]
+fn a_taken_name_stops_the_next_step(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx, Request::default());
+    cx.update(|window, cx| window.render_frame(cx));
+    for (name, step) in [("docs writer ", Step::Basics), ("Leo", Step::Model)] {
+        page.update(cx, |page, cx| {
+            let fields = page.fields.clone().unwrap();
+            fields.update(cx, |fields, cx| fields.change(json!({ "name": name }), cx));
+        });
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click("agent-next", cx);
+            window.render_frame(cx);
+        });
+        page.read_with(cx, |page, _| assert_eq!(page.step, step, "{name}"));
+    }
+}

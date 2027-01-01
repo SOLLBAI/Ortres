@@ -38,7 +38,6 @@ fn an_agent_joins_with_the_access_of_the_team(cx: &mut TestAppContext) {
                 key: "docs".into(),
                 copies: Some("docs".into()),
                 settings: json!({}),
-                from_template: false,
             });
         });
         window.render_frame(cx);

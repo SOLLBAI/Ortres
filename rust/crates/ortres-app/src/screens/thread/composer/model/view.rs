@@ -273,7 +273,19 @@ impl Composer {
 
     /// `ThinkingEffortPicker`
     fn effort_button(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let effort = self.effort(cx).filter(|effort| !effort.is_switch())?;
+        let Some(effort) = self.effort(cx).filter(|effort| !effort.is_switch()) else {
+            let is_known = !self.is_loading() && self.model_name(cx).is_some();
+            return (is_known && self.config(cx).is_some()).then(|| {
+                div()
+                    .flex_none()
+                    .px_2()
+                    .whitespace_nowrap()
+                    .text_sm()
+                    .text_color(Theme::installed(cx).colors.muted_foreground)
+                    .child(copy::NO_EFFORT)
+                    .into_any_element()
+            });
+        };
         let label = effort.current().unwrap_or_default().to_owned();
         let current = effort.current_level().unwrap_or_default();
         let is_open = self.popup_is(&PopupKind::Effort);

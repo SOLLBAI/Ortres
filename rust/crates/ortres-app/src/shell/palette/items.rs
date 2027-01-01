@@ -387,7 +387,7 @@ impl<'a> Source<'a> {
             "action:add-project",
             strings::ADD_PROJECT,
             IconName::FolderPlus,
-            Run::AddProject(Start::Folder),
+            Run::AddProject(Start::Machine),
             &[
                 "open",
                 "folder",

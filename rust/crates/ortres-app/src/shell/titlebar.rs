@@ -334,7 +334,7 @@ mod tests {
     }
 
     #[test]
-    fn terminal_items_need_a_thread() {
+    fn every_terminal_item_needs_a_chat() {
         let terminal_items: Vec<TitleMenuItem> = menu(MenuId::Terminal)
             .rows
             .iter()

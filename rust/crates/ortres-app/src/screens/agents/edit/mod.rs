@@ -20,6 +20,7 @@ use super::strings::with;
 use super::workspace::document::{self, some_text, text};
 use super::workspace::form::{self, Issue};
 use super::workspace::providers::find;
+use super::workspace::team_form::{agent_names, is_taken};
 use super::workspace::{Conversation, Workspace, catalog, edits};
 use crate::shell::Shell;
 use crate::theme::Theme;
@@ -120,14 +121,14 @@ impl Step {
 
 fn step_of(issue: Issue) -> Step {
     match issue {
-        Issue::Name => Step::Basics,
+        Issue::Name | Issue::NameTaken => Step::Basics,
         Issue::Provider | Issue::Model => Step::Model,
     }
 }
 
 fn key_of(issue: Issue) -> &'static str {
     match issue {
-        Issue::Name => "name",
+        Issue::Name | Issue::NameTaken => "name",
         Issue::Provider => "providerInstanceId",
         Issue::Model => "model",
     }
@@ -240,10 +241,17 @@ impl CreateAgent {
     }
 
     fn issues(&self, fields: &Entity<AgentFields>, cx: &App) -> Vec<Issue> {
-        form::issues(
-            fields.read(cx).values(),
-            self.workspace.read(cx).providers(),
-        )
+        let (workspace, values) = (self.workspace.read(cx), fields.read(cx).values());
+        let mut issues = form::issues(values, workspace.providers());
+        let team = self
+            .team(workspace.doc())
+            .and_then(|team| some_text(team, "id"));
+        // The agent being saved is in the list itself.
+        let names = agent_names(workspace.doc(), team, self.creating.as_deref());
+        if is_taken(text(values, "name"), &names) {
+            issues.insert(0, Issue::NameTaken);
+        }
+        issues
     }
 
     fn point_at(&mut self, issue: Issue, window: &mut Window, cx: &mut Context<Self>) {
@@ -481,7 +489,12 @@ impl CreateAgent {
         let focused = fields.read(cx).is_focused("name", window, cx);
         self.name_touched |= self.name_had_focus && !focused;
         self.name_had_focus = focused;
-        let name_error = issues.contains(&Issue::Name) && (self.name_touched || self.tried_next);
+        let name_error = if issues.contains(&Issue::NameTaken) {
+            Some(f::NAME_TAKEN)
+        } else {
+            (issues.contains(&Issue::Name) && (self.name_touched || self.tried_next))
+                .then_some(s::NAME_MISSING)
+        };
         let no_words = self.description.read(cx).value().trim().is_empty();
         let describe = boxed(&theme)
             .child(caption(s::DESCRIBE_ROLE).font_weight(FontWeight::SEMIBOLD))
@@ -528,7 +541,14 @@ impl CreateAgent {
                 false,
                 &theme,
             );
-            let input = fields.line("name", f::NAME, s::NAME_EXAMPLE, name_error, window, cx);
+            let input = fields.line(
+                "name",
+                f::NAME,
+                s::NAME_EXAMPLE,
+                name_error.is_some(),
+                window,
+                cx,
+            );
             let name = div()
                 .flex()
                 .items_center()
@@ -536,9 +556,8 @@ impl CreateAgent {
                 .child(face)
                 .child(div().flex_1().min_w_0().child(input));
             (
-                field(f::NAME, None, name, &theme).when(name_error, |this| {
-                    this.child(problem(s::NAME_MISSING, &theme))
-                }),
+                field(f::NAME, None, name, &theme)
+                    .children(name_error.map(|words| problem(words, &theme))),
                 labelled(
                     f::JOB_TITLE,
                     Some(s::JOB_TITLE_HINT),
@@ -777,6 +796,7 @@ impl CreateAgent {
                     }))
                     .child(match issue {
                         Issue::Name => s::NAME_ISSUE,
+                        Issue::NameTaken => s::NAME_TAKEN_ISSUE,
                         Issue::Provider => s::PROVIDER_ISSUE,
                         Issue::Model => s::MODEL_ISSUE,
                     })

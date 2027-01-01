@@ -21,6 +21,7 @@ use super::strings;
 use crate::data::{LOCAL_ENVIRONMENT, ORCHESTRATION_OPERATE};
 use crate::live::Live;
 use crate::live::commands::{dispatch, holds, notify_failure};
+use crate::screens::add_project;
 use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
 use crate::shell::navigate;
 use crate::shell::sidebar::commands::Op;
@@ -289,7 +290,7 @@ impl Header {
     /// A new thread moves to the project; a sent one stays, and a new one starts there.
     fn choose_project(&self, id: &str, cx: &mut Context<Self>) {
         if id == ADD {
-            navigate("/settings/projects", cx);
+            add_project::request(add_project::Start::Machine, cx);
         } else if self.place.project.as_ref().map(Row::id) == Some(id) {
             // Already there.
         } else if self.place.thread.is_some() {

@@ -138,7 +138,7 @@ mod tests {
         cx.update(gpui_kit::init);
         let _opening = cx.update(open_app_window);
         cx.run_until_parked();
-        cx.update(|cx| add_project::request(Start::Folder, cx));
+        cx.update(|cx| add_project::request(Start::Machine, cx));
         cx.run_until_parked();
         for edit in [EditAction::SelectAll, EditAction::Copy] {
             cx.update(|cx| shell::perform(MenuAction::Edit(edit), cx));

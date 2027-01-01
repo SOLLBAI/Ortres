@@ -660,7 +660,7 @@ impl SidebarView {
             let key = value.to_string();
             match (key.as_str(), *shift) {
                 (ALL, _) => this.set_scope(Vec::new(), cx),
-                (ADD, _) => add_project::request(add_project::Start::Sources, cx),
+                (ADD, _) => add_project::request(add_project::Start::Machine, cx),
                 (_, false) => this.set_scope(vec![key], cx),
                 (_, true) => {
                     let mut scope = this.scope.clone();
@@ -842,7 +842,7 @@ impl SidebarView {
                 .hover(move |button| button.bg(hover).text_color(over))
                 .child(Icon::new(IconName::Plus).size(px(12.)))
                 .child(strings::ADD_PROJECT)
-                .on_click(|_, _, cx| add_project::request(add_project::Start::Sources, cx));
+                .on_click(|_, _, cx| add_project::request(add_project::Start::Machine, cx));
             let empty = v_flex()
                 .w_full()
                 .px_2()

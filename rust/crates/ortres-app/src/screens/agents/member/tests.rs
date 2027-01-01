@@ -76,3 +76,33 @@ fn every_tab_draws(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui_kit::test]
+fn a_name_of_another_member_is_not_saved(cx: &mut TestAppContext) {
+    let (page, cx) = open("leo", cx);
+    let name = |page: &Entity<MemberWindow>, cx: &VisualTestContext| {
+        page.read_with(cx, |page, cx| {
+            let doc = page.workspace.read(cx).doc();
+            text(document::agent(doc, "leo").unwrap(), "name").to_owned()
+        })
+    };
+    let typed = |words: &str, cx: &mut VisualTestContext| {
+        cx.update(|window, cx| {
+            page.update(cx, |page, cx| {
+                page.fields.clone().update(cx, |fields, cx| {
+                    fields.change(json!({ "name": words }), cx);
+                });
+            });
+            window.render_frame(cx);
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.render_frame(cx));
+    };
+    typed(" ADA ", cx);
+    assert_eq!(name(&page, cx), "Leo");
+    cx.update(|window, _| assert!(window.try_find(f::NAME_TAKEN).is_some()));
+    // An agent of no team does not share the list.
+    typed("Docs Writer", cx);
+    assert_eq!(name(&page, cx), "Docs Writer");
+    cx.update(|window, _| assert!(window.try_find(f::NAME_TAKEN).is_none()));
+}

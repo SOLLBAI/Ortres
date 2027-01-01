@@ -270,6 +270,7 @@ impl AgentFields {
                         if take_first_model {
                             patch["model"] = json!(form::first_model(find(providers, id)));
                         }
+                        form::fit_effort(&this.values, &mut patch, providers);
                         patch
                     })
                 };
@@ -303,7 +304,13 @@ impl AgentFields {
         let none = options.is_empty();
         let choice = self.choices.entry("model").or_insert_with(|| {
             Choice::new(true, window, cx, |this: &mut Self, slug, _, cx| {
-                this.change_one("model", json!(slug), cx);
+                let mut patch = json!({ "model": slug });
+                form::fit_effort(
+                    &this.values,
+                    &mut patch,
+                    this.workspace.read(cx).providers(),
+                );
+                this.change(patch, cx);
             })
         });
         let control = choice.show(

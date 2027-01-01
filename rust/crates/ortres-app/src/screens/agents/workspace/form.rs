@@ -214,6 +214,8 @@ pub fn merge(values: &mut Value, patch: &Value) {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Issue {
     Name,
+    /// Another agent of the same list has the name.
+    NameTaken,
     Provider,
     Model,
 }
@@ -306,6 +308,23 @@ pub fn effort_options<'a>(providers: &'a [Provider], values: &Value) -> Option<&
                             | "thinking"
                     ))
         })
+}
+
+/// Takes the effort along to another model only when that model offers it.
+pub fn fit_effort(values: &Value, patch: &mut Value, providers: &[Provider]) {
+    let Some(effort) = some_text(values, "effort") else {
+        return;
+    };
+    let mut next = values.clone();
+    merge(&mut next, patch);
+    let offered = effort_options(providers, &next).is_some_and(|levels| {
+        super::document::list(levels, "options")
+            .iter()
+            .any(|level| text(level, "id") == effort)
+    });
+    if !offered {
+        patch["effort"] = Value::Null;
+    }
 }
 
 /// The effort an agent runs with when it has none of its own.
@@ -503,5 +522,25 @@ mod tests {
         assert_eq!(patch["providerInstanceId"], json!(providers[1].id));
         let model = text(&patch, "model");
         assert!(model.is_empty() || !is_model_missing(providers, &providers[1].id, model));
+    }
+
+    #[test]
+    fn a_model_keeps_only_an_effort_it_offers() {
+        let workspace = recorded_workspace();
+        let providers = workspace.providers();
+        let fitted = |effort: &str, model: &str| {
+            let values = json!({
+                "providerInstanceId": "codex", "model": "gpt-5.5-codex", "effort": effort,
+            });
+            let mut patch = json!({ "model": model });
+            fit_effort(&values, &mut patch, providers);
+            patch
+        };
+        assert_eq!(
+            fitted("high", "gpt-5.5-mini"),
+            json!({ "model": "gpt-5.5-mini" })
+        );
+        assert_eq!(fitted("ultra", "gpt-5.5-mini")["effort"], Value::Null);
+        assert!(fitted("high", "other").get("effort").is_some());
     }
 }
