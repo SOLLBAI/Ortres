@@ -160,6 +160,8 @@ impl AgentsPage {
 
 #[cfg(test)]
 mod tests {
+    use core::prelude::v1::test;
+
     use super::*;
 
     const WIDE: f32 = 1400.;
