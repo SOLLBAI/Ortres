@@ -1,5 +1,6 @@
 //! The rules of the team form (`teamDraft.ts`, `managerPackage.ts`).
 
+use ortres_shared::team_runtime::mentions::USER;
 use ortres_shared::team_workflow::{WorkflowExtractLink as WorkflowLink, layout_workflow_nodes};
 use serde_json::{Value, json};
 
@@ -9,6 +10,7 @@ use super::document::{
 use super::form::{ROLE_COLORS, create_agent, first_model, merge};
 use super::providers::Provider;
 use super::{iso_now, new_id};
+use crate::screens::agents::fields::strings::{NAME_RESERVED, NAME_TAKEN};
 
 pub const TEAM_NAME_MAX: usize = 80;
 const MEMBER_ROLE: &str = "Member";
@@ -155,9 +157,23 @@ pub fn is_name_taken(doc: &Value, id: &str, name: &str) -> bool {
     })
 }
 
+/// Whether a name stands for the user in a team's chat. An agent that has it already keeps it.
+pub fn is_reserved(name: &str) -> bool {
+    normalized_name(name) == USER
+}
+
+/// Why a name that is taken cannot be used.
+pub fn taken_words(name: &str) -> &'static str {
+    if is_reserved(name) {
+        NAME_RESERVED
+    } else {
+        NAME_TAKEN
+    }
+}
+
 pub fn is_taken(name: &str, taken: &[String]) -> bool {
     let key = normalized_name(name);
-    !key.is_empty() && taken.iter().any(|other| normalized_name(other) == key)
+    is_reserved(name) || !key.is_empty() && taken.iter().any(|other| normalized_name(other) == key)
 }
 
 /// `uniqueMemberName`: `name`, `name 2`, `name 3`.
@@ -476,5 +492,7 @@ mod tests {
         assert_eq!(agent_names(&doc, None, None), ["Leo", "leo 2"]);
         assert!(is_name_taken(&doc, "b", "LEO"));
         assert!(!is_name_taken(&doc, "b", "Leo 2"));
+        assert!(is_name_taken(&doc, "b", "User"));
+        assert_eq!(unique_name("User", &[]), "User 2");
     }
 }

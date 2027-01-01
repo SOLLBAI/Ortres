@@ -129,7 +129,12 @@ impl AgentsPage {
             .filter_map(|session| workspace.thread(session.thread_id.as_deref()?))
             .any(asks)
             || rows::agent_sessions(workspace, row).into_iter().any(asks);
-        let waiting = proposes || asking;
+        let asked = row.is_team
+            && doc.is_some_and(|doc| {
+                let mut messages = document::messages(doc, &row.id).iter();
+                messages.any(document::is_asking)
+            });
+        let waiting = proposes || asking || asked;
         let has = |status| row.sessions.iter().any(|session| session.status == status);
         // While others in the team still work, its manager deals with a member that failed.
         let failed =

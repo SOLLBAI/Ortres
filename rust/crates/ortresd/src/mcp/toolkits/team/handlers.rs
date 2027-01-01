@@ -10,6 +10,7 @@ use futures::future::BoxFuture;
 use ortres_shared::js_json;
 use ortres_shared::js_text::js_trim;
 use ortres_shared::team_planning::{TaskPlanItem, TaskPriority, TeamBrief};
+use ortres_shared::team_runtime::mentions::{USER, mentioned_names};
 use ortres_shared::team_work::{
     find_team_message_by_ref, is_cancel_only_task, team_send_line_tasks,
 };
@@ -986,6 +987,11 @@ async fn send<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Send) ->
         .map(|entry| (entry.card, entry.to.as_str()))
         .collect();
     let mut lines: Vec<(String, String)> = Vec::new();
+    let mut told = if input.ask.is_some() {
+        " The user is asked. Their answer comes as a new message that starts a turn of yours: do not wait for it or ask again, and go on with what does not depend on it.".to_string()
+    } else {
+        String::new()
+    };
     let checked = async {
         let (caller, workspace, member_id, group) =
             match calling_member(host, scope, "team_send").await? {
@@ -1006,6 +1012,20 @@ async fn send<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Send) ->
             return Ok(Some(refusal));
         }
         let reach = reach_of(&workspace.doc, &group, &member_id);
+        if input.ask.is_some() && !reach.is_manager() {
+            return Ok(Some(reach.user_refusal()));
+        }
+        // A member called "user" from before the name was taken: the manager may mean the user.
+        let mut names = reach.members.iter().map(|(_, name)| *name);
+        if reach.is_manager()
+            && let Some(name) = names.find(|name| js_trim(name).eq_ignore_ascii_case(USER))
+            && !mentioned_names(&input.message, &[name]).is_empty()
+        {
+            told = format!(
+                " @{} is a member of this team, so that went to the member; use `ask` to reach the user.",
+                js_trim(name)
+            );
+        }
         if let Some(refusal) = reach.refusal(&input.message, &given) {
             return Ok(Some(refusal));
         }
@@ -1032,13 +1052,13 @@ async fn send<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Send) ->
         let names: Vec<&str> = tasks.iter().map(|(to, _)| to.as_str()).collect();
         return Ok(json!({
             "message": format!(
-                "Posted when your turn ends; {} each get their line as a task, with the rest of the message as its brief, and report back to you when done. End your turn unless you have something else for the user.",
+                "Posted when your turn ends; {} each get their line as a task, with the rest of the message as its brief, and report back to you when done. End your turn unless you have something else for the user.{told}",
                 names.join(", ")
             ),
         }));
     }
     Ok(json!({
-        "message": "Posted to the team chat when your turn ends; every member you mentioned is told. End your turn unless you have more to do.",
+        "message": format!("Posted to the team chat when your turn ends; every member you mentioned is told. End your turn unless you have more to do.{told}"),
     }))
 }
 
@@ -1387,6 +1407,17 @@ struct Send {
     /// Read by the team chat.
     #[serde(default, deserialize_with = "present", rename = "worktree")]
     _worktree: Option<bool>,
+    /// Posted by the team chat.
+    #[serde(default, deserialize_with = "present")]
+    ask: Option<Question>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Question {
+    question: String,
+    #[serde(default, deserialize_with = "present")]
+    options: Option<Vec<String>>,
 }
 
 impl Checked for Send {
@@ -1398,6 +1429,12 @@ impl Checked for Send {
                     && tasks
                         .iter()
                         .all(|entry| card(entry.card) && text(&entry.to, 200))
+            })
+            && self.ask.as_ref().is_none_or(|ask| {
+                text(&ask.question, 1_000)
+                    && (ask.options.as_ref()).is_none_or(|options| {
+                        items(options, 4) && options.iter().all(|option| text(option, 200))
+                    })
             })
     }
 }

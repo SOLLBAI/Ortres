@@ -12,7 +12,7 @@ use super::super::strings::with;
 use super::super::workspace::Workspace;
 use super::super::workspace::document::{some_text, text};
 use super::super::workspace::form::merge;
-use super::super::workspace::team_form::{Entry, entry_values, is_taken};
+use super::super::workspace::team_form::{Entry, entry_values, is_taken, taken_words};
 use super::strings as s;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, Dialog, DialogPanel};
@@ -93,6 +93,7 @@ impl MemberDialog {
         let theme = Theme::installed(cx).clone();
         let narrow = frame::is_narrow(window);
         let taken = self.name_taken();
+        let why = taken_words(text(&self.changed, "name"));
         self.fields.update(cx, |fields, cx| {
             let values = fields.values();
             let name = some_text(values, "name")
@@ -146,7 +147,7 @@ impl MemberDialog {
                     narrow,
                     [
                         field(f::NAME, None, line, &theme)
-                            .when(taken, |this| this.child(problem(f::NAME_TAKEN, &theme)))
+                            .when(taken, |this| this.child(problem(why, &theme)))
                             .into_any_element(),
                         labelled(f::JOB_TITLE, Some(s::SHOWN_UNDER_NAME), job, cx),
                     ],

@@ -381,6 +381,25 @@ impl Task {
     }
 }
 
+/// A question of the team's manager to the user.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Ask {
+    pub question: String,
+    /// Answers the user can pick; any other can be written.
+    pub options: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub dismissed: bool,
+}
+
+impl Ask {
+    pub fn is_open(&self) -> bool {
+        self.answer.is_none() && !self.dismissed
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Message {
@@ -410,11 +429,21 @@ pub struct Message {
     pub rule_was: Option<String>,
     #[serde(skip_serializing_if = "is_false")]
     pub pending: bool,
+    /// The manager wrote it to the user.
+    #[serde(skip_serializing_if = "is_false")]
+    pub for_user: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ask: Option<Ask>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
 
 impl Message {
+    /// What it still asks the user.
+    pub fn open_question(&self) -> Option<&Ask> {
+        self.ask.as_ref().filter(|ask| ask.is_open())
+    }
+
     /// A line the app itself writes in a team's chat.
     pub fn note(id: String, text: String, at: &str) -> Self {
         Self {

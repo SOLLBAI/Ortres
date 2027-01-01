@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
 
+use super::mentions::USER;
 use super::stamp::Stamp;
 use super::state::{Agent, Edge, NO_ACTIVE_TASK, State};
 use crate::js_text::js_trim;
@@ -82,7 +83,11 @@ fn new_member(name: &str, color: usize, at: &str, id: String) -> Agent {
     });
     Agent {
         id,
-        name: if name.is_empty() { "New Agent" } else { name }.into(),
+        name: match name {
+            "" => "New Agent".into(),
+            name if name.eq_ignore_ascii_case(USER) => format!("{name} 2"),
+            name => name.into(),
+        },
         role: "Member".into(),
         status: "idle".into(),
         progress: json!(0),

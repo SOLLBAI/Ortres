@@ -24,7 +24,7 @@ use crate::shell::navigate;
 use crate::theme::Theme;
 use crate::ui::markdown::links::MarkdownLinkKind;
 use crate::ui::markdown::{MarkdownOptions, markdown_view};
-use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
+use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize};
 
 fn time_of(message: &Value) -> String {
     date_parse(text(message, "at"))
@@ -590,6 +590,12 @@ impl Chat {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .child(name.to_owned()),
                             )
+                            .children(flag(message, "forUser").then(|| {
+                                div()
+                                    .flex_none()
+                                    .text_color(theme.colors.info_foreground)
+                                    .child(s::SPEAKS_TO_YOU)
+                            }))
                             .children(recipient.map(|to| {
                                 div()
                                     .flex_none()
@@ -619,11 +625,99 @@ impl Chat {
                                 options,
                             )),
                     )
+                    .children(self.question(message, theme, cx))
                     .child(under(time_of(message), theme).pl_1())
                     .children(applied)
                     .children(apply),
             )
             .into_any_element()
+    }
+
+    /// What the manager asks the user, with the answers it suggests; what came of it after that.
+    fn question(&self, message: &Value, theme: &Theme, cx: &Context<Self>) -> Option<Div> {
+        let ask = message.get("ask").filter(|ask| ask.is_object())?;
+        let id = text(message, "id").to_owned();
+        let card = div()
+            .mt_1()
+            .rounded(theme.sizes.radius_xl)
+            .border_1()
+            .p_3()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .text_xs();
+        let asked = div().child(text(ask, "question").to_owned());
+        let quiet = theme.colors.muted_foreground;
+        if !document::is_asking(message) {
+            let result = match some_text(ask, "answer") {
+                Some(answer) => with(s::YOU_ANSWERED, "answer", answer),
+                None => s::YOU_DISMISSED.to_owned(),
+            };
+            let result = div().text_color(quiet).child(result);
+            let card = card.border_color(theme.colors.border);
+            return Some(card.child(asked).child(result));
+        }
+        let title = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .text_size(theme.typography.text_2xs)
+            .font_weight(FontWeight::MEDIUM)
+            .child(
+                Icon::new(IconName::CircleQuestionMark)
+                    .size(px(14.))
+                    .flex_none()
+                    .text_color(theme.colors.warning),
+            )
+            .child(s::ASKS_YOU);
+        let card = card
+            .border_color(theme.colors.warning.opacity(0.4))
+            .bg(theme.colors.warning.opacity(0.08))
+            .child(title)
+            .child(asked);
+        let typed = self.answers.get(&id);
+        let Some(typed) = typed.filter(|_| self.workspace.read(cx).can_edit()) else {
+            return Some(card);
+        };
+        let options = document::list(ask, "options")
+            .iter()
+            .filter_map(Value::as_str);
+        let options = options.enumerate().map(|(at, option)| {
+            let (id, answer) = (id.clone(), option.to_owned());
+            Button::new(SharedString::from(format!("chat-option-{id}-{at}")))
+                .label(answer.clone())
+                .variant(ButtonVariant::Outline)
+                .size(ButtonSize::Xs)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.answer_question(&id, Some(&answer), cx);
+                }))
+        });
+        let options = div().flex().flex_wrap().gap_1().children(options);
+        let field = InputField::new(format!("chat-answer-{id}"), typed.input.clone())
+            .size(InputSize::Sm)
+            .aria_label(s::WRITE_AN_ANSWER);
+        let is_blank = typed.input.read(cx).value().trim().is_empty();
+        let (sent, dismissed) = (id.clone(), id.clone());
+        let send = Button::new(SharedString::from(format!("chat-send-answer-{id}")))
+            .label(s::ANSWER)
+            .size(ButtonSize::Xs)
+            .disabled(is_blank)
+            .on_click(cx.listener(move |this, _, _, cx| this.send_answer(&sent, cx)));
+        let dismiss = Button::new(SharedString::from(format!("chat-dismiss-{id}")))
+            .label(s::DISMISS)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Xs)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.answer_question(&dismissed, None, cx);
+            }));
+        let row = div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(div().flex_1().min_w_0().child(field))
+            .child(send)
+            .child(dismiss);
+        Some(card.child(options).child(row))
     }
 
     /// Puts the workflow of an answer on the team.

@@ -110,6 +110,56 @@ impl Runtime {
         });
     }
 
+    /// The user answers a question of the manager, which starts its next turn with it; `None`
+    /// dismisses the question, and the manager hears that too.
+    pub fn answer_question(
+        &self,
+        group_id: &str,
+        message_id: &str,
+        answer: Option<&str>,
+        now: i64,
+    ) {
+        self.at(now, |this| {
+            let mut asked = None;
+            this.change_if(|state, _| {
+                let manager = state
+                    .group(group_id)
+                    .and_then(|group| group.deputy_id.clone());
+                let mut log = state.log_mut(group_id).iter_mut();
+                let Some(message) = log.find(|message| message.id == message_id) else {
+                    return false;
+                };
+                let sender = message.sender_id.clone();
+                let Some(ask) = message.ask.as_mut().filter(|ask| ask.is_open()) else {
+                    return false;
+                };
+                ask.answer = answer.map(str::to_owned);
+                ask.dismissed = answer.is_none();
+                asked = manager.or(sender).map(|to| (to, ask.question.clone()));
+                true
+            });
+            let Some((agent_id, question)) = asked else {
+                return;
+            };
+            this.send(Outgoing {
+                group_id: group_id.into(),
+                agent_id,
+                text: answer.map_or_else(
+                    || {
+                        format!(
+                            "[The user dismissed your question \"{question}\" without an answer. Decide it yourself if that is safe; otherwise leave out what depends on it and say so. Do not ask it again.]"
+                        )
+                    },
+                    str::to_owned,
+                ),
+                hidden: answer.is_none(),
+                answers_message_id: answer.map(|_| message_id.to_owned()),
+                ..Outgoing::default()
+            });
+            this.release_team(group_id);
+        });
+    }
+
     /// Settles a run that waits for Continue as stopped, with what it did.
     fn end_held(&self, request_id: &str) {
         let held = self.read(|state| state.request(request_id)?.interrupted.clone());

@@ -24298,7 +24298,7 @@
     {
       "name": "team_send",
       "enabledWhen": "hiddenOutsideTeams",
-      "description": "In an agent team chat, post a message to the team chat, like a person in a group chat. Write @name (exactly as in the roster) for each member who should get it; each one mentioned is told, a free one right away and a busy one with its next turn. You may mention only members linked to you in the team's workflow, the manager and whoever gave you your task, and hand work only along a link that leads to the member (the manager may reach anyone, and mention @all). A call that names anyone else, or a member that does not exist, is refused at once with the names you can use, and nothing of it is posted: send it again to one of them. Set `reply` to the id of the message you answer (shown as `#m…` in front of messages you receive) to quote it; leave it out for a new message. Send results, questions and blockers with it; no greetings or acknowledgements. Only what you send with it reaches the team chat, except the answer to a task handed to you: when you send nothing about it, your last message goes to whoever asked. It is also how work is handed out: a line `@name: what to do` gives that member a task, with the rest of the message as the brief they share, and `tasks` hands out board cards by number. One task per member at a time: never name a member twice, or one still working on a task; such a call is refused. Each member's reply comes back to you when its task is done, so you can hand out the next one then. A manager with more than one piece of work puts all of it in To do first with team_queue_add, then hands the cards out with `tasks`. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say why. Never hand the same check to several members to wait for or watch something. Outside a team chat it does nothing.",
+      "description": "In an agent team chat, post a message to the team chat, like a person in a group chat. Write @name (exactly as in the roster) for each member who should get it; each one mentioned is told, a free one right away and a busy one with its next turn. You may mention only members linked to you in the team's workflow, the manager and whoever gave you your task, and hand work only along a link that leads to the member (the manager may reach anyone, and mention @all). A call that names anyone else, or a member that does not exist, is refused at once with the names you can use, and nothing of it is posted: send it again to one of them. Set `reply` to the id of the message you answer (shown as `#m…` in front of messages you receive) to quote it; leave it out for a new message. Send results, questions and blockers with it; no greetings or acknowledgements. Only what you send with it reaches the team chat, except the answer to a task handed to you: when you send nothing about it, your last message goes to whoever asked. It is also how work is handed out: a line `@name: what to do` gives that member a task, with the rest of the message as the brief they share, and `tasks` hands out board cards by number. One task per member at a time: never name a member twice, or one still working on a task; such a call is refused. Each member's reply comes back to you when its task is done, so you can hand out the next one then. A manager with more than one piece of work puts all of it in To do first with team_queue_add, then hands the cards out with `tasks`. Give each piece of work to one member; that is the normal case. Give the same work to several members only when the user asks for it, or when independent results really help (a hard problem where you will compare attempts and keep the best, or a second independent review of a risky change), and say why. Never hand the same check to several members to wait for or watch something. For the team manager only: `@user` in the message notifies the user, and `ask` puts a question to them, for a decision that is theirs and not for a small technical choice; its answer starts a new turn of the manager. Everyone else sends questions to the manager. Outside a team chat it does nothing.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -24344,6 +24344,32 @@
           "worktree": {
             "type": "boolean",
             "description": "For every task this message hands out. Where the member works, in a git project: false in the project folder, for work that changes no files, such as a review, a question or research; true in a git worktree of its own, for code changes on a branch of their own or work that must check out another branch. Left out, a member gets a worktree of its own so code changes never run in the project folder; the manager follows the team's setting. Work that needs both kinds goes in two team_send calls."
+          },
+          "ask": {
+            "type": "object",
+            "properties": {
+              "question": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000,
+                "description": "The one question, clear without reading the chat."
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200
+                },
+                "minItems": 1,
+                "maxItems": 4,
+                "description": "Answers the user can pick. They can also write their own."
+              }
+            },
+            "required": [
+              "question"
+            ],
+            "description": "For the team manager only: a question to the user that waits for an answer. Put the background and what you recommend in `message`."
           }
         },
         "required": [

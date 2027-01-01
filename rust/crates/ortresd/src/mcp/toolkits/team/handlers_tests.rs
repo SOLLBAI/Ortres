@@ -757,6 +757,35 @@ async fn team_send_posts_a_message_and_refuses_a_reply_to_a_message_it_cannot_fi
 }
 
 #[tokio::test]
+async fn only_the_manager_asks_the_user() {
+    let harness = harness(&doc());
+    let ask = json!({
+        "message": "I recommend the first.",
+        "ask": { "question": "Which one?", "options": ["One", "Two"] },
+    });
+    has(
+        &harness.call("team_send", ask.clone()).await,
+        "The user is asked",
+    );
+    has(
+        &harness
+            .call("team_send", json!({ "message": "@user: it is live" }))
+            .await,
+        "Posted to the team chat",
+    );
+    for message in [ask, json!({ "message": "@user which one?" })] {
+        let error = harness
+            .call_as("team_send", message, WORKER_THREAD_ID)
+            .await;
+        refused(&error, "invalid_request");
+        has(
+            &error,
+            "only the team manager can write to the user. Send your question to @Manager.",
+        );
+    }
+}
+
+#[tokio::test]
 async fn team_send_hands_out_name_lines_one_task_per_member() {
     let harness = harness(&doc());
     let sent = harness

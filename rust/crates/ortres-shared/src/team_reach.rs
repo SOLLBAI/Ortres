@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use crate::js_text::js_trim;
-use crate::team_runtime::mentions::mentioned_names;
+use crate::team_runtime::mentions::{mentioned_names, mentions_user};
 use crate::team_runtime::text::{at_names, plain_name};
 use crate::team_work::team_send_lines;
 
@@ -95,9 +95,23 @@ impl<'a> Reach<'a> {
         }
     }
 
+    /// What a member hears that writes to the user.
+    pub fn user_refusal(&self) -> String {
+        let manager = self.manager.map(|id| js_trim(self.name_of(id)));
+        match manager {
+            Some(manager) => format!(
+                "Not sent: only the team manager can write to the user. Send your question to @{manager}."
+            ),
+            None => "Not sent: only a team manager can write to the user, and this team has none. Put your question in your answer.".into(),
+        }
+    }
+
     /// Why a `team_send` with this message and these members for its board cards does not go out.
     pub fn refusal(&self, message: &str, cards: &[(u64, &str)]) -> Option<String> {
         let roster: Vec<&str> = self.members.iter().map(|(_, name)| *name).collect();
+        if !self.is_manager() && mentions_user(message, &roster) {
+            return Some(self.user_refusal());
+        }
         let sent = team_send_lines(message, cards, &roster);
         let again = "Nothing was posted; send it again to one of them.";
         let mut unknown: Vec<&str> = Vec::new();
@@ -243,6 +257,23 @@ mod tests {
         assert!(reach().refusal(both, &[]).is_some());
         assert!(reach().refusal("Go.", &[(5, "Kilo Code 2")]).is_some());
         assert_eq!(reach().refusal("Go.", &[(5, "@kilo code 3")]), None);
+    }
+
+    #[test]
+    fn only_the_manager_writes_to_the_user() {
+        let refused = "Not sent: only the team manager can write to the user. Send your question to @Manager.";
+        for message in ["@user which branch?", "@User: which branch?"] {
+            assert_eq!(reach().refusal(message, &[]).as_deref(), Some(refused));
+        }
+        assert_eq!(reach().refusal("Set `@user` in the config", &[]), None);
+        let mut reach = reach();
+        reach.member = "m";
+        assert_eq!(reach.refusal("@user: which branch?", &[]), None);
+        // A member that already has the name keeps it.
+        reach.member = "a";
+        reach.members.push(("u", "User"));
+        reach.links.push(link("a", "u"));
+        assert_eq!(reach.refusal("@user: test it", &[]), None);
     }
 
     #[test]

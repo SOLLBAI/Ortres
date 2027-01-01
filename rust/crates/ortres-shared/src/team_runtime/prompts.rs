@@ -218,7 +218,13 @@ fn snapshot(state: &State, turn: &TeamTurn) -> Snapshot {
             String::new()
         },
         tasks: if sees_all {
-            open_tasks(turn, &everyone, &team_tasks, is_deputy)
+            let tasks = open_tasks(turn, &everyone, &team_tasks, is_deputy);
+            let questions = if is_deputy {
+                open_questions(state, group)
+            } else {
+                String::new()
+            };
+            join_parts([tasks, questions], "\n\n")
         } else {
             String::new()
         },
@@ -290,6 +296,25 @@ fn open_tasks(turn: &TeamTurn, everyone: &[&Agent], tasks: &[&Task], is_deputy: 
     format!("Open team tasks:\n{}", lines.join("\n"))
 }
 
+/// What the manager asked the user and has no answer to yet.
+fn open_questions(state: &State, group: &Group) -> String {
+    let log = state.log(&group.id).iter();
+    let lines: Vec<String> = log
+        .filter_map(|message| {
+            let ask = message.open_question()?;
+            Some(format!(
+                "- #{}: {}",
+                team_message_ref(&message.id),
+                ask.question
+            ))
+        })
+        .collect();
+    labelled_unless_empty(
+        "Your questions that the user has not answered yet (do not ask them again):\n",
+        &lines.join("\n"),
+    )
+}
+
 const HAND_OFF: &str = "Hand off with one team_send call listing everything you hand out now, so the members start at the same time: write what the tasks share once (context, rules, how to report), then one `@name: what to do` line per task, with the name as in the roster; each member gets its line with the shared part. One task at a time per member: never two tasks for one member in a call, and nothing for a member still working on one; each reports back when it is done. Without that tool, use a ```tasks block: start each task with an `@name: what to do` line; its details may follow on the lines below, up to the next `@name:` line.";
 
 /// Where a member's finished work goes: its own choice.
@@ -347,6 +372,7 @@ fn team_rules(turn: &TeamTurn, manager: Option<&Agent>, paths: &[String]) -> Str
     if is_deputy {
         lines.push("- When the work has more than one piece, put all of it in To do before you hand anything out: one team_queue_add call, one card per issue, fix or part, never several bundled into one, each with everything a member needs. It answers with the card numbers; then, in the same turn, hand out one card per free member with one team_send `tasks: [{ card: N, to: name }]`. The rest waits in To do. Members get nothing by themselves: each time one reports back you are woken, so give it its next card then, until To do is empty. Change waiting cards with team_queue_edit, team_queue_move (their order) and team_queue_remove.".to_owned());
         lines.push("- Work that is still needed but went wrong (the wrong member, a wrong text, stuck or failing): take the card back with one team_task_return call, which stops the member and can give the card new text, and a place in To do; then hand it out again with team_send. Work nobody should do any more, or the same work given to two: end the run with team_cancel and a one-sentence reason.".to_owned());
+        lines.push("- To tell the user something they should notice, write `@user` in a team_send message. To ask for a decision that is theirs, call team_send with `ask`: one clear question and up to four answers they can pick, with what you recommend in the message. Their answer starts a new turn of yours. Until then handle the replies of members and go on with what does not depend on it. Members bring their questions to you; answer them yourself when you can.".to_owned());
         if turn.git_project {
             lines.push("- Say where each task you hand out or queue runs with `worktree`: `false` for work that changes no files, such as a review, a question or research, so the member works in the project folder; `true` for code changes on a branch of their own, such as work that ends in a pull request, or work that must check out another branch. Left out, the team's setting decides. On team_send it covers every task of that call, so send each kind of work in its own call.".to_owned());
         }

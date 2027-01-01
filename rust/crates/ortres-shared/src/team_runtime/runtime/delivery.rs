@@ -44,6 +44,8 @@ pub(super) struct Outgoing {
     /// A failed request to run again with the same words and task.
     pub retries_request_id: Option<String>,
     pub reports_task_ids: Vec<String>,
+    /// The message with the question of the agent that the user answers.
+    pub answers_message_id: Option<String>,
     /// A fixed id, for a turn that may start only once whichever client asks.
     pub request_id: Option<String>,
 }
@@ -178,6 +180,17 @@ impl Runtime {
             let task = resumable_task(state, &input.agent_id, &input.text);
             task.filter(|_| !automated).map(|task| task.id.clone())
         });
+        let answers_message_id = input.answers_message_id.or_else(|| {
+            self.read(|state| {
+                let asked = retried.as_ref()?.message_id.as_str();
+                let mut log = state.log(&input.group_id).iter();
+                let message = log.find(|message| message.id == asked)?;
+                message
+                    .reply_to_id
+                    .clone()
+                    .filter(|_| message.role == "user")
+            })
+        });
         let resumes_task_id = retried
             .and_then(|request| request.handoff_task_id)
             .or(resumes);
@@ -223,6 +236,7 @@ impl Runtime {
             supersedes_task_id: input.supersedes_task_id,
             resumes_task_id,
             reports_task_ids: input.reports_task_ids,
+            answers_message_id: answers_message_id.clone(),
         };
         if !self.change_if(|state, stamp| start_request(state, request, stamp)) {
             return None;
@@ -236,8 +250,18 @@ impl Runtime {
                 .handoff
                 .as_ref()
                 .and_then(|handoff| Some((state.agent(&handoff.from_agent_id)?, handoff)));
+            let asked = answers_message_id.as_ref().and_then(|id| {
+                let mut log = state.log(&group.as_ref()?.id).iter();
+                log.find(|message| message.id == *id)?.ask.as_ref()
+            });
             let text = from.map_or_else(
-                || input.text.clone(),
+                || match asked {
+                    Some(ask) => format!(
+                        "[The user answers your question \"{}\"]\n{}",
+                        ask.question, input.text
+                    ),
+                    None => input.text.clone(),
+                },
                 |(from, handoff)| {
                     let above = chain_above(state, Some(&handoff.task_id));
                     let mut except: Vec<&str> =

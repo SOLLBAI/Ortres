@@ -8,6 +8,7 @@ use regex::Regex;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value;
 
+use super::state::Ask;
 use crate::js_text::js_trim;
 
 fn or_empty<'de, D: Deserializer<'de>>(value: D) -> Result<String, D::Error> {
@@ -358,6 +359,8 @@ pub struct Send {
     pub tasks: Vec<(u64, String)>,
     /// Where every task it hands out runs; left out, the team's setting decides.
     pub worktree: Option<bool>,
+    /// A question to the user, which only the team's manager can ask.
+    pub ask: Option<Ask>,
 }
 
 /// `runSends`
@@ -388,10 +391,23 @@ fn sent_in<'a>(calls: impl Iterator<Item = (&'static str, &'a Item)>) -> Vec<Sen
                     .filter(|(_, to)| !to.is_empty())
                     .collect(),
                 worktree: input["worktree"].as_bool(),
+                ask: asked(&input["ask"]),
             })
         })
         .collect()
 }
+
+fn asked(input: &Value) -> Option<Ask> {
+    let options = input["options"].as_array().into_iter().flatten();
+    Some(Ask {
+        question: text(&input["question"])?,
+        options: options.filter_map(text).take(MOST_ANSWERS).collect(),
+        ..Ask::default()
+    })
+}
+
+/// How many answers a question to the user suggests.
+const MOST_ANSWERS: usize = 4;
 
 /// A manager's `team_cancel` call: members whose runs it ends, and why.
 #[derive(Clone, Debug, Default, PartialEq)]

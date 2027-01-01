@@ -24,6 +24,12 @@ pub fn flag(value: &Value, key: &str) -> bool {
     value.get(key) == Some(&Value::Bool(true))
 }
 
+/// Whether a message of the manager still waits for the user's answer.
+pub fn is_asking(message: &Value) -> bool {
+    let ask = &message["ask"];
+    ask.is_object() && some_text(ask, "answer").is_none() && !flag(ask, "dismissed")
+}
+
 pub fn number(value: &Value, key: &str) -> f64 {
     value.get(key).and_then(Value::as_f64).unwrap_or_default()
 }

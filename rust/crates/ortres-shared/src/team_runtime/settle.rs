@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::json;
 
 use super::inbox::{open_takeover, reach_of, stopped_work_taken_by};
-use super::mentions::{mentioned_member_ids, mentions_all, starting_name};
+use super::mentions::{mentioned_member_ids, mentions_all, mentions_user, starting_name};
 use super::prompts::applies_workflows;
 use super::recovery::{HELD_STOP_NOTICE, RunFailure, release_backup_model};
 use super::requests::{complete_superseded, stopped_task_ids};
@@ -645,6 +645,8 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
     }
 
     let log = state.log(&request.group_id);
+    let mut names = team.roster();
+    names.push(&sender_name);
     let posts: Vec<Message> = input
         .sends
         .iter()
@@ -658,8 +660,11 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                     find_team_message_by_ref(log.iter().map(|message| message.id.as_str()), reply)
                 })
                 .and_then(|id| log.iter().find(|message| message.id == id));
-            let hidden =
-                shown_as_handoffs(&handouts, &team, index) && !team.reports_up(&send.message);
+            let for_user =
+                is_manager && (send.ask.is_some() || mentions_user(&send.message, &names));
+            let hidden = !for_user
+                && shown_as_handoffs(&handouts, &team, index)
+                && !team.reports_up(&send.message);
             Message {
                 id: stamp.id(),
                 role: "agent".into(),
@@ -669,6 +674,8 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                 recipient_id: answered.and_then(|message| message.sender_id.clone()),
                 reply_to_id: answered.map(|message| message.id.clone()),
                 visibility: Some(if hidden { "session" } else { "group" }.into()),
+                for_user,
+                ask: send.ask.clone().filter(|_| is_manager),
                 ..Message::default()
             }
         })

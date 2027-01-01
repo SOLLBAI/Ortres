@@ -740,7 +740,7 @@ impl Workspace {
                         self.save_error = Some(reason.clone().into());
                         self.save_failed = true;
                     }
-                    Notice::Finished { .. } | Notice::Cleared(_) => return,
+                    Notice::Finished { .. } | Notice::ForUser { .. } | Notice::Cleared(_) => return,
                 }
                 cx.notify();
             }
@@ -907,6 +907,20 @@ impl Workspace {
     /// Sends the messages that wait in a team's chat now.
     pub fn send_now(&mut self, team: &str, cx: &mut Context<Self>) {
         self.act(|teams, now| teams.send_now(team, now), cx);
+    }
+
+    /// Answers a question the manager asked; `None` dismisses it.
+    pub fn answer_question(
+        &mut self,
+        team: &str,
+        message: &str,
+        answer: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
+        self.act(
+            |teams, now| teams.answer_question(team, message, answer, now),
+            cx,
+        );
     }
 
     /// Takes a message back that did not go out yet.
