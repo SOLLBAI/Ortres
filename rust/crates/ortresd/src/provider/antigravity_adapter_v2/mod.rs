@@ -714,9 +714,12 @@ pub fn make_antigravity_acp_adapter_flavor(
     }));
     let attachments_dir = options.attachments_dir.clone();
     flavor.client_file_system = Some(AcpClientFileSystem {
-        read_text_file: Arc::new(move |request, cwd| {
-            let allowed_roots: Vec<String> =
-                cwd.into_iter().chain([attachments_dir.clone()]).collect();
+        read_text_file: Arc::new(move |request, cwd, extra_roots| {
+            let allowed_roots: Vec<String> = cwd
+                .into_iter()
+                .chain(extra_roots)
+                .chain([attachments_dir.clone()])
+                .collect();
             async move {
                 read_antigravity_client_text_file(&allowed_roots, &request).map_err(|error| {
                     request_error(

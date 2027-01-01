@@ -71,9 +71,12 @@ pub struct AcpExtractedPermissionQuestion {
 }
 
 pub struct AcpClientFileSystem {
-    /// `(ReadTextFileRequest, cwd)` to `ReadTextFileResponse`.
+    /// `(ReadTextFileRequest, cwd, extraRoots)`: `extraRoots` are the folders the active policy
+    /// grants besides `cwd`.
     pub read_text_file: Arc<
-        dyn Fn(Value, Option<String>) -> BoxFuture<'static, Result<Value, AcpError>> + Send + Sync,
+        dyn Fn(Value, Option<String>, Vec<String>) -> BoxFuture<'static, Result<Value, AcpError>>
+            + Send
+            + Sync,
     >,
     pub write_text_file: Option<
         Arc<
