@@ -92,7 +92,8 @@ use crate::claude_result::{
     is_claude_task_notification_origin_result, terminal_status_from_result,
 };
 use crate::claude_result_failure::{
-    claude_usage_limit_reset_at, iso_from_epoch_ms, provider_failure_from_result,
+    claude_usage_limit_reset_at, is_claude_credits_required_result, iso_from_epoch_ms,
+    provider_failure_from_result,
 };
 use crate::claude_subagent_text::claude_command_output_text;
 use crate::claude_tool_input::{
@@ -1441,7 +1442,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         };
         let overage_allowed = overage_allowed(info);
         let status = str_field(info, "status");
-        let blocked = status == Some("rejected") && !overage_allowed;
+        let non_resetting = is_claude_non_resetting_rate_limit(info);
+        let blocked = status == Some("rejected") && !overage_allowed && !non_resetting;
         let limit_type = info
             .get("rateLimitType")
             .filter(|value| !value.is_null())
@@ -1466,7 +1468,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .filter(|value| !value.is_null())
                     .map_or_else(|| "unknown".to_owned(), js_string)
             );
-            if context.announced_usage_limits.insert(limit_key.clone()) {
+            // Claude Code names the window or overage state of a plan limit. Without either, the
+            // frame can be a credits error or a brief API limit, and neither pauses the turn.
+            let plan_limit =
+                info.get("rateLimitType").is_some() || info.get("overageStatus").is_some();
+            if plan_limit && context.announced_usage_limits.insert(limit_key.clone()) {
                 let now = self.host.now_ms();
                 let names = self.host.overage_included_limit_name();
                 let notice = describe_claude_usage_limit(info, now, names.as_deref());
@@ -1655,16 +1661,21 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             });
         if error == Some("rate_limit")
             && let Some(info) = blocked_assistant_rate_limit(message)
-            && !overage_allowed(info)
         {
-            context.latest_assistant_rate_limit = Some(AssistantRateLimit {
-                limit_type: Some(
-                    str_field(info, "rateLimitType")
-                        .unwrap_or("unknown")
-                        .to_owned(),
-                ),
-                reset_at: claude_usage_limit_reset_at(info.get("resetsAt").unwrap_or(&Value::Null)),
-            });
+            if is_claude_non_resetting_rate_limit(info) {
+                context.latest_assistant_rate_limit = None;
+            } else if !overage_allowed(info) {
+                context.latest_assistant_rate_limit = Some(AssistantRateLimit {
+                    limit_type: Some(
+                        str_field(info, "rateLimitType")
+                            .unwrap_or("unknown")
+                            .to_owned(),
+                    ),
+                    reset_at: claude_usage_limit_reset_at(
+                        info.get("resetsAt").unwrap_or(&Value::Null),
+                    ),
+                });
+            }
         }
         if error == Some("authentication_failed") {
             context.authentication_failure_message = Some(claude_signed_out_message(
@@ -2366,7 +2377,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let subtype = str_field(message, "subtype");
         let api_error_status = message.get("api_error_status").and_then(Value::as_f64);
         let terminal_reason = str_field(message, "terminal_reason");
-        let usage_limited = context.authentication_failure_message.is_none()
+        let credits_required = is_claude_credits_required_result(message);
+        let usage_limited = !credits_required
+            && context.authentication_failure_message.is_none()
             && (!context.rejected_rate_limit_types.is_empty()
                 || context.latest_assistant_rate_limit.is_some())
             && (subtype != Some("success")
@@ -2374,7 +2387,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             && terminal_reason
                 .is_none_or(|reason| reason == "api_error" || reason == "blocking_limit");
         let permission_denied = subtype == Some("success") && api_error_status == Some(403.0);
-        let failure_hint: Option<String> = if permission_denied {
+        let show_result_text =
+            permission_denied || (credits_required && subtype == Some("success"));
+        let failure_hint: Option<String> = if show_result_text {
             message
                 .get("result")
                 .and_then(Value::as_str)
@@ -2935,6 +2950,22 @@ fn overage_allowed(info: &Value) -> bool {
         || info.get("overageInUse") == Some(&Value::Bool(true))
 }
 
+/// A rejected frame that a settings change, not waiting, resolves.
+fn is_claude_non_resetting_rate_limit(info: &Value) -> bool {
+    if str_field(info, "errorCode") == Some("credits_required") {
+        return true;
+    }
+    if str_field(info, "rateLimitType") != Some("overage") {
+        return false;
+    }
+    str_field(info, "overageDisabledReason").is_some_and(|reason| {
+        reason == "overage_not_provisioned"
+            || reason == "no_limits_configured"
+            || reason.ends_with("_disabled")
+            || reason.ends_with("_zero_credit_limit")
+    })
+}
+
 /// `isClaudeBlockedAssistantRateLimit`: the `rate_limit_info` of a blocked assistant response.
 fn blocked_assistant_rate_limit(message: &Value) -> Option<&Value> {
     let info = message.get("api_error_params")?.get("rate_limit_info")?;
@@ -2944,6 +2975,8 @@ fn blocked_assistant_rate_limit(message: &Value) -> Option<&Value> {
     let optional_string = |key: &str| info.get(key).is_none_or(Value::is_string);
     let optional_bool = |key: &str| info.get(key).is_none_or(Value::is_boolean);
     (optional_string("overageStatus")
+        && optional_string("errorCode")
+        && optional_string("overageDisabledReason")
         && optional_bool("isUsingOverage")
         && optional_bool("overageInUse"))
     .then_some(info)
