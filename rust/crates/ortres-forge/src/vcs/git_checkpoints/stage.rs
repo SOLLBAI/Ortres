@@ -404,7 +404,10 @@ impl Capture<'_> {
         .into_iter()
         .chain(exclusions.iter().copied())
         .collect();
-        let ignored = self.execute(self.on_user_index(&ls_args)).await?;
+        let ignored = self
+            .checkpoints
+            .execute(self.on_user_index(&ls_args))
+            .await?;
         if ignored.stdout.is_empty() {
             return Ok(());
         }
@@ -431,7 +434,10 @@ impl Capture<'_> {
         .into_iter()
         .chain(exclusions.iter().copied())
         .collect();
-        let additions = self.execute(self.on_user_index(&diff_args)).await?;
+        let additions = self
+            .checkpoints
+            .execute(self.on_user_index(&diff_args))
+            .await?;
         let kept: String = (additions.text().lines())
             .filter(|line| {
                 line.split_once('\t')

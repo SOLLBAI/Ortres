@@ -94,7 +94,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             let questions = form
                 .questions
                 .iter()
-                .map(|question| serde_json::to_value(question))
+                .map(serde_json::to_value)
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|error| protocol(error.to_string()))?;
             if self.holds_frames_for_echo() {
