@@ -1158,8 +1158,7 @@ impl Render for Overview {
                 .child(self.agent_body(agent, &theme, cx));
         }
         div()
-            .w(px(300.))
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
             .border_l_1()

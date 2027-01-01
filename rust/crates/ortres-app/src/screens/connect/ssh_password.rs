@@ -11,7 +11,8 @@ use super::strings as copy;
 use crate::live::ssh::Prompt;
 use crate::theme::Theme;
 use crate::ui::dialog::open_with_content;
-use crate::ui::{Button, ButtonSize, ButtonVariant, InputField, input_state};
+use crate::ui::input::input_state;
+use crate::ui::{Button, ButtonSize, ButtonVariant, InputField};
 
 /// `DEFAULT_SSH_PASSWORD_PROMPT_TIMEOUT_MS`
 const LASTS: Duration = Duration::from_secs(180);

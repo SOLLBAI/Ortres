@@ -124,7 +124,7 @@ impl Watched {
         let (workspace, agent) = (workspace.clone(), agent.to_owned());
         let watched = context.clone();
         Self {
-            timeline: timeline::part(&context, window, cx),
+            timeline: Some(timeline::wide(&context, window, cx)),
             requests: cx.new(|cx| MemberRequests::new(workspace, watched, agent, window, cx)),
             thread,
         }
@@ -348,6 +348,7 @@ impl MemberSession {
             div()
                 .id("session-backup")
                 .aria_label(detail)
+                .min_w_0()
                 .max_w(px(224.))
                 .truncate()
                 .rounded(theme.sizes.radius_sm)
@@ -359,9 +360,10 @@ impl MemberSession {
                 .text_color(theme.colors.warning)
                 .child(format!("{} · {backup}", s::BACKUP))
         });
+        // As high with its buttons as without, so that the messages above do not move.
         div()
+            .h(px(24.))
             .flex()
-            .flex_wrap()
             .items_center()
             .gap_2()
             .min_w_0()
@@ -423,7 +425,7 @@ impl MemberSession {
                 .items_center()
                 .gap_2()
                 .child(Icon::new(icon).size(px(14.)).flex_none())
-                .child(div().flex_1().min_w_0().child(words))
+                .child(div().flex_1().min_w_0().truncate().child(words))
         };
         let dashed = || {
             div()
@@ -444,11 +446,9 @@ impl MemberSession {
             div()
                 .flex_none()
                 .w_full()
-                .flex()
-                .justify_center()
-                .px_3()
+                .px(theme.sizes.workspace_gutter_sm)
                 .pb_3()
-                .child(content.w_full().max_w(theme.sizes.chat_content_max_width))
+                .child(content.w_full())
         };
         let name = text(agent, "name");
         let past = past_sessions(agent)
@@ -505,6 +505,7 @@ impl MemberSession {
                     dashed()
                         .child(
                             note(IconName::Eye, s::ONLY_WATCHED.to_owned())
+                                .h(px(24.))
                                 .children(stop)
                                 .child(
                                     Button::new("session-team-chat")
