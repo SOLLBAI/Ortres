@@ -1086,6 +1086,64 @@ async fn reports_why_native_usage_is_missing() {
 }
 
 #[test]
+fn reads_allowed_sandbox_modes_as_supported_runtime_modes() {
+    let supported = |value: Value| codex_supported_runtime_modes(Some(&value));
+    assert_eq!(
+        supported(json!({ "requirements": {
+            "allowedSandboxModes": ["read-only", "workspace-write"],
+        } })),
+        Some(vec!["approval-required", "auto-accept-edits", "auto"])
+    );
+    assert_eq!(
+        supported(json!({ "requirements": {
+            "allowedSandboxModes": ["workspace-write"],
+        } })),
+        Some(vec!["auto-accept-edits", "auto"])
+    );
+    assert_eq!(
+        supported(json!({ "requirements": {
+            "allowedSandboxModes": ["read-only", "workspace-write", "danger-full-access"],
+        } })),
+        Some(vec![
+            "approval-required",
+            "auto-accept-edits",
+            "auto",
+            "full-access"
+        ])
+    );
+    for unconstrained in [
+        json!({ "requirements": { "allowedSandboxModes": ["read-only"] } }),
+        json!({ "requirements": { "allowedSandboxModes": ["workspace-write"] } }),
+        json!({ "requirements": { "allowedSandboxModes": ["danger-full-access"] } }),
+    ] {
+        assert!(supported(unconstrained).is_some());
+    }
+    for unread in [
+        json!({}),
+        json!({ "requirements": null }),
+        json!({ "requirements": {} }),
+        json!({ "requirements": { "allowedSandboxModes": [] } }),
+        json!({ "requirements": { "allowedSandboxModes": ["other"] } }),
+    ] {
+        assert_eq!(supported(unread), None);
+    }
+    assert_eq!(codex_supported_runtime_modes(None), None);
+}
+
+#[tokio::test]
+async fn a_restricted_codex_provider_reports_supported_runtime_modes() {
+    let snapshot = CodexAppServerProviderSnapshot {
+        supported_runtime_modes: Some(vec!["approval-required", "auto-accept-edits", "auto"]),
+        ..probe_snapshot()
+    };
+    let status = check(&settings(json!({})), snapshot).await;
+    assert_eq!(
+        status["supportedRuntimeModes"],
+        json!(["approval-required", "auto-accept-edits", "auto"])
+    );
+}
+
+#[test]
 fn a_configured_service_tier_becomes_the_default() {
     let models = || {
         vec![
@@ -1191,6 +1249,22 @@ async fn a_signed_out_app_server_is_asked_nothing_more() {
     assert_eq!(snapshot.models, Some(Vec::new()));
     assert_eq!(snapshot.version.as_deref(), Some("0.167.0"));
     assert_eq!(*asked.lock().unwrap(), ["initialize", "account/read"]);
+}
+
+#[tokio::test]
+async fn reads_managed_requirements_for_supported_runtime_modes() {
+    let mut results = chatgpt_answers("/codex-home");
+    results["configRequirements/read"] = json!({ "requirements": {
+        "allowedSandboxModes": ["read-only", "workspace-write"],
+    } });
+    let services = harness(fake_app_servers(answers(results)).0, output("", 0)).services;
+    let snapshot = probe_codex_app_server_provider(&services, &probe_input())
+        .await
+        .unwrap();
+    assert_eq!(
+        snapshot.supported_runtime_modes,
+        Some(vec!["approval-required", "auto-accept-edits", "auto"])
+    );
 }
 
 #[tokio::test]
