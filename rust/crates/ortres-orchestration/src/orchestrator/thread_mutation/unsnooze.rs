@@ -12,8 +12,12 @@ impl Orchestrator {
     ) -> Dispatched {
         refuse_archived(command, thread)?;
         let now = self.now();
-        let mut updated = spread(thread, json!({"snoozedUntil": null, "snoozedAt": null}));
-        if !thread["snoozedUntil"].is_null() {
+        let woke = is_snoozed(thread);
+        let mut updated = spread(
+            thread,
+            woke_snooze(thread, json!({"snoozedUntil": null, "snoozedAt": null})),
+        );
+        if woke {
             updated = spread(&updated, json!({"lastSnoozeWakeAt": now, "updatedAt": now}));
         }
         self.emit_updated_thread(

@@ -652,6 +652,9 @@ pub fn thread_shell_from_projection(
     ] {
         put(key, field(key));
     }
+    if let Some(flag) = thread.get("snoozedIndefinitely") {
+        put("snoozedIndefinitely", flag.clone());
+    }
     if let Some(tags) = thread["tags"].as_array()
         && !tags.is_empty()
     {

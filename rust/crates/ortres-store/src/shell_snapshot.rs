@@ -557,6 +557,9 @@ fn shell_from_state(
     ] {
         put(key, or_null(key));
     }
+    if let Some(value) = thread.get("snoozedIndefinitely") {
+        put("snoozedIndefinitely", value.clone());
+    }
     if let Some(value) = thread.get("activeOrderKey") {
         put("activeOrderKey", value.clone());
     }

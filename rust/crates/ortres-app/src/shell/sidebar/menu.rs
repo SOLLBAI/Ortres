@@ -123,7 +123,7 @@ pub(super) fn snooze_entries(presets: &[Preset]) -> Vec<Entry> {
         .iter()
         .map(|preset| Entry {
             label: preset.label.clone(),
-            detail: Some(preset.when.clone()),
+            detail: (!preset.when.is_empty()).then(|| preset.when.clone()),
             pick: Some(Pick::Snooze {
                 until_ms: preset.until_ms,
             }),

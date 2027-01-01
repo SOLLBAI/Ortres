@@ -37,11 +37,14 @@ impl Orchestrator {
         // Retire the wake before rewinding the visit, preserving its settlement timer.
         let snoozed_until = text(thread, "snoozedUntil").and_then(date_parse);
         if snoozed_until.is_some() && snoozed_until <= date_parse(&now) {
-            let changes = json!({
-                "snoozedUntil": null,
-                "snoozedAt": null,
-                "lastSnoozeWakeAt": thread["snoozedUntil"],
-            });
+            let changes = woke_snooze(
+                thread,
+                json!({
+                    "snoozedUntil": null,
+                    "snoozedAt": null,
+                    "lastSnoozeWakeAt": thread["snoozedUntil"],
+                }),
+            );
             updated = spread(&updated, changes);
         }
         self.emit_updated_thread(

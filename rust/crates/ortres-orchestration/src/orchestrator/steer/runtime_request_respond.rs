@@ -166,8 +166,11 @@ impl Orchestrator {
                     .get_thread(thread_id)
                     .await
                     .map_err(map_dispatch_error(command))?;
-                if !thread["snoozedUntil"].is_null() {
-                    let awake = json!({"snoozedUntil": null, "snoozedAt": null, "updatedAt": now});
+                if is_snoozed(&thread) {
+                    let awake = woke_snooze(
+                        &thread,
+                        json!({"snoozedUntil": null, "snoozedAt": null, "updatedAt": now}),
+                    );
                     self.emit(
                         events,
                         command,

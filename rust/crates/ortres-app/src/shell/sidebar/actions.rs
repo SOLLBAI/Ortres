@@ -31,6 +31,17 @@ use crate::ui::input::input_state;
 
 const UNDO_TIME: Duration = Duration::from_secs(5);
 
+/// The snooze command for a preset or custom wake time.
+fn snooze_op(until_ms: i64) -> Op {
+    let indefinite = until_ms == snooze::INDEFINITE_UNTIL_MS;
+    let until = if indefinite {
+        snooze::INDEFINITE_UNTIL.to_owned()
+    } else {
+        iso_from_ms(until_ms)
+    };
+    Op::Snooze { until, indefinite }
+}
+
 /// A worktree that goes with its thread, and the project it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Worktree {
@@ -265,14 +276,21 @@ impl SidebarView {
                 return;
             }
             // Threads put away together are no place to move on to.
-            let parked = match pick {
-                Pick::Settle => Some((None, targets.clone())),
-                Pick::Snooze { until_ms } => Some((Some(iso_from_ms(until_ms)), targets.clone())),
-                _ => None,
-            };
-            if let Some((until, targets)) = parked {
-                self.park(&targets, until.as_deref(), window.window_handle(), cx);
-                return;
+            match &pick {
+                Pick::Settle => {
+                    self.park(&targets, None, window.window_handle(), cx);
+                    return;
+                }
+                Pick::Snooze { until_ms } => {
+                    self.park(
+                        &targets,
+                        Some(snooze_op(*until_ms)),
+                        window.window_handle(),
+                        cx,
+                    );
+                    return;
+                }
+                _ => {}
             }
         }
         for id in targets {
@@ -296,7 +314,15 @@ impl SidebarView {
                         this.selected.clear();
                         cx.notify();
                     }
-                    this.park(&targets, Some(&until), handle, cx);
+                    this.park(
+                        &targets,
+                        Some(Op::Snooze {
+                            until: until.clone(),
+                            indefinite: false,
+                        }),
+                        handle,
+                        cx,
+                    );
                 });
             },
             window,
@@ -308,15 +334,13 @@ impl SidebarView {
     fn park(
         &mut self,
         ids: &[String],
-        until: Option<&str>,
+        snooze: Option<Op>,
         window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
         for id in ids {
-            let op = match until {
-                Some(until) => Op::Snooze {
-                    until: until.to_owned(),
-                },
+            let op = match snooze.clone() {
+                Some(op) => op,
                 None if self
                     .thread(id)
                     .is_none_or(|it| it.str("settledOverride") == Some("settled")) =>
@@ -402,8 +426,7 @@ impl SidebarView {
             Pick::Settle => self.send(id, Op::Settle, handle, cx),
             Pick::Unsettle => self.send(id, Op::Unsettle, handle, cx),
             Pick::Snooze { until_ms } => {
-                let until = iso_from_ms(until_ms);
-                self.send(id, Op::Snooze { until }, handle, cx);
+                self.send(id, snooze_op(until_ms), handle, cx);
             }
             Pick::Wake => self.send(id, Op::Unsnooze, handle, cx),
             Pick::Rename => self.start_rename(id, window, cx),

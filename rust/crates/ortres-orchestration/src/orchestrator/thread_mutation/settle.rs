@@ -201,16 +201,19 @@ impl Orchestrator {
         };
         let mut updated = spread(
             thread,
-            json!({
-                "settledOverride": "settled",
-                "settledAt": settled_at,
-                "unsettledAt": null,
-                "pinnedAt": null,
-                "pinOrderKey": null,
-                "activeOrderKey": null,
-                "snoozedUntil": null,
-                "snoozedAt": null,
-            }),
+            woke_snooze(
+                thread,
+                json!({
+                    "settledOverride": "settled",
+                    "settledAt": settled_at,
+                    "unsettledAt": null,
+                    "pinnedAt": null,
+                    "pinOrderKey": null,
+                    "activeOrderKey": null,
+                    "snoozedUntil": null,
+                    "snoozedAt": null,
+                }),
+            ),
         );
         // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
         if !thread["limitRecovery"].is_null() {
@@ -221,7 +224,11 @@ impl Orchestrator {
             let links = links.iter().map(|link| with_pull_request_watch(link, None));
             updated["pullRequests"] = links.collect();
         }
-        if !(already_settled && thread["snoozedUntil"].is_null() && thread["snoozedAt"].is_null()) {
+        if !(already_settled
+            && thread["snoozedUntil"].is_null()
+            && thread["snoozedAt"].is_null()
+            && !snoozed_indefinitely(thread))
+        {
             updated["updatedAt"] = json!(now);
         }
         self.emit_updated_thread(

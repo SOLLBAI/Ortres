@@ -215,6 +215,36 @@ async fn refuses_to_snooze_over_a_pending_approval() {
     );
 }
 
+#[tokio::test]
+async fn snoozes_until_woken_and_wakes_for_attention() {
+    use crate::orchestrator::thread_mutation::snooze::INDEFINITE_SNOOZE_UNTIL;
+    use crate::thread_settlement_service::is_snoozed;
+
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+    let indefinite = on("a", "thread.snooze", json!({"snoozedIndefinitely": true}));
+    world.dispatch(&indefinite).await.unwrap();
+
+    let thread = world.thread("a").await;
+    assert_eq!(thread["snoozedUntil"], INDEFINITE_SNOOZE_UNTIL);
+    assert_eq!(thread["snoozedIndefinitely"], true);
+    assert_eq!(world.shell("a").await.unwrap()["snoozedIndefinitely"], true);
+    assert!(is_snoozed(&thread, 0));
+    let raised = spread(
+        &thread,
+        json!({"pendingRuntimeRequest": {
+            "kind": "command",
+            "createdAt": "9999-01-01T00:00:00.000Z",
+        }}),
+    );
+    assert!(!is_snoozed(&raised, 0));
+
+    world.dispatch(&wake()).await.unwrap();
+    let thread = world.thread("a").await;
+    assert_eq!(thread["snoozedUntil"], Value::Null);
+    assert_eq!(thread["snoozedIndefinitely"], false);
+}
+
 fn pending_approval(now: &str) -> serde_json::Value {
     let request = json!({
         "id": "request:one",

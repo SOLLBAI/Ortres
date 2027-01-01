@@ -106,6 +106,9 @@ pub fn status_label(status: Status, unread: bool) -> Option<(String, Tone)> {
 /// The end of a row: when it wakes, what it is doing, or how old it is.
 pub fn trailing_label(row: &ThreadRow, now_ms: i64) -> (String, Tone) {
     if let Some(wake) = row.wake_ms {
+        if wake >= super::snooze::INDEFINITE_UNTIL_MS {
+            return (strings::INDEFINITE_WAKE.to_owned(), Tone::Info);
+        }
         let minutes = (wake / MINUTE_MS - now_ms / MINUTE_MS).max(1);
         let label = if minutes < 60 {
             format!("{minutes}m")

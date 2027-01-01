@@ -8,8 +8,14 @@ use serde_json::{Value, json};
 use crate::live::commands::{from_local, offset_minutes};
 use crate::screens::snooze::iso_from_ms;
 
+use super::strings;
+
 const MINUTE_MS: i64 = 60_000;
 const DAY_MS: i64 = 24 * 60 * MINUTE_MS;
+
+/// The far-future wake stored for an indefinite snooze, so older clients still see it snoozed.
+pub const INDEFINITE_UNTIL: &str = "9999-12-31T23:59:59.000Z";
+pub const INDEFINITE_UNTIL_MS: i64 = 253_402_300_799_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Preset {
@@ -158,5 +164,10 @@ pub fn presets(config: Option<&Value>, now_ms: i64, twelve_hour: bool) -> Vec<Pr
     presets.sort_by_key(|preset| preset.until_ms / MINUTE_MS);
     let mut seen = HashSet::new();
     presets.retain(|preset| seen.insert(preset.until_ms / MINUTE_MS));
+    presets.push(Preset {
+        label: strings::UNTIL_I_WAKE.to_owned(),
+        when: String::new(),
+        until_ms: INDEFINITE_UNTIL_MS,
+    });
     presets
 }

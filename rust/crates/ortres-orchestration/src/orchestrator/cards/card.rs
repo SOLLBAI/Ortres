@@ -60,10 +60,13 @@ impl Orchestrator {
         thread: &Value,
         now: &str,
     ) {
-        if thread["snoozedUntil"].is_null() {
+        if !is_snoozed(thread) {
             return;
         }
-        let awake = json!({"snoozedUntil": null, "snoozedAt": null, "updatedAt": now});
+        let awake = woke_snooze(
+            thread,
+            json!({"snoozedUntil": null, "snoozedAt": null, "updatedAt": now}),
+        );
         self.emit(
             events,
             command,
