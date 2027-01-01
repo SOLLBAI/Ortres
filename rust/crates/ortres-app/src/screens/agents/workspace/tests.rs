@@ -126,6 +126,38 @@ fn a_deleted_agent_comes_back_with_its_chat_and_under_a_free_name() {
     assert_eq!(text(&list(&doc, "tasks")[0], "agentId"), id);
 }
 
+#[test]
+fn a_restored_member_keeps_what_it_said_in_the_team_chat() {
+    let mut doc = json!({
+        "agents": [{ "id": "a", "name": "Leo", "groupId": "g", "parentId": null }],
+        "groups": [{ "id": "g", "name": "Shop" }], "edges": [], "tasks": [], "groupRequests": [],
+        "messages": { "g": [
+            { "id": "m", "senderId": "a", "text": "Done" },
+            { "id": "n", "recipientId": "a", "text": "Go" },
+        ] },
+        "events": [{ "id": "e", "agentId": "a" }],
+    });
+    edits::delete_agent(&mut doc, "a", &[], &[]);
+    edits::restore_agent(&mut doc, "a");
+    let id = text(&list(&doc, "agents")[0], "id").to_owned();
+    assert_eq!(doc["messages"]["g"][0]["senderId"], id.as_str());
+    assert_eq!(doc["messages"]["g"][1]["recipientId"], id.as_str());
+    assert_eq!(doc["events"][0]["agentId"], id.as_str());
+}
+
+#[test]
+fn an_agent_whose_hour_is_over_does_not_come_back() {
+    let mut doc = json!({
+        "agents": [{ "id": "a", "name": "Leo" }],
+        "groups": [], "edges": [], "tasks": [], "groupRequests": [], "messages": {},
+    });
+    edits::delete_agent(&mut doc, "a", &["t".into()], &[]);
+    edits::end_agent_undo(&mut doc, "a");
+    assert_eq!(edits::restore_agent(&mut doc, "a"), None);
+    assert!(list(&doc, "agents").is_empty());
+    assert_eq!(list(&doc, "deletedAgents").len(), 1);
+}
+
 fn list_mut_agents(doc: &mut Value) -> &mut Vec<Value> {
     document::list_mut(doc, "agents").unwrap()
 }

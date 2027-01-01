@@ -7,11 +7,11 @@ use std::collections::HashSet;
 use serde_json::{Map, Value, json};
 
 use super::document::{
-    NO_ACTIVE_TASK, Status, agent, by_id, flag, group, is_deleted, list, list_mut, manager_id,
-    members, normalized_name, number, some_text, text,
+    NO_ACTIVE_TASK, Status, agent, by_id, deletion_remaining_ms, flag, group, is_deleted, list,
+    list_mut, manager_id, members, normalized_name, number, some_text, text,
 };
 use super::team_form::{agent_names, is_taken, live_agent_names, unique_name};
-use super::{iso_now, new_id};
+use super::{iso_now, new_id, now_ms};
 
 pub fn set_updated(doc: &mut Value) {
     doc["updatedAt"] = json!(iso_now());
@@ -298,7 +298,9 @@ pub fn end_agent_undo(doc: &mut Value, id: &str) {
 /// other copies of the document know the old one as deleted. The answer is the new name when
 /// another agent took its own.
 pub fn restore_agent(doc: &mut Value, id: &str) -> Option<String> {
-    let entry = by_id(list(doc, "deletedAgents"), id)?;
+    // The button can be a moment old, and its chats may be on their way out already.
+    let entry = by_id(list(doc, "deletedAgents"), id)
+        .filter(|entry| deletion_remaining_ms(entry, now_ms()) > 0)?;
     let new = new_id();
     let entry = entry
         .to_string()
@@ -342,9 +344,32 @@ pub fn restore_agent(doc: &mut Value, id: &str) -> Option<String> {
         doc["messages"][&new] = entry["messages"].take();
     }
     retain(doc, "deletedAgents", |entry| text(entry, "id") != id);
+    rename_in_history(doc, id, &new);
     enforce_managers(doc);
     set_updated(doc);
     renamed
+}
+
+/// Points what a team's chat and activity say of an agent at its new id.
+fn rename_in_history(doc: &mut Value, old: &str, new: &str) {
+    let logs = doc.get_mut("messages").and_then(Value::as_object_mut);
+    let said = logs
+        .into_iter()
+        .flat_map(|logs| logs.values_mut())
+        .filter_map(Value::as_array_mut)
+        .flatten();
+    for message in said {
+        for key in ["senderId", "recipientId"] {
+            if text(message, key) == old {
+                message[key] = json!(new);
+            }
+        }
+    }
+    for event in list_mut(doc, "events").into_iter().flatten() {
+        if text(event, "agentId") == old {
+            event["agentId"] = json!(new);
+        }
+    }
 }
 
 /// Whether a member can leave its team now (`agentRemovalBlock`).
