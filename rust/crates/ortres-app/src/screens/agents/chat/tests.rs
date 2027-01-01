@@ -60,6 +60,23 @@ fn log(opened: &Opened, cx: &mut VisualTestContext) -> Vec<Value> {
 }
 
 #[gpui_kit::test]
+fn the_way_to_the_first_message_hides_no_message(cx: &mut TestAppContext) {
+    let (opened, cx) = open(|_| {}, cx);
+    cx.simulate_resize(size(px(600.), px(320.)));
+    for _ in 0..3 {
+        opened.chat.update(cx, |_, cx| cx.notify());
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+    let end = opened.chat.read_with(cx, |chat, _| {
+        let list = &chat.rows.state;
+        assert!(list.max_offset_for_scrollbar().y > px(0.));
+        list.viewport_bounds().bottom()
+    });
+    let button = cx.update(|window, _| window.find("chat-first").bounds());
+    assert!(button.top() >= end, "{button:?} {end:?}");
+}
+
+#[gpui_kit::test]
 fn a_message_waits_for_the_manager(cx: &mut TestAppContext) {
     let (opened, cx) = open(|_| {}, cx);
     write(&opened.chat, "Ship it", cx);

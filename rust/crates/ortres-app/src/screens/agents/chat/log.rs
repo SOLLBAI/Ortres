@@ -84,19 +84,22 @@ impl Chat {
             self.rows.state.clone(),
             cx.processor(|this, index: usize, _, cx| this.row(index, cx)),
         );
-        pane.child(rows.size_full().min_h(crate::ui::LEAST_LIST_HEIGHT))
-            .child(self.jumps(theme, cx))
+        pane.child(rows.w_full().flex_1().min_h(crate::ui::LEAST_LIST_HEIGHT))
+            .children(self.jumps(theme, cx))
     }
 
-    /// To the first message, and back to the latest with a count of the new ones.
-    fn jumps(&self, theme: &Theme, cx: &Context<Self>) -> Div {
+    /// To the first message, and back to the latest with a count of the new ones. They have a line
+    /// of their own below the messages, as they would hide the buttons of a message under them.
+    fn jumps(&self, theme: &Theme, cx: &Context<Self>) -> Option<Div> {
         let state = &self.rows.state;
         let at_top = state.logical_scroll_top().item_ix == 0
             && state.logical_scroll_top().offset_in_item <= px(0.);
         let below = state.max_offset_for_scrollbar().y + state.scroll_px_offset_for_scrollbar().y;
         let at_bottom = state.is_following_tail() || below <= px(1.);
-        let scrolls = state.max_offset_for_scrollbar().y > px(0.);
-        let up = (!at_top && scrolls).then(|| {
+        if state.max_offset_for_scrollbar().y <= px(0.) {
+            return None;
+        }
+        let up = (!at_top).then(|| {
             IconButton::new("chat-first", IconName::ArrowUp)
                 .label(s::TO_FIRST)
                 .variant(ButtonVariant::Glass)
@@ -130,17 +133,18 @@ impl Chat {
                 .on_click(latest)
                 .into_any_element(),
         });
-        div()
-            .absolute()
-            .right_4()
-            .bottom_3()
+        let line = div()
+            .flex_none()
+            .h(px(36.))
+            .px_4()
             .flex()
-            .flex_col()
-            .items_end()
+            .items_center()
+            .justify_end()
             .gap(px(6.))
             .text_color(theme.colors.foreground)
             .children(up)
-            .children(down)
+            .children(down);
+        Some(line)
     }
 
     fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -241,7 +245,8 @@ impl Chat {
             None
         };
         let card = div()
-            .max_w(relative(0.78))
+            // All of them as wide, however long the rule is.
+            .w(relative(0.78))
             .flex()
             .items_center()
             .gap_3()
@@ -260,6 +265,7 @@ impl Chat {
             )
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
                     .child(words::shown_text(text(message, "text")).to_owned()),
             )
