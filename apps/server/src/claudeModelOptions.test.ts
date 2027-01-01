@@ -134,4 +134,10 @@ describe("compileClaudeModelSelection", () => {
       expect(unconfigured.settings).toEqual({});
     },
   );
+
+  it("defaults Opus 4.6 to the 200k context window", () => {
+    expect(compileClaudeModelSelection(selection("claude-opus-4-6", []))).toMatchObject({
+      apiModelId: "claude-opus-4-6",
+    });
+  });
 });

@@ -248,6 +248,19 @@ const INVALID_REMOTE_MANIFESTS: ReadonlyArray<ModelManifest.ModelManifestData> =
   }),
 ];
 
+describe("bundled model manifest", () => {
+  it("defaults Opus 4.6 to the 200k context window", () => {
+    const profile =
+      ModelManifest.BUNDLED_MODEL_MANIFEST.providers?.claudeAgent?.profiles["opus-4-6"];
+    const descriptor = profile?.capabilities?.optionDescriptors?.find(
+      (candidate) => candidate.id === "contextWindow",
+    );
+    const options = descriptor?.type === "select" ? descriptor.options : [];
+    assert.equal(options.find((option) => option.isDefault)?.id, "200k");
+    assert.equal(options.find((option) => option.id === "1m")?.isDefault, undefined);
+  });
+});
+
 const layerHttpClient = (handler: () => Response) =>
   Layer.succeed(
     HttpClient.HttpClient,
