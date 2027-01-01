@@ -688,7 +688,9 @@ fn mouse(window: AnyWindowHandle, at: Point<Pixels>, down: bool, cx: &mut TestAp
 fn a_click_opens_a_step_and_brings_what_it_shows_into_view(cx: &mut TestAppContext) {
     let mut items: Vec<Value> = (0..30).map(message).collect();
     items.push(command("c1"));
-    let (view, window) = open(thread(items), cx);
+    // The step that is the last one is part of the line for what runs now.
+    items.push(message(31));
+    let (view, window) = open(running(items), cx);
     draw(window, cx);
     let at = place(&view, "c1", cx).center();
     mouse(window, at, true, cx);

@@ -196,7 +196,7 @@ impl RenderOnce for Alert {
         if let Some(action) = self.action {
             row = row.child(action);
         }
-        row.into_any_element()
+        row.test_support().into_any_element()
     }
 }
 

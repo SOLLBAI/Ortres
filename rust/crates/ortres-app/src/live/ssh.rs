@@ -215,7 +215,6 @@ async fn ask(prompt: Prompt, cx: &mut AsyncApp) -> Option<String> {
 }
 
 /// Connects a computer, saves it and gives its environment's id. Dropping the task stops it.
-#[must_use]
 pub fn connect<V: 'static>(
     cx: &mut Context<V>,
     target: SshTarget,

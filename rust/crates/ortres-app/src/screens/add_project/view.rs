@@ -347,8 +347,10 @@ impl AddProjectDialog {
                         cx.listener(move |this, _, window, cx| this.pick_machine(at, window, cx)),
                     )
                 })
+                .test_support()
+                .into_any_element()
             });
-        let machines: Vec<Stateful<Div>> = machines.collect();
+        let machines: Vec<AnyElement> = machines.collect();
         let known = machines.len();
         let hosts = self
             .new_hosts(cx)
@@ -374,8 +376,10 @@ impl AddProjectDialog {
                 .border_t_1()
                 .border_color(theme.colors.border)
                 .on_click(cx.listener(move |this, _, window, cx| this.pick_machine(at, window, cx)))
+                .test_support()
+                .into_any_element()
             });
-        let hosts: Vec<Stateful<Div>> = hosts.collect();
+        let hosts: Vec<AnyElement> = hosts.collect();
         // The web's `max-h-80`.
         let list = bordered(theme)
             .id("add-project-machines")
