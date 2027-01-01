@@ -20,6 +20,7 @@ use crate::workspace::workspace_folders::TaskFolder;
 #[derive(Default)]
 struct Fake {
     live: HashSet<String>,
+    settings: ServerSettings,
 }
 
 fn unused<'a, T: Send + 'a>() -> Answer<'a, T> {
@@ -34,7 +35,7 @@ impl StorageCleanupInputs for Fake {
         unused()
     }
     fn get_settings(&self) -> Answer<'_, ServerSettings> {
-        unused()
+        Box::pin(async move { Ok(self.settings.clone()) })
     }
     fn list_shells(&self) -> Answer<'_, Vec<CleanupProject>> {
         unused()
@@ -520,7 +521,7 @@ impl Checkpoints {
     }
 
     async fn clean(&self) {
-        clean_checkpoint_refs(&self.sql, &Fake::default())
+        clean_checkpoint_refs(&self.sql, &Fake::default(), 0)
             .await
             .unwrap();
     }
@@ -704,8 +705,72 @@ async fn a_repository_that_cannot_delete_does_not_stop_the_next() {
         .join(format!("{}.lock", legacy_ref("locked", 0)));
     std::fs::write(&lock, "").unwrap();
 
-    clean_checkpoint_refs(&sql, &Fake::default()).await.unwrap();
+    clean_checkpoint_refs(&sql, &Fake::default(), 0)
+        .await
+        .unwrap();
 
     assert_eq!(list_refs(&locked).await, [legacy_ref("locked", 0)]);
     assert!(list_refs(&open).await.is_empty());
+}
+
+async fn commit_at(repo: &str, seconds: i64) -> String {
+    let date = format!("{seconds} +0000");
+    let output = std::process::Command::new("git")
+        .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "commit-tree",
+            "HEAD^{tree}",
+            "-m",
+            "at",
+        ])
+        .current_dir(repo)
+        .env("GIT_AUTHOR_DATE", &date)
+        .env("GIT_COMMITTER_DATE", &date)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[tokio::test]
+async fn prunes_old_refs_of_settled_threads_only_when_the_option_is_set() {
+    let fixture = checkpoints().await;
+    let settled = fixture.add_thread("settled", false, None).await;
+    let active = fixture.add_thread("active", false, None).await;
+    let old = commit_at(&fixture.repo, 1_700_000_000).await;
+    let recent = commit_at(&fixture.repo, 1_780_900_000).await;
+    git(&fixture.repo, &["update-ref", &settled[1], &old], None).await;
+    git(&fixture.repo, &["update-ref", &settled[0], &recent], None).await;
+    git(&fixture.repo, &["update-ref", &settled[2], &recent], None).await;
+    for name in &active {
+        git(&fixture.repo, &["update-ref", name, &old], None).await;
+    }
+    execute(
+        &fixture.sql,
+        "UPDATE orchestration_v2_projection_threads SET payload_json = json_set(payload_json,
+           '$.settledAt', '2026-01-01T00:00:00.000Z')
+         WHERE thread_id = 'settled'",
+    )
+    .await;
+    let settings = json!({ "storageCleanup": { "checkpointRefsAfterDays": 7 } })
+        .as_object()
+        .unwrap()
+        .clone();
+
+    clean_checkpoint_refs(
+        &fixture.sql,
+        &Fake {
+            settings,
+            ..Fake::default()
+        },
+        crate::storage_cleanup::testkit::NOW_MS,
+    )
+    .await
+    .unwrap();
+
+    let mut kept = vec![settled[0].clone(), settled[2].clone()];
+    kept.extend(active);
+    assert_eq!(list_refs(&fixture.repo).await, sorted(kept));
 }

@@ -5,7 +5,11 @@ use std::collections::HashSet;
 use ortres_fs::read_file::node_realpath;
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_shared::js_text::js_trim;
+use ortres_store::payload_scalars::format_iso_millis;
 use rusqlite::params;
+use serde_json::Value;
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 
 use super::inputs::StorageCleanupInputs;
 use super::{CleanupError, DELETED_THREAD_TITLE};
@@ -183,11 +187,20 @@ fn add_target(targets: &mut Targets, key: String, cwd: &str, prefixes: &HashSet<
     }
 }
 
-/// `cleanCheckpointRefs`.
+/// `cleanCheckpointRefs`. Refuses of settled threads older than the optional
+/// `storageCleanup.checkpointRefsAfterDays` limit are removed too; their skipped files stay in the
+/// folder because restore reads the ref's commit message first.
 pub async fn clean_checkpoint_refs(
     sql: &SqlClient,
     inputs: &dyn StorageCleanupInputs,
+    now: i64,
 ) -> Result<(), CleanupError> {
+    let settings = inputs.get_settings().await?;
+    let retention_days = settings
+        .get("storageCleanup")
+        .and_then(|cleanup| cleanup.get("checkpointRefsAfterDays"))
+        .and_then(Value::as_i64)
+        .filter(|days| *days > 0);
     // Forks display their source history even after its thread is deleted. Keep
     // that ancestry, including deleted intermediate forks and archived children.
     let rows = sql
@@ -233,25 +246,7 @@ pub async fn clean_checkpoint_refs(
         .map_err(failed)?;
     let mut targets = Targets::new();
     for row in rows {
-        // Derive ownership from tombstones, never from absence in this database:
-        // another T3 home can own refs in the same Git repository.
-        let mut prefixes = HashSet::from([format!(
-            "refs/t3/checkpoints/{}/turn/",
-            base64_url_encode(&row.thread_id)
-        )]);
-        if let Some(scope_id) = &row.scope_id {
-            let mut first = checkpoint_ref_for_scope_ordinal(scope_id, 0);
-            first.pop();
-            prefixes.insert(first);
-        }
-        // A worktree may already be gone; its refs live in the shared repository.
-        for cwd in [row.cwd, row.worktree_path, row.workspace_root]
-            .into_iter()
-            .flatten()
-        {
-            let key = super::resolve(&cwd);
-            add_target(&mut targets, key.clone(), &key, &prefixes);
-        }
+        add_checkpoint_target(&mut targets, row);
     }
     let mut repositories = Targets::new();
     for (_, cwd, prefixes) in &targets {
@@ -262,11 +257,89 @@ pub async fn clean_checkpoint_refs(
         }
     }
     for (_, cwd, prefixes) in &repositories {
-        if let Err(cause) = delete_refs(inputs, cwd, prefixes).await {
+        if let Err(cause) = delete_refs(inputs, cwd, prefixes, None).await {
+            tracing::warn!(%cause, "checkpoint ref cleanup failed");
+        }
+    }
+    let Some(days) = retention_days else {
+        return Ok(());
+    };
+    let cutoff_ms = now.saturating_sub(days.saturating_mul(DAY_MS));
+    let cutoff = format_iso_millis(cutoff_ms);
+    let settled = sql
+        .read(|connection| {
+            connection
+                .prepare(
+                    "
+      SELECT t.thread_id AS \"threadId\",
+        json_extract(t.payload_json, '$.worktreePath') AS \"worktreePath\",
+        p.workspace_root AS \"workspaceRoot\", s.scope_id AS \"scopeId\",
+        json_extract(s.payload_json, '$.cwd') AS cwd
+      FROM orchestration_v2_projection_threads t
+      LEFT JOIN projection_projects p ON p.project_id = t.project_id
+      LEFT JOIN orchestration_v2_projection_checkpoint_scopes s ON s.thread_id = t.thread_id
+      WHERE t.deleted_at IS NULL
+        AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL
+        AND json_extract(t.payload_json, '$.settledAt') < ?1
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_effect_outbox e
+          WHERE e.thread_id = t.thread_id AND e.status IN ('pending', 'running')
+        )
+    ",
+                )?
+                .query_map(params![cutoff], |row| {
+                    Ok(CheckpointRow {
+                        thread_id: row.get(0)?,
+                        worktree_path: row.get(1)?,
+                        workspace_root: row.get(2)?,
+                        scope_id: row.get(3)?,
+                        cwd: row.get(4)?,
+                    })
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .await
+        .map_err(failed)?;
+    let mut aged = Targets::new();
+    for row in settled {
+        add_checkpoint_target(&mut aged, row);
+    }
+    let mut aged_repositories = Targets::new();
+    for (_, cwd, prefixes) in &aged {
+        match common_dir(inputs, cwd).await {
+            Ok(Some(common_dir)) => add_target(&mut aged_repositories, common_dir, cwd, prefixes),
+            Ok(None) => {}
+            Err(cause) => tracing::warn!(%cause, "checkpoint repository inspection failed"),
+        }
+    }
+    for (_, cwd, prefixes) in &aged_repositories {
+        if let Err(cause) = delete_refs(inputs, cwd, prefixes, Some(cutoff_ms)).await {
             tracing::warn!(%cause, "checkpoint ref cleanup failed");
         }
     }
     Ok(())
+}
+
+fn add_checkpoint_target(targets: &mut Targets, row: CheckpointRow) {
+    // Derive ownership from tombstones, never from absence in this database:
+    // another T3 home can own refs in the same Git repository.
+    let mut prefixes = HashSet::from([format!(
+        "refs/t3/checkpoints/{}/turn/",
+        base64_url_encode(&row.thread_id)
+    )]);
+    if let Some(scope_id) = &row.scope_id {
+        let mut first = checkpoint_ref_for_scope_ordinal(scope_id, 0);
+        first.pop();
+        prefixes.insert(first);
+    }
+    // A worktree may already be gone; its refs live in the shared repository.
+    for cwd in [row.cwd, row.worktree_path, row.workspace_root]
+        .into_iter()
+        .flatten()
+    {
+        let key = super::resolve(&cwd);
+        add_target(targets, key.clone(), &key, &prefixes);
+    }
 }
 
 async fn common_dir(
@@ -309,10 +382,15 @@ async fn delete_refs(
     inputs: &dyn StorageCleanupInputs,
     cwd: &str,
     prefixes: &HashSet<String>,
+    before_ms: Option<i64>,
 ) -> Result<(), CleanupError> {
+    let format = match before_ms {
+        Some(_) => "--format=%(refname) %(committerdate:unix)",
+        None => "--format=%(refname)",
+    };
     let args = [
         "for-each-ref",
-        "--format=%(refname)",
+        format,
         "refs/t3/checkpoints/",
         "refs/t3/orchestration-v2/checkpoints/",
     ];
@@ -326,10 +404,25 @@ async fn delete_refs(
     let refs: Vec<&str> = result
         .stdout
         .split('\n')
-        .filter(|name| {
+        .filter_map(|line| {
+            let (name, committed_ms) = match before_ms {
+                Some(_) => {
+                    let (name, at) = line.split_once(' ')?;
+                    (
+                        name,
+                        Some(at.trim().parse::<i64>().unwrap_or(0).saturating_mul(1000)),
+                    )
+                }
+                None => (line, None),
+            };
+            if let (Some(cutoff), Some(committed_ms)) = (before_ms, committed_ms)
+                && committed_ms >= cutoff
+            {
+                return None;
+            }
             let ordinal_start = name.rfind('/').map_or(0, |slash| slash + 1);
             let (prefix, ordinal) = name.split_at(ordinal_start);
-            prefixes.contains(prefix) && is_ordinal(ordinal)
+            (prefixes.contains(prefix) && is_ordinal(ordinal)).then_some(name)
         })
         .collect();
     if refs.is_empty() {

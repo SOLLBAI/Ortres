@@ -10,7 +10,9 @@ use tokio::time::Instant;
 
 use super::checkpoint_untracked_blobs::{Nothing, RememberInput, ReuseInput, set_index_time};
 use super::file_work::off_thread;
-use super::repository::{DURABLE_WRITE, INDEX_CONFIG, LONG_PATHS, split_null_separated_paths};
+use super::repository::{
+    DURABLE_WRITE, INDEX_CONFIG, LONG_PATHS, excluded_pathspecs, split_null_separated_paths,
+};
 use super::run::{Output, Run, exit_failure};
 use super::{CAPTURE_OPERATION, Capture, WORKSPACE_FILES_MAX_OUTPUT_BYTES};
 
@@ -23,6 +25,8 @@ pub(super) struct Staged {
     /// `None`: this capture does not remember the blobs of its untracked files.
     untracked: Option<Nothing>,
     staging_ms: i64,
+    /// Untracked paths the size limit left out of the checkpoint.
+    pub(super) skipped_paths: Vec<String>,
 }
 
 /// What `git add` has to know about the folder.
@@ -42,8 +46,13 @@ impl Capture<'_> {
         if ignored {
             self.add_staged_files_of_ignored_workspace().await?;
         }
+        let skipped_paths = if ignored {
+            Vec::new()
+        } else {
+            self.skipped_untracked_paths().await?
+        };
         // Untracked files have no stat data in a new index, so git add would rehash every one.
-        let untracked = match (&self.repository.top_level, &self.repository.head) {
+        let mut untracked = match (&self.repository.top_level, &self.repository.head) {
             (Some(top_level), Some(head)) if !sparse_checkout && !ignored => {
                 let input = ReuseInput {
                     cwd: &self.input.cwd,
@@ -56,17 +65,90 @@ impl Capture<'_> {
             }
             _ => None,
         };
+        if let Some(nothing) = untracked.as_mut()
+            && !skipped_paths.is_empty()
+        {
+            let mut removed = Vec::new();
+            nothing.reused.retain(|blob| {
+                let keep = !skipped_paths.contains(&blob.path);
+                if !keep {
+                    removed.push(blob.path.clone());
+                }
+                keep
+            });
+            if !removed.is_empty() {
+                self.remove_from_scratch_index(&removed).await?;
+            }
+        }
         let started_at = (self.checkpoints.now_ms)();
         let workspace = Workspace {
             sparse_checkout,
             ignored,
         };
-        self.stage_files(workspace, CHECKPOINT_RECOVERY_TIMEOUT)
+        self.stage_files(workspace, CHECKPOINT_RECOVERY_TIMEOUT, &skipped_paths)
             .await?;
         Ok(Staged {
             untracked,
             staging_ms: (self.checkpoints.now_ms)() - started_at,
+            skipped_paths,
         })
+    }
+
+    /// Untracked files that stay out of this checkpoint: one over the file limit or the rest over
+    /// the per-checkpoint total. Untracked files are listed, never read, before `git add`.
+    async fn skipped_untracked_paths(&self) -> Result<Vec<String>, Value> {
+        let mut args: Vec<&str> = LONG_PATHS.to_vec();
+        args.extend([
+            "ls-files",
+            "--others",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ".",
+        ]);
+        args.extend(self.exclusion_pathspecs.iter().map(String::as_str));
+        let mut run = self.on_user_index(&args);
+        run.env = &self.env;
+        run.max_output = WORKSPACE_FILES_MAX_OUTPUT_BYTES;
+        let untracked = self.checkpoints.execute(run).await?;
+        if untracked.stdout_truncated {
+            return Ok(Vec::new());
+        }
+        let paths: Vec<String> = split_null_separated_paths(&untracked.stdout, false)
+            .into_iter()
+            .filter(|entry| !entry.ends_with(b"/"))
+            .map(|entry| String::from_utf8_lossy(entry).into_owned())
+            .filter(|path| !path.contains('\u{FFFD}'))
+            .collect();
+        let root = PathBuf::from(&self.input.cwd);
+        let file_limit = self.checkpoints.untracked_file_limit;
+        let total_limit = self.checkpoints.untracked_total_limit;
+        Ok(off_thread(move || {
+            let mut total = 0u64;
+            let mut skipped = Vec::new();
+            for path in paths {
+                let size = std::fs::symlink_metadata(root.join(&path))
+                    .ok()
+                    .filter(|metadata| metadata.is_file())
+                    .map_or(0, |metadata| metadata.len());
+                if size > file_limit || total.saturating_add(size) > total_limit {
+                    skipped.push(path);
+                } else {
+                    total += size;
+                }
+            }
+            skipped
+        })
+        .await
+        .unwrap_or_default())
+    }
+
+    /// Drops untracked blobs that the quota leaves out when reuse put them in the scratch index.
+    async fn remove_from_scratch_index(&self, paths: &[String]) -> Result<(), Value> {
+        let args = ["update-index", "--force-remove", "-z", "--stdin"];
+        let mut run = self.on_scratch_index(&args);
+        run.stdin = Some(null_terminated(paths.iter().map(String::as_bytes)));
+        self.checkpoints.execute(run).await.map(drop)
     }
 
     /// Records the untracked files that the published checkpoint `tree` holds, for the next capture.
@@ -306,15 +388,19 @@ impl Capture<'_> {
         &self,
         workspace: Workspace,
         recovery_timeout: Duration,
+        skipped_paths: &[String],
     ) -> Result<(), Value> {
-        let Err(error) = self.add_files(workspace, None).await else {
+        let Err(error) = self.add_files(workspace, None, skipped_paths).await else {
             return Ok(());
         };
         if error["_tag"] != "VcsProcessExitError" {
             return Err(error);
         }
         let deadline = Instant::now() + recovery_timeout;
-        match self.recover_staging(workspace, &error, deadline).await {
+        match self
+            .recover_staging(workspace, &error, deadline, skipped_paths)
+            .await
+        {
             Err(_) if Instant::now() >= deadline => Err(error),
             recovered => recovered,
         }
@@ -326,6 +412,7 @@ impl Capture<'_> {
         workspace: Workspace,
         error: &Value,
         deadline: Instant,
+        skipped_paths: &[String],
     ) -> Result<(), Value> {
         let args = [
             "ls-files",
@@ -362,13 +449,15 @@ impl Capture<'_> {
             exclusions,
             deadline,
         };
-        self.add_files(workspace, Some(recovery)).await
+        self.add_files(workspace, Some(recovery), skipped_paths)
+            .await
     }
 
     async fn add_files(
         &self,
         workspace: Workspace,
         recovery: Option<Recovery>,
+        skipped_paths: &[String],
     ) -> Result<(), Value> {
         let mut args = [DURABLE_WRITE, LONG_PATHS].concat();
         // safecrlf=true refuses LF files under CRLF conversion; capture them as Git's default does.
@@ -379,6 +468,8 @@ impl Capture<'_> {
         // add -A rejects ignored directories even when they contain tracked files.
         args.extend([if workspace.ignored { "-u" } else { "-A" }, "--", "."]);
         args.extend(self.exclusion_pathspecs.iter().map(String::as_str));
+        let skipped = excluded_pathspecs(skipped_paths);
+        args.extend(skipped.iter().map(String::as_str));
         let exclusions = recovery.iter().flat_map(|recovery| &recovery.exclusions);
         args.extend(exclusions.map(String::as_str));
         let mut run = self.on_scratch_index(&args);

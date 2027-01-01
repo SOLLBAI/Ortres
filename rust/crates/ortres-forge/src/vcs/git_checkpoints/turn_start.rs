@@ -13,6 +13,7 @@ pub const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES: usize = 10_000_000;
 /// How many moves of HEAD a checkpoint looks back.
 pub const HEAD_MOVES_SCAN_LIMIT: usize = 512;
 pub(super) const HEAD_MARK_TRAILER: &str = "T3-Head-Moved-At";
+pub(super) const SKIPPED_PATHS_TRAILER: &str = "T3-Checkpoint-Skipped-Paths";
 
 /// Where HEAD's reflog says it went: the commit, when (Unix seconds), and Git's reason.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,11 +54,21 @@ pub(super) fn head_mark(moves: &[HeadMove], head: &str) -> Option<String> {
 }
 
 /// The message of the commit a checkpoint is.
-pub(super) fn checkpoint_message(checkpoint_ref: &str, head_mark: Option<&str>) -> String {
-    let trailer = head_mark.map_or_else(String::new, |mark| {
-        format!("\n\n{HEAD_MARK_TRAILER}: {mark}")
-    });
-    format!("t3 checkpoint ref={checkpoint_ref}{trailer}")
+pub(super) fn checkpoint_message(
+    checkpoint_ref: &str,
+    head_mark: Option<&str>,
+    skipped_paths: &[String],
+) -> String {
+    let mut message = format!("t3 checkpoint ref={checkpoint_ref}");
+    if let Some(mark) = head_mark {
+        message.push_str(&format!("\n\n{HEAD_MARK_TRAILER}: {mark}"));
+    }
+    if !skipped_paths.is_empty()
+        && let Ok(paths) = serde_json::to_string(skipped_paths)
+    {
+        message.push_str(&format!("\n\n{SKIPPED_PATHS_TRAILER}: {paths}"));
+    }
+    message
 }
 
 impl GitCheckpoints {

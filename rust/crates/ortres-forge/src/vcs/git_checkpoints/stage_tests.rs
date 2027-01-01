@@ -478,7 +478,7 @@ async fn keeps_tracked_edits_but_excludes_new_files_in_a_project_ignored_later()
                 .add_staged_files_of_ignored_workspace()
                 .await
                 .unwrap();
-            assert_eq!(capture.add_files(workspace, None).await, Ok(()));
+            assert_eq!(capture.add_files(workspace, None, &[]).await, Ok(()));
         });
     }
 }
@@ -508,14 +508,14 @@ async fn an_expired_recovery_answers_the_error_of_the_first_staging() {
     let checkpoints = checkpoints();
     with_capture!(&checkpoints, repository.path(), |capture| {
         capture.read_head_into_index(false).await.unwrap();
-        let first = error_of(capture.add_files(PLAIN, None).await);
+        let first = error_of(capture.add_files(PLAIN, None, &[]).await);
         assert_eq!(first["_tag"], "VcsProcessExitError");
         assert_eq!(first["exitCode"], 128);
         // Over before the recovery starts, and over while Git waits for the filter.
         for recovery_timeout in [Duration::ZERO, Duration::from_millis(1_500)] {
             repository.write(".git/runs", "");
             let started = std::time::Instant::now();
-            let error = error_of(capture.stage_files(PLAIN, recovery_timeout).await);
+            let error = error_of(capture.stage_files(PLAIN, recovery_timeout, &[]).await);
             assert_eq!(error, first);
             // The limit of a Git run, 30 s, would answer the same error.
             assert!(started.elapsed() < Duration::from_secs(20));

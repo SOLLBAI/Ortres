@@ -481,6 +481,27 @@ async fn restores_head_for_an_absent_checkpoint_only_when_asked() {
 }
 
 #[tokio::test]
+async fn restoring_a_checkpoint_keeps_the_large_files_its_capture_skipped() {
+    let repository = TestRepository::new();
+    repository.write("small.txt", "small\n");
+    let large = "x".repeat(100);
+    repository.write("huge.bin", &large);
+    let checkpoints = GitCheckpoints::new("git").with_untracked_size_limits(16, 1000);
+    capture(&checkpoints, &repository.cwd()).await;
+    assert_eq!(
+        repository.git(&["ls-tree", "-r", "--name-only", CHECKPOINT_REF]),
+        "small.txt\n"
+    );
+    assert_eq!(
+        checkpoints
+            .restore_checkpoint(&input(&repository.cwd()))
+            .await,
+        Ok(true)
+    );
+    assert_eq!(repository.read("huge.bin").as_deref(), Some(large.as_str()));
+}
+
+#[tokio::test]
 async fn finds_a_checkpoint_ref() {
     let repository = checkpoint_fixture();
     let cwd = repository.cwd();

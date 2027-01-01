@@ -17,7 +17,7 @@ use super::publish::{FileError, list_lfs_objects, move_lfs_objects, publish_obje
 use super::repository::{CaptureRepository, DURABLE_WRITE, INDEX_CONFIG, excluded_pathspecs};
 use super::run::{Output, Run, exit_failure};
 use super::turn_start::{HeadMove, checkpoint_message, head_mark};
-use super::{CAPTURE_OPERATION, Capture, CaptureInput, GitCheckpoints};
+use super::{CAPTURE_OPERATION, Capture, CaptureInput, CaptureOutcome, GitCheckpoints};
 use crate::vcs_process::{git_config_env, host_environment};
 
 /// The object store of one capture, so that cleaning up cannot remove objects of another Git
@@ -120,6 +120,14 @@ impl GitCheckpoints {
         &'a self,
         input: &'a CaptureInput,
     ) -> BoxFuture<'a, Result<(), Value>> {
+        async move { self.capture_checkpoint_with_report(input).await.map(drop) }.boxed()
+    }
+
+    /// `captureCheckpoint`, also naming the untracked paths its size limit left out.
+    pub fn capture_checkpoint_with_report<'a>(
+        &'a self,
+        input: &'a CaptureInput,
+    ) -> BoxFuture<'a, Result<CaptureOutcome, Value>> {
         async move {
             // git add rejects a pathspec naming an ignored folder, and skips that folder anyway.
             let exclude_paths = match input.exclude_paths.as_slice() {
@@ -165,7 +173,7 @@ impl GitCheckpoints {
         start: Start<'_>,
         shared_objects: &Path,
         private_objects: &Path,
-    ) -> Result<(), Value> {
+    ) -> Result<CaptureOutcome, Value> {
         let Start {
             input,
             repository,
@@ -197,7 +205,7 @@ impl GitCheckpoints {
             let staged = capture.stage().await?;
             let tree = capture.write_tree().await?;
             if tree.is_empty() {
-                return Err::<(), Value>(empty_oid(
+                return Err::<CaptureOutcome, Value>(empty_oid(
                     &input.cwd,
                     "git write-tree",
                     "git write-tree returned an empty tree oid.",
@@ -208,10 +216,15 @@ impl GitCheckpoints {
                 _ => None,
             };
             let commit = capture
-                .commit_checkpoint(&tree, turn_start.as_deref(), head_mark.as_deref())
+                .commit_checkpoint(
+                    &tree,
+                    turn_start.as_deref(),
+                    head_mark.as_deref(),
+                    &staged.skipped_paths,
+                )
                 .await?;
             if commit.is_empty() {
-                return Err::<(), Value>(empty_oid(
+                return Err::<CaptureOutcome, Value>(empty_oid(
                     &input.cwd,
                     "git commit-tree",
                     "git commit-tree returned an empty commit oid.",
@@ -228,7 +241,9 @@ impl GitCheckpoints {
             self.execute(Run::new(CAPTURE_OPERATION, &input.cwd, &args))
                 .await?;
             capture.remember_untracked(&staged, &tree, started_at).await;
-            Ok(())
+            Ok(CaptureOutcome {
+                skipped_paths: staged.skipped_paths,
+            })
         }
         .await;
         scratch_index.remove().await;
@@ -358,8 +373,9 @@ impl Capture<'_> {
         tree: &str,
         turn_start: Option<&str>,
         head_mark: Option<&str>,
+        skipped_paths: &[String],
     ) -> Result<String, Value> {
-        let message = checkpoint_message(&self.input.checkpoint_ref, head_mark);
+        let message = checkpoint_message(&self.input.checkpoint_ref, head_mark, skipped_paths);
         let mut args = DURABLE_WRITE.to_vec();
         args.extend(["commit-tree", tree]);
         // HEAD is the first parent so listAuthoredPaths can see how HEAD moved between checkpoints.

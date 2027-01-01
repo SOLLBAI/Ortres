@@ -82,6 +82,19 @@ pub trait CheckpointStore: Send + Sync {
         previous_ref: Option<&'a str>,
     ) -> BoxFuture<'a, Result<(), Value>>;
 
+    /// Like `capture_checkpoint`, also naming the untracked paths left out for their size.
+    fn capture_checkpoint_with_skipped<'a>(
+        &'a self,
+        folder: &'a CheckpointFolder,
+        previous_ref: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<String>, Value>> {
+        Box::pin(async move {
+            self.capture_checkpoint(folder, previous_ref)
+                .await
+                .map(|()| Vec::new())
+        })
+    }
+
     /// Snapshots a commit the folder matched, without reading the folder.
     fn capture_head_checkpoint<'a>(
         &'a self,

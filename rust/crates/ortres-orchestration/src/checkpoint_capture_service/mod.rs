@@ -111,6 +111,8 @@ pub struct CaptureRepositoryInput {
 pub struct CapturedRepository {
     pub baseline: Option<Value>,
     pub checkpoint: Value,
+    /// Untracked paths the checkpoint's size limit left out.
+    pub skipped_paths: Vec<String>,
 }
 
 /// The members of `CheckpointServiceV2` a capture uses. A folder that cannot be captured has a
@@ -137,6 +139,11 @@ pub trait CaptureCheckpoints: Send + Sync {
     ) -> BoxFuture<'_, Value>;
 
     fn capture(&self, input: CaptureInput) -> BoxFuture<'_, Value>;
+
+    /// Like `capture`, also naming the untracked paths left out for their size.
+    fn capture_with_skipped(&self, input: CaptureInput) -> BoxFuture<'_, (Value, Vec<String>)> {
+        Box::pin(async move { (self.capture(input).await, Vec::new()) })
+    }
 
     /// `None` when the run left the repository as it found it.
     fn capture_repository(
@@ -206,6 +213,7 @@ struct RootCapture {
     thread_start: Option<Value>,
     baseline: Option<Value>,
     checkpoint: Value,
+    skipped_paths: Vec<String>,
 }
 
 struct RepositoryCapture {
@@ -339,6 +347,39 @@ impl Recording<'_> {
         })
     }
 
+    fn skipped_paths_notice(&self, skipped_paths: &[String]) -> Option<Value> {
+        if skipped_paths.is_empty() {
+            return None;
+        }
+        let Target {
+            run,
+            root_node,
+            provider_thread,
+            ..
+        } = self.target;
+        Some(json!({
+            "id": derive::run_signal_turn_item(text(&run["id"]), "checkpoint-skipped-paths"),
+            "threadId": run["threadId"],
+            "runId": run["id"],
+            "nodeId": root_node["id"],
+            "providerThreadId": provider_thread["id"],
+            "providerTurnId": root_node["providerTurnId"],
+            "nativeItemRef": null,
+            "parentItemId": null,
+            "ordinal": run["ordinal"].as_i64().unwrap_or_default() * 100 + 98,
+            "type": "system_notice",
+            "status": "completed",
+            "title": "Checkpoint skipped large untracked files",
+            "message": format!(
+                "These untracked paths were larger than the checkpoint size limit and were left out: {}",
+                skipped_paths.join(", ")
+            ),
+            "startedAt": self.captured_at,
+            "completedAt": self.captured_at,
+            "updatedAt": self.captured_at,
+        }))
+    }
+
     fn interrupt_result(&self, reason: Option<&str>) -> Value {
         let Target {
             run,
@@ -423,21 +464,25 @@ impl CaptureServices {
         let baseline = self
             .materialize_baseline(target, context, baseline_ordinal)
             .await;
-        let checkpoint = self.checkpoints.capture(CaptureInput {
-            scope: scope.clone(),
-            run_id: run["id"].as_str().map(str::to_owned),
-            node_id: owned(&root_node["id"]),
-            ordinal_within_scope: ordinal,
-            app_run_ordinal: Some(ordinal),
-            captured_at: captured_at.to_owned(),
-            force_missing: context.side_chat,
-            exclude_paths,
-            captures_before_lock: Some(captures_before_lock),
-        });
+        let (checkpoint, skipped_paths) = self
+            .checkpoints
+            .capture_with_skipped(CaptureInput {
+                scope: scope.clone(),
+                run_id: run["id"].as_str().map(str::to_owned),
+                node_id: owned(&root_node["id"]),
+                ordinal_within_scope: ordinal,
+                app_run_ordinal: Some(ordinal),
+                captured_at: captured_at.to_owned(),
+                force_missing: context.side_chat,
+                exclude_paths,
+                captures_before_lock: Some(captures_before_lock),
+            })
+            .await;
         RootCapture {
             thread_start,
             baseline,
-            checkpoint: checkpoint.await,
+            checkpoint,
+            skipped_paths,
         }
     }
 
@@ -525,6 +570,7 @@ impl CaptureServices {
         recording: &Recording<'_>,
         root: RootCapture,
         mut events: Vec<Value>,
+        skipped_paths: Vec<String>,
     ) -> Result<(), RunExecutionCause> {
         let Recording {
             input,
@@ -585,6 +631,9 @@ impl CaptureServices {
         current["checkpointId"] = root.checkpoint["id"].clone();
         events.push(recording.checkpoint(root.checkpoint));
         events.push(recording.driver_event("turn-item.updated", turn_item));
+        if let Some(notice) = recording.skipped_paths_notice(&skipped_paths) {
+            events.push(recording.event("turn-item.updated", notice));
+        }
         if let Some(stop_request) = &stop_request {
             let result = recording.interrupt_result(stop_request["message"].as_str());
             events.push(recording.event("turn-item.updated", result));
@@ -665,7 +714,15 @@ impl CaptureServices {
             .collect::<Vec<_>>();
         let (root, mut repositories) = futures::join!(root, repositories);
         repositories.sort_by_key(|(index, _)| *index);
-        let repositories = (repositories.into_iter()).filter_map(|(_, captured)| captured);
+        let repositories: Vec<RepositoryCapture> = (repositories.into_iter())
+            .filter_map(|(_, captured)| captured)
+            .collect();
+        let mut skipped_paths = root.skipped_paths.clone();
+        for capture in &repositories {
+            skipped_paths.extend(capture.captured.skipped_paths.iter().cloned());
+        }
+        skipped_paths.sort();
+        skipped_paths.dedup();
 
         let recording = Recording {
             input,
@@ -676,10 +733,10 @@ impl CaptureServices {
             ),
             captured_at: &captured_at,
         };
-        let events = recording.repository_events(repositories);
+        let events = recording.repository_events(repositories.into_iter());
         // Stop and deletion may commit while Git captures; reread under their lock before
         // finalizing.
-        let commit = self.commit(&recording, root, events);
+        let commit = self.commit(&recording, root, events, skipped_paths);
         self.thread_commands
             .with_lock(thread_id.clone(), commit)
             .await

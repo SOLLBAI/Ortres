@@ -128,6 +128,27 @@ impl CheckpointStore for VcsCheckpointStore {
         .boxed()
     }
 
+    fn capture_checkpoint_with_skipped<'a>(
+        &'a self,
+        folder: &'a CheckpointFolder,
+        previous_ref: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Vec<String>, Value>> {
+        async move {
+            let input = CaptureInput {
+                cwd: folder.cwd.clone(),
+                checkpoint_ref: folder.checkpoint_ref.clone(),
+                previous_checkpoint_ref: previous_ref.map(str::to_owned),
+                exclude_paths: folder.exclude_paths.clone(),
+            };
+            let checkpoints = self.resolve_checkpoints(&folder.cwd).await?;
+            checkpoints
+                .capture_checkpoint_with_report(&input)
+                .await
+                .map(|outcome| outcome.skipped_paths)
+        }
+        .boxed()
+    }
+
     fn capture_head_checkpoint<'a>(
         &'a self,
         input: &'a CaptureHeadInput,

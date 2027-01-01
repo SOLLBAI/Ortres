@@ -90,6 +90,8 @@ struct Captured {
     sql: SqlClient,
     /// Events to apply while Git captures.
     meanwhile: Mutex<Vec<Value>>,
+    /// Untracked paths the capture reports as left out.
+    skipped_paths: Mutex<Vec<String>>,
 }
 
 impl CaptureCheckpoints for Captured {
@@ -131,6 +133,11 @@ impl CaptureCheckpoints for Captured {
         _: CaptureRepositoryInput,
     ) -> BoxFuture<'_, Option<CapturedRepository>> {
         panic!("the thread has no repositories")
+    }
+
+    fn capture_with_skipped(&self, input: CaptureInput) -> BoxFuture<'_, (Value, Vec<String>)> {
+        let skipped_paths = self.skipped_paths.lock().unwrap().clone();
+        async move { (self.capture(input).await, skipped_paths) }.boxed()
     }
 }
 
@@ -175,6 +182,7 @@ impl World {
         let checkpoints = Arc::new(Captured {
             sql: sql.clone(),
             meanwhile: Mutex::default(),
+            skipped_paths: Mutex::default(),
         });
         let service = layer(CaptureServices {
             sql: sql.clone(),
@@ -262,6 +270,25 @@ impl World {
 fn run_updated(events: &[Value]) -> &Value {
     let found = events.iter().find(|event| event["type"] == "run.updated");
     found.expect("the run is updated")
+}
+
+#[tokio::test]
+async fn reports_checkpoint_size_skips_in_a_system_notice() {
+    let world = World::new(run("completed", Some(NOW)), node("completed", Some(NOW))).await;
+    *world.checkpoints.skipped_paths.lock().unwrap() =
+        vec!["build/output.bin".to_owned(), "data/train.bin".to_owned()];
+    world.execute(SCOPE).await.unwrap();
+    let events = world.committed();
+    let notice = events
+        .iter()
+        .find(|event| {
+            event["type"] == "turn-item.updated" && event["payload"]["type"] == "system_notice"
+        })
+        .expect("the skipped paths are reported");
+    assert_eq!(notice["payload"]["status"], "completed");
+    let message = notice["payload"]["message"].as_str().unwrap();
+    assert!(message.contains("build/output.bin"));
+    assert!(message.contains("data/train.bin"));
 }
 
 #[tokio::test]
