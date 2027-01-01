@@ -46,6 +46,7 @@ const state = vi.hoisted(() => ({
     id: ThreadId;
     lineage: { parentThreadId: ThreadId | null; sideChat?: boolean };
   }[],
+  worktreeOccupants: { threadIds: [] as ThreadId[], managed: true },
   requests: [] as { action: string; environmentId: string; input: { threadId?: string } }[],
   localEffects: [] as string[],
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
@@ -93,16 +94,21 @@ vi.mock("../state/use-atom-query-runner", () => ({
       ? state.familyLookupFails
         ? AsyncResult.failure(Cause.fail(new Error("Family lookup failed")))
         : AsyncResult.success({ threads: state.familyThreads })
-      : state.sessionLookupFails
-        ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
-        : AsyncResult.success({
-            authenticated: true,
-            scopes: [...(state.scopes.get(environmentId) ?? [])],
-            auth: { serverUpdateScope: "environment:maintain" },
-          }),
+      : family === "worktreeThreadIds"
+        ? AsyncResult.success(state.worktreeOccupants)
+        : state.sessionLookupFails
+          ? AsyncResult.failure(Cause.fail(new Error("Session lookup failed")))
+          : AsyncResult.success({
+              authenticated: true,
+              scopes: [...(state.scopes.get(environmentId) ?? [])],
+              auth: { serverUpdateScope: "environment:maintain" },
+            }),
 }));
 vi.mock("../state/orchestration", () => ({
-  orchestrationEnvironment: { threadFamily: "threadFamily" },
+  orchestrationEnvironment: {
+    threadFamily: "threadFamily",
+    worktreeThreadIds: "worktreeThreadIds",
+  },
 }));
 vi.mock("../state/server", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../state/server")>();
@@ -266,6 +272,7 @@ beforeEach(() => {
   state.serverConfig.shellThreadFamilies = false;
   state.familyLookupFails = false;
   state.familyThreads = [];
+  state.worktreeOccupants = { threadIds: [], managed: true };
   state.scopes = new Map([
     [primary, new Set([AuthOrchestrationOperateScope])],
     [secondary, new Set<string>()],
@@ -448,6 +455,35 @@ describe("thread action permissions", () => {
         sideChat: true,
       },
     });
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(state.confirm).toHaveBeenCalledOnce();
+    expect(state.requests.map((request) => request.action)).toEqual([
+      "stopSession",
+      "delete",
+      "removeWorktree",
+      "refreshStatus",
+    ]);
+  });
+
+  it("does not offer to delete a worktree Ortres did not create", async () => {
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.threads[0]!.worktreePath = "/worktrees/hand-made";
+    state.worktreeOccupants = { threadIds: [target.threadId], managed: false };
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(state.confirm).not.toHaveBeenCalled();
+    expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
+  });
+
+  it("offers to delete a worktree Ortres created", async () => {
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.threads[0]!.worktreePath = "/worktrees/ortres";
+    state.worktreeOccupants = { threadIds: [target.threadId], managed: true };
     expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
     expect(state.confirm).toHaveBeenCalledOnce();
     expect(state.requests.map((request) => request.action)).toEqual([

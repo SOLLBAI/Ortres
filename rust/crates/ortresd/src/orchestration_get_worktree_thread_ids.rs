@@ -10,6 +10,7 @@ use rusqlite::Connection;
 use serde_json::{Value, json};
 
 use crate::methods::is_untrimmed;
+use crate::worktrees_directory::make_is_managed_worktree_path;
 
 /// `OrchestrationV2GetWorktreeThreadIdsInput`: `{ worktreePath }`.
 pub fn is_valid_input(payload: &Value) -> bool {
@@ -19,8 +20,39 @@ pub fn is_valid_input(payload: &Value) -> bool {
         .is_some_and(|path| !path.is_empty() && is_untrimmed(path))
 }
 
-/// `{ threadIds }`, or `None` for Node to answer.
-pub fn answer(connection: &Connection, worktree_path: &str) -> Option<Value> {
+/// Whether `worktree_path` is under a folder Ortres manages, read from `settings` JSON.
+/// `None` settings means only the default folder is managed, like a failed settings read.
+pub fn is_managed_worktree(
+    settings: Option<&Value>,
+    default_dir: &str,
+    home: &str,
+    worktree_path: &str,
+) -> bool {
+    let (worktrees_directory, previous_worktrees_directories) = settings
+        .map(|settings| {
+            let directory = settings["worktreesDirectory"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+            let previous = settings["previousWorktreesDirectories"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|value| value.as_str().map(str::to_owned))
+                .collect::<Vec<_>>();
+            (directory, previous)
+        })
+        .unwrap_or_default();
+    make_is_managed_worktree_path(default_dir, home, || {
+        Some((
+            worktrees_directory.clone(),
+            previous_worktrees_directories.clone(),
+        ))
+    })(worktree_path)
+}
+
+/// `{ threadIds, managed }`, or `None` for Node to answer.
+pub fn answer(connection: &Connection, worktree_path: &str, managed: bool) -> Option<Value> {
     let options = ShellRowOptions {
         location: Some(ShellLocation::Active),
         worktree_path: Some(worktree_path.to_owned()),
@@ -38,7 +70,7 @@ pub fn answer(connection: &Connection, worktree_path: &str) -> Option<Value> {
     if thread_ids.is_empty() && has_undecodable_active_payload(connection)? {
         return None;
     }
-    Some(json!({ "threadIds": thread_ids }))
+    Some(json!({ "threadIds": thread_ids, "managed": managed }))
 }
 
 fn has_undecodable_active_payload(connection: &Connection) -> Option<bool> {
@@ -117,17 +149,17 @@ mod tests {
     fn lists_threads_on_the_worktree_in_row_order() {
         let connection = open(WORLD2);
         assert_eq!(
-            answer(&connection, "/srv/p"),
-            Some(json!({ "threadIds": ["p1", "k1"] }))
+            answer(&connection, "/srv/p", true),
+            Some(json!({ "threadIds": ["p1", "k1"], "managed": true }))
         );
         assert_eq!(
-            answer(&connection, "/srv/p/"),
-            Some(json!({ "threadIds": ["p1", "k1"] }))
+            answer(&connection, "/srv/p/", false),
+            Some(json!({ "threadIds": ["p1", "k1"], "managed": false }))
         );
         // POSIX paths compare case-sensitively, unlike Windows drive paths.
         assert_eq!(
-            answer(&connection, "/SRV/P"),
-            Some(json!({ "threadIds": ["k3"] }))
+            answer(&connection, "/SRV/P", false),
+            Some(json!({ "threadIds": ["k3"], "managed": false }))
         );
     }
 
@@ -141,15 +173,15 @@ mod tests {
             "C:\\Repo\\WT-A\\.\\",
         ] {
             let expected = if path.contains("\\.") {
-                Some(json!({ "threadIds": [] }))
+                Some(json!({ "threadIds": [], "managed": false }))
             } else {
-                Some(json!({ "threadIds": ["c"] }))
+                Some(json!({ "threadIds": ["c"], "managed": false }))
             };
-            assert_eq!(answer(&connection, path), expected, "path: {path}");
+            assert_eq!(answer(&connection, path, false), expected, "path: {path}");
         }
         assert_eq!(
-            answer(&connection, "C:\\Repo\\WT-B"),
-            Some(json!({ "threadIds": [] }))
+            answer(&connection, "C:\\Repo\\WT-B", false),
+            Some(json!({ "threadIds": [], "managed": false }))
         );
     }
 
@@ -163,8 +195,8 @@ mod tests {
             thread["deletedAt"] = json!("2026-01-01T00:20:00.000Z");
         });
         assert_eq!(
-            answer(&connection, "C:\\Repo\\WT-A\\"),
-            Some(json!({ "threadIds": ["c"] }))
+            answer(&connection, "C:\\Repo\\WT-A\\", false),
+            Some(json!({ "threadIds": ["c"], "managed": false }))
         );
     }
 
@@ -177,7 +209,37 @@ mod tests {
                 [],
             )
             .unwrap();
-        assert_eq!(answer(&connection, "C:\\Repo\\WT-A\\"), None);
+        assert_eq!(answer(&connection, "C:\\Repo\\WT-A\\", false), None);
+    }
+
+    #[test]
+    fn reports_managed_worktrees_from_the_folders_ortres_manages() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = ortres_fs::read_file::node_realpath(temp.path().to_str().unwrap()).unwrap();
+        let default_dir = crate::worktrees_directory::join(&base, "worktrees");
+        let custom_dir = crate::worktrees_directory::join(&base, "custom");
+        let home = crate::worktrees_directory::join(&base, "home");
+        let managed = |path: &str| {
+            let settings = json!({
+                "worktreesDirectory": custom_dir.clone(),
+                "previousWorktreesDirectories": [],
+            });
+            is_managed_worktree(Some(&settings), &default_dir, &home, path)
+        };
+        let in_folder = |root: &str| {
+            crate::worktrees_directory::join(
+                &crate::worktrees_directory::join(root, "repo"),
+                "branch",
+            )
+        };
+
+        assert!(managed(&in_folder(&default_dir)));
+        assert!(managed(&in_folder(&custom_dir)));
+        // A worktree the user made by hand is outside the folders Ortres manages.
+        assert!(!managed(&in_folder(&crate::worktrees_directory::join(
+            &base, "hand"
+        ))));
+        assert!(!is_managed_worktree(None, &default_dir, &home, &base));
     }
 
     #[test]

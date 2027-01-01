@@ -66,6 +66,20 @@ pub fn orphaned_worktree<'a>(
     (!path.is_empty() && !shared).then_some(path)
 }
 
+/// Whether the server's answer lets deleting `id` offer to remove the worktree: Ortres must
+/// manage the folder, and no surviving thread may use it.
+pub fn may_remove_worktree(answer: &Value, id: &str, going: &HashSet<String>) -> bool {
+    answer.get("managed") == Some(&Value::Bool(true))
+        && answer
+            .get("threadIds")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .all(|other| other == id || going.contains(other))
+            })
+}
+
 /// `formatWorktreePathForDisplay`
 pub fn worktree_name(path: &str) -> &str {
     let name = path.trim().trim_end_matches(['/', '\\']);
@@ -813,7 +827,8 @@ impl SidebarView {
         })
     }
 
-    /// The rows here may leave out idle subagents, so the server says who else uses the worktree.
+    /// The rows here may leave out idle subagents, so the server says whether Ortres manages the
+    /// worktree and who else uses it.
     fn check_worktree(
         &mut self,
         id: &str,
@@ -822,13 +837,6 @@ impl SidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let families = self
-            .config_of(id)
-            .and_then(|config| config.get("shellThreadFamilies").cloned());
-        if families != Some(Value::Bool(true)) {
-            self.ask_worktree(id, worktree, window, cx);
-            return;
-        }
         let mut going = deleted.clone();
         if let Some(snapshot) = self.snapshot() {
             let side_chats = snapshot.threads.iter().filter(|it| is_side_chat_of(it, id));
@@ -842,16 +850,7 @@ impl SidebarView {
             "orchestration.getWorktreeThreadIds",
             request,
             move |this, answer, cx| {
-                let free = answer.ok().is_some_and(|answer| {
-                    answer
-                        .get("threadIds")
-                        .and_then(Value::as_array)
-                        .is_some_and(|ids| {
-                            ids.iter()
-                                .filter_map(Value::as_str)
-                                .all(|other| other == id || going.contains(other))
-                        })
-                });
+                let free = answer.is_ok_and(|answer| may_remove_worktree(&answer, &id, &going));
                 if !free {
                     this.stop_and_delete(&id, None, handle, cx);
                     return;

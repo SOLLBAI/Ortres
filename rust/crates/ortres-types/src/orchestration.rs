@@ -58243,6 +58243,13 @@ pub struct OrchestrationGetWorktreeThreadIdsPayload {
 ///`OrchestrationGetWorktreeThreadIdsSuccess`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 pub struct OrchestrationGetWorktreeThreadIdsSuccess {
+    #[serde(
+        rename = "managed",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub managed: ::std::option::Option<bool>,
     #[serde(rename = "threadIds")]
     pub thread_ids: ::std::vec::Vec<::std::string::String>,
     #[serde(flatten)]
