@@ -2001,7 +2001,10 @@ impl Render for Shell {
             .search
             .as_ref()
             .map(|(screen, _)| div().absolute().inset_0().child(screen.clone()));
-        let root = if shell_less || starting {
+        let root = if starting {
+            root.child(self.window_bar(&theme, None, None))
+                .child(content)
+        } else if shell_less {
             root.child(self.window_bar(&theme, None, None))
                 .child(div().flex_1().min_h_0().w_full().child(content))
         } else {
@@ -2061,7 +2064,7 @@ fn render_waiting(waiting: Waiting, theme: &Theme, cx: &App) -> AnyElement {
             .items_center()
             .gap_5()
             .px_6()
-            .child(wordmark::mark().w_full().max_w(px(176.)).aspect_ratio(1.))
+            .child(wordmark::mark().size(px(168.)))
             .child(wordmark::wordmark(cx))
             .child(
                 div()
