@@ -79,6 +79,8 @@ pub struct TimelineView {
     /// Of the list when it was drawn last; the rows cannot ask the list while it draws them.
     pub(super) width: Pixels,
     pub(super) is_narrow: bool,
+    /// The messages use the whole width instead of one that is easy to read.
+    pub(in crate::screens::thread) is_wide: bool,
     pub(super) shown: Arc<ThreadState>,
     visibility: ToolCallVisibility,
     workspace: Option<String>,
@@ -195,6 +197,7 @@ impl TimelineView {
             list,
             width: px(0.),
             is_narrow: false,
+            is_wide: false,
             shown: Arc::default(),
             visibility: ToolCallVisibility::default(),
             workspace: None,

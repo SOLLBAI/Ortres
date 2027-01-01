@@ -124,7 +124,7 @@ impl Watched {
         let (workspace, agent) = (workspace.clone(), agent.to_owned());
         let watched = context.clone();
         Self {
-            timeline: timeline::part(&context, window, cx),
+            timeline: Some(timeline::wide(&context, window, cx)),
             requests: cx.new(|cx| MemberRequests::new(workspace, watched, agent, window, cx)),
             thread,
         }
@@ -446,11 +446,9 @@ impl MemberSession {
             div()
                 .flex_none()
                 .w_full()
-                .flex()
-                .justify_center()
-                .px_3()
+                .px(theme.sizes.workspace_gutter_sm)
                 .pb_3()
-                .child(content.w_full().max_w(theme.sizes.chat_content_max_width))
+                .child(content.w_full())
         };
         let name = text(agent, "name");
         let past = past_sessions(agent)

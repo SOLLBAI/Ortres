@@ -221,3 +221,31 @@ fn the_foot_of_every_member_session_is_as_high(cx: &mut TestAppContext) {
         .collect();
     assert!(tops.iter().all(|top| *top == tops[0]), "{tops:?}");
 }
+
+#[gpui_kit::test]
+fn the_edges_of_the_list_and_the_panel_can_be_dragged(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx, team());
+    cx.simulate_resize(size(px(1600.), px(900.)));
+    cx.update(|window, cx| {
+        page.update(cx, |page, cx| page.show("chat", true, window, cx));
+        window.render_frame(cx);
+        for (edge, by) in [("agents-list-edge", 80.), ("agents-panel-edge", -60.)] {
+            let from = window.find(edge).bounds().center();
+            window.drag(from, from + point(px(by), px(0.)), cx);
+            window.render_frame(cx);
+        }
+    });
+    let held = page.read_with(cx, |page, _| page.columns);
+    assert!((held.list - 380.).abs() < 5., "{held:?}");
+    assert!((held.panel - 360.).abs() < 5., "{held:?}");
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+    let saved = cx.update(|_, cx| Live::get(cx).unwrap().preferences().values().clone());
+    assert_eq!(Columns::load(&saved).panel, held.panel.round());
+
+    cx.update(|window, cx| {
+        window.double_click("agents-panel-edge", cx);
+        window.render_frame(cx);
+    });
+    page.read_with(cx, |page, _| assert_eq!(page.columns.panel, 300.));
+}
