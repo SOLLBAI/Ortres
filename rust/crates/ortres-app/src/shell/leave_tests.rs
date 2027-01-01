@@ -319,3 +319,19 @@ fn a_clean_page_does_not_hold_up_a_quit_or_a_close(cx: &mut TestAppContext) {
     assert_eq!(quits(&mut app), 1);
     assert!(app.cx.simulate_close());
 }
+
+#[gpui_kit::test]
+fn the_agent_windows_lie_over_the_agents_page(cx: &mut TestAppContext) {
+    let mut app = open(cx);
+    for page in ["/agents/new?type=agent", "/agents/new?type=team", TEAM] {
+        app.go("/agents");
+        app.go(page);
+        let on_sheet = app.shell.read_with(app.cx, |shell, _| {
+            shell.in_sheet && shell.pages.shown(SHEET).is_some()
+        });
+        assert!(on_sheet, "{page}");
+        app.cx.simulate_keystrokes("escape");
+        app.draw();
+        assert_eq!(app.at(), "/agents", "{page}");
+    }
+}
