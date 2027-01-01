@@ -227,9 +227,7 @@ impl TimelineView {
             div()
                 .w_full()
                 .min_w_0()
-                .when(!self.is_wide, |this| {
-                    this.max_w(self.theme.sizes.chat_content_max_width)
-                })
+                .max_w(self.theme.sizes.chat_content_max_width)
                 .child(content),
         )
     }

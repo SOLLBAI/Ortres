@@ -200,7 +200,7 @@ impl TimelineView {
     ) -> Option<AnyElement> {
         let count = self.minimap.ticks.len();
         let window = self.list.viewport_bounds().size;
-        if count < 2 || window.width <= px(0.) || self.is_wide {
+        if count < 2 || window.width <= px(0.) {
             return None;
         }
         let theme = self.theme();
