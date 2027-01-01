@@ -331,6 +331,11 @@ pub fn claude_reported_models(
         if primary_id.is_empty() || known.contains(primary_id) {
             continue;
         }
+        // The catalog sends a family alias to its own model, so this one goes by its resolved id.
+        let slug = match info.resolved_model.as_deref() {
+            Some(resolved) if known.contains(&alias_id) => resolved.trim().to_owned(),
+            _ => slug,
+        };
         known.insert(primary_id.clone());
         if !alias_id.is_empty() {
             known.insert(alias_id);
@@ -869,8 +874,12 @@ mod tests {
         ];
         let result = claude_reported_models(&c, &json!([]), Some(&reported));
         assert_eq!(result.len(), 1);
-        assert_eq!(result[0].slug, "opus");
+        assert_eq!(result[0].slug, "claude-opus-9-9");
         assert_eq!(result[0].name, "Opus");
+        assert_eq!(
+            resolve_claude_model_slug(&c, &result[0].slug),
+            "claude-opus-9-9"
+        );
     }
 
     #[test]
