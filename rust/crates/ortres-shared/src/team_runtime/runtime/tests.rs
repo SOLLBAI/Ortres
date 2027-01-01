@@ -706,7 +706,6 @@ fn the_user_sends_a_planned_task_to_its_member_once() {
             id: "plan-1".into(),
             agent_id: "leo".into(),
             title: "Draw the login form".into(),
-            description: Some("Use the shared inputs.".into()),
             status: "queued".into(),
             progress: json!(0),
             started_at: iso(START),
@@ -722,8 +721,12 @@ fn the_user_sends_a_planned_task_to_its_member_once() {
     app.send_task("plan-1", server.now);
     server.run();
     assert_eq!(server.turns.len(), 1);
-    let sent = server.turn_of(0, "leo").text;
-    assert!(sent.contains("Draw the login form") && sent.contains("Use the shared inputs."));
+    assert!(
+        server
+            .turn_of(0, "leo")
+            .text
+            .contains("Draw the login form")
+    );
     server.end("leo", "completed", "Drawn.", &[]);
     let status = app.read(|state| state.task("plan-1").unwrap().status.clone());
     assert_eq!(status, "completed");

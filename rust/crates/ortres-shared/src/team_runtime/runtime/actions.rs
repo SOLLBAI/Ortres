@@ -356,15 +356,10 @@ impl Runtime {
                 if busy {
                     return None;
                 }
-                let details = task.description.as_deref().unwrap_or_default().trim();
                 Some(Outgoing {
                     group_id: group.id.clone(),
                     agent_id: member.id.clone(),
-                    text: if details.is_empty() {
-                        task.title.clone()
-                    } else {
-                        format!("{}\n\n{details}", task.title)
-                    },
+                    text: task.title.clone(),
                     handoff: Some(Handoff {
                         from_agent_id: task.assigned_by.clone().or(group.deputy_id.clone())?,
                         task_id: task.id.clone(),
