@@ -18,7 +18,7 @@ use super::commands::{Op, top_of_pinned_order_key};
 use super::list::Entry as Listed;
 use super::menu::{BulkMenu, Entry, Pick, ThreadMenu, bulk_entries, thread_entries};
 use super::model::{self, Section, field};
-use super::{Rename, SidebarView, Undo, groups, snooze, strings};
+use super::{Rename, SidebarView, Undo, UndoStep, groups, snooze, strings};
 use crate::data::{DataError, ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
 use crate::live::call_in;
 use crate::live::commands::{
@@ -672,7 +672,14 @@ impl SidebarView {
                         navigate(path, cx);
                     }
                     if let Some((word, step)) = undo {
-                        this.offer_undo(word, id, step, cx);
+                        this.offer_undo(
+                            word,
+                            UndoStep::Thread {
+                                id: id.clone(),
+                                op: step,
+                            },
+                            cx,
+                        );
                     }
                 }
                 Err(error) => notify_failure(window, op.failure(), &error, cx),
@@ -680,7 +687,36 @@ impl SidebarView {
         );
     }
 
-    fn offer_undo(&mut self, word: &'static str, id: String, step: Op, cx: &mut Context<Self>) {
+    /// Discards a draft from the sidebar, offering Undo in the footer.
+    pub(super) fn discard_draft(
+        &mut self,
+        environment: &str,
+        thread: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let discarded = crate::screens::thread::composer::state::discard_with_undo(
+            environment,
+            thread,
+            window,
+            cx,
+        );
+        if let Some(discarded) = discarded {
+            self.offer_undo(strings::DISCARDED, UndoStep::Draft(discarded), cx);
+        }
+        cx.notify();
+    }
+
+    fn offer_undo(&mut self, word: &'static str, step: UndoStep, cx: &mut Context<Self>) {
+        self.offer_undo_steps(word, vec![step], cx);
+    }
+
+    fn offer_undo_steps(
+        &mut self,
+        word: &'static str,
+        mut added: Vec<UndoStep>,
+        cx: &mut Context<Self>,
+    ) {
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO_TIME).await;
             let _ = this.update(cx, |this, cx| {
@@ -693,7 +729,7 @@ impl SidebarView {
             Some(undo) if undo.word == word => undo.steps,
             _ => Vec::new(),
         };
-        steps.push((id, step));
+        steps.append(&mut added);
         self.undo = Some(Undo {
             word,
             steps,
@@ -703,8 +739,34 @@ impl SidebarView {
     }
 
     pub(super) fn take_back(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
-        for (id, op) in self.undo.take().map(|undo| undo.steps).unwrap_or_default() {
-            self.send(&id, op, window, cx);
+        let Some(undo) = self.undo.take() else {
+            return;
+        };
+        let mut refused = Vec::new();
+        for step in undo.steps {
+            match step {
+                UndoStep::Thread { id, op } => self.send(&id, op, window, cx),
+                UndoStep::Draft(discarded) => {
+                    if !crate::screens::thread::composer::state::can_restore_discarded(
+                        &discarded, window, cx,
+                    ) {
+                        refused.push(UndoStep::Draft(discarded));
+                        continue;
+                    }
+                    let sidebar = cx.entity();
+                    cx.defer(move |cx| {
+                        let _ = window.update(cx, |_, window, cx| {
+                            let _ = crate::screens::thread::composer::state::apply_discarded(
+                                discarded, window, cx,
+                            );
+                        });
+                        let _ = sidebar.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            }
+        }
+        if !refused.is_empty() {
+            self.offer_undo_steps(undo.word, refused, cx);
         }
         cx.notify();
     }

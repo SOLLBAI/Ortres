@@ -802,6 +802,30 @@ fn picking_from_the_menu_reaches_the_server_and_can_be_taken_back(cx: &mut TestA
     assert!(calls.iter().all(|(_, it)| it["commandId"].is_string()));
 }
 
+#[gpui_kit::test]
+fn discarding_a_draft_from_the_sidebar_can_be_undone(cx: &mut TestAppContext) {
+    let (_, view, cx) = open(cx);
+    let composer = cx.update(|window, cx| {
+        let composer = crate::screens::thread::composer::recorded::composer(None, window, cx);
+        crate::screens::thread::composer::state::hold(&composer, window, cx);
+        crate::screens::thread::composer::recorded::write(&composer, "half a thought", window, cx);
+        composer
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.discard_draft("", "", window, cx);
+        assert_eq!(view.undo.as_ref().unwrap().word, super::strings::DISCARDED);
+        view.take_back(window.window_handle(), cx);
+    });
+    cx.run_until_parked();
+    composer.read_with(cx, |composer, cx| {
+        let draft = composer
+            .drafts
+            .get(&crate::screens::thread::composer::state::BoxId::Thread)
+            .unwrap();
+        assert_eq!(draft.text(cx), "half a thought");
+    });
+}
+
 #[test]
 fn a_provider_without_a_name_of_its_own_is_named_as_the_web_names_it() {
     let of = |id: &str, driver: &str, own: Option<&str>| {

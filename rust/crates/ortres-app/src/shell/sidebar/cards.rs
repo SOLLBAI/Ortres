@@ -315,13 +315,7 @@ impl SidebarView {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             let environment = this.environment_of(&id);
-                            crate::screens::thread::composer::state::discard(
-                                &environment,
-                                &id,
-                                window,
-                                cx,
-                            );
-                            cx.notify();
+                            this.discard_draft(&environment, &id, window, cx);
                         })),
                 )
             })

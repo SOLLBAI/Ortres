@@ -233,6 +233,71 @@ fn the_keys_pick_a_model_and_then_its_effort(cx: &mut TestAppContext) {
     composer.update(cx, |composer, _| assert!(composer.popup.is_none()));
 }
 
+#[gpui_kit::test]
+fn a_discarded_draft_comes_back_with_its_text_attachments_and_contexts(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    cx.update(|window, cx| {
+        super::state::hold(&composer, window, cx);
+        write(&composer, "keep this", window, cx);
+        composer.update(cx, |composer, _| {
+            let draft = composer.drafts.get_mut(&BoxId::Thread).unwrap();
+            draft.attachments.push(super::draft::DraftAttachment {
+                id: 1,
+                is_image: false,
+                name: "notes.txt".into(),
+                mime_type: "text/plain".into(),
+                bytes: Arc::new(b"notes".to_vec()),
+                pasted_text: false,
+                preview: None,
+                stored: None,
+            });
+            draft.contexts.push(json!({
+                "kind": "file", "contextId": "file_1", "label": "notes.txt",
+                "path": "/work/notes.txt",
+            }));
+        });
+    });
+    let discarded = cx.update(|window, cx| {
+        let discarded =
+            super::state::discard_with_undo("", "", window, cx).expect("the draft is discarded");
+        composer.read_with(cx, |composer, cx| {
+            let draft = composer.drafts.get(&BoxId::Thread).unwrap();
+            assert_eq!(draft.text(cx), "");
+            assert!(draft.attachments.is_empty());
+            assert!(draft.contexts.is_empty());
+        });
+        discarded
+    });
+    cx.update(|window, cx| {
+        assert!(super::state::apply_discarded(discarded, window, cx).is_ok());
+    });
+    composer.read_with(cx, |composer, cx| {
+        let draft = composer.drafts.get(&BoxId::Thread).unwrap();
+        assert_eq!(draft.text(cx), "keep this");
+        assert_eq!(draft.attachments.len(), 1);
+        assert_eq!(draft.attachments[0].name, "notes.txt");
+        assert_eq!(draft.contexts[0]["contextId"], "file_1");
+    });
+}
+
+#[gpui_kit::test]
+fn undoing_a_discarded_draft_keeps_a_newer_message(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    cx.update(|window, cx| {
+        super::state::hold(&composer, window, cx);
+        write(&composer, "old", window, cx);
+    });
+    let discarded =
+        cx.update(|window, cx| super::state::discard_with_undo("", "", window, cx).unwrap());
+    cx.update(|window, cx| write(&composer, "new", window, cx));
+    cx.update(|window, cx| {
+        assert!(super::state::apply_discarded(discarded, window, cx).is_err());
+    });
+    assert_eq!(text(&composer, cx), "new");
+}
+
 #[test]
 fn a_handover_joins_what_the_box_holds() {
     use super::state::handed_text;
