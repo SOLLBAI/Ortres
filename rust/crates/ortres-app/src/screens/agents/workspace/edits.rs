@@ -344,9 +344,32 @@ pub fn restore_agent(doc: &mut Value, id: &str) -> Option<String> {
         doc["messages"][&new] = entry["messages"].take();
     }
     retain(doc, "deletedAgents", |entry| text(entry, "id") != id);
+    rename_in_history(doc, id, &new);
     enforce_managers(doc);
     set_updated(doc);
     renamed
+}
+
+/// Points what a team's chat and activity say of an agent at its new id.
+fn rename_in_history(doc: &mut Value, old: &str, new: &str) {
+    let logs = doc.get_mut("messages").and_then(Value::as_object_mut);
+    let said = logs
+        .into_iter()
+        .flat_map(|logs| logs.values_mut())
+        .filter_map(Value::as_array_mut)
+        .flatten();
+    for message in said {
+        for key in ["senderId", "recipientId"] {
+            if text(message, key) == old {
+                message[key] = json!(new);
+            }
+        }
+    }
+    for event in list_mut(doc, "events").into_iter().flatten() {
+        if text(event, "agentId") == old {
+            event["agentId"] = json!(new);
+        }
+    }
 }
 
 /// Whether a member can leave its team now (`agentRemovalBlock`).
