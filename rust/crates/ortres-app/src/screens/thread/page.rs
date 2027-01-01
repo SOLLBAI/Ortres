@@ -83,6 +83,9 @@ impl Layout {
     }
 }
 
+/// What stands above the message box of a new thread, with a little room over it.
+const HEADLINE_HEIGHT: f32 = 168.;
+
 /// The card of the details, and the room it takes beside the message lane, as the web has them.
 const CARD_WIDTH: f32 = 278.;
 const CARD_END: f32 = 13.;
@@ -421,8 +424,12 @@ impl Render for ThreadPage {
                 )
             })
             // A new thread has no messages: its message box stands in the middle of the page,
-            // and the headline above it takes no room of its own.
-            .when(is_new, |chat| chat.child(div().flex_1().min_h_0()))
+            // and the headline above it takes no room of its own. An open terminal leaves less
+            // room: the box goes down for the headline, and only then does the top give way.
+            .when(is_new, |chat| {
+                chat.justify_end()
+                    .child(div().flex_1().min_h(px(HEADLINE_HEIGHT)))
+            })
             .children(self.requests.clone())
             .children(self.queue.clone())
             .children(self.composer.clone())
