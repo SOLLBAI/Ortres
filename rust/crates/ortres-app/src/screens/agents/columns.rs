@@ -116,7 +116,7 @@ impl AgentsPage {
     }
 
     /// The handle on the inner edge of a side, to lie over it.
-    pub(super) fn edge(&self, side: Side, theme: &Theme, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn edge(&self, side: Side, theme: &Theme, cx: &Context<Self>) -> AnyElement {
         let shown = self.columns.fit(self.page_width, self.panel_beside);
         let (id, label, width) = match side {
             Side::List => ("agents-list-edge", s::RESIZE_LIST, shown.list),
@@ -155,11 +155,15 @@ impl AgentsPage {
             Side::List => handle.right_0(),
             Side::Panel => handle.left_0(),
         }
+        .test_support()
+        .into_any_element()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use core::prelude::v1::test;
+
     use super::*;
 
     const WIDE: f32 = 1400.;

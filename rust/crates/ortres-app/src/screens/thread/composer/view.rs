@@ -120,8 +120,12 @@ impl Composer {
                     .children(attachments.map(|strip| div().px(px(10.)).pt_2().child(strip)))
                     .child(input),
             )
-            .child(footer);
+            .child(footer)
+            .test_support();
         let strip = self.draw_strip(cx);
+        let place = self.draw_place(cx);
+        // Cards on the box have their own glass, and then the line stands on the page.
+        let is_card = place.is_some() && dock.is_none();
         let drawer = drawer.map(|drawer| {
             div()
                 .absolute()
@@ -163,20 +167,48 @@ impl Composer {
                             .child(hero)
                     }))
                     .children(dock)
-                    .child(div().relative().children(drawer).child(surface))
+                    .child(
+                        div()
+                            .id("composer-card")
+                            .relative()
+                            .rounded(sizes.radius_2xl)
+                            .when(is_card, |card| card.bg(fill))
+                            .children(drawer.map(|drawer| {
+                                // Above the box, not above the line under it.
+                                div().absolute().top_0().left_0().right_0().child(drawer)
+                            }))
+                            .child(surface)
+                            .children(place)
+                            .test_support(),
+                    )
                     .children(strip),
             )
             .children(image)
             .into_any_element()
     }
 
+    /// Whether the row under the box is the one that Settings asks for ("Composer context").
+    fn keeps_strip(cx: &App) -> bool {
+        let preferences = Live::get(cx).map(|live| live.preferences().values());
+        preferences.is_some_and(|held| held["persistComposerContextStrip"] == true)
+    }
+
+    /// The line in the card of the box that says where a sent thread works
+    /// (`ComposerWorkspaceStatus`).
+    pub(super) fn draw_place(&self, cx: &App) -> Option<AnyElement> {
+        let bar = self.strip.clone()?;
+        if self.thread_id().is_none() || Self::keeps_strip(cx) || !bar.read(cx).knows_place(cx) {
+            return None;
+        }
+        let line = div().id("composer-place").w_full().px_2().py(px(4.));
+        Some(line.child(bar).test_support().into_any_element())
+    }
+
     /// The row under the box; a new thread also names its permissions there.
     pub(super) fn draw_strip(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let bar = self.strip.clone()?;
         let is_new = self.thread_id().is_none();
-        // A sent thread keeps it only where Settings asks ("Composer context").
-        let preferences = Live::get(cx).map(|live| live.preferences().values());
-        if !is_new && !preferences.is_some_and(|held| held["persistComposerContextStrip"] == true) {
+        if !is_new && !Self::keeps_strip(cx) {
             return None;
         }
         let mode = is_new.then(|| self.mode_button(true, cx)).flatten();
