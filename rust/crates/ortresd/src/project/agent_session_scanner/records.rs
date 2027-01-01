@@ -9,8 +9,9 @@ use std::rc::Rc;
 use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value};
 
+use super::super::agent_session_importer::inputs::HistoryRole;
 use super::files::{Identity, stats_of};
-use super::parse::{ClaudeFields, claude_visible_text};
+use super::parse::{ClaudeFields, claude_role, claude_visible_text};
 use super::{
     MAX_IMPORT_HISTORY_BYTES, MAX_IMPORT_RECORDS, MAX_IMPORTED_MESSAGES,
     MAX_IMPORTED_TRANSCRIPT_BYTES,
@@ -66,6 +67,14 @@ pub struct Message {
     pub model: Option<String>,
 }
 
+/// `TranscriptRecord.attachment`; Claude Code saves prompts sent during a turn as queued commands.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Attachment {
+    pub kind: Option<String>,
+    pub prompt: Option<Content>,
+    pub command_mode: Option<String>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Payload {
     pub id: Option<String>,
@@ -96,6 +105,7 @@ pub struct Record {
     /// `isSidechain`, `isMeta` or `isCompactSummary`.
     pub is_hidden: bool,
     pub message: Option<Message>,
+    pub attachment: Option<Attachment>,
     pub payload: Option<Payload>,
 }
 
@@ -137,16 +147,28 @@ fn blocks(items: &[Value]) -> Result<Content, ()> {
     blocks.collect::<Result<_, _>>().map(Content::Blocks)
 }
 
+fn content(fields: &Map<String, Value>, key: &str) -> Result<Option<Content>, ()> {
+    match fields.get(key) {
+        None => Ok(None),
+        Some(Value::String(text)) => Ok(Some(Content::Text(text.clone()))),
+        Some(Value::Array(items)) => blocks(items).map(Some),
+        Some(_) => Err(()),
+    }
+}
+
 fn message(fields: &Map<String, Value>) -> Result<Message, ()> {
     Ok(Message {
         role: text(fields, "role")?,
-        content: match fields.get("content") {
-            None => None,
-            Some(Value::String(text)) => Some(Content::Text(text.clone())),
-            Some(Value::Array(items)) => Some(blocks(items)?),
-            Some(_) => return Err(()),
-        },
+        content: content(fields, "content")?,
         model: text(fields, "model")?,
+    })
+}
+
+fn attachment(fields: &Map<String, Value>) -> Result<Attachment, ()> {
+    Ok(Attachment {
+        kind: text(fields, "type")?,
+        prompt: content(fields, "prompt")?,
+        command_mode: text(fields, "commandMode")?,
     })
 }
 
@@ -198,6 +220,7 @@ impl Record {
             custom_title: text(fields, "customTitle")?,
             is_hidden: hidden.contains(&true),
             message: object(fields, "message")?.map(message).transpose()?,
+            attachment: object(fields, "attachment")?.map(attachment).transpose()?,
             payload: object(fields, "payload")?.map(payload).transpose()?,
         })
     }
@@ -255,7 +278,7 @@ impl Record {
             // Same rule as the parser, so Claude Code's own output never takes a window slot.
             Source::Claude => {
                 !self.is_hidden
-                    && (self.is("user") || self.is("assistant"))
+                    && claude_role(self).is_some()
                     && !claude_visible_text(self).0.is_empty()
             }
             Source::Codex => {
@@ -320,6 +343,14 @@ static TRANSCRIPT_RECORD: Shape = Shape::Object(&[
             ("role", Shape::Leaf),
             ("content", Shape::List(&BLOCK)),
             ("model", Shape::Leaf),
+        ]),
+    ),
+    (
+        "attachment",
+        Shape::Object(&[
+            ("type", Shape::Leaf),
+            ("prompt", Shape::List(&BLOCK)),
+            ("commandMode", Shape::Leaf),
         ]),
     ),
     (
@@ -675,7 +706,7 @@ impl ClaudeWindow {
     /// The bytes it released.
     fn push(&mut self, record: Record, bytes: u64) -> u64 {
         let has_user = self.first_user.is_some() || self.first_user_at.is_some();
-        if !has_user && record.is("user") {
+        if !has_user && claude_role(&record) == Some(HistoryRole::User) {
             self.first_user_at = Some(self.recent.len());
         }
         self.recent.push_back((record, bytes));
