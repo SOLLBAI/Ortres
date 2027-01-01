@@ -525,7 +525,11 @@ fn reads_only_the_tail_that_resumption_needs() {
         write(file, &lines.join("\n"));
         let full = sessions::messages(home.path(), session, Some("/repo")).unwrap();
         let mut cuts = vec![None, Some("not-a-uuid")];
-        cuts.extend(full.iter().filter_map(|message| message["uuid"].as_str()));
+        cuts.extend(
+            full.iter()
+                .map(|message| message["uuid"].as_str())
+                .filter(Option::is_some),
+        );
         for at in cuts {
             let at_owned = at.map(str::to_owned);
             let tail =

@@ -293,7 +293,7 @@ impl CodexSession {
         let questions = form
             .questions
             .iter()
-            .map(|question| serde_json::to_value(question))
+            .map(serde_json::to_value)
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| error.to_string())?;
         let (request_id, answers) = self

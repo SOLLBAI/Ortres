@@ -239,6 +239,7 @@ async fn removes_unshared_provider_sessions_but_keeps_a_session_another_thread_s
     add_thread_state(&sql, "live-thread").await;
     let fake = Fake {
         live: HashSet::from(["still-running".to_owned()]),
+        ..Fake::default()
     };
 
     clean_deleted_thread_harness_state(&sql, &fake)
