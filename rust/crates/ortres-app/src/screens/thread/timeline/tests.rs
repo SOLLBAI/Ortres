@@ -14,8 +14,8 @@ use ortres_client::timeline::ToolCallVisibility;
 use serde_json::{Value, json};
 
 use super::holding::Reader;
-use super::recorded::{NOW, conversation, open_everything, thread};
-use super::rows::{Author, Edit, NotHeld, RowKind, Rows};
+use super::recorded::{NOW, conversation, open_everything, state, thread};
+use super::rows::{Author, Edit, NotHeld, RowKind, Rows, TimelineRow};
 use super::status::{Instead, instead, syncing, unreachable};
 use super::view::{LEAD, TimelineView};
 use super::words::I18n;
@@ -645,4 +645,160 @@ fn the_message_box_keeps_the_keyboard_when_rows_leave(cx: &mut TestAppContext) {
     drop_the_row_texts(&view, window, cx);
     cx.simulate_input(window, "hello");
     message.read_with(cx, |message, _| assert_eq!(message.value(), "hello"));
+}
+
+fn command(name: &str) -> Value {
+    json!({"id": name, "type": "command_execution", "runId": "r1", "status": "completed",
+        "input": format!("echo {name}"), "output": "one\ntwo\nthree\nfour\nfive\nsix\nseven"})
+}
+
+/// A turn that runs, with these items.
+fn running(items: Vec<Value>) -> ThreadState {
+    state(&json!({"thread": {"id": "thread-1"}, "items": items,
+        "runs": [{"id": "r1", "status": "running", "ordinal": 1}]}))
+}
+
+fn is_open(rows: &[TimelineRow], name: &str) -> bool {
+    rows.iter().any(|row| {
+        *row.key.item == *name && matches!(&row.kind, RowKind::Step(step) if step.body.is_some())
+    })
+}
+
+/// Where the row of an item is on the window.
+fn place(view: &Entity<TimelineView>, name: &str, cx: &mut TestAppContext) -> Bounds<Pixels> {
+    view.read_with(cx, |view, _| {
+        let is_it =
+            |row: &TimelineRow| *row.key.item == *name && matches!(row.kind, RowKind::Step(_));
+        let at = view.rows.items.iter().position(is_it).expect("a step");
+        view.list.bounds_for_item(at + LEAD).expect("it is drawn")
+    })
+}
+
+fn mouse(window: AnyWindowHandle, at: Point<Pixels>, down: bool, cx: &mut TestAppContext) {
+    let mut window_cx = VisualTestContext::from_window(window, cx);
+    if down {
+        window_cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    } else {
+        window_cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    }
+    draw(window, cx);
+}
+
+#[gpui_kit::test]
+fn a_click_opens_a_step_and_brings_what_it_shows_into_view(cx: &mut TestAppContext) {
+    let mut items: Vec<Value> = (0..30).map(message).collect();
+    items.push(command("c1"));
+    let (view, window) = open(thread(items), cx);
+    draw(window, cx);
+    let at = place(&view, "c1", cx).center();
+    mouse(window, at, true, cx);
+    mouse(window, at, false, cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(is_open(&view.rows.items, "c1")));
+    let bottom = view.read_with(cx, |view, _| view.list.viewport_bounds().bottom());
+    let opened = place(&view, "c1", cx);
+    assert!(opened.bottom() <= bottom + px(1.), "{opened:?} {bottom:?}");
+
+    let at = opened.origin + point(opened.size.width / 2., px(14.));
+    mouse(window, at, true, cx);
+    mouse(window, at, false, cx);
+    view.read_with(cx, |view, _| assert!(!is_open(&view.rows.items, "c1")));
+}
+
+#[gpui_kit::test]
+fn a_step_that_moves_during_the_click_opens_and_stays_open(cx: &mut TestAppContext) {
+    let mut items: Vec<Value> = (0..30).map(message).collect();
+    items.push(command("c1"));
+    items.push(message(31));
+    let (view, window) = open(running(items.clone()), cx);
+    draw(window, cx);
+    let before = place(&view, "c1", cx);
+    mouse(window, before.center(), true, cx);
+    items.push(message(37));
+    show(&view, running(items.clone()), cx);
+    draw(window, cx);
+    assert!(place(&view, "c1", cx).bottom() < before.top());
+    mouse(window, before.center(), false, cx);
+    view.read_with(cx, |view, _| {
+        assert!(is_open(&view.rows.items, "c1"));
+        assert!(!view.list.is_following_tail());
+    });
+
+    let read = place(&view, "c1", cx).top();
+    items.push(message(38));
+    show(&view, running(items), cx);
+    draw(window, cx);
+    assert_eq!(place(&view, "c1", cx).top(), read);
+}
+
+#[test]
+fn an_opened_step_does_not_go_into_the_earlier_ones() {
+    let mut rows = Rows::default();
+    let commands = |count: usize| {
+        let names = (0..count).map(|at| command(&format!("c{at}")));
+        running(names.collect())
+    };
+    sync(&mut rows, &commands(4));
+    let group = rows.items.iter().find_map(|row| match &row.kind {
+        RowKind::Group(group) => Some(group.key.clone()),
+        _ => None,
+    });
+    rows.toggle(&group.expect("a group"));
+    sync(&mut rows, &commands(4));
+    let step = rows.items.iter().find_map(|row| match &row.kind {
+        RowKind::Step(step) if *row.key.item == *"c1" => Some(step.key.clone()),
+        _ => None,
+    });
+    rows.toggle(&step.expect("a step"));
+    sync(&mut rows, &commands(4));
+    assert!(is_open(&rows.items, "c1"));
+    sync(&mut rows, &commands(12));
+    assert!(is_open(&rows.items, "c1"));
+}
+
+#[gpui_kit::test]
+fn rows_take_the_width_of_their_column_at_once(cx: &mut TestAppContext) {
+    let view = cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::dark(), cx);
+        cx.new(|cx| TimelineView::recorded(messages(0..20), NOW, cx))
+    });
+    let shown = view.clone();
+    open_window(
+        size(px(900.), px(700.)),
+        move |_, cx| cx.new(|_| Column(shown)).into(),
+        cx,
+    );
+    assert_eq!(view.read_with(cx, |view, _| view.width), px(500.));
+}
+
+/// A timeline in a narrow part of its window.
+struct Column(Entity<TimelineView>);
+
+impl Render for Column {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(500.)).h_full().child(self.0.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn the_light_moves_only_while_the_agent_works(cx: &mut TestAppContext) {
+    let items = vec![message(1), command("c1")];
+    let (view, window) = open(running(items.clone()), cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.light.is_none(), "a recorded thread")
+    });
+
+    view.update(cx, |view, _| view.now = None);
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(view.light.is_some()));
+    cx.executor().advance_clock(super::tools::light::STEP * 2);
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(view.light.is_some()));
+
+    show(&view, thread(items), cx);
+    cx.executor().advance_clock(super::tools::light::STEP * 2);
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(view.light.is_none()));
 }

@@ -379,9 +379,7 @@ impl AgentsPage {
         self.tick(ticks.then_some(Duration::from_secs(1)), cx);
 
         div()
-            .w(px(300.))
-            .flex_none()
-            .h_full()
+            .size_full()
             .flex()
             .flex_col()
             .border_r_1()

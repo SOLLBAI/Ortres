@@ -42,13 +42,28 @@ pub fn render(
 /// The messages of the thread. It follows any [`ThreadContext`], so a page other than the
 /// thread's own can hold it too.
 pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> Option<AnyView> {
+    Some(view(context, window, cx).into())
+}
+
+/// The messages as wide as their place, for one whose width the user chooses.
+pub fn wide(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = view(context, window, cx);
+    view.update(cx, |view, _| view.is_wide = true);
+    view.into()
+}
+
+fn view(
+    context: &Entity<ThreadContext>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Entity<TimelineView> {
     let view = cx.new(|cx| TimelineView::for_thread(context, cx));
     let composer = composer::state::for_context(context, window, cx);
     view.update(cx, |view, cx| {
         view.answer_with(composer, cx);
         view.follow_window(window, cx);
     });
-    Some(view.into())
+    view
 }
 
 #[cfg(test)]

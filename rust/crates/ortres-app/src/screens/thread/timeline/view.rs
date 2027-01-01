@@ -27,6 +27,7 @@ use super::rewind::{Restore, Rewinding, Targets};
 use super::rows::{Edit, RowKind, Rows, TimelineRow};
 use super::texts::Texts;
 use super::tools::detail::{Fetch, Fetched};
+use super::tools::light;
 use super::visits::Visits;
 use super::words::I18n;
 use super::{status, strings};
@@ -53,6 +54,9 @@ const NEAR_START: usize = 3;
 /// `SCROLL_TO_END` shows when this much is below the window.
 const END_SLACK: Pixels = px(4.);
 
+/// How far the mouse may move between going down and up and still click.
+const CLICK_SLACK: f64 = 4.;
+
 /// `TEAM_SESSION_THREAD_TAG`
 const TEAM_SESSION_TAG: &str = "agents-team-session";
 pub(super) const DISPATCH: &str = "orchestration.dispatchCommand";
@@ -76,6 +80,8 @@ pub struct TimelineView {
     /// Of the list when it was drawn last; the rows cannot ask the list while it draws them.
     pub(super) width: Pixels,
     pub(super) is_narrow: bool,
+    /// The messages use the whole width instead of one that is easy to read.
+    pub(in crate::screens::thread) is_wide: bool,
     pub(super) shown: Arc<ThreadState>,
     visibility: ToolCallVisibility,
     workspace: Option<String>,
@@ -83,7 +89,7 @@ pub struct TimelineView {
     unreachable: Option<String>,
     pub(super) clock: Clock,
     /// The time that recorded messages are read at; else now.
-    now: Option<i64>,
+    pub(super) now: Option<i64>,
     pub(super) texts: Texts,
     pub(super) markdown: (MarkdownExtensions, MarkdownOptions),
     pub(super) details: HashMap<Fetch, Fetched>,
@@ -116,6 +122,14 @@ pub struct TimelineView {
     sync_wait: Option<Task<()>>,
     /// Moves the time on the row that says how long the agent works.
     timer: Option<Task<()>>,
+    /// The light on what the agent does now may move (`tools/light.rs`).
+    pub(super) moves: bool,
+    /// Draws the next step of that light.
+    pub(super) light: Option<Task<()>>,
+    /// What the mouse went down on, and where, until it comes up.
+    pub(super) pressed: Option<(String, Point<Pixels>)>,
+    /// The step that was just opened and not drawn yet.
+    just_opened: Option<String>,
 }
 
 fn setting<'a>(cx: &'a App, key: &str) -> &'a str {
@@ -188,6 +202,7 @@ impl TimelineView {
             list,
             width: px(0.),
             is_narrow: false,
+            is_wide: false,
             shown: Arc::default(),
             visibility: ToolCallVisibility::default(),
             workspace: None,
@@ -223,6 +238,10 @@ impl TimelineView {
             sync_status: None,
             sync_wait: None,
             timer: None,
+            moves: false,
+            light: None,
+            pressed: None,
+            just_opened: None,
         };
         view.read_links(None, cx);
         view
@@ -352,6 +371,24 @@ impl TimelineView {
         }
     }
 
+    /// Moves the light on while a line that has it is on screen. Called after each draw, so it
+    /// ends by itself once the page or the window is no longer drawn.
+    pub(super) fn follow_light(&mut self, cx: &mut Context<Self>) {
+        if !self.moves || self.light.is_some() {
+            return;
+        }
+        let shown = self.rows.items.get(self.visible_rows()).unwrap_or_default();
+        if shown.iter().any(TimelineRow::is_busy) {
+            self.light = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(light::STEP).await;
+                let _ = this.update(cx, |this, cx| {
+                    this.light = None;
+                    cx.notify();
+                });
+            }));
+        }
+    }
+
     /// Brings the rows and the list in step with the thread.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let state = Arc::clone(&self.shown);
@@ -472,11 +509,43 @@ impl TimelineView {
 
     /// Opens or closes a fold, a group or the details of a step.
     pub(super) fn toggle(&mut self, key: &str, cx: &mut Context<Self>) {
-        if !self.rows.is_working() {
+        // An opened step is being read, so new ones must not push it away.
+        let opens_step = self.rows.opens_step(key);
+        if opens_step || !self.rows.is_working() {
             self.list.pause_following_tail();
         }
+        self.just_opened = opens_step.then(|| key.to_owned());
         self.rows.toggle(key);
         self.sync(cx);
+    }
+
+    /// The button came up at `at`. A click that the line itself got has taken the press already.
+    pub(super) fn release(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some((key, from)) = self.pressed.take() else {
+            return;
+        };
+        if (at - from).magnitude() <= CLICK_SLACK {
+            self.toggle(&key, cx);
+        }
+    }
+
+    /// Scrolls to what a step opened below the window, as far as its own line stays in view.
+    pub(super) fn show_opened(&mut self, cx: &mut Context<Self>) {
+        let Some(key) = self.just_opened.take() else {
+            return;
+        };
+        let is_it = |row: &TimelineRow| matches!(&row.kind, RowKind::Step(step) if step.key == key);
+        let at = self.rows.items.iter().position(is_it);
+        let Some(bounds) = at.and_then(|at| self.list.bounds_for_item(at + LEAD)) else {
+            return;
+        };
+        let window = self.list.viewport_bounds();
+        let hidden = bounds.bottom() - window.bottom();
+        let room = bounds.top() - window.top();
+        if hidden > px(0.) && room > px(0.) {
+            self.list.scroll_by(hidden.min(room));
+            cx.notify();
+        }
     }
 
     pub(super) fn is_away_from_end(&self) -> bool {

@@ -10,6 +10,7 @@ use gpui_kit::*;
 use ortres_client::store::Row;
 use serde_json::{Value, json};
 
+use super::super::clock::now_ms;
 use super::super::draw::{RELAXED, id, pressable};
 use super::super::lines::Line;
 use super::super::rows::{RowKey, TimelineRow};
@@ -19,6 +20,7 @@ use super::super::words::I18n;
 use super::detail::{Block, Fetch, Fetched, Notes, Tone, output};
 use super::groups::Group;
 use super::icon::Icon;
+use super::light;
 use super::subagents::{Agent, AgentGroup};
 use crate::live;
 use crate::screens::thread::page::ToolDiff;
@@ -153,6 +155,22 @@ fn tool_line(
         )
 }
 
+/// A click on `line` opens or closes `key`. The press counts as well when the line moved away
+/// before the button came up, which drops the click: new steps push the lines up all the time.
+fn toggles(line: Stateful<Div>, key: String, cx: &mut Context<TimelineView>) -> Stateful<Div> {
+    let pressed = key.clone();
+    line.on_mouse_down(
+        MouseButton::Left,
+        cx.listener(move |this, event: &MouseDownEvent, _, _| {
+            this.pressed = Some((pressed.clone(), event.position));
+        }),
+    )
+    .on_click(cx.listener(move |this, _, _, cx| {
+        this.pressed = None;
+        this.toggle(&key, cx);
+    }))
+}
+
 /// The mark at the end of a step that opens.
 fn disclosure(is_open: bool, theme: &Theme) -> Div {
     let icon = if is_open {
@@ -262,6 +280,20 @@ impl TimelineView {
             .into_any_element()
     }
 
+    /// The words for what the agent does now, with the light that runs over them.
+    fn busy(&self, label: &str) -> AnyElement {
+        if !self.moves {
+            return plain(label);
+        }
+        let colors = &self.theme.colors;
+        let lit = light::colors(label, now_ms(), colors.secondary_label, colors.foreground);
+        div()
+            .min_w_0()
+            .truncate()
+            .child(StyledText::new(label.to_owned()).with_highlights(lit))
+            .into_any_element()
+    }
+
     /// What the agent does while no step shows it.
     pub(in super::super) fn live(&self, key: &RowKey, label: &str) -> AnyElement {
         let line = ToolLine {
@@ -274,7 +306,12 @@ impl TimelineView {
         div()
             .px_0p5()
             .py_0p5()
-            .child(tool_line(id(key, "live"), &line, plain(label), &self.theme))
+            .child(tool_line(
+                id(key, "live"),
+                &line,
+                self.busy(label),
+                &self.theme,
+            ))
             .into_any_element()
     }
 
@@ -321,6 +358,11 @@ impl TimelineView {
                         .child(thought.clone()),
                 )
         });
+        let label = if row.is_busy() {
+            self.busy(&group.label)
+        } else {
+            plain(&group.label)
+        };
         let key = group.key.clone();
         let hover = id(&row.key, "row");
         let time = (!group.tail)
@@ -332,10 +374,10 @@ impl TimelineView {
             .py_0p5()
             .children(thought)
             .child(
-                tool_line(id(&row.key, "group"), &line, plain(&group.label), theme)
+                tool_line(id(&row.key, "group"), &line, label, theme)
                     .relative()
                     .children(time.map(|time| time.absolute().right_0()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx))),
+                    .map(|line| toggles(line, key, cx)),
             )
             .into_any_element()
     }
@@ -355,8 +397,8 @@ impl TimelineView {
             () if group.failed => colors.destructive,
             () => colors.muted_foreground,
         };
-        let key = group.key.clone();
-        pressable(id(&row.key, "agents"), group.label.clone(), theme)
+        let line = pressable(id(&row.key, "agents"), group.label.clone(), theme);
+        toggles(line, group.key.clone(), cx)
             .aria_expanded(group.expanded)
             .w_full()
             .min_w_0()
@@ -401,7 +443,6 @@ impl TimelineView {
                 .flex_shrink_0()
                 .text_color(colors.muted_foreground),
             )
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx)))
             .into_any_element()
     }
 
@@ -465,9 +506,7 @@ impl TimelineView {
             .children(time.map(|time| time.absolute().right(end)))
             .children(open)
             .children(line.open.map(|open| disclosure(open, &theme)))
-            .when(step.expands, |this| {
-                this.on_click(cx.listener(move |this, _, _, cx| this.toggle(&key, cx)))
-            });
+            .when(step.expands, |this| toggles(this, key, cx));
         let body = step.body.clone().map(|body| {
             let diff = step.diff.as_ref();
             self.details(&row.key, &body, step.fetch.as_ref(), diff, cx)

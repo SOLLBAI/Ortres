@@ -21,7 +21,7 @@ use super::split::{split, with_line_breaks};
 use super::tools::activity::text;
 use super::tools::detail as tool_detail;
 use super::tools::draw::StepRow;
-use super::tools::groups::{Group, Scene, Step, entry_key, exact_plural};
+use super::tools::groups::{Group, Scene, Step, entry_key, exact_plural, is_entry_key};
 use super::tools::labels::{self as tool_labels, Tool};
 use super::tools::subagents::{Agent, AgentGroup};
 use super::words::{I18n, msg};
@@ -147,6 +147,15 @@ impl TimelineRow {
                 | RowKind::Live(_)
                 | RowKind::Approval(_)
         )
+    }
+
+    /// Says what the agent does now.
+    pub fn is_busy(&self) -> bool {
+        match &self.kind {
+            RowKind::Live(_) => true,
+            RowKind::Group(group) => group.tail && !group.failed,
+            _ => false,
+        }
     }
 
     /// When the step or turn began.
@@ -327,6 +336,11 @@ impl Rows {
             self.opened.insert(fold.to_owned());
         }
         self.stale = true;
+    }
+
+    /// Whether `key` names a step that is closed.
+    pub fn opens_step(&self, key: &str) -> bool {
+        is_entry_key(key) && !self.expanded.contains(key)
     }
 
     /// Whether `row` is a fold, a group or a step that the reader opened.
