@@ -238,6 +238,7 @@ pub struct LatestThread {
 /// What `runningThreads` lists: a thread with the step's own turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunningThread {
+    pub name: String,
     pub thread_id: String,
     pub environment: Option<String>,
     pub turn_id: Option<String>,

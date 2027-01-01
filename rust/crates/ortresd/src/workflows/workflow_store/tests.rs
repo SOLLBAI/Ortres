@@ -1287,7 +1287,7 @@ async fn finds_what_a_sweep_has_to_finish() {
         run_ids(store.cancels_cut_short("onEnd").await.unwrap()),
         ["parent"]
     );
-    store.steps_cancelled("parent", "onEnd").await.unwrap();
+    store.steps_cancelled("parent", "onEnd", &[]).await.unwrap();
     let steps = store.steps("parent").await.unwrap();
     assert_eq!(
         (steps[0].status.as_str(), steps[0].detail.as_deref()),
@@ -1442,7 +1442,7 @@ async fn every_call_can_move_between_threads() {
     movable(&store.references("r1"));
     movable(&store.run_unpaused("r1", None));
     movable(&store.run_unheld("r1"));
-    movable(&store.steps_cancelled("r1", "onEnd"));
+    movable(&store.steps_cancelled("r1", "onEnd", &[]));
     movable(&store.step_thread("r1", "go", "thread-1", None, "turn-1"));
     movable(&store.mark("r1", "told"));
     movable(&store.engine_pruned("r1"));
