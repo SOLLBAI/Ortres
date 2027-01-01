@@ -941,6 +941,77 @@ fn discovers_user_and_project_skills_with_frontmatter_metadata() {
 }
 
 #[test]
+fn discovers_skills_from_the_settings_launch_argument_file_with_claude_precedence() {
+    let fixture = Fixture::new();
+    let config_dir = fixture.join(&["claude-home"]);
+    let plugin = join(&config_dir, &["plugins", "cache", "shop", "work", "1.0.0"]);
+    write_skill(&plugin.join("skills"), "deploy", "# Deploy");
+    write_json(
+        &join(&config_dir, &["plugins", "installed_plugins.json"]),
+        &json!({ "plugins": {
+            "work@shop": [{ "scope": "user", "installPath": path_string(&plugin) }],
+        } }),
+    );
+    let settings_path = fixture.join(&["work-settings.json"]);
+    write(&settings_path, r#"{"enabledPlugins":{"work@shop":true}}"#);
+    let launch_args = format!("--settings '{}'", path_string(&settings_path));
+    assert_eq!(
+        names(&fixture.discover_with(&config_dir, Some(&launch_args), None, &[])),
+        ["work:deploy"]
+    );
+
+    // --settings outranks the project's local file and yields to managed policy.
+    let workspace = fixture.join(&["workspace"]);
+    write(
+        &join(&workspace, &[".claude", "settings.local.json"]),
+        r#"{"enabledPlugins":{"work@shop":false}}"#,
+    );
+    assert_eq!(
+        names(&fixture.discover_with(&config_dir, Some(&launch_args), Some(&workspace), &[])),
+        ["work:deploy"]
+    );
+    let program_files = fixture.join(&["ProgramFiles"]);
+    write(
+        &join(&program_files, &["ClaudeCode", "managed-settings.json"]),
+        r#"{"enabledPlugins":{"work@shop":false}}"#,
+    );
+    let program_files = path_string(&program_files);
+    let environment = [("ProgramFiles", program_files.as_str())];
+    assert_eq!(
+        fixture.discover_with(
+            &config_dir,
+            Some(&launch_args),
+            Some(&workspace),
+            &environment
+        ),
+        []
+    );
+}
+
+#[test]
+fn applies_skill_overrides_from_inline_settings_launch_argument() {
+    let fixture = Fixture::new();
+    let config_dir = fixture.join(&["claude-home"]);
+    write_skill(&config_dir.join("skills"), "review", "# Review");
+    let settings_path = fixture.join(&["work-settings.json"]);
+    write(&settings_path, r#"{"skillOverrides":{"review":"off"}}"#);
+    let launch_args = format!("--settings '{}'", path_string(&settings_path));
+    assert_eq!(
+        enablement(&fixture.discover_with(&config_dir, Some(&launch_args), None, &[])),
+        [("review", false)]
+    );
+    assert_eq!(
+        enablement(&fixture.discover_with(
+            &config_dir,
+            Some("--settings '{\"skillOverrides\":{\"review\":\"on\"}}'"),
+            None,
+            &[]
+        )),
+        [("review", true)]
+    );
+}
+
+#[test]
 fn discovers_skills_from_the_instances_add_dir_launch_args() {
     let fixture = Fixture::new();
     let config_dir = fixture.join(&["claude-home"]);

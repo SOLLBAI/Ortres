@@ -27,6 +27,8 @@ pub use ortres_forge::yaml::{YamlValue, parse_yaml_document_top};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use ortres_provider::claude_query_runner::read_claude_launch_arg_settings;
+
 /// `ClaudeSkillScope`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaudeSkillScope {
@@ -270,7 +272,7 @@ pub fn claude_managed_settings_paths(
     paths
 }
 
-/// Claude Code settings files, lowest precedence first.
+/// Claude Code settings files, lowest precedence first. `--settings` ranks just below the managed ones.
 pub fn claude_settings_paths(
     config_dir_path: &str,
     cwd: Option<&str>,
@@ -452,6 +454,10 @@ pub struct SkillSettings {
 
 fn decode_skill_settings(contents: &str) -> Option<SkillSettings> {
     let value: serde_json::Value = serde_json::from_str(&strip_lenient_json(contents)).ok()?;
+    decode_skill_settings_value(&value)
+}
+
+fn decode_skill_settings_value(value: &serde_json::Value) -> Option<SkillSettings> {
     let object = value.as_object()?;
     let mut settings = SkillSettings::default();
     if let Some(overrides) = object.get("skillOverrides") {
@@ -546,6 +552,8 @@ pub fn read_skill_settings(
     cwd: Option<&str>,
     platform: &str,
     environment: &HashMap<String, String>,
+    launch_args: Option<&str>,
+    home: &str,
 ) -> ReadSkillSettings {
     let mut overrides_by_name: BTreeMap<String, SkillOverride> = BTreeMap::new();
     let mut enabled_plugins: HashMap<String, bool> = HashMap::new();
@@ -556,22 +564,48 @@ pub fn read_skill_settings(
     let mut synced_plugins_hidden = false;
     let repository_root = cwd.and_then(find_repository_root);
     let project_settings_path = cwd.map(|cwd| join_path(cwd, &[".claude", "settings.json"]));
-
-    for settings_path in claude_settings_paths(
+    // The turn reports an unreadable --settings value; discovery ignores it.
+    let launch_arg_settings = read_claude_launch_arg_settings(launch_args, cwd, home)
+        .ok()
+        .flatten()
+        .and_then(|settings| decode_skill_settings_value(&serde_json::Value::Object(settings)));
+    let settings_paths = claude_settings_paths(
         config_dir_path,
         cwd,
         platform,
         environment,
         repository_root.as_deref(),
-    ) {
-        let Ok(contents) = std::fs::read_to_string(&settings_path) else {
-            continue;
+    );
+    let ordered = settings_paths
+        .iter()
+        .filter(|path| !managed_paths.contains(*path))
+        .map(|path| Some(path.as_str()))
+        .chain(std::iter::once(None))
+        .chain(
+            settings_paths
+                .iter()
+                .filter(|path| managed_paths.contains(*path))
+                .map(|path| Some(path.as_str())),
+        );
+
+    for entry in ordered {
+        let (settings_path, parsed) = match entry {
+            None => (None, launch_arg_settings.clone()),
+            Some(settings_path) => {
+                let Ok(contents) = std::fs::read_to_string(settings_path) else {
+                    continue;
+                };
+                let Some(parsed) = decode_skill_settings(&contents) else {
+                    tracing::debug!(
+                        path = %settings_path,
+                        "claude settings file is unreadable; ignoring skill settings"
+                    );
+                    continue;
+                };
+                (Some(settings_path), Some(parsed))
+            }
         };
-        let Some(parsed) = decode_skill_settings(&contents) else {
-            tracing::debug!(
-                path = %settings_path,
-                "claude settings file is unreadable; ignoring skill settings"
-            );
+        let Some(parsed) = parsed else {
             continue;
         };
         if let Some(overrides) = &parsed.skill_overrides {
@@ -583,7 +617,9 @@ pub fn read_skill_settings(
             for (key, enabled) in plugins {
                 if let Some(enabled) = enabled.as_bool() {
                     enabled_plugins.insert(key.clone(), enabled);
-                    if managed_paths.contains(&settings_path) && key.contains('@') {
+                    if settings_path.is_some_and(|path| managed_paths.contains(path))
+                        && key.contains('@')
+                    {
                         let name = key.split('@').next().unwrap_or(key);
                         managed_plugin_names.insert(plugin_name_key(name));
                     }
@@ -595,7 +631,7 @@ pub fn read_skill_settings(
         }
         // Claude ignores this switch in shared project settings, and honors only false.
         if parsed.sync_claude_ai_plugins.as_ref() == Some(&serde_json::Value::Bool(false))
-            && Some(&settings_path) != project_settings_path.as_ref()
+            && settings_path != project_settings_path.as_deref()
         {
             synced_plugins_hidden = true;
         }
