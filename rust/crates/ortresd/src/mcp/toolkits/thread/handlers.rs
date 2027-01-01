@@ -1026,6 +1026,20 @@ async fn organize(
         let settled = threads.settle_thread(&input).await;
         return Ok(settled.map_err(|error| failed(&error))?.to_value());
     }
+    if action == "archive"
+        && caller
+            .shell
+            .as_ref()
+            .is_some_and(|shell| text_of(shell, "id") == thread_id)
+    {
+        let input = SettleThreadInput {
+            thread_id,
+            command_id,
+            by_own_agent: true,
+        };
+        let archived = threads.archive_thread(&input).await;
+        return Ok(archived.map_err(|error| failed(&error))?.to_value());
+    }
     let kind = match action {
         "mark_unread" => "thread.mark-unread".to_owned(),
         action => format!("thread.{action}"),

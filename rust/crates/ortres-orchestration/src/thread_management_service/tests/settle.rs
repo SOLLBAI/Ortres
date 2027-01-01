@@ -11,7 +11,7 @@ use crate::orchestrator::OrchestratorError;
 use crate::orchestrator::mode_limit::{dispatch_mode_limit, with_dispatch_mode_limit};
 use crate::orchestrator::prelude::text;
 use crate::thread_management_service::{
-    SettleAfterRunInput, SettleThreadInput, SettleThreadResult,
+    ArchiveThreadResult, SettleAfterRunInput, SettleThreadInput, SettleThreadResult,
 };
 
 const PROJECT: &str = "project:thread-management:settle-after-run";
@@ -175,6 +175,23 @@ async fn settle_after_run_handles_status_with_follow_up() {
 
 // The agent reads a message steered in after it asked to settle and ends on a question.
 #[tokio::test]
+async fn archive_after_run_archives_only_a_completed_turn() {
+    for (status, archives) in [
+        ("completed", true),
+        ("failed", false),
+        ("interrupted", false),
+    ] {
+        let orchestrator = thread(status, "none");
+        let world = over(orchestrator);
+        world.clock.set(60_000);
+        world.threads.archive_after_run(&after_run()).await.unwrap();
+        let dispatched = world.threads.services.orchestrator.dispatched_types();
+        let expected: &[&str] = if archives { &["thread.archive"] } else { &[] };
+        assert_eq!(dispatched.as_slice(), expected);
+    }
+}
+
+#[tokio::test]
 async fn settle_after_run_keeps_the_thread_open_after_a_steer_read_once_the_settle_was_requested() {
     for input_intent in ["steer", "promoted_queued_to_steer"] {
         let orchestrator = thread("completed", "none");
@@ -262,6 +279,36 @@ async fn an_agent_settles_its_own_thread_once_its_turn_ends() {
     let listens = orchestrator.events.subscribed.notified().now_or_never();
     assert!(listens.is_some(), "nothing waits for the turn");
     assert_eq!(orchestrator.dispatched_types(), ["thread.settle"]);
+
+    // The scope ends what still waits for the turn.
+    let management = Arc::downgrade(&threads.management);
+    drop(threads);
+    turns().await;
+    assert_eq!(management.strong_count(), 0);
+}
+
+#[tokio::test]
+async fn an_agent_archives_its_own_thread_once_its_turn_ends() {
+    let mut orchestrator = thread("running", "none");
+    orchestrator.events = FakeEvents::of(Some("run.updated"));
+    orchestrator.shell = Some(json!({
+        "id": THREAD,
+        "projectId": PROJECT,
+        "activeRunId": RUN,
+    }));
+    let threads = over(orchestrator).threads;
+    let orchestrator = &threads.services.orchestrator;
+
+    let by_a_user = threads.archive_thread(&settle(false)).await.unwrap();
+    assert_eq!(by_a_user.to_value(), json!({ "sequence": 1 }));
+
+    let own = threads.archive_thread(&settle(true)).await.unwrap();
+    assert_eq!(own, ArchiveThreadResult::ArchivesWhenTurnEnds);
+    assert_eq!(own.to_value(), json!({ "archivesWhenTurnEnds": true }));
+    turns().await;
+    let listens = orchestrator.events.subscribed.notified().now_or_never();
+    assert!(listens.is_some(), "nothing waits for the turn");
+    assert_eq!(orchestrator.dispatched_types(), ["thread.archive"]);
 
     // The scope ends what still waits for the turn.
     let management = Arc::downgrade(&threads.management);

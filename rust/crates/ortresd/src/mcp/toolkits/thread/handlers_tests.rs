@@ -219,6 +219,21 @@ async fn organize_settles_the_own_thread_later_and_refuses_what_it_may_not() {
 }
 
 #[tokio::test]
+async fn organize_archives_the_own_thread_later_and_other_threads_now() {
+    let world = world().await;
+    let own = json!({ "action": "archive" });
+    assert_eq!(
+        succeeded(call(&world, "t3_thread_organize", own).await),
+        json!({ "archivesWhenTurnEnds": true })
+    );
+    let other = json!({ "threadId": "other", "action": "archive" });
+    let archived = succeeded(call(&world, "t3_thread_organize", other).await);
+    assert!(archived["sequence"].is_i64(), "{archived}");
+    let shell = world.runtime.threads.get_thread_shell("other").await;
+    assert!(shell.unwrap().unwrap()["archivedAt"].is_string());
+}
+
+#[tokio::test]
 async fn pending_requests_are_listed_and_a_missing_one_is_refused() {
     let world = world().await;
     let list = json!({ "action": "list", "threadId": "other" });

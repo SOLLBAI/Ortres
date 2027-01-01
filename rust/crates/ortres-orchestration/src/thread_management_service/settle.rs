@@ -53,6 +53,50 @@ impl SettleThreadResult {
     }
 }
 
+/// What `archiveThread` answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArchiveThreadResult {
+    Archived { sequence: i64 },
+    ArchivesWhenTurnEnds,
+}
+
+impl ArchiveThreadResult {
+    pub fn to_value(self) -> Value {
+        match self {
+            Self::Archived { sequence } => json!({ "sequence": sequence }),
+            Self::ArchivesWhenTurnEnds => json!({ "archivesWhenTurnEnds": true }),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CloseAction {
+    Settle,
+    Archive,
+}
+
+impl CloseAction {
+    fn command_type(self) -> &'static str {
+        match self {
+            Self::Settle => "thread.settle",
+            Self::Archive => "thread.archive",
+        }
+    }
+
+    fn after_run_id(self, run_id: &str, sequence: i64) -> String {
+        let name = match self {
+            Self::Settle => "settle-after-run",
+            Self::Archive => "archive-after-run",
+        };
+        format!("server:{name}:{run_id}:{sequence}")
+    }
+}
+
+enum CloseThreadResult {
+    Closed { sequence: i64 },
+    ClosesWhenTurnEnds,
+}
+
 fn ids(rows: &[&Value], key: &str) -> Option<Vec<String>> {
     let texts = rows.iter().map(|row| required(row, key).to_owned());
     Some(texts.collect())
@@ -75,6 +119,23 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
     /// user turn or an unsuccessful ending leaves the thread active.
     pub async fn settle_after_run(
         &self,
+        input: &SettleAfterRunInput,
+    ) -> Result<(), ThreadManagementFailure> {
+        self.close_after_run(CloseAction::Settle, input).await
+    }
+
+    /// `archiveAfterRun`. Archives the thread once the agent's run and automatic follow-ups end;
+    /// the same cancellations and holds as `settleAfterRun` leave the thread open.
+    pub async fn archive_after_run(
+        &self,
+        input: &SettleAfterRunInput,
+    ) -> Result<(), ThreadManagementFailure> {
+        self.close_after_run(CloseAction::Archive, input).await
+    }
+
+    async fn close_after_run(
+        &self,
+        action: CloseAction,
         input: &SettleAfterRunInput,
     ) -> Result<(), ThreadManagementFailure> {
         let requested_at = self.services.clock.now();
@@ -132,7 +193,7 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
                 event_type: Some("run.updated".to_owned()),
                 bounded: true,
             });
-            while !self.try_settle(input, &run, requested_at).await? {
+            while !self.try_close(action, input, &run, requested_at).await? {
                 match updates.next().await {
                     Some(update) => update?,
                     None => break,
@@ -145,8 +206,9 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
     }
 
     /// `trySettle`: whether there is nothing left to wait for, settled or not.
-    async fn try_settle(
+    async fn try_close(
         &self,
+        action: CloseAction,
         input: &SettleAfterRunInput,
         run: &Value,
         requested_at: i64,
@@ -227,18 +289,25 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
         let Some(latest) = latest_run(&records.runs) else {
             return Ok(true);
         };
-        let settled = self
-            .dispatch(&json!({
-                "type": "thread.settle",
-                "commandId": format!("server:settle-after-run:{}:{sequence}", input.run_id),
+        let command_id = action.after_run_id(&input.run_id, sequence);
+        let command = match action {
+            CloseAction::Settle => json!({
+                "type": action.command_type(),
+                "commandId": command_id,
                 "threadId": input.thread_id,
                 "expectedLatestRunId": latest["id"],
-            }))
-            .await;
-        if lost_race(&settled) {
+            }),
+            CloseAction::Archive => json!({
+                "type": action.command_type(),
+                "commandId": command_id,
+                "threadId": input.thread_id,
+            }),
+        };
+        let closed = self.dispatch(&command).await;
+        if lost_race(&closed) {
             return Ok(false);
         }
-        settled?;
+        closed?;
         Ok(true)
     }
 
@@ -287,6 +356,33 @@ impl<O: ThreadManagementOrchestrator> ThreadManagementService<O> {
         &self,
         input: &SettleThreadInput,
     ) -> Result<SettleThreadResult, ThreadManagementFailure> {
+        Ok(match self.close_thread(CloseAction::Settle, input).await? {
+            CloseThreadResult::Closed { sequence } => SettleThreadResult::Settled { sequence },
+            CloseThreadResult::ClosesWhenTurnEnds => SettleThreadResult::SettlesWhenTurnEnds,
+        })
+    }
+
+    /// `archiveThread`. An agent that archives its own thread is still in its turn, so the thread
+    /// is archived once that ends.
+    pub async fn archive_thread(
+        &self,
+        input: &SettleThreadInput,
+    ) -> Result<ArchiveThreadResult, ThreadManagementFailure> {
+        Ok(
+            match self.close_thread(CloseAction::Archive, input).await? {
+                CloseThreadResult::Closed { sequence } => {
+                    ArchiveThreadResult::Archived { sequence }
+                }
+                CloseThreadResult::ClosesWhenTurnEnds => ArchiveThreadResult::ArchivesWhenTurnEnds,
+            },
+        )
+    }
+
+    async fn close_thread(
+        &self,
+        action: CloseAction,
+        input: &SettleThreadInput,
+    ) -> Result<CloseThreadResult, ThreadManagementFailure> {
         let shell = if input.by_own_agent {
             let orchestrator = &self.services.orchestrator;
             orchestrator.get_thread_shell(&input.thread_id).await?
@@ -302,31 +398,44 @@ impl<O: ThreadManagementOrchestrator> ThreadManagementService<O> {
                 run_id: active_run_id.to_owned(),
             };
             let management = Arc::clone(&self.management);
-            let settles = async move {
-                if let Err(error) = management.settle_after_run(&after_run).await {
+            let closes = async move {
+                let closed = match action {
+                    CloseAction::Settle => management.settle_after_run(&after_run).await,
+                    CloseAction::Archive => management.archive_after_run(&after_run).await,
+                };
+                if let Err(error) = closed {
                     let thread_id = &after_run.thread_id;
-                    tracing::warn!(thread_id, %error, "could not settle the thread after its run");
+                    let verb = match action {
+                        CloseAction::Settle => "settle",
+                        CloseAction::Archive => "archive",
+                    };
+                    tracing::warn!(
+                        thread_id,
+                        %error,
+                        verb,
+                        "could not close the thread after its run"
+                    );
                 }
             };
             // A spawned task does not inherit the caller's limit, as a fiber does.
             match dispatch_mode_limit() {
                 Some(limit) => {
-                    let limited = with_dispatch_mode_limit(limit, settles);
+                    let limited = with_dispatch_mode_limit(limit, closes);
                     self.layer_scope.fork(limited)
                 }
-                None => self.layer_scope.fork(settles),
+                None => self.layer_scope.fork(closes),
             };
-            return Ok(SettleThreadResult::SettlesWhenTurnEnds);
+            return Ok(CloseThreadResult::ClosesWhenTurnEnds);
         }
-        let settled = self
+        let closed = self
             .dispatch(&json!({
-                "type": "thread.settle",
+                "type": action.command_type(),
                 "commandId": input.command_id,
                 "threadId": input.thread_id,
             }))
             .await?;
-        Ok(SettleThreadResult::Settled {
-            sequence: settled.sequence,
+        Ok(CloseThreadResult::Closed {
+            sequence: closed.sequence,
         })
     }
 }

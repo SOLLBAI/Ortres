@@ -59,7 +59,7 @@ pub use interrupt::{ThreadManagementInterruptInput, ThreadManagementInterruptRes
 pub use reads::ProjectThread;
 pub use runs::{is_active_run, is_terminal_run_status, latest_active_run, latest_run};
 pub use send::{SendDelivery, ThreadManagementSendInput, ThreadManagementSendResult};
-pub use settle::{SettleAfterRunInput, SettleThreadInput, SettleThreadResult};
+pub use settle::{ArchiveThreadResult, SettleAfterRunInput, SettleThreadInput, SettleThreadResult};
 pub use wait::{ThreadManagementWaitInput, ThreadManagementWaitResult};
 
 /// `ThreadManagementSendMode`.
