@@ -40,7 +40,7 @@ fn source<'a>(projects: &'a [Row], threads: &'a [Row], open: Option<&'a str>) ->
     }
 }
 
-const NO_THEMES: Themes = Themes {
+static NO_THEMES: Themes = Themes {
     offered: Vec::new(),
     looks: [""; 4],
     look: 0,

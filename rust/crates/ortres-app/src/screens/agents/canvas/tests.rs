@@ -4,6 +4,7 @@ use gpui_kit::test::TestWindowExt as _;
 use serde_json::json;
 
 use super::super::recorded;
+use super::super::workspace::document;
 use super::designer::Designer;
 use super::*;
 

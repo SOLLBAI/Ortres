@@ -95,4 +95,3 @@ pub const ONE_MEMBER: &str = "1 member · {status}";
 pub const ORTRES: &str = "Ortres";
 pub const FOR_LIGHT: &str = "For light mode";
 pub const FOR_DARK: &str = "For dark mode";
-pub const ENTER: &str = "Enter";

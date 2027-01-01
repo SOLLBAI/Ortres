@@ -1083,8 +1083,9 @@ impl<'a> Source<'a> {
         changes.shortcut = Some("diff.toggle");
         actions.push(changes);
         let instance = thread
+            .value()
             .pointer("/runtime/providerInstanceId")
-            .or_else(|| thread.pointer("/modelSelection/instanceId"));
+            .or_else(|| thread.value().pointer("/modelSelection/instanceId"));
         let folder = thread.str("worktreePath");
         actions.push(item(
             "action:restart-agent-session",
@@ -1240,8 +1241,9 @@ impl<'a> Source<'a> {
     /// The name of the provider that runs the thread.
     fn provider_of(&self, thread: &Row) -> Option<String> {
         let id = thread
+            .value()
             .pointer("/runtime/providerInstanceId")
-            .or_else(|| thread.pointer("/modelSelection/instanceId"))?
+            .or_else(|| thread.value().pointer("/modelSelection/instanceId"))?
             .as_str()?;
         let config = self.sources?.config_of(thread.id())?;
         let mut providers = config.get("providers")?.as_array()?.iter();

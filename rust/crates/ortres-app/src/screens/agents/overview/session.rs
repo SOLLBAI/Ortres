@@ -382,7 +382,7 @@ impl MemberSession {
     }
 
     /// Under the box, like the bar under the message box of a chat.
-    fn controls(&self, agent: &Value, theme: &Theme, cx: &Context<Self>) -> Div {
+    fn controls(&self, agent: &Value, cx: &Context<Self>) -> Div {
         let workspace = self.workspace.read(cx);
         let group = some_text(agent, "groupId").and_then(|id| document::group(workspace.doc(), id));
         let effort = menus::effort(&self.workspace, agent, cx);
@@ -517,7 +517,7 @@ impl MemberSession {
                         )
                         .child(self.status_row(agent, theme, cx)),
                 )
-                .child(self.controls(agent, theme, cx)),
+                .child(self.controls(agent, cx)),
         )
     }
 }

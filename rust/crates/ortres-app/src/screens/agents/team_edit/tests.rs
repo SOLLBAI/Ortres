@@ -1,7 +1,6 @@
 use core::prelude::v1::test;
 
 use gpui_kit::test::TestWindowExt as _;
-use serde_json::json;
 
 use super::*;
 
