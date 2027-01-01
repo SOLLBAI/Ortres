@@ -780,3 +780,25 @@ impl Render for Column {
         div().w(px(500.)).h_full().child(self.0.clone())
     }
 }
+
+#[gpui_kit::test]
+fn the_light_moves_only_while_the_agent_works(cx: &mut TestAppContext) {
+    let items = vec![message(1), command("c1")];
+    let (view, window) = open(running(items.clone()), cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        assert!(view.light.is_none(), "a recorded thread")
+    });
+
+    view.update(cx, |view, _| view.now = None);
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(view.light.is_some()));
+    cx.executor().advance_clock(super::tools::light::STEP * 2);
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(view.light.is_some()));
+
+    show(&view, thread(items), cx);
+    cx.executor().advance_clock(super::tools::light::STEP * 2);
+    draw(window, cx);
+    view.read_with(cx, |view, _| assert!(view.light.is_none()));
+}

@@ -10,6 +10,7 @@ use gpui_kit::*;
 use ortres_client::store::Row;
 use serde_json::{Value, json};
 
+use super::super::clock::now_ms;
 use super::super::draw::{RELAXED, id, pressable};
 use super::super::lines::Line;
 use super::super::rows::{RowKey, TimelineRow};
@@ -19,6 +20,7 @@ use super::super::words::I18n;
 use super::detail::{Block, Fetch, Fetched, Notes, Tone, output};
 use super::groups::Group;
 use super::icon::Icon;
+use super::light;
 use super::subagents::{Agent, AgentGroup};
 use crate::live;
 use crate::screens::thread::page::ToolDiff;
@@ -278,6 +280,20 @@ impl TimelineView {
             .into_any_element()
     }
 
+    /// The words for what the agent does now, with the light that runs over them.
+    fn busy(&self, label: &str) -> AnyElement {
+        if !self.moves {
+            return plain(label);
+        }
+        let colors = &self.theme.colors;
+        let lit = light::colors(label, now_ms(), colors.secondary_label, colors.foreground);
+        div()
+            .min_w_0()
+            .truncate()
+            .child(StyledText::new(label.to_owned()).with_highlights(lit))
+            .into_any_element()
+    }
+
     /// What the agent does while no step shows it.
     pub(in super::super) fn live(&self, key: &RowKey, label: &str) -> AnyElement {
         let line = ToolLine {
@@ -290,7 +306,12 @@ impl TimelineView {
         div()
             .px_0p5()
             .py_0p5()
-            .child(tool_line(id(key, "live"), &line, plain(label), &self.theme))
+            .child(tool_line(
+                id(key, "live"),
+                &line,
+                self.busy(label),
+                &self.theme,
+            ))
             .into_any_element()
     }
 
@@ -338,6 +359,11 @@ impl TimelineView {
                         .child(thought.clone()),
                 )
         });
+        let label = if row.is_busy() {
+            self.busy(&group.label)
+        } else {
+            plain(&group.label)
+        };
         let key = group.key.clone();
         let hover = id(&row.key, "row");
         let time = (!group.tail)
@@ -349,7 +375,7 @@ impl TimelineView {
             .py_0p5()
             .children(thought)
             .child(
-                tool_line(id(&row.key, "group"), &line, plain(&group.label), theme)
+                tool_line(id(&row.key, "group"), &line, label, theme)
                     .relative()
                     .children(time.map(|time| time.absolute().right_0()))
                     .map(|line| toggles(line, key, cx)),
