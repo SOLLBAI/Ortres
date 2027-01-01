@@ -510,3 +510,134 @@ async fn a_setting_keeps_bypass_off() {
     harness.start(harness.turn("one", 1, "One")).await.unwrap();
     assert_eq!(harness.options()["permissionMode"], "auto");
 }
+
+#[test]
+fn reads_only_the_tail_that_resumption_needs() {
+    use ortres_provider::claude_query_runner::claude_resume_history;
+
+    let golden = golden();
+    let session = golden["session"].as_str().unwrap();
+    for case in golden["sessions"].as_array().unwrap() {
+        let home = tempfile::tempdir().unwrap();
+        let lines = case["lines"].as_array().unwrap().iter();
+        let lines: Vec<&str> = lines.map(|line| line.as_str().unwrap()).collect();
+        let file = home.path().join(format!("projects/-repo/{session}.jsonl"));
+        write(file, &lines.join("\n"));
+        let full = sessions::messages(home.path(), session, Some("/repo")).unwrap();
+        let mut cuts = vec![None, Some("not-a-uuid")];
+        cuts.extend(full.iter().filter_map(|message| message["uuid"].as_str()));
+        for at in cuts {
+            let at_owned = at.map(str::to_owned);
+            let tail =
+                sessions::resume_messages(home.path(), session, Some("/repo"), at_owned.as_deref())
+                    .unwrap();
+            assert_eq!(
+                claude_resume_history(&tail, at),
+                claude_resume_history(&full, at),
+                "{} at {at:?}",
+                case["name"]
+            );
+        }
+    }
+}
+
+fn write_generated_transcript(
+    path: &Path,
+    count: u32,
+    payload_bytes: usize,
+) -> (usize, String, String) {
+    use std::io::Write as _;
+
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut writer = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
+    let payload = "x".repeat(payload_bytes);
+    let uuid = |index: u32| format!("{index:08}-0000-4000-8000-000000000000");
+    let mut previous: Option<String> = None;
+    let mut last_assistant = String::new();
+    for index in 0..count {
+        let id = uuid(index);
+        let (kind, content) = if index % 2 == 0 {
+            ("user", json!(format!("{payload} {index}")))
+        } else {
+            (
+                "assistant",
+                json!([{ "type": "text", "text": format!("{payload} {index}") }]),
+            )
+        };
+        let line = json!({
+            "type": kind,
+            "uuid": id,
+            "parentUuid": previous.as_deref(),
+            "sessionId": "bbbbbbbb-0000-4000-8000-000000000000",
+            "isSidechain": false,
+            "timestamp": "2026-10-01T00:00:00.000Z",
+            "message": { "role": kind, "id": format!("msg_{index}"), "content": content },
+        });
+        writeln!(writer, "{line}").unwrap();
+        if kind == "assistant" {
+            last_assistant = id.clone();
+        }
+        previous = Some(id);
+        if index % 16 == 0 {
+            let progress = json!({
+                "type": "progress",
+                "uuid": format!("ffffffff-{index:08}-4000-8000-000000000000"),
+                "parentUuid": previous.as_deref(),
+                "isSidechain": false,
+                "data": payload.as_str(),
+            });
+            writeln!(writer, "{progress}").unwrap();
+        }
+    }
+    let abort = uuid(count + 1);
+    let abort_line = json!({
+        "type": "user",
+        "uuid": abort,
+        "parentUuid": previous.as_deref(),
+        "sessionId": "bbbbbbbb-0000-4000-8000-000000000000",
+        "isSidechain": false,
+        "message": { "role": "user", "content": [{ "type": "text", "text": "[Request interrupted by user]" }] },
+    });
+    writeln!(writer, "{abort_line}").unwrap();
+    writer.flush().unwrap();
+    let bytes = std::fs::metadata(path).unwrap().len() as usize;
+    (bytes, last_assistant, abort)
+}
+
+#[test]
+fn resumes_a_large_generated_transcript_from_its_tail() {
+    use ortres_provider::claude_query_runner::claude_resume_history;
+
+    let session = "bbbbbbbb-0000-4000-8000-000000000000";
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join(format!("projects/-repo/{session}.jsonl"));
+    let (bytes, last_assistant, abort) = write_generated_transcript(&file, 4_000, 4_096);
+    assert!(bytes > 16 * 1024 * 1024, "{bytes} bytes");
+    let tail = sessions::resume_messages(home.path(), session, Some("/repo"), None).unwrap();
+    assert_eq!(tail.len(), 2);
+    assert_eq!(tail[0]["uuid"].as_str(), Some(last_assistant.as_str()));
+    assert_eq!(tail[1]["uuid"].as_str(), Some(abort.as_str()));
+    let tail_bytes = serde_json::to_vec(&tail).unwrap().len();
+    assert!(tail_bytes < bytes / 100, "{tail_bytes} of {bytes}");
+    assert_eq!(
+        claude_resume_history(&tail, None)
+            .resume_session_at
+            .as_deref(),
+        Some(last_assistant.as_str())
+    );
+}
+
+#[test]
+#[ignore = "benchmark: generates a 200 MB transcript"]
+fn benchmark_resuming_a_200_mb_transcript() {
+    let session = "bbbbbbbb-0000-4000-8000-000000000000";
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join(format!("projects/-repo/{session}.jsonl"));
+    let (bytes, ..) = write_generated_transcript(&file, 49_000, 4_096);
+    assert!(bytes > 200 * 1024 * 1024, "{bytes} bytes");
+    let started = std::time::Instant::now();
+    let tail = sessions::resume_messages(home.path(), session, Some("/repo"), None).unwrap();
+    let elapsed = started.elapsed();
+    assert_eq!(tail.len(), 2);
+    eprintln!("resumed {bytes} bytes in {elapsed:?}");
+}
