@@ -172,6 +172,12 @@ export function applyServerConfigProjection(
           source: "live",
         };
       });
+    case "hostLoadUpdated":
+      return Option.map(current, (projection) => ({
+        config: { ...projection.config, hostLoad: event.payload.hostLoad },
+        latestEvent: event,
+        source: "live",
+      }));
     case "environmentThemesUpdated":
       return Option.map(current, (projection) => ({
         config: {
