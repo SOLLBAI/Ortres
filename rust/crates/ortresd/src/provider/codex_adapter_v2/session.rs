@@ -19,6 +19,7 @@ use futures::FutureExt as _;
 use futures::StreamExt as _;
 use jiff::tz::TimeZone;
 use ortres_orchestration::attachment_claims::{ChatAttachment, resolve_attachment_path};
+use ortres_provider::claude_model_catalog::ServerProviderModel;
 use ortres_provider::codex_app_server::client::CodexAppServerClient;
 use ortres_provider::codex_app_server::errors::{CodexAppServerError, CodexAppServerRequestError};
 use ortres_provider::codex_app_server::protocol::OnResult;
@@ -57,8 +58,8 @@ use tokio::time::{Instant, sleep_until, timeout};
 
 use super::params::{
     self, CodexThreadRuntimeInput, CodexTurnStartInput, build_codex_turn_start_params,
-    codex_client_capabilities, codex_cyber_access, codex_stdio_mcp_server_names,
-    codex_thread_runtime_params, native_ref, native_thread_id_of,
+    codex_client_capabilities, codex_cyber_access, codex_reasoning_effort,
+    codex_stdio_mcp_server_names, codex_thread_runtime_params, native_ref, native_thread_id_of,
     provider_thread_from_codex_thread,
 };
 use super::state::{EventResult, State};
@@ -519,6 +520,13 @@ impl CodexSession {
         .await
     }
 
+    async fn models(&self) -> Vec<ServerProviderModel> {
+        match &self.options.models {
+            Some(models) => models().await,
+            None => Vec::new(),
+        }
+    }
+
     /// `codexThreadRuntimeParams` with what is read per thread: the MCP session, the user's stdio
     /// servers, and the MCP library filtered to the thread's project and agent.
     async fn thread_runtime_params(
@@ -539,12 +547,17 @@ impl CodexSession {
             });
         let library: LibraryMcpSelection =
             read_library_mcp_selection(&self.options.base_dir, scope.as_ref()).await;
+        let reasoning_effort = match model_selection {
+            Some(selection) => codex_reasoning_effort(&self.models().await, selection),
+            None => None,
+        };
         Ok(codex_thread_runtime_params(&CodexThreadRuntimeInput {
             thread_id: app_thread_id,
             mcp_session: mcp_session.as_ref(),
             stdio_mcp_servers: &stdio_mcp_servers,
             library: &library,
             model_selection,
+            reasoning_effort: reasoning_effort.as_deref(),
             runtime_policy,
         }))
     }
@@ -1003,10 +1016,7 @@ impl CodexSession {
                     .capabilities
                     .is_some_and(|capabilities| capabilities.contains("device")),
             });
-        let models = match &self.options.models {
-            Some(models) => models().await,
-            None => Vec::new(),
-        };
+        let models = self.models().await;
         let config_params = json!({ "cwd": input.runtime_policy.cwd, "includeLayers": false });
         let configured_reasoning_summary = self
             .with_deadline("config/read", async {
@@ -1025,6 +1035,7 @@ impl CodexSession {
             codex_input,
             runtime_policy: &input.runtime_policy,
             model_selection: &input.model_selection,
+            models: &models,
             t3_mcp,
             omit_service_tier: self.options.resolve_runtime.is_some(),
             app_context: input.app_context.as_deref().unwrap_or_default(),
