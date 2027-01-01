@@ -433,6 +433,9 @@ fn cards_made_and_handed_out_in_one_turn_go_out_and_the_chat_shows_the_message_o
 
     // A card handed out alone shows what was written with it, not the words of the card.
     server.end("leo", "completed", "A is fixed.", &[]);
+    server.end("ana", "completed", "B is fixed.", &[]);
+    server.wait(60_000);
+    assert_eq!(server.turns.len(), 4);
     let turn = server.turn_of(0, "mia");
     let view = server.threads.get_mut(&turn.thread_id).unwrap();
     view.turn_items.push(Item {
@@ -444,6 +447,7 @@ fn cards_made_and_handed_out_in_one_turn_go_out_and_the_chat_shows_the_message_o
         ..Item::default()
     });
     server.end("mia", "completed", "Leo goes on.", &[]);
+    assert_eq!(server.turns.len(), 5);
     assert!(
         server
             .turn_of(0, "leo")
@@ -451,11 +455,12 @@ fn cards_made_and_handed_out_in_one_turn_go_out_and_the_chat_shows_the_message_o
             .contains("The long words of issue C")
     );
     let state = server.saved();
-    let opening = state
+    let chat: Vec<&str> = state
         .log("shop")
         .iter()
-        .find(|post| post.text.contains("This one next") && post.text.starts_with("@Leo"));
-    assert_eq!(opening.unwrap().text, "@Leo card #9: This one next");
+        .map(|post| post.text.as_str())
+        .collect();
+    assert!(chat.contains(&"@Leo card #9: This one next"), "{chat:#?}");
 }
 
 #[test]
