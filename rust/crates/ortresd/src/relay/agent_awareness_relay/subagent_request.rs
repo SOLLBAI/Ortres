@@ -11,6 +11,7 @@ use ortres_shared::agent_awareness::{
     project_thread_awareness_v2, subagent_awaits_user,
 };
 use ortres_shared::date_time::date_time_make;
+use ortres_store::payload_scalars::format_iso_millis;
 
 use crate::cloud::config::{
     PUBLISH_AGENT_ACTIVITY_SECRET, RELAY_ENVIRONMENT_CREDENTIAL_SECRET, RELAY_ISSUER_SECRET,
@@ -22,8 +23,8 @@ use super::{
     AgentAwarenessPublishWorker, AgentAwarenessRelayProjects, AgentAwarenessRelaySecrets,
     AgentAwarenessRelayThreads, CLEARED_PUBLISH_IDENTITY, PublishProofInput, RelayClock,
     RelayFetch, RelayProject, RelayRequest, agent_awareness_publish_identity, delivery_stats,
-    encode_relay_agent_activity_state, is_relay_delivery_result, lock, make_publish_proof,
-    sanitize_relay_agent_activity_state, text,
+    encode_relay_agent_activity_state, is_heartbeat_phase, is_relay_delivery_result, lock,
+    make_publish_proof, sanitize_relay_agent_activity_state, text,
 };
 
 pub(super) const CONFIRM_DELAY_MS: u64 = 5_000;
@@ -180,6 +181,10 @@ pub(super) struct PublishRetry {
 #[derive(Default)]
 pub(super) struct RelayState {
     published_state_by_thread: HashMap<String, String>,
+    /// Threads last published as starting or running, the only ones the heartbeat renews. True
+    /// once the sweep owes one a re-publish, and until that publish succeeds, so a failed one is
+    /// retried.
+    heartbeat_due_by_working_thread: HashMap<String, bool>,
     /// Android keys alerts by phase and time, so a child's unchanged request keeps its first alert
     /// time through parent renames, relinks and the parent's own requests.
     child_alert_by_thread: HashMap<String, SubagentAlert>,
@@ -193,6 +198,7 @@ pub(super) struct RelayState {
     /// still alerts.
     held_completions: HashSet<String>,
     pub(super) publish_retries: HashMap<String, PublishRetry>,
+    heartbeat_timer: Option<Box<dyn Send>>,
     pub(super) confirm_timers: HashMap<u64, Box<dyn Send>>,
     pub(super) next_timer: u64,
 }
@@ -202,6 +208,7 @@ impl RelayState {
         self.published_relay_config = None;
         self.publish_confirm_deadlines.clear();
         self.held_completions.clear();
+        self.heartbeat_due_by_working_thread.clear();
         self.published_state_by_thread.clear();
     }
 
@@ -430,6 +437,12 @@ impl Relay {
             (snapshot.subagent_wait.as_ref()).map(|request| request.request_id.as_str()),
         );
         let phase = snapshot.state.as_ref().map(|state| state.phase.as_str());
+        let heartbeat_due = {
+            let state = lock(&self.state);
+            state.heartbeat_due_by_working_thread.get(thread_id) == Some(&true)
+                && is_heartbeat_phase(phase)
+                && state.published_state_by_thread.get(thread_id) == Some(&publish_identity)
+        };
         {
             let mut state = lock(&self.state);
             if matches!(phase, Some("completed" | "failed"))
@@ -441,6 +454,7 @@ impl Relay {
                 return Ok(());
             }
             if state.published_state_by_thread.get(thread_id) == Some(&publish_identity)
+                && !heartbeat_due
                 // A held completion settled after an earlier clear still has to alert.
                 && !(snapshot.state.is_none() && state.held_completions.contains(thread_id))
             {
@@ -571,6 +585,10 @@ impl Relay {
         {
             published.updated_at.clone_from(&alert.updated_at);
         }
+        // A fresh time makes the relay push again, which renews the activity's stale date.
+        if heartbeat_due && let Some(published) = &mut published {
+            published.updated_at = format_iso_millis(self.clock.now_ms());
+        }
         self.publish_state(
             &relay_config,
             thread_id,
@@ -589,6 +607,13 @@ impl Relay {
                         updated_at: published.updated_at,
                     },
                 );
+            }
+            if is_heartbeat_phase(phase) {
+                state
+                    .heartbeat_due_by_working_thread
+                    .insert(thread_id.to_owned(), false);
+            } else {
+                state.heartbeat_due_by_working_thread.remove(thread_id);
             }
             state.publish_confirm_deadlines.remove(thread_id);
             state.held_completions.remove(thread_id);
