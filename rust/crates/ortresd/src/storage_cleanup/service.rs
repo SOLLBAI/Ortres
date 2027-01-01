@@ -73,6 +73,9 @@ pub struct Cleanup {
     terminals: Mutex<HashMap<(String, String), LiveTerminal>>,
     /// Oldest measurement first.
     orphan_sizes: Mutex<Vec<(String, Option<u64>)>>,
+    /// Folders that had to stay, so the hourly sweep does not walk them again until the thread is
+    /// used. A manual run always looks.
+    kept_rebuildable: Mutex<HashMap<String, String>>,
     waiting: Mutex<Waiting>,
     on_read_directory: Mutex<Option<OnReadDirectory>>,
 }
@@ -80,6 +83,14 @@ pub struct Cleanup {
 impl Cleanup {
     pub(super) fn now(&self) -> i64 {
         (self.clock)()
+    }
+
+    pub(super) fn kept_rebuildable(&self, folder: &str) -> Option<String> {
+        locked(&self.kept_rebuildable).get(folder).cloned()
+    }
+
+    pub(super) fn remember_rebuildable(&self, folder: &str, fingerprint: String) {
+        locked(&self.kept_rebuildable).insert(folder.to_owned(), fingerprint);
     }
 
     pub(super) fn orphan_sizes(&self) -> MutexGuard<'_, Vec<(String, Option<u64>)>> {
@@ -235,13 +246,18 @@ impl Cleanup {
                 Outcome::Kept => counts.kept += 1,
                 Outcome::Failed => counts.failed += 1,
             }
-            if entry.outcome != Outcome::Kept {
-                bytes_freed += entry.bytes.unwrap_or(0);
-            }
+            bytes_freed += entry
+                .bytes_freed
+                .unwrap_or(if entry.outcome == Outcome::Kept {
+                    0
+                } else {
+                    entry.bytes.unwrap_or(0)
+                });
         }
         entries.sort_by_key(|entry| match entry.outcome {
             Outcome::Failed => 0,
             Outcome::Removed => 1,
+            Outcome::Kept if entry.bytes_freed.is_some() => 1,
             Outcome::Kept if entry.kind == Kind::Worktree && entry.thread_id.is_none() => 2,
             Outcome::Kept => 3,
         });
@@ -317,6 +333,7 @@ impl StorageCleanup {
             clock,
             terminals: Mutex::default(),
             orphan_sizes: Mutex::default(),
+            kept_rebuildable: Mutex::default(),
             waiting: Mutex::new(Waiting {
                 deleted_worktree_waits: true,
                 kept_deleted_worktrees: Vec::new(),

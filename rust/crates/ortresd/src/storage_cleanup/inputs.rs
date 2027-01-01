@@ -106,4 +106,10 @@ pub trait StorageCleanupInputs: Send + Sync {
         force: bool,
         lease: &'a dyn CleanupLease,
     ) -> Answer<'a, ()>;
+
+    /// The only trace in the thread of why its packages are gone: setup runs again for a recreated
+    /// worktree, but not here, where it could overwrite the local files the worktree was kept for.
+    fn note_freed<'a>(&'a self, _thread: &'a Value, _names: &'a [String]) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
 }

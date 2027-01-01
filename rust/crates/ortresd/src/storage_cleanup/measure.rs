@@ -190,6 +190,8 @@ fn is_dangling_gitfile(directory: &str, name: &str) -> bool {
 struct Walk {
     root: String,
     inspect: InspectRepositories,
+    /// Measure only these folders inside the worktree. They must not hold any repository.
+    folders: Option<Vec<String>>,
     /// Keys of the repositories Git already guards.
     repositories: HashSet<String>,
     module_stores: Vec<String>,
@@ -262,7 +264,10 @@ impl Walk {
 
     fn run(&self) -> io::Result<Measurement> {
         let skipped = shared_pnpm_virtual_store(&self.root);
-        let mut pending = vec![self.root.clone()];
+        let mut pending = self
+            .folders
+            .clone()
+            .unwrap_or_else(|| vec![self.root.clone()]);
         let mut entries = 1usize;
         let mut bytes = 0u64;
         while let Some(target) = pending.pop() {
@@ -275,9 +280,11 @@ impl Walk {
             if self.inspect != InspectRepositories::No
                 && self.is_nested_repository(&target, &seen.names)
             {
-                seen.names.retain(|name| {
-                    name.to_lowercase() != ".git" || !is_dangling_gitfile(&target, name)
-                });
+                if self.folders.is_none() {
+                    seen.names.retain(|name| {
+                        name.to_lowercase() != ".git" || !is_dangling_gitfile(&target, name)
+                    });
+                }
                 if self.is_nested_repository(&target, &seen.names) {
                     return Ok(Measurement::refused(NESTED_REPOSITORY));
                 }
@@ -358,8 +365,35 @@ pub async fn measure_worktree(
     let walk = Walk {
         root,
         inspect,
+        folders: None,
         repositories,
         module_stores,
+        cancelled: Arc::clone(&cancel.0),
+        on_read_directory,
+    };
+    blocking(move || walk.run().unwrap_or_else(|_| refused())).await
+}
+
+/// `measureWorktree` with only these folders inside the worktree. They must not hold any
+/// repository.
+pub async fn measure_folders(
+    worktree_path: &str,
+    folders: &[String],
+    on_read_directory: Option<OnReadDirectory>,
+) -> Measurement {
+    let refused = || Measurement::refused(NOT_INSPECTED);
+    let path = worktree_path.to_owned();
+    let Ok(root) = blocking(move || node_realpath(&path)).await else {
+        return refused();
+    };
+    let cancel = Cancel(Arc::new(AtomicBool::new(false)));
+    let folders = folders.to_vec();
+    let walk = Walk {
+        root,
+        inspect: InspectRepositories::PlainFolder,
+        folders: Some(folders),
+        repositories: HashSet::new(),
+        module_stores: Vec::new(),
         cancelled: Arc::clone(&cancel.0),
         on_read_directory,
     };

@@ -263,6 +263,15 @@ Merge cleanup requires a merged pull request whose commits are included in the r
 branch. A squash or rebase merge on GitHub also counts when the pull request targeted the default
 branch and the worktree is still at the pull request's last commit.
 
+When a worktree is due but stays for its local changes, cleanup still deletes what can be
+reinstalled or rebuilt: Git-ignored `node_modules` folders, and Git-ignored folders that the tool
+that made them tagged as a cache with `CACHEDIR.TAG` (such as Cargo's `target`). Every other file
+stays, including `.env`. With **Any local files**, only `node_modules` goes. An ignore rule must
+name the folder itself: a rule for its contents, such as `node_modules/*`, does not count. Folders
+that contain a Git repository stay, and so do installs that would free under 50 MB, such as pnpm
+packages that share disk space with the pnpm store. The thread shows a notice. Your setup script
+does not run again, so reinstall before you continue.
+
 Enable **Delete worktrees with deleted threads** to remove safe worktrees after their last
 thread is deleted, including archived threads and worktrees left by earlier deletions. The
 server waits for sessions and terminals to stop and retries skipped worktrees after restart.
