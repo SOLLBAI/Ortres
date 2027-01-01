@@ -206,7 +206,8 @@ impl OpenCode2Session {
             model_selection: input.model_selection.clone(),
             cwd: input.runtime_policy.cwd.clone(),
         };
-        let turn = make_turn(owner, provider_turn.clone(), "", awaiting_start);
+        let scope = format!("{attempt_id}:");
+        let turn = make_turn(owner, provider_turn.clone(), &scope, awaiting_start);
         if self.has_stream_failure() {
             return Err(self.stream_error());
         }

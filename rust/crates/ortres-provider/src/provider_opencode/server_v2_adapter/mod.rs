@@ -447,7 +447,7 @@ pub struct TurnRetry {
 /// `ActiveTurn`.
 pub struct ActiveTurn {
     pub input: TurnOwner,
-    /// Scopes child tool IDs, because model-generated IDs can repeat parent IDs.
+    /// Prefixes tool IDs, which some models repeat in other turns, threads and subagents.
     pub scope: String,
     pub fields: Mutex<ActiveTurnFields>,
 }
@@ -543,7 +543,6 @@ impl From<&TurnTerminal> for CallStatus {
 
 /// `SubagentCall`.
 pub struct SubagentCall {
-    pub tool_id: String,
     pub native_id: String,
     pub state: Arc<ThreadState>,
     pub turn: Arc<ActiveTurn>,

@@ -129,18 +129,86 @@ async fn projects_successful_native_todo_updates_into_one_checklist() {
         assert_eq!(checklist["steps"], plan["steps"]);
         assert_eq!(checklist["status"], "completed");
     }
-    let tools: Vec<(Value, Value)> = turn_items(&events, "dynamic_tool")
+    let tools: Vec<(String, Value)> = turn_items(&events, "dynamic_tool")
         .iter()
         .map(|item| {
-            let native_id = item["nativeItemRef"]["nativeId"].clone();
+            let native_id = item["nativeItemRef"]["nativeId"]
+                .as_str()
+                .unwrap()
+                .to_owned();
             (native_id, item["status"].clone())
         })
         .collect();
     assert_eq!(
         tools,
         [
-            step("call-denied", "failed"),
-            step("call-malformed", "completed"),
+            ("attempt:1:call-denied".to_owned(), json!("failed")),
+            ("attempt:1:call-malformed".to_owned(), json!("completed")),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn repeated_tool_ids_in_other_turns_and_threads_produce_separate_rows() {
+    let harness = Harness::quiet().await;
+    let second = super::turn_item::make_turn(
+        harness.turn.input.clone(),
+        json!({
+            "id": "provider-turn:2",
+            "providerThreadId": "provider-thread:1",
+            "nodeId": "node:root",
+            "nativeTurnRef": { "nativeId": "msg_t3_turn_2" },
+            "ordinal": 2,
+            "status": "running",
+        }),
+        "attempt:2:",
+        false,
+    );
+    let mut other_owner = harness.turn.input.clone();
+    other_owner.thread_id = "thread:opencode2-other".to_owned();
+    let third = super::turn_item::make_turn(
+        other_owner,
+        json!({
+            "id": "provider-turn:3",
+            "providerThreadId": "provider-thread:1",
+            "nodeId": "node:root",
+            "nativeTurnRef": { "nativeId": "msg_t3_turn_3" },
+            "ordinal": 3,
+            "status": "running",
+        }),
+        "attempt:3:",
+        false,
+    );
+    let result = result("done", json!({}));
+    for turn in [harness.turn.as_ref(), second.as_ref(), third.as_ref()] {
+        turn.fields().tools.insert(
+            "call-repeat".to_owned(),
+            Tool {
+                name: "read".to_owned(),
+                input: json!({}),
+            },
+        );
+        harness.session.emit_tool(
+            &harness.state,
+            turn,
+            "call-repeat",
+            WorkStatus::Completed,
+            Some(&result),
+        );
+    }
+    let events = harness.events().await;
+    let ids: Vec<String> = turn_items(&events, "dynamic_tool")
+        .iter()
+        .filter_map(|item| item["nativeItemRef"]["nativeId"].as_str())
+        .filter(|id| id.ends_with(":call-repeat"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "attempt:1:call-repeat",
+            "attempt:2:call-repeat",
+            "attempt:3:call-repeat",
         ]
     );
 }

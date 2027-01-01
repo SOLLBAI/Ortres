@@ -463,7 +463,7 @@ impl OpenCode2Session {
             }
             fields.child.clone()
         };
-        let settled = call.state.fields().calls.remove(&call.tool_id);
+        let settled = call.state.fields().calls.remove(&call.native_id);
         drop(settled);
         if let Some(child) = child {
             for nested in calls_of(&child) {
@@ -533,7 +533,7 @@ impl OpenCode2Session {
             model_selection: selection.unwrap_or_else(|_| parent.model_selection.clone()),
             cwd: parent.cwd.clone(),
         };
-        let scope = format!("{}:", child.session_id);
+        let scope = format!("{native_turn_id}:tool:");
         let turn = make_turn(owner, provider_turn.clone(), &scope, false);
         turn.fields().before = subagent.queued.clone().map(Some);
         {
