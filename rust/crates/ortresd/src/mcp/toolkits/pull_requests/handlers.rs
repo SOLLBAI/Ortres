@@ -1482,6 +1482,11 @@ where
             input["cursors"] = decode_list_cursors(&cursor)?;
         }
         let input = with(&json!({}), input);
+        let query = input
+            .get("query")
+            .and_then(Value::as_str)
+            .map(|query| query.trim().to_lowercase())
+            .filter(|query| !query.is_empty());
         let listed = self.pull_requests.call("pullRequests.list", input).await?;
         let entries = listed["entries"].as_array().map(Vec::as_slice);
         let entries = entries.unwrap_or_default();
@@ -1489,6 +1494,36 @@ where
         if let (true, Some(failure)) = (entries.is_empty(), failure) {
             return Err(refused(text_of(failure, "message")));
         }
+        let unsearched_hosts: Vec<String> = listed["providers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|provider| {
+                provider.get("searchesOnHost").and_then(Value::as_bool) == Some(false)
+            })
+            .filter_map(|provider| provider["host"].as_str().map(str::to_owned))
+            .collect();
+        let entries: Vec<&Value> = entries
+            .iter()
+            .filter(|entry| {
+                let Some(query) = query.as_deref() else {
+                    return true;
+                };
+                let host = entry["host"].as_str().unwrap_or_default();
+                if !unsearched_hosts.iter().any(|unsearched| unsearched == host) {
+                    return true;
+                }
+                let title = entry["title"].as_str().unwrap_or_default().to_lowercase();
+                let number = entry["number"].to_string().to_lowercase();
+                let author = entry["author"]["login"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_lowercase();
+                title.contains(query)
+                    || author.contains(query)
+                    || number.contains(query.trim_start_matches('#'))
+            })
+            .collect();
         let pull_requests: Vec<Value> = entries
             .iter()
             .map(|entry| {
@@ -1511,11 +1546,23 @@ where
             .as_object()
             .filter(|cursors| !cursors.is_empty())
             .map(|_| super::read::encode_cursor(&listed["nextCursors"]));
-        Ok(json!({
+        let mut result = json!({
             "pullRequests": pull_requests,
             "truncated": listed["truncated"],
             "nextCursor": next,
-        }))
+        });
+        if query.is_some() && !unsearched_hosts.is_empty() {
+            let more = listed["truncated"] == true || next.is_some();
+            let hosts = unsearched_hosts.join(", ");
+            result["note"] = json!(if more {
+                format!(
+                    "query was only checked on the PRs in this page for {hosts}, which cannot search PRs. More PRs may match: follow nextCursor."
+                )
+            } else {
+                format!("query was checked in this process for {hosts}, which cannot search PRs.")
+            });
+        }
+        Ok(result)
     }
 
     /// A login or org/team, matched to the host's own reviewer id.
