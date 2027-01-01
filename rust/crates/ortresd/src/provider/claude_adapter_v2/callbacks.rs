@@ -128,6 +128,11 @@ impl SessionInner {
             // Claude Code defers its goal check only for its own background tasks, so a goal
             // re-prompts in a loop while our work that will wake this thread is still running.
             Some("Stop") => {
+                if let Some(session_crons) = request["input"].get("session_crons") {
+                    self.with_runtime(|runtime| {
+                        runtime.set_session_crons(&live.native_thread_id, session_crons);
+                    });
+                }
                 let goal_is_active =
                     self.with_runtime(|runtime| runtime.has_active_goal(&live.native_thread_id));
                 let pending_wake = goal_is_active

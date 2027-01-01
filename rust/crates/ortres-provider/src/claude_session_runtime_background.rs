@@ -18,9 +18,10 @@ use super::{
 };
 use crate::adapter_event::{BackgroundWorkLost, ProviderAdapterV2Event};
 use crate::claude_background_tasks::{
-    CLAUDE_SCHEDULED_WAKEUP_EARLY_FIRE_MARGIN_MS, PendingBackgroundTask, PendingBackgroundTaskKind,
-    claude_pending_background_task, claude_pending_background_tasks_from_roster,
-    claude_scheduled_wakeup_task, claude_task_type_from_sdk_message,
+    CLAUDE_SCHEDULED_WAKEUP_EARLY_FIRE_MARGIN_MS, ClaudeSessionCron, PendingBackgroundTask,
+    PendingBackgroundTaskKind, claude_pending_background_task,
+    claude_pending_background_tasks_from_roster, claude_scheduled_wakeup_task,
+    claude_session_cron_task, claude_session_crons_from_value, claude_task_type_from_sdk_message,
     is_claude_background_tasks_changed_message, is_claude_non_subagent_task, is_claude_sleep_timer,
     is_claude_turn_start_message, parse_claude_background_task_entry,
 };
@@ -69,6 +70,8 @@ pub(super) struct SessionBackground {
     schedule_wakeup_calls: HashSet<String>,
     /// When Claude starts its scheduled turn, in milliseconds since 1970.
     scheduled_wakeups: HashMap<String, f64>,
+    /// CronCreate and /loop jobs of each native thread's process; each Stop hook replaces the list.
+    session_crons: HashMap<String, Vec<ClaudeSessionCron>>,
     /// Native threads whose current turn Claude started by itself inside the early-fire margin.
     possible_early_wakes: HashSet<String>,
     user_turns: HashMap<String, u64>,
@@ -143,6 +146,23 @@ impl SessionBackground {
 
     pub(super) fn has_scheduled_wakeup(&self, native_thread_id: &str) -> bool {
         self.scheduled_wakeups.contains_key(native_thread_id)
+    }
+
+    pub(super) fn has_any_session_cron(&self) -> bool {
+        !self.session_crons.is_empty()
+    }
+
+    pub(super) fn has_session_cron(&self, native_thread_id: &str) -> bool {
+        self.session_crons.contains_key(native_thread_id)
+    }
+
+    fn set_session_crons(&mut self, native_thread_id: &str, crons: Vec<ClaudeSessionCron>) {
+        if crons.is_empty() {
+            self.session_crons.remove(native_thread_id);
+        } else {
+            self.session_crons
+                .insert(native_thread_id.to_owned(), crons);
+        }
     }
 
     /// `hasPendingBackgroundTaskOnNativeThread`.
@@ -325,6 +345,9 @@ impl SessionBackground {
         if self.has_scheduled_wakeup(native_thread_id) {
             tasks.push(claude_scheduled_wakeup_task());
         }
+        if let Some(crons) = self.session_crons.get(native_thread_id) {
+            tasks.extend(crons.iter().map(claude_session_cron_task));
+        }
         tasks
             .iter()
             .filter_map(|task| serde_json::to_value(task).ok())
@@ -433,6 +456,7 @@ impl SessionBackground {
     fn clear_tasks(&mut self, native_thread_id: &str) {
         self.rosters.remove(native_thread_id);
         self.awaited.remove(native_thread_id);
+        self.session_crons.remove(native_thread_id);
         self.monitor_tasks
             .retain(|_, task| task.native_thread_id != native_thread_id);
         self.wake_eligible.remove(native_thread_id);
@@ -840,6 +864,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         self.background.clear_tasks(native_thread_id);
     }
 
+    /// `onStop`'s `session_crons`: the live process's scheduled jobs replace the previous list.
+    pub fn set_session_crons(&mut self, native_thread_id: &str, session_crons: &Value) {
+        self.background.set_session_crons(
+            native_thread_id,
+            claude_session_crons_from_value(session_crons),
+        );
+    }
+
     /// `resetBackgroundTaskStateForNativeThreadProcess`. The CLI sends no initial roster, so the
     /// state starts over with each process. `exited_unexpectedly`: the process exited on its own,
     /// taking work whose outcome had not reached the agent.
@@ -849,7 +881,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         status: Option<&str>,
         exited_unexpectedly: bool,
     ) {
-        let had_roster = !self.background.roster(native_thread_id).is_empty();
+        let had_roster = !self.background.roster(native_thread_id).is_empty()
+            || self.background.has_session_cron(native_thread_id);
         let buffered = self.wakes.buffered_notification_task_ids(native_thread_id);
         let kept_tombstones: HashSet<String> = self
             .background
