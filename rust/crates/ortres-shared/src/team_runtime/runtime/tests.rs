@@ -453,21 +453,14 @@ fn cards_made_and_handed_out_in_one_turn_go_out_and_the_chat_shows_the_message_o
             .text
             .contains("The long words of issue C")
     );
+    server.wait(60_000);
     let state = server.saved();
     let chat: Vec<&str> = state
         .log("shop")
         .iter()
         .map(|post| post.text.as_str())
         .collect();
-    let turns: Vec<_> = server
-        .turns
-        .iter()
-        .map(|turn| (&turn.thread_id, &turn.text))
-        .collect();
-    assert!(
-        chat.contains(&"@Leo card #9: This one next"),
-        "{chat:#?} {turns:#?}"
-    );
+    assert!(chat.contains(&"@Leo card #9: This one next"), "{chat:#?}");
 }
 
 #[test]
