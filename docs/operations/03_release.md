@@ -33,6 +33,10 @@ This fork (`SOLLBAI/Ortres`) releases through one workflow, `.github/workflows/r
 - **An update is downloaded only after a click** on its entry in the tray menu.
 - **An unsigned build has no update feed.** The updater trusts the certificate's publisher, not the feed. The feed files are `native-latest.yml` and `native-nightly.yml`, so neither app takes the other's installer.
 
+### Server packages for SSH hosts
+
+To connect to a computer without Ortres, the app has that computer download `t3-<version>-<platform>-<arch>.tar.gz` and `SHA256SUMS` from the release with the app's own version. A release with only the Windows installer makes every such connection fail. `.github/workflows/server-packages.yml`, started by hand with the version and the tag, builds the packages for Linux and macOS and adds them to that release.
+
 ## Inherited upstream workflows
 
 These workflows belong to the upstream project, are gated on `github.repository == 'pingdotgg/t3code'`, and skip on this fork. Keep them only as reference; do not expect them to release anything here.
