@@ -657,7 +657,8 @@ impl TimelineView {
                 .disabled(self.forking.is_some())
                 .on_click(cx.listener(move |this, _, _, cx| this.fork(&forked, cx)))
         });
-        let can_reply = has_meta && !is_streaming && !is_blank && self.composer.is_some();
+        let can_reply =
+            has_meta && !self.is_watched && !is_streaming && !is_blank && self.composer.is_some();
         let reply = can_reply.then(|| {
             let answered = row.clone();
             IconButton::new(id(&row.key, "reply"), IconName::Reply)
@@ -803,7 +804,7 @@ impl TimelineView {
                     cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
                 })
         });
-        let target = matches!(author, Author::You)
+        let target = (!self.is_watched && matches!(author, Author::You))
             .then(|| self.rewind_target(&row.item, cx))
             .flatten();
         let edit = target.map(|(turns, is_ready)| {

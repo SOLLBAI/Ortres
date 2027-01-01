@@ -708,6 +708,25 @@ fn a_click_opens_a_step_and_brings_what_it_shows_into_view(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_thread_that_is_only_watched_cannot_be_forked(cx: &mut TestAppContext) {
+    let mut answer = message(1);
+    answer["runId"] = json!("r1");
+    let (view, window) = open(thread(vec![message(0), answer]), cx);
+    draw(window, cx);
+    let can_fork = |view: &TimelineView, cx: &App| {
+        let mut rows = view.rows.items.iter();
+        rows.any(|row| view.can_fork(row, cx))
+    };
+    view.read_with(cx, |view, cx| assert!(can_fork(view, cx)));
+    view.update(cx, |view, cx| {
+        view.is_watched = true;
+        cx.notify();
+    });
+    draw(window, cx);
+    view.read_with(cx, |view, cx| assert!(!can_fork(view, cx)));
+}
+
+#[gpui_kit::test]
 fn a_thought_of_one_line_opens(cx: &mut TestAppContext) {
     let thought = json!({"id": "t1", "type": "reasoning", "runId": "r1", "status": "completed",
         "text": "No task handed, just answer."});

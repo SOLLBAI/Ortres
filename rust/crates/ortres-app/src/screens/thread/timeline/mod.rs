@@ -45,6 +45,14 @@ pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) 
     Some(view(context, window, cx).into())
 }
 
+/// The messages of a thread that the reader only watches: none of them can be forked, answered
+/// or edited.
+pub fn watched(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> AnyView {
+    let view = view(context, window, cx);
+    view.update(cx, |view, _| view.is_watched = true);
+    view.into()
+}
+
 fn view(
     context: &Entity<ThreadContext>,
     window: &mut Window,
