@@ -24,7 +24,7 @@ pub(in crate::screens::pull_requests) fn recorded_activity() -> Activity {
 }
 
 /// A server that answers with the fixture and keeps what it was asked.
-struct Recorded {
+pub(in crate::screens::pull_requests) struct Recorded {
     calls: Mutex<Vec<(String, Value)>>,
     refuse: Option<&'static str>,
 }
@@ -47,8 +47,13 @@ impl EnvironmentTransport for Recorded {
             _ => json!({}),
         };
         let refused = self.refuse == Some(method.as_str());
+        // A review is never answered: it stays on its way.
+        let unanswered = method == "pullRequests.submitReview";
         self.calls.lock().unwrap().push((method, payload));
         Box::pin(async move {
+            if unanswered {
+                std::future::pending::<()>().await;
+            }
             if refused {
                 Err(RpcError::Fail(json!({ "message": "Not allowed here" })))
             } else {
@@ -61,9 +66,9 @@ impl EnvironmentTransport for Recorded {
     }
 }
 
-const ADDRESS: &str = "/pull-requests?repository=example/garden&number=128&selectedProjectId=project-garden&selectedHost=github.com";
+pub(in crate::screens::pull_requests) const ADDRESS: &str = "/pull-requests?repository=example/garden&number=128&selectedProjectId=project-garden&selectedHost=github.com";
 
-fn connect(
+pub(in crate::screens::pull_requests) fn connect(
     cx: &mut TestAppContext,
     refuse: Option<&'static str>,
 ) -> (
@@ -87,7 +92,7 @@ fn connect(
     (runtime, server, screen)
 }
 
-fn asked(server: &Recorded, method: &str) -> Vec<Value> {
+pub(in crate::screens::pull_requests) fn asked(server: &Recorded, method: &str) -> Vec<Value> {
     let calls = server.calls.lock().unwrap();
     calls
         .iter()

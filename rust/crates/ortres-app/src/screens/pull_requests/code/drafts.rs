@@ -32,11 +32,17 @@ fn read(path: &Path) -> Option<Map<String, Value>> {
     }
 }
 
-/// The comments held for `key`, numbered from 1.
+/// The comments held for `key`.
+#[cfg(test)]
 pub fn load(path: &Path, key: &str) -> Vec<PendingComment> {
-    let held = read(path).and_then(|mut all| all.remove(key));
+    try_load(path, key).unwrap_or_default()
+}
+
+/// [`load`], with `None` when the file is there and cannot be read.
+pub fn try_load(path: &Path, key: &str) -> Option<Vec<PendingComment>> {
+    let held = read(path)?.remove(key);
     let entries = held.as_ref().and_then(Value::as_array);
-    entries
+    let comments = entries
         .into_iter()
         .flatten()
         .filter_map(|entry| {
@@ -45,11 +51,13 @@ pub fn load(path: &Path, key: &str) -> Vec<PendingComment> {
                 entry["body"].as_str()?,
                 entry["payload"].as_object()?,
                 entry["sent"] == true,
+                entry["id"].as_u64(),
             ))
         })
         .zip(1..)
-        .map(|((place, body, payload, sent), id)| PendingComment {
-            id,
+        // A file written before comments kept their number counts them from 1.
+        .map(|((place, body, payload, sent, id), at)| PendingComment {
+            id: id.unwrap_or(at),
             place: place.to_owned(),
             body: body.to_owned(),
             payload: Value::Object(payload.clone()),
@@ -60,7 +68,8 @@ pub fn load(path: &Path, key: &str) -> Vec<PendingComment> {
                 Progress::Waiting
             },
         })
-        .collect()
+        .collect();
+    Some(comments)
 }
 
 /// How many comments each pull request holds, by its [`key`].
@@ -89,6 +98,7 @@ pub fn store(path: &Path, key: &str, comments: &[PendingComment]) -> std::io::Re
     let entries = comments.iter().map(|comment| {
         let sent = comment.progress != Progress::Waiting;
         json!({
+            "id": comment.id,
             "place": comment.place,
             "body": comment.body,
             "payload": comment.payload,

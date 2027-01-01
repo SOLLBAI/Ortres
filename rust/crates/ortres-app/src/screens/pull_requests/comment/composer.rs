@@ -13,6 +13,7 @@ use super::strings as copy;
 use super::textarea::{MarkdownTextarea, TextStart, TextareaChange};
 use crate::live;
 use crate::screens::pull_requests::code::model::{PendingComment, Progress};
+use crate::screens::pull_requests::code::{review_key, sending};
 use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::pull_requests::detail::model::{Detail, readable_failure};
 use crate::ui::select::{SelectList, SelectState, select_state};
@@ -242,7 +243,9 @@ impl PullRequestScreen {
         cx.notify();
     }
 
-    fn submit_review(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::screens::pull_requests) fn submit_review(&mut self, cx: &mut Context<Self>) {
+        // What a chat added or another view is sending is only in the file.
+        self.edit_pending(cx, |_| {});
         let (Some(composer), Some(reference)) = (&mut self.comments.composer, &self.reference)
         else {
             return;
@@ -255,6 +258,7 @@ impl PullRequestScreen {
         if composer.submitting || !can_submit(verdict, provider, &body, comments.len()) {
             return;
         }
+        let key = review_key(reference);
         composer.submitting = true;
         composer
             .summary
@@ -266,46 +270,43 @@ impl PullRequestScreen {
         if let Some(head) = &self.shown_head {
             payload["expectedHeadSha"] = json!(head);
         }
-        live::call(
-            cx,
-            "pullRequests.submitReview",
-            payload,
-            move |this, result, cx| {
-                if let Some(composer) = &mut this.comments.composer {
-                    composer.submitting = false;
-                    composer
-                        .summary
-                        .update(cx, |text, cx| text.set_disabled(false, cx));
+        // On their way with the review, so nothing can post one of them a second time.
+        self.edit_pending(cx, |comments| {
+            for comment in comments {
+                if sent.contains(&comment.id) {
+                    comment.progress = Progress::Sending;
                 }
-                match result {
-                    Ok(_) => {
-                        let title = match verdict {
-                            "approve" => {
-                                copy::REVIEW_APPROVED.replace("{term}", this.term().title())
-                            }
-                            "request-changes" => copy::CHANGES_REQUESTED.to_owned(),
-                            _ => copy::REVIEW_SUBMITTED.to_owned(),
-                        };
-                        this.comments.composer_open = false;
-                        this.comments.clear_summary = true;
-                        this.keep_summary("", cx);
-                        // Comments written meanwhile wait for the next review.
-                        this.code
-                            .pending
-                            .retain(|comment| !sent.contains(&comment.id));
-                        this.keep_pending(cx);
-                        this.toast(ToastType::Success, title, None, cx);
-                    }
-                    Err(error) => {
-                        let reason = readable_failure(&error, copy::REVIEW_REFUSED);
-                        let title = copy::REVIEW_NOT_SUBMITTED;
-                        this.toast(ToastType::Error, title, Some(reason), cx);
-                    }
+            }
+        });
+        sending::send(cx, key, sent.clone(), payload, move |this, result, cx| {
+            this.edit_pending(cx, |comments| sending::settle(comments, &sent, &result));
+            if let Some(composer) = &mut this.comments.composer {
+                composer.submitting = false;
+                composer
+                    .summary
+                    .update(cx, |text, cx| text.set_disabled(false, cx));
+            }
+            match result {
+                Ok(_) => {
+                    let title = match verdict {
+                        "approve" => copy::REVIEW_APPROVED.replace("{term}", this.term().title()),
+                        "request-changes" => copy::CHANGES_REQUESTED.to_owned(),
+                        _ => copy::REVIEW_SUBMITTED.to_owned(),
+                    };
+                    this.comments.composer_open = false;
+                    this.comments.clear_summary = true;
+                    this.keep_summary("", cx);
+                    this.toast(ToastType::Success, title, None, cx);
                 }
-                // A refusal usually means new commits, so show what the host has now.
-                this.load(cx);
-            },
-        );
+                Err(error) => {
+                    let reason = readable_failure(&error, copy::REVIEW_REFUSED);
+                    let title = copy::REVIEW_NOT_SUBMITTED;
+                    this.toast(ToastType::Error, title, Some(reason), cx);
+                }
+            }
+            // A refusal usually means new commits, so show what the host has now.
+            this.load(cx);
+        });
         cx.notify();
     }
 

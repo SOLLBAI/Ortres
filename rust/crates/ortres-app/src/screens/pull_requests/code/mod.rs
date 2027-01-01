@@ -4,6 +4,7 @@
 mod drafts;
 mod from_chat;
 pub(super) mod model;
+pub(super) mod sending;
 mod strings;
 #[cfg(test)]
 mod tests;
@@ -98,7 +99,8 @@ pub(super) struct Code {
     pub pending: Vec<PendingComment>,
     /// The reader is asked whether to drop them all.
     discarding: bool,
-    comment_count: u64,
+    /// The drafts file could not be written, so it holds less than the page does.
+    unsaved: bool,
 }
 
 struct Page {
@@ -145,6 +147,10 @@ fn takes_one_comment(detail: &Detail) -> bool {
     detail.verdicts().contains(&"comment")
         && detail.capabilities.review.inline_comment
         && detail.viewer_permissions.comment
+}
+
+fn next_id(comments: &[PendingComment]) -> u64 {
+    comments.iter().map(|it| it.id).max().unwrap_or_default() + 1
 }
 
 /// A review that is only this comment, which is how the hosts take a single one.
@@ -311,18 +317,38 @@ impl PullRequestScreen {
 
     /// The comments that waited for this pull request's review when the app was closed.
     pub(super) fn restore_pending(&mut self, cx: &mut Context<Self>) {
-        self.code.pending = match self.drafts_file(drafts::FILE, cx) {
-            Some((path, key)) => drafts::load(&path, &key),
-            None => Vec::new(),
-        };
-        self.code.comment_count = self.code.pending.len() as u64;
+        let key = self.reference.as_ref().map(review_key);
+        self.code.pending = key
+            .and_then(|key| sending::held(&key, cx))
+            .unwrap_or_default();
+        self.code.unsaved = false;
     }
 
-    pub(super) fn keep_pending(&mut self, cx: &mut Context<Self>) {
-        let Some((path, key)) = self.drafts_file(drafts::FILE, cx) else {
+    /// Applies `change` to the comments as the file has them now, since a chat or another view of
+    /// this pull request writes there too, and keeps the result.
+    pub(super) fn edit_pending(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut Vec<PendingComment>),
+    ) {
+        let key = self.reference.as_ref().map(review_key);
+        let held = key.as_ref().filter(|_| !self.code.unsaved);
+        let mut comments = held
+            .and_then(|key| sending::held(key, cx))
+            .unwrap_or_else(|| self.code.pending.clone());
+        let before = comments.clone();
+        change(&mut comments);
+        let is_kept = comments == before && !self.code.unsaved;
+        self.code.pending = comments;
+        if is_kept {
+            return;
+        }
+        let (Some(key), Some(path)) = (key, sending::drafts_file(cx)) else {
             return;
         };
-        if let Err(error) = drafts::store(&path, &key, &self.code.pending) {
+        let stored = drafts::store(&path, &key, &self.code.pending);
+        self.code.unsaved = stored.is_err();
+        if let Err(error) = stored {
             let reason = Some(error.to_string());
             self.toast(ToastType::Error, copy::COMMENT_NOT_KEPT, reason, cx);
         }
@@ -675,11 +701,13 @@ impl PullRequestScreen {
             .is_some_and(|detail| detail.capabilities.review.range_comment);
         let viewer = self.code.viewer.as_ref()?;
         let document = viewer.diff.read(cx).document().clone();
-        self.code.comment_count += 1;
-        let id = self.code.comment_count;
-        let comment = pending_comment(id, &document, comment, ranges)?;
-        self.code.pending.push(comment);
-        self.keep_pending(cx);
+        let mut comment = pending_comment(0, &document, comment, ranges)?;
+        let mut id = 0;
+        self.edit_pending(cx, |comments| {
+            id = next_id(comments);
+            comment.id = id;
+            comments.push(comment);
+        });
         cx.notify();
         Some(id)
     }
@@ -689,32 +717,27 @@ impl PullRequestScreen {
         let Some(reference) = self.reference.clone() else {
             return;
         };
-        let held = self.code.pending.iter_mut().find(|it| it.id == id);
-        let Some(comment) = held.filter(|it| it.progress == Progress::Waiting) else {
+        let head = self.shown_head.clone();
+        let mut payload = None;
+        self.edit_pending(cx, |comments| {
+            let waiting =
+                |it: &&mut PendingComment| it.id == id && it.progress == Progress::Waiting;
+            if let Some(comment) = comments.iter_mut().find(waiting) {
+                comment.progress = Progress::Sending;
+                payload = Some(review_of_one(&reference, comment, head.as_deref()));
+            }
+        });
+        let Some(payload) = payload else {
             return;
         };
-        comment.progress = Progress::Sending;
-        let payload = review_of_one(&reference, comment, self.shown_head.as_deref());
-        self.keep_pending(cx);
-        live::call(cx, SUBMIT, payload, move |this, result, cx| {
+        let key = review_key(&reference);
+        sending::send(cx, key, vec![id], payload, move |this, result, cx| {
+            this.edit_pending(cx, |comments| sending::settle(comments, &[id], &result));
             match result {
                 Ok(_) => {
-                    this.code.pending.retain(|comment| comment.id != id);
-                    this.keep_pending(cx);
                     this.toast(ToastType::Success, copy::COMMENT_POSTED, None, cx);
                 }
                 Err(error) => {
-                    let refused = is_refusal(&error);
-                    for comment in &mut this.code.pending {
-                        if comment.id == id {
-                            comment.progress = if refused {
-                                Progress::Waiting
-                            } else {
-                                Progress::Unsure
-                            };
-                        }
-                    }
-                    this.keep_pending(cx);
                     let reason = readable_failure(&error, copy::COMMENT_REFUSED);
                     let title = copy::COMMENT_NOT_POSTED;
                     this.toast(ToastType::Error, title, Some(reason), cx);
@@ -728,26 +751,34 @@ impl PullRequestScreen {
 
     /// The host's conversations are new: a comment without an answer is there, or is not.
     pub(super) fn settle_unsure(&mut self, cx: &mut Context<Self>) {
-        if !(self.code.pending.iter()).any(|comment| comment.progress == Progress::Unsure) {
-            return;
-        }
         let conversations = self.conversations.clone();
-        self.code.pending.retain(|comment| {
-            let posted = || {
-                conversations.iter().any(|item| {
-                    item.thread.as_ref().is_some_and(|place| {
-                        comment.is_on_host(place.path.as_deref(), place.line, &item.root.body)
+        self.edit_pending(cx, |comments| {
+            comments.retain(|comment| {
+                let posted = || {
+                    conversations.iter().any(|item| {
+                        item.thread.as_ref().is_some_and(|place| {
+                            comment.is_on_host(place.path.as_deref(), place.line, &item.root.body)
+                        })
                     })
-                })
-            };
-            comment.progress != Progress::Unsure || !posted()
-        });
-        for comment in &mut self.code.pending {
-            if comment.progress == Progress::Unsure {
-                comment.progress = Progress::Waiting;
+                };
+                comment.progress != Progress::Unsure || !posted()
+            });
+            for comment in comments {
+                if comment.progress == Progress::Unsure {
+                    comment.progress = Progress::Waiting;
+                }
             }
-        }
-        self.keep_pending(cx);
+        });
+    }
+
+    /// Drops one comment, or all of them; one that is on its way is decided by the host.
+    fn discard_pending(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+        self.edit_pending(cx, |comments| {
+            comments.retain(|comment| {
+                id.is_some_and(|id| id != comment.id) || comment.progress != Progress::Waiting
+            });
+        });
+        cx.notify();
     }
 
     /// Says on every tab that comments wait on this computer.
@@ -799,12 +830,7 @@ impl PullRequestScreen {
                 })
                 .on_confirm(cx.listener(|this, _: &ClickEvent, _, cx| {
                     this.code.discarding = false;
-                    // One that is on its way is decided by the host.
-                    this.code
-                        .pending
-                        .retain(|comment| comment.progress != Progress::Waiting);
-                    this.keep_pending(cx);
-                    cx.notify();
+                    this.discard_pending(None, cx);
                 }))
         })
     }
@@ -1470,9 +1496,7 @@ impl PullRequestScreen {
                         .size(ButtonSize::IconXs)
                         .variant(ButtonVariant::Ghost)
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.code.pending.retain(|comment| comment.id != id);
-                            this.keep_pending(cx);
-                            cx.notify();
+                            this.discard_pending(Some(id), cx);
                         })),
                     ),
             )
