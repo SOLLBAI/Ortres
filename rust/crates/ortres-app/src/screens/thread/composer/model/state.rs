@@ -238,8 +238,12 @@ impl Composer {
 
     /// The option that says how hard the model thinks.
     pub(super) fn effort(&self, cx: &App) -> Option<Control> {
-        let mut controls = self.controls(cx).into_iter();
-        controls.find(|control| control.is_reasoning && !control.is_speed())
+        let mut controls = self.controls(cx);
+        controls.retain(|control| !control.is_speed());
+        // A model without a level of reasoning shows its first list instead.
+        let at = controls.iter().position(|control| control.is_reasoning);
+        let at = at.or_else(|| controls.iter().position(|control| !control.is_switch()))?;
+        Some(controls.swap_remove(at))
     }
 
     /// One level of reasoning up or down, stopping at the ends.

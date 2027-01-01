@@ -19,6 +19,7 @@ use super::options::{effort_bars, summary};
 use super::state::RUNTIME_MODES;
 use super::strings as copy;
 use crate::live::Live;
+use crate::screens::thread::composer::banner;
 use crate::screens::thread::composer::control::control;
 use crate::screens::thread::composer::popup::{Choice, Edge, PopupKind, anchored};
 use crate::screens::thread::composer::state::Composer;
@@ -226,6 +227,58 @@ impl Composer {
         Some(name.unwrap_or(slug).to_owned())
     }
 
+    /// The logo of the provider, or of the first three where several models answer.
+    fn model_logos(&self, cx: &App) -> Option<AnyElement> {
+        const SHOWN: usize = 3;
+        let config = self.config(cx)?;
+        let fanout = self.picks.fanout.clone();
+        let several = fanout.filter(|_| self.thread_id().is_none());
+        let held = several.or_else(|| Some(vec![self.selection(cx)?]))?;
+        let providers = providers(&config);
+        let logos = held.iter().take(SHOWN).filter_map(|held| {
+            let instance_id = text(held, "instanceId")?;
+            let provider = providers.iter().find(|it| it.instance_id == instance_id)?;
+            let driver = driver_of(Some(&config), instance_id);
+            Some(mark(driver, provider.name, px(16.), cx))
+        });
+        let logos: Vec<_> = logos.collect();
+        if logos.is_empty() {
+            return None;
+        }
+        let theme = Theme::installed(cx);
+        let fill = banner::fill(theme);
+        let is_stack = held.len() > 1;
+        // In a stack each covers the edge of the one before.
+        let place = move |index: usize, logo: AnyElement| {
+            div()
+                .flex_none()
+                .when(is_stack, |place| place.rounded_full().bg(fill))
+                .when(index > 0, |place| place.ml(px(-4.)))
+                .child(logo)
+        };
+        let rest = held.len().saturating_sub(SHOWN);
+        let rest = (rest > 0).then(|| {
+            div()
+                .flex_none()
+                .text_size(theme.typography.text_3xs)
+                .child(format!("+{rest}"))
+        });
+        let row = div()
+            .id("composer-model-logo")
+            .flex()
+            .flex_none()
+            .items_center()
+            .children(
+                logos
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, logo)| place(index, logo)),
+            )
+            .children(rest)
+            .test_support();
+        Some(row.into_any_element())
+    }
+
     fn model_button(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let is_open = self.popup_is(&PopupKind::Models);
         let popup = is_open.then(|| self.model_list(cx));
@@ -248,11 +301,13 @@ impl Composer {
         let button = control(
             "composer-model",
             None,
-            label.into(),
+            SharedString::default(),
             is_open,
             is_loading,
             cx,
         )
+        .children(self.model_logos(cx))
+        .child(div().min_w_0().truncate().child(label))
         .aria_label(said)
         // The one button of the row that gives way (`max-w-56`, and its padding).
         .flex_shrink_1()

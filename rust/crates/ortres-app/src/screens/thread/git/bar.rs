@@ -944,6 +944,12 @@ impl BranchBar {
     }
 
     /// `ComposerWorkspaceStatus`; a click opens the workspace in the thread's details.
+    /// Whether it can say yet where the thread works.
+    pub fn knows_place(&self, cx: &App) -> bool {
+        let checkout = self.checkout.as_ref();
+        self.place.is_scratch() || checkout.is_some_and(|it| it.read(cx).local().is_some())
+    }
+
     fn render_status(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let local = self.checkout.as_ref().and_then(|it| it.read(cx).local());
         let is_repo = match local {

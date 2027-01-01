@@ -312,22 +312,48 @@ fn a_server_that_is_gone_is_a_card_inside_a_narrow_window(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn a_sent_thread_keeps_its_branch_only_when_settings_say_so(cx: &mut TestAppContext) {
+fn a_sent_thread_says_where_it_works_in_the_card_or_under_it(cx: &mut TestAppContext) {
     cx.update(|cx| connect(config(), cx).unwrap());
     let (composer, cx) = window(Some(json!({})), cx);
     let shown = |cx: &mut VisualTestContext| {
-        composer.update(cx, |composer, cx| composer.draw_strip(cx).is_some())
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            let card = window.find("composer-card").bounds();
+            if let Some(line) = window.try_find("composer-place") {
+                let (line, surface) = (line.bounds(), window.find("composer").bounds());
+                assert!(line.top() >= surface.bottom() && line.bottom() <= card.bottom());
+            }
+        });
+        composer.update(cx, |composer, cx| {
+            (
+                composer.draw_place(cx).is_some(),
+                composer.draw_strip(cx).is_some(),
+            )
+        })
     };
     cx.update(|_, cx| {
         let strip = crate::screens::thread::git::recorded_strip(false, cx);
         composer.update(cx, |composer, _| composer.strip = Some(strip));
     });
-    assert!(!shown(cx));
+    assert_eq!(shown(cx), (true, false));
     cx.update(|_, cx| {
         let chosen = [("persistComposerContextStrip", json!(true))];
         crate::live::save_preferences(cx, &chosen).unwrap();
     });
-    assert!(shown(cx));
+    assert_eq!(shown(cx), (false, true));
+}
+
+#[gpui_kit::test]
+fn the_model_button_starts_with_the_logo_of_its_provider(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (_composer, cx) = window(None, cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let button = window.find("composer-model").bounds();
+        let logo = window.find("composer-model-logo").bounds();
+        assert!(logo.left() >= button.left() && logo.right() < button.center().x);
+        assert_eq!(logo.size, size(px(16.), px(16.)));
+    });
 }
 
 #[gpui_kit::test]
