@@ -315,15 +315,22 @@ pub fn board_tasks<'a>(tasks: &[&'a Task]) -> Vec<&'a Task> {
         .into_iter()
         .filter(|task| !taken_over.contains(task.id.as_str()))
         .collect();
-    let newest: HashMap<u64, &str> = latest
-        .iter()
-        .filter_map(|task| Some((task.card?, task.id.as_str())))
-        .collect();
+    // The list's order says nothing about age: a waiting card stands where its queue puts it.
+    let age = |task: &Task| (task.is_open(), task.started_at.clone());
+    let mut newest: HashMap<u64, &Task> = HashMap::new();
+    for &task in &latest {
+        let Some(card) = task.card else { continue };
+        let held = newest.entry(card).or_insert(task);
+        if age(task) >= age(held) {
+            *held = task;
+        }
+    }
     latest
         .into_iter()
         .filter(|task| {
             task.card
-                .is_none_or(|card| newest.get(&card) == Some(&task.id.as_str()))
+                .and_then(|card| newest.get(&card))
+                .is_none_or(|newest| newest.id == task.id)
         })
         .collect()
 }

@@ -550,16 +550,16 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         }
     }
 
-    /// `offerWakeContinuation`.
-    fn offer_wake_continuation(&mut self, native_thread_id: &str) {
+    /// `offerWakeContinuation`. Returns whether a continuation is offered now, or already was.
+    pub(super) fn offer_wake_continuation(&mut self, native_thread_id: &str) -> bool {
         let Some((thread_id, provider_thread_id)) =
             self.wakes.routes.get(native_thread_id).cloned()
         else {
             // `claude-wake-turn-unroutable`
-            return;
+            return false;
         };
         if self.wakes.has_latch(native_thread_id) {
-            return;
+            return true;
         }
         let frames = self.wakes.frames(native_thread_id);
         // A recorded report names finished work, which outranks Monitor progress.
@@ -607,6 +607,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             native_thread_id: native_thread_id.to_owned(),
             token,
         });
+        true
     }
 
     /// `retireOfferedWake`: drops what the unstarted continuation `token` names would have shown.
@@ -811,7 +812,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             None => self.wakes.absorbed.remove(native_thread_id),
         };
         if drained.is_empty() {
-            if !resume {
+            if !resume && !self.has_held_permissions(native_thread_id) {
                 let completed_at = self.now();
                 self.finalize_active_turn(RuntimeTurnState::Completed, completed_at, None, None);
             }

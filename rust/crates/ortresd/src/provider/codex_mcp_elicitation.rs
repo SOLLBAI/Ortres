@@ -521,6 +521,23 @@ fn response_action(response: &Value) -> Option<&str> {
     response.get("action").and_then(Value::as_str)
 }
 
+/// The form a form-mode elicitation asks for, when approval buttons cannot fill it. Compaction and
+/// other plain calls of an approval card keep the buttons.
+pub fn mcp_elicitation_form(
+    payload: &Value,
+) -> Option<ortres_provider::server_elicitation_form::ElicitationForm> {
+    if payload["mode"] != "form" {
+        return None;
+    }
+    let schema = payload
+        .get("requestedSchema")
+        .filter(|schema| !schema.is_null())?;
+    let message = payload["message"].as_str().unwrap_or_default();
+    let form =
+        ortres_provider::server_elicitation_form::parse_elicitation_form(schema, message, false)?;
+    (!form.questions.is_empty()).then_some(form)
+}
+
 /// `toMcpElicitationResponse`: `{action, _meta?, content?}`.
 pub fn to_mcp_elicitation_response(payload: &Value, decision: &str) -> Value {
     if decision == "decline" || decision == "cancel" {
@@ -704,6 +721,86 @@ mod tests {
                 "_meta": {"persist": "always"},
                 "content": {"always": true}
             })
+        );
+    }
+
+    #[test]
+    fn maps_a_required_choice_form_to_question_options() {
+        let payload = json!({
+            "mode": "form",
+            "message": "Pick a color.",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "color": {
+                        "type": "string",
+                        "title": "Color",
+                        "description": "Which color?",
+                        "enum": ["red", "green"],
+                    },
+                },
+                "required": ["color"],
+            },
+        });
+        let form = mcp_elicitation_form(&payload).expect("form");
+        let question = serde_json::to_value(&form.questions[0]).unwrap();
+        assert_eq!(question["header"], "Color");
+        assert_eq!(question["question"], "Which color?");
+        assert_eq!(question["options"][0]["label"], "red");
+        assert_eq!(question["options"][1]["value"], "green");
+        assert_eq!(question["allowCustomAnswer"], false);
+
+        let answers = json!({ "color": "green" }).as_object().unwrap().clone();
+        assert_eq!(
+            serde_json::to_value(form.content(&answers).unwrap()).unwrap(),
+            json!({ "color": "green" })
+        );
+        let empty = serde_json::Map::new();
+        assert_eq!(form.content(&empty), None);
+    }
+
+    #[test]
+    fn maps_text_and_boolean_form_fields() {
+        let payload = json!({
+            "mode": "form",
+            "message": "Deploy?",
+            "requestedSchema": {
+                "type": "object",
+                "properties": {
+                    "reason": { "type": "string", "title": "Reason", "description": "Why?" },
+                    "confirm": { "type": "boolean", "title": "Confirm", "description": "Sure?" },
+                },
+                "required": ["confirm"],
+            },
+        });
+        let form = mcp_elicitation_form(&payload).expect("form");
+        let questions: Vec<Value> = form
+            .questions
+            .iter()
+            .map(|question| serde_json::to_value(question).unwrap())
+            .collect();
+        let reason = questions
+            .iter()
+            .find(|question| question["id"] == "reason")
+            .unwrap();
+        let confirm = questions
+            .iter()
+            .find(|question| question["id"] == "confirm")
+            .unwrap();
+        assert_eq!(reason["options"], json!([]));
+        assert_eq!(reason["required"], false);
+        assert_eq!(confirm["options"][0]["label"], "true");
+        assert_eq!(confirm["options"][1]["value"], "false");
+        let answers = json!({ "reason": "now", "confirm": "true" })
+            .as_object()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            serde_json::to_value(form.content(&answers).unwrap()).unwrap(),
+            json!({ "reason": "now", "confirm": true })
+        );
+        assert!(
+            mcp_elicitation_form(&json!({ "mode": "url", "url": "https://example.com" })).is_none()
         );
     }
 

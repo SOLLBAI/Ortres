@@ -1,5 +1,6 @@
 //! `restoreCheckpoint`, `hasCheckpointRef` and `deleteCheckpointRefs`.
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use futures::FutureExt as _;
@@ -129,6 +130,7 @@ impl GitCheckpoints {
         async move {
             let cwd = input.cwd.as_str();
             let mut commit = (self.resolve_checkpoint_commit(cwd, &input.checkpoint_ref)).await?;
+            let is_checkpoint = commit.is_some();
             if commit.is_none() && input.fallback_to_head {
                 commit = self.resolve_head_commit(cwd).await?;
             }
@@ -151,7 +153,7 @@ impl GitCheckpoints {
                 mutation_started: AtomicBool::new(false),
             };
             let restored = async {
-                self.restore_folder(cwd, &commit, &scope, &reset.mutation_started)
+                self.restore_folder(cwd, &commit, &scope, &reset.mutation_started, is_checkpoint)
                     .await?;
                 self.restore_submodules(cwd, &input.checkpoint_ref).await;
                 Ok(true)
@@ -199,6 +201,7 @@ impl GitCheckpoints {
         commit: &str,
         scope: &[String],
         mutation_started: &AtomicBool,
+        is_checkpoint: bool,
     ) -> Result<(), Value> {
         // Queued commands preserve user staging.
         let on_spawn = || mutation_started.store(true, Ordering::Relaxed);
@@ -219,6 +222,89 @@ impl GitCheckpoints {
                 ..Run::new(RESTORE_OPERATION, cwd, &args)
             });
             let is_sparse = js_trim(&sparse.await?.text()) == "true";
+            // `git restore` deletes indexed files the checkpoint lacks, even an ignored file from
+            // before the turn that the turn staged. Untracking those first leaves them on disk like
+            // any ignored file. A new .gitignore must still go, and a path the checkpoint deleted
+            // was tracked before, so the turn wrote it again. A failed listing stops the restore.
+            let added = self
+                .execute(run(&[
+                    "-c",
+                    "core.quotePath=true",
+                    "-c",
+                    "diff.relative=false",
+                    "diff-index",
+                    "--cached",
+                    "--name-only",
+                    "--diff-filter=A",
+                    commit,
+                    "--",
+                ]))
+                .await?;
+            let added = added.text();
+            if !added.trim().is_empty() {
+                let ignored = self
+                    .execute(run(&[
+                        "-c",
+                        "core.quotePath=true",
+                        "ls-files",
+                        "--cached",
+                        "--ignored",
+                        "--exclude-standard",
+                        "--full-name",
+                        "--",
+                    ]))
+                    .await?;
+                let ignored: HashSet<String> = ignored.text().lines().map(str::to_owned).collect();
+                let mut staged_ignored: HashSet<String> = (added.lines())
+                    .map(str::to_owned)
+                    .filter(|path| !path.is_empty())
+                    .filter(|path| ignored.contains(path) && !is_git_metadata(path))
+                    .collect();
+                if is_checkpoint && !staged_ignored.is_empty() {
+                    let deleted = self
+                        .execute(Run::new(
+                            RESTORE_OPERATION,
+                            cwd,
+                            &[
+                                "-c",
+                                "core.quotePath=true",
+                                "-c",
+                                "diff.relative=false",
+                                "-c",
+                                "log.showSignature=false",
+                                "log",
+                                "--no-walk",
+                                "--format=",
+                                "--first-parent",
+                                "-m",
+                                "--no-renames",
+                                "--name-only",
+                                "--diff-filter=D",
+                                commit,
+                            ],
+                        ))
+                        .await?;
+                    let deleted = deleted.text();
+                    for path in deleted.lines() {
+                        staged_ignored.remove(path);
+                    }
+                }
+                if !staged_ignored.is_empty() {
+                    let zeros = "0".repeat(commit.len());
+                    let mut paths: Vec<&str> = staged_ignored.iter().map(String::as_str).collect();
+                    paths.sort_unstable();
+                    let stdin: String = (paths.into_iter())
+                        .map(|path| format!("0 {zeros}\t{path}\n"))
+                        .collect();
+                    let args = [LONG_PATHS, &["update-index", "--index-info"]].concat();
+                    self.execute(Run {
+                        stdin: Some(stdin.into_bytes()),
+                        on_spawn: Some(&on_spawn),
+                        ..Run::new(RESTORE_OPERATION, cwd, &args)
+                    })
+                    .await?;
+                }
+            }
             let restore = [
                 LONG_PATHS,
                 &["restore", "--source", commit, "--worktree", "--staged"],
@@ -406,6 +492,13 @@ impl GitCheckpoints {
         }
         .boxed()
     }
+}
+
+/// A `.gitignore`, `.gitattributes` or `.gitmodules` the turn wrote still belongs to the restore.
+fn is_git_metadata(path: &str) -> bool {
+    let path = path.trim_start_matches('"');
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.to_ascii_lowercase().starts_with(".git")
 }
 
 /// `recreateWorkspace`. Restoring away the last tracked file can remove a nested workspace

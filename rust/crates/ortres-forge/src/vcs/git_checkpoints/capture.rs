@@ -1,6 +1,7 @@
 //! `captureCheckpoint` around the staging: the private object store, the checkpoint commit, its ref
 //! and the submodules.
 
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -26,6 +27,15 @@ use crate::vcs_process::{git_config_env, host_environment};
 struct PrivateObjects(Option<TempDir>);
 
 const PRIVATE_OBJECTS_PREFIX: &str = "tmp_objdir-t3-checkpoint-";
+const SCRATCH_REMOVE_RETRIES: u32 = 4;
+const SCRATCH_REMOVE_PAUSE: Duration = Duration::from_millis(50);
+
+/// A killed Git's handles outlive it for a moment on Windows: access denied, or 32,
+/// `ERROR_SHARING_VIOLATION`.
+fn is_held_scratch(error: &io::Error) -> bool {
+    cfg!(windows)
+        && (error.kind() == io::ErrorKind::PermissionDenied || error.raw_os_error() == Some(32))
+}
 
 impl PrivateObjects {
     fn create(shared_objects: &Path) -> Result<Self, FileError> {
@@ -49,12 +59,31 @@ impl PrivateObjects {
 
 impl Drop for PrivateObjects {
     fn drop(&mut self) {
-        let Some(Err(error)) = self.0.take().map(TempDir::close) else {
+        let Some(folder) = self.0.take() else {
             return;
         };
-        if error.kind() != std::io::ErrorKind::NotFound {
-            tracing::warn!(%error, "Could not remove private checkpoint objects");
+        let path = folder.path().to_owned();
+        let mut error = match folder.close() {
+            Ok(()) => return,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+            Err(error) => error,
+        };
+        if is_held_scratch(&error) {
+            for attempt in 1..=SCRATCH_REMOVE_RETRIES {
+                std::thread::sleep(SCRATCH_REMOVE_PAUSE * attempt);
+                match std::fs::remove_dir_all(&path) {
+                    Ok(()) => return,
+                    Err(next) if next.kind() == io::ErrorKind::NotFound => return,
+                    Err(next) => {
+                        error = next;
+                        if !is_held_scratch(&error) {
+                            break;
+                        }
+                    }
+                }
+            }
         }
+        tracing::warn!(%error, "Could not remove private checkpoint objects");
     }
 }
 
@@ -82,12 +111,7 @@ fn remove_scratch_index(index: &str) {
     for path in [index.to_owned(), format!("{index}.lock")] {
         let mut retries = 20;
         while let Err(error) = std::fs::remove_file(&path) {
-            // A killed Git's handles outlive it for a moment on Windows: access denied, or 32,
-            // `ERROR_SHARING_VIOLATION`.
-            let is_held = cfg!(windows)
-                && (error.kind() == std::io::ErrorKind::PermissionDenied
-                    || error.raw_os_error() == Some(32));
-            if !is_held || retries == 0 {
+            if !is_held_scratch(&error) || retries == 0 {
                 if error.kind() != std::io::ErrorKind::NotFound {
                     tracing::warn!(%error, path, "Could not remove a temporary checkpoint index");
                 }
@@ -184,7 +208,7 @@ impl GitCheckpoints {
         } = start;
         let id = uuid::Uuid::new_v4().to_string();
         let common_dir = Path::new(&repository.git_common_dir);
-        let index = (common_dir.join(format!("t3-checkpoint-index-{id}")))
+        let index = (common_dir.join(format!("t3-checkpoint-index-{started_at}-{id}")))
             .to_string_lossy()
             .into_owned();
         // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and

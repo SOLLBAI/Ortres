@@ -30,6 +30,10 @@ use crate::codex_jsonrpc::{
 };
 
 const MAX_BUFFERED_RAW_MESSAGES: usize = 32;
+/// `MAX_CONSECUTIVE_STRAY_LINES`: a stdout that is only noise still ends the protocol.
+pub const MAX_CONSECUTIVE_STRAY_LINES: usize = 100;
+/// The skipped line is logged for diagnosis, never its full length.
+pub const MAX_LOGGED_STRAY_LINE_CHARS: usize = 200;
 const EXIT_STATUS_GRACE: Duration = Duration::from_millis(250);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -240,6 +244,15 @@ struct State {
     termination_failure: Option<CodexAppServerError>,
     request_handlers: HashMap<RequestKey, RequestHandler>,
     next_generation: u64,
+    consecutive_stray_lines: usize,
+}
+
+/// The stray line as log text, cut to `MAX_LOGGED_STRAY_LINE_CHARS` characters.
+fn capped_line(line: &str) -> String {
+    match line.char_indices().nth(MAX_LOGGED_STRAY_LINE_CHARS) {
+        Some((index, _)) => format!("{}…", &line[..index]),
+        None => line.to_owned(),
+    }
 }
 
 struct Shared {
@@ -690,26 +703,69 @@ impl Shared {
         }
     }
 
-    async fn route_message(self: &Arc<Self>, message: Value) -> Result<(), CodexAppServerError> {
+    /// `skipStrayLine`: a stray stdout line costs only that line, until the stream is only noise.
+    fn skip_stray_line(
+        &self,
+        line: &str,
+        error: &CodexAppServerProtocolParseError,
+    ) -> Result<(), CodexAppServerError> {
+        {
+            let mut state = lock(&self.state);
+            state.consecutive_stray_lines += 1;
+            if state.consecutive_stray_lines > MAX_CONSECUTIVE_STRAY_LINES {
+                return Err(error.clone().into());
+            }
+        }
+        let mut annotations = json!({
+            "operation": error.operation.as_str(),
+            "line": capped_line(line),
+            "lineLength": line.len(),
+        });
+        if let Some(payload_kind) = error.payload_kind {
+            annotations["payloadKind"] = json!(payload_kind);
+        }
+        if let Some(present_fields) = &error.present_fields {
+            annotations["presentFields"] = json!(present_fields);
+        }
+        (self.log_error)(
+            "Skipped a Codex App Server stdout line that is not JSON-RPC",
+            annotations,
+        );
+        Ok(())
+    }
+
+    fn note_routable_message(&self) {
+        lock(&self.state).consecutive_stray_lines = 0;
+    }
+
+    async fn route_message(
+        self: &Arc<Self>,
+        message: Value,
+        line: &str,
+    ) -> Result<(), CodexAppServerError> {
         if self.termination_failure().is_some() {
             return Ok(());
         }
         match classify(message) {
             IncomingMessage::Request { id, method, params } => {
+                self.note_routable_message();
                 self.handle_request(CodexAppServerIncomingRequest { id, method, params })
                     .await;
                 Ok(())
             }
             IncomingMessage::Notification { method, params } => {
+                self.note_routable_message();
                 self.handle_notification(CodexAppServerIncomingNotification { method, params })
                     .await
             }
             IncomingMessage::Response { id, result, error } => {
+                self.note_routable_message();
                 self.handle_response(&id, result, error);
                 Ok(())
             }
             IncomingMessage::Unroutable(message) => {
-                Err(CodexAppServerProtocolParseError::from_unroutable_message(&message).into())
+                let error = CodexAppServerProtocolParseError::from_unroutable_message(&message);
+                self.skip_stray_line(line, &error)
             }
         }
     }
@@ -728,7 +784,7 @@ impl Shared {
                     message.clone()
                 })
                 .await;
-                self.route_message(message).await
+                self.route_message(message, &line).await
             }
             Err(cause) => {
                 let error = CodexAppServerProtocolParseError::from_json_error(&cause);
@@ -738,7 +794,7 @@ impl Shared {
                     || error.log_payload(),
                 )
                 .await;
-                Err(error.into())
+                self.skip_stray_line(&line, &error)
             }
         }
     }

@@ -14,7 +14,7 @@ use futures::stream;
 use pretty_assertions::assert_eq;
 use tokio::io::{AsyncBufReadExt as _, BufReader, DuplexStream, Lines};
 
-use super::super::errors::CodexAppServerRequestOperation;
+use super::super::errors::{CodexAppServerProtocolParseOperation, CodexAppServerRequestOperation};
 use super::*;
 
 struct Peer {
@@ -393,7 +393,7 @@ async fn rejects_an_oversized_message_using_utf8_bytes_before_logging_or_parsing
 
 // :401
 #[tokio::test]
-async fn reports_a_malformed_fragmented_final_line_before_input_stream_termination() {
+async fn skips_a_malformed_fragmented_final_line_before_input_stream_termination() {
     let (mut options, mut peer) = options();
     let termination = on_termination(&mut options);
     let transport = make_codex_app_server_patched_protocol(options);
@@ -404,10 +404,7 @@ async fn reports_a_malformed_fragmented_final_line_before_input_stream_terminati
         peer.end_input()
     });
     let error = termination.await.unwrap();
-    assert_eq!(
-        error.to_string(),
-        "Codex App Server protocol operation 'decode-wire-message' failed."
-    );
+    assert_eq!(error, CodexAppServerError::InputStreamEnded);
     assert_eq!(response, Err(error));
 }
 
@@ -682,7 +679,8 @@ async fn logs_decode_failures_without_copying_the_cause_or_wire_payload() {
     let events = log_events(&mut options);
     let termination = on_termination(&mut options);
     let _transport = make_codex_app_server_patched_protocol(options);
-    peer.send_text(&format!("{{\"secret\":\"{secret}\"\n"));
+    let line = format!("{{\"secret\":\"{secret}\"\n");
+    peer.send_text(&line.repeat(MAX_CONSECUTIVE_STRAY_LINES + 1));
     let error = termination.await.unwrap();
     assert!(!format!("{error:?}").contains(secret));
     let failed: Vec<CodexAppServerProtocolLogEvent> = lock(&events)
@@ -690,14 +688,12 @@ async fn logs_decode_failures_without_copying_the_cause_or_wire_payload() {
         .filter(|event| event.stage == CodexAppServerProtocolLogStage::DecodeFailed)
         .cloned()
         .collect();
-    assert_eq!(
-        failed,
-        [CodexAppServerProtocolLogEvent {
-            direction: CodexAppServerProtocolLogDirection::Incoming,
-            stage: CodexAppServerProtocolLogStage::DecodeFailed,
-            payload: json!({ "operation": "decode-wire-message" }),
-        }]
-    );
+    let expected = CodexAppServerProtocolLogEvent {
+        direction: CodexAppServerProtocolLogDirection::Incoming,
+        stage: CodexAppServerProtocolLogStage::DecodeFailed,
+        payload: json!({ "operation": "decode-wire-message" }),
+    };
+    assert_eq!(failed, vec![expected; MAX_CONSECUTIVE_STRAY_LINES + 1]);
 }
 
 // :831
@@ -707,7 +703,10 @@ async fn describes_unroutable_messages_with_safe_structural_diagnostics() {
     let (mut options, peer) = options();
     let termination = on_termination(&mut options);
     let _transport = make_codex_app_server_patched_protocol(options);
-    peer.send(&json!({ "id": true, "method": "thread/start", "params": { "token": secret } }));
+    let unroutable = json!({ "id": true, "method": "thread/start", "params": { "token": secret } });
+    for _ in 0..=MAX_CONSECUTIVE_STRAY_LINES {
+        peer.send(&unroutable);
+    }
     let CodexAppServerError::ProtocolParse(error) = termination.await.unwrap() else {
         panic!("Expected a protocol parse error");
     };
@@ -720,6 +719,79 @@ async fn describes_unroutable_messages_with_safe_structural_diagnostics() {
         error.to_string(),
         "Codex App Server protocol operation 'route-wire-message' failed for method 'thread/start'."
     );
+}
+
+// protocol.test.ts:512
+#[tokio::test]
+async fn keeps_a_pending_request_alive_after_a_stray_stdout_line() {
+    for stray in [
+        "warning: codex shim update available",
+        r#"{"unexpected":true}"#,
+    ] {
+        let (options, mut peer) = options();
+        let transport = make_codex_app_server_patched_protocol(options);
+        let (response, ()) =
+            tokio::join!(transport.request("thread/start", Some(&json!({}))), async {
+                peer.take().await;
+                peer.send_text(&format!("{stray}\n"));
+                peer.send(&json!({ "id": 1, "result": { "ok": true } }));
+            });
+        assert_eq!(
+            response.unwrap(),
+            Some(json!({ "ok": true })),
+            "stray line: {stray}"
+        );
+    }
+}
+
+// protocol.test.ts:533
+#[tokio::test]
+async fn fails_pending_requests_when_stdout_is_only_stray_lines() {
+    let (options, mut peer) = options();
+    let transport = make_codex_app_server_patched_protocol(options);
+    let (response, ()) = tokio::join!(transport.request("thread/start", Some(&json!({}))), async {
+        peer.take().await;
+        peer.send_text(&"not json\n".repeat(MAX_CONSECUTIVE_STRAY_LINES + 1));
+    });
+    let Err(CodexAppServerError::ProtocolParse(error)) = response else {
+        panic!("Expected a protocol parse error");
+    };
+    assert_eq!(
+        error.operation,
+        CodexAppServerProtocolParseOperation::DecodeWireMessage
+    );
+}
+
+#[tokio::test]
+async fn logs_a_capped_stray_line_and_keeps_the_connection() {
+    let long = "x".repeat(MAX_LOGGED_STRAY_LINE_CHARS + 50);
+    let (stdio, mut peer) = in_memory_stdio();
+    let logged = Arc::new(Mutex::new(Vec::new()));
+    let log_error: LogError = {
+        let logged = Arc::clone(&logged);
+        Arc::new(move |message, annotations| {
+            lock(&logged).push((message.to_owned(), annotations));
+        })
+    };
+    let options = CodexAppServerPatchedProtocolOptions::new(stdio, log_error);
+    let transport = make_codex_app_server_patched_protocol(options);
+    let (response, ()) = tokio::join!(transport.request("thread/start", Some(&json!({}))), async {
+        peer.take().await;
+        peer.send_text(&format!("{long}\n"));
+        peer.send(&json!({ "id": 1, "result": { "ok": true } }));
+    });
+    assert_eq!(response.unwrap(), Some(json!({ "ok": true })));
+    let logged = lock(&logged);
+    let (message, annotations) = logged.first().expect("the skipped line is logged");
+    assert_eq!(
+        message,
+        "Skipped a Codex App Server stdout line that is not JSON-RPC"
+    );
+    let line = annotations["line"].as_str().unwrap();
+    assert_eq!(line.chars().count(), MAX_LOGGED_STRAY_LINE_CHARS + 1);
+    assert!(line.ends_with('…'));
+    assert_eq!(annotations["lineLength"], json!(long.len()));
+    assert_eq!(annotations["operation"], "decode-wire-message");
 }
 
 // :861

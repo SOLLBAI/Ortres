@@ -289,6 +289,9 @@ fn replay(name: &str) -> (Vec<Value>, Vec<Value>) {
                         assert_eq!(asked, request);
                         result
                     }
+                    ClaudeToolPermissionOutcome::AwaitingTurn => {
+                        panic!("{name}: a permission request without an active turn")
+                    }
                 };
                 // What the CLI reads back: the control response's `response`.
                 let line = channel.permission_response(&request, result).unwrap();
@@ -1081,6 +1084,115 @@ fn tool_requests_are_allowed_without_the_callback_and_denied_without_a_turn() {
     );
     // The tool call still starts.
     assert_eq!(event_values(&mut runtime)[0]["node"]["kind"], "tool_call");
+}
+
+#[test]
+fn a_permission_request_without_a_turn_waits_for_a_continuation_and_shows_its_card() {
+    let mut runtime = started_with_approvals();
+    runtime.handle_message(&result_frame("r-1", &[], 1));
+    assert_eq!(runtime.active_provider_turn_id(), None);
+    runtime.take_events();
+    let mut channel = ClaudeControlChannel::new();
+    let request = cli_permission_request(
+        &mut channel,
+        json!({
+            "subtype": "can_use_tool", "tool_name": "Bash",
+            "input": { "command": "ls" }, "tool_use_id": "toolu_b"
+        }),
+    );
+    assert_eq!(
+        runtime.handle_tool_permission(&request).unwrap(),
+        ClaudeToolPermissionOutcome::AwaitingTurn
+    );
+    assert!(
+        runtime.take_events().is_empty(),
+        "no card is shown before the continuation turn"
+    );
+    assert!(runtime.pending_runtime_request_ids().is_empty());
+    let requests = runtime.take_continuation_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].thread_id, "thread:1");
+    assert_eq!(requests[0].provider_thread_id, "provider-thread:1");
+    assert_eq!(requests[0].native_thread_id, "native-1");
+
+    let mut input = turn_input(2);
+    input["providerThread"]["providerSessionId"] = json!("provider-session:1");
+    input["message"] = json!({
+        "text": "Background task completed.", "attachments": [],
+        "createdBy": "agent", "creationSource": "provider"
+    });
+    runtime
+        .start_turn(ClaudeTurnStart {
+            input,
+            prompt: ClaudePromptReservation::plain_text(""),
+            session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy {
+                permission_mode: "default".to_owned(),
+                install_permission_callback: true,
+            },
+            prompt_uuid: None,
+        })
+        .unwrap();
+    assert!(runtime.active_provider_turn_id().is_some());
+    let events = event_values(&mut runtime);
+    let card = events
+        .iter()
+        .find(|event| event["turnItem"]["type"] == "approval_request")
+        .expect("the continuation turn shows the approval card");
+    assert_eq!(card["turnItem"]["runId"], "run:2");
+    assert_eq!(card["turnItem"]["requestKind"], "command");
+    assert_eq!(card["turnItem"]["prompt"], "ls");
+    let ids = runtime.pending_runtime_request_ids();
+    assert_eq!(ids.len(), 1);
+    let (asked, result) = permission(
+        runtime
+            .respond_to_runtime_request(&json!({ "requestId": ids[0], "decision": "accept" }))
+            .unwrap(),
+    );
+    assert_eq!(asked, request);
+    assert_eq!(result["behavior"], "allow");
+    assert_eq!(result["updatedInput"]["command"], "ls");
+}
+
+#[test]
+fn a_permission_request_without_a_turn_is_allowed_when_the_mode_allows_it() {
+    let mut runtime = runtime();
+    runtime.open_query("native-1", Some("acceptEdits"));
+    let mut input = turn_input(1);
+    input["providerThread"]["providerSessionId"] = json!("provider-session:1");
+    runtime
+        .start_turn(ClaudeTurnStart {
+            input,
+            prompt: ClaudePromptReservation::plain_text("hi"),
+            session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy {
+                permission_mode: "acceptEdits".to_owned(),
+                install_permission_callback: false,
+            },
+            prompt_uuid: None,
+        })
+        .unwrap();
+    runtime.handle_message(&result_frame("r-1", &[], 1));
+    assert_eq!(runtime.active_provider_turn_id(), None);
+    runtime.take_events();
+    let mut channel = ClaudeControlChannel::new();
+    let request = cli_permission_request(
+        &mut channel,
+        json!({
+            "subtype": "can_use_tool", "tool_name": "Bash",
+            "input": { "command": "ls" }, "tool_use_id": "toolu_b"
+        }),
+    );
+    assert_eq!(
+        runtime.handle_tool_permission(&request).unwrap(),
+        ClaudeToolPermissionOutcome::Answer(json!({
+            "behavior": "allow",
+            "updatedInput": { "command": "ls" },
+            "toolUseID": "toolu_b"
+        }))
+    );
+    assert!(runtime.take_continuation_requests().is_empty());
+    assert!(runtime.take_events().is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------

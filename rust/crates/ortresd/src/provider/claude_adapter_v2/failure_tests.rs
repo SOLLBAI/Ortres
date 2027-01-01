@@ -130,6 +130,39 @@ async fn keeps_the_later_of_two_resets() {
     assert_eq!(failure["resetAt"], "2026-10-12T12:20:00.000Z");
 }
 
+// 61707 "a credits error does not snooze or count down"
+#[tokio::test(start_paused = true)]
+async fn a_credits_error_does_not_hold_the_thread() {
+    let wordings = [
+        "API Error: Usage credits required for 1M context \u{b7} turn on usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message (they take effect in a new session)",
+        "API Error: Request rejected (429) \u{b7} Usage credits are required for long context requests. (retry after 2s)",
+    ];
+    for wording in wordings {
+        let harness = started().await;
+        let resets_at = harness.now() / 1000 + 7_200;
+        harness
+            .offer_all([
+                limit_event(json!({
+                    "status": "rejected",
+                    "rateLimitType": "five_hour",
+                    "errorCode": "credits_required",
+                    "resetsAt": resets_at,
+                })),
+                failed_result(wording, 429),
+            ])
+            .await;
+        assert_eq!(harness.items("system_notice"), Vec::<Value>::new());
+        let failure = failure(&harness);
+        assert_eq!(failure["class"], "provider_error");
+        assert_eq!(
+            failure["message"],
+            "Claude requires usage credits for the 1M context window. Turn on usage credits or switch to the 200K context window and start a new thread."
+        );
+        assert!(failure.get("resetAt").is_none());
+        assert!(failure.get("retryable").is_none_or(Value::is_null));
+    }
+}
+
 struct ApiError {
     result: String,
     changes: Value,

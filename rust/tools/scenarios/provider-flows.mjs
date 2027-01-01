@@ -177,9 +177,8 @@ function expectKnown(log) {
 }
 
 /**
- * The same conversation with every agent. One without `decisions` asks for no approval, one that
- * `asksAgain` does so after an approval for the session, and one that is `lostByCrash` starts no
- * turn after the agent's death until the server restarts.
+ * The same conversation with every agent. One without `decisions` asks for no approval, and one that
+ * `asksAgain` does so after an approval for the session.
  */
 function turnsFlow({
   name,
@@ -189,7 +188,6 @@ function turnsFlow({
   question,
   decisions,
   asksAgain = false,
-  lostByCrash = false,
   crashStatus = "failed",
   lastingDecision = "acceptForSession",
   turnCalls,
@@ -303,11 +301,6 @@ function turnsFlow({
         await turn("later", "Say hello after the error", "completed");
         await said("Hello.");
         await turn("crash", "Please crash", crashStatus);
-        if (lostByCrash) {
-          await turn("lost", "Say hello too early", "failed");
-          sent -= 1;
-          await flow.restart();
-        }
         await turn("again", "Say hello after the exit", "completed");
         await said("Hello.");
 
@@ -418,10 +411,11 @@ async function versionOf(client, instanceId) {
 
 /**
  * A model server is linked to an instance that has a thread open, and unlinked again. Each change
- * ends the agent's server: a thread that is `lostByChange` starts no turn after it, a new one does.
- * Only an agent that is `tracked` names its session to the gateway.
+ * ends the agent's server, and the open thread goes on with the next one: at once if it `follows` the
+ * agent's servers, else with its next message. Only an agent that is `tracked` names its session to
+ * the gateway.
  */
-function modelServerFlow(name, version, tracked, lostByChange) {
+function modelServerFlow(name, version, { tracked, follows }) {
   const instanceId = `scenario-${name}`;
   const own = { instanceId, model: "scenario/scenario" };
   const linked = { instanceId, model: "t3-scenario/linked" };
@@ -460,10 +454,10 @@ function modelServerFlow(name, version, tracked, lostByChange) {
             }
           };
           await versionOf(flow.client, instanceId);
-          let thread = await flow.thread("a", own);
+          const thread = await flow.thread("a", own);
           let turns = 0;
-          const followed = () => fake.log().filter(({ follows }) => follows).length;
-          /** Changes the instance and waits until the thread that is open follows the new server. */
+          const followed = () => fake.log().filter((entry) => entry.follows).length;
+          /** Changes the instance and waits until an open thread that follows has the new server. */
           const change = async (provider, offered) => {
             const before = followed();
             await call("server.updateSettings", {
@@ -471,7 +465,7 @@ function modelServerFlow(name, version, tracked, lostByChange) {
             });
             await offers(linked.model, offered);
             const deadline = Date.now() + 60_000;
-            while (!lostByChange && followed() === before) {
+            while (follows && followed() === before) {
               if (Date.now() > deadline) throw new Error("The thread did not find the new server");
               await sleep(50);
             }
@@ -483,14 +477,6 @@ function modelServerFlow(name, version, tracked, lostByChange) {
             turns += 1;
             const answer = `assistant: ${text} Turn ${turns} of this session.`;
             expectEqual((await thread.said()).at(-1), answer, `After ${message}`);
-          };
-          const loses = async (message, modelSelection, next) => {
-            if (!lostByChange) return;
-            await thread.send(message, { text: "Say hello too early", modelSelection });
-            await thread.over(message, "failed");
-            await flow.quiet();
-            thread = await flow.thread(next, modelSelection);
-            turns = 0;
           };
           await says("own", own, "Hello.");
 
@@ -506,12 +492,10 @@ function modelServerFlow(name, version, tracked, lostByChange) {
           await call("server.refreshInferenceServers", { id: "scenario" });
           const link = { ...instance(fake), inferenceServerId: "scenario" };
           await change(link, true);
-          await loses("early", linked, "b");
           await says("linked", linked, "Hello from the server.");
           await says("more", linked, "Hello from the server.");
 
           await change(instance(fake), false);
-          await loses("late", own, "c");
           await says("unlinked", own, "Hello.");
 
           expectKnown(fake.log());
@@ -610,7 +594,7 @@ const updatesFlow = {
   },
 };
 
-const openCode = (name, version, turnCall, decisions, crash) =>
+const openCode = (name, version, turnCall, decisions, crash = {}) =>
   turnsFlow({
     name,
     driver: "opencode",
@@ -636,13 +620,11 @@ const pi = (kind) =>
   });
 
 export const providerFlows = [
-  openCode(
-    "opencode-turns",
-    "1",
-    "POST /session/:session/prompt_async",
-    ["once", "reject", "always"],
-    { lostByCrash: true },
-  ),
+  openCode("opencode-turns", "1", "POST /session/:session/prompt_async", [
+    "once",
+    "reject",
+    "always",
+  ]),
   openCode(
     "opencode2-turns",
     "2",
@@ -717,7 +699,7 @@ export const providerFlows = [
     }),
     serve: serveCursorApi,
   }),
-  modelServerFlow("opencode-model-server", "1", false, true),
-  modelServerFlow("opencode2-model-server", "2", true, false),
+  modelServerFlow("opencode-model-server", "1", { tracked: false, follows: false }),
+  modelServerFlow("opencode2-model-server", "2", { tracked: true, follows: true }),
   updatesFlow,
 ];

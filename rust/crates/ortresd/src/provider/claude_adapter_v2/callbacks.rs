@@ -84,13 +84,6 @@ impl SessionInner {
             }
             ClaudeCallback::Elicitation => {
                 let acceptance = claude_mcp_elicitation_acceptance(&call.request);
-                if acceptance.is_none() {
-                    tracing::warn!(
-                        server_name = call.request["mcp_server_name"].as_str(),
-                        mode = call.request["mode"].as_str(),
-                        "Cancelled an MCP elicitation the approval card cannot answer."
-                    );
-                }
                 self.ask(live, |runtime| {
                     runtime.handle_elicitation(&call.request_id, &call.request, acceptance)
                 })
@@ -115,7 +108,11 @@ impl SessionInner {
             }
         };
         let returned = match asked {
-            None | Some(Ok(ClaudeToolPermissionOutcome::Pending { .. })) => return,
+            None
+            | Some(Ok(
+                ClaudeToolPermissionOutcome::Pending { .. }
+                | ClaudeToolPermissionOutcome::AwaitingTurn,
+            )) => return,
             Some(Ok(ClaudeToolPermissionOutcome::Answer(answer))) => Ok(answer),
             Some(Err(error)) => Err(error.to_string()),
         };
@@ -128,6 +125,11 @@ impl SessionInner {
             // Claude Code defers its goal check only for its own background tasks, so a goal
             // re-prompts in a loop while our work that will wake this thread is still running.
             Some("Stop") => {
+                if let Some(session_crons) = request["input"].get("session_crons") {
+                    self.with_runtime(|runtime| {
+                        runtime.set_session_crons(&live.native_thread_id, session_crons);
+                    });
+                }
                 let goal_is_active =
                     self.with_runtime(|runtime| runtime.has_active_goal(&live.native_thread_id));
                 let pending_wake = goal_is_active

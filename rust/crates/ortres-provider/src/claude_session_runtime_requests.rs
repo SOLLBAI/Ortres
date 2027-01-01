@@ -17,13 +17,15 @@ use super::{
 };
 use crate::adapter_event::{ProviderAdapterV2Event, RuntimeRequestUpdated};
 use crate::claude_can_use_tool::{
-    CanUseToolContext, CanUseToolDecision, ask_user_question_result, plan_can_use_tool,
+    CanUseToolContext, CanUseToolDecision, ask_user_question_result, no_active_turn_deny,
+    plan_can_use_tool,
 };
 use crate::claude_requests::{
     PermissionResultInput, ProviderApprovalDecision, permission_result_from_decision,
 };
 use crate::claude_session::ClaudeToolPermissionRequest;
 use crate::claude_tool_input::ClaudeNativeToolInput;
+use crate::server_elicitation_form::ElicitationForm;
 
 /// What the session answers a `can_use_tool` request with.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +35,17 @@ pub enum ClaudeToolPermissionOutcome {
     /// A runtime request was emitted; [`ClaudeSessionRuntime::respond_to_runtime_request`]
     /// answers it.
     Pending { runtime_request_id: String },
+    /// The thread's mode needs a decision and no turn is open: a continuation turn was requested
+    /// and the request shows its card once that turn opens. Nothing is written back yet.
+    AwaitingTurn,
+}
+
+/// A permission request held until a turn opens for it.
+#[derive(Debug, Clone)]
+pub(super) struct HeldPermissionRequest {
+    pub(super) native_thread_id: String,
+    request: Box<ClaudeToolPermissionRequest>,
+    dialog_question: Option<String>,
 }
 
 /// What an answered card writes back to the CLI.
@@ -66,6 +79,9 @@ pub(super) enum PendingKind {
         acceptance: Value,
         /// Remembered by "Always allow this session".
         grant_key: String,
+    },
+    ElicitationForm {
+        form: ElicitationForm,
     },
 }
 
@@ -129,30 +145,13 @@ fn with_status(value: &Value, fields: &[(&str, Value)]) -> Value {
     out
 }
 
-/// `canUseTool` without an active turn: P58's no-active-turn deny.
+/// `canUseTool` without a thread mode to apply: P58's no-active-turn deny.
 fn no_turn_answer(
     request: &ClaudeToolPermissionRequest,
 ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
-    let plan = plan_can_use_tool(
-        &CanUseToolContext {
-            active_turn: false,
-            install_permission_callback: false,
-            query_policy_permission_mode: "",
-            query_context_permission_mode: None,
-            interaction_mode: "",
-            approval_policy: "",
-            held_for_echo: false,
-            start_tool_call_option: None,
-        },
-        request,
-    );
-    // Without a turn the plan is always the no-active-turn deny.
-    let CanUseToolDecision::Answer(answer) = plan.decision else {
-        return Err(ClaudeSessionRuntimeError::Unsupported(
-            "a tool request without an active turn",
-        ));
-    };
-    Ok(ClaudeToolPermissionOutcome::Answer(answer))
+    Ok(ClaudeToolPermissionOutcome::Answer(no_active_turn_deny(
+        request.tool_use_id.as_deref(),
+    )))
 }
 
 impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
@@ -160,7 +159,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     ///
     /// An [`ClaudeToolPermissionOutcome::Answer`] is written back at once; a
     /// [`ClaudeToolPermissionOutcome::Pending`] request waits for
-    /// [`Self::respond_to_runtime_request`] (or [`Self::withdraw_request`]).
+    /// [`Self::respond_to_runtime_request`] (or [`Self::withdraw_request`]); an
+    /// [`ClaudeToolPermissionOutcome::AwaitingTurn`] request waits for the continuation turn it
+    /// requested.
     pub fn handle_tool_permission(
         &mut self,
         request: &ClaudeToolPermissionRequest,
@@ -175,6 +176,9 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         request: &ClaudeToolPermissionRequest,
         dialog_question: Option<&str>,
     ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
+        if self.active.is_none() {
+            return self.ask_permission_without_turn(request, dialog_question);
+        }
         let Some(context) = self.active.as_ref() else {
             return no_turn_answer(request);
         };
@@ -258,6 +262,127 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         );
         self.active = Some(context);
         result
+    }
+
+    /// `canUseTool` with no active turn: apply the thread's query policy. A request the mode
+    /// already allows is answered at once; one that needs a decision waits for the continuation
+    /// turn it opens here.
+    fn ask_permission_without_turn(
+        &mut self,
+        request: &ClaudeToolPermissionRequest,
+        dialog_question: Option<&str>,
+    ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
+        let Some((native_thread_id, plan)) = self.idle_permission_plan(request, dialog_question)
+        else {
+            return no_turn_answer(request);
+        };
+        match plan.decision {
+            CanUseToolDecision::Answer(answer) => Ok(ClaudeToolPermissionOutcome::Answer(answer)),
+            CanUseToolDecision::UserInput { .. }
+            | CanUseToolDecision::ProposedPlan { .. }
+            | CanUseToolDecision::Approval { .. } => {
+                if !self.offer_wake_continuation(&native_thread_id) {
+                    return no_turn_answer(request);
+                }
+                self.held_permissions.push(HeldPermissionRequest {
+                    native_thread_id,
+                    request: Box::new(request.clone()),
+                    dialog_question: dialog_question.map(str::to_owned),
+                });
+                Ok(ClaudeToolPermissionOutcome::AwaitingTurn)
+            }
+        }
+    }
+
+    /// The thread's permission mode applied to a request with no active turn.
+    fn idle_permission_plan(
+        &self,
+        request: &ClaudeToolPermissionRequest,
+        dialog_question: Option<&str>,
+    ) -> Option<(String, crate::claude_can_use_tool::CanUseToolPlan)> {
+        let query = self.query.as_ref()?;
+        let query_policy = query.query_policy.as_ref()?;
+        let runtime_policy = query.input_runtime_policy.as_ref();
+        let field = |key: &str| {
+            runtime_policy
+                .and_then(|policy| policy.get(key))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned()
+        };
+        let interaction_mode = field("interactionMode");
+        let approval_policy = field("approvalPolicy");
+        let query_permission_mode = query.permission_mode.clone();
+        let plan = plan_can_use_tool(
+            &CanUseToolContext {
+                active_turn: false,
+                install_permission_callback: query_policy.install_permission_callback,
+                query_policy_permission_mode: &query_policy.permission_mode,
+                query_context_permission_mode: query_permission_mode.as_deref(),
+                interaction_mode: &interaction_mode,
+                approval_policy: &approval_policy,
+                held_for_echo: false,
+                start_tool_call_option: dialog_question.map(|_| false),
+            },
+            request,
+        );
+        Some((query.native_thread_id.clone(), plan))
+    }
+
+    /// Whether a held permission request waits for a turn on this native thread.
+    pub(super) fn has_held_permissions(&self, native_thread_id: &str) -> bool {
+        self.held_permissions
+            .iter()
+            .any(|held| held.native_thread_id == native_thread_id)
+    }
+
+    /// Shows the cards of held permission requests in the turn that just opened, or answers them
+    /// at once when the turn's mode allows them.
+    pub(super) fn process_held_permissions(&mut self, native_thread_id: &str) {
+        let mut held = Vec::new();
+        let mut kept = Vec::new();
+        for entry in self.held_permissions.drain(..) {
+            if entry.native_thread_id == native_thread_id {
+                held.push(entry);
+            } else {
+                kept.push(entry);
+            }
+        }
+        self.held_permissions = kept;
+        for entry in held {
+            match self.ask_permission(&entry.request, entry.dialog_question.as_deref()) {
+                Ok(ClaudeToolPermissionOutcome::Answer(answer)) => {
+                    let answer = match &entry.dialog_question {
+                        Some(question) => ClaudeRequestAnswer::Callback {
+                            request_id: entry.request.request_id.clone(),
+                            result: resume_dialog_result(&answer, question),
+                        },
+                        None => ClaudeRequestAnswer::ToolPermission {
+                            request: entry.request,
+                            result: answer,
+                        },
+                    };
+                    self.deferred_answers.push(answer);
+                }
+                Ok(
+                    ClaudeToolPermissionOutcome::Pending { .. }
+                    | ClaudeToolPermissionOutcome::AwaitingTurn,
+                ) => {}
+                Err(error) => {
+                    self.deferred_answers
+                        .push(ClaudeRequestAnswer::ToolPermission {
+                            request: entry.request,
+                            result: json!({ "behavior": "deny", "message": error.to_string() }),
+                        });
+                }
+            }
+        }
+    }
+
+    /// Answers the runtime resolved for held requests when their turn opened, for the caller to
+    /// write to the CLI.
+    pub fn take_request_answers(&mut self) -> Vec<ClaudeRequestAnswer> {
+        std::mem::take(&mut self.deferred_answers)
     }
 
     /// Runs `f` against the active turn, taken out of `self.active` while it runs.
@@ -546,6 +671,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             PendingKind::Elicitation { .. } => {
                 RequestAnswer::Decision(required_decision(input, "mcp-elicitation")?)
             }
+            PendingKind::ElicitationForm { .. } => {
+                match input.get("answers").and_then(Value::as_object) {
+                    Some(answers) => RequestAnswer::Answers(answers.clone()),
+                    None => RequestAnswer::Decision(ProviderApprovalDecision::Cancel),
+                }
+            }
         };
         let feedback = input.get("feedback").and_then(Value::as_str);
         let pending = self.pending_requests.remove(index);
@@ -570,6 +701,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     /// `cli_request_id` is the control request's `request_id`. Returns the cancelled answer,
     /// which the CLI no longer reads.
     pub fn withdraw_request(&mut self, cli_request_id: &str) -> Option<ClaudeRequestAnswer> {
+        if let Some(index) = self
+            .held_permissions
+            .iter()
+            .position(|held| held.request.request_id == cli_request_id)
+        {
+            self.held_permissions.remove(index);
+            return None;
+        }
         let index = self
             .pending_requests
             .iter()
@@ -581,6 +720,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     /// Closing the query aborts every request it still waits on, so no card stays open for a
     /// process that is gone.
     pub fn withdraw_requests(&mut self) {
+        self.held_permissions.clear();
+        self.deferred_answers.clear();
         for pending in std::mem::take(&mut self.pending_requests) {
             let _ = self.withdraw(pending);
         }
@@ -635,6 +776,15 @@ fn answer_pending(
     answer: RequestAnswer,
     feedback: Option<&str>,
 ) -> ClaudeRequestAnswer {
+    let form_result = match (&answer, &kind) {
+        (RequestAnswer::Answers(answers), PendingKind::ElicitationForm { form }) => {
+            Some(match form.content(answers) {
+                Some(content) => json!({ "action": "accept", "content": content }),
+                None => json!({ "action": "cancel" }),
+            })
+        }
+        _ => None,
+    };
     let withdrawn = matches!(answer, RequestAnswer::Withdrawn);
     let (decision, answers) = match answer {
         RequestAnswer::Decision(decision) => (decision, Map::new()),
@@ -688,6 +838,10 @@ fn answer_pending(
                     json!({ "action": "decline" })
                 }
             },
+        },
+        PendingKind::ElicitationForm { .. } => ClaudeRequestAnswer::Callback {
+            request_id,
+            result: form_result.unwrap_or_else(|| json!({ "action": "cancel" })),
         },
     }
 }

@@ -342,7 +342,7 @@ fn add_checkpoint_target(targets: &mut Targets, row: CheckpointRow) {
     }
 }
 
-async fn common_dir(
+pub(super) async fn common_dir(
     inputs: &dyn StorageCleanupInputs,
     cwd: &str,
 ) -> Result<Option<String>, CleanupError> {

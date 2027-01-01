@@ -75,13 +75,36 @@ const CODEX_SKILLS_HELPER_IDLE_TTL: Duration = Duration::from_secs(30);
 static CODEX_CLI_VERSION_PATTERN: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?:^|\s)v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\s|$)").ok());
 
-fn codex_presentation() -> ServerProviderPresentation {
+fn codex_presentation(
+    supported_runtime_modes: Option<Vec<&'static str>>,
+) -> ServerProviderPresentation {
     ServerProviderPresentation {
         display_name: "Codex",
         show_interaction_mode_toggle: Some(true),
         reports_context_window: Some(true),
+        supported_runtime_modes,
         ..ServerProviderPresentation::default()
     }
+}
+
+/// `codexSupportedRuntimeModes`: the runtime modes the managed sandbox requirements allow.
+pub fn codex_supported_runtime_modes(response: Option<&Value>) -> Option<Vec<&'static str>> {
+    let allowed = response?
+        .get("requirements")?
+        .get("allowedSandboxModes")?
+        .as_array()?;
+    let allows = |sandbox: &str| allowed.iter().any(|value| value.as_str() == Some(sandbox));
+    let modes: Vec<&'static str> = [
+        ("approval-required", "read-only"),
+        ("auto-accept-edits", "workspace-write"),
+        ("auto", "workspace-write"),
+        ("full-access", "danger-full-access"),
+    ]
+    .into_iter()
+    .filter(|(_, sandbox)| allows(sandbox))
+    .map(|(mode, _)| mode)
+    .collect();
+    (!modes.is_empty()).then_some(modes)
 }
 
 fn default_binary_path() -> String {
@@ -207,6 +230,8 @@ pub struct CodexAppServerProviderSnapshot {
     /// `None` when `config/read` failed, so T3 cannot know Codex's default program.
     pub daybreak_enabled: Option<bool>,
     pub cyber_access_programs_unavailable: bool,
+    /// `supportedRuntimeModes` from `configRequirements/read`.
+    pub supported_runtime_modes: Option<Vec<&'static str>>,
     /// `ServerProviderSkill` values.
     pub skills: Vec<Value>,
 }
@@ -388,6 +413,9 @@ fn apply_configured_codex_service_tier(
         return models;
     };
     with_configured_select_default(models, "serviceTier", |ids| {
+        if matches!(service_tier, "fast" | "priority" | "ultrafast") {
+            return ids.contains(&"default").then(|| "default".to_owned());
+        }
         ids.iter()
             .find(|id| **id == service_tier || (service_tier == "fast" && **id == "priority"))
             .map(|id| (*id).to_owned())
@@ -837,8 +865,26 @@ async fn probe_codex_app_server_provider(
         };
         Ok((config, native_usage, rate_limits))
     };
-    let (skills, models, (config, native_usage, rate_limits)) =
-        futures::try_join!(skills, models, config_and_usage)?;
+    let requirements = async {
+        let read = session.client.request("configRequirements/read", None);
+        match with_codex_discovery_deadline(
+            services,
+            read,
+            deadline_ms,
+            Some(CODEX_CONFIG_PROBE_TIMEOUT_MS),
+        )
+        .await
+        {
+            Some(Ok(response)) => Ok::<_, CodexAppServerError>(response),
+            Some(Err(_)) => {
+                tracing::debug!("Codex config requirements read failed.");
+                Ok(None)
+            }
+            None => Ok(None),
+        }
+    };
+    let (skills, models, (config, native_usage, rate_limits), requirements) =
+        futures::try_join!(skills, models, config_and_usage, requirements)?;
 
     let cyber_access = config
         .as_ref()
@@ -857,6 +903,7 @@ async fn probe_codex_app_server_provider(
         daybreak_enabled: cyber_access
             .as_ref()
             .map(|access| access.daybreak == Some(true)),
+        supported_runtime_modes: codex_supported_runtime_modes(requirements.as_ref()),
         // An unread config cannot rule out an API key with the programs turned off.
         cyber_access_programs_unavailable: is_api_key
             && cyber_access
@@ -1091,13 +1138,14 @@ struct CodexDraft<'a> {
     skills: Vec<Value>,
     slash_commands: Vec<Value>,
     probe: ProviderProbeResult,
+    supported_runtime_modes: Option<Vec<&'static str>>,
 }
 
 fn build_codex_provider(draft: CodexDraft<'_>) -> Map<String, Value> {
     let settings = draft.settings;
     let mut provider = build_server_provider(BuildServerProviderInput {
         driver: None,
-        presentation: codex_presentation(),
+        presentation: codex_presentation(draft.supported_runtime_modes),
         enabled: settings.enabled,
         checked_at: draft.checked_at,
         models: draft
@@ -1124,6 +1172,7 @@ fn build_unchecked_codex_provider(
         models: None,
         skills: Vec::new(),
         slash_commands: Vec::new(),
+        supported_runtime_modes: None,
         probe: ProviderProbeResult {
             installed,
             version,
@@ -1424,6 +1473,7 @@ pub async fn check_codex_provider_status(
             usage_limits,
         },
         skills: snapshot.skills,
+        supported_runtime_modes: snapshot.supported_runtime_modes,
     })
 }
 

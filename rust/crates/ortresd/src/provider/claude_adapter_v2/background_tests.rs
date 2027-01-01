@@ -606,6 +606,121 @@ async fn a_cancelled_wakeup_releases_its_hold() {
     assert!(!harness.has_background_work().await);
 }
 
+fn stop_hook_with_crons(id: &str, session_crons: Option<Value>) -> Value {
+    let mut input = json!({
+        "hook_event_name": "Stop",
+        "session_id": NATIVE_SESSION,
+        "transcript_path": "/transcript.jsonl",
+        "cwd": CWD,
+    });
+    if let Some(session_crons) = session_crons {
+        input["session_crons"] = session_crons;
+    }
+    json!({ "subtype": "hook_callback", "callback_id": id, "input": input })
+}
+
+fn session_cron(id: &str, schedule: &str) -> Value {
+    json!({
+        "id": id,
+        "schedule": schedule,
+        "recurring": true,
+        "prompt": "Check the build.",
+    })
+}
+
+// CronCreate and /loop jobs live only in the Claude process, which the Stop hook reports
+// through `session_crons`. They keep the idle session alive and are listed until removed.
+#[tokio::test(start_paused = true)]
+async fn a_pending_session_cron_keeps_the_session_alive_until_removed() {
+    let harness = started("Check the build every few minutes.").await;
+    harness
+        .ask(
+            "stop-cron-1",
+            stop_hook_with_crons(
+                "stop-cron-1",
+                Some(json!([session_cron("35f28405", "7 */3 * * *")])),
+            ),
+        )
+        .await;
+    assert_eq!(harness.answer_to("stop-cron-1"), Some(json!({})));
+    harness.offer(result_frame("r-1", "Scheduled.")).await;
+    assert_eq!(harness.terminals().len(), 1);
+    assert_eq!(
+        harness.roster(),
+        [json!({
+            "taskId": "claude-session-cron:35f28405",
+            "description": "Scheduled job (7 */3 * * *)",
+            "kind": "command",
+        })]
+    );
+    // The job is listed but does not hold the thread Working between runs.
+    assert!(!holds_completion(&harness));
+    let thread = harness.latest_thread();
+    let pending = harness
+        .session
+        .has_pending_background_work_for_thread(thread, None);
+    assert!(!pending.unwrap().await);
+    // It outlives the idle timeout because the session sees pending background work.
+    assert!(harness.has_background_work().await);
+
+    // Deleting the last job lets the session be released again.
+    harness.user_turn("delete", 2, "Delete the job.").await;
+    harness.offer(init("init-2")).await;
+    harness
+        .ask(
+            "stop-cron-2",
+            stop_hook_with_crons("stop-cron-2", Some(json!([]))),
+        )
+        .await;
+    assert_eq!(harness.answer_to("stop-cron-2"), Some(json!({})));
+    harness.offer(result_frame("r-2", "Deleted.")).await;
+    assert_eq!(harness.terminals().len(), 2);
+    assert_eq!(harness.roster(), [json!(null); 0]);
+    assert!(!harness.has_background_work().await);
+}
+
+// Stop on an idle thread waiting for a session cron closes Claude and drops the job.
+#[tokio::test(start_paused = true)]
+async fn stopping_the_thread_ends_pending_session_crons() {
+    let harness = started("Check the build every few minutes.").await;
+    harness
+        .ask(
+            "stop-cron-1",
+            stop_hook_with_crons(
+                "stop-cron-1",
+                Some(json!([session_cron("35f28405", "7 */3 * * *")])),
+            ),
+        )
+        .await;
+    harness.offer(result_frame("r-1", "Scheduled.")).await;
+    assert!(harness.has_background_work().await);
+
+    harness.interrupt("card", true).await.unwrap();
+    harness.settle().await;
+    assert_eq!(super::lock(&harness.seen).closes, 1);
+    assert_eq!(harness.roster(), [json!(null); 0]);
+    assert!(!harness.has_background_work().await);
+}
+
+// A process that exits mid-turn takes its scheduled jobs with it.
+#[tokio::test(start_paused = true)]
+async fn a_process_that_exits_mid_turn_clears_session_crons() {
+    let harness = started("Check the build every few minutes.").await;
+    harness
+        .ask(
+            "stop-cron-1",
+            stop_hook_with_crons(
+                "stop-cron-1",
+                Some(json!([session_cron("35f28405", "7 */3 * * *")])),
+            ),
+        )
+        .await;
+    harness.offer(Value::Null).await;
+    assert_eq!(harness.terminals()[0]["status"], "failed");
+    assert_eq!(harness.roster(), [json!(null); 0]);
+    assert!(!harness.has_background_work().await);
+}
+
 // 15294: "Stop on a thread waiting for a ScheduleWakeup closes Claude and drops the hold"
 #[tokio::test(start_paused = true)]
 async fn stop_on_a_thread_that_waits_for_a_wakeup_closes_claude() {

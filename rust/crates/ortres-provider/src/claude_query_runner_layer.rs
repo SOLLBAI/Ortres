@@ -35,6 +35,8 @@ use crate::claude_query_runner_session::{
 use crate::node_child_process::{ChildCommand, spawn_child, spawn_error_message};
 
 const SUBAGENT_MESSAGES: &str = "getSubagentMessages";
+/// Internal option for `getSessionMessages`: return only the tail that resumption reads.
+pub const HISTORY_RESUME_TAIL: &str = "resumeTail";
 const CLAUDE_WORKER_TIMEOUT: Duration = Duration::from_secs(30);
 /// `MAX_PROBE_OUTPUT_BYTES` of `snapshotProbe.ts`.
 const MAX_PROBE_OUTPUT_BYTES: usize = 8 * 1024 * 1024;
@@ -501,10 +503,15 @@ impl<T: ClaudeQueryTransport + 'static> ClaudeAgentSdkQueryRunner<T> {
                 .collect(),
             _ => self.host_environment.clone(),
         };
-        let options = match text(&input.options, "cwd") {
-            Some(cwd) => json!({ "dir": cwd }),
-            None => json!({}),
-        };
+        let mut options = Map::new();
+        if let Some(cwd) = text(&input.options, "cwd") {
+            options.insert("dir".to_owned(), json!(cwd));
+        }
+        if let Some(at) = text(&input.options, "resumeSessionAt") {
+            options.insert("resumeSessionAt".to_owned(), json!(at));
+        }
+        options.insert(HISTORY_RESUME_TAIL.to_owned(), json!(true));
+        let options = Value::Object(options);
         let history = self
             .history
             .run(METHOD, session_id, &options, &environment)

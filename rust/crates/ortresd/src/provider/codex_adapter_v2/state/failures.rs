@@ -1,7 +1,7 @@
 //! What goes wrong upstream of Codex: its own retries, the turns this adapter goes on with when a
 //! model is at capacity, and how a failed run shows.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use jiff::Timestamp;
@@ -25,6 +25,7 @@ use ortres_provider::provider_failure::{
 };
 use ortres_provider::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use ortres_provider::provider_options::{OptionValue, ProviderOptionSelection};
+use regex::Regex;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -33,8 +34,8 @@ use super::super::{CODEX_PROVIDER, now_iso};
 use super::turns::TurnContext;
 use super::{ActiveTurn, Chore, State, text_of, turn_item_updated};
 use crate::provider::codex_usage_limits::{
-    codex_message_reset_at, codex_rate_limits_to_update, codex_usage_limit_reset_at,
-    merge_codex_rate_limits,
+    active_codex_usage_limit, codex_message_reset_at, codex_rate_limits_to_update,
+    codex_usage_limit_reset_at, merge_codex_rate_limits,
 };
 
 /// `CODEX_CAPACITY_MAX_RETRIES`.
@@ -120,6 +121,16 @@ pub(super) struct LimitedItem {
 
 fn error_info_of(error: &Value) -> Option<&Value> {
     error.get("codexErrorInfo").filter(|info| !info.is_null())
+}
+
+/// The explicit quota text Codex writes when the account allowance is spent.
+static QUOTA_MESSAGE: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"(?i)\byou['’]ve hit your usage limit\b").ok());
+
+fn is_quota_message(message: &str) -> bool {
+    QUOTA_MESSAGE
+        .as_ref()
+        .is_some_and(|pattern| pattern.is_match(message))
 }
 
 /// Sharing caps have no reset timestamp in the ordinary Codex allowance snapshot.
@@ -298,8 +309,8 @@ impl State {
         self.emit(retry.row(&context, RetryTurnItemStatus::Running, &updated_at));
     }
 
-    /// `failStalledProviderRetry` up to its request: false when the retry ended or moved on. One
-    /// that ends on 429 is the same exhaustion `responseTooManyFailedAttempts` reports.
+    /// `failStalledProviderRetry` up to its request: false when the retry ended or moved on.
+    /// Only an explicit quota message or a spent allowance makes a stalled 429 a usage limit.
     pub fn fail_stalled_retry(&mut self, native_turn_id: &str, retry_id: u64) -> bool {
         if self.interrupting.contains(native_turn_id) {
             return false;
@@ -311,12 +322,23 @@ impl State {
             return false;
         };
         let mut stalled = retry.noticed.clone();
+        let generic_429 = stalled.failure.class
+            == OrchestrationV2ProviderFailureClass::TransportError
+            && stalled.failure.code == stalled.native_code
+            && codex_error_http_status(stalled.error_info.as_ref()) == Some(429);
+        let quota_message = generic_429 && is_quota_message(&stalled.failure.message);
         stalled.failure.retryable = Some(false);
-        if codex_error_http_status(stalled.error_info.as_ref()) == Some(429) {
+        if quota_message {
             stalled.failure.class = OrchestrationV2ProviderFailureClass::UsageLimit;
         }
+        let needs_quota_check = generic_429 && !quota_message;
         stalled.error_info = None;
-        turn.latest_failure.get_or_insert(stalled);
+        let provider_turn_id = turn.context.provider_turn_id.clone();
+        let is_root = turn.context.subagent.is_none();
+        turn.latest_failure = Some(stalled);
+        if needs_quota_check && is_root {
+            self.quota_checks.insert(provider_turn_id);
+        }
         self.finalize_turn(
             native_turn_id,
             "failed",
@@ -634,18 +656,23 @@ impl State {
         if is_sharing_cap(failure) {
             return None;
         }
-        codex_usage_limit_reset_at(self.rate_limits.as_ref()).or_else(|| {
-            let failed_at: Timestamp = failed_at?.parse().ok()?;
-            codex_message_reset_at(&failure.message, failed_at, &self.time_zone)
-        })
+        let failed_at_time: Option<Timestamp> = failed_at.and_then(|at| at.parse().ok());
+        active_codex_usage_limit(self.rate_limits.as_ref(), failed_at_time)
+            .and_then(|limit| limit.reset_at)
+            .or_else(|| codex_message_reset_at(&failure.message, failed_at_time?, &self.time_zone))
     }
 
     /// Whether Codex must be asked first when the usage limit that ended a run resets. The account
     /// only tells the ordinary allowance, never a sharing cap's reset.
-    pub(super) fn awaits_reset(&self, terminal: &TurnTerminal) -> bool {
+    pub(super) fn awaits_reset(&self, context: &TurnContext, terminal: &TurnTerminal) -> bool {
         let TurnTerminal::Failed(failed) = terminal else {
             return false;
         };
+        if self.quota_checks.contains(&context.provider_turn_id) {
+            return active_codex_usage_limit(self.rate_limits.as_ref(), Some(Timestamp::now()))
+                .and_then(|limit| limit.reset_at)
+                .is_none();
+        }
         is_usage_limit(&failed.failure)
             && failed.failure.reset_at.as_ref().is_none_or(Option::is_none)
             && !is_sharing_cap(&failed.failure)
@@ -654,30 +681,55 @@ impl State {
 
     /// `publishRootTerminal`.
     pub fn publish_root_terminal(&mut self, context: &TurnContext, mut terminal: TurnTerminal) {
-        let limited = match &mut terminal {
-            TurnTerminal::Failed(failed) if is_usage_limit(&failed.failure) => {
-                if failed.failure.reset_at.as_ref().is_none_or(Option::is_none) {
-                    let reset_at = self.failure_reset_at(&failed.failure, None);
-                    failed.failure.reset_at = Some(reset_at);
+        let needs_quota_check = self.quota_checks.remove(&context.provider_turn_id);
+        if let TurnTerminal::Failed(failed) = &mut terminal {
+            if needs_quota_check {
+                // A stalled 429 alone is inconclusive. Use the latest allowance after the account read.
+                match active_codex_usage_limit(self.rate_limits.as_ref(), Some(Timestamp::now())) {
+                    Some(limit) => {
+                        failed.failure.class = OrchestrationV2ProviderFailureClass::UsageLimit;
+                        failed.failure.reset_at = Some(limit.reset_at);
+                    }
+                    None => {
+                        let message = format!(
+                            "The provider rate-limited the request and the retry timed out.\n{}",
+                            failed.failure.message
+                        );
+                        let code = failed.failure.code.clone();
+                        failed.failure = make_provider_failure(&ProviderFailureInput {
+                            message: Some(&message),
+                            code: code.as_deref(),
+                            class: Some(OrchestrationV2ProviderFailureClass::ProviderError),
+                            retryable: Some(false),
+                            ..ProviderFailureInput::default()
+                        });
+                    }
                 }
-                Some(LimitedItem {
-                    turn_item: make_provider_failure_turn_item(&ProviderFailureTurnItemInput {
-                        id: failed.failure_item_id.as_deref(),
-                        driver: CODEX_PROVIDER,
-                        thread_id: &context.input.thread_id,
-                        run_id: Some(&context.input.run_id),
-                        node_id: Some(&context.input.root_node_id),
-                        provider_thread_id: &failed.provider_thread_id,
-                        provider_turn_id: &failed.provider_turn_id,
-                        item_ordinal: failed.failure_item_ordinal,
-                        failure: &failed.failure,
-                        retry: None,
-                        retry_started_at: None,
-                        occurred_at: &now_iso(),
-                    }),
-                    failure: failed.failure.clone(),
-                })
+            } else if is_usage_limit(&failed.failure)
+                && failed.failure.reset_at.as_ref().is_none_or(Option::is_none)
+            {
+                let reset_at = self.failure_reset_at(&failed.failure, None);
+                failed.failure.reset_at = Some(reset_at);
             }
+        }
+        let limited = match &terminal {
+            TurnTerminal::Failed(failed) if is_usage_limit(&failed.failure) => Some(LimitedItem {
+                turn_item: make_provider_failure_turn_item(&ProviderFailureTurnItemInput {
+                    id: failed.failure_item_id.as_deref(),
+                    driver: CODEX_PROVIDER,
+                    thread_id: &context.input.thread_id,
+                    run_id: Some(&context.input.run_id),
+                    node_id: Some(&context.input.root_node_id),
+                    provider_thread_id: &failed.provider_thread_id,
+                    provider_turn_id: &failed.provider_turn_id,
+                    item_ordinal: failed.failure_item_ordinal,
+                    failure: &failed.failure,
+                    retry: None,
+                    retry_started_at: None,
+                    occurred_at: &now_iso(),
+                }),
+                failure: failed.failure.clone(),
+            }),
             _ => None,
         };
         self.emit(ProviderAdapterV2Event::TurnTerminal(terminal));

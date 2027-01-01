@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 
 use super::inputs::{Arguments, optional, trimmed_within};
 use super::provider_target::{
-    LISTED_MODEL_LIMIT, known_options, models, option_descriptors, provider_constraints,
-    with_workspace_models,
+    LISTED_MODEL_LIMIT, advertised_model, defaults_to_fast_tier, known_options, models,
+    option_descriptors, provider_constraints, service_tier_default, with_workspace_models,
 };
 use super::views::{object, or_null};
 use super::{LoadedCaller, OrchestratorMcpError, OrchestratorMcpService, Result, field, text_of};
@@ -126,7 +126,7 @@ fn list_models<'a>(
 }
 
 /// `capabilityModelOption`.
-fn model_option(descriptor: &ProviderOptionDescriptor) -> Value {
+fn model_option(descriptor: &ProviderOptionDescriptor, service_tier: Option<&str>) -> Value {
     let values: Vec<Value> = match descriptor {
         ProviderOptionDescriptor::Boolean(_) => vec![json!(false), json!(true)],
         ProviderOptionDescriptor::Select(select) => select
@@ -136,13 +136,45 @@ fn model_option(descriptor: &ProviderOptionDescriptor) -> Value {
             .collect(),
     };
     let mut option = object([("id", json!(descriptor.id())), ("values", json!(values))]);
-    if let Some(default) = get_provider_option_current_value(Some(descriptor), None, None) {
+    if let Some(default) = service_tier_default(descriptor, service_tier)
+        .or_else(|| get_provider_option_current_value(Some(descriptor), None, None))
+    {
         option.insert("default".to_owned(), json!(default));
     }
     Value::Object(option)
 }
 
-fn model_capability(model: &Value) -> Result<Value> {
+fn effective_service_tier(
+    provider: &Value,
+    model: &Value,
+    inherited: Option<&Value>,
+) -> Option<String> {
+    let instance = text_of(provider, "instanceId");
+    if let Some(inherited) = inherited
+        && field(inherited, "instanceId") == Some(instance)
+    {
+        let inherited_model = field(inherited, "model");
+        let inherited_slug = inherited_model
+            .and_then(|model| advertised_model(provider, model))
+            .and_then(|model| field(model, "slug"))
+            .or(inherited_model);
+        if inherited_slug == field(model, "slug") {
+            return inherited["options"]
+                .as_array()
+                .and_then(|options| {
+                    options
+                        .iter()
+                        .find(|option| field(option, "id") == Some("serviceTier"))
+                })
+                .and_then(|option| field(option, "value"))
+                .map(str::to_owned);
+        }
+    }
+    let descriptors = option_descriptors(Some(model)).ok().flatten()?;
+    defaults_to_fast_tier(&descriptors).then(|| "default".to_owned())
+}
+
+fn model_capability(provider: &Value, model: &Value, inherited: Option<&Value>) -> Result<Value> {
     let slug = text_of(model, "slug");
     let mut shown = object([("id", json!(slug))]);
     let name = text_of(model, "name");
@@ -151,7 +183,11 @@ fn model_capability(model: &Value) -> Result<Value> {
     }
     let options = option_descriptors(Some(model))?.unwrap_or_default();
     if !options.is_empty() {
-        let options = options.iter().map(model_option).collect();
+        let service_tier = effective_service_tier(provider, model, inherited);
+        let options = options
+            .iter()
+            .map(|descriptor| model_option(descriptor, service_tier.as_deref()))
+            .collect();
         shown.insert("options".to_owned(), Value::Array(options));
     }
     Ok(Value::Object(shown))
@@ -294,7 +330,7 @@ impl OrchestratorMcpService {
                     list_models(provider, preferences, is_pinned, &search_terms);
                 let models = models
                     .into_iter()
-                    .map(model_capability)
+                    .map(|model| model_capability(provider, model, inherited))
                     .collect::<Result<Vec<Value>>>()?;
                 let mut shown = object([
                     ("providerInstanceId", json!(instance)),

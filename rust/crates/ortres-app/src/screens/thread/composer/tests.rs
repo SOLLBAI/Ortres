@@ -1,5 +1,6 @@
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use core::prelude::v1::test;
 use gpui_kit::component::input::Enter;
@@ -14,6 +15,7 @@ use serde_json::{Value, json};
 
 use super::recorded::{self, composer, config, connect, question, working, write};
 use super::state::{BoxId, Composer, Part};
+use super::strings as copy;
 use super::submit::length_notice;
 use super::view::enter_sends;
 use crate::data::{Data, EnvironmentTransport, LOCAL_ENVIRONMENT};
@@ -387,4 +389,65 @@ fn what_was_typed_is_there_after_the_app_quits_and_starts_again(
         assert_eq!(composer.runtime_mode(cx), "approval-required");
     });
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[gpui_kit::test]
+fn text_typed_reaches_the_drafts_file_without_quitting(cx: &mut TestAppContext) {
+    let folder =
+        std::env::temp_dir().join(format!("ortres-composer-autosave-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("composer-drafts.json");
+
+    cx.update(|cx| super::state::keep_drafts(path.clone(), cx));
+    let (composer, window) = window(None, cx);
+    window.update(|window, cx| {
+        super::state::hold(&composer, window, cx);
+        write(&composer, "half", window, cx);
+    });
+    // Typing restarts the wait; nothing is written before the pause is over.
+    cx.run_until_parked();
+    assert!(!path.exists());
+    window.update(|window, cx| write(&composer, " a thought", window, cx));
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+
+    let stored: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0]["text"], "half a thought");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[gpui_kit::test]
+fn a_draft_that_cannot_be_written_reports_it(cx: &mut TestAppContext) {
+    let root = std::env::temp_dir().join(format!(
+        "ortres-composer-draft-error-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let blocked = root.join("blocked");
+    let path = blocked.join("composer-drafts.json");
+    cx.update(|cx| super::state::keep_drafts(path, cx));
+    std::fs::write(&blocked, "not a folder").unwrap();
+
+    let (composer, window) = window(None, cx);
+    window.update(|window, cx| {
+        super::state::hold(&composer, window, cx);
+        write(&composer, "keep me", window, cx);
+    });
+    cx.executor().advance_clock(Duration::from_secs(1));
+    cx.run_until_parked();
+
+    composer.read_with(window, |composer, _| {
+        let notice = composer
+            .active_draft()
+            .and_then(|draft| draft.notice.as_ref())
+            .expect("the user is told the draft was not saved");
+        assert!(notice.is_error);
+        assert_eq!(notice.title.as_str(), copy::DRAFT_NOT_SAVED);
+    });
+    let _ = std::fs::remove_file(&blocked);
+    let _ = std::fs::remove_dir_all(&root);
 }

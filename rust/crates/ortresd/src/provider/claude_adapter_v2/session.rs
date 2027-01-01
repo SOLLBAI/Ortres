@@ -217,21 +217,41 @@ impl SessionInner {
 
     /// Runs `step` on the runtime and publishes what it emitted, in order.
     pub(super) fn with_runtime<R>(&self, step: impl FnOnce(&mut Runtime) -> R) -> R {
-        let mut runtime = lock(&self.runtime);
-        let result = step(&mut runtime);
-        for event in runtime.take_events() {
-            // The receiver lives as long as the session.
-            let _ = self.events.send(event);
-        }
-        for request in runtime.take_continuation_requests() {
-            self.state
-                .input
-                .continuation_requests
-                .offer(continuation_request(&self.this, request));
-        }
-        self.follow_up(&mut runtime);
-        if next_deadline(&runtime) < self.scheduled.load(Ordering::Relaxed) {
-            self.rescheduled.notify_one();
+        let (result, answers) = {
+            let mut runtime = lock(&self.runtime);
+            let result = step(&mut runtime);
+            for event in runtime.take_events() {
+                // The receiver lives as long as the session.
+                let _ = self.events.send(event);
+            }
+            for request in runtime.take_continuation_requests() {
+                self.state
+                    .input
+                    .continuation_requests
+                    .offer(continuation_request(&self.this, request));
+            }
+            self.follow_up(&mut runtime);
+            if next_deadline(&runtime) < self.scheduled.load(Ordering::Relaxed) {
+                self.rescheduled.notify_one();
+            }
+            (result, runtime.take_request_answers())
+        };
+        if !answers.is_empty()
+            && let Some(live) = self.live()
+        {
+            for answer in answers {
+                let live = Arc::clone(&live);
+                self.spawn(async move {
+                    match answer {
+                        ClaudeRequestAnswer::ToolPermission { request, result } => {
+                            live.answer_permission(*request, result).await;
+                        }
+                        ClaudeRequestAnswer::Callback { request_id, result } => {
+                            live.answer_callback(&request_id, Ok(result)).await;
+                        }
+                    }
+                });
+            }
         }
         result
     }

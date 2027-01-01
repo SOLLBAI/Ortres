@@ -780,6 +780,61 @@ fn stop_ends_a_member_that_only_waits_for_its_provider_and_retry_starts_it_again
     assert!(server.turn_of(0, "leo").text.contains("Fix the login"));
 }
 
+/// Leo is stopped while it waits for its provider.
+fn stopped_while_waiting() -> (Server, Runtime, Task) {
+    let (mut server, app) = handed_out();
+    refuse_as_busy(&mut server, "leo");
+    let request = app.read(|state| state.latest_request("leo").unwrap().clone());
+    app.stop(&request.id, server.now);
+    server.run();
+    let task = app.read(|state| state.handoff_of(&request).unwrap().clone());
+    assert_eq!((task.status.as_str(), task.returned), ("stopped", false));
+    (server, app, task)
+}
+
+fn on_card(app: &Runtime, card: Option<u64>) -> Vec<Task> {
+    app.read(|state| {
+        let tasks = state.tasks.iter();
+        tasks
+            .filter(|task| task.card == card && task.assigned_by.is_some())
+            .cloned()
+            .collect()
+    })
+}
+
+#[test]
+fn a_stopped_card_goes_back_to_to_do_once_its_member_has_another_card() {
+    let (mut server, app, stopped) = stopped_while_waiting();
+    app.say("shop", "mia", "Give Leo the docs", server.now);
+    server.run();
+    server.end("mia", "completed", "", &["@Leo: #13 Write the docs"]);
+    server.run();
+    assert!(server.turn_of(0, "leo").text.contains("Write the docs"));
+    let tasks = on_card(&app, stopped.card);
+    let waiting: Vec<&Task> = tasks.iter().filter(|task| task.waits_in_queue()).collect();
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].supersedes.as_ref(), Some(&stopped.id));
+    assert!(
+        tasks
+            .iter()
+            .any(|task| task.id == stopped.id && task.returned)
+    );
+}
+
+#[test]
+fn retry_goes_on_with_a_stopped_card_and_makes_no_second_one() {
+    let (mut server, app, stopped) = stopped_while_waiting();
+    let id = app.read(|state| state.latest_request("leo").unwrap().id.clone());
+    app.retry(&id, server.now);
+    server.run();
+    let tasks = on_card(&app, stopped.card);
+    assert_eq!(tasks.len(), 1);
+    assert_eq!(
+        (tasks[0].id.as_str(), tasks[0].status.as_str()),
+        (stopped.id.as_str(), "running")
+    );
+}
+
 #[test]
 fn a_retry_the_server_cannot_take_says_so_and_can_be_pressed_again() {
     let mut server = Server::new(team());

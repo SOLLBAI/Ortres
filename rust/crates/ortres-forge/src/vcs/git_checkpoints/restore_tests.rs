@@ -225,6 +225,28 @@ async fn restores_empty_checkpoints_without_changing_paths_outside_the_workspace
     }
 }
 
+#[tokio::test]
+async fn restores_a_force_added_ignored_file_and_removes_a_turn_created_one() {
+    let repository = TestRepository::new();
+    repository.git(&["config", "core.autocrlf", "false"]);
+    repository.write("file.txt", "original\n");
+    repository.commit_all("initial");
+    repository.write(".git/info/exclude", "*.env\n");
+    repository.write(".env", "[]\n");
+    repository.git(&["add", "-f", ".env"]);
+    let cwd = repository.cwd();
+    capture(&checkpoints(), &cwd).await;
+
+    repository.write("file.txt", "later\n");
+    repository.write("added.txt", "new\n");
+    repository.git(&["add", "added.txt"]);
+
+    assert_eq!(restore(&cwd).await, Ok(true));
+    assert_eq!(repository.read(".env").as_deref(), Some("[]\n"));
+    assert_eq!(repository.read("added.txt"), None);
+    assert_eq!(repository.read("file.txt").as_deref(), Some("original\n"));
+}
+
 #[test]
 fn a_clean_that_removed_the_folder_itself_uncovers_nothing() {
     assert!(!may_uncover_more("Removing ./\n"));

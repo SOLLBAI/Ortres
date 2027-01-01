@@ -1,6 +1,6 @@
 //! Reading, rolling back and forking native threads.
 
-use ortres_provider::codex_thread_revert::revert_codex_thread;
+use ortres_provider::codex_thread_revert::{revert_codex_thread, revert_codex_thread_after_turn};
 use ortres_provider::provider_adapter_error::ProviderAdapterV2Error;
 use ortres_provider::provider_core::server_provider_adapter::{
     ProviderAdapterV2ForkThreadInput, ProviderAdapterV2ReadThreadSnapshotInput,
@@ -175,6 +175,23 @@ impl CodexSession {
         Ok(answer["thread"].clone())
     }
 
+    /// The thread that is left after reverting every turn newer than `kept_turn_id`.
+    async fn revert_thread_after_turn(
+        &self,
+        native_thread_id: &str,
+        kept_turn_id: &str,
+        expected_turns: usize,
+    ) -> Result<Value, CodexFailure> {
+        let answer = revert_codex_thread_after_turn(
+            |method, params| async move { self.request(method, &params).await },
+            native_thread_id,
+            kept_turn_id,
+            expected_turns,
+        )
+        .await?;
+        Ok(answer["thread"].clone())
+    }
+
     /// The snapshot of `provider_thread` after Codex answered with its native `thread`.
     fn snapshot(
         mut provider_thread: Value,
@@ -251,6 +268,9 @@ impl CodexSession {
             }
             ProviderAdapterV2RollbackTarget::ThreadStart { .. } => Value::Null,
         };
+        let kept_native_turn_id = provider_thread["nativeConversationHeadRef"]["nativeId"]
+            .as_str()
+            .map(str::to_owned);
         provider_thread["status"] = json!("idle");
         if turns == 0 {
             return Ok(ProviderAdapterV2ThreadSnapshot {
@@ -274,7 +294,13 @@ impl CodexSession {
         if !loaded {
             self.load_thread(&input.provider_thread).await?;
         }
-        let thread = self.revert_thread(native_thread_id, turns).await?;
+        let thread = match kept_native_turn_id {
+            Some(kept_turn_id) => {
+                self.revert_thread_after_turn(native_thread_id, &kept_turn_id, turns)
+                    .await?
+            }
+            None => self.revert_thread(native_thread_id, turns).await?,
+        };
         self.state().forget_usage(native_thread_id);
         Self::snapshot(provider_thread, thread, "thread/revert")
     }

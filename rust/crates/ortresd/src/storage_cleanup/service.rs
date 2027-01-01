@@ -16,6 +16,7 @@ use serde_json::Value;
 use tokio::sync::{oneshot, watch};
 use tokio::task::AbortHandle;
 
+use super::checkpoint_scratch::clean_checkpoint_scratch;
 use super::files::{Removed, clean_files};
 use super::inputs::StorageCleanupInputs;
 use super::leftovers::{leftovers_path, retry_leftovers};
@@ -191,6 +192,9 @@ impl Cleanup {
         let inputs = self.inputs.as_ref();
         if let Err(error) = Box::pin(clean_checkpoint_refs(&self.sql, inputs, now)).await {
             tracing::warn!(%error, "checkpoint ref cleanup failed");
+        }
+        if let Err(error) = Box::pin(clean_checkpoint_scratch(inputs, now)).await {
+            tracing::warn!(%error, "checkpoint scratch cleanup failed");
         }
         let leftovers = self.leftovers_path();
         if let Err(error) = Box::pin(retry_leftovers(inputs, &leftovers, &mut entries)).await {
