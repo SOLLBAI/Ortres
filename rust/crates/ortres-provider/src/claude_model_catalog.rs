@@ -321,20 +321,19 @@ pub fn claude_reported_models(
         if slug.is_empty() || slug == "default" {
             continue;
         }
-        let ids_raw = vec![
-            slug.clone(),
-            info.resolved_model.clone().unwrap_or_default(),
-        ];
-        let ids: Vec<String> = ids_raw
-            .into_iter()
-            .map(|id| strip_claude_context_window_suffix(&id).to_lowercase())
-            .filter(|id| !id.is_empty())
-            .collect();
-        if ids.iter().any(|id| known.contains(id)) {
+        let alias_id = strip_claude_context_window_suffix(&slug).to_lowercase();
+        let resolved_id = info
+            .resolved_model
+            .as_deref()
+            .map(|id| strip_claude_context_window_suffix(id).to_lowercase())
+            .filter(|id| !id.is_empty());
+        let primary_id = resolved_id.as_ref().unwrap_or(&alias_id);
+        if primary_id.is_empty() || known.contains(primary_id) {
             continue;
         }
-        for id in &ids {
-            known.insert(id.clone());
+        known.insert(primary_id.clone());
+        if !alias_id.is_empty() {
+            known.insert(alias_id);
         }
         let name = {
             let dn = info.display_name.trim();
@@ -847,6 +846,31 @@ mod tests {
 
         assert!(claude_reported_models(&c, &json!([]), None).is_empty());
         assert!(claude_reported_models(&c, &json!([]), Some(&[])).is_empty());
+    }
+
+    #[test]
+    fn reported_models_prefer_resolved_id_over_alias() {
+        let c = catalog();
+        let reported = vec![
+            ClaudeModelInfo {
+                value: "opus".to_owned(),
+                display_name: "Opus".to_owned(),
+                supports_effort: None,
+                supported_effort_levels: None,
+                resolved_model: Some("claude-opus-9-9".to_owned()),
+            },
+            ClaudeModelInfo {
+                value: "sonnet".to_owned(),
+                display_name: "Sonnet".to_owned(),
+                supports_effort: None,
+                supported_effort_levels: None,
+                resolved_model: Some("claude-opus-5-5".to_owned()),
+            },
+        ];
+        let result = claude_reported_models(&c, &json!([]), Some(&reported));
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].slug, "opus");
+        assert_eq!(result[0].name, "Opus");
     }
 
     #[test]
