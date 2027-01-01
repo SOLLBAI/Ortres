@@ -39,7 +39,7 @@ pub const DELETE_AGENT: &str = "Delete agent";
 pub const DELETE_TEAM: &str = "Delete team";
 
 pub const VIEW_SESSION: &str = "View session";
-pub const REMOVE_FROM_TEAM: &str = "Remove from team";
+pub const REMOVE_FROM_TEAM: &str = "Kick from team";
 pub const NO_SESSION_YET: &str = "No session yet";
 pub const VIEW_SESSION_OF: &str = "View {name}'s session";
 pub const HAS_NO_SESSION: &str = "{name} has no session yet";
@@ -100,7 +100,15 @@ pub const NO_EFFORT: &str = "No effort levels";
 pub const TASKS: &str = "Tasks";
 
 pub const DELETE_TITLE: &str = "Delete {name}?";
-pub const DELETE_AGENT_DETAIL: &str = "Its chat and work sessions are deleted too, with their history in its provider. This can't be undone.";
+pub const DELETE_AGENT_DETAIL: &str = "You can undo this for 1 hour. After that its chats and work sessions are deleted for good, with their history in its provider.";
+pub const KICK_TITLE: &str = "Kick {name} out of the team?";
+pub const KICK_DETAIL: &str = "This deletes the agent, it does not only leave the team. Its tasks and workflow links go with it, and members after it in the workflow may be left without a path. You can undo this for 1 hour. After that its chats and work sessions are deleted for good, with their history in its provider.";
+pub const CANNOT_KICK: &str = "{name} can't be removed now";
+pub const CANNOT_KICK_DETAIL: &str =
+    "The manager stays in its team, and members stay while the team is working.";
+pub const DELETE_NOW: &str = "Delete now";
+pub const DELETE_NOW_TITLE: &str = "Delete {name} for good?";
+pub const DELETE_NOW_DETAIL: &str = "Its chats and work sessions are deleted now, with their history in its provider. This can't be undone.";
 pub const DELETE_TEAM_DETAIL: &str = "This deletes the team with its agents, tasks and todos, messages and workflow links. You can undo this for 1 hour. After that the team is deleted permanently.";
 pub const DELETE_TEAM_SESSIONS: &str = "Also delete the members' sessions (their chats and tool calls). Their git branches are kept; clean worktrees are removed when the undo hour ends.";
 pub const CANCEL: &str = "Cancel";

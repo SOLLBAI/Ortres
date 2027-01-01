@@ -575,7 +575,8 @@ impl Teams {
             };
             let raw = text(&answer, "state");
             let doc = document::parse(raw, &project_id);
-            if doc.is_some_and(|doc| !list(&doc, "agents").is_empty()) {
+            let holds = |doc: &Value, key| !list(doc, key).is_empty();
+            if doc.is_some_and(|doc| holds(&doc, "agents") || holds(&doc, "deletedAgents")) {
                 this.open(&project_id, &root, cx);
             }
         });

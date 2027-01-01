@@ -396,40 +396,33 @@ pub fn is_team_session(thread: &Value) -> bool {
         .any(|tag| tag.as_str() == Some(TEAM_SESSION_THREAD_TAG))
 }
 
-/// `agentOwnedThreadIds`: every thread a deleted agent leaves. Another agent on the same profile
-/// keeps the profile's threads.
+/// `agentOwnedThreadIds`: the sessions an agent worked in, and the other chats of its profile.
 pub fn owned_thread_ids<'a>(
-    doc: &Value,
     agent: &Value,
     threads: impl Iterator<Item = &'a Value>,
-) -> Vec<String> {
-    let mut ids: Vec<String> = some_text(agent, "threadId")
+) -> (Vec<String>, Vec<String>) {
+    let mut own: Vec<String> = Vec::new();
+    let past = list(agent, "pastSessions").iter();
+    let ids = some_text(agent, "threadId")
         .into_iter()
-        .chain(
-            list(agent, "pastSessions")
-                .iter()
-                .map(|session| text(session, "threadId")),
-        )
-        .map(str::to_owned)
-        .collect();
-    if let Some(profile) = some_text(agent, "profileId")
-        && !list(doc, "agents").iter().any(|other| {
-            text(other, "id") != text(agent, "id") && some_text(other, "profileId") == Some(profile)
-        })
-    {
-        ids.extend(
-            threads
-                .filter(|thread| {
-                    some_text(thread, "agentProfileId") == Some(profile)
-                        && some_text(thread, "deletedAt").is_none()
-                        && !is_team_session(thread)
-                })
-                .map(|thread| text(thread, "id").to_owned()),
-        );
+        .chain(past.map(|session| text(session, "threadId")));
+    for id in ids {
+        if !own.iter().any(|held| held == id) {
+            own.push(id.to_owned());
+        }
     }
-    let mut seen = HashSet::new();
-    ids.retain(|id| seen.insert(id.clone()));
-    ids
+    let of_profile = some_text(agent, "profileId").map_or_else(Vec::new, |profile| {
+        threads
+            .filter(|thread| {
+                some_text(thread, "agentProfileId") == Some(profile)
+                    && some_text(thread, "deletedAt").is_none()
+                    && !is_team_session(thread)
+            })
+            .map(|thread| text(thread, "id").to_owned())
+            .filter(|id| !own.contains(id))
+            .collect()
+    });
+    (own, of_profile)
 }
 
 /// `normalizedName`

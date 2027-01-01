@@ -228,6 +228,7 @@ impl Base {
             proposals: state.proposals.clone(),
             group_requests: state.group_requests.clone(),
             events: state.events.clone(),
+            deleted_agents: state.deleted_agents.clone(),
             ..State::default()
         })
     }
@@ -385,6 +386,12 @@ pub fn reconcile(local: &mut State, base: &Base, remote: &State, mine: &HashSet<
         &plain,
     );
     join_list(&base.events, &mut local.events, &remote.events, &plain);
+    join_list(
+        &base.deleted_agents,
+        &mut local.deleted_agents,
+        &remote.deleted_agents,
+        &plain,
+    );
     let cards = Join {
         key: "number",
         keeps_missing: true,

@@ -112,7 +112,30 @@ pub fn team_name_problem(
 
 /// The names of the agents an agent of `team` shares a list with: its team, or the agents on
 /// their own.
+///
+/// Those of deleted agents that can still come back count too.
 pub fn agent_names(doc: &Value, team: Option<&str>, except: Option<&str>) -> Vec<String> {
+    let mut names = live_agent_names(doc, team, except);
+    names.extend(deleted_agent_names(doc, team));
+    names
+}
+
+fn deleted_agent_names(doc: &Value, team: Option<&str>) -> Vec<String> {
+    super::document::list(doc, "deletedAgents")
+        .iter()
+        .map(|entry| &entry["agent"])
+        .filter(|agent| some_text(agent, "groupId") == team)
+        .map(|agent| text(agent, "name").to_owned())
+        .collect()
+}
+
+/// Whether only a deleted agent that can still come back has this name.
+pub fn is_name_deleted(doc: &Value, team: Option<&str>, name: &str) -> bool {
+    !is_taken(name, &live_agent_names(doc, team, None))
+        && is_taken(name, &deleted_agent_names(doc, team))
+}
+
+pub fn live_agent_names(doc: &Value, team: Option<&str>, except: Option<&str>) -> Vec<String> {
     super::document::list(doc, "agents")
         .iter()
         .filter(|agent| some_text(agent, "groupId") == team && Some(text(agent, "id")) != except)

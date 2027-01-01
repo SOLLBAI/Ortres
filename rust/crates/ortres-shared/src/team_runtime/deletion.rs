@@ -4,9 +4,9 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::state::{Agent, State, Tombstones, millis};
+use super::state::{Agent, DeletedAgent, State, Tombstones, millis};
 
-/// A deleted team stays undoable for an hour, then it is purged with its agents.
+/// A deleted team or agent stays undoable for an hour, then it is purged.
 pub const DELETED_TEAM_TTL_MS: i64 = 60 * 60 * 1_000;
 
 fn deadlines(state: &State) -> impl Iterator<Item = (&str, i64)> {
@@ -19,6 +19,39 @@ fn deadlines(state: &State) -> impl Iterator<Item = (&str, i64)> {
 /// When the next deleted team is purged.
 pub fn next_purge(state: &State) -> Option<i64> {
     deadlines(state).map(|(_, deadline)| deadline).min()
+}
+
+/// Chats that cannot be deleted are tried for this long after the hour.
+const GIVE_UP_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
+
+/// When a deleted agent is purged.
+pub fn agent_deadline(entry: &DeletedAgent) -> i64 {
+    millis(&entry.deleted_at).map_or(0, |deleted| deleted + DELETED_TEAM_TTL_MS)
+}
+
+/// The chats to delete with an agent whose hour is over.
+pub fn agent_thread_ids(state: &State, entry: &DeletedAgent) -> Vec<String> {
+    let profile = &entry.agent.profile_id;
+    let shared = profile.is_some()
+        && state
+            .agents
+            .iter()
+            .any(|agent| agent.profile_id == *profile);
+    let of_profile = entry.profile_thread_ids.iter().filter(|_| !shared);
+    entry.thread_ids.iter().chain(of_profile).cloned().collect()
+}
+
+/// Lets go of a deleted agent, when its chats are gone or cannot be deleted for days.
+pub fn forget_agent(state: &mut State, id: &str, gone: bool, now_ms: i64, at: &str) -> bool {
+    let before = state.deleted_agents.len();
+    state
+        .deleted_agents
+        .retain(|entry| entry.id != id || !(gone || agent_deadline(entry) + GIVE_UP_MS <= now_ms));
+    if state.deleted_agents.len() == before {
+        return false;
+    }
+    state.updated_at = at.into();
+    true
 }
 
 fn expired(state: &State, now_ms: i64) -> HashSet<String> {

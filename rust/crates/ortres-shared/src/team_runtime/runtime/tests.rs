@@ -783,8 +783,71 @@ fn a_deleted_team_is_cleared_with_its_sessions_when_its_hour_is_over() {
     assert!(server.saved().groups.is_empty() && server.saved().agents.is_empty());
     let deleted = Call::DeleteThread {
         thread_id: "leo-thread".into(),
+        with_history: false,
     };
     assert!(server.calls.contains(&deleted));
+}
+
+/// Leo is deleted since `START`, with a session and a chat of its profile.
+fn without_leo() -> Value {
+    let mut state = team();
+    let mut leo = state["agents"].as_array_mut().unwrap().remove(1);
+    leo["profileId"] = json!("coder");
+    state["tombstones"] = json!({ "agents": ["leo"] });
+    state["deletedAgents"] = json!([{
+        "id": "leo", "deletedAt": iso(START), "agent": leo,
+        "threadIds": ["leo-thread"], "profileThreadIds": ["profile-thread"],
+    }]);
+    state
+}
+
+fn deletes(server: &Server, thread_id: &str) -> usize {
+    let call = Call::DeleteThread {
+        thread_id: thread_id.into(),
+        with_history: true,
+    };
+    server.calls.iter().filter(|made| **made == call).count()
+}
+
+#[test]
+fn a_deleted_agent_keeps_its_chats_for_an_hour() {
+    let mut server = Server::new(without_leo());
+    server.open();
+    server.wait(59 * 60_000);
+    assert_eq!(server.saved().deleted_agents.len(), 1);
+    assert_eq!(deletes(&server, "leo-thread"), 0);
+    server.wait(2 * 60_000);
+    server.wait(6_000);
+    assert!(server.saved().deleted_agents.is_empty());
+    assert_eq!(deletes(&server, "leo-thread"), 1);
+    assert_eq!(deletes(&server, "profile-thread"), 1);
+}
+
+#[test]
+fn chats_of_an_agent_deleted_while_the_app_was_closed_go_at_the_next_start() {
+    let mut state = without_leo();
+    state["agents"][0]["profileId"] = json!("coder");
+    let mut server = Server::new(state);
+    server.now += 3 * 60 * 60_000;
+    server.open();
+    server.wait(6_000);
+    assert!(server.saved().deleted_agents.is_empty());
+    assert_eq!(deletes(&server, "leo-thread"), 1);
+    // Another agent uses that profile.
+    assert_eq!(deletes(&server, "profile-thread"), 0);
+}
+
+#[test]
+fn chats_that_could_not_be_deleted_are_tried_again() {
+    let mut server = Server::new(without_leo());
+    server.open();
+    server.offline = true;
+    server.wait(61 * 60_000);
+    assert_eq!(server.saved().deleted_agents.len(), 1);
+    server.offline = false;
+    server.wait(11 * 60_000);
+    server.wait(6_000);
+    assert!(server.saved().deleted_agents.is_empty());
 }
 
 #[test]

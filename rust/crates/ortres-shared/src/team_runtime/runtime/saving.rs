@@ -5,13 +5,14 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::super::deletion::{
-    next_purge, purge_deleted_groups, purged_member_sessions, purged_session_thread_ids,
+    PurgedMember, agent_deadline, agent_thread_ids, forget_agent, next_purge, purge_deleted_groups,
+    purged_member_sessions, purged_session_thread_ids,
 };
 use super::super::requests::fail_stranded_handoffs;
 use super::super::saving::{
     SAVE_MAX_LENGTH, SAVE_MAX_WAIT_MS, SAVE_WAIT_MS, fit_save_json, log_marks, work_out_ids,
 };
-use super::super::state::{State, empty, parse};
+use super::super::state::{DeletedAgent, State, empty, parse};
 use super::super::sync::{
     Base, manager_turn_group_ids, merge_from_server, reconcile, rollback_workflow,
 };
@@ -20,6 +21,7 @@ use super::{Call, CallError, Inner, Notice, Runtime, SAVE_TIMER};
 
 const SAVE_CONFLICT_RETRIES: u32 = 5;
 const PURGE_TIMER: &str = "purge";
+const PURGE_RETRY_MS: i64 = 10 * 60_000;
 
 /// The server's document. `None` when it could not be read, or by this version.
 struct Read {
@@ -256,7 +258,10 @@ impl Runtime {
         let now = self.now();
         let threads = self.read(|state| purged_session_thread_ids(state, now));
         for thread_id in threads {
-            self.send_off(Call::DeleteThread { thread_id });
+            self.send_off(Call::DeleteThread {
+                thread_id,
+                with_history: false,
+            });
         }
         if self.0.borrow().git {
             let members = self.read(|state| purged_member_sessions(state, now));
@@ -265,11 +270,63 @@ impl Runtime {
             }
         }
         self.change_if(|state, stamp| purge_deleted_groups(state, now, stamp.at));
+        let due: Vec<DeletedAgent> = {
+            let inner = self.0.borrow();
+            let deleted = inner.state.deleted_agents.iter();
+            deleted
+                .filter(|entry| agent_deadline(entry) <= now && !inner.purging.contains(&entry.id))
+                .cloned()
+                .collect()
+        };
+        for entry in due {
+            self.0.borrow_mut().purging.insert(entry.id.clone());
+            let runtime = self.clone();
+            self.spawn(async move { runtime.purge_agent(entry).await });
+        }
         self.time_next_purge();
     }
 
+    /// Deletes an agent's chats with their history, and forgets it when that worked.
+    async fn purge_agent(&self, entry: DeletedAgent) {
+        let threads = self.read(|state| agent_thread_ids(state, &entry));
+        let mut gone = true;
+        for thread_id in threads {
+            let call = Call::DeleteThread {
+                thread_id,
+                with_history: true,
+            };
+            gone &= self.call(call).await.is_ok();
+        }
+        if gone
+            && self.0.borrow().git
+            && entry.agent.group_id.is_some()
+            && let Some(thread_id) = entry.agent.thread_id.clone()
+        {
+            self.tell(Notice::Cleared(vec![PurgedMember {
+                agent_name: entry.agent.name.clone(),
+                thread_id,
+            }]));
+        }
+        let now = self.now();
+        self.change_if(|state, stamp| forget_agent(state, &entry.id, gone, now, stamp.at));
+        if !gone {
+            let key = format!("{PURGE_TIMER}:{}", entry.id);
+            let _ = self.sleep(&key, PURGE_RETRY_MS).await;
+        }
+        self.0.borrow_mut().purging.remove(&entry.id);
+        self.purge();
+    }
+
     pub(super) fn time_next_purge(&self) {
-        match self.read(next_purge) {
+        let agents = {
+            let inner = self.0.borrow();
+            let deleted = inner.state.deleted_agents.iter();
+            deleted
+                .filter(|entry| !inner.purging.contains(&entry.id))
+                .map(agent_deadline)
+                .min()
+        };
+        match self.read(next_purge).into_iter().chain(agents).min() {
             Some(due) => self.set_timer(PURGE_TIMER, due, Self::purge),
             None => self.clear_timer(PURGE_TIMER),
         }

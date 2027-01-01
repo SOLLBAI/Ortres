@@ -16,13 +16,12 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use self::strings as s;
-use super::confirm::{Answer, Confirm};
 use super::kit::{self, AvatarSize, panel_section, pressable};
 use super::list::badge;
 use super::member::progress;
 use super::menus::{self, Place, TeamAccess};
 use super::rules::RulesPanel;
-use super::strings::{CONFIRM, UNDO, count, with};
+use super::strings::{UNDO, count, with};
 use super::team_edit::details::{self, EditTeam};
 use super::team_edit::picker::{MemberPicker, Picked};
 use super::workspace::document::{
@@ -66,7 +65,6 @@ pub struct Overview {
     advanced_open: bool,
     access: Entity<TeamAccess>,
     dialog: Option<Entity<EditTeam>>,
-    confirm: Option<Entity<Confirm>>,
     _workspace: Subscription,
 }
 
@@ -93,7 +91,6 @@ impl Overview {
             advanced_open: false,
             access,
             dialog: None,
-            confirm: None,
             _workspace: follow,
         }
     }
@@ -187,28 +184,8 @@ impl Overview {
         cx.notify();
     }
 
-    fn ask_remove(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(member) = document::agent(self.workspace.read(cx).doc(), id) else {
-            return;
-        };
-        let name = text(member, "name").to_owned();
-        let title = with(s::REMOVE_TITLE, "name", &name);
-        let detail = with(s::REMOVE_DETAIL, "name", &name);
-        let confirm = cx.new(|cx| Confirm::new(title, detail, CONFIRM, window, cx));
-        let id = id.to_owned();
-        cx.subscribe(&confirm, move |this, _, answer: &Answer, cx| {
-            this.confirm = None;
-            if matches!(answer, Answer::Confirmed(_)) {
-                let id = id.clone();
-                this.workspace.update(cx, |workspace, cx| {
-                    workspace.edit(move |doc| edits::remove_from_team(doc, &id), cx);
-                });
-            }
-            cx.notify();
-        })
-        .detach();
-        self.confirm = Some(confirm);
-        cx.notify();
+    fn ask_remove(&mut self, id: &str, _: &mut Window, cx: &mut Context<Self>) {
+        self.tell(PageEvent::Delete(Conversation::Agent(id.to_owned())), cx);
     }
 
     fn make_manager(&mut self, id: &str, _: &mut Window, cx: &mut Context<Self>) {
@@ -1194,7 +1171,6 @@ impl Render for Overview {
             })
             .child(body)
             .children(self.dialog.clone())
-            .children(self.confirm.clone())
     }
 }
 

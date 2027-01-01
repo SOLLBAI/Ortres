@@ -396,11 +396,27 @@ impl AgentsPage {
         cx.notify();
     }
 
-    fn remove_from_team(&mut self, id: &str, cx: &mut Context<Self>) {
+    /// Asks, then ends the hour in which a deleted agent can come back.
+    fn ask_delete_now(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let doc = self.workspace.read(cx).doc();
+        let Some(entry) = document::by_id(document::list(doc, "deletedAgents"), id) else {
+            return;
+        };
+        let title = s::with(s::DELETE_NOW_TITLE, "name", text(&entry["agent"], "name"));
+        let confirm =
+            cx.new(|cx| Confirm::new(title, s::DELETE_NOW_DETAIL, s::DELETE_NOW, window, cx));
         let id = id.to_owned();
-        self.workspace.update(cx, |workspace, cx| {
-            workspace.edit(move |doc| edits::remove_from_team(doc, &id), cx);
-        });
+        cx.subscribe(&confirm, move |this, _, answer: &Answer, cx| {
+            this.confirm = None;
+            if matches!(answer, Answer::Confirmed(_)) {
+                this.workspace
+                    .update(cx, |workspace, cx| workspace.end_agent_undo(&id, cx));
+            }
+            cx.notify();
+        })
+        .detach();
+        self.confirm = Some(confirm);
+        cx.notify();
     }
 
     fn on_event(
@@ -463,6 +479,9 @@ impl AgentsPage {
                 });
                 self.rename_team(team, window, cx);
             }
+            PageEvent::AgentRestoredAs(name) => self.toast.update(cx, |toast, cx| {
+                toast.done(s::with(s::RESTORED_AS, "name", name), String::new(), cx);
+            }),
             PageEvent::RenameTeam(team) => self.rename_team(team, window, cx),
             PageEvent::Delete(conversation) => self.ask_delete(
                 matches!(conversation, Conversation::Team(_)),
@@ -488,11 +507,32 @@ impl AgentsPage {
         if !workspace.can_edit() {
             return;
         }
-        let title = s::with(s::DELETE_TITLE, "name", &name);
+        if !is_team && !edits::can_delete_agent(doc, id) {
+            self.toast.update(cx, |toast, cx| {
+                toast.fail(
+                    s::with(s::CANNOT_KICK, "name", &name),
+                    Some(s::CANNOT_KICK_DETAIL.into()),
+                    cx,
+                );
+            });
+            return;
+        }
+        let in_team = !is_team && found.is_some_and(|it| some_text(it, "groupId").is_some());
+        let title = s::with(
+            if in_team {
+                s::KICK_TITLE
+            } else {
+                s::DELETE_TITLE
+            },
+            "name",
+            &name,
+        );
         let confirm = cx.new(|cx| {
             if is_team {
                 Confirm::new(title, s::DELETE_TEAM_DETAIL, s::DELETE_TEAM, window, cx)
                     .choice(s::DELETE_TEAM_SESSIONS)
+            } else if in_team {
+                Confirm::new(title, s::KICK_DETAIL, s::REMOVE_FROM_TEAM, window, cx)
             } else {
                 Confirm::new(title, s::DELETE_AGENT_DETAIL, s::CONFIRM, window, cx)
             }
@@ -521,6 +561,9 @@ impl AgentsPage {
                 workspace.delete_agent(id, cx);
             }
         });
+        if self.member_session.as_deref() == Some(id) {
+            self.member_session = None;
+        }
         if open {
             self.open(None, cx);
         }
