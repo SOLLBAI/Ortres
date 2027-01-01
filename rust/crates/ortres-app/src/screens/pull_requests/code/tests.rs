@@ -133,7 +133,7 @@ fn comments_that_wait_are_read_back() {
     let one = key("project", Some("Example.com"), "Owner/Name", 7);
     assert_eq!(one, key("project", Some("example.com"), "owner/name", 7));
     store(&path, &one, std::slice::from_ref(&held)).expect("written");
-    assert_eq!(load(&path, &one), [held.clone()]);
+    assert_eq!(load(&path, &one), std::slice::from_ref(&held));
     assert_eq!(counts(&path)[&one], 1);
     // The app was closed while the comment was on its way.
     let sending = PendingComment {

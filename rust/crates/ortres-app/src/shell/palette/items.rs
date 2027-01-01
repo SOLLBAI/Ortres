@@ -198,7 +198,7 @@ pub struct Item {
     /// The project and machine, beside the title of a row with an excerpt.
     pub context: Option<String>,
     pub status: Option<(String, Tone)>,
-    /// A short word at the end, such as "Current" or "#12".
+    /// A short word at the end, such as "Current" or a number.
     pub tail: Option<String>,
     pub time: Option<String>,
     pub face: Option<Face>,

@@ -102,7 +102,7 @@ fn a_working_team_only_shows_its_workflow(cx: &mut TestAppContext) {
         designer.update(cx, |designer, cx| {
             designer
                 .board()
-                .update(cx, |board, cx| board.select_only(Some("leo".into()), cx));
+                .update(cx, |board, cx| board.select_only(Some("leo"), cx));
         });
         window.render_frame(cx);
         assert!(window.try_find("node-leo").is_some());
