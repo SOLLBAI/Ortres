@@ -191,6 +191,7 @@ fn declared_fields(command_type: &str) -> Option<&'static [&'static str]> {
             "createdBy",
             "creationSource",
             "parentThreadId",
+            "projectId",
             "parentRunId",
             "parentNodeId",
             "task",

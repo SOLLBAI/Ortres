@@ -140,12 +140,15 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
                 required(run, "providerInstanceId")
             }
         };
-        self.assert_provider_instance_enabled(
-            required(&records.thread, "projectId"),
-            command_id(command),
-            instance_id,
-        )
-        .await
+        let project_id = match command_type(command) {
+            "delegated_task.request" => command
+                .get("projectId")
+                .and_then(Value::as_str)
+                .unwrap_or(required(&records.thread, "projectId")),
+            _ => required(&records.thread, "projectId"),
+        };
+        self.assert_provider_instance_enabled(project_id, command_id(command), instance_id)
+            .await
     }
 
     /// `dispatch`.

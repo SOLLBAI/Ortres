@@ -27,6 +27,7 @@ pub struct McpTarget {
 #[derive(Debug, Clone, Copy)]
 pub struct ResolveTarget<'a> {
     pub parent_thread: &'a Value,
+    pub project_id: Option<&'a str>,
     pub target: Option<&'a McpTarget>,
     pub providers: &'a [Value],
     /// Receipt replays start no work, so current settings do not count.
@@ -593,7 +594,9 @@ impl OrchestratorMcpService {
             for candidate in &ordered {
                 let id = text_of(candidate, "instanceId");
                 let enabled = input.skip_project_enablement_filter || {
-                    let project_id = text_of(input.parent_thread, "projectId");
+                    let project_id = input
+                        .project_id
+                        .unwrap_or_else(|| text_of(input.parent_thread, "projectId"));
                     let enabled = self
                         .threads
                         .is_provider_instance_enabled_for_project(project_id, id);

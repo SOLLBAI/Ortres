@@ -106,6 +106,8 @@ type Cancel = Box<dyn Fn() -> Cancelled + Send + Sync>;
 struct State {
     threads: Mutex<HashMap<String, Value>>,
     shells: Mutex<HashMap<String, Value>>,
+    projects: Mutex<HashMap<String, Project>>,
+    resolved_project: Mutex<Option<String>>,
     children: Mutex<HashMap<String, Vec<String>>>,
     dispatched: Mutex<Vec<Value>>,
     dispatch: Mutex<Option<Dispatch>>,
@@ -329,6 +331,7 @@ impl TaskThreads for Fake {
         self.0
             .skip_filter
             .store(input.skip_project_enablement_filter, Ordering::SeqCst);
+        *self.0.resolved_project.lock().unwrap() = input.project_id.map(str::to_owned);
         Box::pin(async {
             Ok(ResolvedTarget {
                 model_selection: json!({ "instanceId": "codex", "model": "gpt-5.4" }),
@@ -337,8 +340,21 @@ impl TaskThreads for Fake {
         })
     }
 
-    fn project<'a>(&'a self, _project_id: &'a str) -> BoxFuture<'a, Result<Project>> {
-        Box::pin(async { Err(failure("invalid_request", "no project")) })
+    fn project<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, Result<Project>> {
+        Box::pin(async move {
+            self.0
+                .projects
+                .lock()
+                .unwrap()
+                .get(project_id)
+                .cloned()
+                .ok_or_else(|| {
+                    failure(
+                        "invalid_request",
+                        format!("Project {project_id} was not found."),
+                    )
+                })
+        })
     }
 
     /// As beside Node, which has it.
@@ -350,6 +366,8 @@ impl TaskThreads for Fake {
 #[derive(Default)]
 struct Workspaces {
     non_git: bool,
+    commit: Option<String>,
+    resolved_cwd: Mutex<Option<String>>,
     prepared: Mutex<Vec<String>>,
     ready: Notify,
 }
@@ -359,8 +377,10 @@ impl DelegationWorkspaces for Workspaces {
         Box::pin(async { self.non_git })
     }
 
-    fn resolve_commit(&self, _cwd: String, _revision: String) -> BoxFuture<'_, Option<String>> {
-        Box::pin(async { None })
+    fn resolve_commit(&self, cwd: String, _revision: String) -> BoxFuture<'_, Option<String>> {
+        *self.resolved_cwd.lock().unwrap() = Some(cwd);
+        let commit = self.commit.clone();
+        Box::pin(async move { commit })
     }
 
     fn prepare_run(&self, input: ThreadLaunchPreparationInput) -> BoxFuture<'_, ()> {
@@ -1131,4 +1151,143 @@ async fn leaves_a_result_undelivered_when_the_caller_goes_away_after_its_wait_ti
             .types()
             .contains(&"delegated_task.completion-delivery.acknowledge".to_owned())
     );
+}
+
+fn other_project(archived: bool) -> Project {
+    Project {
+        id: "other".to_owned(),
+        title: "Other".to_owned(),
+        workspace_root: "/work/other".to_owned(),
+        repository_identity: None,
+        favicon_path: None,
+        project_icon: None,
+        default_model_selection: Some(json!({
+            "instanceId": "codex",
+            "model": "gpt-5.4",
+        })),
+        default_thread_env_mode: None,
+        auto_pull: false,
+        scripts: Vec::new(),
+        tracked_folders: Vec::new(),
+        pinned_at: None,
+        archived_at: archived.then(|| "2026-10-01T00:00:00.000Z".to_owned()),
+        created_at: "2026-10-01T00:00:00.000Z".to_owned(),
+        updated_at: "2026-10-01T00:00:00.000Z".to_owned(),
+        deleted_at: None,
+    }
+}
+
+fn target_project(project_id: &str) -> Option<McpTarget> {
+    Some(McpTarget {
+        project_id: Some(project_id.to_owned()),
+        ..McpTarget::default()
+    })
+}
+
+#[tokio::test]
+async fn gives_a_task_in_another_project_that_project_as_its_home() {
+    let fake = delegating(json!({}));
+    fake.0
+        .projects
+        .lock()
+        .unwrap()
+        .insert("other".to_owned(), other_project(false));
+    let workspaces = Arc::new(Workspaces::default());
+    let input = DelegateTaskInput {
+        target: target_project("other"),
+        ..delegation(false)
+    };
+    let answer = delegate_task(&fake, workspaces, &scope(), input)
+        .await
+        .unwrap();
+    assert_eq!(answer["taskId"], TASK);
+    let command = &fake.dispatched()[0];
+    assert_eq!(command["projectId"], "other");
+    assert_eq!(command.get("workspaceStrategy"), None);
+    assert_eq!(
+        *fake.0.resolved_project.lock().unwrap(),
+        Some("other".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn gives_a_worktree_task_in_another_project_a_checkout_of_that_project() {
+    let fake = delegating(json!({}));
+    fake.0
+        .projects
+        .lock()
+        .unwrap()
+        .insert("other".to_owned(), other_project(false));
+    let workspaces = Arc::new(Workspaces {
+        commit: Some("other-sha".to_owned()),
+        ..Workspaces::default()
+    });
+    let input = DelegateTaskInput {
+        target: target_project("other"),
+        worktree: true,
+        ..delegation(false)
+    };
+    delegate_task(&fake, workspaces.clone(), &scope(), input)
+        .await
+        .unwrap();
+    let command = &fake.dispatched()[0];
+    assert_eq!(command["projectId"], "other");
+    assert_eq!(
+        command["workspaceStrategy"],
+        json!({ "type": "worktree", "baseRef": "other-sha", "startFromOrigin": false })
+    );
+    assert_eq!(
+        *workspaces.resolved_cwd.lock().unwrap(),
+        Some("/work/other".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn refuses_a_missing_or_archived_target_project() {
+    let workspaces = Arc::new(Workspaces::default());
+    let missing = delegating(json!({}));
+    let input = DelegateTaskInput {
+        target: target_project("missing"),
+        ..delegation(false)
+    };
+    let (code, message) =
+        refused(delegate_task(&missing, Arc::clone(&workspaces), &scope(), input).await);
+    assert_eq!(code, "invalid_request");
+    assert_eq!(message, "Project missing was not found.");
+    assert!(missing.dispatched().is_empty());
+
+    let archived = delegating(json!({}));
+    archived
+        .0
+        .projects
+        .lock()
+        .unwrap()
+        .insert("other".to_owned(), other_project(true));
+    let input = DelegateTaskInput {
+        target: target_project("other"),
+        ..delegation(false)
+    };
+    let (code, message) = refused(delegate_task(&archived, workspaces, &scope(), input).await);
+    assert_eq!(code, "invalid_request");
+    assert_eq!(message, "Project other is not available.");
+    assert!(archived.dispatched().is_empty());
+}
+
+#[tokio::test]
+async fn refuses_a_caller_without_an_active_run_for_another_project() {
+    let parent = parent_of(Vec::new());
+    let fake = Fake::new(parent, child_of(vec![]));
+    fake.0
+        .projects
+        .lock()
+        .unwrap()
+        .insert("other".to_owned(), other_project(false));
+    let workspaces = Arc::new(Workspaces::default());
+    let input = DelegateTaskInput {
+        target: target_project("other"),
+        ..delegation(false)
+    };
+    let (code, _) = refused(delegate_task(&fake, workspaces, &scope(), input).await);
+    assert_eq!(code, "parent_not_active");
+    assert!(fake.dispatched().is_empty());
 }

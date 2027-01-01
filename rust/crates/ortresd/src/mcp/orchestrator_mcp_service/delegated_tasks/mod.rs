@@ -425,15 +425,19 @@ async fn plan_delegation<T: TaskThreads>(
 ) -> Result<Delegation> {
     let target = input.target.as_ref();
     let project_id = text_of(&parent.thread, "projectId");
-    if target
-        .and_then(|target| target.project_id.as_deref())
-        .is_some_and(|requested| requested != project_id)
-    {
-        return Err(failure(
-            "invalid_request",
-            "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
-        ));
-    }
+    let other_project = match target.and_then(|target| target.project_id.as_deref()) {
+        Some(requested) if requested != project_id => {
+            let project = threads.project(requested).await?;
+            if project.archived_at.is_some() || project.deleted_at.is_some() {
+                return Err(failure(
+                    "invalid_request",
+                    format!("Project {requested} is not available."),
+                ));
+            }
+            Some(project)
+        }
+        _ => None,
+    };
     let parent_run = match latest_active_run(&parent.runs) {
         Some(run) => Some(run.clone()),
         None => {
@@ -456,11 +460,15 @@ async fn plan_delegation<T: TaskThreads>(
     let key = request_key(input.client_request_id.as_deref());
     let command_id = stable_command_id(scope.scope, &key, "delegate-task", None);
     let is_retry = threads.has_receipt(&command_id).await;
-    let cwd = threads.parent_cwd(&parent).await;
+    let cwd = match &other_project {
+        Some(project) => Some(project.workspace_root.clone()),
+        None => threads.parent_cwd(&parent).await,
+    };
     let resolved = threads
         .resolve(
             ResolveTarget {
                 parent_thread: &parent.thread,
+                project_id: other_project.as_ref().map(|project| project.id.as_str()),
                 target,
                 providers: &providers,
                 skip_project_enablement_filter: is_retry,
@@ -481,7 +489,7 @@ async fn plan_delegation<T: TaskThreads>(
     let interaction_mode =
         resolve_interaction_mode(modes.interaction_mode, input.interaction_mode)?;
     let strategy = if input.worktree && !is_retry {
-        Some(worktree_strategy(threads, workspaces, &parent).await?)
+        Some(worktree_strategy(threads, workspaces, &parent, other_project.as_ref()).await?)
     } else {
         None
     };
@@ -493,6 +501,9 @@ async fn plan_delegation<T: TaskThreads>(
     set("creationSource", json!("mcp"));
     set("commandId", json!(command_id));
     set("parentThreadId", json!(scope.thread.thread_id));
+    if let Some(project) = &other_project {
+        set("projectId", json!(project.id));
+    }
     set("parentRunId", parent_run["id"].clone());
     set("parentNodeId", parent_run["rootNodeId"].clone());
     set(
@@ -524,15 +535,25 @@ async fn worktree_strategy<T: TaskThreads>(
     threads: &T,
     workspaces: &dyn DelegationWorkspaces,
     parent: &ThreadRecords,
+    other_project: Option<&Project>,
 ) -> Result<Value> {
-    let project_id = text_of(&parent.thread, "projectId");
+    let project_id = other_project
+        .map(|project| project.id.as_str())
+        .unwrap_or_else(|| text_of(&parent.thread, "projectId"));
     if workspaces.is_non_git_project(project_id).await {
         // A plain project folder has no commit of its own; `HEAD` leaves each repository on its
         // default branch.
         return Ok(json!({ "type": "worktree", "baseRef": "HEAD" }));
     }
-    let project = threads.project(project_id).await?;
-    let worktree = field(&parent.thread, "worktreePath");
+    let project = match other_project {
+        Some(project) => project.clone(),
+        None => threads.project(project_id).await?,
+    };
+    let worktree = if other_project.is_none() {
+        field(&parent.thread, "worktreePath")
+    } else {
+        None
+    };
     let cwd = worktree.unwrap_or(&project.workspace_root).to_owned();
     let Some(base) = workspaces.resolve_commit(cwd, "HEAD".to_owned()).await else {
         return Err(failure(
