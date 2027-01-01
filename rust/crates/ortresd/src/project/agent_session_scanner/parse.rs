@@ -101,14 +101,38 @@ fn claude_user_text(text: &str) -> (String, String) {
     claude_command(text).unwrap_or_else(|| (text.to_owned(), text.to_owned()))
 }
 
+/// Claude Code saves a prompt the user sent during a turn as a queued command, not a user turn.
+pub fn claude_role(record: &Record) -> Option<HistoryRole> {
+    if record.is("user") {
+        return Some(HistoryRole::User);
+    }
+    if record.is("assistant") {
+        return Some(HistoryRole::Assistant);
+    }
+    let attachment = record
+        .attachment
+        .as_ref()
+        .filter(|_| record.is("attachment"))?;
+    (attachment.kind.as_deref() == Some("queued_command")
+        && attachment.command_mode.as_deref() == Some("prompt"))
+    .then_some(HistoryRole::User)
+}
+
 /// The text of a Claude record, and the part of it that may name the thread.
 pub fn claude_visible_text(record: &Record) -> (String, String) {
-    let content = record
-        .message
-        .as_ref()
-        .and_then(|message| message.content.as_ref());
+    let content = if record.is("attachment") {
+        record
+            .attachment
+            .as_ref()
+            .and_then(|attachment| attachment.prompt.as_ref())
+    } else {
+        record
+            .message
+            .as_ref()
+            .and_then(|message| message.content.as_ref())
+    };
     let text = extract_text(content);
-    if record.is("user") {
+    if claude_role(record) == Some(HistoryRole::User) {
         claude_user_text(&text)
     } else {
         (text.clone(), text)
@@ -452,10 +476,11 @@ pub fn parse_records(
         }
         Source::Claude => {
             for record in records {
-                let is_user = record.is("user");
-                if record.is_hidden || !(is_user || record.is("assistant")) {
+                let role = claude_role(record);
+                if record.is_hidden || role.is_none() {
                     continue;
                 }
+                let is_user = role == Some(HistoryRole::User);
                 let (text, title_text) = claude_visible_text(record);
                 if text.is_empty() {
                     continue;

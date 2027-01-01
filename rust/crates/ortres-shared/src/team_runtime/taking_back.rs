@@ -4,8 +4,9 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::json;
 
+use super::requests::may_retry;
 use super::stamp::Stamp;
-use super::state::{CancelledBy, Queue, Returning, State, Task};
+use super::state::{CancelledBy, Queue, Request, Returning, State, Task};
 use super::task_cards::{board_tasks, card_text};
 use super::task_queue::{is_any_member, place_in_queue, queued_tasks};
 use super::text::plain_name;
@@ -92,7 +93,7 @@ pub fn apply_cancels(
 
 /// The member task that holds a team's card now: the one running, else the one the board shows.
 fn holder_of<'a>(state: &'a State, group_id: &str, card: u64) -> Option<&'a Task> {
-    let on_card: Vec<&Task> = state
+    let mut on_card: Vec<&Task> = state
         .tasks
         .iter()
         .filter(|task| {
@@ -103,6 +104,7 @@ fn holder_of<'a>(state: &'a State, group_id: &str, card: u64) -> Option<&'a Task
                     .any(|agent| agent.id == task.agent_id)
         })
         .collect();
+    on_card.sort_by_key(|task| task.started_at.as_str());
     let manager = state
         .group(group_id)
         .and_then(|group| group.deputy_id.as_deref());
@@ -112,6 +114,60 @@ fn holder_of<'a>(state: &'a State, group_id: &str, card: u64) -> Option<&'a Task
         .copied()
         .or_else(|| board_tasks(&held).last().copied())
         .or_else(|| held.last().copied())
+}
+
+/// Takes back the cards whose run the user stopped and whose member has been given another card
+/// since: Retry only reaches a member's newest run, so nobody would go on with them.
+pub fn return_left_cards(state: &mut State) {
+    let left: HashSet<String> = state
+        .group_requests
+        .iter()
+        .enumerate()
+        .filter(|(_, request)| {
+            request.status == "stopped"
+                && request.stop_requested
+                && request.cancelled_by.is_none()
+                && may_retry(state, request)
+        })
+        .filter_map(|(index, request)| {
+            let task = state.handoff_of(request)?;
+            let card = task.card?;
+            let moved_on = |later: &Request| {
+                later.agent_id == request.agent_id
+                    && state
+                        .handoff_of(later)
+                        .is_some_and(|other| other.card.is_some_and(|other| other != card))
+            };
+            let left = state.group_requests[index + 1..].iter().any(moved_on)
+                && !gone_on(state, task, card);
+            left.then(|| task.id.clone())
+        })
+        .collect();
+    for task in &mut state.tasks {
+        if left.contains(&task.id) && task.returning.is_none() {
+            task.returning = Some(Returning {
+                manual: true,
+                ..Returning::default()
+            });
+        }
+    }
+}
+
+/// Whether the card of a stopped task has a newer run, or waits in To do.
+fn gone_on(state: &State, task: &Task, card: u64) -> bool {
+    let group_of = |task: &Task| {
+        state
+            .agent(&task.agent_id)
+            .and_then(|agent| agent.group_id.clone())
+    };
+    let group = group_of(task);
+    state.tasks.iter().any(|other| {
+        other.id != task.id
+            && other.card == Some(card)
+            && other.assigned_by.is_some()
+            && (other.is_open() || other.started_at >= task.started_at)
+            && group_of(other) == group
+    })
 }
 
 /// `arriveReturnedCards`: puts every card whose taken-back run has really ended into To do. Runs on

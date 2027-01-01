@@ -73,6 +73,46 @@ pub fn claude_scheduled_wakeup_task() -> PendingBackgroundTask {
     }
 }
 
+/// One job Claude Code reports through its Stop hook's `session_crons`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClaudeSessionCron {
+    pub id: String,
+    pub schedule: String,
+}
+
+/// `claudeSessionCronTask`: a command, not a background task, so it is listed and stoppable
+/// without holding the thread Working between runs.
+pub fn claude_session_cron_task(cron: &ClaudeSessionCron) -> PendingBackgroundTask {
+    PendingBackgroundTask {
+        command: None,
+        item_id: None,
+        source_thread_id: None,
+        task_id: format!("claude-session-cron:{}", cron.id),
+        description: Some(format!("Scheduled job ({})", cron.schedule)),
+        parent_task_id: None,
+        native_item_id: None,
+        awaited: None,
+        kind: PendingBackgroundTaskKind::Command,
+    }
+}
+
+/// The jobs a Stop hook's `session_crons` lists; entries without an id or schedule are skipped.
+pub fn claude_session_crons_from_value(value: &Value) -> Vec<ClaudeSessionCron> {
+    value
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let id = entry.get("id")?.as_str().filter(|id| !id.is_empty())?;
+            let schedule = entry.get("schedule")?.as_str()?;
+            Some(ClaudeSessionCron {
+                id: id.to_owned(),
+                schedule: schedule.to_owned(),
+            })
+        })
+        .collect()
+}
+
 pub fn is_claude_opaque_background_task_type(task_type: Option<&str>) -> bool {
     task_type == Some("local_bash")
 }
@@ -457,6 +497,31 @@ mod tests {
             r#"{"taskId":"claude-scheduled-wakeup","description":"Scheduled wakeup","kind":"background_task"}"#
         );
         assert_eq!(CLAUDE_SCHEDULED_WAKEUP_EARLY_FIRE_MARGIN_MS, 120_000);
+    }
+
+    #[test]
+    fn encodes_session_cron_tasks() {
+        let cron = ClaudeSessionCron {
+            id: "35f28405".to_string(),
+            schedule: "7 */3 * * *".to_string(),
+        };
+        assert_eq!(
+            serde_json::to_string(&claude_session_cron_task(&cron)).expect("encode cron"),
+            r#"{"taskId":"claude-session-cron:35f28405","description":"Scheduled job (7 */3 * * *)","kind":"command"}"#
+        );
+        assert_eq!(
+            claude_session_crons_from_value(&json!([
+                { "id": "a", "schedule": "*/5 * * * *", "recurring": true, "prompt": "check" },
+                { "id": "", "schedule": "* * * * *" },
+                { "id": "b" },
+                null,
+            ])),
+            vec![ClaudeSessionCron {
+                id: "a".to_string(),
+                schedule: "*/5 * * * *".to_string(),
+            }]
+        );
+        assert!(claude_session_crons_from_value(&json!([])).is_empty());
     }
 
     #[test]

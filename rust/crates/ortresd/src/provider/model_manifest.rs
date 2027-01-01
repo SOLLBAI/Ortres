@@ -408,6 +408,47 @@ mod tests {
     }
 
     #[test]
+    fn defaults_opus_4_6_to_the_200k_context_window() {
+        let bundled = BUNDLED_MODEL_MANIFEST.as_ref().unwrap();
+        let catalog = resolve_provider_catalog(bundled, "claudeAgent", 0).unwrap();
+        let model = catalog
+            .models
+            .iter()
+            .find(|model| model.slug == "claude-opus-4-6")
+            .unwrap();
+        let options = model
+            .capabilities
+            .as_ref()
+            .unwrap()
+            .get("optionDescriptors")
+            .and_then(Value::as_array)
+            .unwrap()
+            .iter()
+            .find(|descriptor| {
+                descriptor.get("id").and_then(Value::as_str) == Some("contextWindow")
+            })
+            .and_then(|descriptor| descriptor.get("options"))
+            .and_then(Value::as_array)
+            .unwrap();
+        assert_eq!(
+            options
+                .iter()
+                .find(|option| option.get("isDefault").and_then(Value::as_bool) == Some(true))
+                .and_then(|option| option.get("id"))
+                .and_then(Value::as_str),
+            Some("200k")
+        );
+        assert_eq!(
+            options
+                .iter()
+                .find(|option| option.get("id").and_then(Value::as_str) == Some("1m"))
+                .and_then(|option| option.get("isDefault"))
+                .and_then(Value::as_bool),
+            None
+        );
+    }
+
+    #[test]
     fn derives_the_new_badge_from_released_at() {
         for (released_at, now, badge) in [
             (Some("2026-01-01"), "2026-01-01T00:00:00Z", Some("new")),

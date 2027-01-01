@@ -353,6 +353,8 @@ pub(super) struct State {
     time_zone: TimeZone,
     /// `limitedTurnItems`, by provider thread.
     limited_items: HashMap<String, LimitedItem>,
+    /// Provider turns whose stalled 429 awaits the account's allowance before classification.
+    quota_checks: HashSet<String>,
     last_retry_id: u64,
     /// `capacityContinuations`, by native thread.
     capacity_continuations: HashMap<String, CapacityContinuation>,
@@ -432,6 +434,7 @@ impl State {
             rate_limits: None,
             time_zone,
             limited_items: HashMap::new(),
+            quota_checks: HashSet::new(),
             last_retry_id: 0,
             capacity_continuations: HashMap::new(),
             thread_selections: HashMap::new(),

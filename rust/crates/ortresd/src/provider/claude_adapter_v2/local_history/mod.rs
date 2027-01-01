@@ -6,7 +6,7 @@ use std::path::Path;
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use ortres_provider::claude_query_runner_layer::ClaudeHistory;
+use ortres_provider::claude_query_runner_layer::{ClaudeHistory, HISTORY_RESUME_TAIL};
 use ortres_provider::claude_query_runner_session::ClaudeAgentSdkQueryRunnerError;
 use serde_json::Value;
 
@@ -30,7 +30,17 @@ fn read(
 ) -> Result<Value, String> {
     match method {
         "getSessionMessages" => {
-            let messages = sessions::messages(config_dir, session_id, options["dir"].as_str());
+            let dir = options["dir"].as_str();
+            let messages = if options[HISTORY_RESUME_TAIL] == true {
+                sessions::resume_messages(
+                    config_dir,
+                    session_id,
+                    dir,
+                    options["resumeSessionAt"].as_str(),
+                )
+            } else {
+                sessions::messages(config_dir, session_id, dir)
+            };
             messages
                 .map(Value::Array)
                 .map_err(|error| error.to_string())

@@ -41,6 +41,8 @@ impl Capture<'_> {
         let ignored = self.workspace_ignored().await?;
         if ignored {
             self.add_staged_files_of_ignored_workspace().await?;
+        } else {
+            self.add_staged_ignored_files().await?;
         }
         // Untracked files have no stat data in a new index, so git add would rehash every one.
         let untracked = match (&self.repository.top_level, &self.repository.head) {
@@ -297,6 +299,72 @@ impl Capture<'_> {
                 "detail": "The workspace directory is ignored by its Git repository.",
             }));
         }
+        Ok(())
+    }
+
+    /// HEAD omits staged-only paths. Seeds just the ignored additions (`git add -f`), which
+    /// `git add -A` skips, so a checkpoint keeps them and a restore does not delete them.
+    async fn add_staged_ignored_files(&self) -> Result<(), Value> {
+        let exclusions: Vec<&str> = (self.exclusion_pathspecs.iter())
+            .map(String::as_str)
+            .collect();
+        let ls_args: Vec<&str> = [
+            "-c",
+            "core.quotePath=true",
+            "ls-files",
+            "--cached",
+            "--ignored",
+            "--exclude-standard",
+            "--full-name",
+            "--",
+            ".",
+        ]
+        .into_iter()
+        .chain(exclusions.iter().copied())
+        .collect();
+        let ignored = self.execute(self.on_user_index(&ls_args)).await?;
+        if ignored.stdout.is_empty() {
+            return Ok(());
+        }
+        let ignored: HashSet<String> = ignored.text().lines().map(str::to_owned).collect();
+        let diff_args: Vec<&str> = [
+            "-c",
+            "core.quotePath=true",
+            "-c",
+            "diff.relative=false",
+            "diff",
+            "--cached",
+            "--raw",
+            "--no-abbrev",
+            "--no-renames",
+            "--ignore-submodules=none",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ita-visible-in-index",
+            "--diff-filter=A",
+            "--",
+            ".",
+        ]
+        .into_iter()
+        .chain(exclusions.iter().copied())
+        .collect();
+        let additions = self.execute(self.on_user_index(&diff_args)).await?;
+        let kept: String = (additions.text().lines())
+            .filter(|line| {
+                line.split_once('\t')
+                    .is_some_and(|(_, path)| ignored.contains(path))
+            })
+            .map(|line| format!("{line}\n"))
+            .collect();
+        if kept.is_empty() {
+            return Ok(());
+        }
+        // Git's quoted paths round-trip through index-info, including non-UTF-8 names.
+        let mut run =
+            self.on_scratch_index(&["-c", "index.sparse=false", "update-index", "--index-info"]);
+        run.stdin = Some(index_info(&kept).into_bytes());
+        self.checkpoints.execute(run).await?;
         Ok(())
     }
 

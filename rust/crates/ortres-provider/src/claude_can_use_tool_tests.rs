@@ -71,26 +71,30 @@ fn answer(plan: &CanUseToolPlan) -> &Value {
 }
 
 #[test]
-fn denies_without_an_active_turn_before_any_step() {
+fn plans_an_approval_without_an_active_turn_but_takes_no_step() {
     let context = CanUseToolContext {
         active_turn: false,
         ..DEFAULT
     };
     let plan = plan_can_use_tool(&context, &bash(json!({})));
-    assert_eq!(
-        plan,
-        CanUseToolPlan {
-            remember_subagent_launch: false,
-            start_tool_call_first: false,
-            release_held_frames: false,
-            start_tool_call_after_release: false,
-            decision: CanUseToolDecision::Answer(json!({
-                "behavior": "deny",
-                "message": NO_ACTIVE_TURN_MESSAGE,
-                "toolUseID": "tool-1",
-            })),
-        }
-    );
+    assert!(!plan.remember_subagent_launch);
+    assert!(!plan.start_tool_call_first);
+    assert!(!plan.release_held_frames);
+    assert!(!plan.start_tool_call_after_release);
+    assert!(matches!(plan.decision, CanUseToolDecision::Approval { .. }));
+}
+
+#[test]
+fn allows_a_request_the_mode_allows_without_an_active_turn() {
+    let context = CanUseToolContext {
+        active_turn: false,
+        install_permission_callback: false,
+        query_policy_permission_mode: "acceptEdits",
+        ..DEFAULT
+    };
+    let plan = plan_can_use_tool(&context, &bash(json!({})));
+    assert!(!plan.start_tool_call_first);
+    assert_eq!(answer(&plan)["behavior"], "allow");
 }
 
 #[test]

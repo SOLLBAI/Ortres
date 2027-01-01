@@ -9,9 +9,11 @@ use serde_json::{Map, Value, json};
 
 use super::requests::{PendingKind, RequestArtifactsInput};
 use super::{
-    ClaudeSessionHost, ClaudeSessionRuntime, ClaudeSessionRuntimeError, ClaudeToolPermissionOutcome,
+    ClaudeSessionHost, ClaudeSessionRuntime, ClaudeSessionRuntimeError,
+    ClaudeToolPermissionOutcome, protocol,
 };
 use crate::claude_session::ClaudeToolPermissionRequest;
+use crate::server_elicitation_form::parse_elicitation_form;
 
 /// `payload[name]` as a whole number; anything that is not one counts as zero.
 fn whole(payload: &Value, name: &str) -> u64 {
@@ -68,13 +70,59 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         acceptance: Option<Value>,
     ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
         let server_name = first_text(request, &["mcp_server_name"]).unwrap_or_default();
-        let cancelled = ClaudeToolPermissionOutcome::Answer(json!({ "action": "cancel" }));
-        let Some(acceptance) = acceptance.filter(|_| self.active.is_some()) else {
+        let cancelled = || ClaudeToolPermissionOutcome::Answer(json!({ "action": "cancel" }));
+        if self.active.is_none() {
             // No card was shown, so the user made no choice. MCP reserves "decline" for an
             // explicit no; "cancel" tells the server the request may be asked another way.
-            return Ok(cancelled);
-        };
+            return Ok(cancelled());
+        }
         let message = first_text(request, &["message"]).unwrap_or_default();
+        if acceptance.is_none() {
+            let form = (request["mode"] == "form")
+                .then(|| {
+                    request
+                        .get("requested_schema")
+                        .filter(|schema| !schema.is_null())
+                })
+                .flatten()
+                .and_then(|schema| parse_elicitation_form(schema, message, false))
+                .filter(|form| !form.questions.is_empty());
+            let Some(form) = form else {
+                return Ok(cancelled());
+            };
+            let native_request_id = format!("mcp-elicitation:{cli_request_id}");
+            let questions = form
+                .questions
+                .iter()
+                .map(|question| serde_json::to_value(question))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| protocol(error.to_string()))?;
+            if self.holds_frames_for_echo() {
+                self.release_held_root_frames();
+            }
+            let Some(mut context) = self.active.take() else {
+                return Ok(cancelled());
+            };
+            let opened = self.open_runtime_request(
+                &mut context,
+                cli_request_id,
+                RequestArtifactsInput {
+                    native_item_id: &native_request_id,
+                    native_request_id: &native_request_id,
+                    parent_node_id: None,
+                    request_kind: "user_input",
+                    prompt: None,
+                    presentation: None,
+                    questions: Some(questions),
+                },
+                PendingKind::ElicitationForm { form },
+            );
+            self.active = Some(context);
+            return opened;
+        }
+        let Some(acceptance) = acceptance else {
+            return Ok(cancelled());
+        };
         let grant_key = format!("{server_name}\0{message}");
         if self.elicitation_grants.contains(&grant_key) {
             return Ok(ClaudeToolPermissionOutcome::Answer(acceptance));
@@ -84,7 +132,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.release_held_root_frames();
         }
         let Some(mut context) = self.active.take() else {
-            return Ok(cancelled);
+            return Ok(cancelled());
         };
         let native_request_id = format!("mcp-elicitation:{cli_request_id}");
         let app_name =
@@ -166,7 +214,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             ClaudeToolPermissionOutcome::Answer(answer) => {
                 ClaudeToolPermissionOutcome::Answer(resume_dialog_result(&answer, &question))
             }
-            pending @ ClaudeToolPermissionOutcome::Pending { .. } => pending,
+            pending @ (ClaudeToolPermissionOutcome::Pending { .. }
+            | ClaudeToolPermissionOutcome::AwaitingTurn) => pending,
         })
     }
 

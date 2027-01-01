@@ -1920,11 +1920,15 @@ impl Render for Shell {
             window.defer(cx, move |window, cx| window.focus(&focus, cx));
         }
         self.viewport_width = window.viewport_size().width;
-        let titlebar = self.render_titlebar(&theme, cx);
         let waiting = own_server::waiting(cx);
+        let starting = matches!(&waiting, Some(Waiting::Starting(_)));
+        let recovery = waiting
+            .is_none()
+            .then(|| crate::screens::welcome::recovery(&theme, cx))
+            .flatten();
         let shell_less = shell_less && waiting.is_none();
         let (content, sheet) = if let Some(waiting) = waiting {
-            (render_waiting(waiting, &theme), None)
+            (render_waiting(waiting, &theme, cx), None)
         } else if shell_less {
             let page = match registry::screen_for_route(&route) {
                 Some(spec) => (spec.render)(self, window, cx),
@@ -1988,7 +1992,7 @@ impl Render for Shell {
             .on_modifiers_changed(cx.listener(|_, event: &ModifiersChangedEvent, _, cx| {
                 voice::modifiers_changed(event.modifiers, cx);
             }));
-        if let Some(recovery) = crate::screens::welcome::recovery(&theme, cx) {
+        if let Some(recovery) = recovery {
             return root
                 .child(self.window_bar(&theme, None, None))
                 .child(recovery);
@@ -1997,11 +2001,14 @@ impl Render for Shell {
             .search
             .as_ref()
             .map(|(screen, _)| div().absolute().inset_0().child(screen.clone()));
-        let root = if shell_less {
+        let root = if starting {
+            root.child(self.window_bar(&theme, None, None))
+                .child(content)
+        } else if shell_less {
             root.child(self.window_bar(&theme, None, None))
                 .child(div().flex_1().min_h_0().w_full().child(content))
         } else {
-            root.child(titlebar)
+            root.child(self.render_titlebar(&theme, cx))
                 .child(content)
                 .children(sheet)
                 .children(search)
@@ -2050,9 +2057,25 @@ pub fn render_placeholder(
 }
 
 /// The app's own server is not there yet, or could not start.
-fn render_waiting(waiting: Waiting, theme: &Theme) -> AnyElement {
-    let empty = match waiting {
-        Waiting::Starting(message) => Empty::new("own-server").title(message),
+fn render_waiting(waiting: Waiting, theme: &Theme, cx: &App) -> AnyElement {
+    let content = match waiting {
+        Waiting::Starting(message) => v_flex()
+            .w_full()
+            .items_center()
+            .gap_5()
+            .px_6()
+            .child(wordmark::mark().size(px(168.)))
+            .child(wordmark::wordmark(cx))
+            .child(
+                div()
+                    .w_full()
+                    .max_w(px(640.))
+                    .text_center()
+                    .text_sm()
+                    .text_color(theme.colors.muted_foreground)
+                    .child(message),
+            )
+            .into_any_element(),
         Waiting::Failed(reason) => Empty::new("own-server")
             .title(own_server::FAILED)
             .description(reason)
@@ -2061,7 +2084,8 @@ fn render_waiting(waiting: Waiting, theme: &Theme) -> AnyElement {
                     .label(own_server::RETRY)
                     .size(ButtonSize::Sm)
                     .on_click(|_, _, cx| own_server::retry(cx)),
-            ),
+            )
+            .into_any_element(),
     };
     v_flex()
         .flex_1()
@@ -2070,7 +2094,7 @@ fn render_waiting(waiting: Waiting, theme: &Theme) -> AnyElement {
         .items_center()
         .justify_center()
         .bg(theme.colors.background)
-        .child(empty)
+        .child(content)
         .into_any_element()
 }
 

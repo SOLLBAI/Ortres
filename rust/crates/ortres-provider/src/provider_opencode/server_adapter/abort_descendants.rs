@@ -279,6 +279,8 @@ pub struct OpenCodeSessionTimeouts {
     pub mcp_status: Duration,
     /// Between two reads of an unknown admission status.
     pub admission_retry: Duration,
+    /// How long an idle session has to start on a prompt that waits in its queue.
+    pub queued_prompt: Duration,
     /// The first pause before a request of a still unknown session is routed again; it doubles.
     pub route_retry: Duration,
 }
@@ -291,6 +293,7 @@ impl Default for OpenCodeSessionTimeouts {
             close: Duration::from_secs(1),
             mcp_status: Duration::from_secs(1),
             admission_retry: Duration::from_millis(250),
+            queued_prompt: Duration::from_secs(5),
             route_retry: Duration::from_millis(200),
         }
     }
@@ -584,6 +587,8 @@ impl NewOpenCodeTurn {
                 provider_turn: self.provider_turn,
                 native_user_message_id: self.native_user_message_id,
                 admission_message_id: self.admission_message_id,
+                answered_prompt_ids: HashSet::new(),
+                prompt_holds: 0,
                 prior_wake_prompt_ids: HashSet::new(),
                 prior_wake_settled: None,
                 interrupted: false,

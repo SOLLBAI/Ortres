@@ -6,6 +6,8 @@
 
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{ErrorKind, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use ortres_fs::metadata::{is_within_root, namespaced_path};
@@ -86,29 +88,6 @@ fn is_in_git_folder(absolute_path: &str) -> Option<bool> {
     }
 }
 
-/// `O_NOFOLLOW`: a link swapped in after the check is not followed.
-#[cfg(unix)]
-fn no_follow(options: &mut OpenOptions) -> Option<()> {
-    use std::os::unix::fs::OpenOptionsExt;
-    let flag = if cfg!(target_os = "macos") {
-        0x100
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        0x20000
-    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-        0x8000
-    } else {
-        return None;
-    };
-    options.custom_flags(flag);
-    Some(())
-}
-
-/// Windows has no `O_NOFOLLOW`, in Node either.
-#[cfg(not(unix))]
-fn no_follow(_options: &mut OpenOptions) -> Option<()> {
-    Some(())
-}
-
 /// Node's `CREATE_ALWAYS` open fails on a hidden or system file.
 #[cfg(windows)]
 fn node_can_overwrite(metadata: &Metadata) -> bool {
@@ -120,6 +99,77 @@ fn node_can_overwrite(metadata: &Metadata) -> bool {
 #[cfg(not(windows))]
 fn node_can_overwrite(_metadata: &Metadata) -> bool {
     true
+}
+
+static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn create_temp_file(folder: &Path) -> std::io::Result<(PathBuf, File)> {
+    loop {
+        let name = format!(
+            ".ortres-write-{}-{}.tmp",
+            std::process::id(),
+            TEMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed)
+        );
+        let path = folder.join(name);
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// A failed write or sync removes the temp file before the target is touched, so the old contents
+/// remain; the rename replaces the target in one step and keeps its permissions.
+fn replace_file(
+    file_path: &Path,
+    existing: Option<&Metadata>,
+    write: impl FnOnce(&mut File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let folder = file_path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("no parent folder"))?;
+    let (temp_path, mut file) = create_temp_file(folder)?;
+    let written: std::io::Result<()> = (|| {
+        write(&mut file)?;
+        if let Some(metadata) = existing {
+            #[cfg(unix)]
+            let permissions = {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::Permissions::from_mode(metadata.permissions().mode() & 0o7777)
+            };
+            #[cfg(not(unix))]
+            let permissions = metadata.permissions();
+            file.set_permissions(permissions)?;
+        }
+        file.sync_all()
+    })();
+    drop(file);
+    if let Err(error) = written {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(error);
+    }
+    if existing.is_none() {
+        match std::fs::symlink_metadata(file_path) {
+            Ok(_) => {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(std::io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    "file appeared while it was being created",
+                ));
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(error) => {
+                let _ = std::fs::remove_file(&temp_path);
+                return Err(error);
+            }
+        }
+    }
+    if let Err(error) = std::fs::rename(&temp_path, file_path) {
+        let _ = std::fs::remove_file(&temp_path);
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn starts_with_utf8_bom(path: &std::path::Path) -> bool {
@@ -190,11 +240,18 @@ pub fn write(payload: &Value) -> Result<Written, WriteFailure> {
         return Err(WriteFailure::ResolvesOutsideWorkspace);
     }
     let file_path = namespaced_path(&real);
-    let created = match std::fs::symlink_metadata(&file_path) {
-        Ok(metadata) if metadata.is_file() && node_can_overwrite(&metadata) => false,
-        Err(error) if error.kind() == ErrorKind::NotFound => true,
+    let existing = match std::fs::symlink_metadata(&file_path) {
+        Ok(metadata)
+            if metadata.is_file()
+                && node_can_overwrite(&metadata)
+                && !metadata.permissions().readonly() =>
+        {
+            Some(metadata)
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => None,
         _ => return Err(failed("write-file")),
     };
+    let created = existing.is_none();
     // `readFile` decodes the BOM away, so an editor save would otherwise drop it from the file.
     let keeps_bom = !created && !contents.starts_with(UTF8_BOM) && starts_with_utf8_bom(&file_path);
     let mut bytes = Vec::with_capacity(contents.len() + UTF8_BOM.len());
@@ -203,19 +260,11 @@ pub fn write(payload: &Value) -> Result<Written, WriteFailure> {
     }
     bytes.extend_from_slice(contents.as_bytes());
 
-    let mut options = OpenOptions::new();
-    options.write(true);
     if created {
         std::fs::create_dir_all(namespaced_path(dirname(&real)))
             .map_err(|_| failed("make-directory"))?;
-        options.create_new(true);
-    } else {
-        options.truncate(true);
     }
-    no_follow(&mut options).ok_or(failed("write-file"))?;
-    options
-        .open(&file_path)
-        .and_then(|mut file| file.write_all(&bytes))
+    replace_file(&file_path, existing.as_ref(), |file| file.write_all(&bytes))
         .map_err(|_| failed("write-file"))?;
     Ok(Written {
         relative_path: target.relative_path,
@@ -443,6 +492,45 @@ mod tests {
             read(outside.path().join("existing.md")).as_deref(),
             Some("outside\n")
         );
+        assert_eq!(
+            std::fs::read_link(dir.path().join("README.md")).expect("link"),
+            Path::new("docs/README.md")
+        );
+    }
+
+    #[test]
+    fn keeps_the_old_contents_when_a_write_fails() {
+        let (dir, _root) = workspace(&[("notes.txt", "old\n")]);
+        let path = dir.path().join("notes.txt");
+        let existing = std::fs::symlink_metadata(&path).expect("metadata");
+        let failed = replace_file(&path, Some(&existing), |file| {
+            file.write_all(b"partial")?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(failed.is_err());
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "old\n");
+        let entries: Vec<_> = std::fs::read_dir(dir.path())
+            .expect("read_dir")
+            .map(|entry| entry.expect("entry").file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from("notes.txt")]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_the_mode_of_a_replaced_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, root) = workspace(&[("script.sh", "old\n")]);
+        let path = dir.path().join("script.sh");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o751)).expect("chmod");
+        assert!(save(&root, "script.sh", "new\n").is_some());
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "new\n");
+        let mode = std::fs::metadata(&path)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o751);
     }
 
     #[tokio::test]

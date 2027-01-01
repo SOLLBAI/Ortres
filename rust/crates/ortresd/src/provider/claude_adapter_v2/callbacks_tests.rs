@@ -231,21 +231,106 @@ async fn a_session_grant_answers_a_repeated_prompt() {
     assert_eq!(harness.answer_to("sdk-3"), None);
 }
 
-// 8303 "cancels URL and value forms without a card"
+// 8303 "cancels URL forms without a card"
 #[tokio::test(start_paused = true)]
-async fn url_and_value_forms_are_cancelled_without_a_card() {
+async fn url_forms_are_cancelled_without_a_card() {
     let harness = elicitation_turn().await;
     let url = json!({ "mode": "url", "url": "https://example.com/auth" });
     harness.ask("sdk-0", with(approval_only(), url)).await;
-    let value = json!({ "requested_schema": {
-        "properties": { "reason": { "type": "string" } },
-        "required": ["reason"],
-    } });
-    harness.ask("sdk-1", with(approval_only(), value)).await;
-    for id in ["sdk-0", "sdk-1"] {
-        assert_eq!(harness.answer_to(id), Some(json!({ "action": "cancel" })));
-    }
+    assert_eq!(
+        harness.answer_to("sdk-0"),
+        Some(json!({ "action": "cancel" }))
+    );
     assert!(harness.cards().is_empty());
+}
+
+// A form with a required choice is asked as a question card and returns the picked choice.
+#[tokio::test(start_paused = true)]
+async fn a_required_choice_form_is_asked_as_a_question_card() {
+    let harness = elicitation_turn().await;
+    let request = form(
+        json!({
+            "color": {
+                "type": "string",
+                "title": "Color",
+                "description": "Which color?",
+                "enum": ["red", "green"],
+            },
+        }),
+        Some(&["color"]),
+    );
+    harness.ask("sdk-0", request).await;
+    let card = harness.open_card();
+    assert_eq!(card["kind"], "user_input");
+    let item = harness.items("user_input_request").pop().unwrap();
+    assert_eq!(item["questions"][0]["id"], "color");
+    assert_eq!(item["questions"][0]["options"][0]["value"], "red");
+    assert_eq!(item["questions"][0]["options"][1]["label"], "green");
+    assert_eq!(item["questions"][0]["allowCustomAnswer"], false);
+    harness
+        .respond(&card, json!({ "answers": { "color": "green" } }))
+        .await
+        .unwrap();
+    assert_eq!(
+        harness.answer_to("sdk-0"),
+        accepted(json!({ "color": "green" }))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn form_text_and_boolean_fields_map_to_questions() {
+    let harness = elicitation_turn().await;
+    let request = form(
+        json!({
+            "reason": { "type": "string", "title": "Reason", "description": "Why?" },
+            "confirm": { "type": "boolean", "title": "Confirm", "description": "Proceed?" },
+        }),
+        Some(&["confirm"]),
+    );
+    harness.ask("sdk-0", request).await;
+    let card = harness.open_card();
+    let item = harness.items("user_input_request").pop().unwrap();
+    let questions = item["questions"].as_array().unwrap();
+    let reason = questions
+        .iter()
+        .find(|question| question["id"] == "reason")
+        .unwrap();
+    let confirm = questions
+        .iter()
+        .find(|question| question["id"] == "confirm")
+        .unwrap();
+    assert_eq!(reason["options"], json!([]));
+    assert_eq!(reason["required"], false);
+    assert_eq!(confirm["options"][0]["label"], "true");
+    assert_eq!(confirm["options"][1]["value"], "false");
+    harness
+        .respond(
+            &card,
+            json!({ "answers": { "reason": "because", "confirm": "true" } }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        harness.answer_to("sdk-0"),
+        accepted(json!({ "reason": "because", "confirm": true }))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn dismissing_an_elicitation_form_cancels_it() {
+    let harness = elicitation_turn().await;
+    let request = form(
+        json!({ "reason": { "type": "string", "title": "Reason" } }),
+        Some(&["reason"]),
+    );
+    harness.ask("sdk-0", request).await;
+    let card = harness.open_card();
+    assert_eq!(card["kind"], "user_input");
+    harness.respond(&card, json!({})).await.unwrap();
+    assert_eq!(
+        harness.answer_to("sdk-0"),
+        Some(json!({ "action": "cancel" }))
+    );
 }
 
 // 13180 of the adapter: no turn is active to show the card in.

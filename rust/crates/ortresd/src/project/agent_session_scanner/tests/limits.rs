@@ -776,6 +776,17 @@ async fn imports_long_claude_tool_history_with_metadata_from_discarded_records()
     push_line(
         &mut contents,
         record(json!({
+            "type": "attachment",
+            "attachment": {
+                "type": "queued_command",
+                "prompt": "Sent mid-turn",
+                "commandMode": "prompt",
+            },
+        })),
+    );
+    push_line(
+        &mut contents,
+        record(json!({
             "type": "assistant",
             "message": {
                 "role": "assistant",
@@ -820,6 +831,83 @@ async fn imports_long_claude_tool_history_with_metadata_from_discarded_records()
             ("user", "First prompt"),
             ("assistant", "First reply"),
             ("user", "Latest prompt"),
+            ("user", "Sent mid-turn"),
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn imports_a_claude_prompt_sent_while_claude_was_working() {
+    let host = empty_host().await;
+    let workspace = workspace(&host, "workspace");
+    let mut contents = String::new();
+    push_line(
+        &mut contents,
+        json!({
+            "type": "user",
+            "sessionId": "mid-turn",
+            "cwd": workspace,
+            "message": { "role": "user", "content": "Run the tests" },
+        }),
+    );
+    push_line(
+        &mut contents,
+        json!({
+            "type": "attachment",
+            "sessionId": "mid-turn",
+            "attachment": {
+                "type": "queued_command",
+                "prompt": "Also fix the lint errors",
+                "commandMode": "prompt",
+            },
+        }),
+    );
+    push_line(
+        &mut contents,
+        json!({
+            "type": "attachment",
+            "sessionId": "mid-turn",
+            "attachment": {
+                "type": "queued_command",
+                "prompt": "<task-notification>done</task-notification>",
+                "commandMode": "task-notification",
+            },
+        }),
+    );
+    push_line(
+        &mut contents,
+        json!({
+            "type": "assistant",
+            "sessionId": "mid-turn",
+            "message": {
+                "role": "assistant",
+                "model": "claude-sonnet-5",
+                "content": [{ "type": "text", "text": "Tests pass and lint is fixed" }],
+            },
+        }),
+    );
+    write_transcript(
+        &host,
+        ".claude/projects/-slug/mid-turn.jsonl",
+        &contents,
+        NOW_MS,
+    );
+
+    let outcomes = recent(&host, &workspace, Vec::new()).await;
+    let [AgentSessionRecentThread::Importable { thread, .. }] = outcomes.as_slice() else {
+        panic!("{outcomes:?}");
+    };
+    let messages: Vec<_> = thread
+        .messages
+        .iter()
+        .map(|message| (message.role.as_str(), message.text.as_str()))
+        .collect();
+    assert_eq!(
+        messages,
+        vec![
+            ("user", "Run the tests"),
+            ("user", "Also fix the lint errors"),
+            ("assistant", "Tests pass and lint is fixed"),
         ]
     );
 }
