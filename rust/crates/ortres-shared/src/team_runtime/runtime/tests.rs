@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
-use super::super::state::{State, iso, millis, parse};
+use super::super::state::{State, Task, iso, millis, parse};
 use super::super::turn::{Item, Run, Said, View};
 use super::{Call, CallError, Effect, Facts, Notice, Place, Runtime, Session, StartTurn};
 
@@ -600,6 +600,141 @@ fn a_session_that_does_not_start_fails_its_request_and_retry_runs_it_again() {
     server.run();
     assert_eq!(server.turns.len(), 1);
     assert!(server.turns[0].text.contains("Fix the login"));
+}
+
+/// The team decides alone, and Mia has handed #12 to Leo.
+fn handed_out() -> (Server, Runtime) {
+    let mut doc = team();
+    doc["groups"][0]["decidePolicy"] = json!("decide");
+    let mut server = Server::new(doc);
+    let app = server.open();
+    app.say("shop", "mia", "Fix the issues", server.now);
+    server.run();
+    server.end("mia", "completed", "", &["@Leo: #12 Fix the login"]);
+    (server, app)
+}
+
+fn refuse_as_busy(server: &mut Server, agent: &str) {
+    let thread = server.turn_of(0, agent).thread_id;
+    let view = server.threads.get_mut(&thread).unwrap();
+    let run = view.runs.last().unwrap().id.clone();
+    view.turn_items.push(Item {
+        run_id: Some(run),
+        kind: "error".into(),
+        status: "failed".into(),
+        failure: json!({ "class": "usage_limit", "message": "Too many requests." }),
+        ..Item::default()
+    });
+    server.end(agent, "failed", "", &[]);
+}
+
+fn latest_status(app: &Runtime, agent: &str) -> String {
+    app.read(|state| state.latest_request(agent).unwrap().status.clone())
+}
+
+#[test]
+fn a_team_that_decides_alone_sits_a_busy_provider_out_before_it_hands_the_work_on() {
+    let (mut server, app) = handed_out();
+    for _ in 0..8 {
+        refuse_as_busy(&mut server, "leo");
+        assert_eq!(latest_status(&app, "leo"), "running");
+        assert!(!app.read(|state| state.is_busy("mia")));
+        let turns = server.turns.len();
+        while server.turns.len() == turns {
+            server.wait(5_000);
+        }
+        let thread = server.turn_of(0, "leo").thread_id;
+        server.show(&thread);
+    }
+    refuse_as_busy(&mut server, "leo");
+    assert_eq!(latest_status(&app, "leo"), "failed");
+    assert!(app.read(|state| state.is_busy("mia")));
+    // The same work goes to Ana on the same card, no deeper than before.
+    server.end("mia", "completed", "", &["@Ana: #12 Fix the login"]);
+    let (leo, ana) = app.read(|state| {
+        let task = |agent: &str| {
+            let mut tasks = state.tasks.iter();
+            let task = tasks.rfind(|task| task.agent_id == agent && task.assigned_by.is_some());
+            task.cloned().unwrap()
+        };
+        (task("leo"), task("ana"))
+    });
+    assert!(leo.card.is_some());
+    assert_eq!((ana.card, ana.depth), (leo.card, leo.depth));
+}
+
+#[test]
+fn stop_ends_a_member_that_only_waits_for_its_provider_and_retry_starts_it_again() {
+    let (mut server, app) = handed_out();
+    refuse_as_busy(&mut server, "leo");
+    let turns = server.turns.len();
+    let id = app.read(|state| state.latest_request("leo").unwrap().id.clone());
+    app.stop(&id, server.now);
+    server.run();
+    assert_eq!(latest_status(&app, "leo"), "stopped");
+    server.wait(1_200_000);
+    assert_eq!(server.turns.len(), turns);
+    app.retry(&id, server.now);
+    server.run();
+    assert_eq!(latest_status(&app, "leo"), "running");
+    assert!(server.turn_of(0, "leo").text.contains("Fix the login"));
+}
+
+#[test]
+fn a_retry_the_server_cannot_take_says_so_and_can_be_pressed_again() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    server.refuses_turns = true;
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.refuses_turns = false;
+    let id = app.read(|state| state.group_requests[0].id.clone());
+    server.offline = true;
+    app.retry(&id, server.now);
+    server.run();
+    assert!(server.turns.is_empty());
+    let note = "@Mia was not started again: The connection closed. Press Retry once that is fixed.";
+    assert!(app.read(|state| told(state).iter().any(|line| line == note)));
+    server.offline = false;
+    app.retry(&id, server.now);
+    server.run();
+    assert_eq!(server.turns.len(), 1);
+}
+
+#[test]
+fn the_user_sends_a_planned_task_to_its_member_once() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    // As an approved plan leaves it: for Leo, outside the queue.
+    app.edit(server.now, |state| {
+        state.tasks.push(Task {
+            id: "plan-1".into(),
+            agent_id: "leo".into(),
+            title: "Draw the login form".into(),
+            status: "queued".into(),
+            progress: json!(0),
+            started_at: iso(START),
+            assigned_by: Some("mia".into()),
+            depth: Some(0),
+            ..Task::default()
+        });
+    });
+    server.run();
+    app.send_task("plan-1", server.now);
+    app.send_task("plan-1", server.now);
+    server.run();
+    app.send_task("plan-1", server.now);
+    server.run();
+    assert_eq!(server.turns.len(), 1);
+    assert!(
+        server
+            .turn_of(0, "leo")
+            .text
+            .contains("Draw the login form")
+    );
+    server.end("leo", "completed", "Drawn.", &[]);
+    let status = app.read(|state| state.task("plan-1").unwrap().status.clone());
+    assert_eq!(status, "completed");
 }
 
 #[test]

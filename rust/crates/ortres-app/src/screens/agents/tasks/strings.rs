@@ -55,6 +55,8 @@ pub const WORD_FAILED: &str = "failed";
 pub const WORD_DONE: &str = "done";
 
 pub const ACTIONS_FOR: &str = "Actions for {title}";
+pub const SEND: &str = "Send";
+pub const SEND_TASK_TO: &str = "Send this task to {name}";
 pub const SEND_NOW_TO: &str = "Send now to";
 pub const NO_MEMBERS: &str = "No members yet";
 pub const WHO_MAY_TAKE: &str = "Who may take it";

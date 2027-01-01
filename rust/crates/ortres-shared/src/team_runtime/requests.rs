@@ -215,13 +215,31 @@ pub fn resumable_task<'a>(state: &'a State, agent_id: &str, message: &str) -> Op
         .then_some(latest)
 }
 
-/// `failedRequestForAgent`: a member's most recent request when it failed.
+/// Whether Retry can run a request again: it failed, or the user stopped its task and nobody has
+/// gone on with that since.
+pub fn may_retry(state: &State, request: &Request) -> bool {
+    match request.status.as_str() {
+        "failed" => true,
+        "stopped" => state.handoff_of(request).is_some_and(|task| {
+            task.status == "stopped"
+                && !task.returned
+                && !task.cancelled
+                && !state
+                    .tasks
+                    .iter()
+                    .any(|other| other.supersedes.as_ref() == Some(&task.id))
+        }),
+        _ => false,
+    }
+}
+
+/// `failedRequestForAgent`: a member's most recent request when Retry can run it again.
 pub fn failed_request_of<'a>(state: &'a State, agent_id: &str) -> Option<&'a Request> {
     state
         .group_requests
         .iter()
         .rfind(|request| request.agent_id == agent_id)
-        .filter(|request| request.status == "failed")
+        .filter(|request| may_retry(state, request))
 }
 
 /// A turn held back because its agent was busy, sent once that agent's run ends.

@@ -63,7 +63,21 @@ pub fn failed_request<'a>(doc: &'a Value, agent_id: &str) -> Option<&'a str> {
     list(doc, "groupRequests")
         .iter()
         .rfind(|request| text(request, "agentId") == agent_id)
-        .filter(|request| text(request, "status") == "failed")
+        .filter(|request| match text(request, "status") {
+            "failed" => true,
+            // One the user stopped, as long as nobody has gone on with its task.
+            "stopped" => some_text(request, "handoffTaskId").is_some_and(|id| {
+                let tasks = list(doc, "tasks");
+                document::by_id(tasks, id).is_some_and(|task| {
+                    text(task, "status") == "stopped"
+                        && !flag(task, "returned")
+                        && !flag(task, "cancelled")
+                }) && !tasks
+                    .iter()
+                    .any(|task| some_text(task, "supersedes") == Some(id))
+            }),
+            _ => false,
+        })
         .map(|request| text(request, "id"))
 }
 

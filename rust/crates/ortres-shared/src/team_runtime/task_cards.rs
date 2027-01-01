@@ -1,11 +1,11 @@
 //! The board cards of a team's tasks (`taskCards.ts`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::state::{Card, State, Task};
 use super::task_queue::work_so_far_text;
 use crate::js_text::{is_js_space, js_trim};
-use crate::team_work::{self, CardTask, card_reference};
+use crate::team_work::{self, CardTask, card_reference, primary_issue_reference};
 
 impl CardTask for Task {
     fn title(&self) -> &str {
@@ -206,6 +206,28 @@ fn joined(parts: [&str; 3]) -> String {
     parts.join("\n\n")
 }
 
+/// The one card about the issue a hand-off names first, when nobody is on that card: the same work
+/// handed out again without its card number stays on its card instead of making another.
+fn card_of_issue(state: &State, task: &Task, group_id: &str) -> Option<u64> {
+    let issue = primary_issue_reference(&task.title)?;
+    let mut newest: BTreeMap<u64, &Task> = BTreeMap::new();
+    for other in &state.tasks {
+        let about = primary_issue_reference(&card_text(other));
+        if task_group(state, other) == Some(group_id)
+            && other.assigned_by.is_some()
+            && about.as_ref() == Some(&issue)
+            && let Some(card) = other.card
+        {
+            newest.insert(card, other);
+        }
+    }
+    let mut free = newest.iter().filter(|(_, last)| {
+        last.waits_in_queue() || matches!(last.status.as_str(), "stopped" | "failed")
+    });
+    let card = free.next().map(|(card, _)| *card)?;
+    free.next().is_none().then_some(card)
+}
+
 /// `takePoolCards`: hand-offs that name a card nobody is on take it. A waiting card leaves the
 /// pool, and one whose member stopped or failed is taken over with the work so far. Returns each
 /// waiting task that left, with the hand-off that took its place.
@@ -216,7 +238,8 @@ pub fn take_pool_cards(
 ) -> HashMap<String, String> {
     let mut taken = HashMap::new();
     for task in assigned {
-        let Some(number) = card_reference(&task.title) else {
+        let named = card_reference(&task.title);
+        let Some(number) = named.or_else(|| card_of_issue(state, task, group_id)) else {
             continue;
         };
         let entry = state.tasks.iter().find(|candidate| {

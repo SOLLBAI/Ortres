@@ -24,7 +24,7 @@ use super::turn::{Mark, QueueOp, Send};
 use super::words::msg;
 use super::workflow::{Harness, apply_mermaid};
 use crate::js_text::{js_trim, js_trim_end};
-use crate::team_work::{find_team_message_by_ref, same_team_work, team_send_lines};
+use crate::team_work::{card_reference, find_team_message_by_ref, same_team_work, team_send_lines};
 use crate::team_workflow::{extract_mermaid_block, parse_workflow_mermaid};
 
 /// What an asker that already heard of a held stop hears when the user dismisses it.
@@ -614,12 +614,17 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
         })
         .collect();
     let taken_from_pool = take_pool_cards(state, &mut assigned, &request.group_id);
-    // The first task a take-over turn hands out counts as that take-over's work.
-    if let (Some(takeover), Some(first)) = (
-        open_takeover(&state.tasks, &request.agent_id),
-        assigned.first_mut(),
-    ) {
-        first.supersedes = Some(takeover.id.clone());
+    // What a take-over turn hands out counts as its work: the task on its card, else the first one
+    // that is on no other card.
+    if let Some(takeover) = open_takeover(&state.tasks, &request.agent_id) {
+        let card_of = |task: &Task| task.card.or_else(|| card_reference(&task.title));
+        let own = assigned
+            .iter()
+            .position(|task| takeover.card.is_some() && card_of(task) == takeover.card)
+            .or_else(|| assigned.iter().position(|task| card_of(task).is_none()));
+        if let Some(own) = own {
+            assigned[own].supersedes = Some(takeover.id.clone());
+        }
     }
 
     let log = state.log(&request.group_id);

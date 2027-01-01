@@ -63,6 +63,21 @@ fn deleting_a_team_can_be_undone() {
 }
 
 #[test]
+fn a_team_whose_name_was_taken_comes_back_under_another() {
+    let mut doc = doc();
+    edits::delete_group(&mut doc, "team-shop", false);
+    assert_eq!(edits::restored_name(&doc, "team-shop"), None);
+    let mut other = document::group(&doc, "team-shop").unwrap().clone();
+    other["id"] = json!("team-new");
+    other.as_object_mut().unwrap().remove("deletedAt");
+    let name = text(&other, "name").to_owned();
+    doc["groups"].as_array_mut().unwrap().push(other);
+    edits::restore_group(&mut doc, "team-shop");
+    let back = document::group(&doc, "team-shop").unwrap();
+    assert_eq!(text(back, "name"), format!("{name} (restored)"));
+}
+
+#[test]
 fn a_manager_stays_in_its_team_and_others_can_leave() {
     let mut doc = doc();
     // Members stay while the team works.

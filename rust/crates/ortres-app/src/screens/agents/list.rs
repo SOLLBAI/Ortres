@@ -130,10 +130,10 @@ impl AgentsPage {
             .any(asks)
             || rows::agent_sessions(workspace, row).into_iter().any(asks);
         let waiting = proposes || asking;
-        let failed = row
-            .sessions
-            .iter()
-            .any(|session| session.status == document::Status::Failed);
+        let has = |status| row.sessions.iter().any(|session| session.status == status);
+        // While others in the team still work, its manager deals with a member that failed.
+        let failed =
+            has(document::Status::Failed) && !(row.is_team && has(document::Status::Running));
         (waiting, waiting || failed)
     }
 
@@ -908,8 +908,7 @@ impl AgentsPage {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let id = id.clone();
                                     this.workspace.update(cx, |workspace, cx| {
-                                        workspace
-                                            .edit(move |doc| edits::restore_group(doc, &id), cx);
+                                        workspace.restore_team(&id, cx);
                                     });
                                 })),
                         )

@@ -8,7 +8,7 @@ use super::board::{Card, board, split_issue};
 use super::proposals::changes;
 use super::*;
 use crate::screens::agents::workspace::board_edits;
-use crate::screens::agents::workspace::document::{by_id, list, text};
+use crate::screens::agents::workspace::document::{by_id, group, list, text};
 use crate::screens::agents::workspace::queue::{Wait, op, waits};
 use crate::screens::agents::{recorded, recorded_workspace};
 
@@ -74,6 +74,58 @@ fn cards_stand_where_their_work_does() {
     assert_eq!(stopped.status_word, Some("blocked"));
     assert!(stopped.can_complete && stopped.can_return);
     assert_eq!(stopped.can_remove, Some(8));
+}
+
+#[test]
+fn a_failed_card_waits_for_the_user_only_when_the_manager_does_not_look_after_it() {
+    let mut doc = doc();
+    let manager = text(group(&doc, TEAM).unwrap(), "deputyId").to_owned();
+    for item in doc["tasks"].as_array_mut().unwrap() {
+        if text(item, "id") == "t1" {
+            item["status"] = json!("failed");
+        }
+    }
+    let failed = json!({
+        "id": "r1", "agentId": "leo", "groupId": TEAM, "status": "failed", "handoffTaskId": "t1",
+    });
+    doc["groupRequests"] = json!([failed]);
+    let title = "Add the order total endpoint";
+    assert!(titles(&read(&doc), Stage::NeedsYou).contains(&title));
+    doc["groupRequests"] = json!([failed, {
+        "id": "r2", "agentId": manager, "groupId": TEAM, "status": "running",
+    }]);
+    assert!(titles(&read(&doc), Stage::Working).contains(&title));
+    for group in doc["groups"].as_array_mut().unwrap() {
+        group["decidePolicy"] = json!("ask");
+    }
+    assert!(titles(&read(&doc), Stage::NeedsYou).contains(&title));
+}
+
+#[test]
+fn a_planned_task_can_be_sent_while_its_member_is_free() {
+    let mut doc = doc();
+    doc["groupRequests"] = json!([]);
+    let item = doc["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|item| text(item, "id") == "t2")
+        .unwrap();
+    item["agentId"] = json!("leo");
+    assert!(!card(&doc, "t2").can_send);
+    let item = by_id(list(&doc, "tasks"), "t2").unwrap();
+    let mut planned = item.clone();
+    planned.as_object_mut().unwrap().remove("queue");
+    for item in doc["tasks"].as_array_mut().unwrap() {
+        if text(item, "id") == "t2" {
+            *item = planned.clone();
+        }
+    }
+    assert!(card(&doc, "t2").can_send);
+    doc["groupRequests"] = json!([{
+        "id": "r1", "agentId": "leo", "groupId": TEAM, "status": "running",
+    }]);
+    assert!(!card(&doc, "t2").can_send);
 }
 
 #[test]

@@ -8,8 +8,8 @@ use serde_json::Value;
 use super::strings as s;
 use crate::screens::agents::strings::with;
 use crate::screens::agents::workspace::cards::{
-    BoardCard, Stage, board_cards, board_tasks, card_number, is_waiting_in_queue, rests_in_working,
-    team_tasks,
+    BoardCard, Stage, board_cards, board_tasks, card_number, is_looked_after, is_waiting_in_queue,
+    rests_in_working, task_group, team_tasks,
 };
 use crate::screens::agents::workspace::document::{
     agent, by_id, flag, group, list, manager_id, members, millis, some_text, text, texts,
@@ -81,6 +81,8 @@ pub struct Card {
     /// What the member wrote, folded: a heading, the text and the words that open it.
     pub answers: Vec<(Option<&'static str>, String, &'static str)>,
     pub queued: Option<Queued>,
+    /// A planned task that waits for the user to hand it to its member, who is free.
+    pub can_send: bool,
     pub can_complete: bool,
     pub can_return: bool,
     /// The number that takes the card off the board.
@@ -180,12 +182,22 @@ impl<'a> Reader<'a> {
         self.cards.get(&card_number(task, "card")?)
     }
 
+    fn is_at_work(&self, member: &str) -> bool {
+        list(self.doc, "groupRequests").iter().any(|request| {
+            text(request, "agentId") == member && text(request, "status") == "running"
+        })
+    }
+
+    fn is_looked_after(&self, task: &Value) -> bool {
+        task_group(self.doc, task).is_some_and(|group| is_looked_after(self.doc, group, task))
+    }
+
     fn stage(&self, task: &'a Value) -> Stage {
         let status = self.status(task);
         if status == "stopped" {
             let mut shown = task.clone();
             shown["status"] = "stopped".into();
-            if rests_in_working(&shown) {
+            if rests_in_working(&shown) || self.is_looked_after(task) {
                 return Stage::Working;
             }
             if !flag(task, "returned") {
@@ -199,6 +211,7 @@ impl<'a> Reader<'a> {
             "queued" => Stage::Todo,
             "running" => Stage::Working,
             "completed" => Stage::Done,
+            _ if self.is_looked_after(task) => Stage::Working,
             _ => Stage::NeedsYou,
         }
     }
@@ -355,6 +368,10 @@ impl<'a> Reader<'a> {
                 pool: texts(queue, "pool").into_iter().next(),
                 urgent,
             }),
+            can_send: self.can_edit
+                && status == "queued"
+                && !waiting
+                && owner.is_some_and(|owner| !self.is_at_work(text(owner, "id"))),
             can_complete: self.can_edit && matches!(status, "running" | "stopped"),
             can_return: self.can_edit
                 && !matches!(status, "completed" | "queued")

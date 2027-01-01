@@ -228,6 +228,10 @@ pub enum PageEvent {
     Done(String, String),
     /// Offer to stop this team, which cannot move while its members work.
     StopBeforeMove(String),
+    /// Say that this team came back under another name, which was taken meanwhile.
+    RestoredAs(String, String),
+    /// Open the window that changes this team's name.
+    RenameTeam(String),
 }
 
 impl EventEmitter<PageEvent> for Workspace {}
@@ -1043,6 +1047,24 @@ impl Workspace {
     /// `completeTeamTask`: marks a member's task as done and frees the member.
     pub fn complete_task(&mut self, id: &str, cx: &mut Context<Self>) {
         self.act(|teams, now| teams.complete_task(id, now), cx);
+    }
+
+    /// `sendTeamTask`: hands a planned task to its member.
+    pub fn send_task(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.act(|teams, now| teams.send_task(id, now), cx);
+    }
+
+    /// Takes back the deletion of a team (`undoTeam`).
+    pub fn restore_team(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.can_edit() {
+            return;
+        }
+        let renamed = edits::restored_name(&self.doc, id);
+        let team = id.to_owned();
+        self.edit(move |doc| edits::restore_group(doc, &team), cx);
+        if let Some(name) = renamed {
+            cx.emit(PageEvent::RestoredAs(id.to_owned(), name));
+        }
     }
 
     /// `returnTeamCard`: takes a card back to To do.

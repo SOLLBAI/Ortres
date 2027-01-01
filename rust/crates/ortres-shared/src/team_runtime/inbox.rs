@@ -51,16 +51,35 @@ pub fn next_step_members<'a>(state: &'a State, agent_id: &str, except: &[&str]) 
         .collect()
 }
 
+/// Whether work has changed hands as often as the team allows. One card is taken over only so often
+/// until the user writes again; its depth does not grow, so failures do not use up the hand-offs.
+fn is_passed_on_enough(state: &State, group: &Group, request: &Request) -> bool {
+    let limit = group.handoff_limit();
+    let Some(card) = state.handoff_of(request).and_then(|task| task.card) else {
+        return request.depth.unwrap_or(0) + 1 > limit;
+    };
+    let wrote_at = user_wrote_at(state, &request.group_id);
+    let taken = state.tasks.iter().filter(|task| {
+        task.takeover
+            && task.card == Some(card)
+            && task.started_at.as_str() >= wrote_at
+            && state
+                .members(&request.group_id)
+                .any(|agent| agent.id == task.agent_id)
+    });
+    u64::try_from(taken.count()).unwrap_or(u64::MAX) >= limit
+}
+
 /// `stoppedWorkTakenBy`: who picks up a member's work when it stops before finishing.
 pub fn stopped_work_taken_by<'a>(
     state: &'a State,
     group: &Group,
     request: &Request,
 ) -> Option<&'a Agent> {
-    // Work the user stopped stays stopped. A take-over is another hand-off, so it has the limit.
+    // Work the user stopped stays stopped.
     if request.stop_requested
         || !group.takes_over_stopped()
-        || request.depth.unwrap_or(0) + 1 > group.handoff_limit()
+        || is_passed_on_enough(state, group, request)
     {
         return None;
     }

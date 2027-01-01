@@ -15,7 +15,7 @@ use super::super::recovery::{
 };
 use super::super::requests::{
     DeferredTurn, Handoff, Prepared, StartRequest, fail_unstarted_task, forget_session,
-    mark_dispatched, prepared, resumable_task, start_request, stopped_task_ids,
+    mark_dispatched, may_retry, prepared, resumable_task, start_request, stopped_task_ids,
 };
 use super::super::sessions::{member_task_settled, needs_own_worktree, same_path};
 use super::super::settle::{Settle, settle_request};
@@ -100,14 +100,19 @@ struct Folder {
 
 impl Runtime {
     pub(super) async fn claim(&self, request_id: &str) -> bool {
+        self.try_claim(request_id).await.unwrap_or(false)
+    }
+
+    /// Whether this client has the request now, or why the server could not say.
+    pub(super) async fn try_claim(&self, request_id: &str) -> Result<bool, CallError> {
         let answer = self
             .call(Call::Claim {
                 request_id: request_id.into(),
             })
             .await;
-        let claimed = answer.is_ok_and(|answer| answer["claimed"] == true);
+        let claimed = answer.map(|answer| answer["claimed"] == true);
         let mut inner = self.0.borrow_mut();
-        if claimed {
+        if matches!(claimed, Ok(true)) {
             inner.mine.insert(request_id.into());
         } else {
             inner.mine.remove(request_id);
@@ -154,7 +159,7 @@ impl Runtime {
                     .filter(|request| {
                         request.agent_id == input.agent_id
                             && request.group_id == input.group_id
-                            && request.status == "failed"
+                            && may_retry(state, request)
                     })
                     .cloned()
             })?),
@@ -734,7 +739,8 @@ impl Runtime {
                     happened,
                 ),
                 supersedes_task_id: failed.map(|task| task.id.clone()),
-                depth: request.depth.unwrap_or(0) + 1,
+                // The asker's own place in the chain, so the next hand-off is as deep as this one.
+                depth: request.depth.unwrap_or(0).saturating_sub(1),
             };
             Some((turn, busy))
         });
@@ -801,9 +807,7 @@ impl Runtime {
             {
                 // The new turn is not on the server yet; without this it reads as lost.
                 runtime.0.borrow_mut().delivering.insert(request_id.clone());
-                let _ = runtime
-                    .sleep(&format!("continue {request_id}"), wait_ms)
-                    .await;
+                let _ = runtime.sleep(&continue_key(&request_id), wait_ms).await;
                 runtime.0.borrow_mut().delivering.remove(&request_id);
             }
             let compacts = step == RecoveryStep::Compact;
@@ -821,6 +825,11 @@ impl Runtime {
             }
         });
     }
+}
+
+/// The timer of a member that waits for its provider before it goes on.
+pub(super) fn continue_key(request_id: &str) -> String {
+    format!("continue {request_id}")
 }
 
 fn resumed_delivery(
