@@ -134,9 +134,15 @@ pub fn provider_runtime_mode(
     supported_runtime_modes: Option<&[RuntimeMode]>,
 ) -> RuntimeMode {
     match supported_runtime_modes {
-        Some(modes) if !modes.is_empty() && !modes.contains(&runtime_mode) => {
-            RuntimeMode::ApprovalRequired
-        }
+        Some(modes) if !modes.is_empty() && !modes.contains(&runtime_mode) => [
+            RuntimeMode::ApprovalRequired,
+            RuntimeMode::AutoAcceptEdits,
+            RuntimeMode::Auto,
+            RuntimeMode::FullAccess,
+        ]
+        .into_iter()
+        .find(|mode| modes.contains(mode))
+        .unwrap_or(RuntimeMode::ApprovalRequired),
         _ => runtime_mode,
     }
 }
