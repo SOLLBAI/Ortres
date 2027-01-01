@@ -372,6 +372,98 @@ fn a_message_is_handed_on_done_and_reported_to_the_manager() {
 }
 
 #[test]
+fn cards_made_and_handed_out_in_one_turn_go_out_and_the_chat_shows_the_message_once() {
+    let mut server = Server::new(team());
+    let app = server.open();
+    app.say("shop", "mia", "Fix both issues", server.now);
+    server.run();
+    let turn = server.turn_of(0, "mia");
+    let view = server.threads.get_mut(&turn.thread_id).unwrap();
+    let call = |tool: &str, input: Value, output: Value| Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: "completed".into(),
+        tool_name: tool.into(),
+        input,
+        output,
+        ..Item::default()
+    };
+    let message = "General rules: one branch each.\n\n@Leo: card #7 first\n@Ana: card #8 first";
+    let calls = [
+        call(
+            "team_queue_add",
+            json!({ "tasks": [
+                { "key": "a", "task": "The long words of issue A" },
+                { "key": "b", "task": "The long words of issue B" },
+                { "key": "c", "task": "The long words of issue C" },
+            ] }),
+            json!({ "message": "Cards #7 to #9. \"a\" is card #7." }),
+        ),
+        call(
+            "team_send",
+            json!({ "message": message, "tasks": [
+                { "card": 7, "to": "Leo" }, { "card": 8, "to": "Ana" },
+            ] }),
+            Value::Null,
+        ),
+    ];
+    view.turn_items.extend(calls);
+    server.end("mia", "completed", "Both are on it.", &[]);
+
+    let leo = server.turn_of(0, "leo").text;
+    assert!(leo.contains("The long words of issue A") && leo.contains("General rules"));
+    assert!(
+        server
+            .turn_of(0, "ana")
+            .text
+            .contains("The long words of issue B")
+    );
+    let state = server.saved();
+    let in_chat: Vec<&str> = state
+        .log("shop")
+        .iter()
+        .filter(|post| post.visibility.as_deref() != Some("session"))
+        .map(|post| post.text.as_str())
+        .collect();
+    let times = |words: &str| in_chat.iter().filter(|text| text.contains(words)).count();
+    assert_eq!(times("General rules"), 1);
+    assert_eq!(times("The long words"), 0);
+    assert_eq!(times("Not handed out"), 0);
+    assert!(in_chat.contains(&"@Leo card #7") && in_chat.contains(&"@Ana card #8"));
+
+    // A card handed out alone shows what was written with it, not the words of the card.
+    server.end("leo", "completed", "A is fixed.", &[]);
+    server.end("ana", "completed", "B is fixed.", &[]);
+    server.wait(60_000);
+    assert_eq!(server.turns.len(), 4);
+    let turn = server.turn_of(0, "mia");
+    let view = server.threads.get_mut(&turn.thread_id).unwrap();
+    view.turn_items.push(Item {
+        run_id: view.runs.last().map(|run| run.id.clone()),
+        kind: "dynamic_tool".into(),
+        status: "completed".into(),
+        tool_name: "team_send".into(),
+        input: json!({ "message": "This one next", "tasks": [{ "card": 9, "to": "Leo" }] }),
+        ..Item::default()
+    });
+    server.end("mia", "completed", "Leo goes on.", &[]);
+    assert!(
+        server
+            .turn_of(0, "leo")
+            .text
+            .contains("The long words of issue C")
+    );
+    server.wait(60_000);
+    let state = server.saved();
+    let chat: Vec<&str> = state
+        .log("shop")
+        .iter()
+        .map(|post| post.text.as_str())
+        .collect();
+    assert!(chat.contains(&"@Leo card #9: This one next"), "{chat:#?}");
+}
+
+#[test]
 fn two_apps_send_one_waiting_message_once() {
     let mut state = team();
     state["groups"][0]["replyDelaySeconds"] = json!(5);

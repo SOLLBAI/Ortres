@@ -166,6 +166,13 @@ fn begin(agent: &mut Agent, input: &StartRequest, at: &str) {
     }
 }
 
+/// What was written along with a card taken from To do. The card itself has its words on the board.
+fn without_card_words<'a>(task: &Task, text: &'a str) -> Option<&'a str> {
+    let words = format!("card #{}: {}\n\n", task.card?, task.card_text.as_ref()?);
+    text.strip_prefix(&words)
+        .filter(|rest| rest.starts_with("card #"))
+}
+
 /// The chat message a request opens with, or the waiting messages it sends together.
 fn post_opening(state: &mut State, input: &StartRequest, name: &str, at: &str) {
     if !input.batched_message_ids.is_empty() {
@@ -190,9 +197,10 @@ fn post_opening(state: &mut State, input: &StartRequest, name: &str, at: &str) {
         ..Message::default()
     };
     if let Some(handoff) = &input.handoff {
-        let shown = state
-            .task(&handoff.task_id)
-            .and_then(|task| task.chat_text.as_deref());
+        let task = state.task(&handoff.task_id);
+        let shown = task
+            .and_then(|task| task.chat_text.as_deref())
+            .or_else(|| without_card_words(task?, &input.text));
         message.role = "agent".into();
         message.text = format!("@{name} {}", shown.unwrap_or(&input.text));
         message.sender_id = Some(handoff.from_agent_id.clone());

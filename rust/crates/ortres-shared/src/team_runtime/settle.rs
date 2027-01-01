@@ -125,14 +125,14 @@ fn sent_work(
         let mut sent = team_send_lines(&send.message, &given, &team.roster());
         // A line for the manager is a report, not work.
         sent.tasks.retain(|line| !team.reach.is_report(&line.to));
-        for (at, (card, to)) in given.iter().enumerate() {
+        for (card, to) in &given {
             let card = queued.renumbered.get(card).unwrap_or(card);
             let own = sent
                 .card_lines
                 .iter()
                 .find(|line| plain_name(&line.to) == plain_name(to));
             let words = own.map_or(&send.message, |line| &line.task);
-            let alone = at == 0 && sent.tasks.is_empty();
+            let alone = given.len() == 1 && sent.tasks.is_empty();
             let given = Given {
                 to: (*to).to_owned(),
                 task: format!("card #{card}: {words}"),
@@ -157,8 +157,9 @@ fn sent_work(
                 ),
         });
         for (at, line) in sent.tasks.into_iter().enumerate() {
-            // The first hand-off shows the shared brief; the others only what is theirs.
-            let own = (at > 0 && !sent.brief.is_empty())
+            // The first hand-off shows the shared brief, unless the chat shows the whole message; the
+            // others only what is theirs.
+            let own = ((at > 0 || given.len() > 1) && !sent.brief.is_empty())
                 .then(|| line.task.strip_suffix(&sent.brief))
                 .flatten();
             lines.push(Given {
@@ -405,7 +406,8 @@ fn hand_out(
 }
 
 /// Whether every hand-off of the `team_send` at `index` went out, so the chat shows those messages
-/// instead of the call's own.
+/// instead of the call's own. A call for several cards is always shown itself: each of its
+/// hand-offs only names its card.
 fn shown_as_handoffs(handouts: &Handouts, team: &Team, index: usize) -> bool {
     let mut own = handouts
         .given
@@ -728,6 +730,7 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
             for_user &= !told;
             let hidden = told
                 || !for_user
+                    && send.tasks.len() < 2
                     && shown_as_handoffs(&handouts, &team, index)
                     && !team.reports_up(&send.message);
             Message {
