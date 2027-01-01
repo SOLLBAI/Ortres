@@ -262,6 +262,7 @@ fn repeat(call: &Value, ids: &[String]) -> (Value, Value) {
                 mark: mark.as_ref(),
                 unanswered: flag(&input["unanswered"]),
                 sends: &sends,
+                refused: &[],
                 queue_ops: &ops,
                 overstepped: flag(&input["overstepped"]),
                 harness: None,
