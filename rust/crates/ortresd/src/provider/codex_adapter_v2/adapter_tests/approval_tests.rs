@@ -133,6 +133,93 @@ async fn handles_mcp_access_approvals() {
     }
 }
 
+#[tokio::test]
+async fn asks_a_required_elicitation_choice_as_a_question_card() {
+    let prompt = "Pick a color.";
+    let payload = json!({
+        "threadId": THREAD,
+        "turnId": TURN,
+        "serverName": "palette",
+        "mode": "form",
+        "message": "Pick a color.",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "color": {
+                    "type": "string",
+                    "title": "Color",
+                    "description": "Which color?",
+                    "enum": ["red", "green"],
+                },
+            },
+            "required": ["color"],
+        },
+    });
+    let mut entries = preamble(THREAD, TURN, prompt);
+    entries.extend([
+        ask(0, "mcpServer/elicitation/request", payload),
+        reply(
+            0,
+            json!({ "action": "accept", "content": { "color": "green" } }),
+        ),
+        turn_completed(THREAD, TURN, "completed"),
+    ]);
+    let harness = Setup::new("mcp-choice-form", entries).start().await;
+    harness.run_turn("mcp-choice-form-attempt", prompt).await;
+    let request = harness.request(0).await;
+    assert_eq!(request["kind"], "user_input");
+    let item = turn_items(&harness.events(), "user_input_request")
+        .pop()
+        .unwrap();
+    assert_eq!(item["questions"][0]["id"], "color");
+    assert_eq!(item["questions"][0]["options"][0]["value"], "red");
+    assert_eq!(item["questions"][0]["options"][1]["label"], "green");
+    assert_eq!(item["questions"][0]["allowCustomAnswer"], false);
+    harness
+        .session
+        .respond_to_runtime_request(response(&request, None, Some(json!({ "color": "green" }))))
+        .await
+        .unwrap();
+    harness.await_terminals(1).await;
+    assert_eq!(harness.terminal_statuses(), ["completed"]);
+}
+
+#[tokio::test]
+async fn dismissing_an_elicitation_form_cancels_it() {
+    let prompt = "Why deploy?";
+    let payload = json!({
+        "threadId": THREAD,
+        "turnId": TURN,
+        "serverName": "deploys",
+        "mode": "form",
+        "message": "Why deploy?",
+        "requestedSchema": {
+            "type": "object",
+            "properties": {
+                "reason": { "type": "string", "title": "Reason", "description": "Why?" },
+            },
+            "required": ["reason"],
+        },
+    });
+    let mut entries = preamble(THREAD, TURN, prompt);
+    entries.extend([
+        ask(0, "mcpServer/elicitation/request", payload),
+        reply(0, json!({ "action": "cancel" })),
+        turn_completed(THREAD, TURN, "completed"),
+    ]);
+    let harness = Setup::new("mcp-dismissed-form", entries).start().await;
+    harness.run_turn("mcp-dismissed-form-attempt", prompt).await;
+    let request = harness.request(0).await;
+    assert_eq!(request["kind"], "user_input");
+    harness
+        .session
+        .respond_to_runtime_request(response(&request, None, None))
+        .await
+        .unwrap();
+    harness.await_terminals(1).await;
+    assert_eq!(harness.terminal_statuses(), ["completed"]);
+}
+
 // CodexAdapterV2.test.ts:2139
 #[tokio::test]
 async fn full_access_asks_only_about_managed_network_commands() {

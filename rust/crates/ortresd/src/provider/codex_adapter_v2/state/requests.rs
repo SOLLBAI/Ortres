@@ -32,6 +32,8 @@ pub(super) enum PendingRequest {
         decision: oneshot::Sender<ProviderApprovalDecision>,
     },
     UserInput(oneshot::Sender<Map<String, Value>>),
+    /// An MCP elicitation form; `None` when the card was dismissed.
+    Form(oneshot::Sender<Option<Map<String, Value>>>),
 }
 
 /// The input of `buildApprovalRequestArtifacts`.
@@ -259,18 +261,49 @@ impl State {
                 .enumerate()
                 .map(|(index, option)| {
                     let label = text_of(option, "label").unwrap_or_default();
-                    json!({
-                        "label": non_empty_text(Some(label), &format!("Option {}", index + 1)),
-                        "description": non_empty_text(text_of(option, "description"), label),
-                    })
+                    let mut out = Map::new();
+                    out.insert(
+                        "label".to_owned(),
+                        json!(non_empty_text(
+                            Some(label),
+                            &format!("Option {}", index + 1)
+                        )),
+                    );
+                    out.insert(
+                        "description".to_owned(),
+                        json!(non_empty_text(text_of(option, "description"), label)),
+                    );
+                    for field in ["value", "preview"] {
+                        if let Some(value) = text_of(option, field) {
+                            out.insert(field.to_owned(), json!(value));
+                        }
+                    }
+                    Value::Object(out)
                 })
                 .collect();
-            shown.push(json!({
-                "id": id,
-                "header": non_empty_text(text_of(question, "header"), "Question"),
-                "question": non_empty_text(text_of(question, "question"), "Choose an answer."),
-                "options": options,
-            }));
+            let mut out = Map::new();
+            out.insert("id".to_owned(), Value::String(id.clone()));
+            out.insert(
+                "header".to_owned(),
+                json!(non_empty_text(text_of(question, "header"), "Question")),
+            );
+            out.insert(
+                "question".to_owned(),
+                json!(non_empty_text(
+                    text_of(question, "question"),
+                    "Choose an answer."
+                )),
+            );
+            out.insert("options".to_owned(), Value::Array(options));
+            for field in ["multiSelect", "allowCustomAnswer", "required"] {
+                if let Some(value) = question.get(field).filter(|value| !value.is_null()) {
+                    out.insert(field.to_owned(), value.clone());
+                }
+            }
+            if let Some(initial) = text_of(question, "initialAnswer") {
+                out.insert("initialAnswer".to_owned(), json!(initial));
+            }
+            shown.push(Value::Object(out));
             native_ids.push((id, native_id.to_owned()));
         }
         let (ordinal, _) = turn.position(native_item_id, None);
@@ -333,6 +366,27 @@ impl State {
         Ok((request_id, native_ids, answer))
     }
 
+    /// Asks the questions of an MCP elicitation form; a dismissed card answers `None`.
+    pub fn request_form(
+        &mut self,
+        native_turn_id: &str,
+        native_item_id: &str,
+        native_request_id: &str,
+        questions: &[Value],
+    ) -> Result<(String, oneshot::Receiver<Option<Map<String, Value>>>), String> {
+        let (request_id, _) = self.emit_user_input_request(
+            native_turn_id,
+            native_item_id,
+            native_request_id,
+            questions,
+            false,
+        )?;
+        let (answers, answer) = oneshot::channel();
+        self.pending_requests
+            .insert(request_id.clone(), PendingRequest::Form(answers));
+        Ok((request_id, answer))
+    }
+
     pub fn forget_request(&mut self, request_id: &str) {
         self.pending_requests.remove(request_id);
     }
@@ -350,6 +404,7 @@ impl State {
                 .answers
                 .is_none()
                 .then(|| format!("Codex user input request {id} requires answers.")),
+            Some(PendingRequest::Form(_)) => None,
             Some(PendingRequest::Approval { kind, .. }) => input
                 .decision
                 .is_none()
@@ -364,6 +419,13 @@ impl State {
                 let given = match input.answers {
                     Some(Value::Object(given)) => given,
                     _ => Map::new(),
+                };
+                let _ = answers.send(given);
+            }
+            (Some(PendingRequest::Form(answers)), _) => {
+                let given = match input.answers {
+                    Some(Value::Object(given)) => Some(given),
+                    _ => None,
                 };
                 let _ = answers.send(given);
             }

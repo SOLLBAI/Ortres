@@ -84,13 +84,6 @@ impl SessionInner {
             }
             ClaudeCallback::Elicitation => {
                 let acceptance = claude_mcp_elicitation_acceptance(&call.request);
-                if acceptance.is_none() {
-                    tracing::warn!(
-                        server_name = call.request["mcp_server_name"].as_str(),
-                        mode = call.request["mode"].as_str(),
-                        "Cancelled an MCP elicitation the approval card cannot answer."
-                    );
-                }
                 self.ask(live, |runtime| {
                     runtime.handle_elicitation(&call.request_id, &call.request, acceptance)
                 })
