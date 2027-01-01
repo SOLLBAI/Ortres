@@ -1135,11 +1135,184 @@ fn is_arch_option(token: &str) -> bool {
     matches!(token, "-arm64" | "-arm64e" | "-i386" | "-x86_64")
 }
 
+fn only_chars_in(value: &str, allowed: &str) -> bool {
+    value.chars().all(|character| allowed.contains(character))
+}
+
+fn option_wrapper_option(wrapper: &str, option: &str) -> Option<bool> {
+    match wrapper {
+        "stdbuf" => {
+            if matches!(
+                option,
+                "-i" | "-o" | "-e" | "--input" | "--output" | "--error"
+            ) {
+                return Some(true);
+            }
+            if ["--input=", "--output=", "--error="].iter().any(|prefix| {
+                option
+                    .strip_prefix(prefix)
+                    .is_some_and(|value| !value.is_empty())
+            }) {
+                return Some(false);
+            }
+            let rest = option.strip_prefix('-')?;
+            let mut chars = rest.chars();
+            (matches!(chars.next(), Some('i' | 'o' | 'e')) && chars.next().is_some())
+                .then_some(false)
+        }
+        "setsid" => {
+            if matches!(option, "--ctty" | "--fork" | "--wait") {
+                return Some(false);
+            }
+            let rest = option.strip_prefix('-')?;
+            (!rest.is_empty() && only_chars_in(rest, "cfw")).then_some(false)
+        }
+        "caffeinate" => {
+            let rest = option.strip_prefix('-')?;
+            if rest.is_empty() {
+                return None;
+            }
+            if only_chars_in(rest, "dimsu") {
+                return Some(false);
+            }
+            let (split, marker) = rest
+                .char_indices()
+                .find(|(_, character)| !"dimsu".contains(*character))?;
+            if !matches!(marker, 't' | 'w') {
+                return None;
+            }
+            let after = &rest[split + 1..];
+            if after.is_empty() {
+                Some(true)
+            } else if after.chars().all(|character| character.is_ascii_digit()) {
+                Some(false)
+            } else {
+                None
+            }
+        }
+        "ionice" => {
+            if matches!(
+                option,
+                "-c" | "-n" | "-tc" | "-tn" | "--class" | "--classdata"
+            ) {
+                return Some(true);
+            }
+            if option == "-t" || option == "--ignore" {
+                return Some(false);
+            }
+            if ["--class=", "--classdata="].iter().any(|prefix| {
+                option
+                    .strip_prefix(prefix)
+                    .is_some_and(|value| !value.is_empty())
+            }) {
+                return Some(false);
+            }
+            let rest = option.strip_prefix('-')?;
+            let body = rest.strip_prefix('t').unwrap_or(rest);
+            let mut chars = body.chars();
+            (matches!(chars.next(), Some('c' | 'n')) && chars.next().is_some()).then_some(false)
+        }
+        _ => None,
+    }
+}
+
+fn time_wrapper_option(option: &str) -> Option<bool> {
+    if matches!(
+        option,
+        "--append" | "--portability" | "--quiet" | "--verbose"
+    ) {
+        return Some(false);
+    }
+    if matches!(option, "--format" | "--output") {
+        return Some(true);
+    }
+    if ["--format=", "--output="].iter().any(|prefix| {
+        option
+            .strip_prefix(prefix)
+            .is_some_and(|value| !value.is_empty())
+    }) {
+        return Some(false);
+    }
+    let rest = option.strip_prefix('-')?;
+    if rest.is_empty() || rest.starts_with('-') {
+        return None;
+    }
+    let chars: Vec<char> = rest.chars().collect();
+    let last = *chars.last()?;
+    if matches!(last, 'f' | 'o')
+        && chars[..chars.len() - 1]
+            .iter()
+            .all(|character| "ahlpqv".contains(*character))
+    {
+        return Some(true);
+    }
+    if only_chars_in(rest, "ahlpqv") {
+        return Some(false);
+    }
+    let completer = rest.char_indices().find(|(index, character)| {
+        matches!(character, 'f' | 'o')
+            && rest[..*index]
+                .chars()
+                .all(|prefix| "ahlpqv".contains(prefix))
+            && index + 1 < rest.len()
+    });
+    completer.map(|_| false)
+}
+
+fn option_wrapper_command_index(wrapper: &str, tokens: &[String], index: usize) -> Option<usize> {
+    let mut target_index = index + 1;
+    loop {
+        let option = tokens.get(target_index).map(String::as_str)?;
+        if option == "--" {
+            return tokens.get(target_index + 1).map(|_| target_index + 1);
+        }
+        if !option.starts_with('-') {
+            return (!option.is_empty()).then_some(target_index);
+        }
+        if option_wrapper_option(wrapper, option)? {
+            target_index += 2;
+        } else {
+            target_index += 1;
+        }
+    }
+}
+
+fn time_wrapper_command_index(tokens: &[String], index: usize) -> Option<usize> {
+    let mut target_index = index + 1;
+    loop {
+        if let Some(next) = index_after_shell_redirection(tokens, target_index) {
+            if next > tokens.len() {
+                return None;
+            }
+            target_index = next;
+            continue;
+        }
+        let option = tokens.get(target_index).map(String::as_str)?;
+        if option == "--" {
+            return tokens.get(target_index + 1).map(|_| target_index + 1);
+        }
+        if !option.starts_with('-') {
+            return (!option.is_empty()).then_some(target_index);
+        }
+        if time_wrapper_option(option)? {
+            target_index += 2;
+        } else {
+            target_index += 1;
+        }
+    }
+}
+
 fn transparent_wrapper_command_index(
     wrapper: &str,
     tokens: &[String],
     index: usize,
 ) -> Option<usize> {
+    if matches!(wrapper, "stdbuf" | "setsid" | "caffeinate" | "ionice") {
+        return option_wrapper_command_index(wrapper, tokens, index);
+    }
+    if matches!(wrapper, "time" | "gtime") {
+        return time_wrapper_command_index(tokens, index);
+    }
     match wrapper {
         "bundle" => {
             if tokens.get(index + 1).map(String::as_str) == Some("exec")
@@ -2180,8 +2353,7 @@ fn parse_command_program_name(
             }
             continue;
         }
-        if is_unqualified_token
-            && !token_program.is_empty()
+        if !token_program.is_empty()
             && let Some(target_index) =
                 transparent_wrapper_command_index(token_program, &tokens, index)
         {
@@ -2566,6 +2738,21 @@ mod tests {
                 "timeout 60 script -q /dev/null env CI=1 node app.js",
                 Some("node"),
             ),
+            ("stdbuf -oL cargo test", Some("cargo")),
+            ("stdbuf --output=L npm test", Some("npm")),
+            ("setsid --wait npm run dev", Some("npm")),
+            ("setsid -w npm run dev", Some("npm")),
+            ("caffeinate -i sleep 30", Some("sleep")),
+            ("caffeinate -t 30 npm test", Some("npm")),
+            ("ionice -c2 -n0 npm run build", Some("npm")),
+            ("ionice -c 2 -n 0 npm run build", Some("npm")),
+            ("ionice --ignore -t make", Some("make")),
+            ("/usr/bin/time 2>time.txt -l cargo test", Some("cargo")),
+            (
+                r#"/usr/bin/time -f "%M KB" -o time.txt cargo test"#,
+                Some("cargo"),
+            ),
+            ("gtime -v make", Some("make")),
             ("command -v git", None),
             ("exec > output.log", None),
             ("env CI=1 cd /tmp && npm test", None),

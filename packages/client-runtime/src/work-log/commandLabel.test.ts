@@ -88,6 +88,18 @@ describe("commandProgramName", () => {
     ["timeout 10s python3 script.py", "python3"],
     ["arch -arch arm64 /opt/tools/check", "check"],
     ["timeout 60 script -q /dev/null env CI=1 node app.js", "node"],
+    ["stdbuf -oL cargo test", "cargo"],
+    ["stdbuf --output=L npm test", "npm"],
+    ["setsid --wait npm run dev", "npm"],
+    ["setsid -w npm run dev", "npm"],
+    ["caffeinate -i sleep 30", "sleep"],
+    ["caffeinate -t 30 npm test", "npm"],
+    ["ionice -c2 -n0 npm run build", "npm"],
+    ["ionice -c 2 -n 0 npm run build", "npm"],
+    ["ionice --ignore -t make", "make"],
+    ['/usr/bin/time 2>time.txt -l cargo test', "cargo"],
+    ['/usr/bin/time -f "%M KB" -o time.txt cargo test', "cargo"],
+    ["gtime -v make", "make"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
