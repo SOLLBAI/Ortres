@@ -274,7 +274,10 @@ impl Runtime {
             let inner = self.0.borrow();
             let deleted = inner.state.deleted_agents.iter();
             deleted
-                .filter(|entry| agent_deadline(entry) <= now && !inner.purging.contains(&entry.id))
+                .filter(|entry| {
+                    agent_deadline(entry).is_some_and(|due| due <= now)
+                        && !inner.purging.contains(&entry.id)
+                })
                 .cloned()
                 .collect()
         };
@@ -352,7 +355,7 @@ impl Runtime {
             let deleted = inner.state.deleted_agents.iter();
             deleted
                 .filter(|entry| !inner.purging.contains(&entry.id))
-                .map(agent_deadline)
+                .filter_map(agent_deadline)
                 .min()
         };
         match self.read(next_purge).into_iter().chain(agents).min() {

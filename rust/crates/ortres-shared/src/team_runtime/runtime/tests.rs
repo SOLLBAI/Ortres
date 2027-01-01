@@ -918,6 +918,17 @@ fn profile_chats_stay_while_another_deleted_agent_can_still_come_back() {
 }
 
 #[test]
+fn an_unreadable_time_of_deletion_deletes_nothing() {
+    let mut state = without_leo();
+    state["deletedAgents"][0]["deletedAt"] = json!("yesterday");
+    let mut server = Server::new(state);
+    server.open();
+    server.wait(30 * 24 * 60 * 60_000);
+    assert_eq!(deletes(&server, "leo-thread"), 0);
+    assert_eq!(server.saved().deleted_agents.len(), 1);
+}
+
+#[test]
 fn a_team_moved_to_another_project_leaves_nothing_behind() {
     let mut server = Server::new(team());
     let app = server.open();

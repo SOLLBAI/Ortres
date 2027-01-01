@@ -24,9 +24,9 @@ pub fn next_purge(state: &State) -> Option<i64> {
 /// Chats that cannot be deleted are tried for this long after the hour.
 const GIVE_UP_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 
-/// When a deleted agent is purged.
-pub fn agent_deadline(entry: &DeletedAgent) -> i64 {
-    millis(&entry.deleted_at).map_or(0, |deleted| deleted + DELETED_TEAM_TTL_MS)
+/// When a deleted agent is purged: never when the time of its deletion cannot be read.
+pub fn agent_deadline(entry: &DeletedAgent) -> Option<i64> {
+    millis(&entry.deleted_at).map(|deleted| deleted + DELETED_TEAM_TTL_MS)
 }
 
 /// The chats to delete with an agent whose hour is over.
@@ -35,7 +35,9 @@ pub fn agent_thread_ids(state: &State, entry: &DeletedAgent, now_ms: i64) -> Vec
     let restorable = state
         .deleted_agents
         .iter()
-        .filter(|other| other.id != entry.id && agent_deadline(other) > now_ms)
+        .filter(|other| {
+            other.id != entry.id && agent_deadline(other).is_none_or(|due| due > now_ms)
+        })
         .map(|other| &other.agent);
     let shared = profile.is_some()
         && state
@@ -59,9 +61,10 @@ pub fn agent_thread_ids(state: &State, entry: &DeletedAgent, now_ms: i64) -> Vec
 /// Lets go of a deleted agent, when its chats are gone or cannot be deleted for days.
 pub fn forget_agent(state: &mut State, id: &str, gone: bool, now_ms: i64, at: &str) -> bool {
     let before = state.deleted_agents.len();
-    state
-        .deleted_agents
-        .retain(|entry| entry.id != id || !(gone || agent_deadline(entry) + GIVE_UP_MS <= now_ms));
+    state.deleted_agents.retain(|entry| {
+        let late = agent_deadline(entry).is_some_and(|due| due + GIVE_UP_MS <= now_ms);
+        entry.id != id || !(gone || late)
+    });
     if state.deleted_agents.len() == before {
         return false;
     }
