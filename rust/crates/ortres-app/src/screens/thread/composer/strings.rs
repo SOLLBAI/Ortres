@@ -45,6 +45,9 @@ pub const COMPACT_FAILED: &str = "Failed to compact context.";
 pub const CLEAR_GOAL_FAILED: &str = "Failed to clear goal.";
 pub const RESUME_GOAL_FAILED: &str = "Failed to resume goal.";
 pub const DISMISS: &str = "Dismiss";
+pub const DRAFT_NOT_SAVED: &str = "Draft not saved";
+pub const DRAFT_NOT_SAVED_DETAIL: &str =
+    "Storage may be full. Copy your text before you close Ortres.";
 pub const FRESH_SESSION: &str = "Your next message starts a fresh session";
 pub const FRESH_SESSION_DETAIL: &str = "The agent won't see earlier messages in this thread.";
 pub const FRESH_SESSION_OFF: &str = "Keep the current session";

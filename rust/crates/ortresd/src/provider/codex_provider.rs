@@ -413,6 +413,9 @@ fn apply_configured_codex_service_tier(
         return models;
     };
     with_configured_select_default(models, "serviceTier", |ids| {
+        if matches!(service_tier, "fast" | "priority" | "ultrafast") {
+            return ids.contains(&"default").then(|| "default".to_owned());
+        }
         ids.iter()
             .find(|id| **id == service_tier || (service_tier == "fast" && **id == "priority"))
             .map(|id| (*id).to_owned())

@@ -488,7 +488,7 @@ impl State {
             &terminal,
             TurnTerminal::Settled(settled) if settled.status == SettledTurnStatus::Completed
         );
-        let unpublished = if self.awaits_reset(&terminal) {
+        let unpublished = if self.awaits_reset(context, &terminal) {
             Some(terminal)
         } else {
             self.publish_root_terminal(context, terminal);

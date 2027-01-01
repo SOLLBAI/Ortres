@@ -2392,6 +2392,83 @@ async fn rejects_steering_when_stop_wins_the_extracted_text_lookup() {
     assert_eq!(stopped["status"], "interrupted");
 }
 
+/// What Kilo sends when it starts on a prompt, answers it and goes idle.
+fn answered(session: &str, prompt: &str, text: &str) -> [Value; 6] {
+    let id = format!("answer-to-{prompt}");
+    [
+        status(session, "busy"),
+        assistant(session, &id, Some(prompt), false),
+        text_part(session, &id, &format!("{id}-text"), text),
+        assistant(session, &id, Some(prompt), true),
+        status(session, "idle"),
+        session_idle(session),
+    ]
+}
+
+#[tokio::test]
+async fn keeps_the_turn_open_until_kilo_answers_the_messages_it_queued() {
+    let harness = Harness::plain("queue").await;
+    harness.start(harness.turn("main", "hello")).await;
+    let first = harness.prompt_ids().remove(0);
+    harness.push(user("queue", &first)).await;
+    let turn = harness.running_turn().await;
+    for text in ["also the README", "and the tests"] {
+        join(harness.steer(&turn, text, &[])).await.unwrap();
+        let prompt = harness.prompt_ids().pop().unwrap();
+        harness.push(user("queue", &prompt)).await;
+    }
+    let prompts = harness.prompt_ids();
+    for prompt in &prompts[..2] {
+        harness.push_all(answered("queue", prompt, "Working")).await;
+        assert_eq!(harness.turns().await[0]["status"], "running");
+    }
+    harness
+        .push_all(answered("queue", &prompts[2], "All done"))
+        .await;
+    let events = harness.until_terminal().await;
+    assert!(has_reply(&events, "All done"));
+    assert_eq!(terminal(&events)["status"], "completed");
+}
+
+#[tokio::test]
+async fn a_turn_does_not_end_with_the_answer_to_an_earlier_message() {
+    let harness = Harness::plain("late").await;
+    harness.start(harness.turn("main", "hello")).await;
+    let prompt = harness.prompt_ids().remove(0);
+    harness.push(user("late", &prompt)).await;
+    harness.push_all(answered("late", "earlier", "Old")).await;
+    assert_eq!(harness.turns().await[0]["status"], "running");
+    harness.push_all(answered("late", &prompt, "New")).await;
+    let events = harness.until_terminal().await;
+    assert!(has_reply(&events, "New"));
+    assert_eq!(terminal(&events)["status"], "completed");
+}
+
+#[tokio::test]
+async fn ends_the_turn_when_the_session_never_starts_on_a_queued_message() {
+    let mut options = Options::new("dropped");
+    options.timeouts.queued_prompt = Duration::from_millis(5);
+    let harness = Harness::open(options, NativeEvents::new(), |method, _| {
+        (method == "session.status").then(|| data(json!({ "dropped": { "type": "idle" } })))
+    })
+    .await;
+    harness.start(harness.turn("main", "hello")).await;
+    let first = harness.prompt_ids().remove(0);
+    harness.push(user("dropped", &first)).await;
+    let turn = harness.running_turn().await;
+    join(harness.steer(&turn, "also the README", &[]))
+        .await
+        .unwrap();
+    harness
+        .push(user("dropped", &harness.prompt_ids()[1]))
+        .await;
+    harness
+        .push_all(answered("dropped", &first, "Working"))
+        .await;
+    let events = harness.until_terminal().await;
+    assert_eq!(terminal(&events)["status"], "completed");
+}
+
 // adapter.test.ts:4268
 #[tokio::test]
 async fn completes_the_turn_when_the_session_goes_idle_around_a_rejected_steer() {

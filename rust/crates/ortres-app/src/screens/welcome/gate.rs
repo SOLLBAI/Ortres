@@ -9,6 +9,7 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::{FirstRunDecision, FirstRunDecisionInput, strings};
+use crate::app::own_server::{self, OwnServer};
 use crate::live::commands::notify;
 use crate::live::{self, Live};
 use crate::theme::Theme;
@@ -125,6 +126,7 @@ pub fn watch(cx: &mut App) {
     }
     let gate = cx.new(|cx| {
         let live = cx.observe_global::<Live>(Gate::check);
+        cx.observe_global::<OwnServer>(Gate::check).detach();
         let mut gate = Gate {
             welcome: None,
             following: None,
@@ -197,6 +199,11 @@ impl Gate {
         };
         if !live.preferences().values()[COMPLETED].is_null() {
             self.settle(cx);
+            return;
+        }
+        if own_server::waiting(cx).is_some() {
+            self.timer = None;
+            self.stalled = false;
             return;
         }
         let (config, shell) = (live.server_config(), live.shell());

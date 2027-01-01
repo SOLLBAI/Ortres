@@ -263,11 +263,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         self.background.has_scheduled_wakeup(native_thread_id)
     }
 
-    /// `hasPendingBackgroundWork`: scheduled wakeups, background tasks, running subagents, or
-    /// output no turn has taken yet.
+    /// `hasPendingBackgroundWork`: scheduled wakeups, scheduled jobs, background tasks, running
+    /// subagents, or output no turn has taken yet.
     pub fn has_pending_background_work(&self) -> bool {
-        // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
+        // A wakeup or scheduled job can be out past the idle timeout, and dies with the process.
         self.background.has_any_scheduled_wakeup()
+            || self.background.has_any_session_cron()
             || self.background.has_any_roster()
             || self
                 .subagents

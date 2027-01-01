@@ -1144,7 +1144,7 @@ async fn a_restricted_codex_provider_reports_supported_runtime_modes() {
 }
 
 #[test]
-fn a_configured_service_tier_becomes_the_default() {
+fn a_configured_fast_tier_is_not_the_default() {
     let models = || {
         vec![
             json!({ "slug": "a", "isCustom": false, "capabilities": { "optionDescriptors": [{
@@ -1155,13 +1155,13 @@ fn a_configured_service_tier_becomes_the_default() {
         }] } }),
         ]
     };
-    let fast = apply_configured_codex_service_tier(models(), Some("fast"));
-    let descriptor = &fast[0]["capabilities"]["optionDescriptors"][0];
-    assert_eq!(descriptor["currentValue"], "priority");
-    assert_eq!(
-        descriptor["options"],
-        json!([{ "id": "default" }, { "id": "priority", "isDefault": true }])
-    );
+    for configured in [Some("fast"), Some("priority"), Some("ultrafast")] {
+        assert_eq!(
+            apply_configured_codex_service_tier(models(), configured),
+            models(),
+            "{configured:?}"
+        );
+    }
     for unknown in [Some("flex"), Some(""), None] {
         assert_eq!(
             apply_configured_codex_service_tier(models(), unknown),

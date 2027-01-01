@@ -2,7 +2,8 @@
 
 use ortres_provider::provider_acp_registry::server_driver::is_acp_registry_check_running;
 use ortres_provider::provider_options::{
-    OptionValue, ProviderOptionDescriptor, ProviderOptionSelection, with_legacy_ultracode_effort,
+    OptionValue, ProviderOptionChoice, ProviderOptionDescriptor, ProviderOptionSelection,
+    SelectProviderOptionDescriptor, with_legacy_ultracode_effort,
 };
 use ortres_shared::server_settings::is_provider_available;
 use ortres_store::thread_records::records::ThreadRecords;
@@ -40,6 +41,126 @@ pub struct ResolvedTarget {
 }
 
 pub(super) const LISTED_MODEL_LIMIT: usize = 8;
+
+const SERVICE_TIER_OPTION: &str = "serviceTier";
+const STANDARD_SERVICE_TIER: &str = "default";
+
+fn option_speed(option: &ProviderOptionChoice) -> Option<&'static str> {
+    if option.id == STANDARD_SERVICE_TIER {
+        return None;
+    }
+    if option.id == "ultrafast" {
+        return Some("ultrafast");
+    }
+    if option.id == "fast" || option.id == "priority" {
+        return Some("fast");
+    }
+    match option.label.as_str() {
+        "Fast" => Some("fast"),
+        "Ultrafast" => Some("ultrafast"),
+        _ => None,
+    }
+}
+
+fn service_tier_select(
+    descriptors: &[ProviderOptionDescriptor],
+) -> Option<&SelectProviderOptionDescriptor> {
+    descriptors.iter().find_map(|descriptor| match descriptor {
+        ProviderOptionDescriptor::Select(select) if select.id == SERVICE_TIER_OPTION => {
+            Some(select)
+        }
+        _ => None,
+    })
+}
+
+fn service_tier_current(select: &SelectProviderOptionDescriptor) -> Option<&str> {
+    select.current_value.as_deref().or_else(|| {
+        select
+            .options
+            .iter()
+            .find(|choice| choice.is_default == Some(true))
+            .map(|choice| choice.id.as_str())
+    })
+}
+
+pub(super) fn listed_service_tier(
+    select: &SelectProviderOptionDescriptor,
+    tier: Option<&str>,
+) -> Option<String> {
+    let tier = tier?;
+    let listed = select
+        .options
+        .iter()
+        .find(|choice| choice.id == tier)
+        .or_else(|| {
+            matches!(tier, "fast" | "priority")
+                .then(|| {
+                    select
+                        .options
+                        .iter()
+                        .find(|choice| option_speed(choice) == Some("fast"))
+                })
+                .flatten()
+        });
+    listed.map(|choice| choice.id.clone())
+}
+
+pub(super) fn service_tier_default(
+    descriptor: &ProviderOptionDescriptor,
+    selected_tier: Option<&str>,
+) -> Option<String> {
+    let ProviderOptionDescriptor::Select(select) = descriptor else {
+        return None;
+    };
+    if select.id != SERVICE_TIER_OPTION {
+        return None;
+    }
+    let select_tier = match selected_tier {
+        Some(tier) => listed_service_tier(select, Some(tier)),
+        None => None,
+    };
+    select_tier.or_else(|| service_tier_current(select).map(str::to_owned))
+}
+
+pub(super) fn defaults_to_fast_tier(descriptors: &[ProviderOptionDescriptor]) -> bool {
+    let Some(select) = service_tier_select(descriptors) else {
+        return false;
+    };
+    let current = service_tier_current(select);
+    select
+        .options
+        .iter()
+        .any(|choice| Some(choice.id.as_str()) == current && option_speed(choice).is_some())
+        && select
+            .options
+            .iter()
+            .any(|choice| choice.id == STANDARD_SERVICE_TIER)
+}
+
+fn without_unrequested_fast_tier(
+    options: Option<Vec<ProviderOptionSelection>>,
+    descriptors: Option<&[ProviderOptionDescriptor]>,
+) -> Option<Vec<ProviderOptionSelection>> {
+    let Some(descriptors) = descriptors else {
+        return options;
+    };
+    if options.as_deref().is_some_and(|options| {
+        options
+            .iter()
+            .any(|option| option.id == SERVICE_TIER_OPTION)
+    }) {
+        return options;
+    }
+    if !defaults_to_fast_tier(descriptors) {
+        return options;
+    }
+    let mut next = options.unwrap_or_default();
+    next.push(ProviderOptionSelection {
+        id: SERVICE_TIER_OPTION.to_owned(),
+        value: OptionValue::String(STANDARD_SERVICE_TIER.to_owned()),
+    });
+    Some(next)
+}
 
 pub(super) fn models(provider: &Value) -> &[Value] {
     provider["models"]
@@ -600,6 +721,14 @@ impl OrchestratorMcpService {
                 set_selection(&mut selections, selection);
             }
             options = Some(selections);
+        }
+
+        let requested_options_empty = input
+            .target
+            .and_then(|target| target.options.as_deref())
+            .is_some_and(|options| options.is_empty());
+        if !inherits || requested_options_empty {
+            options = without_unrequested_fast_tier(options, descriptors.as_deref());
         }
 
         let mut selection = Map::new();

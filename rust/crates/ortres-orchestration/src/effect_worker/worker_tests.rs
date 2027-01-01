@@ -18,6 +18,8 @@ struct FakeOutbox {
     cancels_on_check: bool,
     /// The durable check finds the effect cancelled.
     cancelled_in_store: bool,
+    /// A settle write succeeds once this many calls were made; zero keeps failing.
+    settles_after: AtomicUsize,
     armed: AtomicBool,
     cancellation: Arc<Notify>,
     calls: Mutex<Vec<&'static str>>,
@@ -47,6 +49,7 @@ impl FakeOutbox {
             errcode: 5,
             cancels_on_check: false,
             cancelled_in_store: false,
+            settles_after: AtomicUsize::new(0),
             armed: AtomicBool::new(false),
             cancellation: Arc::default(),
             calls: Mutex::default(),
@@ -64,17 +67,24 @@ impl FakeOutbox {
         calls.iter().filter(|made| **made == call).count()
     }
 
-    /// A write that meets a locked database every time.
     fn locked_write(&self, call: &'static str) -> BoxFuture<'_, Result<bool, EffectOutboxError>> {
         self.record(call);
-        if self.calls(call) == 2 {
+        let made = self.calls(call);
+        if made == 2 {
             self.retried_while_locked.notify_one();
         }
+        let settles_after = self.settles_after.load(Ordering::SeqCst);
+        let succeeds = settles_after > 0 && made >= settles_after;
+        let errcode = self.errcode;
+        let effect_id = self.effect.id.clone();
         Box::pin(async move {
+            if succeeds {
+                return Ok(true);
+            }
             Err(EffectOutboxError {
                 operation: call.to_owned(),
-                effect_id: Some(self.effect.id.clone()),
-                cause: Some(json!({ "errcode": self.errcode })),
+                effect_id: Some(effect_id),
+                cause: Some(json!({ "errcode": errcode })),
             })
         })
     }
@@ -270,6 +280,24 @@ async fn interrupts_settlement_retries_when_the_worker_shuts_down() {
             },
             "fail",
         ),
+        (
+            "requeue full disk",
+            SQLITE_FULL,
+            OrchestrationEffectRequestV2::ProviderRuntimeContinue {
+                source_run_id: "run".to_owned(),
+                process_loss_count: None,
+                cause: None,
+            },
+            "retry",
+        ),
+        (
+            "terminalize full disk",
+            SQLITE_FULL,
+            OrchestrationEffectRequestV2::ProviderTurnStart {
+                run_id: "run".to_owned(),
+            },
+            "fail",
+        ),
     ] {
         let mut outbox = FakeOutbox::new(request);
         outbox.errcode = errcode;
@@ -296,6 +324,40 @@ async fn interrupts_settlement_retries_when_the_worker_shuts_down() {
 }
 
 // apps/server/src/orchestration-v2/EffectWorker.test.ts:545
+#[tokio::test]
+async fn retries_settlement_after_a_full_disk_error_and_succeeds() {
+    let mut outbox = FakeOutbox::new(OrchestrationEffectRequestV2::ProviderRuntimeContinue {
+        source_run_id: "run".to_owned(),
+        process_loss_count: None,
+        cause: None,
+    });
+    outbox.errcode = SQLITE_FULL;
+    outbox.settles_after.store(2, Ordering::SeqCst);
+    let outbox = Arc::new(outbox);
+    struct Failing(AtomicUsize);
+    impl EffectExecutor for Failing {
+        fn execute(
+            &self,
+            _: OrchestrationEffectV2,
+            _: bool,
+        ) -> BoxFuture<'_, Result<(), EffectExecutionError>> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async { Err(EffectExecutionError::Retry("disk full".to_owned())) })
+        }
+    }
+    let executor = Arc::new(Failing(AtomicUsize::new(0)));
+    let worker = EffectWorker::new(
+        outbox.clone(),
+        executor.clone(),
+        "test-worker".to_owned(),
+        Arc::new(|| 0),
+    );
+    assert!(worker.run_once(false, None).await.unwrap());
+    assert_eq!(executor.0.load(Ordering::SeqCst), 1);
+    assert_eq!(outbox.calls("retry"), 2);
+    assert_eq!(outbox.calls("claim"), 1);
+}
+
 #[tokio::test]
 async fn arms_cancellation_before_the_durable_pre_execution_check() {
     let mut outbox = FakeOutbox::new(OrchestrationEffectRequestV2::TerminalCleanup);

@@ -5,6 +5,7 @@ use core::prelude::v1::test;
 use ortres_client::connection::RpcStream;
 use ortres_client::store::{ShellSnapshot, ShellState, ShellStatus};
 
+use ortres_shared::team_runtime::runtime::{Call, StartTurn};
 use ortres_shared::team_runtime::state::iso;
 
 use super::*;
@@ -430,4 +431,32 @@ fn a_member_saved_as_a_profile_keeps_it(cx: &mut TestAppContext) {
         said.borrow().as_slice(),
         [PageEvent::Done(title, _)] if title == "Saved as agent profile Leo"
     ));
+}
+
+#[test]
+fn a_message_to_a_busy_member_waits_for_its_turn_to_end() {
+    let turn = StartTurn {
+        thread_id: "t1".into(),
+        message_id: "m2".into(),
+        text: "Give it to Quinn".into(),
+        instance_id: "codex".into(),
+        model: "gpt-5.5".into(),
+        effort: None,
+        execution_mode: "supervised".into(),
+        creates: None,
+    };
+    let caller = calls::Caller {
+        project_id: PROJECT,
+        root: "/repo",
+        client_id: "app",
+    };
+    let (method, command) = calls::request(&Call::StartTurn(Box::new(turn)), &caller);
+
+    assert_eq!(method, DISPATCH_COMMAND);
+    assert_eq!(
+        command["dispatchMode"],
+        json!({ "type": "queue_after_active" })
+    );
+    // An intent would replace the mode and steer the running turn.
+    assert!(command.get("deliveryIntent").is_none());
 }

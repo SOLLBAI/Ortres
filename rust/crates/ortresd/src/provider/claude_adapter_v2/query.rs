@@ -819,7 +819,10 @@ impl SessionInner {
         };
         let answer = match outcome {
             Ok(ClaudeToolPermissionOutcome::Answer(answer)) => answer,
-            Ok(ClaudeToolPermissionOutcome::Pending { .. }) => return,
+            Ok(
+                ClaudeToolPermissionOutcome::Pending { .. }
+                | ClaudeToolPermissionOutcome::AwaitingTurn,
+            ) => return,
             Err(error) => json!({ "behavior": "deny", "message": error.to_string() }),
         };
         live.answer_permission(request, answer).await;
