@@ -120,7 +120,8 @@ impl Composer {
                     .children(attachments.map(|strip| div().px(px(10.)).pt_2().child(strip)))
                     .child(input),
             )
-            .child(footer);
+            .child(footer)
+            .test_support();
         let strip = self.draw_strip(cx);
         let place = self.draw_place(cx);
         // Cards on the box have their own glass, and then the line stands on the page.
