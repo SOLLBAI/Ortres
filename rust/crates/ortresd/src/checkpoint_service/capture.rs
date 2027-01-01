@@ -204,15 +204,17 @@ impl Service {
         folder: CheckpointFolder,
         previous_ref: Option<&str>,
         baseline: bool,
-    ) -> Result<(), Value> {
+    ) -> Result<Vec<String>, Value> {
         let cwd = folder.cwd.clone();
         let store = Arc::clone(&self.deps.store);
         let captured = if baseline {
-            let capture = async move { store.capture_checkpoint(&folder, None).await };
+            let capture = async move { store.capture_checkpoint_with_skipped(&folder, None).await };
             let captured = within(BASELINE_CAPTURE_BUDGET, capture.boxed()).await;
             captured.unwrap_or_else(|| Err(json!({ "_tag": "TimeoutError" })))
         } else {
-            store.capture_checkpoint(&folder, previous_ref).await
+            store
+                .capture_checkpoint_with_skipped(&folder, previous_ref)
+                .await
         };
         let timed_out = captured.as_ref().is_err_and(is_timeout);
         self.known().note_capture(&cwd, timed_out, baseline);
@@ -277,7 +279,7 @@ impl Service {
             };
             match self.capture_workspace_checkpoint(folder, None, true).await {
                 Err(error) if is_unsupported(&error) => Ok(()),
-                captured => captured,
+                captured => captured.map(drop),
             }
         };
         let captured = self.workspace_locks.with_lock(cwd.to_owned(), capture);
@@ -477,20 +479,20 @@ impl Service {
         &self,
         input: CaptureInput,
         clean_head: Option<String>,
-    ) -> (Value, bool) {
+    ) -> (Value, bool, Vec<String>) {
         let cwd = text(&input.scope["cwd"]).to_owned();
         let captures_before_lock =
             (input.captures_before_lock).unwrap_or_else(|| self.captures_so_far(&cwd));
         let capture = async {
-            let status = self
+            let (status, skipped_paths) = self
                 .captured_status(&input, clean_head, captures_before_lock)
                 .await;
             match status {
-                "ready" => (status, self.changed_files(&input).await),
-                _ => (status, Some(Vec::new())),
+                "ready" => (status, self.changed_files(&input).await, skipped_paths),
+                _ => (status, Some(Vec::new()), Vec::new()),
             }
         };
-        let (status, files) = self.workspace_locks.with_lock(cwd, capture).await;
+        let (status, files, skipped_paths) = self.workspace_locks.with_lock(cwd, capture).await;
         let ordinal = input.ordinal_within_scope;
         let parent = (ordinal > 0)
             .then(|| allocate::checkpoint(text(&input.scope["id"]), &(ordinal - 1).to_string()));
@@ -504,7 +506,7 @@ impl Service {
         };
         let files = files.unwrap_or_default();
         let checkpoint = make_checkpoint(&input.scope, ordinal, of, status, files);
-        (checkpoint, summary_failed)
+        (checkpoint, summary_failed, skipped_paths)
     }
 
     async fn captured_status(
@@ -512,13 +514,13 @@ impl Service {
         input: &CaptureInput,
         clean_head: Option<String>,
         captures_before_lock: u64,
-    ) -> &'static str {
+    ) -> (&'static str, Vec<String>) {
         let (id, cwd) = (text(&input.scope["id"]), text(&input.scope["cwd"]));
         let repository = self
             .probe_repository(&input.scope, input.force_missing)
             .await;
         if repository != "repository" {
-            return repository;
+            return (repository, Vec::new());
         }
         let range = checkpoint_range(input);
         let captured = if let Some(head) = clean_head {
@@ -528,7 +530,11 @@ impl Service {
                 head,
                 seen_at: None,
             };
-            self.deps.store.capture_head_checkpoint(&capture).await
+            self.deps
+                .store
+                .capture_head_checkpoint(&capture)
+                .await
+                .map(|()| Vec::new())
         } else {
             // Threads sharing a folder queue on its lock. One that waited out another's timeout
             // would only time out again while its own queued messages wait behind it.
@@ -539,7 +545,7 @@ impl Service {
                     checkpoint_ref = range.to,
                     "orchestration V2 checkpoint capture skipped after a capture timed out in its folder"
                 );
-                return "error";
+                return ("error", Vec::new());
             }
             let folder = CheckpointFolder {
                 cwd: range.cwd,
@@ -551,8 +557,8 @@ impl Service {
                 .await
         };
         match captured {
-            Ok(()) => "ready",
-            Err(error) if is_unsupported(&error) => "missing",
+            Ok(skipped_paths) => ("ready", skipped_paths),
+            Err(error) if is_unsupported(&error) => ("missing", Vec::new()),
             Err(cause) => {
                 tracing::warn!(
                     scope_id = id,
@@ -560,7 +566,7 @@ impl Service {
                     %cause,
                     "orchestration V2 checkpoint capture failed"
                 );
-                "error"
+                ("error", Vec::new())
             }
         }
     }
@@ -712,7 +718,7 @@ impl Service {
             exclude_paths,
             captures_before_lock: Some(captures_before_lock),
         };
-        let (checkpoint, summary_failed) =
+        let (checkpoint, summary_failed, skipped_paths) =
             self.capture_summarized(capture, clean_head.clone()).await;
         if checkpoint["status"] == "ready" {
             self.note_repository_state(&id, ordinal, clean_head);
@@ -728,6 +734,7 @@ impl Service {
         Some(CapturedRepository {
             baseline,
             checkpoint,
+            skipped_paths,
         })
     }
 }
@@ -804,6 +811,15 @@ impl CaptureCheckpoints for CheckpointService {
     fn capture(&self, input: CaptureInput) -> BoxFuture<'_, Value> {
         let service = Arc::clone(&self.0);
         ended_off_thread(async move { service.capture_summarized(input, None).await.0 }).boxed()
+    }
+
+    fn capture_with_skipped(&self, input: CaptureInput) -> BoxFuture<'_, (Value, Vec<String>)> {
+        let service = Arc::clone(&self.0);
+        ended_off_thread(async move {
+            let (checkpoint, _, skipped_paths) = service.capture_summarized(input, None).await;
+            (checkpoint, skipped_paths)
+        })
+        .boxed()
     }
 
     fn capture_repository(

@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::repository::{LONG_PATHS, excluded_pathspecs, stderr_or};
 use super::run::{Run, exit_failure};
+use super::turn_start::SKIPPED_PATHS_TRAILER;
 use super::{GitCheckpoints, RestoreInput};
 use crate::git::{command, succeeds_within};
 use crate::vcs_process::{DEFAULT_TIMEOUT, host_environment, server_git_env};
@@ -136,8 +137,15 @@ impl GitCheckpoints {
             let Some(commit) = commit else {
                 return Ok(false);
             };
-            // Folders with checkpoints of their own are another restore's to change.
-            let scope = [owned(&["."]), excluded_pathspecs(&input.exclude_paths)].concat();
+            // Folders with checkpoints of their own are another restore's to change, and files the
+            // capture left out for their size stay where they are.
+            let skipped_paths = self.skipped_paths(cwd, &commit).await;
+            let scope = [
+                owned(&["."]),
+                excluded_pathspecs(&input.exclude_paths),
+                excluded_pathspecs(&skipped_paths),
+            ]
+            .concat();
             let mut reset = ResetWhenDropped {
                 checkpoints: self,
                 cwd,
@@ -155,6 +163,36 @@ impl GitCheckpoints {
             restored
         }
         .boxed()
+    }
+
+    /// The untracked paths a checkpoint's capture left out for their size.
+    async fn skipped_paths(&self, cwd: &str, commit: &str) -> Vec<String> {
+        let args = [
+            "-c",
+            "log.showSignature=false",
+            "log",
+            "--no-walk",
+            "--format=%B",
+            commit,
+            "--",
+        ];
+        let mut run = Run::new(RESTORE_OPERATION, cwd, &args);
+        run.allow_non_zero_exit = true;
+        let Ok(output) = self.execute(run).await else {
+            return Vec::new();
+        };
+        if output.exit_code != 0 {
+            return Vec::new();
+        }
+        output
+            .text()
+            .lines()
+            .find_map(|line| {
+                line.strip_prefix(SKIPPED_PATHS_TRAILER)?
+                    .strip_prefix(": ")
+                    .and_then(|paths| serde_json::from_str::<Vec<String>>(paths).ok())
+            })
+            .unwrap_or_default()
     }
 
     async fn restore_folder(

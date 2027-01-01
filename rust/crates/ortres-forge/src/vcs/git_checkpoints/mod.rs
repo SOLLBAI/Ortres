@@ -35,6 +35,11 @@ use crate::vcs_process::VCS_PROCESS_CONCURRENCY;
 const CAPTURE_OPERATION: &str = "GitVcsDriver.checkpoints.captureCheckpoint";
 const WORKSPACE_FILES_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 
+/// Untracked files larger than this stay out of checkpoints.
+pub const CHECKPOINT_MAX_UNTRACKED_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// All untracked files a checkpoint adds together stay under this.
+pub const CHECKPOINT_MAX_UNTRACKED_TOTAL_BYTES: u64 = 256 * 1024 * 1024;
+
 /// `checkpoints` of one Git driver.
 pub struct GitCheckpoints {
     git: String,
@@ -45,6 +50,10 @@ pub struct GitCheckpoints {
     link: Link,
     untracked_blobs: UntrackedBlobs,
     unflagged_indexes: UnflaggedIndexes,
+    /// Most bytes one untracked file may add to a checkpoint.
+    untracked_file_limit: u64,
+    /// Most bytes all untracked files may add to a checkpoint together.
+    untracked_total_limit: u64,
     /// Milliseconds since 1970 (`Clock.currentTimeMillis`).
     now_ms: Box<dyn Fn() -> i64 + Send + Sync>,
 }
@@ -59,9 +68,24 @@ impl GitCheckpoints {
             link: Arc::new(|from, to| std::fs::hard_link(from, to)),
             untracked_blobs: UntrackedBlobs::default(),
             unflagged_indexes: UnflaggedIndexes::default(),
+            untracked_file_limit: CHECKPOINT_MAX_UNTRACKED_FILE_BYTES,
+            untracked_total_limit: CHECKPOINT_MAX_UNTRACKED_TOTAL_BYTES,
             now_ms: Box::new(now_ms),
         }
     }
+
+    /// Replaces the untracked-content limits, for tests that cannot write 64 MiB files.
+    pub fn with_untracked_size_limits(mut self, file_bytes: u64, total_bytes: u64) -> Self {
+        self.untracked_file_limit = file_bytes;
+        self.untracked_total_limit = total_bytes;
+        self
+    }
+}
+
+/// What a capture left out of its checkpoint and still has in the folder.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CaptureOutcome {
+    pub skipped_paths: Vec<String>,
 }
 
 fn now_ms() -> i64 {

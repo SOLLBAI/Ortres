@@ -145,7 +145,7 @@ impl GitCheckpoints {
             moves.retain(|moved| moved.at.parse::<i64>().is_ok_and(|at| at <= seen_at));
         }
         let mark = head_mark(&moves, &input.head);
-        let message = checkpoint_message(&input.checkpoint_ref, mark.as_deref());
+        let message = checkpoint_message(&input.checkpoint_ref, mark.as_deref(), &[]);
         let tree = format!("{}^{{tree}}", input.head);
         let mut env = CHECKPOINT_IDENTITY
             .map(|(name, value)| (name.to_owned(), value.to_owned()))

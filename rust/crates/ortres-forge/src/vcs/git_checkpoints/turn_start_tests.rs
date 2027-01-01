@@ -61,14 +61,18 @@ fn marks_where_the_reflog_stood_and_how_many_moves_that_second_had() {
 
 #[test]
 fn the_message_carries_the_mark_that_the_next_checkpoint_reads() {
-    let message = checkpoint_message("refs/t3/x", Some("20 2"));
+    let message = checkpoint_message("refs/t3/x", Some("20 2"), &[]);
     assert_eq!(
         message,
         "t3 checkpoint ref=refs/t3/x\n\nT3-Head-Moved-At: 20 2"
     );
     assert_eq!(
-        checkpoint_message("refs/t3/x", None),
+        checkpoint_message("refs/t3/x", None, &[]),
         "t3 checkpoint ref=refs/t3/x"
+    );
+    assert_eq!(
+        checkpoint_message("refs/t3/x", None, &["big.bin".to_owned()]),
+        "t3 checkpoint ref=refs/t3/x\n\nT3-Checkpoint-Skipped-Paths: [\"big.bin\"]"
     );
 
     let shown = format!("c1 71 1700 aa bb\n{message}\n\n");

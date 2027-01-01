@@ -190,7 +190,7 @@ impl Cleanup {
         let settings = self.inputs.get_settings().await?;
         let mut entries = Vec::new();
         let inputs = self.inputs.as_ref();
-        if let Err(error) = Box::pin(clean_checkpoint_refs(&self.sql, inputs)).await {
+        if let Err(error) = Box::pin(clean_checkpoint_refs(&self.sql, inputs, now)).await {
             tracing::warn!(%error, "checkpoint ref cleanup failed");
         }
         if let Err(error) = Box::pin(clean_checkpoint_scratch(inputs, now)).await {
