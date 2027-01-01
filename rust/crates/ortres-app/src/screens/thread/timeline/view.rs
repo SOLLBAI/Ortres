@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::text::MarkdownExtensions;
+use gpui_kit::base::text::{TextViewSelection, TextViewState};
 use gpui_kit::*;
 use ortres_client::delayed_status::{
     DelayedStatusInput, DelayedStatusState, delayed_status_deadline, shown_delayed_status,
@@ -17,6 +18,7 @@ use ortres_client::store::{
 };
 use ortres_client::thread_commands::uuid_v4;
 use ortres_client::timeline::ToolCallVisibility;
+use ortres_shared::assistant_citations::AssistantCitation;
 use serde_json::{Value, json};
 
 use super::clock::{Clock, now_ms};
@@ -24,7 +26,7 @@ use super::draw::{attached, text};
 use super::failure::Recoveries;
 use super::images::Images;
 use super::rewind::{Restore, Rewinding, Targets};
-use super::rows::{Edit, RowKind, Rows, TimelineRow};
+use super::rows::{Edit, RowKey, RowKind, Rows, TimelineRow};
 use super::texts::Texts;
 use super::tools::detail::{Fetch, Fetched};
 use super::tools::light;
@@ -129,6 +131,46 @@ pub struct TimelineView {
     pub(super) pressed: Option<(String, Point<Pixels>)>,
     /// The step that was just opened and not drawn yet.
     just_opened: Option<String>,
+    /// The selection that the Quote action would cite.
+    pub(super) quote: Option<QuoteSelection>,
+}
+
+/// What a quotable response text names.
+pub(super) struct QuoteTarget {
+    pub message_id: String,
+    pub item_id: Arc<str>,
+    /// The response text that citation offsets count through.
+    pub base: Arc<str>,
+    /// Where the rendered text starts in `base`, in bytes.
+    pub offset: usize,
+}
+
+impl QuoteTarget {
+    /// The target of a row that can be quoted, when it has an id to open again.
+    pub(super) fn of(row: &TimelineRow, base: Arc<str>, offset: usize) -> Option<Self> {
+        let message_id = match &row.kind {
+            RowKind::Assistant { .. } => row.item.str("messageId")?,
+            RowKind::Plan => row.item.str("planId").unwrap_or(row.item.id()),
+            _ => return None,
+        };
+        if message_id.is_empty() {
+            return None;
+        }
+        Some(Self {
+            message_id: message_id.to_owned(),
+            item_id: Arc::clone(&row.key.item),
+            base,
+            offset,
+        })
+    }
+}
+
+/// The selected text and where to offer to quote it.
+pub(super) struct QuoteSelection {
+    pub position: Point<Pixels>,
+    pub citation: AssistantCitation,
+    pub state: Entity<TextViewState>,
+    pub key: RowKey,
 }
 
 fn setting<'a>(cx: &'a App, key: &str) -> &'a str {
@@ -241,6 +283,7 @@ impl TimelineView {
             light: None,
             pressed: None,
             just_opened: None,
+            quote: None,
         };
         view.read_links(None, cx);
         view
@@ -767,6 +810,97 @@ impl TimelineView {
         if let Some(record) = record {
             composer.update(cx, |composer, cx| composer.reply(record, window, cx));
         }
+    }
+
+    /// Keeps the selection that the floating Quote action cites.
+    pub(super) fn selection_changed(
+        &mut self,
+        key: &RowKey,
+        target: &QuoteTarget,
+        state: &Entity<TextViewState>,
+        selection: Option<&TextViewSelection>,
+        cx: &mut Context<Self>,
+    ) {
+        let clear = |this: &mut Self, cx: &mut Context<Self>| {
+            if this.quote.as_ref().is_some_and(|quote| quote.key == *key) {
+                this.quote = None;
+                cx.notify();
+            }
+        };
+        let Some(selection) = selection else {
+            clear(self, cx);
+            return;
+        };
+        let Some(range) = selection.source_range.clone() else {
+            clear(self, cx);
+            return;
+        };
+        let start = target.offset.saturating_add(range.start);
+        let end = target.offset.saturating_add(range.end);
+        let base = target.base.as_ref();
+        let (Some(prefix), Some(prefix_end)) = (base.get(..start), base.get(..end)) else {
+            clear(self, cx);
+            return;
+        };
+        let Some(environment_id) = self
+            .context
+            .as_ref()
+            .and_then(|context| context.read(cx).environment_id().map(str::to_owned))
+        else {
+            clear(self, cx);
+            return;
+        };
+        let Some(thread_id) = self
+            .context
+            .as_ref()
+            .and_then(|context| context.read(cx).thread_id().map(str::to_owned))
+        else {
+            clear(self, cx);
+            return;
+        };
+        let citation = reply::citation_for_selection(
+            &reply::Response {
+                environment_id: &environment_id,
+                thread_id: &thread_id,
+                message_id: &target.message_id,
+                item_id: &target.item_id,
+                text: base,
+            },
+            prefix.encode_utf16().count(),
+            prefix_end.encode_utf16().count(),
+            &selection.text,
+        );
+        let Some(citation) = citation else {
+            clear(self, cx);
+            return;
+        };
+        let position = selection.position.unwrap_or_else(|| {
+            let bounds = state.read(cx).bounds();
+            bounds.origin + point(px(8.), px(8.))
+        });
+        self.quote = Some(QuoteSelection {
+            position,
+            citation,
+            state: state.clone(),
+            key: key.clone(),
+        });
+        cx.notify();
+    }
+
+    /// Puts the selected response text in the message being written.
+    pub(super) fn quote_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(selection) = self.quote.take() else {
+            return;
+        };
+        selection
+            .state
+            .update(cx, |state, cx| state.clear_selection(cx));
+        if let Some(composer) = &self.composer {
+            composer.update(cx, |composer, cx| {
+                composer.quote_citation(selection.citation, window, cx);
+            });
+        }
+        cx.notify();
     }
 
     pub(super) fn open_page(&mut self, page: &Page, cx: &mut Context<Self>) {

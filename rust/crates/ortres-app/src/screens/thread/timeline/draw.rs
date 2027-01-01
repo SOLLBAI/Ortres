@@ -4,6 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::ElementExt as _;
 use gpui_kit::base::text::TextView;
 use gpui_kit::component::Icon;
 use gpui_kit::component::scroll::Scrollbar;
@@ -19,7 +20,7 @@ use super::images::Picture;
 use super::rows::{Author, RowKey, RowKind, TimelineRow};
 use super::status::Instead;
 use super::strings;
-use super::view::{LEAD, TimelineView, WorkLoad};
+use super::view::{LEAD, QuoteTarget, TimelineView, WorkLoad};
 use super::words::I18n;
 use crate::screens::thread::mcp_view::{cards, sign_in};
 use crate::theme::Theme;
@@ -116,13 +117,13 @@ impl Render for TimelineView {
             this.follow_light(cx);
         });
         self.moves = self.now.is_none() && !cx.reduce_motion();
-        let window = window.viewport_size().width;
-        self.is_narrow = window < px(640.);
+        let viewport = window.viewport_size();
+        self.is_narrow = viewport.width < px(640.);
         let width = self.list.viewport_bounds().size.width;
         self.width = match cx.try_global::<LastWidth>() {
             _ if width > px(0.) => width,
             Some(last) => last.0,
-            None => window,
+            None => viewport.width,
         };
         let theme = Rc::clone(&self.theme);
         let body = match self.instead() {
@@ -154,6 +155,7 @@ impl Render for TimelineView {
             .text_color(theme.colors.foreground)
             .child(body)
             .children(self.notices(cx))
+            .children(self.quote_action(viewport, cx))
     }
 }
 
@@ -597,6 +599,64 @@ impl TimelineView {
         chat_markdown(view, extensions, options)
     }
 
+    pub(super) fn quotable_markdown(
+        &mut self,
+        key: &RowKey,
+        text: &str,
+        most_lines: Option<usize>,
+        target: QuoteTarget,
+        cx: &mut Context<Self>,
+    ) -> TextView {
+        let state = self.texts.state(key, text, cx);
+        let (extensions, options) = self.markdown.clone();
+        let view = TextView::new(&state).selectable(true);
+        let view = match most_lines {
+            Some(lines) => view.max_lines(lines),
+            None => view,
+        };
+        let view = chat_markdown(view, extensions, options);
+        let view_entity = cx.weak_entity();
+        let key = key.clone();
+        let selection_state = state.clone();
+        view.on_selection_change(move |selection, _, cx| {
+            let _ = view_entity.update(cx, |this, cx| {
+                this.selection_changed(&key, &target, &selection_state, selection, cx);
+            });
+        })
+    }
+
+    fn quote_action(
+        &self,
+        viewport: Size<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let quote = self.quote.as_ref()?;
+        let x = (quote.position.x + px(8.))
+            .max(px(8.))
+            .min((viewport.width - px(96.)).max(px(8.)));
+        let y = (quote.position.y + px(18.))
+            .max(px(8.))
+            .min((viewport.height - px(32.)).max(px(8.)));
+        let action = div()
+            .keep_text_selection("quote-selection-keep")
+            .child(
+                Button::new("quote-selection")
+                    .icon(IconName::Reply)
+                    .label(strings::QUOTE)
+                    .tooltip(strings::QUOTE)
+                    .variant(ButtonVariant::Glass)
+                    .size(ButtonSize::Xs)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.quote_selection(window, cx)),
+                    ),
+            );
+        Some(
+            deferred(anchored().position(point(x, y)).child(action))
+                .with_priority(20)
+                .into_any_element(),
+        )
+    }
+
     fn copy_button(&self, row: &TimelineRow) -> IconButton {
         let text = row.whole_text().to_owned();
         IconButton::new(id(&row.key, "copy"), IconName::Copy)
@@ -638,7 +698,16 @@ impl TimelineView {
                 .into_any_element()
         } else {
             let text = row.text();
-            self.markdown(&row.key, text, None, cx).into_any_element()
+            let can_quote = !self.is_watched && !is_streaming && self.composer.is_some();
+            let quote = can_quote
+                .then(|| QuoteTarget::of(row, Arc::from(row.whole_text()), row.range.start))
+                .flatten();
+            match quote {
+                Some(target) => self
+                    .quotable_markdown(&row.key, text, None, target, cx)
+                    .into_any_element(),
+                None => self.markdown(&row.key, text, None, cx).into_any_element(),
+            }
         };
         let group = id(&row.key, "message");
         let has_meta = row.last && row.time.is_some();

@@ -112,6 +112,7 @@ impl TimelineRow {
         *self.key.item == *name
             || self.item.id() == name
             || self.item.str("messageId") == Some(name)
+            || self.item.str("planId") == Some(name)
     }
 
     /// The whole message this row is a part of.
@@ -596,6 +597,7 @@ impl Rows {
             &*row.source_item_id == item
                 || row.item.id() == item
                 || row.item.str("messageId") == Some(item)
+                || row.item.str("planId") == Some(item)
         });
         let Some(index) = held.filter(|index| *index < self.ends.len()) else {
             return Err(NotHeld);
