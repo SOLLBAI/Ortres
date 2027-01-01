@@ -137,6 +137,7 @@ pub fn parse_git_remote_host(remote_url: &str) -> Option<GitRemoteHost> {
             .to_lowercase()
         }
     };
+    let host = ortres_shared::git_remote::canonical_git_remote_host(&host).to_owned();
     if host.is_empty() {
         return None;
     }

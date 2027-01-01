@@ -374,6 +374,11 @@ pub fn clone_url_for_protocol(url: &str, protocol: CloneProtocol) -> Option<Stri
         } else {
             "bitbucket.org".to_string()
         }
+    } else if protocol == CloneProtocol::Https {
+        match canonical_git_remote_host(&parsed.host) {
+            "github.com" | "gitlab.com" => canonical_git_remote_host(&parsed.host).to_string(),
+            _ => parsed.host.clone(),
+        }
     } else {
         parsed.host.clone()
     };
@@ -880,6 +885,19 @@ mod tests {
             )
             .as_deref(),
             Some("https://bitbucket.org/workspace/repo.git")
+        );
+        assert_eq!(
+            clone_url_for_protocol("git@ssh.github.com:org/repo.git", CloneProtocol::Https)
+                .as_deref(),
+            Some("https://github.com/org/repo.git")
+        );
+        assert_eq!(
+            clone_url_for_protocol(
+                "ssh://git@altssh.gitlab.com/group/project.git",
+                CloneProtocol::Https
+            )
+            .as_deref(),
+            Some("https://gitlab.com/group/project.git")
         );
         for (url, expected) in [
             (
