@@ -241,7 +241,7 @@ impl Chat {
             None
         };
         let card = div()
-            .max_w_full()
+            .max_w(relative(0.78))
             .flex()
             .items_center()
             .gap_3()
