@@ -406,11 +406,11 @@ fn text_typed_reaches_the_drafts_file_without_quitting(cx: &mut TestAppContext) 
         write(&composer, "half", window, cx);
     });
     // Typing restarts the wait; nothing is written before the pause is over.
-    cx.run_until_parked();
+    window.run_until_parked();
     assert!(!path.exists());
     window.update(|window, cx| write(&composer, " a thought", window, cx));
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
 
     let stored: Vec<Value> =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -437,8 +437,8 @@ fn a_draft_that_cannot_be_written_reports_it(cx: &mut TestAppContext) {
         super::state::hold(&composer, window, cx);
         write(&composer, "keep me", window, cx);
     });
-    cx.executor().advance_clock(Duration::from_secs(1));
-    cx.run_until_parked();
+    window.executor().advance_clock(Duration::from_secs(1));
+    window.run_until_parked();
 
     composer.read_with(window, |composer, _| {
         let notice = composer

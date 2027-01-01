@@ -730,8 +730,9 @@ async fn keeps_a_pending_request_alive_after_a_stray_stdout_line() {
     ] {
         let (options, mut peer) = options();
         let transport = make_codex_app_server_patched_protocol(options);
+        let params = json!({});
         let (response, ()) =
-            tokio::join!(transport.request("thread/start", Some(&json!({}))), async {
+            tokio::join!(transport.request("thread/start", Some(&params)), async {
                 peer.take().await;
                 peer.send_text(&format!("{stray}\n"));
                 peer.send(&json!({ "id": 1, "result": { "ok": true } }));
@@ -749,7 +750,8 @@ async fn keeps_a_pending_request_alive_after_a_stray_stdout_line() {
 async fn fails_pending_requests_when_stdout_is_only_stray_lines() {
     let (options, mut peer) = options();
     let transport = make_codex_app_server_patched_protocol(options);
-    let (response, ()) = tokio::join!(transport.request("thread/start", Some(&json!({}))), async {
+    let params = json!({});
+    let (response, ()) = tokio::join!(transport.request("thread/start", Some(&params)), async {
         peer.take().await;
         peer.send_text(&"not json\n".repeat(MAX_CONSECUTIVE_STRAY_LINES + 1));
     });
@@ -775,7 +777,8 @@ async fn logs_a_capped_stray_line_and_keeps_the_connection() {
     };
     let options = CodexAppServerPatchedProtocolOptions::new(stdio, log_error);
     let transport = make_codex_app_server_patched_protocol(options);
-    let (response, ()) = tokio::join!(transport.request("thread/start", Some(&json!({}))), async {
+    let params = json!({});
+    let (response, ()) = tokio::join!(transport.request("thread/start", Some(&params)), async {
         peer.take().await;
         peer.send_text(&format!("{long}\n"));
         peer.send(&json!({ "id": 1, "result": { "ok": true } }));
