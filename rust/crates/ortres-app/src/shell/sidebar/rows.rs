@@ -43,6 +43,7 @@ pub(super) fn thread_key(id: &str) -> String {
 pub(super) fn entry_key(entry: &Entry) -> String {
     match entry {
         Entry::Project { key, .. } => format!("folder:{key}"),
+        Entry::Group { id, .. } => format!("group:{id}"),
         Entry::Snoozed { .. } => "snoozed".to_owned(),
         Entry::Older { scope, .. } => format!("older:{scope}"),
         Entry::Shelf {
@@ -240,6 +241,16 @@ impl SidebarView {
             .focus_visible(|row| row.border_1().border_color(theme.colors.ring));
         Some(match entry {
             Entry::Project { .. } => self.render_folder(row, entry, cx),
+            Entry::Group {
+                id,
+                name,
+                thread_id,
+                collapsed,
+                count,
+                dot,
+            } => self.render_group(
+                row, &id, &name, &thread_id, *collapsed, *count, *dot, cx,
+            ),
             Entry::Snoozed { count, expanded } => row
                 .role(Role::Button)
                 .aria_label(format!("{} {count}", strings::SNOOZED_SHELF))
@@ -358,6 +369,94 @@ impl SidebarView {
                     .into_any_element()
             }
         })
+    }
+
+    fn render_group(
+        &mut self,
+        row: Stateful<Div>,
+        id: &str,
+        name: &str,
+        thread_id: &str,
+        collapsed: bool,
+        count: usize,
+        dot: Option<Dot>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.theme.clone();
+        let key = format!("group:{id}");
+        if let Some(rename) = self.rename_group.as_ref().filter(|rename| rename.id == id) {
+            let input = rename.input.clone();
+            return row
+                .h(px(FOLDER_HEIGHT))
+                .capture_action(cx.listener(|this, _: &Escape, _, cx| {
+                    this.rename_group = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .child(
+                    div().flex_1().child(
+                        InputField::new("sidebar-rename-group", input)
+                            .size(InputSize::Compact)
+                            .aria_label(strings::GROUP_NAME),
+                    ),
+                )
+                .into_any_element();
+        }
+        let label = match dot {
+            Some(dot) => format!("{name}{}", dot_label(dot)),
+            None => name.to_owned(),
+        };
+        let view = cx.weak_entity();
+        let pick_id = thread_id.to_owned();
+        let on_pick: OnPick = Rc::new(move |pick, window, cx| {
+            let _ = view.update(cx, |this, cx| this.pick(&pick_id, pick, window, cx));
+        });
+        let entries = vec![
+            super::menu::Entry {
+                label: strings::RENAME_GROUP.to_owned(),
+                icon: Some(IconName::Pencil),
+                pick: Some(Pick::RenameGroup {
+                    id: id.to_owned(),
+                    name: name.to_owned(),
+                }),
+                ..super::menu::Entry::default()
+            },
+            super::menu::Entry {
+                label: strings::REMOVE_GROUP.to_owned(),
+                icon: Some(IconName::Trash),
+                pick: Some(Pick::RemoveGroup { id: id.to_owned() }),
+                destructive: true,
+                ..super::menu::Entry::default()
+            },
+        ];
+        row.h(px(FOLDER_HEIGHT))
+            .role(Role::Button)
+            .aria_label(label)
+            .aria_expanded(!collapsed)
+            .on_click(cx.listener(move |this, _, _, cx| this.toggle_folder(&key, cx)))
+            .child(
+                Icon::new(IconName::Folder)
+                    .size(px(16.))
+                    .text_color(theme.colors.sidebar_muted_foreground),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name.to_owned()),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(theme.colors.sidebar_muted_foreground)
+                    .child(count.to_string()),
+            )
+            .children(dot.map(|dot| div().size(px(6.)).rounded_full().bg(dot_color(dot, &theme))))
+            .child(chevron(!collapsed))
+            .context_menu(move |menu, window, cx| fill(menu, &entries, &on_pick, window, cx))
+            .into_any_element()
     }
 
     fn render_folder(

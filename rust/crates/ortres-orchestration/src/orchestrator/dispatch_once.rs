@@ -54,6 +54,7 @@ impl Orchestrator {
             | "thread.pin.reorder"
             | "thread.active.reorder"
             | "thread.tag.set"
+            | "thread.group.set"
             | "thread.mark-unread"
             | "thread.pull-request.link"
             | "thread.pull-request.unlink"

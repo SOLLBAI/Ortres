@@ -18,7 +18,7 @@ use super::commands::{Op, top_of_pinned_order_key};
 use super::list::Entry as Listed;
 use super::menu::{BulkMenu, Entry, Pick, ThreadMenu, bulk_entries, thread_entries};
 use super::model::{self, Section, field};
-use super::{Rename, SidebarView, Undo, groups, snooze, strings};
+use super::{Rename, RenameGroup, SidebarView, Undo, groups, snooze, strings};
 use crate::data::{DataError, ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
 use crate::live::call_in;
 use crate::live::commands::{
@@ -202,6 +202,25 @@ impl SidebarView {
         let requests = model::subagent_requests(&snapshot.threads);
         let running = !model::can_archive(thread);
         let project = self.folder_of(thread);
+        let group_of = |row: &Row| {
+            let group = row.get("group").filter(|group| !group.is_null())?;
+            Some((
+                field(group, "id")?.to_owned(),
+                field(group, "name")?.to_owned(),
+            ))
+        };
+        let group = group_of(thread);
+        let mut groups: Vec<(String, String)> = snapshot
+            .threads
+            .iter()
+            .filter_map(group_of)
+            .collect();
+        groups.sort_by(|a, b| {
+            a.1.to_lowercase()
+                .cmp(&b.1.to_lowercase())
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        groups.dedup();
         thread_entries(&ThreadMenu {
             can_operate: self.can_operate(cx),
             can_find,
@@ -228,6 +247,8 @@ impl SidebarView {
                     .and_then(|id| self.project(id))
                     .is_some_and(|project| self.is_scratch(project)),
             presets,
+            group,
+            groups,
         })
     }
 
@@ -256,6 +277,25 @@ impl SidebarView {
         if pick == Pick::SnoozeCustom {
             self.ask_snooze_time(targets, window, cx);
             return;
+        }
+        match &pick {
+            Pick::NewGroup => {
+                self.start_new_group(targets, window, cx);
+                return;
+            }
+            Pick::RenameGroup { id: group_id, name } => {
+                let ids = self.group_threads(group_id);
+                self.start_rename_group(group_id, name, ids, window, cx);
+                return;
+            }
+            Pick::RemoveGroup { id: group_id } => {
+                let handle = window.window_handle();
+                for thread_id in self.group_threads(group_id) {
+                    self.send(&thread_id, Op::LeaveGroup, handle, cx);
+                }
+                return;
+            }
+            _ => {}
         }
         if targets.len() > 1 {
             self.selected.clear();
@@ -407,6 +447,21 @@ impl SidebarView {
             }
             Pick::Wake => self.send(id, Op::Unsnooze, handle, cx),
             Pick::Rename => self.start_rename(id, window, cx),
+            Pick::SetGroup { id: group_id, name } => {
+                self.send(
+                    id,
+                    Op::SetGroup {
+                        id: group_id.clone(),
+                        name: name.clone(),
+                    },
+                    handle,
+                    cx,
+                );
+            }
+            Pick::LeaveGroup => self.send(id, Op::LeaveGroup, handle, cx),
+            Pick::NewGroup
+            | Pick::RenameGroup { .. }
+            | Pick::RemoveGroup { .. } => {}
             Pick::RegenerateTitle => {
                 if thread.get("titleRegeneration").is_none_or(Value::is_null) {
                     self.send(id, Op::RegenerateTitle, handle, cx);
@@ -745,6 +800,107 @@ impl SidebarView {
         if !title.is_empty() && held != Some(title.as_str()) {
             let handle = window.window_handle();
             self.send(&rename.thread_id, Op::Rename { title }, handle, cx);
+        }
+        cx.notify();
+    }
+
+    fn group_threads(&self, group_id: &str) -> Vec<String> {
+        let Some(snapshot) = self.snapshot() else {
+            return Vec::new();
+        };
+        snapshot
+            .threads
+            .iter()
+            .filter(|thread| thread.str("deletedAt").is_none())
+            .filter(|thread| {
+                thread
+                    .get("group")
+                    .and_then(|group| field(group, "id"))
+                    == Some(group_id)
+            })
+            .map(|thread| thread.id().to_owned())
+            .collect()
+    }
+
+    fn start_new_group(
+        &mut self,
+        targets: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if targets.is_empty() || self.rename_group.is_some() {
+            return;
+        }
+        let id = crate::live::commands::new_id();
+        let name = strings::DEFAULT_GROUP_NAME.to_owned();
+        let handle = window.window_handle();
+        for thread_id in &targets {
+            self.send(
+                thread_id,
+                Op::SetGroup {
+                    id: id.clone(),
+                    name: name.clone(),
+                },
+                handle,
+                cx,
+            );
+        }
+        self.start_rename_group(&id, &name, targets, window, cx);
+    }
+
+    pub(super) fn start_rename_group(
+        &mut self,
+        id: &str,
+        name: &str,
+        thread_ids: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if thread_ids.is_empty() || self.rename_group.is_some() {
+            return;
+        }
+        let input = input_state(window, cx, strings::GROUP_NAME);
+        input.update(cx, |input, cx| {
+            input.set_value(name.to_owned(), window, cx);
+            input.focus(window, cx);
+        });
+        let done = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                this.finish_rename_group(window, cx)
+            }
+            InputEvent::Change | InputEvent::Focus => {}
+        });
+        self.rename_group = Some(RenameGroup {
+            id: id.to_owned(),
+            thread_ids,
+            input,
+            _input: done,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn finish_rename_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rename) = self.rename_group.take() else {
+            return;
+        };
+        let name = rename.input.read(cx).value().trim().to_owned();
+        let held = self
+            .thread(&rename.thread_ids[0])
+            .and_then(|thread| thread.get("group"))
+            .and_then(|group| field(group, "name"));
+        if !name.is_empty() && held != Some(name.as_str()) {
+            let handle = window.window_handle();
+            for thread_id in &rename.thread_ids {
+                self.send(
+                    thread_id,
+                    Op::SetGroup {
+                        id: rename.id.clone(),
+                        name: name.clone(),
+                    },
+                    handle,
+                    cx,
+                );
+            }
         }
         cx.notify();
     }

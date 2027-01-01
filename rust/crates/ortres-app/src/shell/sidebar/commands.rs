@@ -34,6 +34,11 @@ pub enum Op {
     Rename {
         title: String,
     },
+    SetGroup {
+        id: String,
+        name: String,
+    },
+    LeaveGroup,
 }
 
 impl Op {
@@ -53,6 +58,7 @@ impl Op {
             Self::Archive => "thread.archive",
             Self::Unarchive => "thread.unarchive",
             Self::Rename { .. } | Self::RegenerateTitle => "thread.metadata.update",
+            Self::SetGroup { .. } | Self::LeaveGroup => "thread.group.set",
         };
         let mut payload = json!({ "type": kind, "threadId": thread_id });
         match self {
@@ -65,6 +71,10 @@ impl Op {
             Self::Snooze { until } => payload["snoozedUntil"] = until.as_str().into(),
             Self::Visit { at } => payload["visitedAt"] = at.as_str().into(),
             Self::Unsettle | Self::Unsnooze => payload["reason"] = "user".into(),
+            Self::SetGroup { id, name } => {
+                payload["group"] = json!({ "id": id, "name": name });
+            }
+            Self::LeaveGroup => payload["group"] = Value::Null,
             _ => {}
         }
         payload
@@ -85,6 +95,7 @@ impl Op {
             Self::Archive => strings::FAILED_ARCHIVE,
             Self::Unarchive => strings::FAILED_UNDO_ARCHIVE,
             Self::Rename { .. } => strings::FAILED_RENAME,
+            Self::SetGroup { .. } | Self::LeaveGroup => strings::FAILED_GROUP,
         }
     }
 

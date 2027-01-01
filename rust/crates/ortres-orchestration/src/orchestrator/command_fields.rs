@@ -42,6 +42,7 @@ fn declared_fields(command_type: &str) -> Option<&'static [&'static str]> {
         "thread.auto-settle.set" => &["threadId", "enabled"],
         "thread.pin" | "thread.pin.reorder" | "thread.active.reorder" => &["threadId", "orderKey"],
         "thread.tag.set" => &["threadId", "tag", "tagged"],
+        "thread.group.set" => &["threadId", "group", "expectedGroup"],
         "thread.visit" => &["threadId", "visitedAt", "opened", "searchQuery"],
         "thread.metadata.update" => &[
             "threadId",

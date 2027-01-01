@@ -7,6 +7,7 @@
 
 use ortres_shared::js_text::js_trim;
 use ortres_store::payload_scalars::{format_iso_millis, iso_millis};
+use ortres_store::thread_small_fields::thread_group;
 use serde::Deserialize as _;
 use serde_json::{Map, Value, json};
 
@@ -240,6 +241,15 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
                     THREAD,
                     required("tag", Field::Tag),
                     required("tagged", Field::Flag),
+                ]
+            }
+        }
+        "thread.group.set" => {
+            const {
+                &[
+                    THREAD,
+                    required("group", Field::Is(is_thread_group)),
+                    optional("expectedGroup", Field::Is(is_thread_group)),
                 ]
             }
         }
@@ -568,6 +578,11 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
         }
         _ => return None,
     })
+}
+
+/// A group, or `null` to take the thread out of its group.
+fn is_thread_group(value: &Value) -> bool {
+    value.is_null() || thread_group(value).is_some_and(|group| group == *value)
 }
 
 /// `IssueTrackerKind`.
@@ -1037,6 +1052,11 @@ mod tests {
             ),
             on(
                 "a",
+                "thread.group.set",
+                json!({ "group": { "id": "release", "name": "Release" } }),
+            ),
+            on(
+                "a",
                 "thread.settle",
                 json!({ "settledAt": "2026-05-01T00:00:00.000Z" }),
             ),
@@ -1307,6 +1327,11 @@ mod tests {
                 "a",
                 "thread.tag.set",
                 json!({ "tag": "x".repeat(65), "tagged": true }),
+            ),
+            on(
+                "a",
+                "thread.group.set",
+                json!({ "group": { "id": "bad id", "name": "Bad" } }),
             ),
         ] {
             assert!(!is_client_command(&command), "{command}");

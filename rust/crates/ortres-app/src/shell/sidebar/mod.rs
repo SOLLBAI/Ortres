@@ -120,6 +120,13 @@ struct Rename {
     _input: Subscription,
 }
 
+struct RenameGroup {
+    id: String,
+    thread_ids: Vec<String>,
+    input: Entity<InputState>,
+    _input: Subscription,
+}
+
 /// The changes the footer still offers to take back.
 struct Undo {
     word: &'static str,
@@ -160,6 +167,7 @@ pub struct SidebarView {
     /// The search result that Enter opens.
     highlighted: usize,
     rename: Option<Rename>,
+    rename_group: Option<RenameGroup>,
     selected: Vec<String>,
     /// Where a Shift+click starts from.
     anchor: Option<String>,
@@ -217,6 +225,7 @@ impl SidebarView {
             search,
             highlighted: 0,
             rename: None,
+            rename_group: None,
             selected: Vec::new(),
             anchor: None,
             older: older::Older::default(),

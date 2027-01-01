@@ -73,6 +73,7 @@ fn outline(snapshot: &ShellSnapshot, settings: &Settings, view: &View<'_>) -> Ve
         .iter()
         .map(|entry| match entry {
             Entry::Project { title, .. } => format!("# {title}"),
+            Entry::Group { name, count, .. } => format!("g {name} {count}"),
             Entry::Snoozed { count, .. } => format!("z {count}"),
             Entry::Older { count, .. } => format!("+ {count}"),
             Entry::Shelf { shelf, count, .. } => format!("{shelf:?} {count}"),
@@ -87,6 +88,62 @@ fn outline(snapshot: &ShellSnapshot, settings: &Settings, view: &View<'_>) -> Ve
 
 fn status(changes: Value) -> Status {
     model::row_status(&thread("t", "p", changes), None)
+}
+
+#[test]
+fn orders_grouped_threads_together_at_the_first_member() {
+    let snapshot = snapshot(
+        vec![project("p", "App", json!({}))],
+        vec![
+            thread(
+                "a",
+                "p",
+                json!({ "latestUserMessageAt": "2026-12-22T11:04:00.000Z" }),
+            ),
+            thread(
+                "b",
+                "p",
+                json!({
+                    "latestUserMessageAt": "2026-12-22T11:03:00.000Z",
+                    "group": { "id": "release", "name": "Release" },
+                }),
+            ),
+            thread(
+                "c",
+                "p",
+                json!({ "latestUserMessageAt": "2026-12-22T11:02:00.000Z" }),
+            ),
+            thread(
+                "d",
+                "p",
+                json!({
+                    "latestUserMessageAt": "2026-12-22T11:01:00.000Z",
+                    "group": { "id": "release", "name": "Release" },
+                }),
+            ),
+        ],
+    );
+    let view = View::default();
+    assert_eq!(
+        outline(&snapshot, &loaded(), &view),
+        [
+            "# App",
+            "  - a",
+            "g Release 2",
+            "  - b",
+            "  - d",
+            "  - c"
+        ]
+    );
+    let collapsed: HashSet<String> = ["group:release".to_owned()].into_iter().collect();
+    let view = View {
+        collapsed: Some(&collapsed),
+        ..View::default()
+    };
+    assert_eq!(
+        outline(&snapshot, &loaded(), &view),
+        ["# App", "  - a", "g Release 2", "  - c"]
+    );
 }
 
 #[test]
@@ -666,6 +723,7 @@ fn the_thread_menu_keeps_the_web_order() {
             "Mark unread",
             "Filter by App",
             "Auto-settle behavior",
+            "Group",
             "Copy",
             "Project settings",
             "Archive thread",

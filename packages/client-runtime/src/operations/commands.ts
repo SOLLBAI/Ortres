@@ -29,6 +29,7 @@ import {
   type RuntimeRequestId,
   type ThreadId,
   type ThreadTag,
+  type ThreadGroup,
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
@@ -644,6 +645,23 @@ export const setThreadTag = Effect.fn("EnvironmentCommands.setThreadTag")(functi
     threadId: input.threadId,
     tag: input.tag as ThreadTag,
     tagged: input.tagged,
+  });
+});
+
+export interface SetThreadGroupInput extends ThreadCommandInput {
+  readonly group: ThreadGroup | null;
+  readonly expectedGroup?: ThreadGroup | null;
+}
+/** Sets or clears the thread's group. */
+export const setThreadGroup = Effect.fn("EnvironmentCommands.setThreadGroup")(function* (
+  input: SetThreadGroupInput,
+) {
+  return yield* dispatch({
+    type: "thread.group.set",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    group: input.group,
+    ...(input.expectedGroup === undefined ? {} : { expectedGroup: input.expectedGroup }),
   });
 });
 

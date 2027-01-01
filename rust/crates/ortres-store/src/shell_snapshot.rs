@@ -565,6 +565,9 @@ fn shell_from_state(
     {
         put("tags", Value::Array(tags.clone()));
     }
+    if let Some(group) = thread.get("group").filter(|group| !group.is_null()) {
+        put("group", group.clone());
+    }
     put("lastVisitedAt", field("lastVisitedAt"));
     for key in ["opens", "titleRegeneration", "lastTitleRegeneration"] {
         put(key, or_null(key));

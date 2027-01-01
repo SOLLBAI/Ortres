@@ -29,6 +29,19 @@ pub enum Pick {
     SnoozeCustom,
     Wake,
     Rename,
+    SetGroup {
+        id: String,
+        name: String,
+    },
+    LeaveGroup,
+    NewGroup,
+    RenameGroup {
+        id: String,
+        name: String,
+    },
+    RemoveGroup {
+        id: String,
+    },
     RegenerateTitle,
     MarkUnread,
     FilterByProject,
@@ -116,6 +129,8 @@ pub struct ThreadMenu {
     pub has_completed_run: bool,
     pub can_turn_into_project: bool,
     pub presets: Vec<Preset>,
+    pub group: Option<(String, String)>,
+    pub groups: Vec<(String, String)>,
 }
 
 pub(super) fn snooze_entries(presets: &[Preset]) -> Vec<Entry> {
@@ -238,6 +253,55 @@ pub fn thread_entries(state: &ThreadMenu) -> Vec<Entry> {
             .disabled(denied),
         );
     }
+    let mut group_choices: Vec<Entry> = state
+        .groups
+        .iter()
+        .map(|(id, name)| Entry {
+            label: name.clone(),
+            pick: Some(Pick::SetGroup {
+                id: id.clone(),
+                name: name.clone(),
+            }),
+            checked: Some(
+                state
+                    .group
+                    .as_ref()
+                    .is_some_and(|(current, _)| current == id),
+            ),
+            ..Entry::default()
+        })
+        .collect();
+    group_choices.push(
+        Entry::new(strings::NEW_GROUP, IconName::FolderPlus, Pick::NewGroup).after_separator(),
+    );
+    if let Some((id, name)) = &state.group {
+        group_choices.push(Entry::new(
+            strings::LEAVE_GROUP,
+            IconName::Folder,
+            Pick::LeaveGroup,
+        ));
+        group_choices.push(Entry::new(
+            strings::RENAME_GROUP,
+            IconName::Pencil,
+            Pick::RenameGroup {
+                id: id.clone(),
+                name: name.clone(),
+            },
+        ));
+        group_choices.push(
+            Entry::new(
+                strings::REMOVE_GROUP,
+                IconName::Trash,
+                Pick::RemoveGroup { id: id.clone() },
+            )
+            .destructive(),
+        );
+    }
+    entries.push(
+        Entry::parent(strings::GROUP, IconName::Folder, group_choices)
+            .disabled(denied)
+            .after_separator(),
+    );
     let mut copies = vec![Entry::new(
         strings::COPY_PATH,
         IconName::Folder,

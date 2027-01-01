@@ -13,7 +13,7 @@ use crate::thread_origin_fields::{
 use crate::thread_small_fields::{
     lenient_opens, normalize_last_title_regeneration, normalize_limit_recovery,
     normalize_rollback_failure, normalize_rollback_unrestored, normalize_title_regeneration,
-    stored_tags,
+    stored_group, stored_tags,
 };
 
 fn nullable_with(value: &Value, f: fn(&Value) -> Option<String>) -> Option<Value> {
@@ -324,6 +324,9 @@ pub(crate) fn app_thread(value: &Value) -> Option<Value> {
     }
     if let Some(v) = obj.get("tags") {
         out.insert("tags".to_owned(), stored_tags(v));
+    }
+    if let Some(v) = obj.get("group") {
+        out.insert("group".to_owned(), stored_group(v));
     }
     {
         let normalized = match obj.get("lastVisitedAt") {
