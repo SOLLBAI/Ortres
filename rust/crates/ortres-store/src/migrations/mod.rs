@@ -138,6 +138,7 @@ mod m141_agent_task_statuses;
 mod m142_agent_task_ownership;
 mod m143_team_workspaces;
 mod m144_team_workspace_leases;
+mod m145_scheduled_task_run_fire_key;
 mod sql_steps;
 
 use std::collections::HashMap;
@@ -277,6 +278,7 @@ pub const MIGRATION_ENTRIES: &[(i64, &str)] = &[
     (142, "AgentTaskOwnership"),
     (143, "TeamWorkspaces"),
     (144, "TeamWorkspaceLeases"),
+    (145, "ScheduledTaskRunFireKey"),
 ];
 
 /// Applies one migration of `MIGRATION_ENTRIES`.
@@ -405,6 +407,7 @@ pub fn run_migration_module(id: i64, conn: &Connection) -> Result<(), String> {
         142 => m142_agent_task_ownership::run(conn),
         143 => m143_team_workspaces::run(conn),
         144 => m144_team_workspace_leases::run(conn),
+        145 => m145_scheduled_task_run_fire_key::run(conn),
         _ => Err(format!("Unknown migration {id}")),
     }
 }
@@ -759,7 +762,7 @@ mod tests {
             MIGRATION_MANIFEST.last(),
             Some(&(144, "TeamWorkspaceLeases"))
         );
-        assert_eq!(LATEST_MIGRATION_ID, 144);
+        assert_eq!(LATEST_MIGRATION_ID, 145);
         assert_eq!(FIRST_V2_MIGRATION_ID, 55);
         assert!(MIGRATION_MANIFEST.contains(&(55, "OrchestrationV2")));
         assert!(MIGRATION_MANIFEST.contains(&(81, "InferenceRequests")));

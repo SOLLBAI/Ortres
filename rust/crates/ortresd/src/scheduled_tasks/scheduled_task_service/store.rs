@@ -34,7 +34,8 @@ const SELECT_ROWS: &str = "SELECT
         last_run_error,
         run_count,
         webhook_token,
-        webhook_secret
+        webhook_secret,
+        last_run_fire_key
       FROM scheduled_tasks";
 
 /// One row as it is stored. The webhook credentials stay out of the other cells, so that nothing

@@ -116,14 +116,16 @@ async fn a_run_that_another_process_took_is_left_to_it() {
         while first.launches().is_empty() {
             tokio::task::yield_now().await;
         }
-        let run = two.inner.run_task(listed.clone(), Trigger::Scheduled, None);
+        let run = two
+            .inner
+            .run_task(listed.clone(), Trigger::Scheduled, None, None);
         assert_eq!(run.await.unwrap().thread_id, None);
         gate.add_permits(1);
     };
     let (ran, ()) = tokio::join!(one.run_due_tasks(), late);
     ran.unwrap();
     // And once more after the run was recorded.
-    let run = two.inner.run_task(listed, Trigger::Scheduled, None);
+    let run = two.inner.run_task(listed, Trigger::Scheduled, None, None);
     assert_eq!(run.await.unwrap().thread_id, None);
 
     assert_eq!(first.launches().len(), 1);
