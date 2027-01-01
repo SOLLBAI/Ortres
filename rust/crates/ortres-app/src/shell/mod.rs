@@ -27,6 +27,7 @@ pub mod notifications;
 pub mod palette;
 pub mod placeholder;
 pub mod rail;
+pub mod recent;
 pub mod registry;
 #[cfg(test)]
 mod request_tests;
@@ -126,6 +127,9 @@ pub struct Shell {
     in_sheet: bool,
     /// The page under the sheet, while it is drawn.
     under: Option<Route>,
+    /// Threads and new-thread pages in visit order, and the open Ctrl+Tab switcher.
+    recent: recent::RecentThreads,
+    recent_switcher: Option<recent::Switcher>,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -393,6 +397,8 @@ impl Shell {
             sheet_focus: cx.focus_handle(),
             in_sheet: false,
             under: None,
+            recent: recent::RecentThreads::default(),
+            recent_switcher: None,
         }
     }
 
@@ -487,6 +493,7 @@ impl Shell {
     }
 
     pub fn with_route(mut self, route: Route) -> Self {
+        self.remember_visit(&route);
         self.navigator = Navigator::new(route);
         self
     }
@@ -650,9 +657,83 @@ impl Shell {
             return;
         }
         if let Some(route) = self.navigator.step(&step) {
+            self.remember_visit(&route);
+            self.recent_switcher = None;
             self.open_menu = None;
             settings_nav::lead_to(&route, cx);
             self.open_placeholder_if_needed(&route, cx);
+            cx.notify();
+        }
+    }
+
+    fn remember_visit(&mut self, route: &Route) {
+        if let Some(target) = recent::target_of(route) {
+            self.recent.visit(target);
+        }
+    }
+
+    fn recent_entries(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<recent::SwitchEntry> {
+        let current = recent::target_of(self.route());
+        let theme = self.theme.clone();
+        let sidebar = sidebar::shared(&theme, window, cx);
+        let sidebar = sidebar.read(cx);
+        self.recent.switch_entries(
+            current.as_ref(),
+            |target| match target {
+                recent::RecentTarget::Thread {
+                    environment_id,
+                    thread_id,
+                } => sidebar.has_recent_thread(environment_id, thread_id),
+                recent::RecentTarget::New { .. } => true,
+            },
+            |target| match target {
+                recent::RecentTarget::Thread { thread_id, .. } => {
+                    sidebar.recent_thread_label(thread_id)
+                }
+                recent::RecentTarget::New { .. } => "New thread".to_owned(),
+            },
+        )
+    }
+
+    fn press_recent_tab(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(switcher) = &mut self.recent_switcher {
+            switcher.step(reverse);
+            cx.notify();
+            return;
+        }
+        let entries = self.recent_entries(window, cx);
+        if entries.is_empty() {
+            return;
+        }
+        let selected = if reverse { entries.len() - 1 } else { 0 };
+        self.recent_switcher = Some(recent::Switcher { entries, selected });
+        cx.notify();
+    }
+
+    fn finish_recent_switch(&mut self, cx: &mut Context<Self>) {
+        let Some(switcher) = self.recent_switcher.take() else {
+            return;
+        };
+        let Some(entry) = switcher.selected() else {
+            cx.notify();
+            return;
+        };
+        let route = match &entry.target {
+            recent::RecentTarget::Thread {
+                environment_id,
+                thread_id,
+            } => Route::parse(format!("/{environment_id}/{thread_id}")),
+            recent::RecentTarget::New { href } => Route::parse(href.clone()),
+        };
+        self.navigate_to(route, cx);
+    }
+
+    fn cancel_recent_switch(&mut self, cx: &mut Context<Self>) {
+        if self.recent_switcher.take().is_some() {
             cx.notify();
         }
     }
@@ -848,12 +929,24 @@ impl Shell {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "tab"
+            && event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.platform
+            && !event.keystroke.modifiers.alt
+        {
+            self.press_recent_tab(event.keystroke.modifiers.shift, window, cx);
+            return;
+        }
         if self.route().pathname().starts_with("/settings/")
             && self.settings_shortcut(event, window, cx)
         {
             return;
         }
         if event.keystroke.key == "escape" {
+            if self.recent_switcher.is_some() {
+                self.cancel_recent_switch(cx);
+                return;
+            }
             if let Some(owner) = voice::owner(cx).filter(|owner| owner.read(cx).voice.is_busy()) {
                 owner.update(cx, |composer, cx| composer.cancel_voice(cx));
                 return;
@@ -1989,8 +2082,11 @@ impl Render for Shell {
             .on_key_down(cx.listener(Self::on_key_down))
             // Before the field with the keyboard, which may keep the release to itself.
             .capture_key_up(cx.listener(Self::on_key_up))
-            .on_modifiers_changed(cx.listener(|_, event: &ModifiersChangedEvent, _, cx| {
+            .on_modifiers_changed(cx.listener(|shell, event: &ModifiersChangedEvent, _, cx| {
                 voice::modifiers_changed(event.modifiers, cx);
+                if !event.modifiers.control && shell.recent_switcher.is_some() {
+                    shell.finish_recent_switch(cx);
+                }
             }));
         if let Some(recovery) = recovery {
             return root
@@ -2030,8 +2126,53 @@ impl Render for Shell {
             self.voice_indicator = None;
         }
         root.children(indicator)
+            .children(self.render_recent_switcher(&theme))
             .children(themes::overlay(cx))
             .children(quit_hold::overlay(&theme, cx))
+    }
+}
+
+impl Shell {
+    fn render_recent_switcher(&self, theme: &Theme) -> Option<AnyElement> {
+        let switcher = self.recent_switcher.as_ref()?;
+        let entries = switcher.entries.iter().enumerate().map(|(index, entry)| {
+            let selected = index == switcher.selected;
+            h_flex()
+                .px_3()
+                .py_1p5()
+                .gap_2()
+                .rounded(px(6.))
+                .when(selected, |row| {
+                    row.bg(theme.colors.accent)
+                        .text_color(theme.colors.accent_foreground)
+                })
+                .child(entry.label.clone())
+        });
+        Some(
+            div()
+                .absolute()
+                .top(px(48.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    v_flex()
+                        .id("recent-switcher")
+                        .w(px(320.))
+                        .max_h(px(360.))
+                        .overflow_hidden()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme.colors.border)
+                        .bg(theme.colors.popover)
+                        .text_color(theme.colors.popover_foreground)
+                        .p_1()
+                        .gap_0p5()
+                        .children(entries),
+                )
+                .into_any_element(),
+        )
     }
 }
 
