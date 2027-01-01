@@ -48,6 +48,15 @@ pub(super) struct HeldPermissionRequest {
     dialog_question: Option<String>,
 }
 
+/// An MCP elicitation held until a turn opens for its card.
+#[derive(Debug, Clone)]
+pub(super) struct HeldElicitation {
+    pub(super) native_thread_id: String,
+    pub(super) cli_request_id: String,
+    pub(super) request: Value,
+    pub(super) acceptance: Option<Value>,
+}
+
 /// What an answered card writes back to the CLI.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClaudeRequestAnswer {
@@ -329,11 +338,15 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         Some((query.native_thread_id.clone(), plan))
     }
 
-    /// Whether a held permission request waits for a turn on this native thread.
-    pub(super) fn has_held_permissions(&self, native_thread_id: &str) -> bool {
+    /// Whether a held permission or elicitation request waits for a turn on this native thread.
+    pub(super) fn has_held_requests(&self, native_thread_id: &str) -> bool {
         self.held_permissions
             .iter()
             .any(|held| held.native_thread_id == native_thread_id)
+            || self
+                .held_elicitations
+                .iter()
+                .any(|held| held.native_thread_id == native_thread_id)
     }
 
     /// Shows the cards of held permission requests in the turn that just opened, or answers them
@@ -702,6 +715,14 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     /// which the CLI no longer reads.
     pub fn withdraw_request(&mut self, cli_request_id: &str) -> Option<ClaudeRequestAnswer> {
         if let Some(index) = self
+            .held_elicitations
+            .iter()
+            .position(|held| held.cli_request_id == cli_request_id)
+        {
+            self.held_elicitations.remove(index);
+            return None;
+        }
+        if let Some(index) = self
             .held_permissions
             .iter()
             .position(|held| held.request.request_id == cli_request_id)
@@ -721,6 +742,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
     /// process that is gone.
     pub fn withdraw_requests(&mut self) {
         self.held_permissions.clear();
+        self.held_elicitations.clear();
         self.deferred_answers.clear();
         for pending in std::mem::take(&mut self.pending_requests) {
             let _ = self.withdraw(pending);
