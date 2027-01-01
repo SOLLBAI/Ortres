@@ -10,8 +10,9 @@ use ortres_shared::composer_context_references::collect_composer_context_referen
 use ortres_shared::prompt_links::{prompt_link, prompt_link_repository, prompt_link_with_context};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
@@ -270,12 +271,34 @@ pub fn release(cx: &mut App) {
 }
 
 /// Where the message box's unsent text is kept between runs of the app.
-struct DraftFile(PathBuf);
+#[derive(Clone)]
+struct DraftFile {
+    path: PathBuf,
+    /// The newest snapshot taken; a write of an older one is skipped.
+    latest: Arc<AtomicU64>,
+    /// Serializes writes to the file, including the one at quit.
+    writes: Arc<Mutex<()>>,
+}
 
 impl Global for DraftFile {}
 
-/// Reads the drafts of the last run from `path`, and writes them there when the app quits.
-/// Attachments are not kept: they are held in memory only.
+struct DraftSnapshot {
+    file: DraftFile,
+    drafts: Vec<Value>,
+    sequence: u64,
+}
+
+/// Whether the last draft save failed, so a run of failures is reported once.
+#[derive(Default)]
+struct DraftSaveFailure(bool);
+
+impl Global for DraftSaveFailure {}
+
+/// How long typing must pause before the drafts are written.
+const DRAFT_SAVE_AFTER: Duration = Duration::from_millis(400);
+
+/// Reads the drafts of the last run from `path`, and writes them there after typing pauses and
+/// when the app quits. Attachments are not kept: they are held in memory only.
 pub fn keep_drafts(path: PathBuf, cx: &mut App) {
     let stored = match std::fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str::<Vec<Value>>(&text).ok(),
@@ -310,7 +333,11 @@ pub fn keep_drafts(path: PathBuf, cx: &mut App) {
         };
         closed.0.insert((key, BoxId::Thread), typed);
     }
-    cx.set_global(DraftFile(path));
+    cx.set_global(DraftFile {
+        path,
+        latest: Arc::new(AtomicU64::new(0)),
+        writes: Arc::new(Mutex::new(())),
+    });
     cx.on_app_quit(|cx| {
         write_drafts(cx);
         async {}
@@ -337,9 +364,16 @@ fn stored_draft(key: &Key, typed: &Typed) -> Value {
 }
 
 fn write_drafts(cx: &mut App) {
-    let Some(path) = cx.try_global::<DraftFile>().map(|file| file.0.clone()) else {
+    let Some(snapshot) = take_draft_snapshot(cx) else {
         return;
     };
+    if let Err(error) = write_snapshot(snapshot) {
+        eprintln!("Could not keep the message drafts: {error}");
+    }
+}
+
+fn take_draft_snapshot(cx: &App) -> Option<DraftSnapshot> {
+    let file = cx.try_global::<DraftFile>()?.clone();
     let mut drafts: HashMap<Key, Value> = HashMap::new();
     let closed = cx.try_global::<Closed>().into_iter();
     for ((key, id), typed) in closed.flat_map(|closed| &closed.0) {
@@ -372,10 +406,28 @@ fn write_drafts(cx: &mut App) {
             drafts.insert(key.clone(), stored_draft(key, &typed));
         }
     }
-    let drafts = Value::Array(drafts.into_values().collect()).to_string();
-    if let Err(error) = write_file_string_atomically(&path, &drafts) {
-        eprintln!("Could not keep the message drafts: {error}");
+    let sequence = file.latest.fetch_add(1, Ordering::SeqCst) + 1;
+    Some(DraftSnapshot {
+        file,
+        drafts: drafts.into_values().collect(),
+        sequence,
+    })
+}
+
+fn write_snapshot(snapshot: DraftSnapshot) -> std::io::Result<()> {
+    let DraftSnapshot {
+        file,
+        drafts,
+        sequence,
+    } = snapshot;
+    let _writing = file
+        .writes
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if sequence < file.latest.load(Ordering::SeqCst) {
+        return Ok(());
     }
+    write_file_string_atomically(&file.path, &Value::Array(drafts).to_string())
 }
 
 /// The text the box shows.
@@ -611,6 +663,8 @@ pub struct Composer {
     pub strip: Option<Entity<BranchBar>>,
     pub banners: Banners,
     pub recalled: Option<Recalled>,
+    /// The pending debounced draft save, dropped when another edit restarts the wait.
+    draft_save: Option<Task<()>>,
     _stash: Subscription,
     _dropped: Subscription,
     pub voice: Voice,
@@ -655,6 +709,7 @@ impl Composer {
             strip: None,
             banners: Banners::default(),
             recalled: None,
+            draft_save: None,
             _stash: stash_changes(window, cx),
             _dropped: cx.observe_global_in::<Dropped>(window, Self::take_dropped),
             voice: Voice::default(),
@@ -1051,7 +1106,53 @@ impl Composer {
         self.show_chips(id, cx);
         self.track_menu(window, cx);
         self.settle_requests(window, cx);
+        if *id == BoxId::Thread {
+            self.save_draft_soon(cx);
+        }
         cx.notify();
+    }
+
+    /// Writes the drafts after typing pauses, off the UI thread.
+    fn save_draft_soon(&mut self, cx: &mut Context<Self>) {
+        if cx.try_global::<DraftFile>().is_none() {
+            return;
+        }
+        self.draft_save = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DRAFT_SAVE_AFTER).await;
+            let Some(snapshot) = cx.update(|cx| take_draft_snapshot(cx)) else {
+                return;
+            };
+            let saved = cx
+                .background_spawn(async move { write_snapshot(snapshot) })
+                .await
+                .map_err(|error| error.to_string());
+            let _ = this.update(cx, |this, cx| this.draft_save_finished(saved, cx));
+        }));
+    }
+
+    fn draft_save_finished(&mut self, saved: Result<(), String>, cx: &mut Context<Self>) {
+        let failed = saved.is_err();
+        if let Err(error) = &saved {
+            eprintln!("Could not keep the message drafts: {error}");
+        }
+        let was_failing = cx.default_global::<DraftSaveFailure>().0;
+        cx.default_global::<DraftSaveFailure>().0 = failed;
+        let Some(draft) = self.drafts.get_mut(&BoxId::Thread) else {
+            return;
+        };
+        if failed && !was_failing {
+            draft.notice =
+                Some(Notice::error(copy::DRAFT_NOT_SAVED).detail(copy::DRAFT_NOT_SAVED_DETAIL));
+            cx.notify();
+        } else if !failed
+            && draft
+                .notice
+                .as_ref()
+                .is_some_and(|notice| notice.title.as_str() == copy::DRAFT_NOT_SAVED)
+        {
+            draft.notice = None;
+            cx.notify();
+        }
     }
 
     fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
