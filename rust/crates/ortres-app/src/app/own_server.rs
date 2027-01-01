@@ -176,6 +176,61 @@ mod tests {
     use super::*;
 
     #[gpui_kit::test]
+    fn first_run_recovery_waits_for_the_local_server(cx: &mut TestAppContext) {
+        use std::time::Duration;
+
+        use super::super::local_server::{Home, Programs};
+        use crate::screens::welcome;
+        use crate::theme::Theme;
+
+        let folder = std::env::temp_dir().join(ortres_client::thread_commands::uuid_v4().unwrap());
+        let keeper = folder.join("ortres-app");
+        let programs_folder = folder.join("ortresd");
+        let server = programs_folder.join(format!("ortresd{}", std::env::consts::EXE_SUFFIX));
+        std::fs::create_dir_all(&programs_folder).unwrap();
+        std::fs::write(&server, []).unwrap();
+        let programs = Programs::beside(&keeper).unwrap();
+        std::fs::remove_file(server).unwrap();
+        std::fs::remove_dir(programs_folder).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+
+        cx.update(|cx| {
+            cx.set_global(Live::offline());
+            welcome::watch(cx);
+            cx.set_global(OwnServer {
+                plan: Plan {
+                    keeper,
+                    programs,
+                    home: Home::new(None, &folder).unwrap(),
+                },
+                server: None,
+                status: Status::Starting,
+                session: None,
+                changed: Arc::default(),
+            });
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+        cx.update(|cx| {
+            assert!(matches!(waiting(cx), Some(Waiting::Starting(_))));
+            assert!(welcome::recovery(&Theme::dark(), cx).is_none());
+            cx.update_global::<OwnServer, _>(|own, _| {
+                own.status = Status::Ready {
+                    address: "http://127.0.0.1:1".into(),
+                    token: "test".into(),
+                };
+            });
+            assert!(waiting(cx).is_none());
+            assert!(welcome::recovery(&Theme::dark(), cx).is_none());
+        });
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+        cx.update(|cx| assert!(welcome::recovery(&Theme::dark(), cx).is_some()));
+    }
+
+    #[gpui_kit::test]
     fn the_server_goes_off_and_comes_back(cx: &mut TestAppContext) {
         cx.update(|cx| {
             cx.set_global(Live::offline());
