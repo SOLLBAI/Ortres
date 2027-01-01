@@ -2,7 +2,7 @@
 //! what `startRootRun` takes.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
 
@@ -359,6 +359,53 @@ impl RunExecutionCause {
         }
         Self(value)
     }
+}
+
+/// SQLite primary result codes a later write can pass: busy, locked, out of memory, read-only,
+/// I/O, full and cannot open. Extended codes keep the primary code in their low byte.
+const STORAGE_UNAVAILABLE_CODES: [i64; 7] = [5, 6, 7, 8, 10, 13, 14];
+const STORAGE_UNAVAILABLE_MESSAGES: [&str; 7] = [
+    "SQLITE_BUSY",
+    "SQLITE_LOCKED",
+    "SQLITE_NOMEM",
+    "SQLITE_READONLY",
+    "SQLITE_IOERR",
+    "SQLITE_FULL",
+    "SQLITE_CANTOPEN",
+];
+
+/// A failure that leaves storage unavailable, not one that rejects the write itself.
+pub(super) fn is_storage_unavailable(cause: &RunExecutionCause) -> bool {
+    let mut seen = HashSet::new();
+    let mut value = Some(&cause.0);
+    while let Some(current) = value {
+        if !seen.insert(current as *const Value as usize) {
+            break;
+        }
+        let code = current
+            .get("errcode")
+            .and_then(Value::as_i64)
+            .map(|code| code & 0xff);
+        if code.is_some_and(|code| STORAGE_UNAVAILABLE_CODES.contains(&code)) {
+            return true;
+        }
+        if current
+            .get("reason")
+            .and_then(|reason| text(reason, "_tag"))
+            == Some("LockTimeoutError")
+        {
+            return true;
+        }
+        if let Some(message) = text(current, "message")
+            && STORAGE_UNAVAILABLE_MESSAGES
+                .iter()
+                .any(|marker| message.contains(*marker))
+        {
+            return true;
+        }
+        value = current.get("cause");
+    }
+    false
 }
 
 impl fmt::Display for RunExecutionCause {
