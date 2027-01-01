@@ -81,6 +81,9 @@ impl OpenCodeSession {
             };
             let mut active = lock(&turn.state);
             let ownership = assistant_ownership(&active, message);
+            if let Some(parent) = str_field(message, "parentID").filter(|id| !id.is_empty()) {
+                active.answered_prompt_ids.insert(parent.to_owned());
+            }
             let usage = &mut active.usage;
             usage
                 .assistant_ownership_by_message_id
@@ -577,7 +580,7 @@ impl OpenCodeSession {
     }
 
     /// The session has nothing left to do: `session.status` idle and `session.idle`.
-    async fn handle_idle(&self, session_id: &str) -> EventResult {
+    async fn handle_idle(self: &Arc<Self>, session_id: &str) -> EventResult {
         let state = self.thread(session_id);
         let turn = state
             .as_ref()
@@ -610,6 +613,9 @@ impl OpenCodeSession {
                     return Ok(());
                 }
             }
+            if self.hold_for_queued_prompt(&state, &turn) {
+                return Ok(());
+            }
             let status = if is_interrupted {
                 TerminalTurnStatus::Interrupted
             } else {
@@ -633,7 +639,7 @@ impl OpenCodeSession {
         }
     }
 
-    async fn handle_session_status(&self, event: &Value) -> EventResult {
+    async fn handle_session_status(self: &Arc<Self>, event: &Value) -> EventResult {
         let properties = &event["properties"];
         let session_id = str_field(properties, "sessionID").unwrap_or_default();
         let status = str_field(&properties["status"], "type").unwrap_or_default();

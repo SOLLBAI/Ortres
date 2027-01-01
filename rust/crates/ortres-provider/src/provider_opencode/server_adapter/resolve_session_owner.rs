@@ -86,6 +86,25 @@ pub fn prompt_admission_is_current(
     is_live && admission.pending && admission.generation == generation
 }
 
+/// Whether the session has only answered messages older than the turn's newest prompt. Kilo queues a
+/// prompt that arrives while it works, and goes idle before it starts on it.
+fn has_queued_prompt(state: &OpenCodeThreadState, turn: &ActiveOpenCodeTurn) -> bool {
+    let fields = lock(&state.state);
+    let active = lock(&turn.state);
+    if active.interrupted || active.context_overflow.is_some() {
+        return false;
+    }
+    let place = |id: &str| fields.user_message_ids.iter().position(|known| known == id);
+    let Some(prompt) = active.admission_message_id.as_deref().and_then(place) else {
+        return false;
+    };
+    !active.answered_prompt_ids.is_empty()
+        && active
+            .answered_prompt_ids
+            .iter()
+            .all(|id| place(id).is_none_or(|answered| answered < prompt))
+}
+
 impl OpenCodeSession {
     /// `resolveSessionOwner`.
     async fn resolve_session_owner(&self, session_id: &str) -> Option<Arc<OpenCodeThreadState>> {
@@ -411,7 +430,7 @@ impl OpenCodeSession {
 
     /// `runPromptAdmissionReconciliation`.
     async fn run_prompt_admission_reconciliation(
-        &self,
+        self: &Arc<Self>,
         state: &Arc<OpenCodeThreadState>,
         turn: &Arc<ActiveOpenCodeTurn>,
         generation: u64,
@@ -440,8 +459,10 @@ impl OpenCodeSession {
             }
             match status {
                 OpenCodeAdmissionStatus::Idle => {
-                    self.finalize_turn(state, turn, TerminalTurnStatus::Completed, None)
-                        .await;
+                    if !self.hold_for_queued_prompt(state, turn) {
+                        self.finalize_turn(state, turn, TerminalTurnStatus::Completed, None)
+                            .await;
+                    }
                     return;
                 }
                 OpenCodeAdmissionStatus::Busy | OpenCodeAdmissionStatus::Stale => return,
@@ -450,6 +471,54 @@ impl OpenCodeSession {
                 }
             }
         }
+    }
+
+    /// Keeps an idle session's turn open for a prompt it has yet to read. Ended here, the prompt's
+    /// answer and its tool calls would belong to no turn, and every later answer to the turn after
+    /// its own. The turn still ends when the session does not start on the prompt.
+    pub fn hold_for_queued_prompt(
+        self: &Arc<Self>,
+        state: &Arc<OpenCodeThreadState>,
+        turn: &Arc<ActiveOpenCodeTurn>,
+    ) -> bool {
+        if !has_queued_prompt(state, turn) {
+            return false;
+        }
+        let hold = {
+            let mut active = lock(&turn.state);
+            active.prompt_holds += 1;
+            active.prompt_holds
+        };
+        let (session, state, turn) = (Arc::clone(self), Arc::clone(state), Arc::clone(turn));
+        self.spawn(async move {
+            let is_waiting = || {
+                turn_is_live(&state, &turn)
+                    && lock(&turn.state).prompt_holds == hold
+                    && has_queued_prompt(&state, &turn)
+            };
+            loop {
+                tokio::time::sleep(session.timeouts.queued_prompt).await;
+                if !is_waiting() {
+                    return;
+                }
+                let generation = lock(&turn.admission).generation;
+                let status = session
+                    .read_admission_status(&state.native_session_id, generation)
+                    .await;
+                match status {
+                    OpenCodeAdmissionStatus::Unknown => {}
+                    OpenCodeAdmissionStatus::Idle if is_waiting() => {
+                        session
+                            .finalize_turn(&state, &turn, TerminalTurnStatus::Completed, None)
+                            .await;
+                        return;
+                    }
+                    // Its next idle decides.
+                    _ => return,
+                }
+            }
+        });
+        true
     }
 
     /// `reconcilePromptAdmission`.

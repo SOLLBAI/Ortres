@@ -98,6 +98,10 @@ pub struct ActiveOpenCodeTurnState {
     pub provider_turn: Value,
     pub native_user_message_id: Option<String>,
     pub admission_message_id: Option<String>,
+    /// The user messages that assistant messages of this turn name as their parent.
+    pub answered_prompt_ids: HashSet<String>,
+    /// How often the turn stayed open for a prompt the session had not read when it went idle.
+    pub prompt_holds: u64,
     pub prior_wake_prompt_ids: HashSet<String>,
     pub prior_wake_settled: Option<watch::Sender<bool>>,
     pub interrupted: bool,
@@ -735,6 +739,8 @@ mod tests {
                 provider_turn: Value::Null,
                 native_user_message_id: None,
                 admission_message_id: None,
+                answered_prompt_ids: HashSet::new(),
+                prompt_holds: 0,
                 prior_wake_prompt_ids: HashSet::new(),
                 prior_wake_settled: None,
                 interrupted: false,
