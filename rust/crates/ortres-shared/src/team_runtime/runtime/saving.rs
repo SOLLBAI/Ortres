@@ -298,12 +298,13 @@ impl Runtime {
             if !read {
                 break false;
             }
+            let now = self.now();
             let next = self.read(|state| {
                 let kept = state
                     .deleted_agents
                     .iter()
                     .find(|kept| kept.id == entry.id)?;
-                let mut threads = agent_thread_ids(state, kept).into_iter();
+                let mut threads = agent_thread_ids(state, kept, now).into_iter();
                 Some(threads.find(|id| !tried.contains(id)))
             });
             let thread_id = match next {

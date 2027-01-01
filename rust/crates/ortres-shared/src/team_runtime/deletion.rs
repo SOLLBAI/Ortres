@@ -30,12 +30,18 @@ pub fn agent_deadline(entry: &DeletedAgent) -> i64 {
 }
 
 /// The chats to delete with an agent whose hour is over.
-pub fn agent_thread_ids(state: &State, entry: &DeletedAgent) -> Vec<String> {
+pub fn agent_thread_ids(state: &State, entry: &DeletedAgent, now_ms: i64) -> Vec<String> {
     let profile = &entry.agent.profile_id;
+    let restorable = state
+        .deleted_agents
+        .iter()
+        .filter(|other| other.id != entry.id && agent_deadline(other) > now_ms)
+        .map(|other| &other.agent);
     let shared = profile.is_some()
         && state
             .agents
             .iter()
+            .chain(restorable)
             .any(|agent| agent.profile_id == *profile);
     let of_profile = entry.profile_thread_ids.iter().filter(|_| !shared);
     let held: HashSet<&String> = state

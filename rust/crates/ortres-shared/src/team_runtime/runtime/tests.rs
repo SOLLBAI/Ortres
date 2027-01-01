@@ -899,6 +899,25 @@ fn a_chat_that_a_live_agent_holds_is_never_deleted() {
 }
 
 #[test]
+fn profile_chats_stay_while_another_deleted_agent_can_still_come_back() {
+    let mut state = without_leo();
+    let mut second = state["deletedAgents"][0].clone();
+    second["id"] = json!("eve");
+    second["agent"]["id"] = json!("eve");
+    second["deletedAt"] = json!(iso(START + 30 * 60_000));
+    second["threadIds"] = json!([]);
+    state["deletedAgents"].as_array_mut().unwrap().push(second);
+    let mut server = Server::new(state);
+    server.open();
+    server.wait(61 * 60_000);
+    assert_eq!(deletes(&server, "leo-thread"), 1);
+    assert_eq!(deletes(&server, "profile-thread"), 0);
+    // Its hour is over too.
+    server.wait(30 * 60_000);
+    assert_eq!(deletes(&server, "profile-thread"), 1);
+}
+
+#[test]
 fn a_team_moved_to_another_project_leaves_nothing_behind() {
     let mut server = Server::new(team());
     let app = server.open();
