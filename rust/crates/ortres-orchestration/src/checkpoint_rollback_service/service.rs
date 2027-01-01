@@ -37,8 +37,8 @@ use super::{
     StepError, execute,
 };
 use crate::checkpoint_restore_safety::{
-    CheckpointContext, ProviderSession, RestoreSafetyStores, ShellSnapshot, ThreadRecords,
-    ThreadRecordsFilter, is_checkpoint_restore_isolated, resolve_path,
+    CheckpointContext, ProviderSession, RestoreIsolationPaths, RestoreSafetyStores, ShellSnapshot,
+    ThreadRecords, ThreadRecordsFilter, is_checkpoint_restore_isolated, resolve_path,
 };
 use crate::checkpoint_restore_stores::RestoreSafetyStoreError;
 use crate::event_sink::EventSinkWriteError;
@@ -502,6 +502,12 @@ impl RestoreSafetyStores for RollbackServices {
         project_id: &str,
     ) -> Result<Option<String>, RollbackCause> {
         Ok(self.sql.get_project_workspace_root(project_id).await?)
+    }
+
+    async fn get_restore_isolation_paths(
+        &self,
+    ) -> Result<Option<Vec<RestoreIsolationPaths>>, RollbackCause> {
+        Ok(RestoreSafetyStores::get_restore_isolation_paths(&self.sql).await?)
     }
 }
 

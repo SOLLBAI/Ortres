@@ -319,7 +319,7 @@ async fn fails_rather_than_guessing_when_the_database_cannot_be_read() {
     thread(&connection, "current", Some(&worktree));
     thread(&connection, "other", Some(&folder.child("elsewhere")));
     connection
-        .execute_batch("DROP TABLE orchestration_v2_projection_checkpoints")
+        .execute_batch("DROP TABLE orchestration_v2_projection_checkpoint_scopes")
         .unwrap();
     let sql = SqlClient::new(connection);
     let checked = is_checkpoint_restore_isolated("current", Some(&worktree), &worktree, &[], &sql);
