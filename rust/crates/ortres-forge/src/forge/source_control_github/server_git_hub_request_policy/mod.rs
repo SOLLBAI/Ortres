@@ -216,11 +216,23 @@ fn rate_limit_attributes(span: &Span, headers: &HashMap<String, String>) {
     }
 }
 
-fn retry_at_from(headers: &HashMap<String, String>, now: i64) -> Option<i64> {
+const GITHUB_SECONDARY_INITIAL_COOLDOWN: Duration = Duration::from_secs(60);
+
+/// A 403 whose quota is not spent is GitHub's secondary limit, not the hourly quota.
+fn is_secondary_limit(status: Option<u16>, headers: &HashMap<String, String>) -> bool {
+    status == Some(403) && headers.get("x-ratelimit-remaining").map(String::as_str) != Some("0")
+}
+
+fn retry_at_from<A>(answer: &GitHubAnswer<A>, now: i64) -> Option<i64> {
+    let headers = &answer.headers;
     let from_retry_after =
         retry_at_from_header(headers.get("retry-after").map(String::as_str), now);
     if from_retry_after.is_some() {
         return from_retry_after;
+    }
+    // The reset belongs to the primary quota; it says nothing about a secondary limit.
+    if is_secondary_limit(answer.status, headers) {
+        return None;
     }
     let reset = header_number(headers, "x-ratelimit-reset") * 1_000.0;
     (reset.is_finite() && reset > now as f64).then_some(reset as i64)
@@ -621,8 +633,15 @@ impl GitHubRequestPolicy {
                 Ok(value)
             }
             GitHubAnswerOutcome::RateLimited => {
-                let retry_at = retry_at_from(&answer.headers, (self.now)());
-                self.limits.record_rate_limit(lease, retry_at, scope);
+                let retry_at = retry_at_from(&answer, (self.now)());
+                let initial_cooldown = is_secondary_limit(answer.status, &answer.headers)
+                    .then_some(GITHUB_SECONDARY_INITIAL_COOLDOWN);
+                let retry_at = self.limits.record_rate_limit_with_cooldown(
+                    lease,
+                    retry_at,
+                    initial_cooldown,
+                    scope,
+                );
                 span.record("github.rate_limited", true);
                 if let Some(retry_at) = retry_at {
                     span.record("github.retry_at", retry_at);
@@ -836,17 +855,90 @@ mod tests {
 
     #[test]
     fn retries_after_the_header_then_the_quota_reset() {
+        let answer = |entries: &[(&str, &str)]| GitHubAnswer::<u32> {
+            status: Some(403),
+            headers: headers(entries),
+            outcome: GitHubAnswerOutcome::RateLimited,
+        };
         let reset = ("x-ratelimit-reset", "2000");
+        let exhausted = ("x-ratelimit-remaining", "0");
         assert_eq!(
-            retry_at_from(&headers(&[("retry-after", "60"), reset]), NOW),
+            retry_at_from(&answer(&[("retry-after", "60"), reset, exhausted]), NOW),
             Some(NOW + 60_000)
         );
-        assert_eq!(retry_at_from(&headers(&[reset]), NOW), Some(2_000_000));
         assert_eq!(
-            retry_at_from(&headers(&[("x-ratelimit-reset", "1")]), NOW),
+            retry_at_from(&answer(&[reset, exhausted]), NOW),
+            Some(2_000_000)
+        );
+        assert_eq!(
+            retry_at_from(&answer(&[("x-ratelimit-reset", "1"), exhausted]), NOW),
             None
         );
-        assert_eq!(retry_at_from(&headers(&[]), NOW), None);
+        assert_eq!(retry_at_from(&answer(&[]), NOW), None);
+        assert_eq!(
+            retry_at_from(&answer(&[reset, ("x-ratelimit-remaining", "4900")]), NOW),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_secondary_limit_with_quota_left_pauses_briefly_while_primary_waits_for_reset() {
+        let context = GitHubRequestContext::default();
+        let ok = || {
+            answer(
+                200,
+                &[],
+                GitHubAnswerOutcome::Ok {
+                    value: 1,
+                    withheld: false,
+                },
+            )
+        };
+        let secondary = policy();
+        let limited = answer(
+            403,
+            &[
+                ("x-ratelimit-remaining", "4900"),
+                ("x-ratelimit-reset", "2000"),
+            ],
+            GitHubAnswerOutcome::RateLimited,
+        );
+        assert_eq!(
+            ask(&secondary, &context, &input(), limited).await,
+            Err(GitHubApiError::RateLimit(GitHubApiRateLimitError {
+                host: "github.com".to_string(),
+                operation: "test".to_string(),
+                retry_at: Some(NOW + 60_000),
+            }))
+        );
+        let paused = ask(&secondary, &context, &input(), ok()).await.unwrap_err();
+        assert!(matches!(
+            paused,
+            GitHubApiError::RateLimitPaused(error) if error.retry_at == NOW + 60_000
+        ));
+
+        let primary = policy();
+        let exhausted = answer(
+            403,
+            &[
+                ("x-ratelimit-remaining", "0"),
+                ("x-ratelimit-reset", "2000"),
+            ],
+            GitHubAnswerOutcome::RateLimited,
+        );
+        assert_eq!(
+            ask(&primary, &context, &input(), exhausted).await,
+            Err(GitHubApiError::RateLimit(GitHubApiRateLimitError {
+                host: "github.com".to_string(),
+                operation: "test".to_string(),
+                retry_at: Some(2_000_000),
+            }))
+        );
+        let paused = ask(&primary, &context, &input(), ok()).await.unwrap_err();
+        assert!(matches!(
+            paused,
+            GitHubApiError::RateLimitPaused(error) if error.retry_at == 2_000_000
+        ));
     }
 
     #[test]

@@ -126,6 +126,18 @@ impl SourceControlRateLimit {
         retry_at: Option<i64>,
         credential_scope: &CredentialScope,
     ) {
+        let _ = self.record_rate_limit_with_cooldown(input, retry_at, None, credential_scope);
+    }
+
+    /// Records a limit and returns the pause end, if any. `initial_cooldown` is the first cooldown
+    /// when `retry_at` is unknown; each further limit doubles it up to `MAX_FALLBACK_COOLDOWN`.
+    pub fn record_rate_limit_with_cooldown(
+        &self,
+        input: &RateLimitLease,
+        retry_at: Option<i64>,
+        initial_cooldown: Option<Duration>,
+        credential_scope: &CredentialScope,
+    ) -> Option<i64> {
         let now = (self.now_ms)();
         let key = normalized_key(
             &RateLimitKey {
@@ -139,16 +151,22 @@ impl SourceControlRateLimit {
         if let Some(previous) = previous.as_ref()
             && previous.generation > input.lease
         {
-            if previous.retry_at <= now && retry_at.is_none_or(|value| value <= now) {
-                return;
+            let mut retry_at = retry_at;
+            if retry_at.is_none()
+                && previous.retry_at <= now
+                && let Some(initial) = initial_cooldown
+            {
+                // Concurrent refusals share an attempt, even if the first pause has expired.
+                retry_at =
+                    Some(now.saturating_add(fallback_cooldown_ms_with_initial(
+                        previous.attempt,
+                        initial,
+                    )));
             }
-            let retry_at = match retry_at {
-                Some(value) if value > previous.retry_at => value,
-                _ => previous.retry_at,
-            };
-            if retry_at == previous.retry_at {
-                return;
+            if retry_at.is_none_or(|value| value <= now || value <= previous.retry_at) {
+                return (previous.retry_at > now).then_some(previous.retry_at);
             }
+            let retry_at = retry_at.unwrap_or_default();
             entries.insert(
                 key,
                 RateLimitEntry {
@@ -156,13 +174,16 @@ impl SourceControlRateLimit {
                     ..previous.clone()
                 },
             );
-            return;
+            return (retry_at > now).then_some(retry_at);
         }
 
         let attempt = previous.as_ref().map_or(0, |entry| entry.attempt) + 1;
         let proposed_retry_at = match retry_at {
             Some(value) if value > now => value,
-            _ => now.saturating_add(fallback_cooldown_ms(attempt)),
+            _ => now.saturating_add(fallback_cooldown_ms_with_initial(
+                attempt,
+                initial_cooldown.unwrap_or(FALLBACK_COOLDOWN),
+            )),
         };
         let retry_at = match previous.as_ref() {
             Some(previous) if previous.retry_at > now => previous.retry_at.max(proposed_retry_at),
@@ -181,6 +202,7 @@ impl SourceControlRateLimit {
                 retry_at,
             },
         );
+        (retry_at > now).then_some(retry_at)
     }
 
     pub fn record_success(&self, input: &RateLimitLease, credential_scope: &CredentialScope) {
@@ -220,13 +242,17 @@ fn normalized_key(key: &RateLimitKey, scope: &CredentialScope) -> String {
 }
 
 fn fallback_cooldown_ms(attempt: u64) -> i64 {
+    fallback_cooldown_ms_with_initial(attempt, FALLBACK_COOLDOWN)
+}
+
+fn fallback_cooldown_ms_with_initial(attempt: u64, initial: Duration) -> i64 {
     let exponent = attempt.saturating_sub(1);
     let multiplier = if exponent >= 63 {
         u64::MAX
     } else {
         1u64 << exponent
     };
-    let base = FALLBACK_COOLDOWN.as_millis() as u64;
+    let base = initial.as_millis() as u64;
     let maximum = MAX_FALLBACK_COOLDOWN.as_millis() as u64;
     base.saturating_mul(multiplier).min(maximum) as i64
 }
@@ -391,6 +417,28 @@ mod tests {
         assert_eq!(
             limits.check(&github, false, "").unwrap_err().retry_at,
             30_000
+        );
+    }
+
+    #[test]
+    fn starts_a_fresh_cooldown_when_a_concurrent_refusal_arrives_after_the_pause_expires() {
+        let time = Arc::new(AtomicI64::new(0));
+        let limits = limits_with_time(&time);
+        let github = github();
+        let lease = limits.check(&github, false, "").unwrap();
+        limits.record_rate_limit_with_cooldown(&github_lease(lease), Some(10_000), None, "");
+        time.store(11_000, Ordering::SeqCst);
+
+        let retry_at = limits.record_rate_limit_with_cooldown(
+            &github_lease(lease),
+            None,
+            Some(Duration::from_secs(60)),
+            "",
+        );
+        assert_eq!(retry_at, Some(71_000));
+        assert_eq!(
+            limits.check(&github, false, "").unwrap_err().retry_at,
+            71_000
         );
     }
 
