@@ -445,6 +445,25 @@ pub fn forgejo_check_status(state: &str) -> String {
     }
 }
 
+/// The Actions workflow run id in a check's target URL, `/owner/repo/actions/runs/<id>`.
+pub fn forgejo_actions_run_id(url: &str) -> Option<String> {
+    let path = reqwest::Url::parse(url)
+        .ok()
+        .map(|parsed| parsed.path().to_owned())
+        .unwrap_or_else(|| url.to_owned());
+    let segments: Vec<&str> = path
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    segments.windows(3).find_map(|window| {
+        (window[0] == "actions"
+            && window[1] == "runs"
+            && !window[2].is_empty()
+            && window[2].chars().all(|c| c.is_ascii_digit()))
+        .then(|| window[2].to_owned())
+    })
+}
+
 pub fn forgejo_checks(statuses: &[ForgejoStatus], pull_request_url: &str) -> Vec<PullRequestCheck> {
     let base = reqwest::Url::parse(pull_request_url).ok();
     let entries: Vec<_> = statuses
