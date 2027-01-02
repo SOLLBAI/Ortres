@@ -29,18 +29,20 @@ pub fn file_icon_path_for_mime_type(path: &str, mime_type: Option<&str>) -> Stri
     }
 }
 
-pub const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS: [&str; 13] = [
-    ".avif", ".bmp", ".gif", ".ico", ".heic", ".heif", ".jpeg", ".jpg", ".png", ".svg", ".tif",
-    ".tiff", ".webp",
+pub const WORKSPACE_IMAGE_PREVIEW_EXTENSIONS: [&str; 15] = [
+    ".apng", ".avif", ".bmp", ".gif", ".ico", ".heic", ".heif", ".jfif", ".jpeg", ".jpg", ".png",
+    ".svg", ".tif", ".tiff", ".webp",
 ];
 
-pub const IMAGE_MIME_TYPE_BY_EXTENSION: [(&str, &str); 13] = [
+pub const IMAGE_MIME_TYPE_BY_EXTENSION: [(&str, &str); 15] = [
+    (".apng", "image/apng"),
     (".avif", "image/avif"),
     (".bmp", "image/bmp"),
     (".heic", "image/heic"),
     (".heif", "image/heif"),
     (".gif", "image/gif"),
     (".ico", "image/x-icon"),
+    (".jfif", "image/jpeg"),
     (".jpeg", "image/jpeg"),
     (".jpg", "image/jpeg"),
     (".png", "image/png"),
@@ -50,7 +52,7 @@ pub const IMAGE_MIME_TYPE_BY_EXTENSION: [(&str, &str); 13] = [
     (".webp", "image/webp"),
 ];
 
-pub const AUDIO_MIME_TYPE_BY_EXTENSION: [(&str, &str); 11] = [
+pub const AUDIO_MIME_TYPE_BY_EXTENSION: [(&str, &str); 13] = [
     (".mp3", "audio/mpeg"),
     (".wav", "audio/wav"),
     (".ogg", "audio/ogg"),
@@ -58,6 +60,8 @@ pub const AUDIO_MIME_TYPE_BY_EXTENSION: [(&str, &str); 11] = [
     (".flac", "audio/flac"),
     (".aac", "audio/aac"),
     (".m4a", "audio/mp4"),
+    (".m4b", "audio/mp4"),
+    (".m4r", "audio/mp4"),
     (".opus", "audio/ogg"),
     (".aiff", "audio/aiff"),
     (".webm-audio", "audio/webm"),
@@ -357,19 +361,21 @@ mod tests {
         assert_eq!(
             WORKSPACE_IMAGE_PREVIEW_EXTENSIONS,
             [
-                ".avif", ".bmp", ".gif", ".ico", ".heic", ".heif", ".jpeg", ".jpg", ".png", ".svg",
-                ".tif", ".tiff", ".webp",
+                ".apng", ".avif", ".bmp", ".gif", ".ico", ".heic", ".heif", ".jfif", ".jpeg",
+                ".jpg", ".png", ".svg", ".tif", ".tiff", ".webp",
             ]
         );
         assert_eq!(
             IMAGE_MIME_TYPE_BY_EXTENSION,
             [
+                (".apng", "image/apng"),
                 (".avif", "image/avif"),
                 (".bmp", "image/bmp"),
                 (".heic", "image/heic"),
                 (".heif", "image/heif"),
                 (".gif", "image/gif"),
                 (".ico", "image/x-icon"),
+                (".jfif", "image/jpeg"),
                 (".jpeg", "image/jpeg"),
                 (".jpg", "image/jpeg"),
                 (".png", "image/png"),
@@ -379,5 +385,9 @@ mod tests {
                 (".webp", "image/webp"),
             ]
         );
+        assert_eq!(audio_mime_type_from_extension(".m4b"), Some("audio/mp4"));
+        assert_eq!(audio_mime_type_from_extension(".m4r"), Some("audio/mp4"));
+        assert!(is_workspace_image_preview_path("images/animation.APNG"));
+        assert!(is_workspace_image_preview_path("images/photo.JFIF"));
     }
 }

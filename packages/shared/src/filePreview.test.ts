@@ -70,15 +70,22 @@ describe("workspace file previews", () => {
       "docx",
       "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ],
+    ["macro-report.docm", "docm", "application/vnd.ms-word.document.macroenabled.12"],
     [
       "finance#q4/operating-plan.xlsx",
       "xlsx",
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ],
+    ["budget-macro.xlsm", "xlsm", "application/vnd.ms-excel.sheet.macroenabled.12"],
     [
       "slides?review/quarterly-review.pptx",
       "pptx",
       "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ],
+    [
+      "deck-macro.pptm",
+      "pptm",
+      "application/vnd.ms-powerpoint.presentation.macroenabled.12",
     ],
     ["notes.odt", "odt", "application/vnd.oasis.opendocument.text"],
     ["budget.ods", "ods", "application/vnd.oasis.opendocument.spreadsheet"],
@@ -111,7 +118,6 @@ describe("workspace file previews", () => {
     "report.docx#notes.txt",
     "report.xlsx?download=1",
     "slides%2Epptx",
-    "report.docm",
     "guide.epub?download=1",
     "analysis.ipynb#notes.txt",
     "report.odt.ts",
@@ -120,7 +126,15 @@ describe("workspace file previews", () => {
     expect(isWorkspacePreviewEntryPath(path)).toBe(false);
   });
 
-  it.each(["picture.bmp", "photo.heic", "photo.heif", "scan.tif", "scan.TIFF"])(
+  it.each([
+    "picture.bmp",
+    "photo.heic",
+    "photo.heif",
+    "scan.tif",
+    "scan.TIFF",
+    "animation.apng",
+    "photo.jfif",
+  ])(
     "recognizes image preview path %s",
     (path) => {
       expect(isWorkspaceImagePreviewPath(path)).toBe(true);
@@ -130,6 +144,10 @@ describe("workspace file previews", () => {
 
   it("serves audio in place from the host like video and browser documents", () => {
     expect(hostPreviewMimeTypeFromExtension(".m4a")).toBe("audio/mp4");
+    expect(hostPreviewMimeTypeFromExtension(".m4b")).toBe("audio/mp4");
+    expect(hostPreviewMimeTypeFromExtension(".m4r")).toBe("audio/mp4");
+    expect(hostPreviewMimeTypeFromExtension(".apng")).toBe("image/apng");
+    expect(hostPreviewMimeTypeFromExtension(".jfif")).toBe("image/jpeg");
     expect(hostPreviewMimeTypeFromExtension(".weba")).toBe("audio/webm");
     expect(hostPreviewMimeTypeFromExtension(".mp4")).toBe("video/mp4");
     expect(hostPreviewMimeTypeFromExtension(".txt")).toBeNull();
@@ -182,6 +200,12 @@ describe("attachment preview classification", () => {
     ["photo.heic", "application/octet-stream", "image"],
     ["scan.tiff", "application/octet-stream", "image"],
     ["recording.mp3", "", "audio"],
+    ["recording.m4b", "", "audio"],
+    ["recording.m4r", "", "audio"],
+    ["playlist.pls", "audio/mpeg", "text"],
+    ["playlist.m3u", "audio/x-mpegurl", "text"],
+    ["playlist.m3u8", "", "text"],
+    ["playlist.pls", "", "text"],
     ["recording.webm-audio", "", "audio"],
     ["recording.webm", "audio/webm", "audio"],
     ["payload", "application/problem+json", "text"],
