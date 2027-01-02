@@ -242,6 +242,87 @@ async fn a_key_is_taken_by_the_first_run_started_under_it_whatever_its_version()
 }
 
 #[tokio::test]
+async fn pages_of_runs_list_every_run_once() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    for index in 0..5 {
+        let run_id = format!("r{index}");
+        store
+            .run_started(&run(&run_id, "intake", &format!("hook:{index}")))
+            .await
+            .unwrap();
+    }
+    let of_intake = RunsWhere {
+        workflow: Some("intake".to_owned()),
+        ..RunsWhere::default()
+    };
+    let all: Vec<String> = ids(&store.runs_where(&of_intake).await.unwrap());
+    assert_eq!(all.len(), 5);
+    let mut paged = Vec::new();
+    let mut before: Option<String> = None;
+    loop {
+        let page = store
+            .runs_where(&RunsWhere {
+                workflow: Some("intake".to_owned()),
+                before: before.clone(),
+                limit: Some(2),
+                ..RunsWhere::default()
+            })
+            .await
+            .unwrap();
+        let page_ids: Vec<String> = page.iter().map(|run| run.run_id.clone()).collect();
+        paged.extend(page_ids.iter().cloned());
+        if page.len() < 2 {
+            break;
+        }
+        before = page_ids.last().cloned();
+    }
+    assert_eq!(paged, all);
+}
+
+#[tokio::test]
+async fn a_waiting_run_older_than_500_newer_runs_is_still_listed() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    store
+        .run_started(&run("waiting-old", "gate", "old"))
+        .await
+        .unwrap();
+    fixture
+        .sql
+        .run(|connection| {
+            connection
+                .execute(
+                    "UPDATE workflow_runs SET status = 'waiting' WHERE run_id = 'waiting-old'",
+                    [],
+                )
+                .map(|_| ())
+        })
+        .await;
+    fixture.adjust(1);
+    for index in 0..501 {
+        let run_id = format!("new-{index}");
+        store
+            .run_started(&run(&run_id, "gate", &run_id))
+            .await
+            .unwrap();
+        store
+            .run_ended(&run_id, "completed", None, &Value::Null)
+            .await
+            .unwrap();
+    }
+    let listed = ids(&store.runs(None).await.unwrap());
+    assert!(
+        listed.contains(&"waiting-old".to_owned()),
+        "{}",
+        listed.len()
+    );
+    assert!(listed.len() <= 501);
+    let waiting = ids(&store.runs(Some("waiting")).await.unwrap());
+    assert_eq!(waiting, ["waiting-old"]);
+}
+
+#[tokio::test]
 async fn a_run_of_a_version_that_is_not_whole_is_read_like_any_other() {
     let Fixture { store, sql, .. } = Fixture::new();
     store.run_started(&run("r1", "fix", "k1")).await.unwrap();
