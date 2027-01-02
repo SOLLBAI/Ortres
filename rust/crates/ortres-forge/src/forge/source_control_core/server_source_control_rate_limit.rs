@@ -12,6 +12,14 @@ use ortres_shared::js_text::js_trim;
 pub const FALLBACK_COOLDOWN: Duration = Duration::from_secs(30);
 pub const MAX_FALLBACK_COOLDOWN: Duration = Duration::from_secs(15 * 60);
 
+/// The UTC instant a paused request may start again, or a hint when the time cannot be shown.
+pub fn retry_hint(retry_at: i64) -> String {
+    match jiff::Timestamp::from_millisecond(retry_at) {
+        Ok(at) => format!("Retry at {}.", at.strftime("%Y-%m-%dT%H:%M:%S%.3fZ")),
+        Err(_) => "Retry later.".to_owned(),
+    }
+}
+
 /// `CredentialScope` Context.Reference<string>; the default is `""`.
 pub type CredentialScope = str;
 
@@ -66,8 +74,10 @@ impl SourceControlRateLimitPausedError {
 
     pub fn detail(&self) -> String {
         format!(
-            "{} requests to {} are paused until the rate limit resets.",
-            self.provider, self.host
+            "{} requests to {} are paused due to a rate limit. {}",
+            self.provider,
+            self.host,
+            retry_hint(self.retry_at)
         )
     }
 
@@ -333,10 +343,13 @@ mod tests {
         limits.record_success(&github_lease(interactive_lease), "");
 
         assert_eq!(interactive_lease, 1);
+        let paused = limits.check(&github, false, "").unwrap_err();
+        assert_eq!(paused.retry_at, 121_000);
         assert_eq!(
-            limits.check(&github, false, "").unwrap_err().retry_at,
-            121_000
+            paused.detail(),
+            "github requests to github.com are paused due to a rate limit. Retry at 1970-01-01T00:02:01.000Z."
         );
+        assert_eq!(retry_hint(i64::MAX), "Retry later.");
 
         limits.record_rate_limit(&github_lease(interactive_lease), Some(61_000), "");
         assert_eq!(
