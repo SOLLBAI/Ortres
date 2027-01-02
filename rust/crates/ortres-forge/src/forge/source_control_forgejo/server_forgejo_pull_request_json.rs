@@ -51,6 +51,18 @@ pub struct Branch {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForgejoTeamOrganization {
+    pub username: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForgejoTeam {
+    pub name: Option<String>,
+    pub organization: Option<ForgejoTeamOrganization>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ForgejoPullRequest {
     pub number: i64,
     pub title: String,
@@ -78,6 +90,7 @@ pub struct ForgejoPullRequest {
     pub comments: Option<i64>,
     pub labels: Option<Vec<ForgejoLabel>>,
     pub requested_reviewers: Option<Vec<ForgejoUser>>,
+    pub requested_reviewers_teams: Option<Vec<Option<ForgejoTeam>>>,
     pub assignees: Option<Vec<ForgejoUser>>,
 }
 
@@ -188,6 +201,29 @@ pub fn forgejo_actor(user: Option<&ForgejoUser>) -> Option<PullRequestActor> {
         // TS `|| null`: Forgejo sends "" for an unset full name.
         name: user.full_name.clone().filter(|name| !name.is_empty()),
         avatar_url: user.avatar_url.clone().filter(|url| !url.is_empty()),
+    })
+}
+
+/// `forgejoTeamActor`: a team review request is named by its organization and team name.
+pub fn forgejo_team_actor(team: Option<&ForgejoTeam>) -> Option<PullRequestActor> {
+    let team = team?;
+    let name = team.name.as_deref().filter(|name| !name.is_empty())?;
+    let organization = team
+        .organization
+        .as_ref()
+        .and_then(|organization| organization.username.as_deref())
+        .filter(|username| !username.is_empty());
+    Some(PullRequestActor {
+        login: match organization {
+            Some(organization) => format!("{organization}/{name}"),
+            None => name.to_owned(),
+        },
+        name: Some(name.to_owned()),
+        avatar_url: team
+            .organization
+            .as_ref()
+            .and_then(|organization| organization.avatar_url.clone())
+            .filter(|url| !url.is_empty()),
     })
 }
 
@@ -621,6 +657,7 @@ mod tests {
             comments: None,
             labels: None,
             requested_reviewers: None,
+            requested_reviewers_teams: None,
             assignees: None,
         }
     }
