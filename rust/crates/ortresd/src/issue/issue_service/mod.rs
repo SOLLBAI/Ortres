@@ -48,12 +48,20 @@ const SCOPE_CONCURRENCY: usize = 4;
 /// What the service reads of an `OrchestrationProjectShell`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct IssueTrackedFolder {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct IssueProject {
     pub id: String,
     pub title: String,
     pub workspace_root: String,
     #[serde(default, deserialize_with = "stored_identity")]
     pub repository_identity: Option<RepositoryIdentity>,
+    #[serde(default)]
+    pub tracked_folders: Vec<IssueTrackedFolder>,
 }
 
 /// Node takes a stored identity as it is, so a row it can use must not hide the other projects.
@@ -331,6 +339,7 @@ impl SupportedProject {
 
 /// One project's resolved tracker: which driver, where it is served from, and its container.
 struct ProjectTrackerBinding {
+    project: Arc<IssueProject>,
     tracker: IssueTrackerKind,
     host: String,
     scope: String,
@@ -550,6 +559,7 @@ impl IssueService {
 
     async fn standalone_bindings(
         &self,
+        project: Arc<IssueProject>,
         binding: Option<IssueTrackerProjectBinding>,
     ) -> Vec<ProjectTrackerBinding> {
         let Some(binding) = binding else {
@@ -571,6 +581,7 @@ impl IssueService {
         std::iter::once(&binding.scope)
             .chain(&binding.additional_scopes)
             .map(|scope| ProjectTrackerBinding {
+                project: Arc::clone(&project),
                 tracker: binding.tracker.clone(),
                 host: host.clone(),
                 scope: scope.clone(),
@@ -579,36 +590,65 @@ impl IssueService {
             .collect()
     }
 
-    /// Where a project's issues live: its bound standalone tracker, its git host's, or both. The
-    /// tracker bound in Settings leads, as the one the user chose for the project.
+    /// Where a project's issues live: its bound standalone tracker, and the git host of its root
+    /// and each tracked repository. Each tracked repository is its own issue scope and cwd.
     async fn resolve_project_tracker(
         &self,
-        mut project: IssueProject,
+        project: IssueProject,
         binding: Option<IssueTrackerProjectBinding>,
-    ) -> (Arc<IssueProject>, Vec<ProjectTrackerBinding>) {
-        let (mut resolved, identity) = futures::join!(self.standalone_bindings(binding), async {
-            match &project.repository_identity {
-                Some(identity) => Some(identity.clone()),
-                None => {
-                    self.repository_identities
-                        .resolve(&project.workspace_root)
-                        .await
-                }
+    ) -> Vec<ProjectTrackerBinding> {
+        let identity = match &project.repository_identity {
+            Some(identity) => Some(identity.clone()),
+            None => {
+                self.repository_identities
+                    .resolve(&project.workspace_root)
+                    .await
             }
+        };
+        let root = Arc::new(IssueProject {
+            repository_identity: identity,
+            ..project.clone()
         });
-        resolved.extend(
-            self.definitions
-                .issue_bindings(identity.as_ref())
-                .into_iter()
-                .map(|binding| ProjectTrackerBinding {
-                    tracker: IssueTrackerKind(binding.tracker),
-                    host: binding.host,
-                    scope: binding.scope,
-                    account_id: None,
-                }),
-        );
-        project.repository_identity = identity;
-        (Arc::new(project), resolved)
+        let mut resolved = self.standalone_bindings(Arc::clone(&root), binding).await;
+        let tracked: Vec<Arc<IssueProject>> = futures::stream::iter(project.tracked_folders.iter())
+            .map(|folder| async move {
+                self.repository_identities
+                    .resolve(&folder.path)
+                    .await
+                    .map(|identity| {
+                        Arc::new(IssueProject {
+                            id: project.id.clone(),
+                            title: project.title.clone(),
+                            workspace_root: folder.path.clone(),
+                            repository_identity: Some(identity),
+                            tracked_folders: Vec::new(),
+                        })
+                    })
+            })
+            .buffered(SCOPE_CONCURRENCY)
+            .filter_map(|checkout| async move { checkout })
+            .collect()
+            .await;
+        let mut checkouts = vec![root];
+        checkouts.extend(tracked);
+        for checkout in checkouts {
+            resolved.extend(
+                self.definitions
+                    .issue_bindings(checkout.repository_identity.as_ref())
+                    .into_iter()
+                    .map({
+                        let checkout = Arc::clone(&checkout);
+                        move |binding| ProjectTrackerBinding {
+                            project: Arc::clone(&checkout),
+                            tracker: IssueTrackerKind(binding.tracker),
+                            host: binding.host,
+                            scope: binding.scope,
+                            account_id: None,
+                        }
+                    }),
+            );
+        }
+        resolved
     }
 
     pub(super) async fn list_projects(
@@ -671,7 +711,7 @@ impl IssueService {
             .collect()
             .await;
         let host = filter.host.map(|host| js_trim(host).to_lowercase());
-        for (project, candidates) in resolved {
+        for candidates in resolved {
             for candidate in candidates {
                 if let Some(host) = &host
                     && &candidate.host != host
@@ -684,11 +724,11 @@ impl IssueService {
                         .entry(candidate.host)
                         .or_insert_with(|| (candidate.tracker, HashSet::new()))
                         .1
-                        .insert(project.id.clone());
+                        .insert(candidate.project.id.clone());
                     continue;
                 };
                 supported.push(SupportedProject {
-                    project: Arc::clone(&project),
+                    project: candidate.project,
                     api: as_issue_tracker_account(api, candidate.account_id.clone()),
                     tracker: candidate.tracker,
                     host: candidate.host,

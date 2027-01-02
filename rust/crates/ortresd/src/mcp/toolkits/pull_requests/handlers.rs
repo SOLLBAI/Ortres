@@ -1199,20 +1199,27 @@ where
         preferred: Option<&'p Value>,
     ) -> Option<&'p Value> {
         let matches = |project: &&Value| {
-            let Ok(identity) = identity_of(Some(project)) else {
-                return false;
-            };
+            let own = identity_of(Some(project)).ok().flatten();
+            let tracked: Vec<_> = serde_json::from_value(
+                project
+                    .get("trackedRepositories")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            )
+            .unwrap_or_default();
             let reference = PullRequestRef {
                 project_id: text_of(project, "id").to_owned(),
                 host: Some(host.to_owned()),
                 repository: repository.to_owned(),
                 number: 1,
             };
-            let own = pull_request_sync_key(&self.definitions, &reference, identity.as_ref());
-            own.is_some_and(|own| {
-                own_pull_request_repositories(&self.definitions, identity.as_ref())
-                    .iter()
-                    .any(|it| own.host == it.host && own.repository == it.repository)
+            own.into_iter().chain(tracked).any(|identity| {
+                let own = pull_request_sync_key(&self.definitions, &reference, Some(&identity));
+                own.is_some_and(|own| {
+                    own_pull_request_repositories(&self.definitions, Some(&identity))
+                        .iter()
+                        .any(|it| own.host == it.host && own.repository == it.repository)
+                })
             })
         };
         preferred

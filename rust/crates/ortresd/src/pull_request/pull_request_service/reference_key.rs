@@ -378,18 +378,41 @@ impl PullRequestService {
         let workspace = self
             .list_workspace_projects(ProjectFilter::project(project_id))
             .await?;
-        let Some(own) = workspace.supported.first() else {
-            return Ok(workspace
-                .projects
-                .iter()
-                .find(|project| text(project, "id") == project_id)
-                .cloned());
+        let Some(root) = workspace
+            .projects
+            .iter()
+            .find(|project| text(project, "id") == project_id)
+            .cloned()
+        else {
+            return Ok(None);
         };
-        let mut project = own.project.clone();
-        if identity_of(&project)
-            .is_some_and(|identity| identity.provider.as_ref() != Some(&own.kind))
-        {
-            project["repositoryIdentity"]["provider"] = json!(own.kind);
+        let root_workspace = text(&root, "workspaceRoot").to_owned();
+        let mut project = root;
+        let mut own_identity = None;
+        let mut tracked = Vec::new();
+        for candidate in &workspace.supported {
+            let Some(stored) = candidate
+                .project
+                .get("repositoryIdentity")
+                .filter(|identity| !identity.is_null())
+            else {
+                continue;
+            };
+            let mut identity = stored.clone();
+            if identity["provider"] != json!(candidate.kind) {
+                identity["provider"] = json!(candidate.kind);
+            }
+            if text(&candidate.project, "workspaceRoot") == root_workspace {
+                own_identity = Some(identity);
+            } else {
+                tracked.push(identity);
+            }
+        }
+        if let Some(identity) = own_identity {
+            project["repositoryIdentity"] = identity;
+        }
+        if !tracked.is_empty() {
+            project["trackedRepositories"] = json!(tracked);
         }
         Ok(Some(project))
     }

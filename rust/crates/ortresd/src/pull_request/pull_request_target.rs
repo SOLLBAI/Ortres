@@ -3,6 +3,7 @@
 
 use serde_json::Value;
 
+use super::pull_request_service::filter_options_limit::{host_identity, selector_identity};
 use super::pull_request_sync_key::{PullRequestRef, host_of, pull_request_sync_key};
 use crate::forge::source_control_azure_devops::shared_definition as azure_devops;
 use crate::forge::source_control_bitbucket::shared_definition as bitbucket;
@@ -88,6 +89,18 @@ pub fn identity_of(project: Option<&Value>) -> Result<Option<RepositoryIdentity>
     }
 }
 
+fn tracked_repositories_of(
+    project: Option<&Value>,
+) -> Result<Vec<RepositoryIdentity>, TargetError> {
+    let Some(tracked) = project.and_then(|project| project.get("trackedRepositories")) else {
+        return Ok(Vec::new());
+    };
+    if tracked.is_null() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_value(tracked.clone()).map_err(|_| TargetError::Undecodable)
+}
+
 /// `definition.changeRequestUrl` of the host of `kind`; `None` for a host with no URL shape.
 fn change_request_url(
     kind: &str,
@@ -152,7 +165,28 @@ pub fn resolve_target(
     let (Some(repository), Some(number)) = (&input.repository, input.number) else {
         return Err(TargetError::Incomplete);
     };
-    let identity = identity_of(project)?;
+    let mut identity = identity_of(project)?;
+    if identity.is_none() {
+        let named = repository.to_lowercase();
+        let named_host = input.host.as_deref().map(str::to_lowercase);
+        // The root's own remote, when it has one, stays the host: a selector carries no host.
+        identity = tracked_repositories_of(project)?
+            .into_iter()
+            .find(|candidate| {
+                let matches_repository = definitions
+                    .repository_selector(Some(&selector_identity(candidate)))
+                    .is_some_and(|selector| selector.to_lowercase() == named);
+                let matches_host = named_host.as_ref().is_none_or(|named_host| {
+                    definitions
+                        .change_request_host(
+                            Some(&host_identity(candidate)),
+                            candidate.provider.as_deref(),
+                        )
+                        .is_some_and(|candidate_host| candidate_host.to_lowercase() == *named_host)
+                });
+                matches_repository && matches_host
+            });
+    }
     // Azure DevOps tools name the project's repository by its bare name, which no URL can be
     // built from, so it is read as the project's full repository path.
     let own = match (&identity, project) {
@@ -223,4 +257,47 @@ pub fn resolve_target(
         number: key.number,
         url: canonicalize_git_cafe_pull_request_url(&url),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::source_control::thread_pull_requests::thread_pull_requests;
+
+    #[test]
+    fn resolves_a_repository_that_only_a_tracked_folder_has_a_remote_for() {
+        let definitions =
+            crate::forge::source_control_definitions::registry::built_in_source_control_definitions()
+                .unwrap();
+        let links = thread_pull_requests().unwrap();
+        let project = json!({
+            "id": "multi",
+            "workspaceRoot": "/w/multi",
+            "repositoryIdentity": null,
+            "trackedFolders": [{ "path": "/w/multi/mobile", "name": "mobile" }],
+            "trackedRepositories": [{
+                "canonicalKey": "github.com/acme/mobile",
+                "locator": {
+                    "source": "git-remote",
+                    "remoteName": "origin",
+                    "remoteUrl": "https://github.com/acme/mobile.git"
+                },
+                "provider": "github",
+                "displayName": "acme/mobile",
+                "owner": "acme",
+                "name": "mobile"
+            }]
+        });
+        let input = PullRequestTarget {
+            repository: Some("acme/mobile".to_owned()),
+            number: Some(12),
+            ..PullRequestTarget::default()
+        };
+        let resolved = resolve_target(&definitions, &links, &input, Some(&project)).unwrap();
+        assert_eq!(resolved.host, "github.com");
+        assert_eq!(resolved.repository, "acme/mobile");
+        assert_eq!(resolved.url, "https://github.com/acme/mobile/pull/12");
+    }
 }
