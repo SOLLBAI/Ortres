@@ -568,6 +568,7 @@ async fn refuses_a_switch_while_a_thread_works_in_a_folder_of_the_checkout() {
     let other = made.at("other");
     std::fs::create_dir_all(Path::new(&other)).unwrap();
 
+    let server = &made.server;
     let check = |worktree_path: &str| {
         let snapshot = json!({
             "threads": [{
@@ -582,12 +583,7 @@ async fn refuses_a_switch_while_a_thread_works_in_a_folder_of_the_checkout() {
         let input = json!({ "operation": "switchRef", "cwd": work.clone() });
         let read = move |_| std::future::ready(Some(snapshot.clone()));
         let projects = Vec::new();
-        async move {
-            made.server
-                .idle_among(&input, &projects, read)
-                .await
-                .unwrap()
-        }
+        async move { server.idle_among(&input, &projects, read).await.unwrap() }
     };
     let blocked = check(&sub).await;
     assert!(
@@ -614,6 +610,7 @@ async fn refuses_a_switch_while_a_thread_works_in_a_symlinked_project_folder() {
     let other = made.at("other");
     std::fs::create_dir_all(Path::new(&other)).unwrap();
 
+    let server = &made.server;
     let check_path = |worktree_path: &str| {
         let snapshot = json!({
             "threads": [{
@@ -628,12 +625,7 @@ async fn refuses_a_switch_while_a_thread_works_in_a_symlinked_project_folder() {
         let input = json!({ "operation": "switchRef", "cwd": work.clone() });
         let read = move |_| std::future::ready(Some(snapshot.clone()));
         let projects = Vec::new();
-        async move {
-            made.server
-                .idle_among(&input, &projects, read)
-                .await
-                .unwrap()
-        }
+        async move { server.idle_among(&input, &projects, read).await.unwrap() }
     };
     for path in [&sub, &alias_sub] {
         let answer = check_path(path).await;

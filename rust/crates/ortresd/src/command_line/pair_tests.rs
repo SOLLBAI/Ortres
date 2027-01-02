@@ -77,9 +77,9 @@ async fn refuses_tailscale_pairing_when_tailscale_is_stopped_without_serving() {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    use futures::FutureExt as _;
     use futures::future::BoxFuture;
     use futures::stream::{self, BoxStream};
+    use futures::{FutureExt as _, StreamExt as _};
 
     use crate::process_runner::ChildProcessHandle;
 

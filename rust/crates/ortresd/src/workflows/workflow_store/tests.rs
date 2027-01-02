@@ -256,7 +256,8 @@ async fn pages_of_runs_list_every_run_once() {
         workflow: Some("intake".to_owned()),
         ..RunsWhere::default()
     };
-    let all: Vec<String> = ids(&store.runs_where(&of_intake).await.unwrap());
+    let every = store.runs_where(&of_intake).await.unwrap();
+    let all: Vec<String> = ids(&every).into_iter().map(str::to_owned).collect();
     assert_eq!(all.len(), 5);
     let mut paged = Vec::new();
     let mut before: Option<String> = None;
@@ -311,15 +312,12 @@ async fn a_waiting_run_older_than_500_newer_runs_is_still_listed() {
             .await
             .unwrap();
     }
-    let listed = ids(&store.runs(None).await.unwrap());
-    assert!(
-        listed.contains(&"waiting-old".to_owned()),
-        "{}",
-        listed.len()
-    );
+    let every = store.runs(None).await.unwrap();
+    let listed = ids(&every);
+    assert!(listed.contains(&"waiting-old"), "{}", listed.len());
     assert!(listed.len() <= 501);
-    let waiting = ids(&store.runs(Some("waiting")).await.unwrap());
-    assert_eq!(waiting, ["waiting-old"]);
+    let waiting = store.runs(Some("waiting")).await.unwrap();
+    assert_eq!(ids(&waiting), ["waiting-old"]);
 }
 
 #[tokio::test]
@@ -511,11 +509,13 @@ async fn counts_what_waits_on_a_person_and_finds_the_runs_latest_agent_thread() 
         running,
         [
             RunningThread {
+                name: "write".to_owned(),
                 thread_id: "thread-1".to_owned(),
                 environment: None,
                 turn_id: Some("turn-1".to_owned()),
             },
             RunningThread {
+                name: "review".to_owned(),
                 thread_id: "thread-2".to_owned(),
                 environment: Some("env-b".to_owned()),
                 turn_id: Some("turn-2".to_owned()),
@@ -1206,8 +1206,8 @@ async fn a_list_by_tag_keeps_real_runs_apart_from_more_than_500_newer_skipped_on
     };
     let listed = store.runs_where(&tagged).await.unwrap();
     assert_eq!(listed.len(), 501);
-    assert_eq!(ids(&listed).last().map(String::as_str), Some("kept"));
-    assert!(ids(&store.runs(None).await.unwrap()).contains(&"kept".to_owned()));
+    assert_eq!(ids(&listed).last(), Some(&"kept"));
+    assert!(ids(&store.runs(None).await.unwrap()).contains(&"kept"));
 }
 
 #[tokio::test]

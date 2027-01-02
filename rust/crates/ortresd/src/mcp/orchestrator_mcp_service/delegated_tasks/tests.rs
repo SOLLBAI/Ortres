@@ -1077,7 +1077,7 @@ async fn an_accepted_delegation_replays_after_its_model_leaves_the_catalog() {
     let workspaces = Arc::new(Workspaces::default());
     let retried = delegate_task(
         &fake,
-        Arc::clone(&workspaces),
+        workspaces.clone(),
         &scope(),
         DelegateTaskInput {
             target: target.clone(),
@@ -1308,7 +1308,7 @@ async fn refuses_a_missing_or_archived_target_project() {
         ..delegation(false)
     };
     let (code, message) =
-        refused(delegate_task(&missing, Arc::clone(&workspaces), &scope(), input).await);
+        refused(delegate_task(&missing, workspaces.clone(), &scope(), input).await);
     assert_eq!(code, "invalid_request");
     assert_eq!(message, "Project missing was not found.");
     assert!(missing.dispatched().is_empty());

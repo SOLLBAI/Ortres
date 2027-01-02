@@ -1222,7 +1222,7 @@ async fn a_run_interrupted_right_after_it_reserves_the_task_does_not_block_the_n
     *world.threads.launch_gate.lock().unwrap() = Some(Arc::clone(&gate));
 
     // Polled until it first waits, then dropped with the task reserved.
-    let first = Arc::clone(&service.inner).run_owned(task.clone(), Trigger::Manual, None);
+    let first = Arc::clone(&service.inner).run_owned(task.clone(), Trigger::Manual, None, None);
     assert!(first.now_or_never().is_none());
 
     gate.add_permits(2);

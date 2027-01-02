@@ -1,6 +1,16 @@
+use std::sync::atomic::AtomicBool;
+
 use pretty_assertions::assert_eq;
 
 use super::*;
+use crate::preview::server_browser_page::Error;
+
+fn page_error(message: &str) -> Error {
+    Error {
+        name: "Error".to_owned(),
+        message: message.to_owned(),
+    }
+}
 
 /// The frame rate. NOT DONE: `bitsPerSecond` (2_500_000 for 30 fps, 3_072_000 for 60 fps at
 /// 1280x800) is computed inside `ServerBrowserPage.recordingEncoderScript`, which is not ported;
@@ -133,10 +143,10 @@ async fn keeps_a_recording_when_stopping_the_encoder_fails_so_it_can_be_stopped_
             (method == "evaluate"
                 && script.contains(".stop(")
                 && !fail_once.swap(true, Ordering::Relaxed))
-            .then(|| async move { Err("Stopping the encoder failed".to_owned()) }.boxed())
+            .then(|| async move { Err(page_error("Stopping the encoder failed")) }.boxed())
         });
         let first = harness.stop_recording(&tab_id).err().await;
-        assert!(first.message.contains("Stopping the encoder failed"));
+        assert!(first.message().contains("Stopping the encoder failed"));
 
         let artifact = harness.stop_recording(&tab_id).ok().await;
         let path = artifact["path"].as_str().expect("a path");
@@ -161,12 +171,12 @@ async fn keeps_a_recording_when_saving_its_frames_fails_so_it_can_be_stopped_aga
             (method == "evaluate"
                 && script.contains(".chunk(")
                 && !fail_once.swap(true, Ordering::Relaxed))
-            .then(|| async move { Err("Reading the recording chunks failed".to_owned()) }.boxed())
+            .then(|| async move { Err(page_error("Reading the recording chunks failed")) }.boxed())
         });
         let first = harness.stop_recording(&tab_id).err().await;
         assert!(
             first
-                .message
+                .message()
                 .contains("Reading the recording chunks failed")
         );
 
@@ -186,7 +196,7 @@ async fn a_screencast_that_never_stops_does_not_block_the_tab() {
         let (harness, tab_id) = Harness::ready().await;
         harness.start_recording(&tab_id).await;
         let session = recording_session(&harness.world.context(0));
-        let waiting = Deferred::new();
+        let waiting = Deferred::<()>::new();
         session.on_send(move |method, _| {
             (method == "Page.stopScreencast").then(|| {
                 let waiting = Arc::clone(&waiting);

@@ -1,11 +1,11 @@
 use ring::digest;
-use ring::signature::{ED25519, Ed25519KeyPair, KeyPair as _};
+use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use serde_json::{Value, json};
 
-use super::cloud_mint_keys::{MANIFEST_TYP, MintKeySet};
-use super::relay_proof::{Expected, RelayPublicKey, import_relay_public_key};
+use super::{MANIFEST_TYP, MintKeySet};
 use crate::auth_mtls_pki::der_to_pem;
 use crate::auth_utils::base64_url_encode;
+use crate::cloud::relay_proof::{Expected, RelayPublicKey, import_relay_public_key};
 use ortres_shared::relay_jwt::RELAY_HEALTH_REQUEST_TYP;
 
 struct Key {

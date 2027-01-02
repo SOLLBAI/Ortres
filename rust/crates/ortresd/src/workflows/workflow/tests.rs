@@ -657,6 +657,7 @@ fn link(bench: &Bench, change: impl FnOnce(&mut EngineLinkCurrent)) {
         list: Arc::new(|_| no()),
         ended: Arc::new(|_| std::future::ready(Ok(())).boxed()),
         watch_turn: Arc::new(|_, _| no()),
+        pool: Arc::new(|_, _, _| no()),
     };
     change(&mut engine);
     bench.services.link.set_current(Some(engine));
