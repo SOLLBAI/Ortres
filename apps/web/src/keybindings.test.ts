@@ -1082,4 +1082,45 @@ describe("Usage shortcuts", () => {
       }),
     );
   });
+
+  it("rejects the macOS screenshot combinations in the default bindings", () => {
+    for (const digit of ["3", "4"] as const) {
+      const screenshot = event({
+        key: digit,
+        code: `Digit${digit}`,
+        metaKey: true,
+        shiftKey: true,
+      });
+      assert.isNull(
+        resolveShortcutCommand(screenshot, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform: "MacIntel",
+          context: { usagePageOpen: true, isDesktop: true },
+        }),
+      );
+    }
+  });
+
+  it("reaches all four periods from the keyboard on macOS", () => {
+    const options = {
+      platform: "MacIntel",
+      context: { usagePageOpen: true, isDesktop: true },
+    };
+    const chords = [
+      ["1", "Digit1", { shiftKey: true }, "usage.period.day", "⇧⌘1"],
+      ["2", "Digit2", { shiftKey: true }, "usage.period.week", "⇧⌘2"],
+      ["£", "Digit3", { altKey: true }, "usage.period.month", "⌥⌘3"],
+      ["¢", "Digit4", { altKey: true }, "usage.period.quarter", "⌥⌘4"],
+    ] as const;
+    for (const [key, code, modifiers, command, label] of chords) {
+      const chord = event({ key, code, metaKey: true, ...modifiers });
+      assert.strictEqual(
+        resolveShortcutCommand(chord, DEFAULT_RESOLVED_KEYBINDINGS, options),
+        command,
+      );
+      assert.strictEqual(
+        shortcutLabelForCommand(DEFAULT_RESOLVED_KEYBINDINGS, command, options),
+        label,
+      );
+    }
+  });
 });

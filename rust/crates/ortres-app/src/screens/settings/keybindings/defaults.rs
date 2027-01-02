@@ -159,8 +159,22 @@ pub const DEFAULTS: &[(&str, &str, &str)] = &[
     ("l", "usage.limits", "usagePageOpen"),
     ("mod+shift+1", "usage.period.day", "usagePageOpen"),
     ("mod+shift+2", "usage.period.week", "usagePageOpen"),
-    ("mod+shift+3", "usage.period.month", "usagePageOpen"),
-    ("mod+shift+4", "usage.period.quarter", "usagePageOpen"),
+    (
+        "mod+shift+3",
+        "usage.period.month",
+        "usagePageOpen && !isMac",
+    ),
+    (
+        "mod+shift+4",
+        "usage.period.quarter",
+        "usagePageOpen && !isMac",
+    ),
+    ("mod+alt+3", "usage.period.month", "usagePageOpen && isMac"),
+    (
+        "mod+alt+4",
+        "usage.period.quarter",
+        "usagePageOpen && isMac",
+    ),
 ];
 
 /// Commands that exist without a binding; `script.*.run` commands come from the server.
