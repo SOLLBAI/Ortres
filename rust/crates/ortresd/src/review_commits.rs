@@ -464,8 +464,7 @@ mod tests {
         assert_eq!(
             parsed["commits"][0]["subject"]
                 .as_str()
-                .map(str::chars)
-                .map(Iterator::count),
+                .map(|subject| subject.chars().count()),
             Some(SUBJECT_LIMIT - 1)
         );
 
