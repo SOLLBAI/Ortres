@@ -235,7 +235,7 @@ fn an_offer_follows_the_users_clicks() {
     // A later check finds that the installed copy is up to date.
     updates.settle(None, Ok(Outcome::Current));
     updates.settle(None, Err(UpdateError::Installer));
-    assert_eq!(updates.phase(), Phase::Installed);
+    assert_eq!(updates.phase(), Phase::Installed(version()));
     assert!(updates.click());
 }
 

@@ -32,6 +32,52 @@ pub fn request_with(before: fn(), cx: &mut App) {
     });
 }
 
+/// What [`confirm`] asks, with the word that says yes.
+pub(crate) struct Question {
+    pub title: String,
+    pub detail: String,
+    pub answer: &'static str,
+}
+
+const DRAFT_LOST: &str = "Unsaved changes will be lost.";
+
+/// A question of [`confirm`] is on screen, or the window for it on its way.
+#[derive(Default)]
+struct Asking(bool);
+
+impl Global for Asking {}
+
+/// Asks on the window, which is brought to the front and opened when there is none, and quits
+/// on a yes, after `before`. A draft is named in the same question, so the page does not ask
+/// a second one.
+pub(crate) fn confirm(question: Question, before: fn(), cx: &mut App) {
+    cx.defer(move |cx| {
+        if std::mem::replace(&mut cx.default_global::<Asking>().0, true) {
+            return;
+        }
+        cx.spawn(async move |cx| {
+            let Question {
+                title,
+                detail,
+                answer,
+            } = question;
+            let detail = |cx: &App| match shell::has_draft(cx) {
+                true => format!("{detail}\n\n{DRAFT_LOST}"),
+                false => detail,
+            };
+            let yes = prompt(cx, &title, detail, answer).await;
+            cx.update(|cx| {
+                cx.default_global::<Asking>().0 = false;
+                if yes {
+                    before();
+                    quit(cx);
+                }
+            });
+        })
+        .detach();
+    });
+}
+
 /// Closes the window, as `Close Window` does. Its own close button asks [`should_close`].
 pub fn close_window(window: AnyWindowHandle, cx: &mut App) {
     cx.defer(move |cx| {
@@ -96,7 +142,8 @@ fn quit(cx: &mut App) {
     }
     let written = file::flush(cx);
     cx.spawn(async move |cx| {
-        let quits = written.await || anyway(cx).await;
+        let quits = written.await
+            || prompt(cx, NOT_SAVED, |_| NOT_SAVED_DETAIL.to_owned(), "Confirm").await;
         cx.update(|cx| {
             cx.default_global::<Leaving>().0 = false;
             if quits {
@@ -107,8 +154,14 @@ fn quit(cx: &mut App) {
     .detach();
 }
 
-/// Asks on the window, which is opened when the quit came from the tray without one.
-async fn anyway(cx: &mut AsyncApp) -> bool {
+/// Whether the user said `answer` rather than "Cancel". The window is brought to the front,
+/// and opened when the question came from the tray without one.
+async fn prompt(
+    cx: &mut AsyncApp,
+    title: &str,
+    detail: impl FnOnce(&App) -> String,
+    answer: &'static str,
+) -> bool {
     if cx.update(|cx| cx.windows().is_empty()) {
         cx.update(app_window::open);
     }
@@ -123,20 +176,15 @@ async fn anyway(cx: &mut AsyncApp) -> bool {
             .timer(Duration::from_millis(50))
             .await;
     };
-    let answer = cx.update_window(window, |_, window, cx| {
+    let answered = cx.update_window(window, |_, window, cx| {
         cx.activate(true);
         window.activate_window();
-        let answers = ["Cancel", "Confirm"];
-        window.prompt(
-            PromptLevel::Warning,
-            NOT_SAVED,
-            Some(NOT_SAVED_DETAIL),
-            &answers,
-            cx,
-        )
+        let detail = detail(cx);
+        let answers = ["Cancel", answer];
+        window.prompt(PromptLevel::Warning, title, Some(&detail), &answers, cx)
     });
-    match answer {
-        Ok(answer) => matches!(answer.await, Ok(1)),
+    match answered {
+        Ok(answered) => matches!(answered.await, Ok(1)),
         Err(_) => false,
     }
 }
