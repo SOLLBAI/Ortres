@@ -114,7 +114,7 @@ impl Runtime {
         let updates = board_updates(&session.view);
         let read = (self.0.borrow_mut().board_updates).insert(thread_id.clone(), updates);
         if updates > read.unwrap_or(0) {
-            self.read_again();
+            self.reload();
         }
         match turn_outcome(&session.view, &turn, request.takeover) {
             Outcome::Queued { run_id, .. } if request.stop_requested => {
