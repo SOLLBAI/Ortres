@@ -64,6 +64,8 @@ pub struct VcsError {
         skip_serializing_if = "Option::is_none"
     )]
     pub failure_kind: Option<String>,
+    #[serde(rename = "timeoutMs", default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
 }
 
 pub fn is_vcs_process_exit_error(error: &VcsError) -> bool {
@@ -153,6 +155,22 @@ impl GitLabMergeRequestNotFoundError {
     }
 }
 
+/// `GitLabCliTimeoutError`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitLabCliTimeoutError {
+    pub context: ExecutionContext,
+    pub timeout_ms: u64,
+}
+
+impl GitLabCliTimeoutError {
+    pub fn detail(&self) -> String {
+        format!("GitLab CLI command timed out after {}ms.", self.timeout_ms)
+    }
+    pub fn message(&self) -> String {
+        message(self.context.operation, &self.detail())
+    }
+}
+
 /// `GitLabCliCommandError`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitLabCliCommandError {
@@ -173,6 +191,10 @@ impl GitLabCliCommandError {
             Some("VcsProcessSpawnError") => {
                 GitLabCliError::Unavailable(GitLabCliUnavailableError { context })
             }
+            Some("VcsProcessTimeoutError") => GitLabCliError::Timeout(GitLabCliTimeoutError {
+                context,
+                timeout_ms: error.timeout_ms.unwrap_or(30_000),
+            }),
             Some("VcsProcessExitError") => match error.failure_kind.as_deref() {
                 Some("authentication") => {
                     GitLabCliError::Authentication(GitLabCliAuthenticationError { context })
@@ -279,6 +301,7 @@ pub enum GitLabCliError {
     Authentication(GitLabCliAuthenticationError),
     RateLimit(GitLabCliRateLimitError),
     NotFound(GitLabMergeRequestNotFoundError),
+    Timeout(GitLabCliTimeoutError),
     Command(GitLabCliCommandError),
     ListDecode(GitLabMergeRequestListDecodeError),
     MergeRequestDecode(GitLabMergeRequestDecodeError),
@@ -294,6 +317,7 @@ impl GitLabCliError {
             Self::Authentication(error) => error.detail().to_string(),
             Self::RateLimit(error) => error.detail().to_string(),
             Self::NotFound(error) => error.detail(),
+            Self::Timeout(error) => error.detail(),
             Self::Command(error) => error.detail().to_string(),
             Self::ListDecode(error) => error.detail().to_string(),
             Self::MergeRequestDecode(error) => error.detail().to_string(),
@@ -309,6 +333,7 @@ impl GitLabCliError {
             Self::Authentication(error) => error.message(),
             Self::RateLimit(error) => error.message(),
             Self::NotFound(error) => error.message(),
+            Self::Timeout(error) => error.message(),
             Self::Command(error) => error.message(),
             Self::ListDecode(error) => error.message(),
             Self::MergeRequestDecode(error) => error.message(),
@@ -324,6 +349,7 @@ impl GitLabCliError {
             Self::Authentication(_) => "GitLabCliAuthenticationError",
             Self::RateLimit(_) => "GitLabCliRateLimitError",
             Self::NotFound(_) => "GitLabMergeRequestNotFoundError",
+            Self::Timeout(_) => "GitLabCliTimeoutError",
             Self::Command(_) => "GitLabCliCommandError",
             Self::ListDecode(_) => "GitLabMergeRequestListDecodeError",
             Self::MergeRequestDecode(_) => "GitLabMergeRequestDecodeError",
@@ -347,6 +373,7 @@ impl GitLabCliError {
             Self::Authentication(error) => &error.context.cause,
             Self::RateLimit(error) => &error.context.cause,
             Self::NotFound(error) => &error.context.cause,
+            Self::Timeout(error) => &error.context.cause,
             Self::Command(error) => &error.context.cause,
             Self::ListDecode(error) => &error.context.cause,
             Self::MergeRequestDecode(error) => &error.context.cause,
@@ -436,6 +463,7 @@ mod tests {
         VcsError {
             tag: Some(tag.to_string()),
             failure_kind: kind.map(str::to_string),
+            timeout_ms: None,
         }
     }
 
@@ -492,7 +520,6 @@ mod tests {
             ("VcsProcessExitError", Some("not-found")),
             ("VcsProcessExitError", Some("command-failed")),
             ("VcsProcessExitError", None),
-            ("VcsProcessTimeoutError", None),
             ("VcsProcessOutputLimitError", None),
             ("VcsRepositoryDetectionError", None),
         ] {
@@ -502,6 +529,23 @@ mod tests {
                 "{tag} {kind:?}"
             );
         }
+        let timed_out = GitLabCliCommandError::from_vcs_error(
+            context(),
+            &VcsError {
+                tag: Some("VcsProcessTimeoutError".to_string()),
+                failure_kind: None,
+                timeout_ms: Some(30_000),
+            },
+        );
+        assert_eq!(timed_out.tag(), "GitLabCliTimeoutError");
+        assert_eq!(
+            timed_out.detail(),
+            "GitLab CLI command timed out after 30000ms."
+        );
+        assert_eq!(
+            timed_out.message(),
+            "GitLab CLI failed in execute: GitLab CLI command timed out after 30000ms."
+        );
         let rate_limited = GitLabCliCommandError::from_vcs_error(
             context(),
             &vcs("VcsProcessExitError", Some("rate-limited")),
