@@ -78,6 +78,15 @@ impl MarkdownEditor {
         cx.notify();
     }
 
+    pub fn value(&self, cx: &App) -> String {
+        self.textarea.read(cx).value(cx)
+    }
+
+    pub fn set_value(&mut self, value: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.textarea
+            .update(cx, |textarea, cx| textarea.set_value(value, window, cx));
+    }
+
     fn can_save(&self, cx: &App) -> bool {
         !self.saving && (self.allow_empty || !self.textarea.read(cx).value(cx).trim().is_empty())
     }
