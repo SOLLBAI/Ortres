@@ -226,6 +226,7 @@ pub fn preamble(native_thread_id: &str, native_turn_id: &str, prompt: &str) -> V
                 "approvalsReviewer": "user",
                 "sandboxPolicy": { "type": "dangerFullAccess" },
                 "summary": "auto",
+                "serviceTier": "default",
                 "collaborationMode": { "mode": "default", "settings": { "model": "gpt-5.4" } },
             }),
         ),
