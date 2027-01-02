@@ -658,6 +658,41 @@ mod tests {
 
     // BackgroundPolicy.test.ts:231 "does not gate work on stale host power values"
     #[tokio::test]
+    async fn pauses_scoped_work_from_a_platform_power_report() {
+        let monitor = host_power_monitor::make_with_platform_probe(Arc::new(|| {
+            Some(HostPowerSnapshot {
+                source: HostPowerSource::NodeLinux,
+                on_battery: BackgroundBooleanState::True,
+                stale: false,
+                ..nominal_host_power()
+            })
+        }));
+        let snapshot = monitor.snapshot();
+        let settings = ServerSettings {
+            background_activity: BackgroundActivitySettings {
+                schema_version: 1,
+                profile: BackgroundActivityProfileSelection::Balanced,
+                base_profile: None,
+                overrides: BackgroundActivityOverrides::default(),
+            },
+            background_activity_profile: BackgroundActivityProfile::BatterySaver,
+            automatic_git_fetch_interval: DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL,
+            provider_health_refresh_interval: DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
+        };
+        let policy = make(
+            Arc::new(monitor),
+            Arc::new(move || {
+                let settings = resolve_server_background_activity_settings(&settings);
+                async move { Some(settings) }.boxed()
+            }),
+            Arc::new(|| TEST_NOW),
+        );
+        assert_eq!(snapshot.on_battery, BackgroundBooleanState::True);
+        policy.report_client_activity("session-1", 1, make_report());
+        assert!(!policy.should_run_scope_work(&vcs_scope()).await);
+    }
+
+    #[tokio::test]
     async fn does_not_gate_work_on_stale_host_power_values() {
         let policy = policy_for(
             HostPowerSnapshot {
