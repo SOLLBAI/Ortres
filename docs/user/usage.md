@@ -16,6 +16,10 @@ cost, split by token type and by speed. These estimates are not your subscriptio
 split, such as a provider-reported cost for a model without public rates, shows as **Other**.
 Select a model under **Breakdown** to see its trend, cache hit rate, and cost per million tokens.
 
+**Cache savings** compare cached input with full input rates. A provider can report the total charge
+even when a model's cache read rate is unknown; Usage then shows **Unavailable** for savings. A
+partial amount covers only the cached input with known rates.
+
 Totals depend on the history available on each server. Grok turns without a saved completed-turn
 record are missing from the totals.
 Text generation (thread titles, commit messages, PR text, branch names and review guides) is not in

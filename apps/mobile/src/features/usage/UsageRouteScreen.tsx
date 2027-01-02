@@ -29,7 +29,11 @@ import {
   formatUsd,
   makeWindow,
 } from "@ortres/shared/usageFormat";
-import { formatUsageContractMismatch, usageSourceMessages } from "@ortres/shared/usageFormatCopy";
+import {
+  formatCacheSavings,
+  formatUsageContractMismatch,
+  usageSourceMessages,
+} from "@ortres/shared/usageFormatCopy";
 import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { use, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
@@ -674,6 +678,7 @@ function TotalsSection(props: {
 }) {
   const { merged } = props;
   const gt = useGT();
+  const m = useMessages();
   const activePeriods = (props.isPast24Hours ? merged.hourly : merged.daily).filter(
     (period) => period.totalTokens > 0,
   ).length;
@@ -697,9 +702,9 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt("Cache savings")}
-          value={formatUsd(merged.costQuality.cacheSavingsUsd)}
+          value={formatCacheSavings(merged.costQuality, m)}
           detail={
-            merged.costUsd > 0
+            merged.costQuality.cacheSavingsStatus === "complete" && merged.costUsd > 0
               ? gt("{ratio}x the raw cost", {
                   ratio: (merged.costQuality.cacheSavingsUsd / merged.costUsd).toFixed(1),
                 })

@@ -123,6 +123,7 @@ struct MutableBucket {
     cost_usd: f64,
     estimated_cost_usd: f64,
     cache_savings_usd: f64,
+    priced_cached_input_tokens: u64,
     category_cost_usd: Option<UsageCategoryCost>,
     fast_cost_usd: f64,
     ultrafast_cost_usd: f64,
@@ -274,6 +275,7 @@ impl UsageAggregator {
             cost_usd: 0.0,
             estimated_cost_usd: 0.0,
             cache_savings_usd: 0.0,
+            priced_cached_input_tokens: 0,
             category_cost_usd: None,
             fast_cost_usd: 0.0,
             ultrafast_cost_usd: 0.0,
@@ -413,12 +415,15 @@ fn accumulate(
         bucket.ultrafast_cost_usd += priced.cost_usd;
     }
     bucket.speed_premium_usd += priced.speed_premium_usd;
-    if !local {
-        bucket.cache_savings_usd += cache_savings_usd(
+    if !local
+        && let Some(savings) = cache_savings_usd(
             &options.rates,
             &priced_record,
             options.price_overrides.as_ref(),
-        );
+        )
+    {
+        bucket.cache_savings_usd += savings;
+        bucket.priced_cached_input_tokens += record.totals.cached_input_tokens;
     }
     bucket.records += 1;
     if priced.cost_source == UsageCostSource::Unpriced {
@@ -497,6 +502,12 @@ fn bucket_json(bucket: &MutableBucket, hour_start: &str) -> Option<Value> {
         "cacheSavingsUsd".to_owned(),
         json_float(bucket.cache_savings_usd)?,
     );
+    if bucket.totals.cached_input_tokens > 0 {
+        object.insert(
+            "pricedCachedInputTokens".to_owned(),
+            Value::from(bucket.priced_cached_input_tokens),
+        );
+    }
     if let Some(category) = bucket.category_cost_usd {
         let mut categories = Map::new();
         categories.insert("input".to_owned(), json_float(round_usd(category.input))?);
@@ -859,12 +870,12 @@ mod tests {
     }
 
     const BASE_BUCKETS: [&str; 7] = [
-        r#"{"day":"2026-03-01","provider":"claude","model":"claude-sonnet-4-5","sourcePath":"/a.jsonl","totals":{"uncachedInputTokens":1000,"cachedInputTokens":2000,"cacheCreationTokens":6000,"outputTokens":600,"reasoningTokens":0},"costUsd":0.050850000000000006,"cacheSavingsUsd":0.0054,"categoryCostUsd":{"input":0.003,"cacheRead":0.0006,"cacheWrite":0.03825,"output":0.009},"fastCostUsd":0.027,"speedPremiumUsd":0.0135,"costSource":"modelPriced","records":2,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
+        r#"{"day":"2026-03-01","provider":"claude","model":"claude-sonnet-4-5","sourcePath":"/a.jsonl","totals":{"uncachedInputTokens":1000,"cachedInputTokens":2000,"cacheCreationTokens":6000,"outputTokens":600,"reasoningTokens":0},"costUsd":0.050850000000000006,"cacheSavingsUsd":0.0054,"pricedCachedInputTokens":2000,"categoryCostUsd":{"input":0.003,"cacheRead":0.0006,"cacheWrite":0.03825,"output":0.009},"fastCostUsd":0.027,"speedPremiumUsd":0.0135,"costSource":"modelPriced","records":2,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
         r#"{"day":"2026-03-01","provider":"claude","model":"claude-sonnet-4-5","totals":{"uncachedInputTokens":100,"cachedInputTokens":0,"cacheCreationTokens":0,"outputTokens":10,"reasoningTokens":0},"costUsd":0.00045000000000000004,"cacheSavingsUsd":0,"categoryCostUsd":{"input":0.0003,"cacheRead":0,"cacheWrite":0,"output":0.00015},"costSource":"modelPriced","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
         r#"{"day":"2026-03-01","provider":"claude","model":"sonnet","sourcePath":"/a.jsonl","totals":{"uncachedInputTokens":10,"cachedInputTokens":0,"cacheCreationTokens":0,"outputTokens":5,"reasoningTokens":0},"costUsd":0,"cacheSavingsUsd":0,"costSource":"unpriced","records":1,"unpricedRecords":1,"unpricedTokens":15,"sessions":1}"#,
-        r#"{"day":"2026-03-01","provider":"grok","model":"grok-4","totals":{"uncachedInputTokens":90,"cachedInputTokens":50,"cacheCreationTokens":0,"outputTokens":30,"reasoningTokens":0},"costUsd":0.01,"cacheSavingsUsd":0,"categoryCostUsd":{"input":0.003103,"cacheRead":0.001724,"cacheWrite":0,"output":0.005172},"costSource":"providerReported","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
+        r#"{"day":"2026-03-01","provider":"grok","model":"grok-4","totals":{"uncachedInputTokens":90,"cachedInputTokens":50,"cacheCreationTokens":0,"outputTokens":30,"reasoningTokens":0},"costUsd":0.01,"cacheSavingsUsd":0,"pricedCachedInputTokens":50,"categoryCostUsd":{"input":0.003103,"cacheRead":0.001724,"cacheWrite":0,"output":0.005172},"costSource":"providerReported","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
         r#"{"day":"2026-03-01","provider":"opencode","model":"Ollama/Qwen3-8B","totals":{"uncachedInputTokens":1000,"cachedInputTokens":0,"cacheCreationTokens":0,"outputTokens":700,"reasoningTokens":0},"costUsd":0,"cacheSavingsUsd":0,"costSource":"unpriced","records":1,"unpricedRecords":1,"unpricedTokens":1700,"sessions":1}"#,
-        r#"{"day":"2026-03-02","provider":"codex","model":"gpt-5","totals":{"uncachedInputTokens":1000,"cachedInputTokens":4000,"cacheCreationTokens":0,"outputTokens":700,"reasoningTokens":300},"costUsd":0.0175,"cacheSavingsUsd":0.009000000000000001,"categoryCostUsd":{"input":0.0025,"cacheRead":0.001,"cacheWrite":0,"output":0.014},"fastCostUsd":0.0175,"speedPremiumUsd":0.00875,"costSource":"modelPriced","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
+        r#"{"day":"2026-03-02","provider":"codex","model":"gpt-5","totals":{"uncachedInputTokens":1000,"cachedInputTokens":4000,"cacheCreationTokens":0,"outputTokens":700,"reasoningTokens":300},"costUsd":0.0175,"cacheSavingsUsd":0.009000000000000001,"pricedCachedInputTokens":4000,"categoryCostUsd":{"input":0.0025,"cacheRead":0.001,"cacheWrite":0,"output":0.014},"fastCostUsd":0.0175,"speedPremiumUsd":0.00875,"costSource":"modelPriced","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
         r#"{"day":"2026-03-02","provider":"pi","model":"unknown-model","totals":{"uncachedInputTokens":20,"cachedInputTokens":0,"cacheCreationTokens":0,"outputTokens":20,"reasoningTokens":0},"costUsd":0.25,"cacheSavingsUsd":0,"costSource":"modelPriced","records":2,"unpricedRecords":1,"unpricedTokens":20,"sessions":1}"#,
     ];
 
@@ -908,9 +919,9 @@ mod tests {
         assert_eq!(
             bucket_strings(&result),
             vec![
-                r#"{"day":"2026-03-01","hourStart":"2026-03-01T10:00:00.000Z","provider":"claude","model":"claude-sonnet-4-5","sourcePath":"/a.jsonl","totals":{"uncachedInputTokens":1000,"cachedInputTokens":2000,"cacheCreationTokens":3000,"outputTokens":600,"reasoningTokens":0},"costUsd":0.02385,"cacheSavingsUsd":0.0054,"categoryCostUsd":{"input":0.003,"cacheRead":0.0006,"cacheWrite":0.01125,"output":0.009},"costSource":"modelPriced","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
+                r#"{"day":"2026-03-01","hourStart":"2026-03-01T10:00:00.000Z","provider":"claude","model":"claude-sonnet-4-5","sourcePath":"/a.jsonl","totals":{"uncachedInputTokens":1000,"cachedInputTokens":2000,"cacheCreationTokens":3000,"outputTokens":600,"reasoningTokens":0},"costUsd":0.02385,"cacheSavingsUsd":0.0054,"pricedCachedInputTokens":2000,"categoryCostUsd":{"input":0.003,"cacheRead":0.0006,"cacheWrite":0.01125,"output":0.009},"costSource":"modelPriced","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
                 r#"{"day":"2026-03-01","hourStart":"2026-03-01T11:00:00.000Z","provider":"claude","model":"sonnet","sourcePath":"/a.jsonl","totals":{"uncachedInputTokens":10,"cachedInputTokens":0,"cacheCreationTokens":0,"outputTokens":5,"reasoningTokens":0},"costUsd":0,"cacheSavingsUsd":0,"costSource":"unpriced","records":1,"unpricedRecords":1,"unpricedTokens":15,"sessions":1}"#,
-                r#"{"day":"2026-03-01","hourStart":"2026-03-01T12:00:00.000Z","provider":"grok","model":"grok-4","totals":{"uncachedInputTokens":90,"cachedInputTokens":50,"cacheCreationTokens":0,"outputTokens":30,"reasoningTokens":0},"costUsd":0.01,"cacheSavingsUsd":0,"categoryCostUsd":{"input":0.003103,"cacheRead":0.001724,"cacheWrite":0,"output":0.005172},"costSource":"providerReported","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
+                r#"{"day":"2026-03-01","hourStart":"2026-03-01T12:00:00.000Z","provider":"grok","model":"grok-4","totals":{"uncachedInputTokens":90,"cachedInputTokens":50,"cacheCreationTokens":0,"outputTokens":30,"reasoningTokens":0},"costUsd":0.01,"cacheSavingsUsd":0,"pricedCachedInputTokens":50,"categoryCostUsd":{"input":0.003103,"cacheRead":0.001724,"cacheWrite":0,"output":0.005172},"costSource":"providerReported","records":1,"unpricedRecords":0,"unpricedTokens":0,"sessions":1}"#,
             ]
             .into_iter()
             .map(str::to_owned)

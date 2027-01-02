@@ -8,9 +8,18 @@ use serde_json::{Map, Value};
 pub struct TokenRates {
     pub input_cost_per_token: f64,
     pub output_cost_per_token: f64,
-    pub cache_read_cost_per_token: f64,
+    /// Null when unpublished; cost estimation falls back to input pricing while savings stay
+    /// unknown.
+    pub cache_read_cost_per_token: Option<f64>,
     pub cache_creation_cost_per_token: f64,
     pub cache_creation_1h_cost_per_token: f64,
+}
+
+impl TokenRates {
+    fn effective_cache_read(&self) -> f64 {
+        self.cache_read_cost_per_token
+            .unwrap_or(self.input_cost_per_token)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,10 +119,12 @@ pub fn override_rate_table(overrides: &[(String, PriceOverride)]) -> RateTable {
                 standard: TokenRates {
                     input_cost_per_token: prices.input_cost_per_million_tokens / 1_000_000.0,
                     output_cost_per_token: prices.output_cost_per_million_tokens / 1_000_000.0,
-                    cache_read_cost_per_token: (prices
-                        .cache_read_cost_per_million_tokens
-                        .unwrap_or(prices.input_cost_per_million_tokens))
-                        / 1_000_000.0,
+                    cache_read_cost_per_token: Some(
+                        (prices
+                            .cache_read_cost_per_million_tokens
+                            .unwrap_or(prices.input_cost_per_million_tokens))
+                            / 1_000_000.0,
+                    ),
                     cache_creation_cost_per_token: cache_creation,
                     cache_creation_1h_cost_per_token: cache_creation,
                 },
@@ -159,11 +170,14 @@ fn read_token_rates(
         standard.map(|rates| rates.cache_creation_cost_per_token),
         input,
     );
-    let cache_read_cost_per_token = cache_rate(
-        "cache_read_input_token_cost",
-        standard.map(|rates| rates.cache_read_cost_per_token),
-        input,
-    );
+    let cache_read_cost_per_token =
+        finite_number(entry.get(&format!("cache_read_input_token_cost{suffix}"))).or_else(|| {
+            standard.and_then(|standard| {
+                let standard_read = standard.cache_read_cost_per_token?;
+                (standard.input_cost_per_token > 0.0)
+                    .then(|| (standard_read / standard.input_cost_per_token) * input)
+            })
+        });
     let cache_creation_1h_cost_per_token = cache_rate(
         "cache_creation_input_token_cost_above_1hr",
         standard.map(|rates| rates.cache_creation_1h_cost_per_token),
@@ -182,7 +196,9 @@ fn scale_token_rates(rates: &TokenRates, multiple: f64) -> TokenRates {
     TokenRates {
         input_cost_per_token: rates.input_cost_per_token * multiple,
         output_cost_per_token: rates.output_cost_per_token * multiple,
-        cache_read_cost_per_token: rates.cache_read_cost_per_token * multiple,
+        cache_read_cost_per_token: rates
+            .cache_read_cost_per_token
+            .map(|cache_read| cache_read * multiple),
         cache_creation_cost_per_token: rates.cache_creation_cost_per_token * multiple,
         cache_creation_1h_cost_per_token: rates.cache_creation_1h_cost_per_token * multiple,
     }
@@ -392,31 +408,46 @@ pub fn parse_rate_table(document: &Value) -> RateTable {
     table
 }
 
-fn same_token_rates(a: Option<&TokenRates>, b: Option<&TokenRates>) -> bool {
-    match (a, b) {
-        (None, None) => true,
-        (Some(a), Some(b)) => {
-            a.input_cost_per_token == b.input_cost_per_token
-                && a.output_cost_per_token == b.output_cost_per_token
-                && a.cache_read_cost_per_token == b.cache_read_cost_per_token
-                && a.cache_creation_cost_per_token == b.cache_creation_cost_per_token
-                && a.cache_creation_1h_cost_per_token == b.cache_creation_1h_cost_per_token
-        }
-        _ => false,
-    }
-}
-
-fn merge_speed_rates(a: &SpeedRates, b: &SpeedRates) -> Option<SpeedRates> {
-    let fast = a.fast.or(b.fast);
-    let ultrafast = a.ultrafast.or(b.ultrafast);
-    if !same_token_rates(Some(&a.standard), Some(&b.standard))
-        || !same_token_rates(fast.as_ref(), b.fast.or(fast).as_ref())
-        || !same_token_rates(ultrafast.as_ref(), b.ultrafast.or(ultrafast).as_ref())
+fn merge_token_rates(a: &TokenRates, b: &TokenRates) -> Option<TokenRates> {
+    // Alias merging compares effective cache read prices so an omitted rate matches an explicit
+    // input-rate entry while keeping savings unknown.
+    if a.input_cost_per_token != b.input_cost_per_token
+        || a.output_cost_per_token != b.output_cost_per_token
+        || a.effective_cache_read() != b.effective_cache_read()
+        || a.cache_creation_cost_per_token != b.cache_creation_cost_per_token
+        || a.cache_creation_1h_cost_per_token != b.cache_creation_1h_cost_per_token
     {
         return None;
     }
+    Some(TokenRates {
+        input_cost_per_token: a.input_cost_per_token,
+        output_cost_per_token: a.output_cost_per_token,
+        cache_read_cost_per_token: if a.cache_read_cost_per_token.is_none()
+            || b.cache_read_cost_per_token.is_none()
+        {
+            None
+        } else {
+            a.cache_read_cost_per_token
+        },
+        cache_creation_cost_per_token: a.cache_creation_cost_per_token,
+        cache_creation_1h_cost_per_token: a.cache_creation_1h_cost_per_token,
+    })
+}
+
+fn merge_speed_rates(a: &SpeedRates, b: &SpeedRates) -> Option<SpeedRates> {
+    let base = merge_token_rates(&a.standard, &b.standard)?;
+    let fast = match (a.fast, b.fast) {
+        (Some(a), Some(b)) => Some(merge_token_rates(&a, &b)?),
+        (Some(rate), None) | (None, Some(rate)) => Some(rate),
+        (None, None) => None,
+    };
+    let ultrafast = match (a.ultrafast, b.ultrafast) {
+        (Some(a), Some(b)) => Some(merge_token_rates(&a, &b)?),
+        (Some(rate), None) | (None, Some(rate)) => Some(rate),
+        (None, None) => None,
+    };
     Some(SpeedRates {
-        standard: a.standard,
+        standard: base,
         fast,
         ultrafast,
     })
@@ -616,7 +647,7 @@ fn cost_by_category(record: &PricedRecord, rates: &TokenRates) -> UsageCategoryC
         .min(totals.cache_creation_tokens);
     UsageCategoryCost {
         input: totals.uncached_input_tokens as f64 * rates.input_cost_per_token,
-        cache_read: totals.cached_input_tokens as f64 * rates.cache_read_cost_per_token,
+        cache_read: totals.cached_input_tokens as f64 * rates.effective_cache_read(),
         cache_write: (totals.cache_creation_tokens - one_hour) as f64
             * rates.cache_creation_cost_per_token
             + one_hour as f64 * rates.cache_creation_1h_cost_per_token,
@@ -727,21 +758,32 @@ pub fn price_local_usage(
     }
 }
 
+fn record_cache_savings_usd(record: &PricedRecord, rates: &TokenRates) -> Option<f64> {
+    let cache_read = rates.cache_read_cost_per_token?;
+    Some(record.totals.cached_input_tokens as f64 * (rates.input_cost_per_token - cache_read))
+}
+
+/// `sameRateTable`: equal model keys and rates in the same order, ignoring aliases that did not
+/// land and rate provenance.
+pub fn same_rate_table(a: &RateTable, b: &RateTable) -> bool {
+    a.entries.len() == b.entries.len()
+        && a.entries
+            .iter()
+            .zip(b.entries.iter())
+            .all(|((key_a, rate_a), (key_b, rate_b))| key_a == key_b && rate_a == rate_b)
+}
+
 pub fn cache_savings_usd(
     table: &RateTable,
     record: &PricedRecord,
     overrides: Option<&RateTable>,
-) -> f64 {
+) -> Option<f64> {
     let rate = match overrides.and_then(|table| table.get(js_trim(&record.model))) {
         Some(rate) => Some(rate),
         None => record_rate(table, record),
     };
-    let Some(rate) = rate else {
-        return 0.0;
-    };
-    let rates = rates_at(rate, record.speed, &record.totals);
-    record.totals.cached_input_tokens as f64
-        * (rates.input_cost_per_token - rates.cache_read_cost_per_token)
+    let rate = rate?;
+    record_cache_savings_usd(record, &rates_at(rate, record.speed, &record.totals))
 }
 
 #[cfg(test)]
@@ -757,7 +799,7 @@ mod tests {
         TokenRates {
             input_cost_per_token: input,
             output_cost_per_token: output,
-            cache_read_cost_per_token: cache_read,
+            cache_read_cost_per_token: Some(cache_read),
             cache_creation_cost_per_token: cache_write,
             cache_creation_1h_cost_per_token: one_hour,
         }
@@ -1028,7 +1070,7 @@ mod tests {
             Some((0.003, 0.0006, 0.01125, 0.007500000000000001)),
             0.0,
         );
-        assert_eq!(cache_savings_usd(&table, &base, None), 0.0054);
+        assert_eq!(cache_savings_usd(&table, &base, None).unwrap(), 0.0054);
 
         let one_hour = PricedRecord {
             cache_creation_1h_tokens: Some(1000),
@@ -1042,7 +1084,7 @@ mod tests {
             Some((0.003, 0.0006, 0.013500000000000002, 0.007500000000000001)),
             0.0,
         );
-        assert_eq!(cache_savings_usd(&table, &one_hour, None), 0.0054);
+        assert_eq!(cache_savings_usd(&table, &one_hour, None).unwrap(), 0.0054);
 
         let clamped = PricedRecord {
             cache_creation_1h_tokens: Some(1000),
@@ -1056,7 +1098,7 @@ mod tests {
             Some((0.003, 0.0, 0.0018, 0.007500000000000001)),
             0.0,
         );
-        assert_eq!(cache_savings_usd(&table, &clamped, None), 0.0);
+        assert_eq!(cache_savings_usd(&table, &clamped, None).unwrap(), 0.0);
 
         let over_tier = rec("claude-sonnet-4-5", 150000, 50001, 0, 1000);
         let usage = price_usage(&table, &over_tier, None);
@@ -1067,7 +1109,10 @@ mod tests {
             Some((0.9, 0.0300006, 0.0, 0.022500000000000003)),
             0.0,
         );
-        assert_eq!(cache_savings_usd(&table, &over_tier, None), 0.2700054);
+        assert_eq!(
+            cache_savings_usd(&table, &over_tier, None).unwrap(),
+            0.2700054
+        );
 
         let at_tier = rec("claude-sonnet-4-5", 150000, 50000, 0, 1000);
         let usage = price_usage(&table, &at_tier, None);
@@ -1078,7 +1123,7 @@ mod tests {
             Some((0.45, 0.015, 0.0, 0.015000000000000001)),
             0.0,
         );
-        assert_eq!(cache_savings_usd(&table, &at_tier, None), 0.135);
+        assert_eq!(cache_savings_usd(&table, &at_tier, None).unwrap(), 0.135);
 
         let fast = PricedRecord {
             speed: UsageSpeed::Fast,
@@ -1092,7 +1137,7 @@ mod tests {
             Some((0.006, 0.0012, 0.0225, 0.015000000000000001)),
             0.02235,
         );
-        assert_eq!(cache_savings_usd(&table, &fast, None), 0.0108);
+        assert_eq!(cache_savings_usd(&table, &fast, None).unwrap(), 0.0108);
 
         let fast_tier = PricedRecord {
             speed: UsageSpeed::Fast,
@@ -1106,7 +1151,7 @@ mod tests {
             Some((3.0, 0.0, 0.0, 0.045000000000000005)),
             1.5225,
         );
-        assert_eq!(cache_savings_usd(&table, &fast_tier, None), 0.0);
+        assert_eq!(cache_savings_usd(&table, &fast_tier, None).unwrap(), 0.0);
 
         let mut gpt5 = rec("gpt-5", 1000, 4000, 0, 700);
         gpt5.totals.reasoning_tokens = 300;
@@ -1119,7 +1164,10 @@ mod tests {
             Some((0.0025, 0.001, 0.0, 0.014)),
             0.00875,
         );
-        assert_eq!(cache_savings_usd(&table, &gpt5, None), 0.009000000000000001);
+        assert_eq!(
+            cache_savings_usd(&table, &gpt5, None).unwrap(),
+            0.009000000000000001
+        );
 
         let mut gpt5_ultra = gpt5.clone();
         gpt5_ultra.speed = UsageSpeed::Ultrafast;
@@ -1132,7 +1180,7 @@ mod tests {
             0.0,
         );
         assert_eq!(
-            cache_savings_usd(&table, &gpt5_ultra, None),
+            cache_savings_usd(&table, &gpt5_ultra, None).unwrap(),
             0.0045000000000000005
         );
 
@@ -1148,7 +1196,10 @@ mod tests {
             Some((0.003, 0.0012000000000000001, 0.0, 0.0042)),
             0.005600000000000001,
         );
-        assert_eq!(cache_savings_usd(&table, &gpt_x_ultra, None), 0.0108);
+        assert_eq!(
+            cache_savings_usd(&table, &gpt_x_ultra, None).unwrap(),
+            0.0108
+        );
 
         let reported = PricedRecord {
             reported_cost_usd: Some(0.5),
@@ -1168,7 +1219,7 @@ mod tests {
             0.0,
         );
         assert_eq!(
-            cache_savings_usd(&table, &reported, None),
+            cache_savings_usd(&table, &reported, None).unwrap(),
             0.0045000000000000005
         );
 
@@ -1178,7 +1229,7 @@ mod tests {
         };
         let usage = price_usage(&table, &unknown_reported, None);
         assert_priced(&usage, 0.25, UsageCostSource::ProviderReported, None, 0.0);
-        assert_eq!(cache_savings_usd(&table, &unknown_reported, None), 0.0);
+        assert_eq!(cache_savings_usd(&table, &unknown_reported, None), None);
 
         let unknown = rec("unknown-model", 1000, 0, 0, 700);
         let usage = price_usage(&table, &unknown, None);
@@ -1276,8 +1327,54 @@ mod tests {
             0.0,
         );
         assert_eq!(
-            cache_savings_usd(&table, &reported_with_override, Some(&overrides)),
+            cache_savings_usd(&table, &reported_with_override, Some(&overrides)).unwrap(),
             0.0054
+        );
+    }
+
+    #[test]
+    fn unpublished_cache_read_keeps_savings_unknown_and_merged_aliases_too() {
+        use serde_json::json;
+
+        let unpublished = parse_rate_table(&json!({
+            "example-model": {
+                "input_cost_per_token": 1e-6,
+                "output_cost_per_token": 2e-6,
+            }
+        }));
+        let full_price = parse_rate_table(&json!({
+            "example-model": {
+                "input_cost_per_token": 1e-6,
+                "output_cost_per_token": 2e-6,
+                "cache_read_input_token_cost": 1e-6,
+            }
+        }));
+        let record = rec("example-model", 1000, 500, 0, 100);
+        assert_eq!(cache_savings_usd(&unpublished, &record, None), None);
+        assert_eq!(
+            price_usage(&unpublished, &record, None)
+                .category_cost_usd
+                .unwrap()
+                .cache_read,
+            500.0 * 1e-6
+        );
+        assert_eq!(cache_savings_usd(&full_price, &record, None), Some(0.0));
+        assert!(!same_rate_table(&unpublished, &full_price));
+
+        let merged = parse_rate_table(&json!({
+            "provider-a/mixed": {
+                "input_cost_per_token": 1e-6,
+                "output_cost_per_token": 2e-6,
+            },
+            "provider-b/mixed": {
+                "input_cost_per_token": 1e-6,
+                "output_cost_per_token": 2e-6,
+                "cache_read_input_token_cost": 1e-6,
+            }
+        }));
+        assert_eq!(
+            cache_savings_usd(&merged, &rec("mixed", 1000, 500, 0, 100), None),
+            None
         );
     }
 

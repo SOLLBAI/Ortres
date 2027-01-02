@@ -1106,6 +1106,12 @@ impl UsageScreen {
 
     fn totals(&self) -> Div {
         let totals = &self.model.totals;
+        let cache_savings = match totals.cache_savings_status.as_str() {
+            "unavailable" => copy::UNAVAILABLE.to_owned(),
+            "partial" => copy::CACHE_SAVINGS_PARTIAL
+                .replace("{amount}", &format_usd(totals.cache_savings_usd)),
+            _ => format_usd(totals.cache_savings_usd),
+        };
         let metrics = [
             (copy::PROCESSED_TOKENS, format_tokens(totals.total_tokens)),
             (
@@ -1117,7 +1123,7 @@ impl UsageScreen {
                 format_tokens(totals.uncached_input_tokens),
             ),
             (copy::OUTPUT, format_tokens(totals.output_tokens)),
-            (copy::CACHE_SAVINGS, format_usd(totals.cache_savings_usd)),
+            (copy::CACHE_SAVINGS, cache_savings),
         ]
         .into_iter()
         .map(|(label, value)| {

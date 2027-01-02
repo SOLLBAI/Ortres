@@ -5592,5 +5592,7 @@
   "856812e7e1fc445e": "Tool-Aufrufe im Chat",
   "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
   "a340a02fdce7dbbb": "Die App verbindet sich direkt mit der eingegebenen Adresse. Adressen im lokalen Netzwerk und bei Tailscale nutzen keine Server von T3 Tools.",
-  "988aa861f1b7241d": "Mehr Infos"
+  "988aa861f1b7241d": "Mehr Infos",
+  "15166c1be00d83be": "Nicht verf�gbar",
+  "9934be8a15d616f3": [["amount"]," (teilweise)"]
 }
