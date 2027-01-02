@@ -96,6 +96,7 @@ impl Tool {
                 "attachments",
                 "outputSchema",
                 "clientRequestId",
+                "notifyOnCompletion",
                 "delegatedFrom",
                 "workflowRun",
             ],

@@ -13,7 +13,9 @@ use ortres_orchestration::run_output_schemas::JsonOutputSchemas;
 use ortres_orchestration::thread_launch_service::{
     CheckWorktreeBaseInput, ThreadLaunchWorkspaceStrategy, WorktreeBaseError,
 };
-use ortres_orchestration::thread_management_service::ThreadManagementFailure;
+use ortres_orchestration::thread_management_service::{
+    ThreadManagementFailure, ThreadManagementWaitInput,
+};
 use ortres_orchestration::thread_message_intake::{ThreadLaunchFailure, ThreadMessageIntakeError};
 use ortres_provider::provider_options::ModelSelection;
 use ortres_shared::js_text::js_trim;
@@ -55,6 +57,117 @@ static NON_REPOSITORY_FATAL: LazyLock<Option<Regex>> = LazyLock::new(|| {
 });
 
 const T3_PROJECT_FILE_MAX_BYTES: u64 = 1024 * 1024;
+const LAUNCH_NOTICE_WAIT_MS: u64 = 24 * 60 * 60 * 1_000;
+
+struct LaunchNotice {
+    caller_id: String,
+    thread_id: String,
+    project_id: String,
+    run_id: String,
+    link: Option<String>,
+    environment_id: Option<String>,
+}
+
+/// `runOutcome`: a run whose awaited lost work was cancelled by a restart reads as interrupted.
+fn launch_run_outcome(run: &Value) -> Option<String> {
+    let status = run["status"].as_str()?;
+    let interrupted = matches!(status, "completed" | "cancelled")
+        && run["restartCancelledBackgroundWork"]
+            .as_array()
+            .is_some_and(|work| {
+                work.iter().any(|work| {
+                    work["awaited"].as_bool() == Some(true)
+                        || !matches!(work["kind"].as_str(), Some("shell" | "monitor"))
+                })
+            });
+    Some(if interrupted { "interrupted" } else { status }.to_owned())
+}
+
+/// `notifyWhenLaunchEnds`: one wake for the caller once the launched thread's first run and its
+/// delegated work settle. Stable ids make a retried launch's notice a replay; failures are dropped.
+async fn notify_when_launch_ends(ports: Ports, launched: LaunchNotice) {
+    let waited = ports
+        .wait_for_thread(ThreadManagementWaitInput {
+            project_id: launched.project_id.clone(),
+            thread_id: launched.thread_id.clone(),
+            run_id: Some(launched.run_id.clone()),
+            timeout_ms: LAUNCH_NOTICE_WAIT_MS,
+            until_delegated_work_settled: true,
+            ..ThreadManagementWaitInput::default()
+        })
+        .await;
+    let Ok(waited) = waited else {
+        return;
+    };
+    if waited.timed_out {
+        return;
+    }
+    let Some(run) = waited.result_run.or(waited.run) else {
+        return;
+    };
+    let Some(status) = launch_run_outcome(&run) else {
+        return;
+    };
+    let caller = ports
+        .get_thread_shell(&launched.caller_id)
+        .await
+        .ok()
+        .flatten();
+    let Some(caller) = caller else {
+        return;
+    };
+    // An archived or deleted caller is not woken.
+    if caller
+        .get("deletedAt")
+        .is_some_and(|value| !value.is_null())
+        || caller
+            .get("archivedAt")
+            .is_some_and(|value| !value.is_null())
+    {
+        return;
+    }
+    let key = format!(
+        "{}:{}:{}",
+        launched.environment_id.as_deref().unwrap_or("here"),
+        launched.thread_id,
+        launched.run_id
+    );
+    let link = launched
+        .link
+        .as_deref()
+        .unwrap_or(launched.thread_id.as_str());
+    let where_suffix = launched
+        .environment_id
+        .as_deref()
+        .map(|environment| format!(" environmentId {environment}"))
+        .unwrap_or_default();
+    let notification_outcome = match status.as_str() {
+        "completed" => "completed",
+        "failed" => "failed",
+        "cancelled" | "interrupted" => "cancelled",
+        _ => "unknown",
+    };
+    let command = json!({
+        "type": "message.dispatch",
+        "commandId": format!("server:launch-notice:{key}"),
+        "threadId": launched.caller_id,
+        "messageId": format!("message:launch-notice:{key}"),
+        "text": format!(
+            "The thread you launched, {link}, ended: {status}. Read it with t3_thread_read threadId {}{where_suffix}.",
+            launched.thread_id
+        ),
+        "notification": {
+            "source": { "kind": "system" },
+            "outcome": notification_outcome,
+            "summary": format!("Launched thread {status}"),
+        },
+        "attachments": [],
+        "dispatchMode": { "type": "queue_after_active" },
+        "createdBy": "agent",
+        "creationSource": "server",
+    });
+    let _ = ports.dispatch(command).await;
+}
 
 fn refused(code: &'static str, message: impl Into<String>) -> Stop {
     Stop::Failed(OrchestratorMcpFailure {
@@ -431,6 +544,10 @@ pub(super) async fn thread_launch(
     let started = access.started().cloned().ok_or_else(unavailable)?;
     let context = read_caller(scope, ports.as_ref()).await?;
     let caller = context.shell.as_ref();
+    let caller_id = caller
+        .and_then(|shell| shell.get("id"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     // A retry with the same key replays the first launch: the ids derive from the caller and the
     // key, and the launch service replays a command it already accepted.
     let command_id = match &input.client_request_id {
@@ -746,18 +863,24 @@ pub(super) async fn thread_launch(
     });
     let mut answer = Map::new();
     answer.insert("threadId".to_owned(), thread["id"].clone());
-    let link = thread_link_for(
+    let link = match thread_link_for(
         &scope.environment_id,
         scope.client.as_ref(),
         thread["id"].as_str().unwrap_or_default(),
         thread["title"].as_str(),
-    );
-    match link {
+    ) {
         Ok(link) => {
-            answer.insert("link".to_owned(), Value::String(link));
+            answer.insert("link".to_owned(), Value::String(link.clone()));
+            Some(link)
         }
-        Err(error) => tracing::warn!(%error, "a launched thread has no link"),
-    }
+        Err(error) => {
+            tracing::warn!(%error, "a launched thread has no link");
+            None
+        }
+    };
+    let launched_thread_id = thread["id"].as_str().unwrap_or_default().to_owned();
+    let launched_project_id = thread["projectId"].as_str().unwrap_or_default().to_owned();
+    let launched_run_id = run.and_then(|run| run["id"].as_str()).map(str::to_owned);
     answer.insert("projectId".to_owned(), thread["projectId"].clone());
     answer.insert(
         "modelSelection".to_owned(),
@@ -766,5 +889,22 @@ pub(super) async fn thread_launch(
     let of_run = |key: &str| run.map_or(Value::Null, |run| run[key].clone());
     answer.insert("runId".to_owned(), of_run("id"));
     answer.insert("status".to_owned(), of_run("status"));
+    if input.notify_on_completion == Some(true)
+        && let Some(caller_id) = caller_id
+        && let Some(run_id) = launched_run_id
+    {
+        let notice = LaunchNotice {
+            caller_id,
+            thread_id: launched_thread_id,
+            project_id: launched_project_id,
+            run_id,
+            link,
+            environment_id: input.environment_id.clone(),
+        };
+        let held = Arc::clone(ports);
+        tokio::spawn(async move {
+            notify_when_launch_ends(held, notice).await;
+        });
+    }
     Ok(Value::Object(answer))
 }
