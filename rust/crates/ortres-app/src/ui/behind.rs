@@ -12,6 +12,7 @@ use gpui_kit::*;
 use super::dialog::fade_backdrop;
 
 /// The web's radius, in pixels of the page.
+#[cfg(windows)]
 const BLUR: f32 = 4.;
 /// So many pixels of the window, each way, become one of the picture that is kept.
 const SHRINK: usize = 4;
@@ -136,7 +137,7 @@ fn shrink(pixels: &[u8], width: usize, height: usize) -> Soft {
         let mut sums = vec![[0_u32; 4]; small_width];
         for row in rows.chunks_exact(width * 4) {
             for (sum, square) in sums.iter_mut().zip(row.chunks(SHRINK * 4)) {
-                for pixel in square.chunks_exact(4) {
+                for pixel in square.as_chunks::<4>().0 {
                     for (total, value) in sum.iter_mut().zip([pixel[0], pixel[1], pixel[2], 1]) {
                         *total += u32::from(value);
                     }
