@@ -1160,6 +1160,66 @@ async fn checks_a_tasks_destination_thread_only_when_the_destination_changes() {
 }
 
 #[tokio::test]
+async fn a_restart_between_launch_and_binding_keeps_the_started_thread_for_the_next_run() {
+    const STARTED: &str = "2026-12-28T12:00:00.000Z";
+    let world = World::new();
+    let service = world.service().await;
+    let task = service
+        .upsert(input(every_minute(
+            "task:restart-first",
+            json!({"threadMode": "continue"}),
+        )))
+        .await
+        .unwrap();
+    let project = task.project_id.clone();
+    world
+        .execute(&format!(
+            "INSERT INTO orchestration_v2_projection_threads
+             (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, payload_json)
+             VALUES ('thread:first', '{project}', 'Scheduled', 'codex', 'full-access',
+                     'default', '{STARTED}', '{STARTED}', '{{}}')"
+        ))
+        .await;
+    world
+        .execute(&format!(
+            "INSERT INTO orchestration_command_receipts
+             (command_id, aggregate_kind, aggregate_id, command_type, accepted_at,
+              result_sequence, status)
+             VALUES ('scheduled-task:{}:{}:scheduled', 'thread', 'thread:first',
+                     'thread.create', '{STARTED}', 1, 'accepted')",
+            task.id,
+            time(STARTED)
+        ))
+        .await;
+    world
+        .execute(&format!(
+            "UPDATE scheduled_tasks
+             SET last_run_status = 'running', last_run_at = '{STARTED}', updated_at = '{STARTED}'
+             WHERE task_id = '{}'",
+            task.id
+        ))
+        .await;
+    drop(service);
+
+    let restarted = world.service().await;
+    restarted.settle().await;
+    let task = restarted
+        .list()
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == "task:restart-first")
+        .unwrap();
+    assert_eq!(task.thread_id.as_deref(), Some("thread:first"));
+    assert_eq!(
+        task.last_run_error.as_deref(),
+        Some("Run was interrupted by a server restart.")
+    );
+}
+
+#[tokio::test]
 async fn a_run_interrupted_right_after_it_reserves_the_task_does_not_block_the_next_run() {
     let world = World::new();
     let service = world.service().await;

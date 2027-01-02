@@ -1206,10 +1206,62 @@ impl Inner {
                         None
                     }
                 };
+                let task_id = row.text("task_id");
+                let command_ids: Vec<String> = match task_id {
+                    None => Vec::new(),
+                    Some(task_id) => match row.text("last_run_webhook_delivery_id") {
+                        Some(delivery) => {
+                            vec![format!("scheduled-task:{task_id}:webhook:{delivery}")]
+                        }
+                        None => row
+                            .text("last_run_at")
+                            .and_then(date_parse)
+                            .map(|started_at| {
+                                ["scheduled", "manual"]
+                                    .into_iter()
+                                    .map(|trigger| {
+                                        format!("scheduled-task:{task_id}:{started_at}:{trigger}")
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    },
+                };
                 let next = task
                     .as_ref()
                     .map(|task| self.next_run_after_run(task, task.last_run_at.as_deref(), now));
                 sql.run(|connection| {
+                    if let Some(task_id) = task_id
+                        && !command_ids.is_empty()
+                    {
+                        let placeholders = vec!["?"; command_ids.len()].join(", ");
+                        let sql = format!(
+                            "UPDATE scheduled_tasks
+                SET thread_id = (
+                  SELECT thread.thread_id
+                  FROM orchestration_command_receipts AS receipt
+                  JOIN orchestration_v2_projection_threads AS thread
+                    ON thread.thread_id = receipt.aggregate_id
+                  WHERE receipt.command_id IN ({placeholders})
+                    AND receipt.status = 'accepted'
+                    AND receipt.command_type = 'thread.create'
+                    AND thread.project_id = scheduled_tasks.project_id
+                    AND thread.deleted_at IS NULL
+                  LIMIT 1
+                )
+                WHERE task_id IS ?
+                  AND last_run_status = 'running'
+                  AND thread_id IS NULL
+                  AND thread_mode != 'new_thread'
+                  AND enabled = 1
+                  AND updated_at = last_run_at"
+                        );
+                        let params = command_ids
+                            .iter()
+                            .map(String::as_str)
+                            .chain(std::iter::once(task_id));
+                        connection.execute(&sql, rusqlite::params_from_iter(params))?;
+                    }
                     connection.execute(
                         "UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
@@ -1227,7 +1279,7 @@ impl Inner {
                             next.clone().flatten(),
                             now_iso,
                             // NULL stays NULL, for `IS` to match it.
-                            row.text("task_id")
+                            task_id
                         ],
                     )
                 })
