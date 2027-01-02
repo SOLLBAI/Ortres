@@ -2212,6 +2212,11 @@ impl Render for Shell {
             .children(self.render_recent_switcher(&theme))
             .children(themes::overlay(cx))
             .children(quit_hold::overlay(&theme, cx))
+            // The library draws its own shade over this.
+            .when(window.has_active_dialog(cx), |root| {
+                let clear = gpui_kit::transparent_black();
+                root.child(crate::ui::behind::veil("dialog", clear, Size::default()))
+            })
     }
 }
 

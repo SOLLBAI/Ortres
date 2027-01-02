@@ -10,7 +10,8 @@ use gpui_kit::*;
 
 use crate::shell::layout;
 use crate::theme::{Appearance, Theme};
-use crate::ui::dialog::{fade_backdrop, miniwindow_border, miniwindow_shade};
+use crate::ui::behind::veil;
+use crate::ui::dialog::{miniwindow_border, miniwindow_shade};
 use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 
 const CLOSE: &str = "Close";
@@ -74,24 +75,12 @@ pub fn frame(
         })
         .child(content)
         .focus_trap("modal-trap", focus);
-    let shade_layer = div()
-        .absolute()
-        .inset_0()
-        // The caption buttons remain bright and keep taking pointer input.
-        .child(
-            div()
-                .absolute()
-                .top_0()
-                .left_0()
-                .right(px(WINDOW_BUTTONS))
-                .h(px(bar))
-                .bg(shade),
-        )
-        .child(div().absolute().inset_0().top(px(bar)).bg(shade));
+    // The caption buttons remain bright and keep taking pointer input.
+    let buttons = size(px(WINDOW_BUTTONS), px(bar));
     div()
         .absolute()
         .inset_0()
-        .child(fade_backdrop(shade_layer, "modal-shade-in"))
+        .child(veil("modal-shade", shade, buttons))
         .child(
             div()
                 .id("modal-backdrop")
