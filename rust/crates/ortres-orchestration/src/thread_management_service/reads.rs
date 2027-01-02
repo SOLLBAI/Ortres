@@ -161,6 +161,17 @@ impl<O: ThreadManagementOrchestrator> ThreadManagement<O> {
         Ok(transcript)
     }
 
+    /// `listedThreadStatus` of active threads, without building their shells.
+    pub async fn list_active_thread_statuses(
+        &self,
+        project_id: Option<&str>,
+    ) -> Result<Vec<(String, String)>, OrchestratorError> {
+        self.services
+            .orchestrator
+            .list_active_thread_statuses(project_id)
+            .await
+    }
+
     /// `listProjectThreads`. Omit `project_id` to list every project's threads. Side chats are
     /// never listed.
     pub async fn list_project_threads(

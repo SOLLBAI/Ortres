@@ -14,8 +14,10 @@ use ortres_store::control_reads::{
 use ortres_store::older_settled;
 use ortres_store::pull_request_thread_snapshot::get_pull_request_snapshot;
 use ortres_store::run_checks;
-use ortres_store::shell_snapshot::{get_agent_awareness_snapshot, read_shell_snapshot};
-use ortres_store::shell_thread_rows::ShellRowOptions;
+use ortres_store::shell_snapshot::{
+    get_agent_awareness_snapshot, read_listed_statuses, read_shell_snapshot,
+};
+use ortres_store::shell_thread_rows::{ShellLocation, ShellRowOptions};
 use ortres_store::thread_history_page::{
     HistoryWorkMode, ThreadHistoryPageRead, ThreadHistoryPageRequest, get_thread_history_page,
 };
@@ -481,6 +483,20 @@ impl OrchestratorV2 {
         project_id: Option<&str>,
     ) -> Result<Vec<ActiveThread>, OrchestratorError> {
         self.shell_rows(|connection| active_threads::list(connection, project_id))
+            .await
+    }
+
+    /// `listedThreadStatus` of every active thread, without building their shells.
+    pub async fn list_active_thread_statuses(
+        &self,
+        project_id: Option<&str>,
+    ) -> Result<Vec<(String, String)>, OrchestratorError> {
+        let options = ShellRowOptions {
+            location: Some(ShellLocation::Active),
+            project_id: project_id.map(str::to_owned),
+            ..ShellRowOptions::default()
+        };
+        self.shell_rows(|connection| read_listed_statuses(connection, &options))
             .await
     }
 
