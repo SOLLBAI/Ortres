@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::text::TextView;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,6 +15,7 @@ use super::super::kit::{self, AvatarSize, pressable};
 use super::super::strings::with;
 use super::super::workspace::document::{self as document, flag, some_text, text};
 use super::super::workspace::{Conversation, PageEvent, Workspace, rules, workflow};
+use super::mermaid::WorkflowBlock;
 use super::words::{self, CARD_LINK, MEMBER_LINK};
 use super::{Chat, Line, strings as s};
 use crate::live::{self, Live};
@@ -23,7 +25,7 @@ use crate::screens::thread::timeline::clock::Clock;
 use crate::shell::navigate;
 use crate::theme::Theme;
 use crate::ui::markdown::links::MarkdownLinkKind;
-use crate::ui::markdown::{MarkdownOptions, markdown_view};
+use crate::ui::markdown::{MarkdownOptions, chat_markdown, markdown_extensions};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize};
 
 fn time_of(message: &Value) -> String {
@@ -547,6 +549,15 @@ impl Chat {
                         .join(" "),
                 )
         });
+        let markdown_id = SharedString::from(format!("chat-text-{id}"));
+        let extensions = markdown_extensions(options.clone());
+        let extensions = match &self.conversation {
+            Conversation::Team(_) => extensions.plugin(WorkflowBlock {
+                message: markdown_id.clone(),
+            }),
+            Conversation::Agent(_) => extensions,
+        };
+        let markdown = chat_markdown(TextView::markdown(markdown_id, source), extensions, options);
         let is_applied = flag(message, "workflowApplied");
         let can_apply = !is_applied
             && workspace.can_edit()
@@ -626,11 +637,7 @@ impl Chat {
                             .text_sm()
                             .line_height(px(22.75))
                             .text_color(theme.colors.foreground.opacity(0.9))
-                            .child(markdown_view(
-                                SharedString::from(format!("chat-text-{id}")),
-                                source,
-                                options,
-                            )),
+                            .child(markdown),
                     )
                     .children(self.question(message, theme, cx))
                     .child(under(time_of(message), theme).pl_1())

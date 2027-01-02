@@ -3,6 +3,7 @@
 mod commands;
 mod foot;
 mod log;
+mod mermaid;
 mod strings;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

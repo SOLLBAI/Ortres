@@ -99,7 +99,7 @@ struct Link {
     name: String,
 }
 
-fn link_color(kind: &str, theme: &Theme) -> Hsla {
+pub(super) fn link_color(kind: &str, theme: &Theme) -> Hsla {
     let index = match kind {
         "dependency" => 2,
         "communication" => 4,
@@ -1139,6 +1139,29 @@ impl Paint {
         );
         finish(path, color, window);
     }
+}
+
+pub(super) fn paint_preview_link(
+    route: &Route,
+    origin: Point<Pixels>,
+    color: Hsla,
+    kind: &str,
+    window: &mut Window,
+) {
+    let dash = match kind {
+        "communication" => Some([5., 6.]),
+        "dependency" => Some([2., 5.]),
+        _ => None,
+    };
+    Paint {
+        origin,
+        view: View {
+            x: 0.,
+            y: 0.,
+            zoom: 1.,
+        },
+    }
+    .link(route, color, dash, window);
 }
 
 fn finish(path: PathBuilder, color: Hsla, window: &mut Window) {
