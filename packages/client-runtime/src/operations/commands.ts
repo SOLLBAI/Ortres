@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import { translatableMessage } from "../errors/translatable.ts";
+import { translatableMessage, withI18nMessage } from "../errors/translatable.ts";
 import { remapComposerContextAttachments } from "@ortres/shared/composerContextReferences";
 import {
   type ThreadLinkedPullRequest,
@@ -8,6 +8,8 @@ import {
   CheckpointScopeId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
+  OrchestrationV2DispatchCommandError,
+  OrchestrationV2SettleRefusalReason,
   WS_METHODS,
   type AgentProfileId,
   type ChatAttachment,
@@ -41,6 +43,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
@@ -613,10 +616,67 @@ export const unarchiveThread = Effect.fn("EnvironmentCommands.unarchiveThread")(
   return yield* simpleThreadCommand("thread.unarchive", input);
 });
 
+const SETTLE_REFUSAL_MESSAGES = {
+  "waiting-on-approval": msg(
+    "This thread is waiting on an approval or question. Answer it before settling.",
+  ),
+  running: msg("This thread is still running. Stop it before settling."),
+  "queued-message": msg(
+    "This thread has a queued message. Send it or remove it from the queue before settling.",
+  ),
+  "background-work": msg(
+    "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead.",
+  ),
+} satisfies Record<OrchestrationV2SettleRefusalReason, string>;
+
+const SETTLE_BLOCKER_MESSAGES: ReadonlyArray<readonly [string, string]> = [
+  [
+    "is waiting on an approval or question. Answer it before settling.",
+    SETTLE_REFUSAL_MESSAGES["waiting-on-approval"],
+  ],
+  ["is still running. Stop it before settling.", SETTLE_REFUSAL_MESSAGES.running],
+  [
+    "has a queued message. Send it or remove it from the queue before settling.",
+    SETTLE_REFUSAL_MESSAGES["queued-message"],
+  ],
+  [
+    "is still running background agents or commands, and settling would end them.",
+    SETTLE_REFUSAL_MESSAGES["background-work"],
+  ],
+];
+
+const isSettleRefusalReason = Schema.is(OrchestrationV2SettleRefusalReason);
+const isOrchestrationDispatchCommandError = Schema.is(OrchestrationV2DispatchCommandError);
+
+function settleRefusalReasonOf(error: {
+  readonly cause?: unknown;
+}): OrchestrationV2SettleRefusalReason | null {
+  let cause: unknown = error.cause;
+  for (let depth = 0; depth < 5 && typeof cause === "object" && cause !== null; depth += 1) {
+    const node = cause as { readonly reason?: unknown; readonly cause?: unknown };
+    if (isSettleRefusalReason(node.reason)) return node.reason;
+    cause = node.cause;
+  }
+  return null;
+}
+
+/** Localizes refused `thread.settle` errors by typed reason, and older servers that prefix the thread id. */
+function localizeSettleThreadError<E>(error: E): E {
+  if (!isOrchestrationDispatchCommandError(error)) return error;
+  const reason = settleRefusalReasonOf(error);
+  if (reason !== null) return withI18nMessage(error, SETTLE_REFUSAL_MESSAGES[reason]);
+  for (const [needle, localized] of SETTLE_BLOCKER_MESSAGES) {
+    if (error.message.includes(needle)) return withI18nMessage(error, localized);
+  }
+  return error;
+}
+
 export const settleThread = Effect.fn("EnvironmentCommands.settleThread")(function* (
   input: SettleThreadInput,
 ) {
-  return yield* simpleThreadCommand("thread.settle", input);
+  return yield* simpleThreadCommand("thread.settle", input).pipe(
+    Effect.mapError(localizeSettleThreadError),
+  );
 });
 
 export const pinThread = Effect.fn("EnvironmentCommands.pinThread")(function* (

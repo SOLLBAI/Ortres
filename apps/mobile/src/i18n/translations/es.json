@@ -5589,5 +5589,9 @@
   "a340a02fdce7dbbb": "La app se conecta directamente a la dirección que introduces. Las direcciones de red local y de Tailscale no usan los servidores de T3 Tools.",
   "988aa861f1b7241d": "Más información",
   "15166c1be00d83be": "No disponible",
-  "9934be8a15d616f3": [["amount"]," (parcial)"]
+  "9934be8a15d616f3": [["amount"]," (parcial)"],
+  "294fd1fa2f0059bb": "Este hilo está esperando una aprobación o pregunta. Respóndela antes de resolverlo.",
+  "7d7184edb7a90092": "Este hilo sigue ejecutándose. Detenlo antes de resolverlo.",
+  "53f7d73f98628ed2": "Este hilo tiene un mensaje en cola. Envíalo o quítalo de la cola antes de resolverlo.",
+  "f0970c9710922bea": "Este hilo sigue ejecutando agentes o comandos en segundo plano, y resolverlo los detendría. Espera a que terminen, abre el hilo para detenerlos o posponlo en su lugar."
 }

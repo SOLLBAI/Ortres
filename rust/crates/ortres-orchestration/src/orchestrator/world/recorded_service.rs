@@ -10,7 +10,7 @@ use crate::event_sink::sql_context::SqlEventSink;
 use crate::event_sink::write_effect::WriteCause;
 use crate::orchestrator::OrchestratorV2DispatchResult;
 use crate::orchestrator::closure::{REACHED, Reached, is_unported};
-use crate::orchestrator::errors::{CeilingRefusal, OrchestratorError};
+use crate::orchestrator::errors::{CeilingRefusal, OrchestratorError, SettleRefused};
 use crate::orchestrator::helpers::{list, spread, text};
 use crate::orchestrator::mode_limit::with_dispatch_mode_limit;
 use crate::orchestrator::recorded::Service;
@@ -22,6 +22,9 @@ use ortres_provider::provider_core::server_provider_continuation_requests::Provi
 fn cause_json(cause: &WriteCause) -> Value {
     if let Some(error) = cause.downcast_ref::<OrchestratorError>() {
         return error_json(error);
+    }
+    if let Some(refusal) = cause.downcast_ref::<SettleRefused>() {
+        return refusal.to_value();
     }
     let message = cause.to_string();
     match (

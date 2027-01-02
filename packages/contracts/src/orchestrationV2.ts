@@ -4527,6 +4527,14 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
 );
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;
 
+export const OrchestrationV2SettleRefusalReason = Schema.Literals([
+  "waiting-on-approval",
+  "running",
+  "queued-message",
+  "background-work",
+]);
+export type OrchestrationV2SettleRefusalReason = typeof OrchestrationV2SettleRefusalReason.Type;
+
 export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<OrchestrationV2DispatchCommandError>()(
   "OrchestrationV2DispatchCommandError",
   {

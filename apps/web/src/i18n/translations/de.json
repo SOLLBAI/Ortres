@@ -14173,5 +14173,9 @@
   "9dde9bab778ed74b": "Wartet auf dich",
   "70dfac8b3a92e367": "Hängt fest",
   "15166c1be00d83be": "Nicht verfügbar",
-  "9934be8a15d616f3": [["amount"]," (teilweise)"]
+  "9934be8a15d616f3": [["amount"]," (teilweise)"],
+  "294fd1fa2f0059bb": "Dieser Thread wartet auf eine Genehmigung oder Frage. Beantworte sie, bevor du ihn erledigst.",
+  "7d7184edb7a90092": "Dieser Thread läuft noch. Stoppe ihn, bevor du ihn erledigst.",
+  "53f7d73f98628ed2": "Dieser Thread hat eine eingereihte Nachricht. Sende sie oder entferne sie aus der Warteschlange, bevor du ihn erledigst.",
+  "f0970c9710922bea": "In diesem Thread laufen noch Hintergrund-Agenten oder -Befehle, und das Erledigen würde sie beenden. Warte, bis sie fertig sind, öffne den Thread, um sie zu stoppen, oder stelle ihn stattdessen zurück."
 }

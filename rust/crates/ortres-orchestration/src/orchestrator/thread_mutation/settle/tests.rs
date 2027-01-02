@@ -127,7 +127,7 @@ async fn refuses_while_a_run_is_active() {
 
     assert_eq!(
         cause(&world, &settle("settle")).await,
-        "Thread a is still running. Stop it before settling."
+        "This thread is still running. Stop it before settling."
     );
     let thread = world.thread("a").await;
     assert_eq!(world.run("a", 1).await["status"], "starting");
@@ -194,7 +194,7 @@ async fn settles_past_background_work(work: &str, settles: bool) {
     } else {
         assert_eq!(
             cause(&world, &settle("settle")).await,
-            "Thread a is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle."
+            "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead."
         );
         assert_eq!(world.thread("a").await["settledOverride"], Value::Null);
     }
@@ -299,7 +299,7 @@ async fn settles_past_held_automatic_messages_but_keeps_a_held_user_queue() {
     seed_queued(&world, 6, "agent-queued", agent).await;
     assert_eq!(
         cause(&world, &settle("blocked")).await,
-        "Thread a has a queued message. Send it or remove it from the queue before settling."
+        "This thread has a queued message. Send it or remove it from the queue before settling."
     );
     assert_eq!(world.thread("a").await["settledAt"], Value::Null);
 }
@@ -532,9 +532,33 @@ async fn refuses_to_settle_over_a_pending_approval() {
 
     let refused = cause(&world, &settle("blocked")).await;
 
-    assert!(
-        refused.ends_with("is waiting on an approval or question. Answer it before settling."),
-        "{refused}"
+    assert_eq!(
+        refused,
+        "This thread is waiting on an approval or question. Answer it before settling."
+    );
+}
+
+#[tokio::test]
+async fn refusal_carries_a_reason_code_and_no_thread_id() {
+    let world = world().await;
+    world.dispatch(&settle("initial")).await.unwrap();
+    world.dispatch(&message("a", "1", json!({}))).await.unwrap();
+
+    let refused = world.refused(&settle("blocked")).await;
+    let value = refused.to_value();
+
+    assert_eq!(value["_tag"], "OrchestratorDispatchError");
+    assert_eq!(value["cause"]["name"], "OrchestratorSettleRefusedError");
+    assert_eq!(value["cause"]["reason"], "running");
+    assert_eq!(
+        value["cause"]["message"],
+        "This thread is still running. Stop it before settling."
+    );
+    assert!(value.get("threadId").is_none());
+    assert!(!value.to_string().contains("Thread a"));
+    assert_eq!(
+        crate::orchestrator::user_facing_orchestrator_error_message(&refused),
+        Some("This thread is still running. Stop it before settling.".to_owned())
     );
 }
 

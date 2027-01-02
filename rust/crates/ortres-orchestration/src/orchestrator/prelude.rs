@@ -15,7 +15,7 @@ pub(crate) use super::closure::{
     dispatch_unsupported, map_delegated_completion_error, map_dispatch_error, optional, or_die,
     projection_error, required, strings, thread_id, unported, unported_system,
 };
-pub(crate) use super::errors::OrchestratorError;
+pub(crate) use super::errors::{OrchestratorError, SettleRefusalReason, SettleRefused};
 pub(crate) use super::helpers::*;
 pub(crate) use super::inputs::*;
 pub(crate) use super::policy_views::{

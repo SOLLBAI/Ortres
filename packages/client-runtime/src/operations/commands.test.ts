@@ -7,6 +7,7 @@ import {
   MessageId,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2DispatchCommandError,
   ProjectId,
   ProviderInstanceId,
   ProviderDriverKind,
@@ -43,12 +44,14 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
+import { errorDisplayMessage, thrownErrorMessage } from "../errors/translatable.ts";
 import {
   archiveThread,
   interruptThreadTurn,
   promoteQueuedRun,
   revertThreadCheckpoint,
   resumeThreadQueue,
+  settleThread,
   startThreadTurn,
 } from "./commands.ts";
 
@@ -184,6 +187,67 @@ describe("V2 environment commands", () => {
         { type: "thread.archive", commandId: "queued-command", threadId: "thread-1" },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect(
+    "localizes settle refusals by reason code, and older messages without the thread id",
+    () =>
+      Effect.gen(function* () {
+        const supervisor = yield* makeSupervisor({ commands: [], projects: [] });
+        const session = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+        const refusal = (message: string, cause: unknown) =>
+          new OrchestrationV2DispatchCommandError({
+            commandId: CommandId.make("settle"),
+            commandType: "thread.settle",
+            message,
+            cause,
+          });
+        const running = "This thread is still running. Stop it before settling.";
+        const background =
+          "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead.";
+        const cases: ReadonlyArray<readonly [Error, string]> = [
+          [
+            refusal(running, {
+              name: "OrchestratorDispatchError",
+              message: "Failed to dispatch orchestration command thread.settle (settle).",
+              cause: {
+                name: "OrchestratorSettleRefusedError",
+                message: running,
+                reason: "running",
+              },
+            }),
+            running,
+          ],
+          [
+            refusal(
+              "Thread long-thread-id is still running. Stop it before settling.",
+              "Thread long-thread-id is still running. Stop it before settling.",
+            ),
+            running,
+          ],
+          [
+            refusal(
+              "Thread long-thread-id is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle.",
+              "Thread long-thread-id is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle.",
+            ),
+            background,
+          ],
+        ];
+
+        for (const [failure, expected] of cases) {
+          const client = {
+            ...session.client,
+            [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: () => Effect.fail(failure),
+          } as unknown as WsRpcProtocolClient;
+          yield* SubscriptionRef.set(supervisor.session, Option.some({ ...session, client }));
+          const error = yield* settleThread({ threadId: ThreadId.make("thread-1") }).pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.flip,
+          );
+          expect(errorDisplayMessage(error)).toBe(expected);
+          expect(thrownErrorMessage(error)).toBe(expected);
+        }
+      }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect("resolves run ordinal zero to the persisted thread-start checkpoint", () =>

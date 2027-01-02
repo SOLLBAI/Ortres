@@ -219,7 +219,11 @@ pub fn dispatch_failure(error: &ThreadManagementFailure) -> OrchestratorMcpFailu
             match encoded
                 .as_ref()
                 .and_then(|encoded| encoded.get("cause"))
-                .and_then(Value::as_str)
+                .and_then(|cause| {
+                    cause
+                        .as_str()
+                        .or_else(|| cause.get("message").and_then(Value::as_str))
+                })
                 .filter(|cause| !cause.is_empty())
             {
                 Some(cause) => OrchestratorMcpFailure {

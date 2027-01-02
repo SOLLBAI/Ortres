@@ -14186,5 +14186,9 @@
   "9dde9bab778ed74b": "Waiting for you",
   "70dfac8b3a92e367": "Stuck",
   "15166c1be00d83be": "Unavailable",
-  "9934be8a15d616f3": [["amount"]," (partial)"]
+  "9934be8a15d616f3": [["amount"]," (partial)"],
+  "294fd1fa2f0059bb": "This thread is waiting on an approval or question. Answer it before settling.",
+  "7d7184edb7a90092": "This thread is still running. Stop it before settling.",
+  "53f7d73f98628ed2": "This thread has a queued message. Send it or remove it from the queue before settling.",
+  "f0970c9710922bea": "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead."
 }
