@@ -252,9 +252,12 @@ impl Composer {
         let placeholder = self.placeholder(cx);
         let is_disabled = self.box_is_disabled();
         let input = self.draft(&id, window, cx).input.clone();
-        input.update(cx, |input, cx| {
-            input.set_placeholder(placeholder, window, cx);
-        });
+        // Setting it asks for another frame, which would never end.
+        if input.read(cx).placeholder() != &placeholder {
+            input.update(cx, |input, cx| {
+                input.set_placeholder(placeholder, window, cx);
+            });
+        }
         let typography = &Theme::installed(cx).typography;
         let (size, line_height) = (typography.prompt_size, typography.line_height_prompt);
         let family = typography.interface_font_family.clone();
