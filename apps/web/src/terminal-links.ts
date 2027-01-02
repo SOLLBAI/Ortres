@@ -39,6 +39,8 @@ const FILE_PATH_PATTERN =
 const QUOTED_FILE_PATH_PATTERN =
   /(["'`])(?<path>(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*?|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\1(?<position>(?::\d+){0,2})/gu;
 const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
+// The `, line 12` that a Python traceback puts after a quoted file name.
+const LINE_AFTER_QUOTE_PATTERN = /^", line (\d+)\b/u;
 // Paths also drop a trailing colon: compilers end `file:line:col:` with one.
 const TRAILING_PATH_PUNCTUATION_PATTERN = /[.,;:!?]+$/;
 // A question mark is legal in filenames; only exclude query-bearing request targets.
@@ -97,13 +99,18 @@ function collectMatches(
     const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind) : raw;
     if (trimmed.length === 0) continue;
     if (kind === "path" && isTerminalUrl(trimmed)) continue;
+    const lineAfterQuote =
+      quotedPath !== undefined && !/:\d+(?:-\d+)?$/u.test(trimmed)
+        ? LINE_AFTER_QUOTE_PATTERN.exec(line.slice(start + trimmed.length))?.[1]
+        : undefined;
+    const text = lineAfterQuote === undefined ? trimmed : `${trimmed}:${lineAfterQuote}`;
 
     const candidate: TerminalLinkMatch = {
       kind,
       text:
         kind === "path" && /^:\s+(?:error|warning) TS\d+:/u.test(line.slice(start + trimmed.length))
-          ? trimmed.replace(/\((\d+),(\d+)\)$/, ":$1:$2")
-          : trimmed,
+          ? text.replace(/\((\d+),(\d+)\)$/, ":$1:$2")
+          : text,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
       end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),
