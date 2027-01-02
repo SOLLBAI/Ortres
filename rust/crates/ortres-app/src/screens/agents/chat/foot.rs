@@ -717,7 +717,7 @@ impl Chat {
         theme: &Theme,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> Div {
         let workspace = self.workspace.read(cx);
         let can_edit = workspace.can_edit();
         let doc = workspace.doc();
@@ -765,8 +765,6 @@ impl Chat {
         });
         let has_focus = self.input.focus_handle(cx).is_focused(window);
         div()
-            .id("chat-message-box")
-            .test_support()
             .flex()
             .items_end()
             .gap_1()

@@ -37,37 +37,6 @@ fn a_team_opens_with_the_keyboard_and_closes_its_panel_with_escape(cx: &mut Test
     page.read_with(cx, |page, _| assert!(page.overview.is_none()));
 }
 
-#[gpui_kit::test]
-fn the_empty_composer_keeps_its_height_when_switching_teams(cx: &mut TestAppContext) {
-    let (page, cx) = open(cx, team());
-    let workspace = page.read_with(cx, |page, _| page.workspace.clone());
-    workspace.update(cx, |workspace, cx| {
-        workspace.edit(
-            |doc| {
-                let mut other = document::group(doc, "team-shop").unwrap().clone();
-                other["id"] = serde_json::json!("team-other");
-                doc["groups"].as_array_mut().unwrap().push(other);
-            },
-            cx,
-        );
-    });
-    cx.run_until_parked();
-    let height = cx.update(|window, cx| {
-        window.render_frame(cx);
-        window.find("chat-message-box").bounds().size.height
-    });
-    for selection in [Some(Conversation::Team("team-other".into())), team()] {
-        page.update(cx, |page, cx| page.open(selection, cx));
-        for _ in 0..3 {
-            cx.update(|window, cx| {
-                window.render_frame(cx);
-                assert_eq!(window.find("chat-message-box").bounds().size.height, height);
-            });
-            cx.run_until_parked();
-        }
-    }
-}
-
 /// Stands for the shell, which chooses what its route asks for while it draws.
 struct Routed {
     page: Entity<AgentsPage>,

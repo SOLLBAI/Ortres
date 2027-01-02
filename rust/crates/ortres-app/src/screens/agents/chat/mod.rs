@@ -18,7 +18,6 @@ use gpui_kit::component::input::{
     Enter, Escape, IndentInline, InputEvent, InputState, MoveDown, MoveUp,
 };
 use gpui_kit::component::input::{Textarea, TextareaState};
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
@@ -826,8 +825,6 @@ impl Chat {
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.arrow(true, cx)))
             .child(
                 Textarea::new(&self.input)
-                    // Keep an empty composer at button height while the text view settles.
-                    .when(self.draft(cx).is_empty(), |input| input.h(px(28.)))
                     .appearance(false)
                     .bordered(false)
                     .text_xs()
