@@ -301,6 +301,29 @@ fn older_turns_load_above_what_the_reader_sees(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_rebuilt_member_session_keeps_the_visible_row(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(1_000..1_100), cx);
+    view.update(cx, |view, cx| {
+        view.is_watched = true;
+        view.scroll_to_row(10, cx);
+    });
+    draw(window, cx);
+
+    let refreshed = (900..1_010)
+        .chain(1_011..1_020)
+        .chain(std::iter::once(1_010))
+        .chain(1_020..1_100)
+        .map(message)
+        .collect();
+    show(&view, thread(refreshed), cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        let top = view.list.logical_scroll_top();
+        assert!(view.rows.items[top.item_ix - LEAD].is_entry("i1010"));
+    });
+}
+
+#[gpui_kit::test]
 fn everything_opens_in_light_and_dark(cx: &mut TestAppContext) {
     let (view, window) = open(conversation(), cx);
     let closed = view.read_with(cx, |view, _| view.rows.items.len());

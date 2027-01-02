@@ -394,6 +394,11 @@ impl TimelineView {
         let Some(projection) = &state.projection else {
             return;
         };
+        let top = self.list.logical_scroll_top();
+        let anchor = (!self.list.is_following_tail())
+            .then(|| self.rows.items.get(top.item_ix.saturating_sub(LEAD)))
+            .flatten()
+            .map(|row| row.key.clone());
         self.rows.follow_threads(self.threads.as_ref());
         let workspace = self.workspace.as_deref();
         let edits = self
@@ -420,6 +425,25 @@ impl TimelineView {
                         .splice(range.start + LEAD..range.end + LEAD, count);
                 }
                 Edit::Change(at) => self.list.remeasure_items(at + LEAD..at + LEAD + 1),
+            }
+        }
+        if let Some(anchor) = anchor {
+            let current = self.list.logical_scroll_top().item_ix.checked_sub(LEAD);
+            if current
+                .and_then(|at| self.rows.items.get(at))
+                .map(|row| &row.key)
+                != Some(&anchor)
+                && let Some(at) = self.rows.items.iter().position(|row| row.key == anchor)
+            {
+                // A history page can replace the first visible work group while adding rows above it.
+                self.list.scroll_to(ListOffset {
+                    item_ix: at + LEAD,
+                    offset_in_item: if top.item_ix < LEAD {
+                        px(0.)
+                    } else {
+                        top.offset_in_item
+                    },
+                });
             }
         }
         self.follow_minimap();
