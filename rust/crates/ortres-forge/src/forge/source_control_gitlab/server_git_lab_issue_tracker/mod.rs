@@ -20,6 +20,7 @@ use crate::decode_label_events_json::{
     decode_project_labels_json, decode_project_members_json, decode_template_entries_json,
     decode_template_json,
 };
+use crate::decode_state_events_json::decode_state_events_json;
 use crate::forge::source_control_gitlab::server_git_lab_cli::GitLabCliError;
 use crate::forge::source_control_gitlab::server_git_lab_cli::git_lab_cli::{
     ExecuteInput, GitLabCli, encode_uri_component,
@@ -666,6 +667,7 @@ impl GitLabIssueTracker {
             ])
         );
         let label_path = paged(&format!("{path}/resource_label_events"), 1);
+        let state_path = paged(&format!("{path}/resource_state_events"), 1);
         let award_path = paged(&format!("{path}/award_emoji"), 1);
         let permits = Semaphore::new(4);
         let (
@@ -674,6 +676,7 @@ impl GitLabIssueTracker {
             notes,
             system_events,
             label_events,
+            state_events,
             closing,
             related,
             award_page,
@@ -706,6 +709,15 @@ impl GitLabIssueTracker {
                     operation,
                     Request::get(&label_path),
                     decode_label_events_json
+                )
+            ),
+            limited(
+                &permits,
+                self.read(
+                    target,
+                    operation,
+                    Request::get(&state_path),
+                    decode_state_events_json
                 )
             ),
             limited(&permits, self.linked(target, &path, "closed_by")),
@@ -745,6 +757,19 @@ impl GitLabIssueTracker {
             .map(|event| with_mention_reference(event, url, &input.scope))
             .chain(label_events)
             .collect();
+        for event in state_events {
+            let is_state = matches!(event["kind"].as_str(), Some("closed" | "reopened"));
+            // A host that writes both the state event and its old system note says it once.
+            let written_as_note = is_state
+                && events.iter().any(|existing| {
+                    existing["kind"] == event["kind"]
+                        && existing["createdAt"] == event["createdAt"]
+                        && matches!(existing["kind"].as_str(), Some("closed" | "reopened"))
+                });
+            if !written_as_note {
+                events.push(event);
+            }
+        }
         events.sort_by(|left, right| left["createdAt"].as_str().cmp(&right["createdAt"].as_str()));
         let reactions: Vec<IssueReaction> = typed(
             operation,

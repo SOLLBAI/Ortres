@@ -88,6 +88,14 @@ pub struct RawLabelEventSchema {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RawStateEventSchema {
+    pub id: i64,
+    pub state: String,
+    pub created_at: String,
+    pub user: Option<RawUserSchema>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawLinkedMergeRequestSchema {
     pub iid: i64,
     pub title: String,
@@ -291,6 +299,16 @@ fn parse_label_event(value: &Value) -> Result<RawLabelEventSchema, ()> {
     })
 }
 
+fn parse_state_event(value: &Value) -> Result<RawStateEventSchema, ()> {
+    let obj = object(value)?;
+    Ok(RawStateEventSchema {
+        id: required_int(obj, "id")?,
+        state: required_string(obj, "state")?,
+        created_at: required_string(obj, "created_at")?,
+        user: parse_optional_nullable_user(obj, "user")?,
+    })
+}
+
 fn parse_linked_merge_request(value: &Value) -> Result<RawLinkedMergeRequestSchema, ()> {
     let obj = object(value)?;
     let references = match obj.get("references") {
@@ -371,6 +389,10 @@ pub fn decode_note_entry(value: &Value) -> Result<RawNoteSchema, DecodeFailure> 
 
 pub fn decode_label_event_entry(value: &Value) -> Result<RawLabelEventSchema, DecodeFailure> {
     parse_label_event(value).map_err(|_| decode_failure())
+}
+
+pub fn decode_state_event_entry(value: &Value) -> Result<RawStateEventSchema, DecodeFailure> {
+    parse_state_event(value).map_err(|_| decode_failure())
 }
 
 pub fn decode_linked_merge_request_entry(

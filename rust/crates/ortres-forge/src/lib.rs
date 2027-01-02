@@ -9,6 +9,8 @@
 pub mod auth_utils;
 #[path = "forge/source_control_gitlab/server_git_lab_issue_json/decode_label_events_json.rs"]
 pub mod decode_label_events_json;
+#[path = "forge/source_control_gitlab/server_git_lab_issue_json/decode_state_events_json.rs"]
+pub mod decode_state_events_json;
 pub mod forge {
     pub mod source_control_core {
         #[path = "server_discovery/mod.rs"]
