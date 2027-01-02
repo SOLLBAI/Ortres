@@ -484,21 +484,21 @@ impl AcpSession {
             .cloned();
         let (previous_state, compaction_marker, entries, sent_instructions, links_pull_requests) =
             self.with_state(|state| {
-                if !state.restored_instruction_sessions.contains(session_id) {
-                    if let Some(recorded) = &recorded {
+                if !state.restored_instruction_sessions.contains(session_id)
+                    && let Some(recorded) = &recorded
+                {
+                    state
+                        .restored_instruction_sessions
+                        .insert(session_id.to_owned());
+                    if recorded["instructions"].as_str() == Some(current_tag.as_str()) {
                         state
-                            .restored_instruction_sessions
-                            .insert(session_id.to_owned());
-                        if recorded["instructions"].as_str() == Some(current_tag.as_str()) {
-                            state
-                                .prompt_instruction_states
-                                .insert(session_id.to_owned(), instruction_state);
-                        }
-                        if let Some(runtime) = recorded["runtimeInstructions"].as_str() {
-                            state
-                                .prompt_runtime_instructions
-                                .insert(session_id.to_owned(), runtime.to_owned());
-                        }
+                            .prompt_instruction_states
+                            .insert(session_id.to_owned(), instruction_state);
+                    }
+                    if let Some(runtime) = recorded["runtimeInstructions"].as_str() {
+                        state
+                            .prompt_runtime_instructions
+                            .insert(session_id.to_owned(), runtime.to_owned());
                     }
                 }
                 (

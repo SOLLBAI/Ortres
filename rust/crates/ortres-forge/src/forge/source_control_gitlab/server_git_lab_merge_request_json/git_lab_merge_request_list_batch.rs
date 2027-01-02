@@ -18,7 +18,7 @@ use super::{
 };
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json_decode_json_result::js_trim;
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json_pull_request_actor::{
-    PullRequestCheck, PullRequestCheckStatus,
+    PullRequestCheck,
 };
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json_pull_request_conversation_thread::{
     PullRequestActor, PullRequestConversationThread, PullRequestDiffSide,

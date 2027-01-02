@@ -94,9 +94,9 @@ pub fn action(id: SharedString, request: Request, cx: &App) -> Option<AnyElement
             .child(strings::TURNED_OFF);
         return Some(words.into_any_element());
     }
+    let turn_off_server = request.server.clone();
     let sign_in = InlineButton::new(id.clone(), strings::SIGN_IN)
         .on_click(move |_, window, cx| SignIn::open(request.clone(), window, cx));
-    let turn_off_server = request.server.clone();
     let turn_off = InlineButton::new(SharedString::from(format!("{id}-off")), strings::TURN_OFF)
         .on_click(move |_, _, cx| turn_off(&turn_off_server, cx));
     Some(

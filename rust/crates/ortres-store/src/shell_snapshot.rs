@@ -264,7 +264,7 @@ pub fn read_listed_statuses(
             let raw_pull_requests = thread
                 .get("pullRequests")
                 .and_then(Value::as_array)
-                .map_or(&[], Vec::as_slice);
+                .map_or(&[][..], Vec::as_slice);
             let pending_background_tasks = derive_pending_background_work(&PendingWorkInput {
                 latest_run_status,
                 has_active_run: row.active_run_id.is_some(),

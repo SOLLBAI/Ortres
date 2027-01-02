@@ -462,9 +462,7 @@ pub struct PullRequestActionSummary {
     pub author: Option<ActorFields>,
     pub head_ref_oid: String,
     pub auto_merge_request: Option<AutoMergeRequest>,
-    #[serde(default)]
     pub is_in_merge_queue: Option<bool>,
-    #[serde(default)]
     pub merge_queue_entry: Option<crate::server_git_hub_pull_request_json::MergeQueueEntryFields>,
 }
 

@@ -245,7 +245,7 @@ impl ForgejoPullRequestProvider {
         let pull = pull_path(input.repository.unwrap_or_default(), number);
         let delete_branch = self
             .get_repo(input)
-            .await
+            .await?
             .default_delete_branch_after_merge
             .unwrap_or(false);
         let method = match merge_method {

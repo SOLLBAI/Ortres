@@ -176,6 +176,7 @@ pub fn to_checks(
                 Some(job) => Some(ci_job_url(job)),
                 None => run.url.clone(),
             },
+            native_id: None,
         })
         .collect();
     sort_checks(checks)

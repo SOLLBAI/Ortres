@@ -4,7 +4,7 @@ use std::task::{Context as TaskContext, Poll};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AppContext as _, Task, TestAppContext};
 
-use super::*;
+use super::{FILE, Popped, keep_in, open, open_routes, read_routes, restore, write_routes};
 use crate::screens::thread::page::Layout;
 
 fn ready<T: 'static>(task: Task<T>) -> T {

@@ -43,7 +43,7 @@ fn is_number(it: &str) -> bool {
 
 /// The path inside the quotes around `at`, with a position that follows the closing quote:
 /// `":line:col"` or Python's `", line N` / Gradle's `' line: N`.
-fn quoted_path_around(line: &[char], at: usize) -> Option<String> {
+fn quoted_path_around(line: &[char], at: usize) -> Option<(usize, String)> {
     let mut index = 0;
     while index < line.len() {
         let quote = line[index];
@@ -71,7 +71,7 @@ fn quoted_path_around(line: &[char], at: usize) -> Option<String> {
             } else {
                 String::new()
             };
-            return Some(format!("{content}{position}"));
+            return Some((index + 1, format!("{content}{position}")));
         }
         index = close + 1;
     }
@@ -131,16 +131,13 @@ fn quoted_position_after(after: &str) -> Option<String> {
 
 fn path_around(line: &[char], at: usize) -> Option<String> {
     let quoted = quoted_path_around(line, at);
-    if quoted.is_none() {
-        let ends = |c: char| c.is_whitespace() || "\"'<>`|=".contains(c);
-        if line.get(at).is_none_or(|c| ends(*c)) {
-            return None;
-        }
+    let ends = |c: char| c.is_whitespace() || "\"'<>`|=".contains(c);
+    if quoted.is_none() && line.get(at).is_none_or(|c| ends(*c)) {
+        return None;
     }
-    let token = if let Some(quoted) = quoted {
+    let (start, token) = if let Some(quoted) = quoted {
         quoted
     } else {
-        let ends = |c: char| c.is_whitespace() || "\"'<>`|=".contains(c);
         let start = line[..at]
             .iter()
             .rposition(|c| ends(*c))
@@ -149,7 +146,7 @@ fn path_around(line: &[char], at: usize) -> Option<String> {
             .iter()
             .position(|c| ends(*c))
             .map_or(line.len(), |i| at + i);
-        line[start..end].iter().collect()
+        (start, line[start..end].iter().collect())
     };
     // An address is opened as one, and the end of it is no path.
     if token.contains("://") {

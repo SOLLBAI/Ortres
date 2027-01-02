@@ -32,7 +32,7 @@ use crate::server_pull_request_provider::{
 };
 
 /// `MergeQueueEntryFields` as GitHub spells it.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeQueueEntryFields {
     pub state: Option<String>,

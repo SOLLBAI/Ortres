@@ -349,18 +349,16 @@ impl<'a, Report: Fn(ConnectionAttemptStage)> RouteAttempts<'a, Report> {
         }
         // Checks already answered before this point keep route order.
         for &index in &silent {
-            if results[index] == Some(true) {
-                if let Some(session) = self.attempt(index).await? {
-                    return Ok(session);
-                }
+            if results[index] == Some(true)
+                && let Some(session) = self.attempt(index).await?
+            {
+                return Ok(session);
             }
         }
         while let Some((index, answered)) = checks.next().await {
             results[index] = Some(answered);
-            if answered {
-                if let Some(session) = self.attempt(index).await? {
-                    return Ok(session);
-                }
+            if answered && let Some(session) = self.attempt(index).await? {
+                return Ok(session);
             }
         }
         let still_silent: Vec<usize> = silent

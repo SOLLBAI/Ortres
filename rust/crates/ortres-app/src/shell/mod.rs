@@ -759,8 +759,8 @@ impl Shell {
             recent::RecentTarget::Thread {
                 environment_id,
                 thread_id,
-            } => Route::parse(format!("/{environment_id}/{thread_id}")),
-            recent::RecentTarget::New { href } => Route::parse(href.clone()),
+            } => Route::parse(&format!("/{environment_id}/{thread_id}")),
+            recent::RecentTarget::New { href } => Route::parse(href),
         };
         self.navigate_to(route, cx);
     }

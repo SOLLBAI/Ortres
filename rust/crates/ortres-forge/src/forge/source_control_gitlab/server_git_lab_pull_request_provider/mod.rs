@@ -36,7 +36,7 @@ use crate::forge::source_control_gitlab::server_git_lab_pull_request_cli::stages
 };
 use crate::forge::source_control_core::server_merge_message::remove_agent_credits;
 use crate::server_pull_request_provider::provider_diff_file_contents::{
-    ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun, ProviderDiffFileContents,
+    ProviderDiffFileContents,
     ProviderFileRevisions, ProviderFileStat, ProviderFileStats, ProviderFilterOptionPage,
     ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities, PullRequestChecks,
     PullRequestEditCapabilities, PullRequestInvolvement, PullRequestLabelCandidateList,
@@ -46,6 +46,7 @@ use crate::server_pull_request_provider::provider_diff_file_contents::{
     PullRequestReviewerCapabilities, PullRequestUpdateMethod, UnavailableRequirement,
 };
 use crate::server_pull_request_provider::{
+    ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun,
     ProviderChangeRequestActivity, ProviderChangeRequestDetail,
     ProviderChangeRequestPage, ProviderChangeRequestStat, ProviderChangeRequestSummary,
     ProviderChangeRequestWatchFingerprint, ProviderDiffSlice, ProviderListCursor,

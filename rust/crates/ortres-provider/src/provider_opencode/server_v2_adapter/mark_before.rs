@@ -1168,13 +1168,13 @@ impl OpenCode2Session {
                 Ok(active) => active,
                 Err(failure) => {
                     turn.fields().interrupted = false;
-                    return Err(failure.into());
+                    return Err(failure);
                 }
             };
             let settled = {
                 let _permit = self.lock.lock().await;
                 if state.is_active(&turn)
-                    && !active.iter().any(|id| *id == session_id)
+                    && !active.contains(&session_id)
                     && state.fields().starts == starts
                     && !self.has_stream_failure()
                 {

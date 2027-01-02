@@ -174,7 +174,7 @@ impl Session {
                     Some(frame)
                 }
             })
-            .filter_map(|frame| std::future::ready(frame));
+            .filter_map(std::future::ready);
         let (rpc, run) = RpcClient::new(Box::pin(incoming), outgoing);
         let (socket_closed, socket_closed_rx) = watch::channel(None);
         let socket_task = tokio::spawn(async move {

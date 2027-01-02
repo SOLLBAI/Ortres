@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::{
     CAPABILITIES, ForgejoIssueTracker, KIND, Page, Request, issue_path, parse_comments_cursor,
-    parse_number, parse_page, refused, repo_path,
+    parse_number, refused, repo_path,
 };
 use crate::server_forgejo_issue_json::{
     ForgejoIssue, ForgejoIssueConfig, ForgejoIssueTemplate, ISSUE_STATES, forgejo_issue_template,
