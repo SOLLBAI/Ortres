@@ -149,6 +149,15 @@ export const InferenceDiscoveryResult = Schema.Struct({
   servers: Schema.Array(InferenceDiscoveredServer),
   /** Whether the environment's own listening ports were searched, not just well-known ones. */
   searchedListeningPorts: Schema.Boolean,
+  /** Configured or typed addresses that did not answer as a model server. */
+  failures: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        baseUrl: TrimmedNonEmptyString,
+        reason: TrimmedNonEmptyString,
+      }),
+    ),
+  ),
 });
 export type InferenceDiscoveryResult = typeof InferenceDiscoveryResult.Type;
 
