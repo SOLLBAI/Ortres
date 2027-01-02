@@ -1238,7 +1238,8 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
     const all = list({ state: "all" });
     const openDrafts = list({ state: "open", filters: { draft: "only" } });
     const merged = list({ state: "merged" });
-    for (const atom of [...readers, all, openDrafts, merged]) {
+    const literalDraft = list({ state: "all", query: "draft:true" });
+    for (const atom of [...readers, all, openDrafts, merged, literalDraft]) {
       registry.mount(atom);
       yield* Effect.promise(() => executeAtomQuery(registry, atom));
     }
@@ -1261,6 +1262,9 @@ it.effect("shows an action's reply in loaded readers and moves list rows without
       { state: "merged", isDraft: false, observedAt: 100 },
     ]);
     expect(Option.getOrThrow(AsyncResult.value(registry.get(openDrafts))).entries).toEqual([]);
+    expect(Option.getOrThrow(AsyncResult.value(registry.get(literalDraft))).entries).toMatchObject([
+      { state: "merged", isDraft: false },
+    ]);
     expect(replies).toEqual([{ target, reply: actionReply }]);
     // A cold start paints the saved copy, so the patch must replace the saved answer.
     const summaryKey = queryPersistenceKey(

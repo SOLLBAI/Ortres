@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { applyPullRequestDraftFilterChange, parsePullRequestQuery } from "./pullRequestQuery.ts";
+import {
+  applyPullRequestDraftFilterChange,
+  parsePullRequestQuery,
+  pullRequestSearchText,
+} from "./pullRequestQuery.ts";
 
 describe("reading qualifiers out of a typed query", () => {
   it("keeps quoted values whole and separates negation", () => {
@@ -7,6 +11,50 @@ describe("reading qualifiers out of a typed query", () => {
       text: "Fix the parser",
       filters: { labels: [["needs design"]], excludedLabels: ["wip"] },
     });
+  });
+
+  // regression: #5171 a quoted search phrase kept its quote marks and hid matching rows
+  it("drops the quotes from a quoted search phrase and keeps quotes inside words", () => {
+    expect(
+      ['"fix bug"', '"" docs', 'label:ui "say \\"hi\\"" now', 'role="button"'].map((query) =>
+        parsePullRequestQuery(query),
+      ),
+    ).toEqual([
+      { text: "fix bug", filters: {} },
+      { text: "docs", filters: {} },
+      { text: 'say "hi" now', filters: { labels: [["ui"]] } },
+      { text: 'role="button"', filters: {} },
+    ]);
+  });
+
+  it("reads escaped quotes as text wherever the phrase continues", () => {
+    expect(
+      [
+        String.raw`"say \"hi\" there"`,
+        String.raw`"say \"hi\", there"`,
+        String.raw`fix "say \"hi\"" there`,
+        String.raw`"C:\Users\me"`,
+        String.raw`"a\\b"`,
+      ].map((query) => parsePullRequestQuery(query).text),
+    ).toEqual([
+      'say "hi" there',
+      'say "hi", there',
+      'fix say "hi" there',
+      String.raw`C:\Users\me`,
+      String.raw`a\\b`,
+    ]);
+    expect(parsePullRequestQuery(String.raw`label:"say \"hi\"" fix`).filters.labels).toEqual([
+      ['say "hi"'],
+    ]);
+    expect(pullRequestSearchText(String.raw`"say \"hi\", there"`)).toBe('say "hi", there');
+  });
+
+  it("keeps unquoted search text as typed", () => {
+    expect(parsePullRequestQuery("say hi there")).toEqual({
+      text: "say hi there",
+      filters: {},
+    });
+    expect(pullRequestSearchText("say hi there")).toBe("say hi there");
   });
 
   it("keeps the spaces in a quoted name of a list, and drops an empty part", () => {
@@ -109,10 +157,14 @@ describe("colon-namespaced labels typed as a search", () => {
     ]);
   });
 
-  it("keeps a quoted token as text, which is the way back to a literal search", () => {
+  it("keeps a quoted token as literal text rather than a label", () => {
     const parsed = parsePullRequestQuery('"size:XXL"');
     expect(parsed.filters.labels).toBeUndefined();
-    expect(parsed.text).toBe('"size:XXL"');
+    expect(parsed.text).toBe("size:XXL");
+    expect(parsePullRequestQuery('"draft:true"')).toEqual({
+      text: "draft:true",
+      filters: {},
+    });
   });
 
   it("reads a hyphenated namespace as a label too", () => {
