@@ -13,7 +13,7 @@ use ortres_shared::proposed_plan_text::{proposed_plan_title, strip_displayed_pla
 use super::draw::id;
 use super::rows::TimelineRow;
 use super::strings;
-use super::view::TimelineView;
+use super::view::{QuoteTarget, TimelineView};
 use crate::screens::thread::panel::file::document;
 use crate::ui::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant};
 
@@ -109,7 +109,16 @@ impl TimelineView {
                     }),
                 )
             });
-        let text = self.markdown(&row.key, &shown, None, cx);
+        let text = {
+            let can_quote = !self.is_watched && self.composer.is_some();
+            let quote = can_quote
+                .then(|| QuoteTarget::of(row, Arc::from(shown.as_str()), 0))
+                .flatten();
+            match quote {
+                Some(target) => self.quotable_markdown(&row.key, &shown, None, target, cx),
+                None => self.markdown(&row.key, &shown, None, cx),
+            }
+        };
         let item = Arc::clone(&row.key.item);
         let fade = linear_gradient(
             180.,

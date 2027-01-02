@@ -11,6 +11,7 @@ use ortres_client::supervisor::reducer::{
     ConnectionAttemptError, ConnectionTransientReason, NetworkStatus, SupervisorConnectionPhase,
     SupervisorConnectionState,
 };
+use ortres_shared::assistant_citations::AssistantCitation;
 use serde_json::{Value, json};
 
 use super::recorded::{self, composer, config, connect, question, working, write};
@@ -184,6 +185,32 @@ fn clear_makes_the_next_message_start_afresh(cx: &mut TestAppContext) {
     composer.read_with(cx, |composer, _| {
         assert!(composer.drafts[&BoxId::Thread].fresh_session);
     });
+}
+
+#[gpui_kit::test]
+fn a_quoted_selection_is_a_citation_in_the_box(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    cx.update(|window, cx| {
+        let citation = AssistantCitation {
+            version: 1,
+            environment_id: "env".to_owned(),
+            thread_id: "t".to_owned(),
+            message_id: "m".to_owned(),
+            text: "important sentence".to_owned(),
+            comment: None,
+            start: 0,
+            end: 18,
+            prefix: String::new(),
+            suffix: String::new(),
+        };
+        composer.update(cx, |composer, cx| {
+            composer.quote_citation(citation, window, cx);
+        });
+    });
+    let text = text(&composer, cx);
+    assert!(text.starts_with("[Assistant quote](t3-citation://v1/env/t/m?"));
+    assert!(text.ends_with(") "));
 }
 
 #[gpui_kit::test]

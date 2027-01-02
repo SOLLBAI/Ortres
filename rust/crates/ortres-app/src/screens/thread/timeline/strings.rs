@@ -86,6 +86,7 @@ pub fn download_failed(name: &str) -> String {
 
 pub const ATTACHMENT_UNAVAILABLE: &str = "The attachment is unavailable.";
 pub const REPLY: &str = "Reply to this response";
+pub const QUOTE: &str = "Quote";
 pub const EDIT_FROM_HERE: &str = "Edit from here";
 pub const REWIND_TITLE: &str = "Edit from here?";
 pub const REWIND_DESCRIPTION: &str = "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert files too” also undoes your own edits.";

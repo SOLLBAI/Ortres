@@ -93,6 +93,20 @@ fn a_growing_message_changes_only_its_own_row() {
 }
 
 #[test]
+fn a_plan_opens_by_its_plan_id() {
+    let mut rows = Rows::default();
+    let state = thread(vec![json!({
+        "id": "plan-item",
+        "type": "proposed_plan",
+        "planId": "plan-1",
+        "markdown": "# Plan"
+    })]);
+    sync(&mut rows, &state);
+    let at = rows.open_to("plan-1").unwrap().expect("the plan");
+    assert!(rows.items[at].is_entry("plan-1"));
+}
+
+#[test]
 fn a_hidden_step_opens_what_hides_it() {
     let mut rows = Rows::default();
     let state = conversation();
