@@ -2,6 +2,7 @@
 
 use futures::FutureExt;
 use ortres_provider::provider_acp::server_adapter::node_status::AcpDeferred;
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use pretty_assertions::assert_eq;
 
 use super::super::*;
