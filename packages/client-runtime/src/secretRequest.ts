@@ -307,3 +307,46 @@ export function secretRequestFailureMessage(
   }
   return resolve(msg("Could not answer the request. Try again."));
 }
+
+const PASTED_KEY_SHAPES: ReadonlyArray<{ readonly name: string; readonly pattern: RegExp }> = [
+  { name: "ANTHROPIC_API_KEY", pattern: /^sk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{93}AA$/ },
+  { name: "OPENAI_API_KEY", pattern: /^sk-(?:[A-Za-z0-9_-]{20,})$/ },
+  { name: "GITHUB_TOKEN", pattern: /^gh[pousr]_[A-Za-z0-9]{36}$/ },
+  { name: "GITHUB_TOKEN", pattern: /^github_pat_[A-Za-z0-9]{22}_[A-Za-z0-9]{59}$/ },
+  { name: "GOOGLE_API_KEY", pattern: /^AIza[0-9A-Za-z_-]{35}$/ },
+  { name: "GROQ_API_KEY", pattern: /^gsk_[A-Za-z0-9]{52}$/ },
+  { name: "XAI_API_KEY", pattern: /^xai-[A-Za-z0-9]{80}$/ },
+  { name: "HF_TOKEN", pattern: /^hf_[A-Za-z]{34}$/ },
+  { name: "PERPLEXITY_API_KEY", pattern: /^pplx-[A-Za-z0-9]{48}$/ },
+  { name: "REPLICATE_API_TOKEN", pattern: /^r8_[A-Za-z0-9]{37}$/ },
+  { name: "STRIPE_SECRET_KEY", pattern: /^(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{24,247}$/ },
+  { name: "NPM_TOKEN", pattern: /^npm_[A-Za-z0-9]{36}$/ },
+  { name: "LINEAR_API_KEY", pattern: /^lin_api_[A-Za-z0-9]{40}$/ },
+  { name: "SENDGRID_API_KEY", pattern: /^SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/ },
+  { name: "SLACK_TOKEN", pattern: /^xox[bp]-\d{6,}-\d{6,}(?:-\d{6,})?-[A-Za-z0-9]{24,64}$/ },
+];
+const PUBLIC_ENV_PREFIXES = ["NEXT_PUBLIC_", "NUXT_PUBLIC_", "EXPO_PUBLIC_", "PUBLIC_", "VITE_", "REACT_APP_", "VUE_APP_", "GATSBY_", "STORYBOOK_"];
+const PASTED_ASSIGNMENT = /^(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]{0,63})[ \t]*=[ \t]*(["']?)([^\s"'#]+)\2(?:[ \t]*#.*)?$/;
+
+export interface PastedSecret {
+  readonly value: string;
+  readonly name: string;
+  readonly text: string;
+}
+
+/** The key when the whole paste is one known API key shape, optionally as a single `NAME=value`. */
+export function detectPastedSecret(text: string): PastedSecret | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.length > 512) return null;
+  const assignment = PASTED_ASSIGNMENT.exec(trimmed);
+  const assigned = assignment?.[1]?.toUpperCase();
+  if (assigned !== undefined && PUBLIC_ENV_PREFIXES.some((prefix) => assigned.startsWith(prefix))) return null;
+  const value = assignment?.[3] ?? trimmed;
+  const shape = PASTED_KEY_SHAPES.find((candidate) => candidate.pattern.test(value));
+  if (!shape) return null;
+  return { value, name: assignment?.[1] ?? shape.name, text: trimmed };
+}
+
+/** What the message carries in place of a stored key; the file path is all the agent needs. */
+export const pastedSecretReference = (name: string, file: string) =>
+  `${name} (saved in \`${file}\`; read it inside commands and never print it)`;

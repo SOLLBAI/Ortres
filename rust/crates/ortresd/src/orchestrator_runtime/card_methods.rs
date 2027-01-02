@@ -35,6 +35,7 @@ use crate::settings_plain::utf16_len;
 use crate::without_node::acp_registry_answers;
 
 pub const ANSWER_SECRET: &str = "secrets.answerRequest";
+pub const STORE_PASTED: &str = "secrets.storePasted";
 pub const ACCEPT_URL_AUTH: &str = "server.acceptAcpRegistryUrlAuth";
 const CALL_TOOL: &str = "mcpApps.callTool";
 const TOOL_INFO: &str = "mcpApps.toolInfo";
@@ -43,8 +44,9 @@ const UPDATE_MODEL_CONTEXT: &str = "mcpApps.updateModelContext";
 const SIGN_IN_START: &str = "provider.mcpSignIn.start";
 const SIGN_IN_COMPLETE: &str = "provider.mcpSignIn.complete";
 
-const METHODS: [&str; 8] = [
+const METHODS: [&str; 9] = [
     ANSWER_SECRET,
+    STORE_PASTED,
     ACCEPT_URL_AUTH,
     CALL_TOOL,
     TOOL_INFO,
@@ -76,6 +78,7 @@ fn read_url_auth(payload: &Value) -> Option<Value> {
 fn is_valid_input(tag: &str, payload: &Value) -> bool {
     match tag {
         ANSWER_SECRET => secret_rpc::read_answer(payload).is_some(),
+        STORE_PASTED => secret_rpc::read_store_pasted(payload).is_some(),
         ACCEPT_URL_AUTH => read_url_auth(payload).is_some(),
         CALL_TOOL => apps::read_call_tool(payload).is_some(),
         TOOL_INFO => apps::read_tool_info(payload).is_some(),
@@ -198,6 +201,22 @@ async fn answer_secret(
     answered.await.map_err(failed)?
 }
 
+async fn store_pasted_secret(
+    threads: Arc<RunningThreads>,
+    payload: &Value,
+    secrets_dir: &Path,
+) -> Result<Value, Failure> {
+    let input = secret_rpc::read_store_pasted(payload).ok_or_else(|| invalid(STORE_PASTED))?;
+    let host = SECRETS
+        .get()
+        .ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+    let requests = secret_requests(&threads, host, secrets_dir)
+        .map_err(|_| hand_back_because(HandBack::Io))?;
+    tokio::task::spawn_blocking(move || secret_rpc::store_pasted(&*requests, input))
+        .await
+        .map_err(|error| Failure::Die(json!(error.to_string())))?
+}
+
 /// The pages that the provider settings ask for are where the providers are: in Node, or here
 /// without it.
 async fn accept_url_auth(threads: &RunningThreads, payload: &Value) -> Result<Value, Failure> {
@@ -248,6 +267,7 @@ async fn answer(tag: &str, payload: &Value, secrets_dir: &Path) -> Result<Value,
     let threads = run::running().map_err(|error| Failure::Die(json!(error)))?;
     match tag {
         ANSWER_SECRET => answer_secret(threads, payload, secrets_dir).await,
+        STORE_PASTED => store_pasted_secret(threads, payload, secrets_dir).await,
         ACCEPT_URL_AUTH => accept_url_auth(&threads, payload).await,
         SIGN_IN_START | SIGN_IN_COMPLETE => ask_sign_in(&sign_ins(&threads), tag, payload).await,
         _ => ask_app(&app_requests(&threads), tag, payload).await,

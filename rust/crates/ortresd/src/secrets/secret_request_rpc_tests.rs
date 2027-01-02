@@ -201,3 +201,19 @@ async fn a_cause_keeps_what_caused_it_in_turn() {
     let told: serde_json::Value = serde_json::from_str(&failed(error).await).unwrap();
     assert_eq!(told["cause"]["cause"]["name"], "effect/sql/SqlError");
 }
+
+#[test]
+fn reads_a_pasted_value_and_refuses_empty_or_oversized_ones() {
+    assert!(
+        read_store_pasted(&serde_json::json!({
+            "threadId": "t1",
+            "value": "ghp_key",
+        }))
+        .is_some()
+    );
+    assert!(read_store_pasted(&serde_json::json!({ "threadId": "t1", "value": "  " })).is_none());
+    assert!(
+        read_store_pasted(&serde_json::json!({ "threadId": "t1", "value": "x".repeat(4097) }))
+            .is_none()
+    );
+}

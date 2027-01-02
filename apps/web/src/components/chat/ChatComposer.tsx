@@ -58,6 +58,13 @@ import * as Schema from "effect/Schema";
 import { formatComposerModelMention } from "@ortres/client-runtime/composer-model-mentions";
 import { isPasteAsTextShortcut } from "@ortres/client-runtime/text-paste";
 import { scopedThreadKey, scopeThreadRef } from "@ortres/client-runtime/environment";
+import {
+  detectPastedSecret,
+  pastedSecretReference,
+} from "@ortres/client-runtime/secret-request";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { requestConfirmDialog } from "../../confirmDialog";
 import { serializeComposerFileLink } from "@ortres/shared/composerTrigger";
 import { type FolderDropTarget, folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
 import { splitTransferredFiles } from "./workspaceFileDrop";
@@ -630,6 +637,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     supportsQuestionAttachments,
   });
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const storePastedSecret = useAtomCommand(serverEnvironment.storePastedSecret, {
+    label: "store pasted secret",
+    reportFailure: false,
+    reportDefect: false,
+  });
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
   const {
     heldRequestIds,
@@ -3064,6 +3076,42 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const pastedContext =
       !isLiteralPendingAnswer &&
       (readPastedComposerContext(event.clipboardData)?.records.length ?? 0) > 0;
+    const pastedSecret =
+      !isLiteralPendingAnswer && !pastedContext && !bypassAutoAttachment && activeThreadId !== null
+        ? detectPastedSecret(plainText)
+        : null;
+    if (pastedSecret !== null) {
+      event.preventDefault();
+      event.stopPropagation();
+      void (async () => {
+        const confirmed = await (requestConfirmDialog(
+          `Save this ${pastedSecret.name} privately? Its value stays out of the chat and the message refers to a protected file instead.`,
+          { initialFocus: "confirm" },
+        ) ?? Promise.resolve(false));
+        if (!confirmed) {
+          insertComposerText(pastedSecret.text, "cursor", { ensureLeadingBoundary: true });
+          return;
+        }
+        const result = await storePastedSecret({
+          environmentId,
+          input: { threadId: activeThreadId, value: pastedSecret.value },
+        });
+        if (result._tag !== "Success") {
+          toastManager.add({
+            type: "error",
+            title: gt("Couldn't store the pasted secret"),
+          });
+          insertComposerText(pastedSecret.text, "cursor", { ensureLeadingBoundary: true });
+          return;
+        }
+        insertComposerText(
+          `${pastedSecretReference(pastedSecret.name, result.value.file)} `,
+          "cursor",
+          { ensureLeadingBoundary: true },
+        );
+      })();
+      return;
+    }
     const canAttachFiles = !pastedContext && activeThreadId !== null && files.length > 0;
     const htmlImageContent =
       canAttachFiles && plainText.length > 0
