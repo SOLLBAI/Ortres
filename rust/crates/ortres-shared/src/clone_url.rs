@@ -3,6 +3,7 @@
 
 use ortres_paths::is_windows_drive_path;
 
+use crate::git_remote::canonical_git_remote_host;
 use crate::js_text::{is_js_space, js_trim};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
