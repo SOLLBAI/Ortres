@@ -145,7 +145,7 @@ function parsePromptLinkPullRequest(value: string): PromptLinkPullRequest | null
   const host = url.hostname.toLowerCase().replace(/^www\./, "");
   const path = url.pathname.replace(/^\/+|\/+$/g, "");
   const patterns: Array<{ pattern: RegExp; repository: (match: RegExpExecArray) => string }> = [
-    { pattern: /^(.*?)\/-/merge_requests\/(\d+)(?:\/.*)?$/i, repository: (m) => m[1]! },
+    { pattern: /^(.*?)\/-\/merge_requests\/(\d+)(?:\/.*)?$/i, repository: (m) => m[1]! },
     { pattern: /^(.*?)\/pull-requests\/(\d+)(?:\/.*)?$/i, repository: (m) => m[1]! },
     { pattern: /^(.*?)\/pull\/(\d+)(?:\/.*)?$/i, repository: (m) => m[1]! },
     { pattern: /^(.+?_git\/[^/]+)\/pullrequest\/(\d+)(?:\/.*)?$/i, repository: (m) => m[1]! },
