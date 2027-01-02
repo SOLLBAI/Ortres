@@ -23,7 +23,9 @@ use serde_json::{Map, Value, json};
 use super::launch_arg_failure;
 use crate::provider::claude_code_model_routes::{ResolveSettingsOptions, ResolvedSettings};
 use crate::provider::drivers::claude_driver::{ClaudeDriverSettings, ResolveClaudeSettings};
-use crate::provider::drivers::claude_home::{claude_local_settings_directory, resolve_path};
+use crate::provider::drivers::claude_home::{
+    claude_local_settings_directory, resolve_claude_home_path, resolve_path,
+};
 
 type Settings = Map<String, Value>;
 
@@ -232,7 +234,7 @@ fn parse_int(value: &str) -> Option<f64> {
 }
 
 /// Reads Claude Code's settings for one adapter instance.
-pub(super) struct ClaudeSettingsReader {
+pub(crate) struct ClaudeSettingsReader {
     pub settings: ClaudeDriverSettings,
     pub environment: Vec<(String, String)>,
     pub home_path: String,
@@ -243,6 +245,43 @@ pub(super) struct ClaudeSettingsReader {
 }
 
 impl ClaudeSettingsReader {
+    /// The settings reader of one driver instance, from its Claude environment.
+    pub(crate) fn from_driver(
+        settings: ClaudeDriverSettings,
+        environment: Vec<(String, String)>,
+        host_environment: &[(String, String)],
+        home_directory: String,
+        resolve_settings: ResolveClaudeSettings,
+    ) -> Self {
+        let home = settings.home();
+        let config_directory = |environment: &[(String, String)]| {
+            environment
+                .iter()
+                .find(|(name, _)| name == "CLAUDE_CONFIG_DIR")
+                .map(|(_, value)| value.clone())
+        };
+        Self {
+            home_path: resolve_claude_home_path(&home, Some(&environment)),
+            custom_home: !js_trim(&settings.home_path).is_empty()
+                || config_directory(&environment) != config_directory(host_environment),
+            settings,
+            environment,
+            home_directory,
+            resolve_settings,
+        }
+    }
+
+    /// Whether Claude's settings turn Auto mode off for `cwd`; unreadable settings leave it on.
+    pub(crate) async fn auto_disabled(&self, cwd: Option<&str>) -> bool {
+        match self.bypass_availability(cwd).await {
+            Ok(availability) => availability.auto_disabled,
+            Err(reason) => {
+                tracing::warn!(reason, "Could not read Claude settings for Auto mode.");
+                false
+            }
+        }
+    }
+
     /// `readClaudeLaunchArgSettings`.
     pub(super) fn launch_arg_settings(&self, cwd: Option<&str>) -> Result<Option<Settings>, Value> {
         read_claude_launch_arg_settings(
@@ -274,7 +313,7 @@ impl ClaudeSettingsReader {
 
     /// `resolveBypassAvailability`. An error means the policy could not be confirmed. It says only
     /// what could not be read, as the causes can quote the settings.
-    pub(super) async fn bypass_availability(
+    pub(crate) async fn bypass_availability(
         &self,
         cwd: Option<&str>,
     ) -> Result<ClaudeBypassAvailability, &'static str> {

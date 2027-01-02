@@ -632,3 +632,53 @@ fn a_resumed_history_ends_before_its_interruption() {
         assert_eq!(history.ends_on_failed_request, ends_on_failed_request);
     }
 }
+
+#[tokio::test]
+async fn auto_mode_availability_follows_claude_settings() {
+    use std::sync::Arc;
+
+    use futures::FutureExt as _;
+
+    use crate::provider::claude_code_model_routes::ResolvedSettings;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().to_string_lossy().into_owned();
+    let reader = || {
+        ClaudeSettingsReader::from_driver(
+            ClaudeDriverSettings {
+                home_path: path.clone(),
+                ..ClaudeDriverSettings::default()
+            },
+            Vec::new(),
+            &[],
+            path.clone(),
+            Arc::new(|_| {
+                futures::future::ready(Ok(ResolvedSettings {
+                    effective: json!({}),
+                    sources: Vec::new(),
+                }))
+                .boxed()
+            }),
+        )
+    };
+    assert!(!reader().auto_disabled(None).await);
+
+    let settings_file = directory.path().join("settings.json");
+    std::fs::write(&settings_file, r#"{ "disableAutoMode": "disable" }"#).unwrap();
+    assert!(reader().auto_disabled(None).await);
+
+    std::fs::write(
+        &settings_file,
+        r#"{ "permissions": { "disableAutoMode": "disable" } }"#,
+    )
+    .unwrap();
+    assert!(reader().auto_disabled(None).await);
+
+    std::fs::remove_file(&settings_file).unwrap();
+    std::fs::write(
+        directory.path().join("remote-settings.json"),
+        r#"{ "disableAutoMode": "disable" }"#,
+    )
+    .unwrap();
+    assert!(reader().auto_disabled(Some(path.as_str())).await);
+}

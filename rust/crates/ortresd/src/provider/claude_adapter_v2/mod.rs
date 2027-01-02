@@ -29,13 +29,11 @@ use ortres_provider::provider_core::server_provider_adapter::{
 };
 use ortres_provider::provider_core::server_provider_continuation_requests::ProviderContinuationRequests;
 use ortres_provider::server_mcp_provider_sessions::McpProviderSessions;
-use ortres_shared::js_text::js_trim;
 use serde_json::{Map, Value, json};
 
 use crate::provider::drivers::claude_driver::{
     ClaudeAdapterV2Options, ClaudeDriverSettings, ResolveClaudeSettings,
 };
-use crate::provider::drivers::claude_home::{ClaudeSettings, resolve_claude_home_path};
 use crate::provider::drivers::claude_skill_dispatch::ClaudeSkillTarget;
 use crate::provider::drivers::claude_skills::resolve_claude_config_dir_path::{
     ClaudeSkillsConfig, SkillHost, discover_claude_skills,
@@ -249,26 +247,13 @@ pub struct ClaudeAdapterV2 {
 impl ClaudeAdapterV2 {
     /// `makeClaudeAdapterV2`.
     pub async fn make(input: ClaudeAdapterV2Input) -> Result<Self, String> {
-        let home = ClaudeSettings {
-            binary_path: input.settings.binary_path.clone(),
-            home_path: input.settings.home_path.clone(),
-        };
-        let config_directory = |environment: &[(String, String)]| {
-            environment
-                .iter()
-                .find(|(name, _)| name == "CLAUDE_CONFIG_DIR")
-                .map(|(_, value)| value.clone())
-        };
-        let settings = ClaudeSettingsReader {
-            settings: input.settings.clone(),
-            environment: input.environment.clone(),
-            home_path: resolve_claude_home_path(&home, Some(&input.environment)),
-            custom_home: !js_trim(&input.settings.home_path).is_empty()
-                || config_directory(&input.environment)
-                    != config_directory(&input.host_environment),
-            home_directory: input.home_directory.clone(),
-            resolve_settings: Arc::clone(&input.resolve_settings),
-        };
+        let settings = ClaudeSettingsReader::from_driver(
+            input.settings.clone(),
+            input.environment.clone(),
+            &input.host_environment,
+            input.home_directory.clone(),
+            Arc::clone(&input.resolve_settings),
+        );
         let catalog = Arc::new(Mutex::new(load_model_catalog(&input).await?));
         Ok(Self {
             state: Arc::new(AdapterState {

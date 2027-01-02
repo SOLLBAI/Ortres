@@ -146,6 +146,7 @@ pub async fn probe_claude_workspace_snapshot<T, C, F>(
     machine_snapshot: &Map<String, Value>,
     cwd: &str,
     environment: &[(String, String)],
+    auto_disabled: bool,
     connect: C,
 ) -> Map<String, Value>
 where
@@ -154,6 +155,12 @@ where
     F: Future<Output = io::Result<T>>,
 {
     let mut snapshot = machine_snapshot.clone();
+    if auto_disabled {
+        snapshot.insert(
+            "supportedRuntimeModes".to_owned(),
+            json!(CLAUDE_RUNTIME_MODES_WITHOUT_AUTO),
+        );
+    }
     if !settings.enabled {
         return snapshot;
     }
@@ -184,11 +191,16 @@ where
     snapshot
 }
 
-fn presentation() -> ServerProviderPresentation {
+/// Claude's runtime modes without Auto, for when Claude's settings disable Auto mode.
+const CLAUDE_RUNTIME_MODES_WITHOUT_AUTO: [&str; 3] =
+    ["approval-required", "auto-accept-edits", "full-access"];
+
+fn presentation(auto_disabled: bool) -> ServerProviderPresentation {
     ServerProviderPresentation {
         display_name: CLAUDE_PRESENTATION.display_name,
         show_interaction_mode_toggle: Some(CLAUDE_PRESENTATION.show_interaction_mode_toggle),
         reports_context_window: Some(CLAUDE_PRESENTATION.reports_context_window),
+        supported_runtime_modes: auto_disabled.then(|| CLAUDE_RUNTIME_MODES_WITHOUT_AUTO.to_vec()),
         ..ServerProviderPresentation::default()
     }
 }
@@ -228,10 +240,11 @@ fn snapshot(
     models: &[ServerProviderModel],
     slash_commands: Vec<Value>,
     probe: ProviderProbeResult,
+    auto_disabled: bool,
 ) -> Map<String, Value> {
     build_server_provider(BuildServerProviderInput {
         driver: None,
-        presentation: presentation(),
+        presentation: presentation(auto_disabled),
         enabled,
         checked_at,
         models: model_values(models),
@@ -328,6 +341,8 @@ pub struct ClaudeStatusCheck<'a> {
     /// Shared with the adapter so turn events reuse the scoped-bucket names this probe saw.
     pub scoped_limit_names: Option<&'a Mutex<ClaudeScopedLimitNames>>,
     pub resolve_reset_credits: Option<ClaudeResetCreditsResolver<'a>>,
+    /// Whether Claude's settings turn Auto mode off.
+    pub auto_disabled: bool,
 }
 
 /// `checkClaudeProviderStatus`: a `ServerProviderDraft`.
@@ -344,6 +359,7 @@ pub async fn check_claude_provider_status(
         model_catalog,
         scoped_limit_names,
         resolve_reset_credits,
+        auto_disabled,
     } = check;
     let checked_at = (host.now_iso)();
     let all_models =
@@ -355,6 +371,7 @@ pub async fn check_claude_provider_status(
             &all_models,
             Vec::new(),
             probe,
+            auto_disabled,
         )
     };
 
@@ -464,6 +481,7 @@ pub async fn check_claude_provider_status(
             &models,
             slash_commands.clone(),
             probe,
+            auto_disabled,
         );
         if !update_required_models.is_empty() {
             draft.insert(
@@ -637,5 +655,6 @@ pub fn make_pending_claude_provider(
         &models,
         Vec::new(),
         unknown_auth_probe(false, None, "warning", message),
+        false,
     )
 }
