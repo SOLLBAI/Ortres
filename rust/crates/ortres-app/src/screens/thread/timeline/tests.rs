@@ -301,6 +301,24 @@ fn older_turns_load_above_what_the_reader_sees(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_watched_timeline_hands_subagent_links_to_its_host(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..2), cx);
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let received = opened.clone();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.is_watched = true;
+            view.on_subagent = Some(Rc::new(move |id, _, _| {
+                received.borrow_mut().push(id.to_owned());
+            }));
+            view.open_subagent("kilo-child", window, cx);
+        });
+    })
+    .expect("watched timeline is open");
+    assert_eq!(opened.borrow().as_slice(), ["kilo-child"]);
+}
+
+#[gpui_kit::test]
 fn everything_opens_in_light_and_dark(cx: &mut TestAppContext) {
     let (view, window) = open(conversation(), cx);
     let closed = view.read_with(cx, |view, _| view.rows.items.len());

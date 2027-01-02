@@ -81,6 +81,7 @@ pub struct TimelineView {
     pub(super) width: Pixels,
     pub(super) is_narrow: bool,
     pub(super) is_watched: bool,
+    pub(super) on_subagent: Option<super::OpenSubagent>,
     pub(super) shown: Arc<ThreadState>,
     visibility: ToolCallVisibility,
     workspace: Option<String>,
@@ -202,6 +203,7 @@ impl TimelineView {
             width: px(0.),
             is_narrow: false,
             is_watched: false,
+            on_subagent: None,
             shown: Arc::default(),
             visibility: ToolCallVisibility::default(),
             workspace: None,
@@ -713,6 +715,14 @@ impl TimelineView {
             }
         }
         self.revealing = None;
+    }
+
+    pub(super) fn open_subagent(&mut self, id: &str, window: &mut Window, cx: &mut App) {
+        if let Some(open) = &self.on_subagent {
+            open(id, window, cx);
+        } else {
+            self.open_thread(None, id, cx);
+        }
     }
 
     pub(super) fn open_thread(&mut self, environment: Option<&str>, id: &str, cx: &mut App) {

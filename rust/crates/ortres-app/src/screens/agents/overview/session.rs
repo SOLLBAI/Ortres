@@ -117,6 +117,7 @@ impl Watched {
         workspace: &Entity<Workspace>,
         agent: &str,
         thread: String,
+        open_subagent: timeline::OpenSubagent,
         window: &mut Window,
         cx: &mut App,
     ) -> Self {
@@ -124,7 +125,7 @@ impl Watched {
         let (workspace, agent) = (workspace.clone(), agent.to_owned());
         let watched = context.clone();
         Self {
-            timeline: Some(timeline::watched(&context, window, cx)),
+            timeline: Some(timeline::watched(&context, open_subagent, window, cx)),
             requests: cx.new(|cx| MemberRequests::new(workspace, watched, agent, window, cx)),
             thread,
         }
@@ -137,6 +138,7 @@ pub struct MemberSession {
     /// The thread of the earlier session that is open; `None` is the current one.
     past: Option<String>,
     watched: Option<Watched>,
+    children: Vec<(String, AnyView)>,
     _workspace: Subscription,
 }
 
@@ -156,6 +158,7 @@ impl MemberSession {
             id,
             past: None,
             watched: None,
+            children: Vec::new(),
             _workspace: follow,
         };
         this.watch(window, cx);
@@ -178,9 +181,33 @@ impl MemberSession {
             .clone()
             .or_else(|| some_text(agent, "threadId").map(str::to_owned));
         if self.watched.as_ref().map(|watched| &watched.thread) != thread.as_ref() {
-            self.watched =
-                thread.map(|thread| Watched::new(&self.workspace, &self.id, thread, window, cx));
+            self.children.clear();
+            let open = Self::subagent_opener(cx);
+            self.watched = thread
+                .map(|thread| Watched::new(&self.workspace, &self.id, thread, open, window, cx));
         }
+    }
+
+    fn subagent_opener(cx: &Context<Self>) -> timeline::OpenSubagent {
+        let parent = cx.weak_entity();
+        std::rc::Rc::new(move |thread, window, cx| {
+            let _ = parent.update(cx, |this, cx| {
+                if this
+                    .watched
+                    .as_ref()
+                    .is_some_and(|root| root.thread == thread)
+                {
+                    this.children.clear();
+                } else if let Some(at) = this.children.iter().position(|(id, _)| id == thread) {
+                    this.children.truncate(at + 1);
+                } else {
+                    let context = thread_context(thread, cx);
+                    let view = timeline::watched(&context, Self::subagent_opener(cx), window, cx);
+                    this.children.push((thread.to_owned(), view));
+                }
+                cx.notify();
+            });
+        })
     }
 
     fn open_past(&mut self, thread: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -538,6 +565,28 @@ impl Render for MemberSession {
         let Some(agent) = document::agent(self.workspace.read(cx).doc(), &self.id) else {
             return pane;
         };
+        if let Some((_, child)) = self.children.last() {
+            return pane
+                .child(
+                    div()
+                        .px_3()
+                        .py_1()
+                        .border_b_1()
+                        .border_color(theme.colors.border)
+                        .child(
+                            Button::new("member-subagent-back")
+                                .label(s::OPEN_PARENT)
+                                .icon(IconName::ChevronLeft)
+                                .size(ButtonSize::Xs)
+                                .variant(ButtonVariant::Ghost)
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.children.pop();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(div().flex_1().min_h_0().w_full().child(child.clone()));
+        }
         let timeline = self
             .watched
             .as_ref()
