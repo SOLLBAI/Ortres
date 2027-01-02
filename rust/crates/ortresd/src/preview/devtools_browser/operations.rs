@@ -204,13 +204,29 @@ async fn select(page: Arc<Page>, input: Value) -> OperationResult {
         )));
     };
     let entries = input["values"].as_array().into_iter().flatten();
-    let values = entries.filter_map(Value::as_str).map(|entry| {
-        let named = |name: &str, wanted: &str| options.iter().find(|each| each[name] == wanted);
-        let option = named("value", entry).or_else(|| named("label", entry.trim()));
-        let value = option.and_then(|option| option["value"].as_str());
-        value.unwrap_or(entry).to_owned()
-    });
-    let selected = locator.select_option(values.collect(), timeout_ms).await;
+    let choices: Vec<Value> = entries
+        .filter_map(Value::as_str)
+        .map(|entry| {
+            if options.iter().any(|option| option["value"] == entry) {
+                return json!({ "value": entry });
+            }
+            let by_label = options
+                .iter()
+                .position(|option| option["label"] == entry)
+                .or_else(|| {
+                    options.iter().position(|option| {
+                        option["label"]
+                            .as_str()
+                            .is_some_and(|label| label.trim() == entry.trim())
+                    })
+                });
+            match by_label {
+                Some(index) => json!({ "index": index }),
+                None => json!({ "valueOrLabel": entry }),
+            }
+        })
+        .collect();
+    let selected = locator.select_option(choices, timeout_ms).await;
     Ok(Some(json!({ "selected": selected.map_err(shared)? })))
 }
 

@@ -715,13 +715,10 @@ impl ElementLocator {
     /// `selectOption(values)`: the values selected then.
     pub(super) fn select_option(
         &self,
-        values: Vec<String>,
+        values: Vec<Value>,
         timeout_ms: u64,
     ) -> BoxFuture<'static, Result<Value, Error>> {
-        let wanted: Value = values
-            .into_iter()
-            .map(|value| json!({ "valueOrLabel": value }))
-            .collect();
+        let wanted = Value::Array(values);
         self.run(
             "locator.selectOption",
             timeout_ms,
