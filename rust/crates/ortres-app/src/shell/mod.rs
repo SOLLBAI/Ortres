@@ -1344,6 +1344,10 @@ impl Shell {
                 this.child(window_buttons::WindowButtons)
             });
         TitleBar::new()
+            // The kit's own button on Linux would close past the question.
+            .on_close_window(|_, window, cx| {
+                crate::app::quit::close_window(window.window_handle(), cx)
+            })
             .children(start)
             .child(end)
             .window_controls(!window_buttons::OWN)

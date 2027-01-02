@@ -14,7 +14,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use zbus::export::futures_core::Stream;
 use zbus::object_server::SignalEmitter;
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 use super::{TrayCommand, sni};
 use crate::app::update_offer::Label;
@@ -34,7 +34,7 @@ const PICTURE_SIDE: i32 = 32;
 pub struct TrayError(#[from] std::io::Error);
 
 type Sender = Arc<dyn Fn(TrayCommand) + Send + Sync>;
-type Properties = HashMap<String, Value<'static>>;
+type Properties = HashMap<String, Variant<'static>>;
 type Pixmaps = Vec<(i32, i32, Vec<u8>)>;
 
 struct Shared {
@@ -136,7 +136,9 @@ impl Drop for TrayIcon {
 
 async fn answer<T>(wait: impl Future<Output = zbus::Result<T>>) -> zbus::Result<T> {
     let late = || zbus::Error::Failure("The session bus did not answer".to_owned());
-    tokio::time::timeout(ANSWER, wait).await.map_err(|_| late())?
+    tokio::time::timeout(ANSWER, wait)
+        .await
+        .map_err(|_| late())?
 }
 
 /// Sends `event` for every item of `stream`.
@@ -165,16 +167,16 @@ async fn serve(
     mut received: UnboundedReceiver<Event>,
 ) -> zbus::Result<()> {
     let name = format!("org.kde.StatusNotifierItem-{}-1", std::process::id());
-    let connection = zbus::connection::Builder::session()?
-        .name(name.as_str())?
-        .serve_at(ITEM_PATH, Item(Arc::clone(shared)))?
-        .serve_at(MENU_PATH, Menu(Arc::clone(shared)))?;
+    let connection = zbus::connection::Builder::session()
+        .name(name.as_str())
+        .serve_at(ITEM_PATH, Item(Arc::clone(shared)))
+        .serve_at(MENU_PATH, Menu(Arc::clone(shared)));
     let connection = answer(connection.build()).await?;
     let watcher: zbus::Proxy<'static> = answer(
         zbus::proxy::Builder::new(&connection)
-            .destination(WATCHER)?
-            .path(WATCHER_PATH)?
-            .interface(WATCHER)?
+            .destination(WATCHER)
+            .path(WATCHER_PATH)
+            .interface(WATCHER)
             .cache_properties(CacheProperties::No)
             .build(),
     )
@@ -200,8 +202,8 @@ async fn serve(
             Event::Watcher | Event::Host => {
                 if matches!(event, Event::Watcher) || !registered {
                     // Fails while no watcher runs.
-                    let register =
-                        watcher.call_method("RegisterStatusNotifierItem", &(name.as_str(),));
+                    let item = (name.as_str(),);
+                    let register = watcher.call_method("RegisterStatusNotifierItem", &item);
                     registered = answer(register).await.is_ok();
                 }
                 let host = watcher.get_property::<bool>("IsStatusNotifierHostRegistered");
@@ -273,7 +275,12 @@ impl Item {
 
     #[zbus(property)]
     fn tool_tip(&self) -> (String, Pixmaps, String, String) {
-        (String::new(), Vec::new(), "Ortres".to_owned(), String::new())
+        (
+            String::new(),
+            Vec::new(),
+            "Ortres".to_owned(),
+            String::new(),
+        )
     }
 
     #[zbus(property)]
@@ -289,16 +296,16 @@ impl Item {
 }
 
 fn root() -> Properties {
-    HashMap::from([("children-display".to_owned(), Value::from("submenu"))])
+    HashMap::from([("children-display".to_owned(), Variant::from("submenu"))])
 }
 
 fn properties(entry: &sni::Entry) -> Properties {
     if entry.separator {
-        return HashMap::from([("type".to_owned(), Value::from("separator"))]);
+        return HashMap::from([("type".to_owned(), Variant::from("separator"))]);
     }
     HashMap::from([
-        ("label".to_owned(), Value::from(entry.label.clone())),
-        ("enabled".to_owned(), Value::from(entry.enabled)),
+        ("label".to_owned(), Variant::from(entry.label.clone())),
+        ("enabled".to_owned(), Variant::from(entry.enabled)),
     ])
 }
 
@@ -321,14 +328,14 @@ impl Menu {
         parent_id: i32,
         recursion_depth: i32,
         _property_names: Vec<String>,
-    ) -> zbus::fdo::Result<(u32, (i32, Properties, Vec<Value<'static>>))> {
+    ) -> zbus::fdo::Result<(u32, (i32, Properties, Vec<Variant<'static>>))> {
         let (revision, mut all) = self.all();
         let unknown = || zbus::fdo::Error::InvalidArgs("No such menu entry".to_owned());
         let at = all.iter().position(|(id, _)| *id == parent_id);
         let (id, held) = all.remove(at.ok_or_else(unknown)?);
         let children = if id == sni::ROOT && recursion_depth != 0 {
             all.into_iter()
-                .map(|(id, held)| Value::new((id, held, Vec::<Value<'static>>::new())))
+                .map(|(id, held)| Variant::new((id, held, Vec::<Variant<'static>>::new())))
                 .collect()
         } else {
             Vec::new()
@@ -347,19 +354,19 @@ impl Menu {
         all
     }
 
-    fn get_property(&self, id: i32, name: &str) -> zbus::fdo::Result<OwnedValue> {
+    fn get_property(&self, id: i32, name: &str) -> zbus::fdo::Result<OwnedVariant> {
         let found = self.all().1.into_iter().find(|(held, _)| *held == id);
         found
             .and_then(|(_, mut held)| held.remove(name))
-            .and_then(|value| OwnedValue::try_from(value).ok())
+            .and_then(|value| OwnedVariant::try_from(value).ok())
             .ok_or_else(|| zbus::fdo::Error::InvalidArgs("No such property".to_owned()))
     }
 
-    fn event(&self, id: i32, event_id: &str, _data: Value<'_>, _timestamp: u32) {
+    fn event(&self, id: i32, event_id: &str, _data: Variant<'_>, _timestamp: u32) {
         self.0.choose(id, event_id);
     }
 
-    fn event_group(&self, events: Vec<(i32, String, OwnedValue, u32)>) -> Vec<i32> {
+    fn event_group(&self, events: Vec<(i32, String, OwnedVariant, u32)>) -> Vec<i32> {
         for (id, event, _, _) in events {
             self.0.choose(id, &event);
         }

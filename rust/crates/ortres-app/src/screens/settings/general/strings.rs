@@ -18,6 +18,8 @@ pub const WORKING_SECTION_DESCRIPTION: &str = "Fold working and monitoring threa
 pub const CONFIRMATIONS: &str = "Confirmations";
 pub const KEEP_RUNNING: &str = "Keep running in the background";
 pub const KEEP_RUNNING_DESCRIPTION: &str = "Closing the window keeps agents running and frees the window's memory. Reopen or quit Ortres from the tray icon.";
+pub const KEEP_RUNNING_NO_TRAY: &str =
+    "This desktop has no system tray, so closing the window quits Ortres.";
 pub const UNPIN_CONFIRMATION: &str = "Unpin confirmation";
 pub const UNPIN_CONFIRMATION_DESCRIPTION: &str =
     "Ask before unpinning a thread from the pinned section.";

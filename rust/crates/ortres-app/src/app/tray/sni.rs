@@ -52,8 +52,9 @@ pub fn chosen(id: i32, event: &str) -> Option<TrayCommand> {
 
 /// `IconPixmap` wants ARGB in network byte order.
 pub fn argb(rgba: &[u8]) -> Vec<u8> {
-    rgba.chunks_exact(4)
-        .flat_map(|pixel| [pixel[3], pixel[0], pixel[1], pixel[2]])
+    let pixels = rgba.as_chunks::<4>().0.iter();
+    pixels
+        .flat_map(|[red, green, blue, alpha]| [*alpha, *red, *green, *blue])
         .collect()
 }
 
