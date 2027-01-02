@@ -9,6 +9,8 @@ use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::{ACCESS_READ, Access, client_name, copy};
+use crate::app::local_server::Exposure;
+use crate::app::own_server;
 use crate::data::{ACCESS_WRITE, Data, DataError};
 use crate::live::commands::{Question, ask, now_ms, reason};
 use crate::live::{self, Live};
@@ -21,7 +23,12 @@ use crate::ui::{
     SettingsPageContainer, SettingsRow, SettingsSection,
 };
 
+#[path = "network.rs"]
+mod network;
+
 const TIMEOUT: Duration = Duration::from_secs(30);
+const LOOKS: u32 = 5;
+const LOOK_AGAIN: Duration = Duration::from_secs(3);
 
 /// One request to a route of the server. The answer keeps a failure's text, never a body.
 async fn post(
@@ -43,6 +50,8 @@ enum Open {
     },
     /// The value of the pairing link with this id.
     Show(String),
+    /// Whether to let other devices in, before the restart that does it.
+    Network(bool),
 }
 
 pub struct AccessScreen {
@@ -55,6 +64,15 @@ pub struct AccessScreen {
     codes: HashMap<String, String>,
     open: Option<Open>,
     copied: bool,
+    /// The address list is open.
+    expanded: bool,
+    /// The server's `directEndpoints`, asked again for this page.
+    direct: Option<Value>,
+    /// The name Tailscale gives this machine.
+    dns_name: Option<String>,
+    /// The server the two above were asked of.
+    looked: Option<(String, Exposure)>,
+    looking: Option<Task<()>>,
     form: Form,
     notice: Option<Notice>,
     _live: Subscription,
@@ -70,14 +88,21 @@ impl AccessScreen {
             codes: HashMap::new(),
             open: None,
             copied: false,
+            expanded: false,
+            direct: None,
+            dns_name: None,
+            looked: None,
+            looking: None,
             form: Form::default(),
             notice: None,
             _live: cx.observe_global::<Live>(|this, cx| {
                 this.follow(cx);
+                this.look(cx);
                 cx.notify();
             }),
         };
         screen.follow(cx);
+        screen.look(cx);
         screen
     }
 
@@ -118,6 +143,53 @@ impl AccessScreen {
             },
         );
         self.stream.start(stream, cx);
+    }
+
+    /// Asks how other devices reach this machine, once for each server the app starts.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let seen = ready_config(cx)
+            .and(own_server::exposure(cx))
+            .zip(Live::get(cx).and_then(Live::web_base_url))
+            .map(|(exposure, address)| (address.to_owned(), exposure));
+        if seen == self.looked {
+            return;
+        }
+        self.looked.clone_from(&seen);
+        self.direct = None;
+        self.looking = None;
+        let Some((_, exposure)) = seen else {
+            return;
+        };
+        if !exposure.network && !exposure.serve {
+            return;
+        }
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            // Serve is set up after the server is ready, so its address takes a moment.
+            for _ in 0..LOOKS {
+                let asked = this.update(cx, |_, cx| {
+                    live::call(cx, "server.getConfig", json!({}), |this, answer, cx| {
+                        if let Ok(config) = answer {
+                            this.direct = Some(config["directEndpoints"].clone());
+                            cx.notify();
+                        }
+                    });
+                });
+                if asked.is_err() || !exposure.serve {
+                    return;
+                }
+                cx.background_executor().timer(LOOK_AGAIN).await;
+                let served = this.update(cx, |this, cx| {
+                    this.reach(cx).is_some_and(|reach| {
+                        reach.endpoints.iter().any(|it| {
+                            it.kind == super::endpoints::Kind::TailscaleHttps && it.available
+                        })
+                    })
+                });
+                if served.unwrap_or(true) {
+                    return;
+                }
+            }
+        }));
     }
 
     fn can_write(&self, cx: &App) -> bool {
@@ -193,7 +265,7 @@ impl AccessScreen {
         }
     }
 
-    fn this_machine(&self, cx: &App) -> SettingsSection {
+    fn this_machine(&self, cx: &mut Context<Self>) -> SettingsSection {
         let machine = self.machine(cx);
         let title = text(&machine, "label").unwrap_or(copy::THIS_MACHINE);
         let address = Live::get(cx).and_then(Live::web_base_url);
@@ -202,9 +274,10 @@ impl AccessScreen {
             .into_iter()
             .flatten()
             .collect();
-        SettingsSection::new("access-machine", title.to_owned()).child(
+        let section = SettingsSection::new("access-machine", title.to_owned()).child(
             SettingsRow::new("access-version", copy::VERSION).description(version.join(" · ")),
-        )
+        );
+        self.exposure_rows(section, cx)
     }
 
     fn create(&mut self, cx: &mut Context<Self>) {
@@ -296,8 +369,14 @@ impl AccessScreen {
 
     /// The address to send for a link made here; none when only this computer could open it.
     fn link_of(&self, id: &str, cx: &App) -> Option<String> {
-        let address = Live::get(cx).and_then(Live::web_base_url)?;
         let code = self.codes.get(id)?;
+        if let Some(reach) = self.reach(cx)
+            && (reach.exposure.network || reach.exposure.serve)
+        {
+            let address = reach.default?.url;
+            return (!super::is_loopback(&address)).then(|| super::pairing_url(&address, code));
+        }
+        let address = Live::get(cx).and_then(Live::web_base_url)?;
         (!super::is_loopback(address)).then(|| super::pairing_url(address, code))
     }
 
@@ -535,6 +614,34 @@ impl AccessScreen {
         let mut footer = div().flex().justify_end().gap_2();
         let (title, description) = match &self.open {
             None => return None,
+            Some(Open::Network(on)) => {
+                let on = *on;
+                let (title, description, confirm, variant) = if on {
+                    (
+                        copy::ENABLE_NETWORK_TITLE,
+                        copy::ENABLE_NETWORK_DESCRIPTION,
+                        copy::RESTART_AND_ENABLE,
+                        ButtonVariant::Default,
+                    )
+                } else {
+                    (
+                        copy::DISABLE_NETWORK_TITLE,
+                        copy::DISABLE_NETWORK_DESCRIPTION,
+                        copy::RESTART_AND_DISABLE,
+                        ButtonVariant::Default,
+                    )
+                };
+                body = body.child(copy::INTERRUPTS);
+                let confirm = Button::new("access-dialog-restart")
+                    .label(confirm)
+                    .variant(variant)
+                    .size(ButtonSize::Sm)
+                    .on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_network(on, cx)),
+                    );
+                footer = footer.child(dismiss(copy::CANCEL, cx)).child(confirm);
+                (title, Some(description))
+            }
             Some(Open::Create {
                 read_only,
                 creating,
@@ -636,6 +743,12 @@ impl Render for AccessScreen {
                 this.notice = None;
                 cx.notify();
             })));
+        }
+        if let Some(refused) = Self::refused(cx) {
+            page = page.child(refused.alert(|_, _, cx| {
+                own_server::clear_refusal(cx);
+                cx.refresh_windows();
+            }));
         }
         let state = ServerState::read(cx);
         if let Some(blocked) = state.notice().filter(|_| self.recorded.is_none()) {
