@@ -28,7 +28,7 @@ impl Orchestrator {
     pub(crate) async fn offer_deliveries_of(&self, thread_id: &str, runs: &[Value]) -> Dispatched {
         for run in runs {
             if !run["delegatedCompletion"]["delivery"].is_null() {
-                self.offer_delegated_completion_delivery(thread_id, required(run, "id"))
+                self.offer_delegated_completion_delivery(thread_id, required(run, "id"), None)
                     .await?;
             }
         }
@@ -41,6 +41,7 @@ impl Orchestrator {
         &self,
         thread_id: &str,
         parent_run_id: &str,
+        delay_ms: Option<u64>,
     ) -> Dispatched {
         use ProjectionRecordField as Field;
         let read = |field: Field, filter| async move {
@@ -136,6 +137,7 @@ impl Orchestrator {
                     generation: number(delivery, "generation"),
                     message_id: message_id.to_owned(),
                 }),
+                delay_ms,
                 ..ProviderContinuationRequest::new(
                     thread_id,
                     required(provider_thread, "id"),

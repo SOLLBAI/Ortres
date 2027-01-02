@@ -32,7 +32,7 @@ impl Orchestrator {
             }
         }
         for parent_run_id in parent_run_ids {
-            self.offer_delegated_completion_delivery(parent_thread_id, parent_run_id)
+            self.offer_delegated_completion_delivery(parent_thread_id, parent_run_id, None)
                 .await?;
         }
         Ok(())

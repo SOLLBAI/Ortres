@@ -3,7 +3,7 @@
 
 #![allow(dead_code)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -147,6 +147,7 @@ impl ProviderContinuationService {
             threads,
             clock,
             retry_attempts: Mutex::default(),
+            delayed_retry_keys: Mutex::default(),
             fibers: fibers.clone(),
         });
         let continuations = ThreadReactions::new(fibers.clone());
@@ -168,6 +169,7 @@ struct Worker {
     threads: Arc<dyn ContinuationThreads>,
     clock: Arc<dyn ProviderSessionClock>,
     retry_attempts: Mutex<HashMap<String, u32>>,
+    delayed_retry_keys: Mutex<HashSet<String>>,
     fibers: ScopeRef,
 }
 
@@ -175,6 +177,11 @@ impl Worker {
     fn retry_attempts(&self) -> MutexGuard<'_, HashMap<String, u32>> {
         let attempts = self.retry_attempts.lock();
         attempts.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn delayed_retry_keys(&self) -> MutexGuard<'_, HashSet<String>> {
+        let keys = self.delayed_retry_keys.lock();
+        keys.unwrap_or_else(PoisonError::into_inner)
     }
 
     fn clear_retry_attempt(&self, key: &str) {
@@ -274,13 +281,43 @@ impl Worker {
             return release(request).await;
         }
         if let Some(completion) = &request.delegated_completion {
+            let retry = retry_key(request, completion);
             let delivery = current_delivery(&records, completion)
                 .map_err(|error| Arc::new(error) as BoxError)?;
-            if let Some(delivery) = delivery {
-                self.dispatch_delegated(request, completion, delivery)
-                    .await?;
+            let Some(delivery) = delivery else {
+                self.clear_retry_attempt(&retry);
+                return Ok(());
+            };
+            if let Some(delay_ms) = request.delay_ms.filter(|delay| *delay > 0) {
+                let scheduled = {
+                    let mut keys = self.delayed_retry_keys();
+                    if keys.contains(&retry) {
+                        false
+                    } else {
+                        keys.insert(retry.clone());
+                        true
+                    }
+                };
+                if !scheduled {
+                    return Ok(());
+                }
+                let mut ready = request.clone();
+                ready.delay_ms = None;
+                let worker = Arc::clone(self);
+                self.fibers.fork(async move {
+                    worker.clock.sleep(Duration::from_millis(delay_ms)).await;
+                    worker.delayed_retry_keys().remove(&retry);
+                    worker.requests.offer(ready);
+                });
+                return Ok(());
             }
-            self.clear_retry_attempt(&retry_key(request, completion));
+            if self.delayed_retry_keys().contains(&retry) {
+                return Ok(());
+            }
+            self.dispatch_delegated(request, completion, delivery)
+                .await?;
+            self.clear_retry_attempt(&retry);
+            self.delayed_retry_keys().remove(&retry);
             return Ok(());
         }
         let dispatch = Arc::clone(self).dispatch_wake(request.clone());
