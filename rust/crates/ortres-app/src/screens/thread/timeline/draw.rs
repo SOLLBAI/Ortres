@@ -992,15 +992,16 @@ impl TimelineView {
                 .children(pictures)
                 .children(files);
         }
-        let text = has_text.then(|| {
+        let source = has_text.then(|| super::texts::user_message_markdown(row.text()));
+        let text = source.as_ref().map(|source| {
             let lines = (!is_open).then_some(COLLAPSED_LINES);
-            self.markdown(&row.key, row.text(), lines, cx)
+            self.markdown(&row.key, source, lines, cx)
         });
         let is_long = is_open
-            || (text.is_some() && {
-                let state = self.texts.state(&row.key, row.text(), cx);
+            || (source.as_ref().is_some_and(|source| {
+                let state = self.texts.state(&row.key, source, cx);
                 state.read(cx).is_clamped()
-            });
+            }));
         let more = is_long.then(|| {
             let label = if is_open {
                 strings::SHOW_LESS

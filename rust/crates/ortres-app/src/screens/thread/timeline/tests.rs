@@ -315,6 +315,35 @@ fn older_turns_load_above_what_the_reader_sees(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_user_message_shows_single_tildes_and_indentation_as_typed(cx: &mut TestAppContext) {
+    let text = "Install ~/a/x, then read (~/a/guide.md).\n    Indented line";
+    let (view, window) = open(
+        thread(vec![json!({
+            "id": "u1", "type": "user_message", "status": "completed", "text": text,
+        })]),
+        cx,
+    );
+    draw(window, cx);
+    let rendered = view.update(cx, |view, cx| {
+        let row = view
+            .rows
+            .items
+            .iter()
+            .find(|row| *row.key.item == *"u1")
+            .expect("the user message")
+            .clone();
+        let source = super::texts::user_message_markdown(row.text());
+        let state = view.texts.state(&row.key, &source, cx);
+        state.read(cx).rendered_text().as_str().to_owned()
+    });
+    assert!(
+        rendered.contains("Install ~/a/x, then read (~/a/guide.md)."),
+        "{rendered}"
+    );
+    assert!(rendered.contains("    Indented line"), "{rendered}");
+}
+
+#[gpui_kit::test]
 fn everything_opens_in_light_and_dark(cx: &mut TestAppContext) {
     let (view, window) = open(conversation(), cx);
     let closed = view.read_with(cx, |view, _| view.rows.items.len());
