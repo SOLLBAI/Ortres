@@ -14,34 +14,80 @@ use crate::forge::source_control_github::server_git_hub_issue_json::to_issue_det
 use crate::server_issue_tracker::{
     IssueTemplate, IssueTrackerError, IssueTrackerErrorReason, IssueTrackerKind,
 };
-use crate::yaml::parse_yaml;
+use crate::yaml::parse_yaml_allow_duplicate_keys;
+
+/// A YAML scalar as the text GitHub writes into a rendered issue, matching `String(value)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct YamlText(String);
+
+fn scalar_text(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Bool(value) => Some(value.to_string()),
+        Value::Number(value) => Some(value.to_string()),
+        _ => None,
+    }
+}
+
+impl<'de> Deserialize<'de> for YamlText {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        scalar_text(&value)
+            .map(Self)
+            .ok_or_else(|| D::Error::custom("expected a scalar"))
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(untagged)]
 enum Names {
-    One(String),
-    Many(Vec<String>),
+    One(YamlText),
+    Many(Vec<Option<YamlText>>),
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq)]
 struct LabeledOption {
-    label: String,
-    #[serde(default, deserialize_with = "present")]
+    label: YamlText,
     required: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(untagged)]
+#[derive(Debug, Clone, PartialEq)]
 enum FormOption {
-    Text(String),
+    Empty,
+    Text(YamlText),
     Labeled(LabeledOption),
 }
 
+impl<'de> Deserialize<'de> for FormOption {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = Value::deserialize(deserializer)?;
+        if value.is_null() {
+            return Ok(Self::Empty);
+        }
+        if let Some(label) = scalar_text(&value) {
+            return Ok(Self::Text(YamlText(label)));
+        }
+        let Some(object) = value.as_object() else {
+            return Err(D::Error::custom("expected a form option"));
+        };
+        let label = object
+            .get("label")
+            .and_then(scalar_text)
+            .ok_or_else(|| D::Error::custom("expected a form option label"))?;
+        let required = object.get("required").and_then(Value::as_bool);
+        Ok(Self::Labeled(LabeledOption {
+            label: YamlText(label),
+            required,
+        }))
+    }
+}
+
 impl FormOption {
-    fn label(&self) -> &str {
+    fn label(&self) -> Option<&str> {
         match self {
-            Self::Text(label) => label,
-            Self::Labeled(option) => &option.label,
+            Self::Empty => None,
+            Self::Text(label) => Some(&label.0),
+            Self::Labeled(option) => Some(&option.label.0),
         }
     }
 
@@ -74,11 +120,11 @@ struct FormFieldAttributes {
     #[serde(default, deserialize_with = "present")]
     description: Option<String>,
     #[serde(default, deserialize_with = "present")]
-    value: Option<String>,
+    value: Option<YamlText>,
     #[serde(default, deserialize_with = "present")]
-    placeholder: Option<String>,
+    placeholder: Option<YamlText>,
     #[serde(default, deserialize_with = "present")]
-    render: Option<String>,
+    render: Option<YamlText>,
     #[serde(default, deserialize_with = "present")]
     multiple: Option<bool>,
     #[serde(default, deserialize_with = "present")]
@@ -136,6 +182,24 @@ struct Config {
     blank_issues_enabled: Option<bool>,
 }
 
+/// Empty YAML keys parse as null; omit them on mappings so optional keys stay optional, while a
+/// list keeps its null items (GitHub accepts a blank option and only leaves it out of the body).
+fn omit_null_mapping_keys(value: Value) -> Value {
+    match value {
+        Value::Object(fields) => Value::Object(
+            fields
+                .into_iter()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(key, value)| (key, omit_null_mapping_keys(value)))
+                .collect(),
+        ),
+        Value::Array(items) => {
+            Value::Array(items.into_iter().map(omit_null_mapping_keys).collect())
+        }
+        other => other,
+    }
+}
+
 /// serde reads a struct from an array too, which a `Schema.Struct` refuses.
 fn object(document: Value) -> Result<Map<String, Value>, String> {
     match document {
@@ -158,13 +222,21 @@ fn decode_config(document: Value) -> Result<Config, String> {
 }
 
 fn names(value: Option<&Names>) -> Vec<String> {
-    let raw: Vec<&str> = match value {
+    let raw: Vec<String> = match value {
         None => Vec::new(),
-        Some(Names::One(value)) => value.split(',').collect(),
-        Some(Names::Many(values)) => values.iter().map(String::as_str).collect(),
+        Some(Names::One(value)) => value.0.split(',').map(str::to_string).collect(),
+        Some(Names::Many(values)) => values
+            .iter()
+            .map(|value| {
+                value
+                    .as_ref()
+                    .map(|value| value.0.clone())
+                    .unwrap_or_default()
+            })
+            .collect(),
     };
-    raw.into_iter()
-        .map(js_trim)
+    raw.iter()
+        .map(|name| js_trim(name))
         .filter(|name| !name.is_empty())
         .map(str::to_string)
         .collect()
@@ -174,7 +246,7 @@ fn field_markdown(field: &FormField) -> String {
     let attributes = field.attributes.clone().unwrap_or_default();
     let validations = field.validations.clone().unwrap_or_default();
     if field.field_type == "markdown" {
-        return attributes.value.unwrap_or_default();
+        return attributes.value.map(|value| value.0).unwrap_or_default();
     }
 
     let filled = |value: Option<String>| value.filter(|value| !value.is_empty());
@@ -188,11 +260,11 @@ fn field_markdown(field: &FormField) -> String {
     if validations.required == Some(true) {
         sections.push("Required.".to_string());
     }
-    if let Some(placeholder) = filled(attributes.placeholder) {
+    if let Some(placeholder) = filled(attributes.placeholder.map(|value| value.0)) {
         let quoted = js_trim(&placeholder).replace('\n', "\n> ");
         sections.push(format!("Example:\n> {quoted}"));
     }
-    if let Some(render) = filled(attributes.render) {
+    if let Some(render) = filled(attributes.render.map(|value| value.0)) {
         sections.push(format!("Format: {render}"));
     }
     if let Some(accept) = filled(validations.accept) {
@@ -203,9 +275,10 @@ fn field_markdown(field: &FormField) -> String {
     if field.field_type == "checkboxes" {
         let boxes: Vec<String> = options
             .iter()
-            .map(|option| {
+            .filter_map(|option| {
+                let label = option.label()?;
                 let required = if option.required() { " (required)" } else { "" };
-                format!("- [ ] {}{required}", option.label())
+                Some(format!("- [ ] {label}{required}"))
             })
             .collect();
         sections.push(boxes.join("\n"));
@@ -219,18 +292,19 @@ fn field_markdown(field: &FormField) -> String {
         let choices: Vec<String> = options
             .iter()
             .enumerate()
-            .map(|(index, option)| {
+            .filter_map(|(index, option)| {
+                let label = option.label()?;
                 let is_default = attributes
                     .default
                     .as_ref()
                     .is_some_and(|indices| indices.includes(index));
                 let default = if is_default { " (default)" } else { "" };
-                format!("- {}{default}", option.label())
+                Some(format!("- {label}{default}"))
             })
             .collect();
         sections.push(choices.join("\n"));
     }
-    sections.extend(attributes.value);
+    sections.extend(attributes.value.map(|value| value.0));
     sections.retain(|section| !section.is_empty());
     sections.join("\n\n")
 }
@@ -282,7 +356,9 @@ pub fn read_issue_templates(
                 None,
             ));
         };
-        let document = parse_yaml(text).map_err(|()| "invalid YAML".to_string());
+        let document = parse_yaml_allow_duplicate_keys(text)
+            .map(omit_null_mapping_keys)
+            .map_err(|()| "invalid YAML".to_string());
         if file == "config.yml" || file == "config.yaml" {
             let config = document.and_then(decode_config).map_err(|cause| {
                 failed(
@@ -450,10 +526,46 @@ Redact secrets before uploading.";
     }
 
     #[test]
+    fn reads_scalar_options_null_keys_and_blank_options_without_dropping_the_form() {
+        let form = r#"name: Runtime bug
+description: Replaced by the repeated key.
+description: Report a runtime bug.
+title:
+labels: [bug, 2.5]
+assignees:
+body:
+  - { type: dropdown, id: , attributes: { label: Node, description: , options: [1, true, ~, a], default: 0, multiple: }, validations: { required: } }
+  - { type: checkboxes, attributes: { label: Flags, options: [{ label: 20, required: true }, { label: false, required: }] } }
+  - { type: input, attributes: { label: Count, placeholder: 1.5, value: 0, render: true } }
+  - { type: textarea, attributes: , validations: }"#;
+        let result = read(
+            json!([]),
+            json!([blob("scalars.yml", form), blob("notes.yml", "Just: data"),]),
+        )
+        .unwrap();
+        assert_eq!(result.templates.len(), 1);
+        let template = &result.templates[0];
+        assert_eq!(template.key, "scalars.yml");
+        assert_eq!(template.name, "Runtime bug");
+        assert_eq!(template.about, "Report a runtime bug.");
+        assert_eq!(template.title, "");
+        assert_eq!(template.labels, ["bug", "2.5"]);
+        assert!(template.assignees.is_empty());
+        assert_eq!(
+            template.body,
+            "### Node\n\nChoose one:\n\n- 1 (default)\n- true\n- a\n\n### Flags\n\n- [ ] 20 (required)\n- [ ] false\n\n### Count\n\nExample:\n> 1.5\n\nFormat: true\n\n0\n\n### textarea"
+        );
+    }
+
+    #[test]
     fn splits_and_trims_names() {
-        let one = Names::One(" bug, ,triage ".to_string());
+        let one = Names::One(YamlText(" bug, ,triage ".to_string()));
         assert_eq!(names(Some(&one)), ["bug", "triage"]);
-        let many = Names::Many(vec![" a,b ".to_string(), " ".to_string()]);
+        let many = Names::Many(vec![
+            Some(YamlText(" a,b ".to_string())),
+            None,
+            Some(YamlText(" ".to_string())),
+        ]);
         assert_eq!(names(Some(&many)), ["a,b"]);
         assert!(names(None).is_empty());
     }

@@ -18,6 +18,13 @@ pub fn parse_yaml(source: &str) -> Result<serde_json::Value, ()> {
     parse_yaml_document_top(source).map(yaml_to_json)
 }
 
+/// Parses a YAML document where a repeated key keeps its last value, as GitHub reads issue forms.
+pub fn parse_yaml_allow_duplicate_keys(source: &str) -> Result<serde_json::Value, ()> {
+    let mut parser = YamlParser::new(source);
+    parser.unique_keys = false;
+    parser.parse_document().map(yaml_to_json)
+}
+
 fn yaml_to_json(value: YamlValue) -> serde_json::Value {
     use serde_json::Value;
     match value {
@@ -49,6 +56,7 @@ pub fn parse_yaml_document_top(source: &str) -> Result<YamlValue, ()> {
 struct YamlParser {
     lines: Vec<String>,
     pos: usize,
+    unique_keys: bool,
 }
 
 impl YamlParser {
@@ -56,6 +64,7 @@ impl YamlParser {
         Self {
             lines: source.lines().map(str::to_string).collect(),
             pos: 0,
+            unique_keys: true,
         }
     }
 
@@ -218,7 +227,7 @@ impl YamlParser {
             } else {
                 self.parse_value(&rest, indent)?
             };
-            if map.insert(key, value).is_some() {
+            if map.insert(key, value).is_some() && self.unique_keys {
                 return Err(());
             }
         }
