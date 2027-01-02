@@ -348,9 +348,9 @@ function cloneRepository(repository: PromptLinkRepository, request: LinkedDraftR
   dispatchFromNewTask(
     StackActions.push("AddProjectDestination", {
       environmentId,
-      remoteUrl: `https://github.com/${name}.git`,
+      remoteUrl: repository.url,
       repositoryTitle: name,
-      repositoryName: repository.name,
+      repositoryName: repository.path.split("/").at(-1) ?? repository.path,
       ...(prompt ? { prompt: prompt.text } : {}),
     }),
   );
@@ -389,7 +389,7 @@ function resolveLink(linkSearch: string) {
     }
   }
 
-  const repository = link.kind === "new" ? link.repository : link.pullRequest;
+  const repository = link.kind === "new" ? link.repository : link.pullRequest.repository;
   if (repository === null) {
     void openScratchDraft(request);
     return;

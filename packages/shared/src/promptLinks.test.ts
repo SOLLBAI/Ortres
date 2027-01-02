@@ -48,7 +48,11 @@ describe("parseNewThreadLink", () => {
       value: {
         kind: "new",
         prompt: { text: "Rate me", hiddenCharacters: 0 },
-        repository: { owner: "pingdotgg", name: "t3code" },
+        repository: {
+          host: "github.com",
+          path: "pingdotgg/t3code",
+          url: "https://github.com/pingdotgg/t3code",
+        },
         provider: "codex",
         model: "gpt-5",
       },
@@ -65,11 +69,77 @@ describe("parseNewThreadLink", () => {
         ok: true,
         value: {
           kind: "pull-request",
-          pullRequest: { owner: "pingdotgg", name: "t3code", number: 42 },
+          pullRequest: {
+            repository: {
+              host: "github.com",
+              path: "pingdotgg/t3code",
+              url: "https://github.com/pingdotgg/t3code",
+            },
+            number: 42,
+            url: "https://github.com/pingdotgg/t3code/pull/42",
+          },
           prompt: null,
         },
       });
     }
+  });
+
+  it("reads Bitbucket and GitLab repositories and pull requests", () => {
+    const repository = parseNewThreadLink(
+      "?prompt=go&repo=https://bitbucket.org/team/app",
+    );
+    expect(repository).toEqual({
+      ok: true,
+      value: {
+        kind: "new",
+        prompt: { text: "go", hiddenCharacters: 0 },
+        repository: {
+          host: "bitbucket.org",
+          path: "team/app",
+          url: "https://bitbucket.org/team/app",
+        },
+        provider: null,
+        model: null,
+      },
+    });
+    const gitlab = parseNewThreadLink(
+      "?prompt=go&repo=https://gitlab.com/group/sub/app.git",
+    );
+    expect(gitlab.ok && gitlab.value.kind === "new" && gitlab.value.repository).toEqual({
+      host: "gitlab.com",
+      path: "group/sub/app",
+      url: "https://gitlab.com/group/sub/app",
+    });
+    const bitbucketPr = parseNewThreadLink(
+      "?pr=https://bitbucket.org/team/app/pull-requests/7",
+    );
+    expect(
+      bitbucketPr.ok &&
+        bitbucketPr.value.kind === "pull-request" &&
+        bitbucketPr.value.pullRequest,
+    ).toEqual({
+      repository: {
+        host: "bitbucket.org",
+        path: "team/app",
+        url: "https://bitbucket.org/team/app",
+      },
+      number: 7,
+      url: "https://bitbucket.org/team/app/pull-requests/7",
+    });
+    const gitlabPr = parseNewThreadLink(
+      "?pr=https://gitlab.com/group/sub/app/-/merge_requests/9",
+    );
+    expect(
+      gitlabPr.ok && gitlabPr.value.kind === "pull-request" && gitlabPr.value.pullRequest,
+    ).toEqual({
+      repository: {
+        host: "gitlab.com",
+        path: "group/sub/app",
+        url: "https://gitlab.com/group/sub/app",
+      },
+      number: 9,
+      url: "https://gitlab.com/group/sub/app/-/merge_requests/9",
+    });
   });
 
   it("refuses links it cannot open safely", () => {
@@ -96,7 +166,11 @@ describe("link round trips", () => {
   it("builds a link that parses back to the same prompt", () => {
     const link = buildNewThreadLink({
       prompt: "Swear count & rating?",
-      repository: { owner: "pingdotgg", name: "t3code" },
+      repository: {
+        host: "github.com",
+        path: "pingdotgg/t3code",
+        url: "https://github.com/pingdotgg/t3code",
+      },
       provider: "claudeAgent",
       model: "opus",
     });

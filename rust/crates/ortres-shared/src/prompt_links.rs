@@ -27,23 +27,47 @@ pub fn prompt_link_with_context(
     prompt_link_with(prompt, &context)
 }
 
-/// `promptLinkRepositoryOf`: the GitHub repository of a project, as `owner/name`.
+/// `promptLinkRepositoryOf`: the repository of a project for the hosted new-thread link.
+/// GitHub keeps the short `owner/name` form; other forges use their browser URL so the hosted
+/// app can match the canonical key and its pull request path.
 pub fn prompt_link_repository(identity: &serde_json::Value) -> Option<String> {
     let key = identity["origin"]["canonicalKey"]
         .as_str()
         .or_else(|| identity["canonicalKey"].as_str())?;
-    let (owner, name) = key.strip_prefix("github.com/")?.split_once('/')?;
-    let is_plain = |part: &str, others: &str| {
+    let (host, path) = key.split_once('/')?;
+    let host = host.trim().to_ascii_lowercase();
+    let segments: Vec<&str> = path
+        .trim_matches('/')
+        .split('/')
+        .filter(|segment| !segment.is_empty())
+        .collect();
+    if host.is_empty() || segments.len() < 2 {
+        return None;
+    }
+    let plain = |part: &str, extras: &str| {
         !part.is_empty()
+            && !part.starts_with('.')
             && part
                 .chars()
-                .all(|it| it.is_ascii_alphanumeric() || others.contains(it))
+                .all(|it| it.is_ascii_alphanumeric() || extras.contains(it))
     };
-    let fits = is_plain(owner, "-")
-        && !owner.starts_with('-')
-        && is_plain(name, "._-")
-        && !name.chars().all(|it| it == '.');
-    fits.then(|| format!("{owner}/{name}"))
+    let valid_path = segments
+        .iter()
+        .all(|segment| plain(segment, "._-") && !segment.chars().all(|it| it == '.'));
+    if !valid_path || (!plain(segments[0], "-") && host == "github.com") {
+        return None;
+    }
+    let path = segments.join("/");
+    if host == "github.com" {
+        if segments.len() != 2 {
+            return None;
+        }
+        return Some(path);
+    }
+    if host == "dev.azure.com" && !(segments.len() >= 4 && segments[segments.len() - 3] == "_git") {
+        return None;
+    }
+    Some(format!("https://{host}/{path}"))
 }
 
 fn prompt_link_with(prompt: &str, context: &[(&str, &str)]) -> Option<String> {
@@ -77,7 +101,31 @@ mod tests {
             prompt_link_with_context("go", &repository, Some("codex"), Some("m-1")).as_deref(),
             Some("https://app.t3.codes/new?prompt=go&repo=team%2Fapp.js&provider=codex&model=m-1")
         );
-        let elsewhere = serde_json::json!({ "canonicalKey": "gitlab.com/team/app" });
+        let bitbucket = serde_json::json!({ "canonicalKey": "bitbucket.org/team/app" });
+        assert_eq!(
+            prompt_link_repository(&bitbucket).as_deref(),
+            Some("https://bitbucket.org/team/app")
+        );
+        let gitlab = serde_json::json!({ "canonicalKey": "gitlab.com/team/sub/app" });
+        assert_eq!(
+            prompt_link_repository(&gitlab).as_deref(),
+            Some("https://gitlab.com/team/sub/app")
+        );
+        let azure = serde_json::json!({
+            "canonicalKey": "dev.azure.com/org/project/_git/app"
+        });
+        assert_eq!(
+            prompt_link_repository(&azure).as_deref(),
+            Some("https://dev.azure.com/org/project/_git/app")
+        );
+        assert_eq!(
+            prompt_link_with_context("go", "https://gitlab.com/team/sub/app", None, None)
+                .as_deref(),
+            Some(
+                "https://app.t3.codes/new?prompt=go&repo=https%3A%2F%2Fgitlab.com%2Fteam%2Fsub%2Fapp"
+            )
+        );
+        let elsewhere = serde_json::json!({ "canonicalKey": "not-a-repository" });
         assert_eq!(prompt_link_repository(&elsewhere), None);
     }
 

@@ -25,6 +25,11 @@ const identity = (canonicalKey: string, origin?: string): RepositoryIdentity => 
 });
 
 describe("findPromptLinkProjects", () => {
+  const repository = (host: string, path: string) => ({
+    host,
+    path,
+    url: `https://${host}/${path}`,
+  });
   it("keeps exact matches in order and never a fork of the repository", () => {
     const projects = [
       {
@@ -36,7 +41,7 @@ describe("findPromptLinkProjects", () => {
       { id: "older", repositoryIdentity: identity("github.com/pingdotgg/t3code") },
     ];
     const ids = (owner: string, name: string) =>
-      findPromptLinkProjects(projects, { owner, name }).map((project) => project.id);
+      findPromptLinkProjects(projects, repository("github.com", `${owner}/${name}`)).map((project) => project.id);
     expect(ids("pingdotgg", "t3code")).toEqual(["recent", "older"]);
     expect(ids("me", "t3code")).toEqual(["fork"]);
     expect(ids("gitlab", "x")).toEqual([]);
@@ -49,10 +54,33 @@ describe("findPromptLinkProjects", () => {
       { id: "gitlab", repositoryIdentity: identity("gitlab.com/pingdotgg/t3code") },
     ];
     expect(
-      findPromptLinkProjects(projects, { owner: "pingdotgg", name: "t3code" }).map(
+      findPromptLinkProjects(projects, repository("github.com", "pingdotgg/t3code")).map(
         (project) => project.id,
       ),
     ).toEqual(["gitcafe", "staging"]);
+  });
+
+  it("matches GitLab and Bitbucket repositories by canonical key", () => {
+    const projects = [
+      { id: "gitlab", repositoryIdentity: identity("gitlab.com/group/sub/app") },
+      { id: "bitbucket", repositoryIdentity: identity("bitbucket.org/team/app") },
+      { id: "github", repositoryIdentity: identity("github.com/team/app") },
+    ];
+    expect(
+      findPromptLinkProjects(projects, repository("gitlab.com", "group/sub/app")).map(
+        (project) => project.id,
+      ),
+    ).toEqual(["gitlab"]);
+    expect(
+      findPromptLinkProjects(projects, repository("bitbucket.org", "team/app")).map(
+        (project) => project.id,
+      ),
+    ).toEqual(["bitbucket"]);
+    expect(
+      findPromptLinkProjects(projects, repository("github.com", "team/app")).map(
+        (project) => project.id,
+      ),
+    ).toEqual(["github"]);
   });
 });
 
@@ -80,7 +108,7 @@ describe("findPromptLinkPullRequestThread", () => {
         thread("parent", "2026-01-02T00:00:00.000Z", false),
         thread("side-chat", "2026-01-03T00:00:00.000Z", true),
       ],
-      { owner: "acme", name: "web", number: 7 },
+      { repository: repository("github.com", "acme/web"), number: 7, url: "https://github.com/acme/web/pull/7" },
     );
     expect(found?.id).toBe("parent");
   });

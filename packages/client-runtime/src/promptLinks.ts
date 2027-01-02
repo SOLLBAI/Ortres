@@ -29,8 +29,12 @@ const PROMPT_LINK_REPOSITORY_HOSTS = ["github.com", "git.cafe", "staging.git.caf
 export function findPromptLinkProjects<
   P extends { readonly repositoryIdentity?: RepositoryIdentity | null | undefined },
 >(projects: ReadonlyArray<P>, repository: PromptLinkRepository): P[] {
-  const path = `${repository.owner}/${repository.name}`.toLowerCase();
-  const keys = new Set(PROMPT_LINK_REPOSITORY_HOSTS.map((host) => `${host}/${path}`));
+  const path = repository.path.toLowerCase();
+  const hosts =
+    repository.host === "github.com"
+      ? PROMPT_LINK_REPOSITORY_HOSTS
+      : [repository.host];
+  const keys = new Set(hosts.map((host) => `${host}/${path}`));
   return projects.filter(
     (project) =>
       project.repositoryIdentity != null &&
@@ -47,8 +51,8 @@ export function findPromptLinkPullRequestThread<
   },
 >(threads: ReadonlyArray<T>, pullRequest: PromptLinkPullRequest): T | undefined {
   const key = threadPullRequestKeyOf({
-    host: "github.com",
-    repository: `${pullRequest.owner}/${pullRequest.name}`,
+    host: pullRequest.repository.host,
+    repository: pullRequest.repository.path,
     number: pullRequest.number,
   });
   let latest: T | undefined;
