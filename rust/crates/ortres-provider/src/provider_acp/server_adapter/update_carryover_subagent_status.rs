@@ -1270,12 +1270,16 @@ impl AcpSession {
         };
         let questions = form.questions;
         let request = async {
-            let ordinal = self.with_state(|state| {
+            let turn_id = self
+                .active_turn()
+                .map(|turn| lock(&turn).native_turn_id.clone());
+            let native_request_id = self.with_state(|state| {
                 let ordinal = state.next_elicitation_ordinal;
                 state.next_elicitation_ordinal += 1;
-                ordinal
+                let prefix = turn_id
+                    .unwrap_or_else(|| format!("{scope_id}:s{}", state.elicitation_session_nonce));
+                format!("{prefix}:elicitation:{ordinal}")
             });
-            let native_request_id = format!("{scope_id}:elicitation:{ordinal}");
             AcpAdapterV2UserInputRequest {
                 native_item_id: native_request_id.clone(),
                 native_request_id,
@@ -2605,17 +2609,51 @@ mod tests {
             .map(|event| event["runtimeRequest"]["id"].clone())
             .collect();
         assert_eq!(ids.len(), 3);
+        let nonce = wired
+            .test
+            .session
+            .with_state(|state| state.elicitation_session_nonce);
         let first = ids[0].as_str().unwrap();
         let base: u64 = first.rsplit(':').next().unwrap().parse().unwrap();
-        assert_eq!(first, format!("request:root:elicitation:{base}"));
+        assert_eq!(first, format!("request:root:s{nonce}:elicitation:{base}"));
         assert_eq!(
             ids[1],
-            format!("request:request:7:elicitation:{}", base + 1)
+            format!("request:request:7:s{nonce}:elicitation:{}", base + 1)
         );
         assert_eq!(
             ids[2],
-            format!("request:request:x:elicitation:{}", base + 2)
+            format!("request:request:x:s{nonce}:elicitation:{}", base + 2)
         );
+    }
+
+    #[tokio::test]
+    async fn a_reloaded_session_gets_new_elicitation_ids_and_answers_its_own_question() {
+        let schema = json!({ "type": "object", "properties": { "ok": { "type": "boolean" } } });
+        let mut first = wired(policy("full-access")).await;
+        let mut second = wired(policy("full-access")).await;
+        let old = elicit(&first, form(schema.clone())).await;
+        let old_id = first
+            .test
+            .drain()
+            .iter()
+            .find_map(|event| event["runtimeRequest"]["id"].as_str().map(str::to_owned))
+            .unwrap();
+        let new = elicit(&second, form(schema.clone())).await;
+        let new_id = second
+            .test
+            .drain()
+            .iter()
+            .find_map(|event| event["runtimeRequest"]["id"].as_str().map(str::to_owned))
+            .unwrap();
+        assert_ne!(old_id, new_id);
+        second.answer(Some(json!({ "ok": true })));
+        assert_eq!(
+            new.await.unwrap().unwrap(),
+            json!({ "action": "accept", "content": { "ok": true } })
+        );
+        assert!(!old.is_finished());
+        first.answer(None);
+        assert_eq!(old.await.unwrap().unwrap(), json!({ "action": "cancel" }));
     }
 
     fn carry(test: &TestSession, projects: bool) -> AcpSubagentRef {
