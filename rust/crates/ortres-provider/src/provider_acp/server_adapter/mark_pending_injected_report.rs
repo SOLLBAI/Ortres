@@ -1017,7 +1017,7 @@ fn search_item(
     };
     let grep_results = output_text
         .as_deref()
-        .and_then(|output| parse_grep_output(output, &path));
+        .and_then(|output| parse_grep_output(output, &path, std::path::Path::new(&path).is_file()));
     let results = match grep_results {
         Some(results) => results.iter().map(|result| result.to_json()).collect(),
         None => {

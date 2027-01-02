@@ -826,7 +826,11 @@ pub fn open_code_tool_turn_item(base: &ToolItemBase, tool: &Value) -> Value {
             }
             let output_text = output.filter(|text| !js_trim(text).is_empty());
             if let (Some(output_text), Some(search_root)) = (output_text, search_root) {
-                let results: Vec<Value> = match parse_grep_output(output_text, &search_root) {
+                let results: Vec<Value> = match parse_grep_output(
+                    output_text,
+                    &search_root,
+                    std::path::Path::new(&search_root).is_file(),
+                ) {
                     Some(results) => results.into_iter().map(|result| result.to_json()).collect(),
                     None => vec![json!({
                         "fileName": search_root,
