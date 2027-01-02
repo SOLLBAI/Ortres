@@ -4,6 +4,7 @@ mod commands;
 mod foot;
 mod log;
 mod mermaid;
+pub(super) mod message_markdown;
 mod strings;
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]

@@ -165,6 +165,7 @@ pub fn thread_activity(thread: &Value) -> Activity {
 }
 
 pub struct Workspace {
+    pub(super) chat_markdown: super::chat::message_markdown::Cache,
     projects: Vec<Project>,
     project: Option<Project>,
     phase: Phase,
@@ -276,6 +277,7 @@ impl Workspace {
     fn bare() -> Self {
         Self {
             projects: Vec::new(),
+            chat_markdown: Default::default(),
             project: None,
             phase: Phase::Disconnected,
             doc: Arc::new(document::empty("")),

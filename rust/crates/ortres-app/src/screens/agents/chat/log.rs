@@ -3,7 +3,6 @@
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::text::TextView;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -15,7 +14,6 @@ use super::super::kit::{self, AvatarSize, pressable};
 use super::super::strings::with;
 use super::super::workspace::document::{self as document, flag, some_text, text};
 use super::super::workspace::{Conversation, PageEvent, Workspace, rules, workflow};
-use super::mermaid::WorkflowBlock;
 use super::words::{self, CARD_LINK, MEMBER_LINK};
 use super::{Chat, Line, strings as s};
 use crate::live::{self, Live};
@@ -24,8 +22,8 @@ use crate::screens::thread::panel::files::menu::Openers;
 use crate::screens::thread::timeline::clock::Clock;
 use crate::shell::navigate;
 use crate::theme::Theme;
+use crate::ui::markdown::MarkdownOptions;
 use crate::ui::markdown::links::MarkdownLinkKind;
-use crate::ui::markdown::{MarkdownOptions, chat_markdown, markdown_extensions};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize};
 
 fn time_of(message: &Value) -> String {
@@ -191,8 +189,12 @@ impl Chat {
                 "user" => self.own(message, &theme, cx),
                 _ if text(message, "kind") == "task" => self.assigned(message, &theme, cx),
                 _ => {
-                    let quoted = line.quotes.and_then(|at| messages.get(at).copied());
-                    self.answer(line, message, quoted, &theme, cx)
+                    let quoted = line
+                        .quotes
+                        .and_then(|at| messages.get(at).copied())
+                        .cloned();
+                    let message = message.clone();
+                    self.answer(line, &message, quoted.as_ref(), &theme, cx)
                 }
             }
         };
@@ -455,7 +457,7 @@ impl Chat {
         message: &Value,
         quoted: Option<&Value>,
         theme: &Theme,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let workspace = self.workspace.read(cx);
         let doc = workspace.doc();
@@ -468,11 +470,14 @@ impl Chat {
                 .find(|member| text(member, "id") == id)
         };
         let (sender, recipient) = (member("senderId"), member("recipientId"));
-        let name = sender.map_or(s::AGENT, |sender| text(sender, "name"));
+        let name = sender
+            .map_or(s::AGENT, |sender| text(sender, "name"))
+            .to_owned();
+        let recipient = recipient.map(|agent| text(agent, "name").to_owned());
         let small = theme.typography.text_3xs;
         let id = text(message, "id");
         let face = kit::avatar(
-            name,
+            &name,
             sender.map_or("var(--primary)", |sender| text(sender, "color")),
             sender.and_then(|sender| some_text(sender, "avatar")),
             AvatarSize::Sm,
@@ -485,7 +490,7 @@ impl Chat {
                 pressable(SharedString::from(format!("chat-open-{id}")), theme)
                     .flex_none()
                     .rounded_full()
-                    .aria_label(with(s::OPEN_MEMBER, "name", name))
+                    .aria_label(with(s::OPEN_MEMBER, "name", &name))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.emit(PageEvent::OpenAgent(sender.clone()), cx);
                     }))
@@ -567,20 +572,28 @@ impl Chat {
                         .join(" "),
                 )
         });
-        let markdown_id = SharedString::from(format!("chat-text-{id}"));
-        let extensions = markdown_extensions(options.clone());
-        let extensions = match &self.conversation {
-            Conversation::Team(_) => extensions.plugin(WorkflowBlock {
-                message: markdown_id.clone(),
-            }),
-            Conversation::Agent(_) => extensions,
-        };
-        let markdown = chat_markdown(TextView::markdown(markdown_id, source), extensions, options);
         let is_applied = flag(message, "workflowApplied");
         let can_apply = !is_applied
             && workspace.can_edit()
             && matches!(self.conversation, Conversation::Team(_))
             && words::appliable_mermaid(stored).is_some();
+        let key = SharedString::from(format!(
+            "{}/{}/chat-text-{id}",
+            workspace
+                .project()
+                .map_or("", |project| project.id.as_str()),
+            self.conversation.path(),
+        ));
+        let cache = workspace.chat_markdown.clone();
+        let markdown = has_message.then(|| {
+            cache.view(
+                key,
+                source,
+                matches!(self.conversation, Conversation::Team(_)),
+                options,
+                cx,
+            )
+        });
         let applied = is_applied.then(|| {
             div()
                 .mt_1()
@@ -637,12 +650,14 @@ impl Chat {
                                 div()
                                     .flex_none()
                                     .text_color(theme.colors.info_foreground)
-                                    .child(with(s::SPEAKS_TO, "name", text(to, "name")))
+                                    .child(with(s::SPEAKS_TO, "name", &to))
                             })),
                     )
                     .children(quote)
                     .child(
                         div()
+                            .id(SharedString::from(format!("team-bubble-{id}")))
+                            .test_support()
                             .mt(px(2.))
                             .min_w_0()
                             .when(assignments.is_some(), |bubble| bubble.max_w(px(660.)))
@@ -660,7 +675,7 @@ impl Chat {
                             .text_sm()
                             .line_height(px(22.75))
                             .text_color(theme.colors.foreground.opacity(0.9))
-                            .children(has_message.then_some(markdown))
+                            .children(markdown)
                             .children(assignments),
                     )
                     .children(self.question(message, theme, cx))
