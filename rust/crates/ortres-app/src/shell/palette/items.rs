@@ -166,7 +166,37 @@ pub enum Run {
     },
     OpenChanges,
     Search(SearchMode),
+    /// Puts a remembered query back in the search field.
+    RecentSearch(String),
+    ClearRecentSearches,
     AddProject(Start),
+}
+
+/// The queries that led to a thread before, then the way to clear them.
+pub fn recent_searches(recent: &[String]) -> Group {
+    let mut items: Vec<Item> = recent
+        .iter()
+        .map(|query| {
+            item(
+                &format!("recent:{query}"),
+                query,
+                IconName::Clock,
+                Run::RecentSearch(query.clone()),
+                &["recent", "search"],
+            )
+        })
+        .collect();
+    items.push(item(
+        "action:clear-recent-searches",
+        strings::CLEAR_RECENT_SEARCHES,
+        IconName::Trash,
+        Run::ClearRecentSearches,
+        &["clear", "recent", "searches"],
+    ));
+    Group {
+        label: strings::RECENT_SEARCHES,
+        items,
+    }
 }
 
 /// A line under the title with the matched words lit.
