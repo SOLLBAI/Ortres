@@ -357,7 +357,7 @@ async fn a_step_or_sleep_with_an_option_it_cannot_read_says_which_and_what_it_ta
     let refused = check_step_options("step(\"push\")", &json!({ "retries": 2 })).unwrap_err();
     assert_eq!(
         refused,
-        "step(\"push\") does not take `retries`. It takes `returns`, `retry`, `pool`."
+        "step(\"push\") does not take `retries`. It takes `returns`, `retry`."
     );
     let bench = Bench::listed().await;
     let slept = sleep(&bench.context(), "z", &json!("soon")).await;

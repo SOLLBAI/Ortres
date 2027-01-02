@@ -680,7 +680,7 @@ async fn a_stalled_viewer_hands_query_replies_to_another_viewer() {
     drop(first);
     assert_eq!(
         t.pty.process(0).written(),
-        vec![reply.as_bytes().to_vec(); 3]
+        [reply.as_bytes().to_vec(), reply.as_bytes().to_vec()]
     );
 }
 

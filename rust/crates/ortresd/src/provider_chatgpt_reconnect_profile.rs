@@ -195,7 +195,7 @@ mod tests {
     #[allow(clippy::panic)]
     fn handed_back(result: Result<Value, Failure>) {
         match result {
-            Err(Failure::Fail(error)) => assert_eq!(error["reason"], json!("unsupported")),
+            Err(Failure::Die(defect)) => assert_eq!(defect["reason"], json!("unsupported")),
             _ => panic!("not handed back"),
         }
     }

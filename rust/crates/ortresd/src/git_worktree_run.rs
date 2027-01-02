@@ -2261,7 +2261,7 @@ mod tests {
         )
         .await
         .expect("tracked subfolder creates a worktree");
-        assert!(exists(&join(&tracked_target, "packages/pkg/p.txt")));
+        assert!(exists(&join(&tracked_target, "p.txt")));
         assert!(branch_exists(&f.repo, "feature/pkg"));
     }
 

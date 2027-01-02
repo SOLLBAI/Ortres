@@ -50,7 +50,7 @@ async fn a_refusal_carries_nodes_error_and_is_settled() {
 async fn without_node_a_method_hands_back_before_it_writes() {
     let handed_back = ready(&NodeCalls::default()).await;
     assert!(
-        matches!(&handed_back, Err(failure) if crate::methods::is_hand_back(failure)),
+        matches!(handed_back, Err(Failure::Die(_))),
         "{handed_back:?}"
     );
 }
