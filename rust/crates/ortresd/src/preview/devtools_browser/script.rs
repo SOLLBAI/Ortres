@@ -4,7 +4,7 @@ use std::sync::{Arc, LazyLock};
 
 use serde_json::{Value, json};
 
-use super::connection::CallError;
+use super::connection::{CallError, Session};
 use super::frames::{FrameHandle, World, WorldName};
 use super::js_error;
 use super::page::Page;
@@ -57,7 +57,7 @@ impl From<CallError> for Failure {
 }
 
 /// The `result` of a `Runtime` answer, or what the code threw.
-fn result_of(answer: Result<Value, CallError>) -> Result<Value, Failure> {
+fn result_of(session: &Session, answer: Result<Value, CallError>) -> Result<Value, Failure> {
     let mut answer = match answer {
         Err(CallError::Protocol { message, .. })
             if message.contains("Object couldn't be returned by value") =>
@@ -75,6 +75,9 @@ fn result_of(answer: Result<Value, CallError>) -> Result<Value, Failure> {
             (_, Value::Null) => details["text"].as_str().unwrap_or_default().to_owned(),
             (_, value) => value.to_string(),
         };
+        if let Some(object_id) = exception["objectId"].as_str() {
+            session.post("Runtime.releaseObject", json!({ "objectId": object_id }));
+        }
         return Err(Failure::Fatal(js_error(message)));
     }
     Ok(answer["result"].take())
@@ -102,7 +105,7 @@ pub(super) async fn evaluate(
             "userGesture": true,
         }),
     );
-    let mut result = result_of(answer.await)?;
+    let mut result = result_of(&world.session, answer.await)?;
     Ok(result["value"].take())
 }
 
@@ -131,7 +134,10 @@ async fn helper(world: &World, frame_seq: u64) -> Result<&str, Failure> {
             "expression": format!("(() => {{ const frameSeq = {frame_seq};\n{body}\n}})()"),
             "contextId": world.context_id,
         });
-        let made = result_of(world.session.call("Runtime.evaluate", params).await)?;
+        let made = result_of(
+            &world.session,
+            world.session.call("Runtime.evaluate", params).await,
+        )?;
         let id = made["objectId"].as_str();
         id.map(str::to_owned)
             .ok_or_else(|| Failure::Lost(js_error(CONTEXT_DESTROYED)))
@@ -196,6 +202,7 @@ impl Scope {
         let helper = helper(&self.world, self.frame_seq).await?;
         let params = call_of(helper, method, arguments, by_value);
         result_of(
+            &self.world.session,
             self.world
                 .session
                 .call("Runtime.callFunctionOn", params)

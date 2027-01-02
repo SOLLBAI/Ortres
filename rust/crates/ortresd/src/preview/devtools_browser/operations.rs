@@ -373,6 +373,18 @@ async fn scroll(page: Arc<Page>, input: Value) -> OperationResult {
     Ok(None)
 }
 
+/// Chromium can return handles for thrown objects even with returnByValue; release both the
+/// result and exception handles as soon as a reply arrives.
+async fn release_evaluation_objects(cdp: &Arc<dyn BrowserCdpSession>, answer: &Value) {
+    let result = answer["result"]["objectId"].as_str();
+    let exception = answer["exceptionDetails"]["exception"]["objectId"].as_str();
+    for object_id in [result, exception].into_iter().flatten() {
+        let _ = cdp
+            .send("Runtime.releaseObject", json!({ "objectId": object_id }))
+            .await;
+    }
+}
+
 /// Not awaited: a renderer blocked on something other than script may never acknowledge it.
 fn terminate(cdp: Arc<dyn BrowserCdpSession>) {
     tokio::spawn(async move { cdp.send("Runtime.terminateExecution", json!({})).await });
@@ -395,6 +407,7 @@ async fn evaluate(
     // but no stack and ran nothing; a browser-internal rejection has neither.
     let evaluation = async {
         let classic = cdp.send("Runtime.evaluate", params.clone()).await?;
+        release_evaluation_objects(&cdp, &classic).await;
         let failure = &classic["exceptionDetails"];
         let unparsed = failure["exception"]["className"] == "SyntaxError"
             && !failure["scriptId"].is_null()
@@ -403,7 +416,9 @@ async fn evaluate(
             return Ok(classic);
         }
         params["replMode"] = true.into();
-        cdp.send("Runtime.evaluate", params).await
+        let retried = cdp.send("Runtime.evaluate", params).await?;
+        release_evaluation_objects(&cdp, &retried).await;
+        Ok(retried)
     };
     let answer = timeout(Duration::from_millis(timeout_ms), evaluation).await;
     let Ok(answer) = answer else {
