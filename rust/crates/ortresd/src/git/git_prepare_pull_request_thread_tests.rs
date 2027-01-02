@@ -1400,7 +1400,7 @@ async fn creates_a_merge_request_worktree_from_the_hosts_own_head_ref() {
 }
 
 #[tokio::test]
-async fn preserves_an_unrelated_local_branch_and_upstream_that_share_the_fork_head_name() {
+async fn opens_a_fork_pull_request_in_its_own_worktree_when_another_worktree_holds_its_head_name() {
     let mut repo = Repo::new();
     repo.with_origin();
     let fork = repo.bare();
@@ -1411,19 +1411,12 @@ async fn preserves_an_unrelated_local_branch_and_upstream_that_share_the_fork_he
         "contributor\n",
         "Contributor commit on the fork main",
     );
+    let contributor = repo.git(&["rev-parse", "HEAD"]);
     repo.git(&["push", "-u", "fork-seed", "fork-main-collision:main"]);
     repo.git(&["checkout", "-b", "feature/root-work", "main"]);
     let main_worktree = repo.sibling("local-main");
     repo.git(&["worktree", "add", &main_worktree, "main"]);
     let main_before = repo.git(&["rev-parse", "main"]);
-    // Left stale, so that a needless fetch would change it.
-    repo.git(&["update-ref", "refs/remotes/fork-seed/main", &main_before]);
-    let tracking = [
-        "for-each-ref",
-        "--format=%(refname) %(objectname)",
-        "refs/remotes",
-    ];
-    let tracking_before = repo.git(&tracking);
     let pull = from_fork(pull_request(94, "main"), "octocat/codething-mvp");
     let mut told = scenario(pull);
     told.clone_urls = HashMap::from([("octocat/codething-mvp".to_owned(), fork)]);
@@ -1444,14 +1437,46 @@ async fn preserves_an_unrelated_local_branch_and_upstream_that_share_the_fork_he
         ),
         "origin/main"
     );
-    // Node answers the fork's own branch name; the checkout of `main` found by its bare name is
-    // left as it is.
-    assert_eq!(result["branch"], "ortres/pr-94/main");
-    assert_eq!(real(&path_of(&result)), real(&main_worktree));
-    assert_eq!(repo.git(&tracking), tracking_before);
     assert_eq!(git(&main_worktree, &["branch", "--show-current"]), "main");
-    assert_eq!(result["isOnPullRequestHead"], false);
-    assert!(manager.setups.lock().unwrap().is_empty());
+    assert_eq!(result["branch"], "ortres/pr-94/main");
+    let pr_worktree = path_of(&result);
+    assert_ne!(real(&pr_worktree), real(&main_worktree));
+    assert_eq!(git(&pr_worktree, &["rev-parse", "HEAD"]), contributor);
+    assert_eq!(result["isOnPullRequestHead"], true);
+    assert_eq!(manager.setups.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn opens_a_fork_pull_request_in_its_own_worktree_when_another_worktree_holds_patch_1() {
+    let mut repo = Repo::new();
+    repo.with_origin();
+    let fork = repo.bare();
+    repo.git(&["remote", "add", "fork-seed", &fork]);
+    repo.git(&["checkout", "-b", "patch-1"]);
+    repo.commit("patch.txt", "patch\n", "Fork patch");
+    let contributor = repo.git(&["rev-parse", "HEAD"]);
+    repo.git(&["push", "-u", "fork-seed", "patch-1:patch-1"]);
+    repo.git(&["checkout", "-b", "feature/root-work", "main"]);
+    let unrelated = repo.sibling("local-patch-1");
+    repo.git(&["worktree", "add", &unrelated, "patch-1"]);
+    let unrelated_before = repo.git(&["rev-parse", "patch-1"]);
+    let pull = from_fork(pull_request(95, "patch-1"), "octocat/codething-mvp");
+    let mut told = scenario(pull);
+    told.clone_urls = HashMap::from([("octocat/codething-mvp".to_owned(), fork)]);
+    let manager = Manager::new(&repo, told);
+
+    let result = manager
+        .run_thread(&repo, 95, "worktree", Some("thread-pr-fork-patch-1"))
+        .await
+        .unwrap();
+
+    assert_eq!(result["branch"], "ortres/pr-95/patch-1");
+    let pr_worktree = path_of(&result);
+    assert_ne!(real(&pr_worktree), real(&unrelated));
+    assert_eq!(git(&pr_worktree, &["rev-parse", "HEAD"]), contributor);
+    assert_eq!(git(&unrelated, &["branch", "--show-current"]), "patch-1");
+    assert_eq!(git(&unrelated, &["rev-parse", "HEAD"]), unrelated_before);
+    assert_eq!(result["isOnPullRequestHead"], true);
 }
 
 #[tokio::test]

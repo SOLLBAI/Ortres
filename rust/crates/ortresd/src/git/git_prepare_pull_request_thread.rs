@@ -1,4 +1,4 @@
-//! `git.preparePullRequestThread`: the handler of `apps/server/src/ws.ts`, `ensureGit` and the
+﻿//! `git.preparePullRequestThread`: the handler of `apps/server/src/ws.ts`, `ensureGit` and the
 //! checkout lease of `GitWorkflowService.ts`, and `preparePullRequestThread` of `GitManager.ts`.
 //! It makes branches and worktrees in the user's repository: whatever must be left to Node is
 //! left to it before the first write.
@@ -721,20 +721,12 @@ impl Request {
     }
 
     /// Git refuses to move a checked-out branch, so a reused checkout is moved from inside it.
-    async fn reuse_worktree(
-        &self,
-        worktree_path: String,
-        checked_out: &str,
-    ) -> Result<Prepared, Failure> {
+    async fn reuse_worktree(&self, worktree_path: String) -> Result<Prepared, Failure> {
         let prepared = |on_head| Prepared {
             branch: self.local_branch.clone(),
             worktree_path: Some(worktree_path.clone()),
             on_head,
         };
-        // A bare-name match may be an unrelated branch of the user's: left as it is.
-        if checked_out != self.local_branch {
-            return Ok(prepared(false));
-        }
         // Read before the forced fetch, to tell a rewritten head from local commits.
         let upstream_before = self
             .git()
@@ -772,48 +764,33 @@ impl Request {
     }
 
     /// `wrote`: the request can no longer be handed to Node.
-    async fn find_local_head_branch(
-        &self,
-        root: &str,
-        wrote: bool,
-    ) -> Result<Option<LocalRef>, Failure> {
-        let mut names = vec![self.local_branch.as_str()];
-        if self.pull_request.head_ref_name != self.local_branch {
-            names.push(&self.pull_request.head_ref_name);
-        }
-        for name in names {
-            let mut cursor = None::<u64>;
-            loop {
-                let mut payload =
-                    json!({ "cwd": self.input.cwd, "refKind": "local", "query": name });
-                if let Some(cursor) = cursor {
-                    payload["cursor"] = json!(cursor);
-                }
-                let listed = crate::list_refs::answer(self.git().executable(), &payload).await;
-                let Some(Ok(listed)) = listed else {
-                    return Err(match wrote || ortres_fs::collation::alone() {
-                        true => self.not_prepared(),
-                        false => hand_back_because(HandBack::Unsupported),
-                    });
-                };
-                for branch in listed["refs"].as_array().into_iter().flatten() {
-                    if branch["name"] != name {
-                        continue;
-                    }
+    async fn find_local_head_branch(&self, wrote: bool) -> Result<Option<LocalRef>, Failure> {
+        let name = self.local_branch.as_str();
+        let mut cursor = None::<u64>;
+        loop {
+            let mut payload = json!({ "cwd": self.input.cwd, "refKind": "local", "query": name });
+            if let Some(cursor) = cursor {
+                payload["cursor"] = json!(cursor);
+            }
+            let listed = crate::list_refs::answer(self.git().executable(), &payload).await;
+            let Some(Ok(listed)) = listed else {
+                return Err(match wrote || ortres_fs::collation::alone() {
+                    true => self.not_prepared(),
+                    false => hand_back_because(HandBack::Unsupported),
+                });
+            };
+            for branch in listed["refs"].as_array().into_iter().flatten() {
+                if branch["name"] == name {
                     let worktree_path = branch["worktreePath"].as_str();
-                    let elsewhere =
-                        worktree_path.is_some_and(|path| canonicalize_existing_path(path) != root);
-                    if name == self.local_branch || elsewhere {
-                        return Ok(Some(LocalRef {
-                            name: name.to_owned(),
-                            worktree_path: worktree_path.map(str::to_owned),
-                        }));
-                    }
+                    return Ok(Some(LocalRef {
+                        name: name.to_owned(),
+                        worktree_path: worktree_path.map(str::to_owned),
+                    }));
                 }
-                cursor = listed["nextCursor"].as_u64();
-                if cursor.is_none() {
-                    break;
-                }
+            }
+            cursor = listed["nextCursor"].as_u64();
+            if cursor.is_none() {
+                break;
             }
         }
         Ok(None)
@@ -829,7 +806,7 @@ impl Request {
         branch: Option<&LocalRef>,
         root: &str,
     ) -> Result<Option<Prepared>, Failure> {
-        let Some((name, path)) =
+        let Some((_name, path)) =
             branch.and_then(|branch| Some((&branch.name, branch.worktree_path.as_ref()?)))
         else {
             return Ok(None);
@@ -839,7 +816,7 @@ impl Request {
                 Fault::Git(manager_error(OPERATION, &self.input.cwd, CHECKED_OUT_HERE)).into(),
             );
         }
-        self.reuse_worktree(path.clone(), name).await.map(Some)
+        self.reuse_worktree(path.clone()).await.map(Some)
     }
 
     /// `wrote`: the request can no longer be handed to Node.
@@ -1018,12 +995,12 @@ impl Request {
         let local_branches = self.local_branches().await.map_err(Fault::Git)?;
         self.local_branch = worktree_local_branch_name(&self.pull_request, &local_branches);
 
-        let mut existing = self.find_local_head_branch(root, false).await?;
+        let mut existing = self.find_local_head_branch(false).await?;
         self.still_wanted()?;
         self.ensure_project_file_readable(existing.as_ref()).await?;
         if existing.is_none() {
             // That fetched, and a branch made meanwhile must not be forced onto the head.
-            existing = self.find_local_head_branch(root, false).await?;
+            existing = self.find_local_head_branch(false).await?;
             self.still_wanted()?;
             if existing.is_some() {
                 self.ensure_project_file_readable(existing.as_ref()).await?;
@@ -1056,7 +1033,7 @@ impl Request {
         }
 
         self.materialize().await?;
-        let fetched = self.find_local_head_branch(root, true).await?;
+        let fetched = self.find_local_head_branch(true).await?;
         if let Some(prepared) = self.answer_for_checkout(fetched.as_ref(), root).await? {
             return Ok(prepared);
         }
