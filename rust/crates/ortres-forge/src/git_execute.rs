@@ -56,7 +56,7 @@ pub struct GitResult {
 #[derive(Debug, Clone, PartialEq)]
 pub enum GitFailure {
     /// Nothing ran; Node may answer instead.
-    HandBack,
+    Deferred,
     /// A `GitCommandError` JSON (see `crate::git_command_error`).
     Error(Value),
 }
@@ -148,7 +148,7 @@ pub async fn execute_git_watched(
     }
 
     match collected {
-        Collect::SpawnFailed => Err(GitFailure::HandBack),
+        Collect::SpawnFailed => Err(GitFailure::Deferred),
         Collect::TimedOut => Err(GitFailure::Error(timed_out_error(
             run.operation,
             run.cwd,
@@ -197,7 +197,7 @@ fn is_config_locked(failure: &GitFailure) -> bool {
         GitFailure::Error(error) => {
             error.get("reason").and_then(Value::as_str) == Some("config_locked")
         }
-        GitFailure::HandBack => false,
+        GitFailure::Deferred => false,
     }
 }
 
@@ -277,7 +277,7 @@ mod tests {
         );
         match error {
             GitFailure::Error(value) => value,
-            GitFailure::HandBack => Value::Null,
+            GitFailure::Deferred => Value::Null,
         }
     }
 
@@ -416,7 +416,7 @@ mod tests {
         let (_dir, cwd) = make_repo();
         let args = strings(&["status"]);
         let result = execute_git("git-does-not-exist-s11", &GitRun::new("Op.x", &cwd, args)).await;
-        assert_eq!(result, Err(GitFailure::HandBack));
+        assert_eq!(result, Err(GitFailure::Deferred));
     }
 
     #[tokio::test]
@@ -464,10 +464,10 @@ mod tests {
         let mut runs = 0;
         let result = retry_while_config_locked(|| {
             runs += 1;
-            async { Err::<(), GitFailure>(GitFailure::HandBack) }
+            async { Err::<(), GitFailure>(GitFailure::Deferred) }
         })
         .await;
         assert_eq!(runs, 1);
-        assert_eq!(result, Err(GitFailure::HandBack));
+        assert_eq!(result, Err(GitFailure::Deferred));
     }
 }

@@ -55,10 +55,10 @@ async fn run(call: ToolCall, tool: Tool) -> ToolOutcome {
         call.host.threads(),
         call.host.services.source_control.clone(),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     if services.require_settings().is_err() {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     }
     let tools = Issues {
         scope: &call.scope,
@@ -71,7 +71,7 @@ async fn run(call: ToolCall, tool: Tool) -> ToolOutcome {
 
 /// Why a call ends without a result.
 enum Stop {
-    ToNode,
+    DeferredTool,
     /// A declared failure's message.
     Error(String),
 }
@@ -116,7 +116,7 @@ fn refused(message: &str) -> Stop {
 fn name_of(value: &Value) -> Result<String, Stop> {
     let text = value.as_str().filter(|text| !text.is_empty());
     let text = text.filter(|text| js_trim(text) == *text);
-    text.map(str::to_owned).ok_or(Stop::ToNode)
+    text.map(str::to_owned).ok_or(Stop::DeferredTool)
 }
 
 fn optional<T>(
@@ -130,19 +130,22 @@ fn optional<T>(
 fn text_within(value: &Value, max: usize) -> Result<String, Stop> {
     let text = value.as_str();
     let text = text.filter(|text| text.encode_utf16().count() <= max);
-    text.map(str::to_owned).ok_or(Stop::ToNode)
+    text.map(str::to_owned).ok_or(Stop::DeferredTool)
 }
 
 fn names_within(value: &Value, max: usize) -> Result<Vec<String>, Stop> {
     let list = value.as_array().filter(|list| list.len() <= max);
-    list.ok_or(Stop::ToNode)?.iter().map(name_of).collect()
+    list.ok_or(Stop::DeferredTool)?
+        .iter()
+        .map(name_of)
+        .collect()
 }
 
 fn takes_only(arguments: &Map<String, Value>, declared: &[&str]) -> Result<(), Stop> {
     let known = arguments
         .keys()
         .all(|name| declared.contains(&name.as_str()));
-    known.then_some(()).ok_or(Stop::ToNode)
+    known.then_some(()).ok_or(Stop::DeferredTool)
 }
 
 /// `IssueTargetInput`.
@@ -226,7 +229,7 @@ struct Issues<'a, T: ?Sized, O> {
 }
 
 fn encoded(value: &impl Serialize) -> Result<Value, Stop> {
-    serde_json::to_value(value).map_err(|_| Stop::ToNode)
+    serde_json::to_value(value).map_err(|_| Stop::DeferredTool)
 }
 
 /// The members of `value` named in `keys`, in that order. An absent one stays absent.
@@ -258,7 +261,7 @@ where
         };
         match answer {
             Ok(value) => ToolOutcome::Success(value),
-            Err(Stop::ToNode) => ToolOutcome::ToNode,
+            Err(Stop::DeferredTool) => ToolOutcome::DeferredTool,
             Err(Stop::Error(message)) => ToolOutcome::ErrorText(message),
         }
     }
@@ -365,7 +368,7 @@ where
             Some("open") => Ok(IssueListState::Open),
             Some("closed") => Ok(IssueListState::Closed),
             Some("all") => Ok(IssueListState::All),
-            _ => Err(Stop::ToNode),
+            _ => Err(Stop::DeferredTool),
         })?;
         let query = optional(arguments, "query", |value| {
             name_of(value)?;
@@ -375,12 +378,15 @@ where
             let limit = value.as_u64().filter(|limit| (1..=100).contains(limit));
             limit
                 .and_then(|limit| u32::try_from(limit).ok())
-                .ok_or(Stop::ToNode)
+                .ok_or(Stop::DeferredTool)
         })?;
         let cursors = optional(arguments, "cursors", |value| {
-            let entries = value.as_object().ok_or(Stop::ToNode)?;
+            let entries = value.as_object().ok_or(Stop::DeferredTool)?;
             let text = |(key, value): (&String, &Value)| {
-                Ok((key.clone(), value.as_str().ok_or(Stop::ToNode)?.to_owned()))
+                Ok((
+                    key.clone(),
+                    value.as_str().ok_or(Stop::DeferredTool)?.to_owned(),
+                ))
             };
             entries.iter().map(text).collect()
         })?;
@@ -470,7 +476,7 @@ where
         )?;
         let project_id = optional(arguments, "projectId", name_of)?;
         let scope = optional(arguments, "scope", name_of)?;
-        let title = arguments.get("title").ok_or(Stop::ToNode)?;
+        let title = arguments.get("title").ok_or(Stop::DeferredTool)?;
         name_of(title)?;
         let title = text_within(title, 1024)?;
         let body = optional(arguments, "body", |value| text_within(value, 65_536))?;
@@ -507,10 +513,10 @@ where
     async fn comment(&self, arguments: &Map<String, Value>) -> Result<Value, Stop> {
         takes_only(arguments, &["url", "key", "projectId", "body"])?;
         let input = target_input(arguments)?;
-        let body = arguments.get("body").ok_or(Stop::ToNode)?;
+        let body = arguments.get("body").ok_or(Stop::DeferredTool)?;
         let body = text_within(body, 65_536)?;
         if body.is_empty() {
-            return Err(Stop::ToNode);
+            return Err(Stop::DeferredTool);
         }
         self.check(Access::WritesWithCapability).await?;
         let target = self.resolve(input).await?;
@@ -525,7 +531,7 @@ where
     async fn set_state(&self, arguments: &Map<String, Value>) -> Result<Value, Stop> {
         takes_only(arguments, &["url", "key", "projectId", "state"])?;
         let input = target_input(arguments)?;
-        let state = name_of(arguments.get("state").ok_or(Stop::ToNode)?)?;
+        let state = name_of(arguments.get("state").ok_or(Stop::DeferredTool)?)?;
         self.check(Access::WritesWithCapability).await?;
         let target = self.resolve(input).await?;
         let change = IssueSetStateInput {
@@ -567,7 +573,7 @@ where
         };
         let url = target.url.clone().unwrap_or(url);
         let link = LinkThreadIssueInput {
-            thread_id: thread["id"].as_str().ok_or(Stop::ToNode)?.to_owned(),
+            thread_id: thread["id"].as_str().ok_or(Stop::DeferredTool)?.to_owned(),
             project_id: target.project_id.clone(),
             issue: target.link_key(),
             url: url.clone(),
@@ -604,7 +610,7 @@ where
             result.insert("wasLinked".into(), json!(false));
             return Ok(Value::Object(result));
         };
-        let thread_id = thread["id"].as_str().ok_or(Stop::ToNode)?;
+        let thread_id = thread["id"].as_str().ok_or(Stop::DeferredTool)?;
         let service = self.thread_issues();
         let unlinked = checked.limited(service.unlink(thread_id, &key)).await;
         let was_linked = unlinked.map_err(|_| link_failure(&checked))?;
@@ -634,7 +640,7 @@ where
             // Node refuses to encode a link that lacks one.
             (entry.len() == KEYS.len())
                 .then_some(Value::Object(entry))
-                .ok_or(Stop::ToNode)
+                .ok_or(Stop::DeferredTool)
         });
         let issues: Vec<Value> = issues.collect::<Result<_, _>>()?;
         Ok(json!({ "issues": issues }))

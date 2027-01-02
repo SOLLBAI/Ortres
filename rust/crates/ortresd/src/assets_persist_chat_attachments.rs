@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::image_mime::parse_base64_data_url;
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 use crate::payload_signer::base64url_decode;
 
 /// `PROVIDER_SEND_TURN_MAX_ATTACHMENTS` in packages/contracts/src/chatAttachment.ts. The schema
@@ -177,7 +177,7 @@ fn persist_error(message: String) -> Failure {
 }
 
 fn persist(payload: &Value, state_dir: &Path) -> Result<Value, Failure> {
-    let gate = || hand_back_because(HandBack::Gate);
+    let gate = || hand_back_because(Deferred::Gate);
     let input = read_input(payload).ok_or_else(gate)?;
     let planned = plan(&input, &state_dir.join("attachments")).map_err(|message| {
         if alone() {

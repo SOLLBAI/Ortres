@@ -298,7 +298,7 @@ fn lease_node(refused: Arc<AtomicBool>) -> Arc<NodeCalls> {
 fn git_failure(failure: GitFailure) -> CleanupError {
     match failure {
         GitFailure::Error(error) => CleanupError::Git(error),
-        GitFailure::HandBack => CleanupError::Failed("git did not run".into()),
+        GitFailure::Deferred => CleanupError::Failed("git did not run".into()),
     }
 }
 

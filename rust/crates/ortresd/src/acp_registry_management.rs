@@ -43,7 +43,7 @@ use serde_json::{Value, json};
 use crate::acp_registry_catalog::{LeaseTags, NodeLease};
 use crate::acp_registry_host::agent_process_host;
 use crate::db::Store;
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::project::agent_session_importer::native_history::is_native_history_pending;
 use crate::provider::acp_registry_sessions::imported_thread_id;
@@ -212,7 +212,7 @@ fn configuration_refusal(message: impl Into<String>) -> Failure {
 }
 
 pub(crate) fn failure(error: &AcpRegistryOperationError) -> Failure {
-    serde_json::to_value(error).map_or_else(|_| hand_back_because(HandBack::Other), Failure::Fail)
+    serde_json::to_value(error).map_or_else(|_| hand_back_because(Deferred::Other), Failure::Fail)
 }
 
 /// For a change of a session that did not get its turn.
@@ -341,7 +341,7 @@ struct AcpManagement {
 
 impl AcpManagement {
     async fn answer(self, tag: &'static str, payload: Value) -> Result<Value, Failure> {
-        let gate = || hand_back_because(HandBack::Gate);
+        let gate = || hand_back_because(Deferred::Gate);
         let target = read_target(&payload).ok_or_else(gate)?;
         match tag {
             LIST_PROVIDERS => self.list_providers(&target).await,
@@ -374,7 +374,7 @@ impl AcpManagement {
             .await
             .ok()
             .flatten()
-            .ok_or_else(|| hand_back_because(HandBack::Db))
+            .ok_or_else(|| hand_back_because(Deferred::Db))
     }
 
     /// `acpRegistrySessions.project`: its folder.
@@ -394,7 +394,7 @@ impl AcpManagement {
         project["workspaceRoot"]
             .as_str()
             .map(str::to_owned)
-            .ok_or_else(|| hand_back_because(HandBack::Db))
+            .ok_or_else(|| hand_back_because(Deferred::Db))
     }
 
     /// Asks Node, and passes its refusal on.
@@ -414,7 +414,7 @@ impl AcpManagement {
         if let Some(refused) = answer.get_mut("refused") {
             return Err(Failure::Fail(refused.take()));
         }
-        serde_json::from_value(answer).map_err(|_| hand_back_because(HandBack::NodeCall))
+        serde_json::from_value(answer).map_err(|_| hand_back_because(Deferred::NodeCall))
     }
 
     /// `acpRegistrySessions.sessionManager`.
@@ -478,7 +478,7 @@ impl AcpManagement {
         let agent = self.open(target, root).await?;
         let listed = list_acp_registry_providers(&agent.services, &agent.input).await;
         serde_json::to_value(listed.map_err(|error| failure(&error))?)
-            .map_err(|_| hand_back_because(HandBack::Other))
+            .map_err(|_| hand_back_because(Deferred::Other))
     }
 
     /// The listed provider, as `providers/list` names it.

@@ -96,7 +96,7 @@ fn succeeded(outcome: ToolOutcome) -> Value {
     match outcome {
         ToolOutcome::Success(value) => value,
         ToolOutcome::Failure(value) => panic!("refused: {value}"),
-        ToolOutcome::ToNode => panic!("handed to Node"),
+        ToolOutcome::DeferredTool => panic!("handed to Node"),
         _ => panic!("no result"),
     }
 }
@@ -113,7 +113,7 @@ fn refusal(outcome: ToolOutcome) -> (String, String) {
 }
 
 fn hands_back(outcome: ToolOutcome) -> bool {
-    matches!(outcome, ToolOutcome::ToNode)
+    matches!(outcome, ToolOutcome::DeferredTool)
 }
 
 fn read_only_client() -> McpInvocationScope {

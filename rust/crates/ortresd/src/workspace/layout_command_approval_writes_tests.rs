@@ -5,7 +5,7 @@ use std::time::Duration;
 use pretty_assertions::assert_eq;
 
 use super::*;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::owned_tables::testing::{HEAD, TestTables, tables, tables_expecting};
 
 const APPROVALS: &str = "
@@ -207,7 +207,7 @@ async fn a_database_of_a_newer_build_is_left_to_node_unwritten() {
         "projectId": "p",
         "approvals": [{ "kind": "create", "command": "x" }],
     }));
-    assert_eq!(answer.await, Err(hand_back_because(HandBack::Db)));
+    assert_eq!(answer.await, Err(hand_back_because(Deferred::Db)));
     assert_eq!(world.rows(), []);
 }
 

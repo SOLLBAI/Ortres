@@ -16,7 +16,7 @@ use ortres_provider::provider_acp::server_adapter::acp_session_scope::lock;
 use serde_json::{Value, json};
 
 use self::own_chat_gpt::OwnChatGpt;
-use crate::methods::{HandBack, gate, hand_back_because, require_scope};
+use crate::methods::{Deferred, gate, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::peer::rpc::SessionClient;
 use crate::provider::provider_auth_rpc::{self, read_instance};
@@ -139,7 +139,7 @@ impl SignIns {
     ) -> Result<Value, Failure> {
         let payload = json!({ "instanceId": instance_id });
         let instance = node.call(INSTANCE, payload.clone(), CALL_TIMEOUT).await;
-        let instance = instance.map_err(|_| hand_back_because(HandBack::NodeCall))?;
+        let instance = instance.map_err(|_| hand_back_because(Deferred::NodeCall))?;
         if let Some(refused) = instance.get("refused") {
             return Err(Failure::Fail(refused.clone()));
         }
@@ -194,7 +194,7 @@ impl SignIns {
         let instance_id = read_instance(payload).ok_or_else(gate)?;
         match (self.own.service.get(), &client.id) {
             (Some(service), Some(session_id)) => Ok((service, instance_id, session_id.as_str())),
-            _ => Err(hand_back_because(HandBack::Unsupported)),
+            _ => Err(hand_back_because(Deferred::Unsupported)),
         }
     }
 

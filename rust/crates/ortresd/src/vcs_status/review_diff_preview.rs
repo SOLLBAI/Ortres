@@ -593,7 +593,7 @@ impl Reader<'_> {
                 {
                     Ok(Some(base)) => (base.base_ref, base.comparison_ref),
                     Ok(None) | Err(Stop::Failed) => return Some(head()),
-                    Err(Stop::HandBack) => return None,
+                    Err(Stop::Deferred) => return None,
                 }
             }
         };
@@ -792,7 +792,7 @@ impl Reader<'_> {
         let listed = match listed {
             Ok(listed) => listed,
             Err(GitFailure::Error(_)) => return Some(Untracked::Unavailable),
-            Err(GitFailure::HandBack) => return None,
+            Err(GitFailure::Deferred) => return None,
         };
         // ls-files lists a nested repository with a trailing slash; its diff path has none.
         let paths: Vec<&str> = listed

@@ -126,7 +126,7 @@ impl HostPublishGit {
 fn error_of(failure: GitFailure, operation: &str, cwd: &str) -> Value {
     match failure {
         GitFailure::Error(error) => error,
-        GitFailure::HandBack => context_error(operation, cwd, &[], "Failed to spawn Git process."),
+        GitFailure::Deferred => context_error(operation, cwd, &[], "Failed to spawn Git process."),
     }
 }
 

@@ -452,14 +452,14 @@ struct DatabaseData {
 enum ReadFailure {
     /// Node's `SqlError` or `AntigravityDatabaseDecodeError`: the path counts as an error.
     Failed,
-    HandBack,
+    Deferred,
 }
 
 impl From<SqlFailure> for ReadFailure {
     fn from(failure: SqlFailure) -> Self {
         match failure {
             SqlFailure::Query => ReadFailure::Failed,
-            SqlFailure::HandBack => ReadFailure::HandBack,
+            SqlFailure::Deferred => ReadFailure::Deferred,
         }
     }
 }
@@ -487,7 +487,7 @@ fn read_metadata(
             return Err(ReadFailure::Failed);
         };
         let Some(entry) = metadata(blob, step)? else {
-            return Err(ReadFailure::HandBack);
+            return Err(ReadFailure::Deferred);
         };
         entries.push((idx, entry));
     }
@@ -823,7 +823,7 @@ impl Walk<'_> {
         match read_database(path, session_id, mtime_ms(&stat)?) {
             Ok(data) => Some(Ok(data)),
             Err(ReadFailure::Failed) => Some(Err(())),
-            Err(ReadFailure::HandBack) => None,
+            Err(ReadFailure::Deferred) => None,
         }
     }
 

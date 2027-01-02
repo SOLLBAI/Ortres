@@ -59,7 +59,7 @@ pub enum ReadCause {
     /// A stored row Node's decode refuses.
     Rejected,
     /// A stored row, or an order of rows, that this port cannot read, though Node may.
-    HandBack,
+    Deferred,
 }
 
 impl fmt::Display for ReadCause {
@@ -67,7 +67,7 @@ impl fmt::Display for ReadCause {
         match self {
             Self::Sql(cause) => cause.fmt(formatter),
             Self::Rejected => formatter.write_str("A stored payload is invalid."),
-            Self::HandBack => formatter.write_str("A stored payload is not covered by this port."),
+            Self::Deferred => formatter.write_str("A stored payload is not covered by this port."),
         }
     }
 }
@@ -164,7 +164,7 @@ impl From<TurnItemPayload> for ProjectionPayload {
             TurnItemPayload::Item(item) => Self::Row(item),
             TurnItemPayload::ByValue(item) => Self::ByValue(item),
             TurnItemPayload::Rejected => Self::Rejected,
-            TurnItemPayload::HandBack => Self::HandBack,
+            TurnItemPayload::Deferred => Self::Deferred,
         }
     }
 }
@@ -198,11 +198,11 @@ pub fn decode_rows<P: Into<ProjectionPayload>>(
             ProjectionPayload::Rejected => {
                 return Err(ControlReadError::read(thread_id, ReadCause::Rejected));
             }
-            ProjectionPayload::HandBack => handed_back = true,
+            ProjectionPayload::Deferred => handed_back = true,
         }
     }
     if handed_back {
-        return Err(ControlReadError::read(thread_id, ReadCause::HandBack));
+        return Err(ControlReadError::read(thread_id, ReadCause::Deferred));
     }
     Ok(decoded)
 }
@@ -341,7 +341,7 @@ mod tests {
         ));
         assert!(matches!(
             cause(decode_rows("t", &[PLAN, "{"], decode_plan_payload)),
-            ReadCause::HandBack
+            ReadCause::Deferred
         ));
         assert!(matches!(
             cause(decode_rows("t", &["{", "{}"], decode_plan_payload)),
@@ -357,7 +357,7 @@ mod tests {
         ));
         assert!(matches!(
             cause(decode_rows("t", &["{"], decode_thread_row)),
-            ReadCause::HandBack
+            ReadCause::Deferred
         ));
     }
 

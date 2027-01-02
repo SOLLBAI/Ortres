@@ -52,7 +52,7 @@ pub type PromisedTeamCards = Mutex<HashMap<String, PromisedCards>>;
 #[derive(Debug)]
 pub enum Stop {
     /// Node answers the call. Only before the first write.
-    ToNode,
+    DeferredTool,
     Fail(OrchestratorMcpFailure),
 }
 
@@ -164,7 +164,7 @@ async fn workspace<H: TeamHost>(host: &H, project_id: &str) -> Result<Option<Wor
     };
     let Ok(raw) = serde_json::from_str::<Value>(state) else {
         return match serde_json::from_str::<serde::de::IgnoredAny>(state) {
-            Ok(_) => Err(Stop::ToNode),
+            Ok(_) => Err(Stop::DeferredTool),
             Err(_) => Ok(None),
         };
     };
@@ -177,7 +177,7 @@ async fn workspace<H: TeamHost>(host: &H, project_id: &str) -> Result<Option<Wor
     }
     match parse_team_document(Some(state)) {
         Some(doc) => Ok(Some(Workspace { doc, raw, revision })),
-        None => Err(Stop::ToNode),
+        None => Err(Stop::DeferredTool),
     }
 }
 
@@ -733,7 +733,7 @@ async fn issue_mix_up_refusal<H: TeamHost>(
     let project_id = match caller(host, scope).await {
         Ok(Some(caller)) => caller.project_id,
         Ok(None) | Err(Stop::Fail(_)) => return Ok(None),
-        Err(Stop::ToNode) => return Err(Stop::ToNode),
+        Err(Stop::DeferredTool) => return Err(Stop::DeferredTool),
     };
     let references: Vec<_> = tasks
         .iter()
@@ -878,7 +878,7 @@ async fn keyed_queue<H: TeamHost>(
     let checks = match checks.await {
         Ok(checks) => checks,
         Err(Stop::Fail(_)) => Vec::new(),
-        Err(Stop::ToNode) => return Err(Stop::ToNode),
+        Err(Stop::DeferredTool) => return Err(Stop::DeferredTool),
     };
     let refusals: Vec<&str> = checks
         .iter()
@@ -1216,14 +1216,15 @@ async fn rule_read<H: TeamHost>(host: &H, scope: &McpInvocationScope, input: Rul
     }
 }
 
-/// The arguments, decoded as the tool's schema does; `ToNode` where Node would refuse or change
+/// The arguments, decoded as the tool's schema does; `DeferredTool` where Node would refuse or change
 /// them.
 fn decode<T: DeserializeOwned + Checked>(arguments: Map<String, Value>) -> Result<T, Stop> {
     if arguments.values().any(Value::is_null) {
-        return Err(Stop::ToNode);
+        return Err(Stop::DeferredTool);
     }
-    let input: T = serde_json::from_value(Value::Object(arguments)).map_err(|_| Stop::ToNode)?;
-    input.check().then_some(input).ok_or(Stop::ToNode)
+    let input: T =
+        serde_json::from_value(Value::Object(arguments)).map_err(|_| Stop::DeferredTool)?;
+    input.check().then_some(input).ok_or(Stop::DeferredTool)
 }
 
 /// The checks of a tool's schema that its types do not make.
@@ -1787,19 +1788,19 @@ pub async fn run<H: TeamHost>(
             let applying = async |i: WorkflowArguments| apply(h, scope, Workflow::from(i)).await;
             run_as(h, scope, Acts, a, applying).await
         }
-        _ => Err(Stop::ToNode),
+        _ => Err(Stop::DeferredTool),
     };
     match answer {
         Ok(value) => ToolOutcome::Success(value),
         Err(Stop::Fail(failure)) => failure.into(),
-        Err(Stop::ToNode) => ToolOutcome::ToNode,
+        Err(Stop::DeferredTool) => ToolOutcome::DeferredTool,
     }
 }
 
 fn call_tool(tool: &'static str, call: ToolCall) -> BoxFuture<'static, ToolOutcome> {
     async move {
         let Some(host) = ServerTeamHost::of(&call.host) else {
-            return ToolOutcome::ToNode;
+            return ToolOutcome::DeferredTool;
         };
         run(&host, &call.scope, tool, call.arguments).await
     }

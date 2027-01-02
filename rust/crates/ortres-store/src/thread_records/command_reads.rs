@@ -228,7 +228,7 @@ impl RecordsRead<'_> {
             }));
         }
         sort_messages_by_turn_item_order(messages, &items)
-            .ok_or_else(|| ControlReadError::read(self.thread_id, ReadCause::HandBack))
+            .ok_or_else(|| ControlReadError::read(self.thread_id, ReadCause::Deferred))
     }
 }
 

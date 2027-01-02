@@ -154,7 +154,7 @@ impl CommitGit<'_> {
         execute_git(self.git, &run).await.map_err(|error| {
             Stop::from(match error {
                 GitFailure::Error(error) => error,
-                GitFailure::HandBack => context_error(
+                GitFailure::Deferred => context_error(
                     run.operation,
                     self.cwd,
                     &run.args,

@@ -126,7 +126,7 @@ impl SqlCell {
 /// back.
 pub(crate) enum SqlFailure {
     Query,
-    HandBack,
+    Deferred,
 }
 
 impl From<rusqlite::Error> for SqlFailure {
@@ -148,7 +148,7 @@ pub(crate) fn query_rows(
     while let Some(row) = rows.next()? {
         let mut cells = Vec::with_capacity(columns);
         for index in 0..columns {
-            cells.push(SqlCell::read(row.get_ref(index)?).ok_or(SqlFailure::HandBack)?);
+            cells.push(SqlCell::read(row.get_ref(index)?).ok_or(SqlFailure::Deferred)?);
         }
         out.push(cells);
     }
@@ -597,11 +597,11 @@ fn read_opencode_database(
                 timestamp_ms: row[3].number(),
             };
             let record = parse_message(ScanDriver::OpenCode, row[4].text(), &fallback)
-                .ok_or(SqlFailure::HandBack)?;
+                .ok_or(SqlFailure::Deferred)?;
             if let (Some(record), Some(seq)) = (&record, row[5].number()) {
                 #[allow(clippy::cast_precision_loss)]
                 let copy_of = original(&record.session_id, seq, record.timestamp_ms as f64)
-                    .ok_or(SqlFailure::HandBack)?;
+                    .ok_or(SqlFailure::Deferred)?;
                 if !originals.insert(copy_of) {
                     continue;
                 }
@@ -640,7 +640,7 @@ fn read_kilo_database(
             timestamp_ms: row[2].number(),
         };
         let record = parse_message(ScanDriver::Kilo, row[3].text(), &fallback)
-            .ok_or(SqlFailure::HandBack)?;
+            .ok_or(SqlFailure::Deferred)?;
         appender.append(records, record);
     }
     Ok(())
@@ -786,7 +786,7 @@ pub fn read_scan_usage(driver: ScanDriver, root: &str, since_ms: i64) -> Option<
         match read {
             Ok(()) => {}
             Err(SqlFailure::Query) => error = true,
-            Err(SqlFailure::HandBack) => return None,
+            Err(SqlFailure::Deferred) => return None,
         }
         files.push(ScanFile { path, records });
     }

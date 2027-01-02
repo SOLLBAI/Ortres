@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::{Assignment, Credentials, MarketplaceManager, is_plain_key};
 use crate::marketplace::SCOPES;
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 
 pub const MARKETPLACE_INSTALL: &str = "marketplace.install";
 pub const MARKETPLACE_CONFIGURE: &str = "marketplace.configure";
@@ -139,7 +139,7 @@ pub async fn answer(
     manager: &Arc<MarketplaceManager>,
     payload: &Value,
 ) -> Result<Value, Failure> {
-    let (item_id, call) = read(tag, payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let (item_id, call) = read(tag, payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
     let manager = Arc::clone(manager);
     // An interrupted request must not leave the library without its record, so it has its own task.
     let answered = tokio::spawn(async move {

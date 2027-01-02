@@ -31,7 +31,7 @@ use crate::git_worktree_run::{
     reads_project_file,
 };
 use crate::list_refs::{has_project_vcs_config, trim_ascii};
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::nested_defect::{caused_by, defect};
 use crate::pull_request::pull_request_review_guide_service::change_request_head_ref;
 use crate::server_source_control_host::SourceControlGitRemoteBranch;
@@ -793,7 +793,7 @@ impl Request {
                 let Some(Ok(listed)) = listed else {
                     return Err(match wrote || ortres_fs::collation::alone() {
                         true => self.not_prepared(),
-                        false => hand_back_because(HandBack::Unsupported),
+                        false => hand_back_because(Deferred::Unsupported),
                     });
                 };
                 for branch in listed["refs"].as_array().into_iter().flatten() {
@@ -869,7 +869,7 @@ impl Request {
             create_worktree_claimed(self.git().executable(), input, options, &lock, claim)
                 .await
                 .map_err(|cause| match (cause, wrote) {
-                    (GitFailure::HandBack, _) if wrote || ortres_fs::collation::alone() => {
+                    (GitFailure::Deferred, _) if wrote || ortres_fs::collation::alone() => {
                         self.not_prepared()
                     }
                     (cause, _) => crate::vcs_write::failure(cause),
@@ -1010,7 +1010,7 @@ impl Request {
             true => Ok(()),
             // Git did not start, as `parsers_may_differ` never holds without Node.
             false if ortres_fs::collation::alone() => Err(self.not_prepared()),
-            false => Err(hand_back_because(HandBack::Unsupported)),
+            false => Err(hand_back_because(Deferred::Unsupported)),
         }
     }
 
@@ -1115,7 +1115,7 @@ async fn prepare(
                 let error = manager_error(OPERATION, &cwd, NOT_AFTER_WRITES);
                 return Err(Fault::Git(error).into());
             }
-            return Err(hand_back_because(HandBack::Unsupported));
+            return Err(hand_back_because(Deferred::Unsupported));
         }
     }
     let pull_request = handle
@@ -1198,7 +1198,7 @@ async fn run(
     if !ortres_fs::collation::alone()
         && std::env::vars_os().any(|(key, _)| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
     {
-        return Err(hand_back_because(HandBack::Unsupported));
+        return Err(hand_back_because(Deferred::Unsupported));
     }
     let cwd = input.cwd.clone();
     if input.local {

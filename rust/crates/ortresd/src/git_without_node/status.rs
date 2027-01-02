@@ -167,7 +167,7 @@ impl Server {
         let pulled = pull_current_branch_claimed(git, cwd, &claim).await;
         pulled.map(drop).map_err(|failure| match failure {
             GitFailure::Error(error) => crate::git_command_error::message_of(&error),
-            GitFailure::HandBack => "Git could not be started for a pull".to_owned(),
+            GitFailure::Deferred => "Git could not be started for a pull".to_owned(),
         })
     }
 }

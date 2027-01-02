@@ -641,7 +641,7 @@ function renderAriaSnapshotAsYaml(snapshot, options = {}) {
       visitText(node.text || "", depth);
       return;
     }
-    (_a = options.lineToNode) == null ? void 0 : _a.set(lines.length, node);
+    (_a = options.lineDeferredTool) == null ? void 0 : _a.set(lines.length, node);
     const escapedKey = indent(depth) + "- " + yamlEscapeKeyIfNeeded(createKey(node));
     const props = [];
     if (node.url !== void 0)

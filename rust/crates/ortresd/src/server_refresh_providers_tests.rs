@@ -97,10 +97,10 @@ async fn hands_back_only_what_node_did_not_begin() {
         json!({ "instanceId": "codex" }),
     )
     .await;
-    assert_eq!(away, Err(hand_back_because(HandBack::NodeCall)));
+    assert_eq!(away, Err(hand_back_because(Deferred::NodeCall)));
     let dies = test_node::start(|_, _| died());
     let died = refresh(&dies.node, &limits, json!({ "instanceId": "codex" })).await;
-    assert_ne!(died, Err(hand_back_because(HandBack::NodeCall)));
+    assert_ne!(died, Err(hand_back_because(Deferred::NodeCall)));
     assert!(died.is_err());
 
     let error = json!({ "_tag": "ProviderSetupError", "detail": "signed out" });

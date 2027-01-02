@@ -134,10 +134,10 @@ fn decode(tool: Tool, arguments: &Map<String, Value>) -> Option<Input> {
 
 async fn start(call: ToolCall, tool: Tool) -> ToolOutcome {
     let Some(input) = decode(tool, &call.arguments) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let Some(running) = call.host.threads() else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let live = Live {
         store: call.host.services.store.clone(),
@@ -172,7 +172,7 @@ pub async fn call_over<T: ThreadAccessReads + ?Sized>(
     };
     Some(match decode(tool, arguments) {
         Some(input) => run(calls, threads, scope, tool, &input).await,
-        None => ToolOutcome::ToNode,
+        None => ToolOutcome::DeferredTool,
     })
 }
 

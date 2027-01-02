@@ -17,7 +17,7 @@ use serde_json::Value;
 use super::codex_installation::ProviderInstallState;
 use super::provider_auth_rpc::read_instance;
 use super::provider_installation::ProviderInstallation;
-use crate::methods::{HandBack, hand_back_because, setup_failure};
+use crate::methods::{Deferred, hand_back_because, setup_failure};
 use crate::settings_plain::utf16_len;
 
 /// `SetupOperationId`.
@@ -88,7 +88,7 @@ pub fn read_cancel(payload: &Value) -> Option<(String, String)> {
 fn answer(result: Result<ProviderInstallState, ProviderSetupError>) -> Result<Value, Failure> {
     match result {
         Ok(state) => {
-            serde_json::to_value(state).map_err(|_| hand_back_because(HandBack::Unsupported))
+            serde_json::to_value(state).map_err(|_| hand_back_because(Deferred::Unsupported))
         }
         Err(error) => Err(setup_failure(&error)),
     }

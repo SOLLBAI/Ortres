@@ -40,7 +40,7 @@ async fn cancel_remotely<T: TaskThreads>(
     input: TaskCancelInput,
 ) -> Result<Value> {
     let remote = threads.remote_delegation();
-    let remote = remote.ok_or(OrchestratorMcpError::ToNode)?;
+    let remote = remote.ok_or(OrchestratorMcpError::DeferredTool)?;
     let scope = require_thread_scope(caller, "task_cancel")?;
     let tasks = load_tasks(threads, &scope.thread.thread_id, &input.task_id).await?;
     let task = tasks.into_iter().find(|task| {

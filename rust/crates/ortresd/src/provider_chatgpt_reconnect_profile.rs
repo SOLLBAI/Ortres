@@ -13,7 +13,7 @@ use ortres_provider::provider_core::server_adapter_driver::decode_config;
 use serde_json::Value;
 
 use crate::auth_server_secret_store::ServerSecretStore;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::provider::codex_chat_gpt_auth::address::{is_client_id, saved_reconnect_profile};
 use crate::provider::codex_chat_gpt_auth::{ChatGptReconnectProfile, SIGN_IN_TEXT_MAX_LENGTH};
 use crate::provider::codex_managed_token_broker::is_provider_instance_id;
@@ -97,7 +97,7 @@ pub async fn answer(
     secrets_dir: PathBuf,
     managed_policy: bool,
 ) -> Result<Value, Failure> {
-    let unsupported = || hand_back_because(HandBack::Unsupported);
+    let unsupported = || hand_back_because(Deferred::Unsupported);
     // An administrator's policy may leave the driver out; Node words that.
     if managed_policy {
         return Err(unsupported());

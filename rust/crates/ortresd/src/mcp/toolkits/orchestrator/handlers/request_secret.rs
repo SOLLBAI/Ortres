@@ -37,16 +37,16 @@ async fn request(call: ToolCall) -> ToolOutcome {
         RequestSecretInput::decode,
     );
     let (Some(decoded), Some(running)) = (decoded, call.host.threads()) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let secrets_dir = call.host.services.secrets_dir.as_deref();
     let (Some(secrets_dir), Some(host)) = (secrets_dir, SECRETS.get()) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = async {
         // Opening the secret store writes to it, so only after the access check.
         let secrets = secret_requests(&running, host, secrets_dir)
-            .map_err(|_| OrchestratorMcpError::ToNode)?;
+            .map_err(|_| OrchestratorMcpError::DeferredTool)?;
         let (_, parent) = decoded
             .service
             .load_thread_caller(&decoded.scope, "request_secret")

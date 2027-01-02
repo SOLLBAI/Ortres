@@ -315,7 +315,7 @@ enum Outcome<S> {
     /// Node's `null`: the file could not be opened or read.
     Unreadable,
     /// Node must read it.
-    HandBack,
+    Deferred,
 }
 
 /// `readTranscriptRecords`' read loop over `markers` and a line parser with `state`, starting
@@ -337,7 +337,7 @@ fn read_inner<S: Clone>(
     if let Some((position, saved)) = resume_from.filter(|(position, _)| position.resume_offset > 0)
     {
         match guard_matches(&mut file, position) {
-            None => return Outcome::HandBack,
+            None => return Outcome::Deferred,
             Some(true) => {
                 start = position.resume_offset;
                 resumed = true;
@@ -387,11 +387,11 @@ fn read_inner<S: Clone>(
             &line[..]
         };
         if content.len() > STREAMING_THRESHOLD_BYTES {
-            return Outcome::HandBack;
+            return Outcome::Deferred;
         }
         if terminated {
             if parse(content, &mut state, &mut records).is_none() {
-                return Outcome::HandBack;
+                return Outcome::Deferred;
             }
             resume_offset += read as u64;
         } else {
@@ -399,7 +399,7 @@ fn read_inner<S: Clone>(
             // against a copy of the state.
             let mut copy = state.clone();
             if parse(content, &mut copy, &mut tail_records).is_none() {
-                return Outcome::HandBack;
+                return Outcome::Deferred;
             }
             tail_state = Some(copy);
             break;
@@ -446,7 +446,7 @@ pub fn read_transcript_records(
     match read_inner(path, format.usage_markers, (), &parse, resume_from) {
         Outcome::Done(result, (), ()) => Some(Some(result)),
         Outcome::Unreadable => Some(None),
-        Outcome::HandBack => None,
+        Outcome::Deferred => None,
     }
 }
 
@@ -501,7 +501,7 @@ pub fn read_codex_transcript_records(
             state: committed.encode(),
         })),
         Outcome::Unreadable => Some(None),
-        Outcome::HandBack => None,
+        Outcome::Deferred => None,
     }
 }
 
@@ -537,7 +537,7 @@ pub fn read_pi_transcript_records(
     ) {
         Outcome::Done(result, _, state) => Some(Some(PiTranscriptRead { result, state })),
         Outcome::Unreadable => Some(None),
-        Outcome::HandBack => None,
+        Outcome::Deferred => None,
     }
 }
 

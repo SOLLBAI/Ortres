@@ -14,7 +14,7 @@ use crate::{git_branch_run, git_worktree_base_run, git_worktree_run};
 fn answered<T>(method: &str, result: Result<T, GitFailure>) -> Result<T, Value> {
     result.map_err(|failure| match failure {
         GitFailure::Error(error) => error,
-        GitFailure::HandBack => panic!("{method} handed back"),
+        GitFailure::Deferred => panic!("{method} handed back"),
     })
 }
 

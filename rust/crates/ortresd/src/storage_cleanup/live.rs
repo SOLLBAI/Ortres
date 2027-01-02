@@ -218,13 +218,13 @@ pub(super) async fn node_lease(
     Ok(Box::new(Lease(lease)))
 }
 
-/// Fails with `OrtresdDefer` when the sweep and its report are Node's: the database is newer than
+/// Fails with `ServerOperationUnsupportedError` when the sweep and its report are Node's: the database is newer than
 /// this build, or there is no Git or no terminals here to check against.
 pub async fn ensure_ours(tables: &OwnedTables, caller: Caller) -> Result<(), Failure> {
     tables.ensure_owned(caller).await?;
     if GIT.get().is_none() || !crate::terminal_rpc::TERMINALS.are_here() {
-        return Err(Failure::Die(
-            json!({ "_tag": "OrtresdDefer", "reason": "gate" }),
+        return Err(Failure::Fail(
+            json!({ "_tag": "ServerOperationUnsupportedError", "reason": "gate" }),
         ));
     }
     Ok(())
@@ -259,7 +259,7 @@ impl LiveInputs {
     ) -> Result<T, CleanupError> {
         result.await.map_err(|error| match error {
             GitFailure::Error(error) => CleanupError::Git(error),
-            GitFailure::HandBack => failed("Failed to spawn Git process."),
+            GitFailure::Deferred => failed("Failed to spawn Git process."),
         })
     }
 }

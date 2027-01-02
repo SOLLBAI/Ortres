@@ -20,10 +20,10 @@ async fn search(call: ToolCall) -> ToolOutcome {
         .filter(|query| query.encode_utf16().count() <= MAX_QUERY_LENGTH)
         .filter(|_| call.takes_only(&["query"]))
     else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let Some(tools) = tool_listing::advertised().await else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let session = match require_thread_scope(&call.scope, "This tool") {
         Ok(caller) => &caller.thread.provider_session_id,

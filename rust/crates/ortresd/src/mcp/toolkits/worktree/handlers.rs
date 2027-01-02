@@ -36,7 +36,7 @@ enum Tool {
 
 async fn answer(tool: Tool, call: ToolCall) -> ToolOutcome {
     let Some(running) = call.host.threads() else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let tools = WorktreeTools {
         threads: running.runtime.threads.as_ref(),
@@ -55,7 +55,7 @@ async fn answer(tool: Tool, call: ToolCall) -> ToolOutcome {
 fn outcome(result: Result<Value, WorktreeToolError>) -> ToolOutcome {
     let failure = match result {
         Ok(value) => return ToolOutcome::Success(value),
-        Err(WorktreeToolError::ToNode) => return ToolOutcome::ToNode,
+        Err(WorktreeToolError::DeferredTool) => return ToolOutcome::DeferredTool,
         Err(WorktreeToolError::Failure(failure)) => serde_json::to_value(failure),
         Err(WorktreeToolError::Refused(failure)) => serde_json::to_value(failure),
     };
@@ -79,7 +79,7 @@ pub enum WorktreeToolError {
     Failure(WorktreeMcpFailure),
     Refused(OrchestratorMcpFailure),
     /// Only before the first write.
-    ToNode,
+    DeferredTool,
 }
 
 impl From<WorktreeMcpFailure> for WorktreeToolError {
@@ -98,7 +98,7 @@ impl From<WorktreeMcpError> for WorktreeToolError {
     fn from(error: WorktreeMcpError) -> Self {
         match error {
             WorktreeMcpError::Failure(failure) => Self::Failure(failure),
-            WorktreeMcpError::ToNode => Self::ToNode,
+            WorktreeMcpError::DeferredTool => Self::DeferredTool,
         }
     }
 }
@@ -189,7 +189,7 @@ pub async fn t3_worktree_list(
     });
     let decoded = decode_list(arguments).filter(|_| here && takes_only(arguments, &LIST_ARGUMENTS));
     let Some((thread_id, refs)) = decoded else {
-        return Err(WorktreeToolError::ToNode);
+        return Err(WorktreeToolError::DeferredTool);
     };
     if !scope.capabilities.contains(&McpCapability::Worktree) {
         return Err(OrchestratorMcpFailure {
@@ -226,7 +226,7 @@ pub async fn t3_worktree_list(
         .await;
     listed.map_err(|error| match error {
         ListRefsError::Failed(_) => unavailable().into(),
-        ListRefsError::ToNode => WorktreeToolError::ToNode,
+        ListRefsError::DeferredTool => WorktreeToolError::DeferredTool,
     })
 }
 
@@ -238,7 +238,7 @@ pub async fn t3_worktree_handoff(
     let input = WorktreeMcpHandoffInput::decode(arguments)
         .filter(|_| takes_only(arguments, &HANDOFF_ARGUMENTS));
     let Some(input) = input else {
-        return Err(WorktreeToolError::ToNode);
+        return Err(WorktreeToolError::DeferredTool);
     };
     check_here(&Access::ActsAsCaller, scope, tools.threads).await?;
     encoded(tools.service.handoff(scope, input).await?)
@@ -250,7 +250,7 @@ pub async fn t3_worktree_status(
     arguments: &Map<String, Value>,
 ) -> Result<Value, WorktreeToolError> {
     if !takes_only(arguments, &[]) {
-        return Err(WorktreeToolError::ToNode);
+        return Err(WorktreeToolError::DeferredTool);
     }
     check_here(&Access::ReadsAsCaller, scope, tools.threads).await?;
     encoded(tools.service.status(scope).await?)

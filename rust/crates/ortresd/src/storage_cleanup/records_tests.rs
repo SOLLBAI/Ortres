@@ -87,7 +87,7 @@ impl StorageCleanupInputs for Fake {
                 .await
                 .map_err(|failure| match failure {
                     GitFailure::Error(error) => CleanupError::Git(error),
-                    GitFailure::HandBack => CleanupError::Failed("git did not run".into()),
+                    GitFailure::Deferred => CleanupError::Failed("git did not run".into()),
                 })
         })
     }

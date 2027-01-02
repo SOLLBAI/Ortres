@@ -366,7 +366,7 @@ fn run_git(cwd: &str, args: Vec<String>) -> BoxFuture<'static, Result<(), Value>
         match execute_git("git", &run).await {
             Ok(_) => Ok(()),
             Err(GitFailure::Error(error)) => Err(error),
-            Err(GitFailure::HandBack) => Err(Value::Null),
+            Err(GitFailure::Deferred) => Err(Value::Null),
         }
     })
 }

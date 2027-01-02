@@ -13,7 +13,7 @@ use crate::assets::attachment_upload::{
     delete_pending_attachment, parse_thread_segment_from_attachment_id,
     resolve_attachment_path_by_id,
 };
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 
 const ATTACHMENT_ID_MAX_LENGTH: usize = 256;
 
@@ -37,7 +37,7 @@ fn is_valid_id(id: &str) -> bool {
 /// told of.
 pub async fn answer(payload: &Value, state_dir: PathBuf) -> Result<Value, Failure> {
     if !is_valid_input(payload) {
-        return Err(hand_back_because(HandBack::Gate));
+        return Err(hand_back_because(Deferred::Gate));
     }
     let attachment_id = payload["attachmentId"].as_str().unwrap_or_default();
     if parse_thread_segment_from_attachment_id(attachment_id).as_deref() != Some("pending") {
@@ -159,7 +159,7 @@ mod tests {
         std::fs::write(&outside, b"outside").unwrap();
         assert_eq!(
             delete(&state_dir, &format!("../pending-{UUID}")).await,
-            Err(hand_back_because(HandBack::Gate))
+            Err(hand_back_because(Deferred::Gate))
         );
         assert!(outside.exists());
     }

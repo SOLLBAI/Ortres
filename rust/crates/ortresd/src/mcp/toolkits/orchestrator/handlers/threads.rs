@@ -90,7 +90,7 @@ pub(super) fn outcome(result: Result<Value>) -> ToolOutcome {
             tracing::error!(%defect, "orchestrator-mcp.tool-failed");
             ToolOutcome::Defect
         }
-        Err(OrchestratorMcpError::ToNode) => ToolOutcome::ToNode,
+        Err(OrchestratorMcpError::DeferredTool) => ToolOutcome::DeferredTool,
     }
 }
 
@@ -128,7 +128,7 @@ async fn capabilities(call: ToolCall) -> ToolOutcome {
         &["search"],
         CapabilitiesInput::decode,
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = call.service.capabilities(&call.scope, call.input.clone());
     checked(&call, Access::Reads, run).await
@@ -147,7 +147,7 @@ async fn list(call: ToolCall) -> ToolOutcome {
         "limit",
     ];
     let Some(call) = decoded(&call, "t3_thread_list", &declared, ThreadListInput::decode) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = call.service.list_threads(&call.scope, call.input.clone());
     checked(&call, Access::Reads, run).await
@@ -166,7 +166,7 @@ async fn read(call: ToolCall) -> ToolOutcome {
         "maxCharsPerItem",
     ];
     let Some(call) = decoded(&call, "t3_thread_read", &declared, ThreadReadInput::decode) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = call
         .service
@@ -183,7 +183,7 @@ async fn wait(call: ToolCall) -> ToolOutcome {
         "untilOutput",
     ];
     let Some(call) = decoded(&call, "t3_thread_wait", &declared, ThreadWaitInput::decode) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = call
         .service
@@ -224,7 +224,7 @@ async fn send(call: ToolCall) -> ToolOutcome {
         "clientRequestId",
     ];
     let Some(call) = decoded(&call, "t3_thread_send", &declared, ThreadSendInput::decode) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let thread_id = call.input.thread_id.clone();
     let named = [Some(thread_id.as_str())];
@@ -235,7 +235,9 @@ async fn send(call: ToolCall) -> ToolOutcome {
             Some(&call.team),
             &thread_id,
         );
-        let refusal = refusal.await.map_err(|_| OrchestratorMcpError::ToNode)?;
+        let refusal = refusal
+            .await
+            .map_err(|_| OrchestratorMcpError::DeferredTool)?;
         if let Some(message) = refusal {
             return Err(OrchestratorMcpError::Failure(OrchestratorMcpFailure {
                 code: "invalid_request",
@@ -257,7 +259,7 @@ async fn interrupt(call: ToolCall) -> ToolOutcome {
         &declared,
         ThreadInterruptInput::decode,
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let named = [Some(call.input.thread_id.as_str())];
     let run = call
@@ -274,7 +276,7 @@ async fn create(call: ToolCall) -> ToolOutcome {
         &declared,
         CreateThreadsInput::decode,
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = call.service.create_threads(&call.scope, call.input.clone());
     checked(&call, Access::ActsAsCaller, run).await

@@ -9,7 +9,7 @@ use futures::FutureExt as _;
 use ortres_protocol::{Failure, Router};
 use serde_json::{Value, json};
 
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::server_providers::{ProviderList, compose, compose_for_cwd};
 use crate::settings_plain::{provider_instance_id, trimmed_non_empty};
@@ -72,7 +72,7 @@ impl UsageLimits for HostLimits {
 /// Hands back only what Node did not begin: a second refresh could open agent sessions again.
 fn failed(error: &NodeCallError, begun: bool) -> Failure {
     match error {
-        NodeCallError::NotConnected if !begun => hand_back_because(HandBack::NodeCall),
+        NodeCallError::NotConnected if !begun => hand_back_because(Deferred::NodeCall),
         _ => Failure::Die(json!("The providers could not be refreshed")),
     }
 }

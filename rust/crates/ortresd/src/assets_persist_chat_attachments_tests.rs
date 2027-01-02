@@ -65,7 +65,7 @@ async fn answers_the_recorded_cases_like_node() {
             answered += 1;
         } else {
             // Node says what is wrong, so nothing may be written first.
-            assert_eq!(result, Err(hand_back_because(HandBack::Gate)), "{name}");
+            assert_eq!(result, Err(hand_back_because(Deferred::Gate)), "{name}");
             assert_eq!(listing(&state_dir), Vec::<String>::new(), "{name}");
             handed_back += 1;
         }
@@ -95,7 +95,7 @@ async fn one_refused_attachment_writes_none() {
     let mut wrong = image("b.png");
     wrong["sizeBytes"] = json!(4);
     let result = answer(payload(vec![image("a.png"), wrong]), state_dir.clone()).await;
-    assert_eq!(result, Err(hand_back_because(HandBack::Gate)));
+    assert_eq!(result, Err(hand_back_because(Deferred::Gate)));
     assert_eq!(listing(&state_dir), Vec::<String>::new());
 }
 

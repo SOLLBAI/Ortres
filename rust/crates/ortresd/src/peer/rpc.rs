@@ -37,7 +37,7 @@ use super::peer_thread_relay::{self, PeerLinkThreadInput, PeerReadFailure, PeerT
 use crate::auth::environment_auth::mcp_client_scopes;
 use crate::auth::pairing_grant_store::AuthMcpClientAccess;
 use crate::auth_server_secret_store::ServerSecretStore;
-use crate::methods::{HandBack, gate, hand_back_because, is_untrimmed, require_scope};
+use crate::methods::{Deferred, gate, hand_back_because, is_untrimmed, require_scope};
 use crate::node_dispatch;
 use crate::owned_tables::{OwnedTables, now_millis};
 use crate::source_control::source_control_services::settings_file;
@@ -202,7 +202,7 @@ fn link_failure(error: PeerLinkError) -> Failure {
 fn read_failure(error: PeerReadFailure) -> Failure {
     match error {
         PeerReadFailure::Read(error) => Failure::Fail(error.encode()),
-        PeerReadFailure::Shape => hand_back_because(HandBack::Unsupported),
+        PeerReadFailure::Shape => hand_back_because(Deferred::Unsupported),
     }
 }
 
@@ -504,7 +504,7 @@ async fn start(
 }
 
 /// Takes the links over from Node, which asks once per start; `without_node` does where there is no
-/// Node. Fails with `OrtresdDefer`, and Node keeps them, when the database is not this build's.
+/// Node. Fails with `ServerOperationUnsupportedError`, and Node keeps them, when the database is not this build's.
 pub async fn activate(
     tables: &OwnedTables,
     node: &Arc<NodeCalls>,
@@ -518,7 +518,7 @@ fn owner() -> Result<Arc<PeerRpc>, Failure> {
     OWNER
         .get()
         .cloned()
-        .ok_or_else(|| hand_back_because(HandBack::Db))
+        .ok_or_else(|| hand_back_because(Deferred::Db))
 }
 
 /// The owner's services for this process's own callers. `None` until Node handed the links over.

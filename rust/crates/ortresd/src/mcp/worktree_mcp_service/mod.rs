@@ -49,7 +49,7 @@ pub struct WorktreeMcpFailure {
 pub enum WorktreeMcpError {
     Failure(WorktreeMcpFailure),
     /// Only before the first write: Node answers the whole call.
-    ToNode,
+    DeferredTool,
 }
 
 impl From<WorktreeMcpFailure> for WorktreeMcpError {
@@ -62,7 +62,7 @@ impl From<WorktreeMcpFailure> for WorktreeMcpError {
 /// does again, does not count.
 fn git_failed(prefix: &str, message: String) -> WorktreeMcpError {
     if is_hand_back(&message) {
-        WorktreeMcpError::ToNode
+        WorktreeMcpError::DeferredTool
     } else {
         operation_failed(prefix, message).into()
     }
@@ -373,7 +373,7 @@ impl WorktreeMcpService {
         refs.insert("cwd".to_owned(), json!(cwd));
         match self.deps.git.list_refs(Value::Object(refs)).await {
             Some(result) => result.map_err(ListRefsError::Failed),
-            None => Err(ListRefsError::ToNode),
+            None => Err(ListRefsError::DeferredTool),
         }
     }
 
@@ -495,7 +495,7 @@ impl WorktreeMcpService {
         if local_branch_names.contains(&input.branch) {
             let checkout = self.deps.git.checkout_of(project_cwd, &input.branch).await;
             let Some(checkout) = checkout else {
-                return Err(WorktreeMcpError::ToNode);
+                return Err(WorktreeMcpError::DeferredTool);
             };
             let checked_out = checkout.as_ref().map_or_else(String::new, |path| {
                 format!(" and is checked out at '{path}'")
@@ -846,5 +846,5 @@ pub enum ListRefsError {
     /// Git or the file system failed; the tool answers `unavailable`.
     Failed(String),
     /// A read only: Node answers it.
-    ToNode,
+    DeferredTool,
 }

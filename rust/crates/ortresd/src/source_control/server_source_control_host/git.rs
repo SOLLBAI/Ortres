@@ -195,7 +195,7 @@ fn strings(values: &[&str]) -> Vec<String> {
 fn failure(failure: GitFailure, operation: &str, cwd: &str, args: &[String]) -> Value {
     match failure {
         GitFailure::Error(error) => error,
-        GitFailure::HandBack => context_error(operation, cwd, args, "Failed to spawn Git process."),
+        GitFailure::Deferred => context_error(operation, cwd, args, "Failed to spawn Git process."),
     }
 }
 

@@ -23,7 +23,7 @@ use crate::mcp_apps::mcp_app_model_context::{
 use crate::mcp_apps::mcp_app_requests::{self, McpAppRequests};
 use crate::mcp_apps::mcp_app_rpc as apps;
 use crate::mcp_apps::mcp_sign_in::McpSignIn;
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::peer::peer_mcp_client::tokio_sleep;
 use crate::rpc_scopes::required_scope;
 use crate::secrets::secret_host::{SECRETS, SecretHost};
@@ -185,13 +185,13 @@ async fn answer_secret(
     let input = secret_rpc::read_answer(payload).ok_or_else(|| invalid(ANSWER_SECRET))?;
     let host = SECRETS
         .get()
-        .ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+        .ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
     // Without the settings of now, a reference would read as one that no provider knows.
     if matches!(input.answer, SecretRequestAnswer::Reference(_)) && !host.reads_settings() {
-        return Err(hand_back_because(HandBack::Unsupported));
+        return Err(hand_back_because(Deferred::Unsupported));
     }
     let requests = secret_requests(&threads, host, secrets_dir)
-        .map_err(|_| hand_back_because(HandBack::Io))?;
+        .map_err(|_| hand_back_because(Deferred::Io))?;
     // Its own task: an answer that is stored is also recorded when the client goes away.
     let answered = tokio::spawn(async move { secret_rpc::answer_request(&*requests, input).await });
     let failed = |error: tokio::task::JoinError| Failure::Die(json!(error.to_string()));
@@ -207,7 +207,7 @@ async fn accept_url_auth(threads: &RunningThreads, payload: &Value) -> Result<Va
     }
     match acp_registry_answers::accept_url_authentication(&input).await {
         Some(accepted) => Ok(json!({ "accepted": accepted })),
-        None => Err(hand_back_because(HandBack::Unsupported)),
+        None => Err(hand_back_because(Deferred::Unsupported)),
     }
 }
 

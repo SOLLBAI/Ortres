@@ -502,7 +502,7 @@ impl OrchestratorMcpService {
     }
 
     /// `resolveTargetRechecking`: looks at the instance once more before refusing. With
-    /// `may_hand_to_node`, a refusal that only a workspace scan could overturn is `ToNode`.
+    /// `may_hand_to_node`, a refusal that only a workspace scan could overturn is `DeferredTool`.
     pub async fn resolve_target_rechecking(
         &self,
         input: ResolveTarget<'_>,
@@ -539,7 +539,7 @@ impl OrchestratorMcpService {
         if let Some(cwd) = cwd {
             match self.scan_workspace(instance_id, cwd).await {
                 Some(scanned) => providers = scanned,
-                None if may_hand_to_node => return Err(OrchestratorMcpError::ToNode),
+                None if may_hand_to_node => return Err(OrchestratorMcpError::DeferredTool),
                 None => {}
             }
         }

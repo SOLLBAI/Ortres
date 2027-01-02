@@ -887,7 +887,7 @@ mod tests {
             let payload = case["payload"].as_str().unwrap();
             let got = decode(payload);
             if HANDED_BACK.iter().any(|(case, _)| *case == name) {
-                assert_eq!(got, ProjectionPayload::HandBack, "case {name}");
+                assert_eq!(got, ProjectionPayload::Deferred, "case {name}");
                 handed_back += 1;
                 continue;
             }

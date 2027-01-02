@@ -124,7 +124,7 @@ async fn leaves_a_browser_that_said_why_it_stopped_to_node() {
         page.clone(),
     )
     .await;
-    assert!(matches!(outcome, ToolOutcome::ToNode));
+    assert!(matches!(outcome, ToolOutcome::DeferredTool));
     let outcome = previewed("full-access", failure(None), page).await;
     assert_eq!(
         error_text(outcome),
@@ -227,14 +227,14 @@ async fn leaves_what_node_would_refuse_to_node() {
         json!({ "html": "a", "title": "X", "height": 1, "environmentId": "other" }),
     ] {
         let outcome = rendered(&home, "full-access", arguments).await;
-        assert!(matches!(outcome, ToolOutcome::ToNode));
+        assert!(matches!(outcome, ToolOutcome::DeferredTool));
     }
     for arguments in [
         json!({ "html": "a", "appearance": "auto" }),
         json!({ "html": "a", "width": "400" }),
     ] {
         let outcome = previewed("full-access", FakeChrome::default(), arguments).await;
-        assert!(matches!(outcome, ToolOutcome::ToNode));
+        assert!(matches!(outcome, ToolOutcome::DeferredTool));
     }
     assert!(home.stored().is_empty());
 }

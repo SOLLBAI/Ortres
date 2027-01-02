@@ -37,7 +37,7 @@ use crate::git_stacked_pull_request::{Asker, HeadOf, OpenedPullRequest, PullRequ
 use crate::git_stacked_push::{Details, Pushed, StackedGit};
 use crate::git_switch_ref_run::create_and_switch_ref_locked;
 use crate::git_without_node::refusals::BUSY;
-use crate::methods::{HandBack, hand_back_because, is_untrimmed, require_scope};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed, require_scope};
 use crate::project::project_clone_git::environment;
 use crate::server_source_control_provider::SourceControlProviderError;
 use crate::source_control::server_source_control_host::git::{
@@ -236,12 +236,12 @@ pub fn mount(
     router.stream(GIT_RUN_STACKED_ACTION, move |payload, _| {
         let started = require_scope(&scopes, "source-control:write").and_then(|()| {
             let input = ActionInput::read(&payload);
-            let input = input.ok_or_else(|| hand_back_because(HandBack::Gate))?;
+            let input = input.ok_or_else(|| hand_back_because(Deferred::Gate))?;
             if input.reads_the_thread() {
                 require_scope(&scopes, "orchestration:read")?;
             }
             let git = (*git).clone();
-            let git = git.ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+            let git = git.ok_or_else(|| hand_back_because(Deferred::NoGit))?;
             Ok(stream(services.clone(), vcs.clone(), git, input))
         });
         started.unwrap_or_else(|failure| stream::once(async { Err(failure) }).boxed())
@@ -286,7 +286,7 @@ async fn run(
         if input.kind == Kind::Commit {
             return Ok(None);
         }
-        let services = services.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+        let services = services.ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
         Published::plan(&services, vcs, &git, input.kind, &input.cwd)
             .await
             .map(Some)
@@ -458,7 +458,7 @@ impl StepError {
     pub fn of_git(failure: GitFailure, operation: &str, cwd: &str) -> Self {
         Self::from(match failure {
             GitFailure::Error(error) => error,
-            GitFailure::HandBack => spawn_failed(operation, cwd, &[]),
+            GitFailure::Deferred => spawn_failed(operation, cwd, &[]),
         })
     }
 }
@@ -808,7 +808,7 @@ impl Action {
         self.vcs.status_caches().forget_refs(cwd);
         made.map_err(|failure| match failure {
             GitFailure::Error(error) => Stop::from(error),
-            GitFailure::HandBack => Stop::from(context_error(CREATE_REF, cwd, &[], LOCK_REFUSED)),
+            GitFailure::Deferred => Stop::from(context_error(CREATE_REF, cwd, &[], LOCK_REFUSED)),
         })?;
         Ok((name, suggestion))
     }

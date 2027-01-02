@@ -158,7 +158,7 @@ async fn links(call: ToolCall) -> ToolOutcome {
         decoded(&call, "t3_environment_links", &[], |_| Some(())),
         owned(),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = async {
         list_links(call.service.threads.as_ref(), &peers, &call.scope)
@@ -181,7 +181,7 @@ async fn link(call: ToolCall) -> ToolOutcome {
         decoded(&call, "t3_environment_link", &declared, decode_link),
         owned(),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = async {
         request_link(requests, &call.scope, call.input.clone())
@@ -200,7 +200,7 @@ async fn unlink(call: ToolCall) -> ToolOutcome {
         decoded(&call, "t3_environment_unlink", &["environmentId"], decode),
         owned(),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = async { forget(peers, call.input.clone()).await.map_err(Into::into) };
     checked(&call, WRITES, run).await

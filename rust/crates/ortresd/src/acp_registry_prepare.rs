@@ -21,7 +21,7 @@ use tokio::sync::watch;
 
 use super::install::{Installer, Stop, install_failed};
 use super::{ACQUIRE_TIMEOUT, AcpRegistryCatalog, CALL_TIMEOUT, RENEW_EVERY, now_ms};
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::node_calls::NodeCalls;
 use crate::vcs_write::Held;
 
@@ -41,7 +41,7 @@ impl Drop for StopOnDrop {
 impl AcpRegistryCatalog {
     pub async fn prepare(&self, node: &Arc<NodeCalls>, payload: &Value) -> Result<Value, Failure> {
         let environment = crate::usage_instances::node_environment()
-            .ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+            .ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
         self.prepare_in(node, payload, environment.into_iter().collect())
             .await
     }
@@ -55,9 +55,9 @@ impl AcpRegistryCatalog {
         let agent_id = payload["agentId"].as_str().unwrap_or_default();
         // The id becomes a path.
         if !is_bounded_agent_id(agent_id) {
-            return Err(hand_back_because(HandBack::Gate));
+            return Err(hand_back_because(Deferred::Gate));
         }
-        let unsupported = || hand_back_because(HandBack::Unsupported);
+        let unsupported = || hand_back_because(Deferred::Unsupported);
         let refused = |reason: &str, detail: String| {
             let reason = reason.to_owned();
             failure(&AcpRegistryError { reason, detail })
@@ -69,7 +69,7 @@ impl AcpRegistryCatalog {
         let host = self
             .host(node, &index)
             .await
-            .ok_or_else(|| hand_back_because(HandBack::NodeCall))?;
+            .ok_or_else(|| hand_back_because(Deferred::NodeCall))?;
         let platform_target =
             resolve_acp_registry_platform_target(&host.platform, &host.architecture);
         let agent = index
@@ -116,7 +116,7 @@ impl AcpRegistryCatalog {
         tokio::spawn(async move {
             let lease = PrepareLease::acquire(&node, &agent.id, held, stopping, &stop)
                 .await
-                .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+                .ok_or_else(|| hand_back_because(Deferred::Lease))?;
             let installed = installer.install(&agent, &distribution).await;
             let stopped = stop.is_stopped();
             let reserved =

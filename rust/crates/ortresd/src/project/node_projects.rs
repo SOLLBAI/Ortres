@@ -35,7 +35,7 @@ use super::scratch_thread_promotion_rpc;
 use crate::db::Store;
 use crate::git_command_error::context_error;
 use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::node_calls::NodeCalls;
 use crate::node_dispatch::{NodeRefusal, dispatch, ready};
 use crate::scheduled_tasks::host::SCHEDULED_TASKS;
@@ -216,7 +216,7 @@ impl ProjectRepositoryGit for ServerGit {
                 .await
                 .map_err(|failure| match failure {
                     GitFailure::Error(error) => error,
-                    GitFailure::HandBack => context_error(
+                    GitFailure::Deferred => context_error(
                         run.operation,
                         run.cwd,
                         &run.args,
@@ -359,11 +359,11 @@ impl NodeProjectFolders {
     fn folders_of(&self, sources: &Sources) -> Result<Arc<ManagedProjectFolders>, Failure> {
         let git = sources.git.as_deref();
         let git = git.map(str::to_owned);
-        let git = git.ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+        let git = git.ok_or_else(|| hand_back_because(Deferred::NoGit))?;
         let base_dir = Path::new(&sources.state_dir)
             .parent()
             .and_then(Path::to_str);
-        let base_dir = base_dir.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+        let base_dir = base_dir.ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
         let folders = self.folders.get_or_init(|| {
             Arc::new(make(ManagedProjectFoldersDeps {
                 base_dir: base_dir.to_owned(),
@@ -429,7 +429,7 @@ pub async fn create_from_thread(
     // A read that failed happened before the first command, so Node can still answer.
     match promotion.promote(&thread_id).await {
         Err(error) if error.reason.starts_with("Could not read") => {
-            Err(hand_back_because(HandBack::Db))
+            Err(hand_back_because(Deferred::Db))
         }
         promoted => scratch_thread_promotion_rpc::answer(promoted),
     }

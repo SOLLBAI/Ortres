@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::secret_check::{SecretSourceCheckResult, read_fresh};
 use super::secret_request_rpc::read_reference;
 use crate::forge::secret_provider_onepassword::server_driver as one_password;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::node_calls::NodeCalls;
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::process_runner;
@@ -78,16 +78,16 @@ impl SecretHost {
     /// `SecretCheck.check`. Node does it again when it cannot be told of the secret: a check can
     /// be repeated.
     pub async fn check(&self, payload: &Value) -> Result<Value, Failure> {
-        let reference = check_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+        let reference = check_input(payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
         if !self.reads_settings() {
-            return Err(hand_back_because(HandBack::Unsupported));
+            return Err(hand_back_because(Deferred::Unsupported));
         }
         let result = match read_fresh(&self.resolver, &reference).await {
             Err(failed) => failed,
             Ok(value) => {
                 let applied = json!({ "reference": wire(&reference), "value": value });
                 let applied = self.node.call(APPLY, applied, APPLY_TIMEOUT).await;
-                applied.map_err(|_| hand_back_because(HandBack::NodeCall))?;
+                applied.map_err(|_| hand_back_because(Deferred::NodeCall))?;
                 SecretSourceCheckResult::Resolved
             }
         };
@@ -136,7 +136,7 @@ pub async fn check_for_client(
     host: Option<Arc<SecretHost>>,
     payload: &Value,
 ) -> Result<Value, Failure> {
-    let host = host.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+    let host = host.ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
     host.check(payload).await
 }
 

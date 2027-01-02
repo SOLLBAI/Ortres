@@ -20,7 +20,7 @@ use super::agent_session_scanner::files::{Folders, ScannerFolders, temporary_dir
 use super::project_service::ServerSettingsService;
 use crate::agent_sessions::{self, SettingsSource};
 use crate::db::Store;
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::orchestrator_host_ports::settings::NodeSettings;
 use crate::orchestrator_runtime::run::{self, RunningThreads};
@@ -66,7 +66,7 @@ async fn blocking<T: Send + 'static>(
 
 impl Sessions {
     fn new_scanner(&self, threads: &RunningThreads) -> Result<SessionScanner, Failure> {
-        let unsupported = || hand_back_because(HandBack::Unsupported);
+        let unsupported = || hand_back_because(Deferred::Unsupported);
         // `settings.json` is in the state directory, which is in the base directory.
         let base_dir = self.settings.path.ancestors().nth(2);
         let base_dir = base_dir.and_then(Path::to_str).ok_or_else(unsupported)?;
@@ -87,7 +87,7 @@ impl Sessions {
 
     /// The scanner, and the threads it finds sessions for. Node keeps both while it runs them.
     async fn running(&self) -> Result<(Arc<RunningThreads>, SessionScanner), Failure> {
-        let threads = run::running().map_err(|_| hand_back_because(HandBack::Gate))?;
+        let threads = run::running().map_err(|_| hand_back_because(Deferred::Gate))?;
         let scanner = if let Some(scanner) = SCANNER.get() {
             scanner.clone()
         } else {
@@ -96,7 +96,7 @@ impl Sessions {
         };
         let finds = scanner.finds_every_home().await;
         if !finds.map_err(|error| scan_failure(&error))? {
-            return Err(hand_back_because(HandBack::Unsupported));
+            return Err(hand_back_because(Deferred::Unsupported));
         }
         Ok((threads, scanner))
     }
@@ -110,11 +110,11 @@ impl Sessions {
         }
         let (_, scanner) = self.running().await?;
         let found = scanner.scan().await.map_err(|error| scan_failure(&error))?;
-        found.ok_or_else(|| hand_back_because(HandBack::Unsupported))
+        found.ok_or_else(|| hand_back_because(Deferred::Unsupported))
     }
 
     async fn import(self, payload: Value) -> Result<Value, Failure> {
-        let input = read_input(&payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+        let input = read_input(&payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
         let settings = Arc::clone(&self.settings);
         if blocking(move || agent_sessions::is_import_off(&settings)).await? {
             let db = Arc::clone(&self.db);
@@ -122,7 +122,7 @@ impl Sessions {
             let read =
                 move || db.read(|connection| get_project_shell(connection, &project_id).ok());
             let project = blocking(read).await?;
-            let project = project.ok_or_else(|| hand_back_because(HandBack::Db))?;
+            let project = project.ok_or_else(|| hand_back_because(Deferred::Db))?;
             return import_nothing(project.as_ref(), &input);
         }
         let (threads, scanner) = self.running().await?;
@@ -161,7 +161,7 @@ pub fn routes(
                 let scope = required_scope(tag);
                 require_scope(
                     &scopes,
-                    scope.ok_or_else(|| hand_back_because(HandBack::Gate))?,
+                    scope.ok_or_else(|| hand_back_because(Deferred::Gate))?,
                 )?;
                 match tag {
                     SCAN => sessions.scan().await,
@@ -240,7 +240,7 @@ mod tests {
     async fn leaves_both_to_node_while_node_runs_the_threads() {
         let directory = tempfile::tempdir().unwrap();
         let on = sessions(directory.path(), r#"{"enableAgentHistoryImport":true}"#);
-        let gate = || Err(hand_back_because(HandBack::Gate));
+        let gate = || Err(hand_back_because(Deferred::Gate));
         assert_eq!(on.clone().scan().await, gate());
         assert_eq!(on.import(json!({ "projectId": "p-none" })).await, gate());
     }
@@ -252,7 +252,7 @@ mod tests {
         off.db = Arc::new(Store::new(directory.path().join("no.sqlite"), HEAD));
         assert_eq!(
             off.import(json!({ "projectId": "p-none" })).await,
-            Err(hand_back_because(HandBack::Db))
+            Err(hand_back_because(Deferred::Db))
         );
     }
 }

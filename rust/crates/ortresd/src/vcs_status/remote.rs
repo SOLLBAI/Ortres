@@ -130,7 +130,7 @@ async fn read(
     };
     // Node re-resolves such a ref against the remote names; not ported.
     if upstream_ref.as_deref().is_some_and(|r| r.starts_with('/')) {
-        return Err(Stop::HandBack);
+        return Err(Stop::Deferred);
     }
     // Node reads this after the counts; whether a remote exists cannot change between.
     let common_dir = common_dir(runner, cwd).await?;
@@ -157,7 +157,7 @@ async fn read(
     let default_branch = if has_primary_remote {
         local::primary_default_branch(runner, cwd, &[])
             .await
-            .map_err(|_| Stop::HandBack)?
+            .map_err(|_| Stop::Deferred)?
     } else {
         None
     };
@@ -203,10 +203,10 @@ async fn read_branch(runner: &Runner<'_>, cwd: &str) -> Read<Option<Option<Strin
         let head_ref = runner
             .stdout(cwd, &["symbolic-ref", "--quiet", "HEAD"])
             .await
-            .map_err(|_| Stop::HandBack)?;
+            .map_err(|_| Stop::Deferred)?;
         Ok(Some(branch_name_from_head_ref(&head_ref)))
     } else {
-        Err(Stop::HandBack)
+        Err(Stop::Deferred)
     }
 }
 
@@ -240,10 +240,10 @@ pub(super) async fn common_dir(runner: &Runner<'_>, cwd: &str) -> Read<String> {
         .collect();
     // Node falls back to separate reads here; they are not ported.
     let [output, _] = fields.as_slice() else {
-        return Err(Stop::HandBack);
+        return Err(Stop::Deferred);
     };
     if !layout.success || fields.iter().any(|field| field.is_empty()) {
-        return Err(Stop::HandBack);
+        return Err(Stop::Deferred);
     }
     let resolved = if local::is_absolute(output) {
         local::native(output)

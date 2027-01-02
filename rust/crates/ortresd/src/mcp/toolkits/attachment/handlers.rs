@@ -119,7 +119,7 @@ fn answer(call: ToolCall, tool: &'static str) -> BoxFuture<'static, ToolOutcome>
             call.host.services.store.clone(),
             call.host.services.secrets_dir.clone(),
         ) else {
-            return ToolOutcome::ToNode;
+            return ToolOutcome::DeferredTool;
         };
         let services = AttachmentTools {
             threads: Arc::clone(&running.runtime.threads),
@@ -239,7 +239,7 @@ pub(crate) async fn run(
     arguments: Map<String, Value>,
 ) -> ToolOutcome {
     let Some(input) = decode(tool, &Arguments(&arguments)) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     // Every tool here writes, so it ends even when its caller goes away.
     detached(async move {
@@ -290,7 +290,7 @@ async fn handle(services: &AttachmentTools, scope: &McpInvocationScope, input: I
                 ))
                 .await;
             sent.map_err(|error| match error {
-                Stop::ToNode => Stop::ToNode,
+                Stop::DeferredTool => Stop::DeferredTool,
                 error => checked.escalation_denied().map_or(error, Into::into),
             })
         }
@@ -305,10 +305,10 @@ async fn prepare(services: &AttachmentTools, scope: &McpInvocationScope, upload:
         services.secrets_dir.clone(),
     )
     .await;
-    let mut result = issued.map_err(|_| Stop::ToNode)?;
+    let mut result = issued.map_err(|_| Stop::DeferredTool)?;
     let id = result["attachmentId"]
         .as_str()
-        .ok_or(Stop::ToNode)?
+        .ok_or(Stop::DeferredTool)?
         .to_owned();
     let now = crate::owned_tables::now_millis();
     {
@@ -398,7 +398,7 @@ async fn send(
     let target = thread["id"].as_str().ok_or_else(unavailable)?;
     let teams = Some(services.teams.as_ref());
     let refusal = teammate_send_refusal(scope, threads, teams, target).await;
-    if let Some(refusal) = refusal.map_err(|_| Stop::ToNode)? {
+    if let Some(refusal) = refusal.map_err(|_| Stop::DeferredTool)? {
         return Err(refused("invalid_request", refusal));
     }
     if !thread["archivedAt"].is_null() {
@@ -452,7 +452,7 @@ fn send_failure(error: &ThreadMessageIntakeError) -> Stop {
                     tracing::error!(%cause, "an MCP tool could not send to a thread");
                     Stop::Defect
                 }
-                OrchestratorMcpError::ToNode => unavailable().into(),
+                OrchestratorMcpError::DeferredTool => unavailable().into(),
             }
         }
         ThreadMessageIntakeError::Dispatch(error) => failed(error),

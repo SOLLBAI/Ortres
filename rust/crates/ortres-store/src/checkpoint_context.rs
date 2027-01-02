@@ -97,7 +97,7 @@ pub fn get_checkpoint_context(
         |connection| match read_checkpoint_context(connection, thread_id) {
             Some(Some(context)) => Ok(context),
             Some(None) => Err(ControlReadError::thread_not_found(thread_id)),
-            None => Err(ControlReadError::read(thread_id, ReadCause::HandBack)),
+            None => Err(ControlReadError::read(thread_id, ReadCause::Deferred)),
         },
     )
 }
@@ -439,7 +439,7 @@ INSERT INTO orchestration_v2_projection_checkpoints VALUES ('c4','t1','s-repo','
             .unwrap();
         assert!(matches!(
             get_checkpoint_context(&connection, "t1"),
-            Err(ControlReadError::Read(error)) if matches!(error.cause, ReadCause::HandBack)
+            Err(ControlReadError::Read(error)) if matches!(error.cause, ReadCause::Deferred)
         ));
     }
 

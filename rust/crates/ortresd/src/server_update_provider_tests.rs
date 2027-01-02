@@ -49,13 +49,13 @@ async fn hands_the_update_back_when_node_does_not_take_it_up() {
     let without_node = updates(Arc::new(NodeCalls::default()));
     assert_eq!(
         without_node.update(input()).await,
-        Err(hand_back_because(HandBack::NodeCall))
+        Err(hand_back_because(Deferred::NodeCall))
     );
 
     let (calls, _told) = node(|_, _| Some(Exit::Success(json!({ "unsupported": true }))));
     assert_eq!(
         updates(calls).update(input()).await,
-        Err(hand_back_because(HandBack::Unsupported))
+        Err(hand_back_because(Deferred::Unsupported))
     );
 }
 

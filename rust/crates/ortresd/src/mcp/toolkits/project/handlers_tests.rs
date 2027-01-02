@@ -420,7 +420,7 @@ async fn call_as(
 fn answered(outcome: ToolOutcome) -> Value {
     match outcome {
         ToolOutcome::Success(value) | ToolOutcome::Failure(value) => value,
-        ToolOutcome::ToNode => panic!("the call went to Node"),
+        ToolOutcome::DeferredTool => panic!("the call went to Node"),
         ToolOutcome::Content { .. }
         | ToolOutcome::ContentError { .. }
         | ToolOutcome::ErrorText(_)
@@ -637,7 +637,7 @@ async fn a_launch_names_an_advertised_model_and_leaves_an_unknown_one_to_nodes_s
     for (instance_id, model) in [("claudeAgent", "claude-unadvertised"), ("codex", "opus")] {
         let named = naming(instance_id, model);
         let outcome = call_as(&fake, &scope, Tool::ThreadLaunch, named).await;
-        assert!(matches!(outcome, ToolOutcome::ToNode));
+        assert!(matches!(outcome, ToolOutcome::DeferredTool));
     }
     // The scratch project is made by then, so Node cannot take over.
     let mut scratch = naming("codex", "opus");

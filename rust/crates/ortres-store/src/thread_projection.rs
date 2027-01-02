@@ -41,7 +41,7 @@ pub enum ThreadProjectionRead {
     /// `ProjectionStoreReadError` for this thread id: a stored row Node's decode rejects.
     ReadError(String),
     /// A row or a case this port does not cover; let Node read it.
-    HandBack,
+    Deferred,
 }
 
 /// `getThreadProjection(threadId)`: `readProjection(threadId, new Set())`.
@@ -55,7 +55,7 @@ pub fn read_thread_projection(
         }
         Projected::NotFound(thread_id) => ThreadProjectionRead::ThreadNotFound(thread_id),
         Projected::ReadError(thread_id) => ThreadProjectionRead::ReadError(thread_id),
-        Projected::HandBack => ThreadProjectionRead::HandBack,
+        Projected::Deferred => ThreadProjectionRead::Deferred,
     })
 }
 
@@ -71,7 +71,7 @@ pub(crate) enum Projected {
     Found(Box<ReadProjection>),
     NotFound(String),
     ReadError(String),
-    HandBack,
+    Deferred,
 }
 
 /// `readProjection(threadId, seenThreadIds)` without a window. Errors keep the id of the thread
@@ -85,7 +85,7 @@ fn read_projection(
         Canonical::Found(projection) => *projection,
         Canonical::NotFound => return Ok(Projected::NotFound(thread_id.into())),
         Canonical::ReadError => return Ok(Projected::ReadError(thread_id.into())),
-        Canonical::HandBack => return Ok(Projected::HandBack),
+        Canonical::Deferred => return Ok(Projected::Deferred),
     };
     let fork = inherited_run_fork(&projection.thread).map(|forked_from| {
         (
@@ -103,7 +103,7 @@ fn read_projection(
         }
         Some((Some(source_thread_id), Some(source_run_id))) => (source_thread_id, source_run_id),
         // The thread codec only lets a run fork through with both ids.
-        Some(_) => return Ok(Projected::HandBack),
+        Some(_) => return Ok(Projected::Deferred),
     };
     if seen_thread_ids.contains(&source_thread_id) {
         let visible = local_visible_turn_items(&projection);
@@ -122,7 +122,7 @@ fn read_projection(
     let Some(visible) =
         build_visible_turn_items(&projection, &source, &source_thread_id, &source_run_id)
     else {
-        return Ok(Projected::HandBack);
+        return Ok(Projected::Deferred);
     };
     Ok(Projected::Found(Box::new(ReadProjection {
         projection,
@@ -204,7 +204,7 @@ pub(crate) enum Canonical {
     Found(Box<CanonicalProjection>),
     NotFound,
     ReadError,
-    HandBack,
+    Deferred,
 }
 
 /// Whether any row so far was rejected (Node fails the read whatever the order) or handed back.
@@ -229,7 +229,7 @@ impl Outcome {
             ProjectionPayload::Row(row) => into.push(row),
             ProjectionPayload::ByValue(row) if self.by_value => into.push(row),
             ProjectionPayload::Rejected => self.rejected = true,
-            ProjectionPayload::ByValue(_) | ProjectionPayload::HandBack => self.handed_back = true,
+            ProjectionPayload::ByValue(_) | ProjectionPayload::Deferred => self.handed_back = true,
         }
     }
 }
@@ -442,13 +442,13 @@ pub(crate) fn read_canonical_projection(
         return Ok(Canonical::ReadError);
     }
     let Some(thread) = thread else {
-        return Ok(Canonical::HandBack);
+        return Ok(Canonical::Deferred);
     };
     if outcome.handed_back {
-        return Ok(Canonical::HandBack);
+        return Ok(Canonical::Deferred);
     }
     let Some(messages) = sort_messages_by_turn_item_order(messages, &turn_items) else {
-        return Ok(Canonical::HandBack);
+        return Ok(Canonical::Deferred);
     };
 
     Ok(Canonical::Found(Box::new(CanonicalProjection {
@@ -745,7 +745,7 @@ mod tests {
                 "error": "ProjectionStoreReadError",
                 "threadId": thread_id,
             })),
-            ThreadProjectionRead::HandBack => "hand back".to_owned(),
+            ThreadProjectionRead::Deferred => "hand back".to_owned(),
         }
     }
 

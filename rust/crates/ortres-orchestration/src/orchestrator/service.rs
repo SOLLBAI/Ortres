@@ -258,7 +258,7 @@ impl OrchestratorV2 {
                     Err(ControlReadError::thread_not_found(&id))
                 }
                 ThreadHistoryPageRead::ReadError(id) => Err(unreadable(&id, ReadCause::Rejected)),
-                ThreadHistoryPageRead::HandBack => Err(unreadable(thread_id, ReadCause::HandBack)),
+                ThreadHistoryPageRead::Deferred => Err(unreadable(thread_id, ReadCause::Deferred)),
             });
         page.map_err(projection_error(thread_id))
     }
@@ -281,7 +281,7 @@ impl OrchestratorV2 {
                     Err(ControlReadError::thread_not_found(&id))
                 }
                 TimelinePageRead::ReadError(id) => Err(unreadable(&id, ReadCause::Rejected)),
-                TimelinePageRead::HandBack => Err(unreadable(thread_id, ReadCause::HandBack)),
+                TimelinePageRead::Deferred => Err(unreadable(thread_id, ReadCause::Deferred)),
             });
         page.map_err(projection_error(thread_id))
     }
@@ -321,7 +321,7 @@ impl OrchestratorV2 {
             .projection_store
             .read(|connection| run_checks::transcript_byte_floor(connection, thread_id, limit))
             .await
-            .ok_or_else(|| unreadable(thread_id, ReadCause::HandBack))
+            .ok_or_else(|| unreadable(thread_id, ReadCause::Deferred))
             .map_err(projection_error(thread_id))
     }
 
@@ -372,7 +372,7 @@ impl OrchestratorV2 {
                     Err(ControlReadError::thread_not_found(&id))
                 }
                 ThreadProjectionRead::ReadError(id) => Err(unreadable(&id, ReadCause::Rejected)),
-                ThreadProjectionRead::HandBack => Err(unreadable(thread_id, ReadCause::HandBack)),
+                ThreadProjectionRead::Deferred => Err(unreadable(thread_id, ReadCause::Deferred)),
             });
         projection.map_err(projection_error(thread_id))
     }
@@ -422,8 +422,8 @@ impl OrchestratorV2 {
                 ThreadSnapshotWindowRead::ReadError(id) => {
                     Err(unreadable(&id, ReadCause::Rejected))
                 }
-                ThreadSnapshotWindowRead::HandBack => {
-                    Err(unreadable(thread_id, ReadCause::HandBack))
+                ThreadSnapshotWindowRead::Deferred => {
+                    Err(unreadable(thread_id, ReadCause::Deferred))
                 }
             });
         snapshot.map_err(projection_error(thread_id))
@@ -616,7 +616,7 @@ fn shell_read<T>(read: Read<T>) -> Result<T, OrchestratorError> {
 
 /// A read of `ortres-store` that answers `None` for rows Node would reject.
 fn shell_answer<T>(answer: Option<T>) -> Result<T, OrchestratorError> {
-    shell_read(answer.ok_or_else(|| unreadable(SHELL, ReadCause::HandBack)))
+    shell_read(answer.ok_or_else(|| unreadable(SHELL, ReadCause::Deferred)))
 }
 
 fn stream_error(cause: EventSinkStreamError) -> OrchestratorError {

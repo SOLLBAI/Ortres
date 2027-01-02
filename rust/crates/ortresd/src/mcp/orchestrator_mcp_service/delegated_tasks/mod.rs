@@ -376,7 +376,7 @@ async fn read_remote_task<T: TaskThreads>(
     if unset(task, "result") {
         // Beside Node only Node asks the linked environment how far its run is.
         let remote = threads.remote_delegation();
-        let remote = remote.ok_or(OrchestratorMcpError::ToNode)?;
+        let remote = remote.ok_or(OrchestratorMcpError::DeferredTool)?;
         let starting = remote.run_status(scope, task).await.as_deref() == Some("starting");
         let status = if starting { "starting" } else { "running" };
         return Ok(result::remote_result(task, status, read.wait_timed_out));
@@ -619,7 +619,7 @@ async fn delegate_remotely<T: TaskThreads>(
     input: DelegateTaskInput,
 ) -> Result<Value> {
     let remote = threads.remote_delegation();
-    let remote = remote.ok_or(OrchestratorMcpError::ToNode)?;
+    let remote = remote.ok_or(OrchestratorMcpError::DeferredTool)?;
     OrchestratorMcpService::require_capability(caller)?;
     let scope = require_thread_scope(caller, "delegate_task")?;
     let timeout_ms = input.timeout_ms;

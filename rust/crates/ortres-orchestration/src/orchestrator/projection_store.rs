@@ -26,7 +26,7 @@ pub(crate) type Read<T> = Result<T, ControlReadError>;
 
 /// The error for a read that some rows of the thread do not allow.
 fn unreadable(thread_id: &str) -> ControlReadError {
-    ControlReadError::read(thread_id, ReadCause::HandBack)
+    ControlReadError::read(thread_id, ReadCause::Deferred)
 }
 
 /// `shellProjectionError` names this instead of a thread.

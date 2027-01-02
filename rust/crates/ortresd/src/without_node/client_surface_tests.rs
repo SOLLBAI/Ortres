@@ -220,7 +220,10 @@ async fn ask(state: &AppState, tag: &str, payload: Value) -> Value {
     assert_eq!(session.handle_value(&request).len(), 0, "{tag}");
     let answer = tokio::time::timeout(LIMIT, session.next()).await;
     let exit = answer.expect(tag).encode()["exit"].take();
-    assert!(!exit.to_string().contains("OrtresdDefer"), "{tag}: {exit}");
+    assert!(
+        !exit.to_string().contains("ServerOperationUnsupportedError"),
+        "{tag}: {exit}"
+    );
     exit
 }
 

@@ -31,7 +31,7 @@ use crate::checkpoint_diff::{
     repository_diff_range, turn_diff_result, turn_start_args,
 };
 use crate::checkpoint_turn_range::{TurnRange, TurnRangeError, error_json, select_turn_range};
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 use crate::turn_diff_repositories::{RepositoryScope, nested_scope_paths, repository_diffs};
 
 /// `CHECKPOINT_DIFF_MAX_OUTPUT_BYTES`.
@@ -112,7 +112,7 @@ impl Request {
     /// The failure of a diff that is not read here, whose cause is Git's own in Node.
     pub fn unread(&self) -> Failure {
         if !alone() {
-            return hand_back_because(HandBack::Unsupported);
+            return hand_back_because(Deferred::Unsupported);
         }
         let unread = TurnRangeError::ThreadNotFound;
         let mut error = error_json(&unread, &self.thread_id, self.full_thread);

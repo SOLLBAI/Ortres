@@ -26,7 +26,7 @@ use serde_json::{Map, Value, json};
 use self::secrets::NotApplied;
 use crate::agent_sessions::SettingsSource;
 use crate::auth_server_secret_store::ServerSecretStore;
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::server_settings::{SettingsClient, answer_from_file, ask_owner, js_reorders_key};
 use crate::server_settings_codec::patch::{decode_client_patch, decode_instance_mutation};
@@ -98,7 +98,7 @@ pub fn route(
         client,
     };
     router.unary(UPDATE_SETTINGS, move |payload, _| {
-        let update = Update::read(&payload).ok_or_else(|| hand_back_because(HandBack::Gate));
+        let update = Update::read(&payload).ok_or_else(|| hand_back_because(Deferred::Gate));
         let update = update.and_then(|update| {
             for scope in scopes::required(&update.patch, update.instance_mutation.is_some()) {
                 require_scope(&scopes, scope)?;
@@ -126,7 +126,7 @@ async fn answer(node: Arc<NodeCalls>, target: Target, update: Update) -> Result<
     tokio::spawn(async move {
         let turn = take_turn(Some(&node), SharedFiles::Settings)
             .await
-            .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+            .ok_or_else(|| hand_back_because(Deferred::Lease))?;
         let still_held = turn.still_held();
         let answer =
             tokio::task::spawn_blocking(move || apply(&update, &target, &still_held)).await;
@@ -138,11 +138,11 @@ async fn answer(node: Arc<NodeCalls>, target: Target, update: Update) -> Result<
 }
 
 fn unsupported() -> Failure {
-    hand_back_because(HandBack::Unsupported)
+    hand_back_because(Deferred::Unsupported)
 }
 
 fn io_failed() -> Failure {
-    hand_back_because(HandBack::Io)
+    hand_back_because(Deferred::Io)
 }
 
 /// `updateAndPersistSettings`, under the write lock.
@@ -158,15 +158,15 @@ fn apply(update: &Update, target: &Target, still_held: &StillHeld) -> Result<Val
     let store = ServerSecretStore::open(secrets_dir.clone()).map_err(|_| io_failed())?;
     let written = secrets::apply(&store, &plan.secret_changes, &**still_held).map_err(|error| {
         hand_back_because(match error {
-            NotApplied::LockLost => HandBack::Lease,
-            NotApplied::Read(..) | NotApplied::Write(..) => HandBack::Io,
+            NotApplied::LockLost => Deferred::Lease,
+            NotApplied::Read(..) | NotApplied::Write(..) => Deferred::Io,
         })
     })?;
     let saved = answer_from_file(&plan.text, &secrets_dir, target.client)
         .ok_or_else(io_failed)
         .and_then(|answer| {
             if !still_held() {
-                return Err(hand_back_because(HandBack::Lease));
+                return Err(hand_back_because(Deferred::Lease));
             }
             write_file_string_atomically(path, &plan.text).map_err(|_| io_failed())?;
             Ok(answer)

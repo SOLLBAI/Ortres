@@ -195,7 +195,7 @@ async fn save(call: ToolCall) -> ToolOutcome {
         SCHEDULED_TASKS.get(),
         call.host.threads(),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let live = Live {
         hosted,

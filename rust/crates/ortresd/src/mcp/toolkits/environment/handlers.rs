@@ -40,10 +40,10 @@ async fn descriptor() -> Option<Value> {
 
 async fn read(call: ToolCall) -> ToolOutcome {
     if !call.takes_only(&["environmentId"]) || !is_here(&call) {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     }
     let (Some(running), Some(descriptor)) = (call.host.threads(), descriptor().await) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let settings = NodeSettings(Arc::clone(&call.host.node));
     let threads = running.runtime.threads.as_ref();
@@ -53,10 +53,10 @@ async fn read(call: ToolCall) -> ToolOutcome {
 
 async fn update(call: ToolCall) -> ToolOutcome {
     let Some(patch) = patch(&call.arguments).filter(|_| is_here(&call)) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let (Some(running), Some(descriptor)) = (call.host.threads(), descriptor().await) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     detached(async move {
         let settings = NodeSettings(Arc::clone(&call.host.node));

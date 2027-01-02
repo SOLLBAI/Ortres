@@ -310,7 +310,7 @@ async fn ends_the_push_of_a_caller_that_left() {
 #[tokio::test]
 async fn refuses_before_it_writes_without_services() {
     let fixture = fixture(written()).await;
-    let unsupported = Some(hand_back_because(HandBack::Unsupported));
+    let unsupported = Some(hand_back_because(Deferred::Unsupported));
 
     // No services: a server that could not read its settings.
     let input = ActionInput::read(&fixture.payload("fresh", "push")).unwrap();

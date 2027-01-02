@@ -302,7 +302,7 @@ async fn an_addition_waits_for_nodes_lease_and_is_nodes_without_it() {
     let vcs = vcs_state();
     answer_as_node(&vcs, |_, _| refused_by_node());
     let refused = add_task_folder_repository(&vcs, &world.service, input()).await;
-    assert_eq!(refused, Err(hand_back_because(HandBack::Lease)));
+    assert_eq!(refused, Err(hand_back_because(Deferred::Lease)));
     assert!(is_link(&link));
     assert_eq!(world.worktree_count(&web), 1);
     let repositories = |folder: Option<TaskFolder>| folder.unwrap().repositories.len();

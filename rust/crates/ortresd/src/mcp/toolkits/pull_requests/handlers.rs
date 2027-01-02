@@ -542,10 +542,10 @@ async fn run(tool: &'static str, call: ToolCall) -> ToolOutcome {
         call.host.services.source_control.clone(),
         call.host.services.pull_requests.clone(),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     if source_control.require_settings().is_err() {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     }
     let toolkit = PullRequestToolkit {
         scope: Arc::clone(&call.scope),
@@ -647,7 +647,7 @@ fn worded(refusal: Refusal, fixed: &str) -> Stop {
 
 fn target_stop(error: TargetError) -> Stop {
     match error {
-        TargetError::Undecodable => Stop::ToNode,
+        TargetError::Undecodable => Stop::DeferredTool,
         error => refused(error.message()),
     }
 }
@@ -655,7 +655,7 @@ fn target_stop(error: TargetError) -> Stop {
 /// Node must not be asked to run again what already wrote.
 fn after_write(stop: Stop) -> Stop {
     match stop {
-        Stop::ToNode => refused(PARTLY_DONE),
+        Stop::DeferredTool => refused(PARTLY_DONE),
         other => other,
     }
 }
@@ -666,13 +666,13 @@ where
 {
     pub(super) async fn answer(self, tool: &str, arguments: &Map<String, Value>) -> ToolOutcome {
         let Some(input) = decode(tool, &self.scope, arguments) else {
-            return ToolOutcome::ToNode;
+            return ToolOutcome::DeferredTool;
         };
         let reads = input.only_reads();
         let work = async move {
             match Box::pin(self.handle(input)).await {
                 Ok(value) => ToolOutcome::Success(value),
-                Err(Stop::ToNode) => ToolOutcome::ToNode,
+                Err(Stop::DeferredTool) => ToolOutcome::DeferredTool,
                 Err(Stop::Error(message)) => ToolOutcome::ErrorText(message),
                 Err(Stop::Defect) => ToolOutcome::Defect,
             }
@@ -809,7 +809,7 @@ where
         // Nothing is written yet, so Node can word a read that failed.
         let shell = self.threads.get_thread_shell(thread_id).await;
         match shell
-            .map_err(|_| Stop::ToNode)?
+            .map_err(|_| Stop::DeferredTool)?
             .filter(|shell| shell["deletedAt"].is_null())
         {
             Some(shell) => Ok(shell),
@@ -926,9 +926,9 @@ where
         let own_checkout = thread["worktreePath"].as_str();
         input.cwd = own_checkout
             .or(project["workspaceRoot"].as_str())
-            .ok_or(Stop::ToNode)?
+            .ok_or(Stop::DeferredTool)?
             .to_owned();
-        let opens = self.opens.as_ref().ok_or(Stop::ToNode)?;
+        let opens = self.opens.as_ref().ok_or(Stop::DeferredTool)?;
         let opened = opens.open(&input).await?;
         let pull_request = opened.pull_request;
         if input.draft && !(pull_request.created && opened.creates_drafts) {
@@ -1249,7 +1249,7 @@ where
                 };
                 let target = match self.resolve(&input, url_project) {
                     Ok(target) => Ok(target),
-                    Err(TargetError::Undecodable) => return Err(Stop::ToNode),
+                    Err(TargetError::Undecodable) => return Err(Stop::DeferredTool),
                     Err(error) => Err(error.message()),
                 };
                 let project = target.as_ref().ok().and_then(|target| {
@@ -1411,7 +1411,7 @@ where
                 (number, repository)
             }
             (None, Some(linked)) => (
-                linked["number"].as_u64().ok_or(Stop::ToNode)?,
+                linked["number"].as_u64().ok_or(Stop::DeferredTool)?,
                 linked["repository"].as_str().map(str::to_owned),
             ),
             (None, None) => return Err(refused(BRANCH_HAS_NONE)),
@@ -1599,7 +1599,7 @@ where
                 decode_payload("pullRequests.reviewerCandidates", &input).is_some()
             });
         if !held {
-            return Err(Stop::ToNode);
+            return Err(Stop::DeferredTool);
         }
         let mut wrote = false;
         for (method, input) in writes {
@@ -1676,7 +1676,7 @@ where
             .chain(&resolution)
             .all(|(method, input)| decode_payload(method, input).is_some());
         if !held {
-            return Err(Stop::ToNode);
+            return Err(Stop::DeferredTool);
         }
         if let Some((method, input)) = reply {
             self.pull_requests.call(method, input).await?;
@@ -1870,7 +1870,7 @@ where
             .call("pullRequests.summary", fresh)
             .await
             .map_err(|refusal| match Stop::from(refusal) {
-                Stop::ToNode => refused(MERGE_SENT),
+                Stop::DeferredTool => refused(MERGE_SENT),
                 other => other,
             })?;
         let mut result = located.identity();

@@ -12,7 +12,7 @@ use crate::git_prepare_pull_request_thread::{
     Lease, PreparePullRequestInputs, PullRequestWorktreePlan,
 };
 use crate::git_without_node::refusals::BUSY;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::source_control::server_source_control_host::git::LeaseCheck;
 use crate::vcs_branch::VcsState;
@@ -148,7 +148,7 @@ impl PreparePullRequestInputs for NodePullRequestInputs {
                 .await
                 .map_err(|error| self.unanswered(cwd, Some(&error)))?;
             // Null where the project's worktrees are task folders.
-            WorktreePlan::parse(&plan).ok_or_else(|| hand_back_because(HandBack::Unsupported))
+            WorktreePlan::parse(&plan).ok_or_else(|| hand_back_because(Deferred::Unsupported))
         })
     }
 

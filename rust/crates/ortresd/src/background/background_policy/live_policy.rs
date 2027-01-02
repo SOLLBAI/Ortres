@@ -15,7 +15,7 @@ use super::{
     BackgroundPolicy, BackgroundScope, ClientActivityReportInput, ShouldRunOpportunisticWork,
 };
 use crate::background::host_power_monitor::{self, HostPowerMonitor, HostPowerSnapshot};
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 use crate::server_settings_codec::schema::{is_slug, longer_than};
 use crate::usage::usage_limit_sources::ShouldRunScopeWork;
 
@@ -112,7 +112,7 @@ impl ClientConnection {
             self.live.policy.remove_rpc_client(SESSION_ID, self.id);
         }
         if self.reports_to_node.load(Ordering::SeqCst) {
-            return Err(hand_back_because(HandBack::Gate));
+            return Err(hand_back_because(Deferred::Gate));
         }
         let input = ClientActivityReportInput::deserialize(payload)
             .map_err(|error| Failure::Die(json!(error.to_string())))?;
@@ -307,7 +307,7 @@ mod tests {
         connection.report(&report()).unwrap();
         assert!(asks(&live, json!({})).await);
 
-        let handed_back = Err(hand_back_because(HandBack::Gate));
+        let handed_back = Err(hand_back_because(Deferred::Gate));
         let mut unusual = report();
         unusual["observedAt"] = json!("2026-05-13");
         assert_eq!(connection.report(&unusual), handed_back);

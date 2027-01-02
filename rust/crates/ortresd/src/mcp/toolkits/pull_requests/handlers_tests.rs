@@ -305,7 +305,7 @@ impl World {
         match toolkit.answer(tool, arguments.as_object().unwrap()).await {
             ToolOutcome::Success(value) => Ok(value),
             ToolOutcome::ErrorText(message) => Err(message),
-            ToolOutcome::ToNode => Err("to node".to_owned()),
+            ToolOutcome::DeferredTool => Err("to node".to_owned()),
             _ => Err("another outcome".to_owned()),
         }
     }

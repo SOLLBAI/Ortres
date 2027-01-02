@@ -283,7 +283,7 @@ impl StorageCleanupInputs for RealRemoval {
             .await
             .map_err(|failure| match failure {
                 GitFailure::Error(error) => CleanupError::Git(error),
-                GitFailure::HandBack => CleanupError::Failed("git did not run".to_owned()),
+                GitFailure::Deferred => CleanupError::Failed("git did not run".to_owned()),
             })
         })
     }

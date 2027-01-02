@@ -145,5 +145,5 @@ async fn leaves_what_it_cannot_read_to_node_before_it_writes() {
     let mut input = fixture.input("asked");
     input.cwd = format!("{}/missing", fixture.root);
     let answer = fixture.opens.open(&input).await;
-    assert_eq!(answer, Err(Stop::ToNode));
+    assert_eq!(answer, Err(Stop::DeferredTool));
 }

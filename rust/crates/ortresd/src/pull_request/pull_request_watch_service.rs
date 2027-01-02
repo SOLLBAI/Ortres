@@ -83,7 +83,9 @@ impl<O: ThreadIssueOrchestrator + Sync> PullRequestWatchService<'_, O> {
         input: SetWatching<'_>,
     ) -> Result<Map<String, Value>, WatchStop> {
         let watching = input.watching;
-        let thread = self.require_thread(input.thread_id, Stop::ToNode).await?;
+        let thread = self
+            .require_thread(input.thread_id, Stop::DeferredTool)
+            .await?;
         let project_id = thread["projectId"].as_str().unwrap_or_default().to_owned();
         let project = self.pull_requests.addressed_project(&project_id).await;
         let project = project.map_err(|refusal| match refusal {
@@ -92,7 +94,7 @@ impl<O: ThreadIssueOrchestrator + Sync> PullRequestWatchService<'_, O> {
         })?;
         let target = resolve_target(self.definitions, self.links, input.target, project.as_ref())
             .map_err(|error| match error {
-            TargetError::Undecodable => Stop::ToNode.into(),
+            TargetError::Undecodable => Stop::DeferredTool.into(),
             error => failed(error.message()),
         })?;
         if watching && thread["lineage"]["relationshipToParent"] == "subagent" {

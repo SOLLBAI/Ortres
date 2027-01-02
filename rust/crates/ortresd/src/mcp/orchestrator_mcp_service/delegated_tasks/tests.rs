@@ -413,7 +413,7 @@ async fn beside_node_a_task_in_a_linked_environment_is_nodes() {
     let open = task(json!({ "childThreadId": null, "remoteChild": remote }));
     let fake = Fake::new(parent_of(vec![open]), child_of(Vec::new()));
     let read = task_status(&fake, &scope(), TASK).await;
-    assert!(matches!(read, Err(OrchestratorMcpError::ToNode)));
+    assert!(matches!(read, Err(OrchestratorMcpError::DeferredTool)));
     let input = DelegateTaskInput {
         target: Some(McpTarget {
             environment_id: Some("box".to_owned()),
@@ -423,7 +423,7 @@ async fn beside_node_a_task_in_a_linked_environment_is_nodes() {
     };
     let workspaces = Arc::new(Workspaces::default());
     let delegated = delegate_task(&fake, workspaces, &scope(), input).await;
-    assert!(matches!(delegated, Err(OrchestratorMcpError::ToNode)));
+    assert!(matches!(delegated, Err(OrchestratorMcpError::DeferredTool)));
     assert!(fake.dispatched().is_empty());
 }
 
