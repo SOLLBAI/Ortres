@@ -27,6 +27,32 @@ pub const SKILLS_TITLE: &str = "Skills";
 pub const MCP_TITLE: &str = "MCP servers";
 pub const PROJECTS_TITLE: &str = "Available in your projects";
 pub const CANCEL: &str = "Cancel";
+pub const ADD_SERVER: &str = "Add server";
+pub const EDIT_SERVER: &str = "Edit";
+pub const IMPORT_SERVERS: &str = "Import from agents";
+pub const NEW_SERVER_TITLE: &str = "Add MCP server";
+pub const EDIT_SERVER_TITLE: &str = "Edit MCP server";
+pub const SAVE: &str = "Save";
+pub const NAME: &str = "Name";
+pub const SCOPE: &str = "Scope";
+pub const ENVIRONMENT_SCOPE: &str = "All agents";
+pub const PROJECT_SCOPE: &str = "One project";
+pub const PROJECT_FOLDER: &str = "Project folder";
+pub const TRANSPORT: &str = "Transport";
+pub const STDIO_TRANSPORT: &str = "stdio";
+pub const HTTP_TRANSPORT: &str = "HTTP";
+pub const COMMAND: &str = "Command";
+pub const ARGUMENTS: &str = "Arguments (one per line)";
+pub const ENVIRONMENT: &str = "Environment (NAME=VALUE, one per line)";
+pub const URL: &str = "URL";
+pub const HEADERS: &str = "Headers (Name=Value, one per line)";
+pub const COULD_NOT_SAVE_MCP: &str = "Could not save MCP server";
+pub const COULD_NOT_IMPORT_MCP: &str = "Could not import MCP servers";
+pub const NO_MCP_TO_IMPORT: &str = "No MCP servers were found in your agents' config files.";
+
+pub fn saved_name(name: &str) -> String {
+    format!("Saved {name}")
+}
 
 pub fn remove_question(name: &str, harness: &str) -> String {
     format!("Remove {name} from {harness}?")

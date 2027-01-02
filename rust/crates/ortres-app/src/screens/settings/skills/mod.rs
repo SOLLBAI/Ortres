@@ -8,6 +8,7 @@ mod tests;
 use std::collections::HashSet;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -16,9 +17,11 @@ use super::connected::{Notice, ServerState, flag, holds_scope, list, ready_confi
 use crate::data::{DataError, LOCAL_ENVIRONMENT, ORCHESTRATION_OPERATE};
 use crate::live::{self, Live};
 use crate::theme::Theme;
+use crate::ui::input::{input_state, textarea_state};
 use crate::ui::{
-    AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, IconButton,
-    SettingsPageContainer, SettingsSection, Spinner, SpinnerSize, SpinnerTone, Switch,
+    AlertDialog, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Choice, Dialog,
+    IconButton, InputField, InputSize, SettingsPageContainer, SettingsSection, Spinner,
+    SpinnerSize, SpinnerTone, Switch, TextareaField,
 };
 
 use strings as copy;
@@ -28,6 +31,19 @@ enum Scan {
     Scanning,
     Done(Value),
     Failed(String),
+}
+
+struct McpForm {
+    editing: Option<String>,
+    name: Entity<InputState>,
+    command: Entity<InputState>,
+    url: Entity<InputState>,
+    args: Entity<TextareaState>,
+    env: Entity<TextareaState>,
+    headers: Entity<TextareaState>,
+    project: Entity<InputState>,
+    transport: &'static str,
+    scope: &'static str,
 }
 
 pub struct SkillsScreen {
@@ -43,6 +59,7 @@ pub struct SkillsScreen {
     folded: HashSet<&'static str>,
     /// The server of a harness that the user is asked about.
     asked: Option<Value>,
+    editor: Option<McpForm>,
     notice: Option<Notice>,
     _live: Subscription,
 }
@@ -74,6 +91,7 @@ impl SkillsScreen {
             busy: None,
             folded: HashSet::from(["projects"]),
             asked: None,
+            editor: None,
             notice: None,
             _live: cx.observe_global::<Live>(|this, cx| {
                 this.sync(cx);
@@ -273,6 +291,262 @@ impl SkillsScreen {
         );
     }
 
+    fn open_editor(&mut self, server: Option<&Value>, window: &mut Window, cx: &mut Context<Self>) {
+        let (name, command, url, project_path, transport, scope) = match server {
+            Some(server) => {
+                let origin = text(server, "origin");
+                let project = (origin == Some("project"))
+                    .then(|| {
+                        let path = word(server, "path");
+                        path.strip_suffix("/.mcp.json")
+                            .or_else(|| path.strip_suffix("\\.mcp.json"))
+                            .unwrap_or(path)
+                            .to_owned()
+                    })
+                    .unwrap_or_default();
+                (
+                    word(server, "name").to_owned(),
+                    word(server, "command").to_owned(),
+                    word(server, "url").to_owned(),
+                    project,
+                    if text(server, "url").is_some() {
+                        "http"
+                    } else {
+                        "stdio"
+                    },
+                    if origin == Some("project") {
+                        "project"
+                    } else {
+                        "environment"
+                    },
+                )
+            }
+            None => (
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                "stdio",
+                "environment",
+            ),
+        };
+        let name_input = input_state(window, cx, copy::NAME);
+        let _ = name_input.update(cx, |state, cx| state.set_value(name, window, cx));
+        let command_input = input_state(window, cx, copy::COMMAND);
+        let _ = command_input.update(cx, |state, cx| state.set_value(command, window, cx));
+        let url_input = input_state(window, cx, copy::URL);
+        let _ = url_input.update(cx, |state, cx| state.set_value(url, window, cx));
+        let project_input = input_state(window, cx, copy::PROJECT_FOLDER);
+        let _ = project_input.update(cx, |state, cx| state.set_value(project_path, window, cx));
+        self.editor = Some(McpForm {
+            editing: server.map(|server| word(server, "name").to_owned()),
+            name: name_input,
+            command: command_input,
+            url: url_input,
+            args: textarea_state(window, cx, copy::ARGUMENTS),
+            env: textarea_state(window, cx, copy::ENVIRONMENT),
+            headers: textarea_state(window, cx, copy::HEADERS),
+            project: project_input,
+            transport,
+            scope,
+        });
+        cx.notify();
+    }
+
+    fn save_editor(&mut self, cx: &mut Context<Self>) {
+        let Some(form) = &self.editor else {
+            return;
+        };
+        let name = form.name.read(cx).value().trim().to_owned();
+        let project = form.project.read(cx).value().trim().to_owned();
+        let (command, url, args, env, headers) = (
+            form.command.read(cx).value().to_string(),
+            form.url.read(cx).value().to_string(),
+            form.args.read(cx).value().to_string(),
+            form.env.read(cx).value().to_string(),
+            form.headers.read(cx).value().to_string(),
+        );
+        let definition =
+            rules::transport_input(form.transport, &command, &url, &args, &env, &headers);
+        let Some(definition) = definition else {
+            return;
+        };
+        if name.is_empty() || (form.scope == "project" && project.is_empty()) {
+            return;
+        }
+        let mut input = json!({
+            "name": name,
+            "transport": definition,
+            "enabled": true,
+            "projectRoots": self.roots,
+        });
+        if form.scope == "project" {
+            input["scope"] = json!("project");
+            input["projectPath"] = json!(project);
+        } else {
+            input["scope"] = json!("environment");
+        }
+        let failed = (copy::COULD_NOT_SAVE_MCP, copy::THE_UPDATE_FAILED);
+        self.change(
+            format!("form:{name}"),
+            "server.upsertAgentMcpServer",
+            input,
+            failed,
+            cx,
+            move |this, result, _| {
+                this.scan = Scan::Done(result);
+                this.editor = None;
+                this.notice = Some(Notice::success(copy::saved_name(&name), ""));
+            },
+        );
+    }
+
+    fn import_servers(&mut self, cx: &mut Context<Self>) {
+        let failed = (copy::COULD_NOT_IMPORT_MCP, copy::THE_IMPORT_FAILED);
+        self.change(
+            "import-servers".to_owned(),
+            "server.importAgentMcpServers",
+            json!({ "projectRoots": self.roots }),
+            failed,
+            cx,
+            |this, result, _| {
+                this.scan = Scan::Done(result);
+                this.notice = Some(Notice::success(copy::IMPORT_SERVERS, ""));
+            },
+        );
+    }
+
+    fn editor_dialog(&self, cx: &mut Context<Self>) -> Option<Dialog> {
+        let form = self.editor.as_ref()?;
+        let label = |text: &'static str| div().text_xs().child(text);
+        let field =
+            |id: &'static str, text: &'static str, input: Entity<InputState>, disabled: bool| {
+                div().flex().flex_col().gap_1p5().child(label(text)).child(
+                    InputField::new(id, input)
+                        .size(InputSize::Sm)
+                        .disabled(disabled)
+                        .aria_label(text),
+                )
+            };
+        let area = |id: &'static str, text: &'static str, input: Entity<TextareaState>| {
+            div().flex().flex_col().gap_1p5().child(label(text)).child(
+                TextareaField::new(id, input)
+                    .height(px(70.))
+                    .aria_label(text),
+            )
+        };
+        let scope_choice = Choice::new("mcp-scope", form.scope)
+            .options([
+                ("environment", copy::ENVIRONMENT_SCOPE),
+                ("project", copy::PROJECT_SCOPE),
+            ])
+            .on_pick(cx.listener(|this, value: &SharedString, _, cx| {
+                if let Some(form) = this.editor.as_mut() {
+                    form.scope = if value.as_ref() == "project" {
+                        "project"
+                    } else {
+                        "environment"
+                    };
+                }
+                cx.notify();
+            }));
+        let transport_choice = Choice::new("mcp-transport", form.transport)
+            .options([
+                ("stdio", copy::STDIO_TRANSPORT),
+                ("http", copy::HTTP_TRANSPORT),
+            ])
+            .on_pick(cx.listener(|this, value: &SharedString, _, cx| {
+                if let Some(form) = this.editor.as_mut() {
+                    form.transport = if value.as_ref() == "http" {
+                        "http"
+                    } else {
+                        "stdio"
+                    };
+                }
+                cx.notify();
+            }));
+        let mut body = div().px_6().pb_3().flex().flex_col().gap_4();
+        body = body
+            .child(field(
+                "mcp-name",
+                copy::NAME,
+                form.name.clone(),
+                form.editing.is_some(),
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1p5()
+                    .child(label(copy::SCOPE))
+                    .child(scope_choice),
+            );
+        if form.scope == "project" {
+            body = body.child(field(
+                "mcp-project",
+                copy::PROJECT_FOLDER,
+                form.project.clone(),
+                false,
+            ));
+        }
+        body = body.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .child(label(copy::TRANSPORT))
+                .child(transport_choice),
+        );
+        if form.transport == "http" {
+            body = body
+                .child(field("mcp-url", copy::URL, form.url.clone(), false))
+                .child(area("mcp-headers", copy::HEADERS, form.headers.clone()));
+        } else {
+            body = body
+                .child(field(
+                    "mcp-command",
+                    copy::COMMAND,
+                    form.command.clone(),
+                    false,
+                ))
+                .child(area("mcp-args", copy::ARGUMENTS, form.args.clone()))
+                .child(area("mcp-env", copy::ENVIRONMENT, form.env.clone()));
+        }
+        let busy = self.busy.is_some();
+        let cancel = Button::new("mcp-cancel")
+            .label(copy::CANCEL)
+            .variant(ButtonVariant::Outline)
+            .size(ButtonSize::Sm)
+            .disabled(busy)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.editor = None;
+                cx.notify();
+            }));
+        let save = Button::new("mcp-save")
+            .label(copy::SAVE)
+            .size(ButtonSize::Sm)
+            .disabled(busy)
+            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.save_editor(cx)));
+        let close = cx.listener(|this, open: &bool, _, cx| {
+            if !*open {
+                this.editor = None;
+                cx.notify();
+            }
+        });
+        Some(
+            Dialog::new("mcp-editor")
+                .open(true)
+                .title(if form.editing.is_some() {
+                    copy::EDIT_SERVER_TITLE
+                } else {
+                    copy::NEW_SERVER_TITLE
+                })
+                .on_open_change(move |open, window, cx| close(&open, window, cx))
+                .child(body)
+                .footer(div().flex().justify_end().gap_2().child(cancel).child(save)),
+        )
+    }
+
     fn question(&self, cx: &mut Context<Self>) -> Option<AlertDialog> {
         let server = self.asked.as_ref()?;
         let screen = cx.weak_entity();
@@ -440,37 +714,51 @@ impl SkillsScreen {
         let detail = ["url", "command", "transport"]
             .into_iter()
             .find_map(|key| text(server, key));
-        let actions = (rules::can_remove(server) && can_change).then(|| {
-            let (screen, toggled, removed) = (cx.weak_entity(), server.clone(), server.clone());
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap_1()
-                .children(is_busy.then(|| spinner("busy-server")))
-                .children(rules::can_switch(server).then(|| {
-                    Switch::new(format!("enabled-{id}"))
-                        .checked(!is_disabled)
-                        .disabled(is_busy)
-                        .aria_label(if is_disabled {
-                            copy::enable_name(&name)
-                        } else {
-                            copy::disable_name(&name)
-                        })
-                        .on_change(move |enabled, _, cx| {
-                            let _ = screen.update(cx, |this, cx| {
-                                this.enable_server(&toggled, *enabled, cx);
-                            });
-                        })
-                }))
-                .child(
-                    remove_button(&id, &name)
-                        .disabled(is_busy)
-                        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                            this.ask_remove_server(&removed, cx);
-                        })),
-                )
-        });
+        let actions =
+            (can_change && (rules::can_remove(server) || rules::can_edit(server))).then(|| {
+                let (screen, toggled, removed) = (cx.weak_entity(), server.clone(), server.clone());
+                let editing = server.clone();
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap_1()
+                    .children(is_busy.then(|| spinner("busy-server")))
+                    .children(rules::can_edit(server).then(|| {
+                        Button::new(format!("edit-{id}"))
+                            .label(copy::EDIT_SERVER)
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Xs)
+                            .disabled(is_busy)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                this.open_editor(Some(&editing), window, cx);
+                            }))
+                    }))
+                    .children(
+                        (rules::can_remove(server) && rules::can_switch(server)).then(|| {
+                            Switch::new(format!("enabled-{id}"))
+                                .checked(!is_disabled)
+                                .disabled(is_busy)
+                                .aria_label(if is_disabled {
+                                    copy::enable_name(&name)
+                                } else {
+                                    copy::disable_name(&name)
+                                })
+                                .on_change(move |enabled, _, cx| {
+                                    let _ = screen.update(cx, |this, cx| {
+                                        this.enable_server(&toggled, *enabled, cx);
+                                    });
+                                })
+                        }),
+                    )
+                    .children((rules::can_remove(server) && can_change).then(|| {
+                        remove_button(&id, &name)
+                            .disabled(is_busy)
+                            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                                this.ask_remove_server(&removed, cx);
+                            }))
+                    }))
+            });
         asset_row(IconName::Server, theme)
             .child(
                 div()
@@ -625,7 +913,7 @@ fn empty_library(
 }
 
 impl Render for SkillsScreen {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
         let root = div()
             .when(!self.embedded, |root| {
@@ -693,6 +981,37 @@ impl Render for SkillsScreen {
                 }
             }
         }
+        if can_change && matches!(self.scan, Scan::Done(_)) {
+            servers = servers.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_end()
+                    .gap_2()
+                    .px_4()
+                    .py_2()
+                    .child(
+                        Button::new("mcp-import-servers")
+                            .label(copy::IMPORT_SERVERS)
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Xs)
+                            .disabled(self.busy.is_some())
+                            .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                                this.import_servers(cx);
+                            })),
+                    )
+                    .child(
+                        Button::new("mcp-add-server")
+                            .label(copy::ADD_SERVER)
+                            .icon(IconName::Plus)
+                            .size(ButtonSize::Xs)
+                            .disabled(self.busy.is_some())
+                            .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                                this.open_editor(None, window, cx);
+                            })),
+                    ),
+            );
+        }
         let mut parts = Vec::new();
         if let Some(notice) = &self.notice {
             parts.push(
@@ -712,6 +1031,9 @@ impl Render for SkillsScreen {
             parts.push(section.into_any_element());
         }
         parts.extend(self.question(cx).map(IntoElement::into_any_element));
+        if let Some(dialog) = self.editor_dialog(cx) {
+            parts.push(dialog.into_any_element());
+        }
         if let Some(failure) = failure {
             parts.push(
                 div()

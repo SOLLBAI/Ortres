@@ -14,6 +14,11 @@ pub fn is_shared_server(server: &Value) -> bool {
     !matches!(text(server, "origin"), Some("project" | "harness"))
 }
 
+/// Server rows the user can edit: all of the library and project folders, not harness files.
+pub fn can_edit(server: &Value) -> bool {
+    is_shared_server(server) || is_of_project(server)
+}
+
 /// What lies in a project's folder, and is not installed.
 pub fn is_of_project(asset: &Value) -> bool {
     text(asset, "origin") == Some("project")
@@ -25,7 +30,9 @@ fn is_of_harness(server: &Value) -> bool {
 
 /// Codex keeps its servers in a TOML file, which is only read.
 pub fn can_remove(server: &Value) -> bool {
-    is_shared_server(server) || is_of_harness(server) && text(server, "source") != Some("Codex")
+    is_shared_server(server)
+        || is_of_project(server)
+        || is_of_harness(server) && text(server, "source") != Some("Codex")
 }
 
 /// Only these harnesses have a setting that turns a server off.
@@ -34,13 +41,87 @@ pub fn can_switch(server: &Value) -> bool {
         || is_of_harness(server) && matches!(text(server, "source"), Some("Kilo Code" | "OpenCode"))
 }
 
-/// The request about a server; one of a harness is named with its file.
+/// The request about a server; one of a harness is named with its file, a project's with
+/// its folder.
 pub fn server_input(server: &Value, roots: &Value) -> Value {
     let mut input = json!({ "name": server["name"], "projectRoots": roots });
-    if !is_shared_server(server) {
+    if is_of_project(server) {
+        input["scope"] = json!("project");
+        input["projectPath"] = json!(project_root(server));
+    } else if !is_shared_server(server) {
         input["path"] = server["path"].clone();
     }
     input
+}
+
+/// The project folder of a `.mcp.json` server path.
+fn project_root(server: &Value) -> String {
+    let path = text(server, "path").unwrap_or_default();
+    path.strip_suffix("/.mcp.json")
+        .or_else(|| path.strip_suffix("\\.mcp.json"))
+        .unwrap_or(path)
+        .to_owned()
+}
+
+/// `KEY=VALUE` rows, one per line, as the form takes them.
+pub fn rows(text: &str) -> Vec<Value> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() {
+                return None;
+            }
+            let (name, value) = line.split_once('=').unwrap_or((line, ""));
+            let name = name.trim();
+            if name.is_empty() {
+                return None;
+            }
+            Some(json!({ "name": name, "value": value.trim() }))
+        })
+        .collect()
+}
+
+/// The transport form fields as the server's `mcpServers` entry, or none without a command/URL.
+pub fn transport_input(
+    transport: &str,
+    command: &str,
+    url: &str,
+    args: &str,
+    env: &str,
+    headers: &str,
+) -> Option<Value> {
+    if transport == "http" {
+        let url = url.trim();
+        if url.is_empty() {
+            return None;
+        }
+        let mut input = json!({ "type": "http", "url": url });
+        let headers = rows(headers);
+        if !headers.is_empty() {
+            input["headers"] = json!(headers);
+        }
+        Some(input)
+    } else {
+        let command = command.trim();
+        if command.is_empty() {
+            return None;
+        }
+        let args: Vec<&str> = args
+            .lines()
+            .map(str::trim)
+            .filter(|arg| !arg.is_empty())
+            .collect();
+        let mut input = json!({
+            "type": "stdio",
+            "command": command,
+            "args": args,
+        });
+        let env = rows(env);
+        if !env.is_empty() {
+            input["env"] = json!(env);
+        }
+        Some(input)
+    }
 }
 
 fn is_named(skill: &Value, other: &Value) -> bool {
