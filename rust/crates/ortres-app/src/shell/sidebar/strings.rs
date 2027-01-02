@@ -53,6 +53,7 @@ pub const UNSETTLE: &str = "Un-settle thread";
 pub const WAKE: &str = "Wake thread";
 pub const SNOOZE: &str = "Snooze";
 pub const RENAME: &str = "Rename thread";
+pub const OPEN_IN_NEW_WINDOW: &str = "Open in new window";
 pub const REGENERATE: &str = "Regenerate title";
 pub const REGENERATING: &str = "Regenerating…";
 pub const MARK_UNREAD: &str = "Mark unread";

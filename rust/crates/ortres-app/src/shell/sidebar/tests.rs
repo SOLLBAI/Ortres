@@ -674,6 +674,7 @@ fn the_thread_menu_keeps_the_web_order() {
             "Settle thread",
             "Snooze",
             "Rename thread",
+            "Open in new window",
             "Regenerate title",
             "Mark unread",
             "Filter by App",

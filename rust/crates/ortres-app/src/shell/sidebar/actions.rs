@@ -461,6 +461,10 @@ impl SidebarView {
             }
             Pick::Wake => self.send(id, Op::Unsnooze, handle, cx),
             Pick::Rename => self.start_rename(id, window, cx),
+            Pick::OpenInNewWindow => {
+                let path = format!("/{}/{id}", self.environment_of(id));
+                crate::app::popout::open(path, cx);
+            }
             Pick::RegenerateTitle => {
                 if thread.get("titleRegeneration").is_none_or(Value::is_null) {
                     self.send(id, Op::RegenerateTitle, handle, cx);
