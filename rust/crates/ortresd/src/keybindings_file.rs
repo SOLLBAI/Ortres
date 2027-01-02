@@ -281,14 +281,14 @@ mod tests {
     fn cases() {
         // 1 None and []
         let s1 = keybindings_state(None).unwrap();
-        assert_eq!(s1.keybindings.len(), 89);
+        assert_eq!(s1.keybindings.len(), 90);
         let (f, l) = first_last(&s1);
         assert_eq!(f, DEFAULT_FIRST);
         assert_eq!(l, DEFAULT_LAST);
         assert!(s1.issues.is_empty());
 
         let s1b = keybindings_state(Some("[]")).unwrap();
-        assert_eq!(s1b.keybindings.len(), 89);
+        assert_eq!(s1b.keybindings.len(), 90);
         let (f, l) = first_last(&s1b);
         assert_eq!(f, DEFAULT_FIRST);
         assert_eq!(l, DEFAULT_LAST);
@@ -299,7 +299,7 @@ mod tests {
             r#"[{"key":" mod+shift+y ","command":"sidebar.toggle","x":1}]"#,
         ))
         .unwrap();
-        assert_eq!(s2.keybindings.len(), 89);
+        assert_eq!(s2.keybindings.len(), 90);
         let (f, l) = first_last(&s2);
         assert_eq!(
             f,
@@ -313,7 +313,7 @@ mod tests {
 
         // 3
         let s3 = keybindings_state(Some("// c\n[{\"key\":\"mod+k\",\"command\":\"script.my-dev.run\",\"when\":\" a && !b \",},]")).unwrap();
-        assert_eq!(s3.keybindings.len(), 90);
+        assert_eq!(s3.keybindings.len(), 91);
         let (f, l) = first_last(&s3);
         assert_eq!(f, DEFAULT_FIRST);
         assert_eq!(
@@ -324,7 +324,7 @@ mod tests {
 
         // 4
         let s4 = keybindings_state(Some(r#"[null,[1],5,{"key":"k","command":"chat.new","when":"a &&"},{"key":" mod+j ","command":"chat.find","when":" x "}]"#)).unwrap();
-        assert_eq!(s4.keybindings.len(), 89);
+        assert_eq!(s4.keybindings.len(), 90);
         let (f, l) = first_last(&s4);
         assert_eq!(f, DEFAULT_FIRST);
         assert_eq!(
@@ -338,7 +338,7 @@ mod tests {
 
         // 5
         let s5 = keybindings_state(Some("{}")).unwrap();
-        assert_eq!(s5.keybindings.len(), 89);
+        assert_eq!(s5.keybindings.len(), 90);
         assert_eq!(
             serde_json::to_string(&Value::Array(s5.issues)).unwrap(),
             r#"[{"kind":"keybindings.malformed-config","message":"expected JSON array (SchemaError: Expected array)"}]"#
@@ -349,14 +349,14 @@ mod tests {
             r#"[{"key":"k","command":"script.aaaaaaaaaaaaaaaaaaaaaaaa.run"}]"#,
         ))
         .unwrap();
-        assert_eq!(s6.keybindings.len(), 90);
+        assert_eq!(s6.keybindings.len(), 91);
         let (_, l) = first_last(&s6);
         assert!(l.contains("script.aaaaaaaaaaaaaaaaaaaaaaaa.run"));
         assert!(s6.issues.is_empty());
 
         // 7 invalid rule
         let s7 = keybindings_state(Some(r#"[{"key":"mod+","command":"chat.new"}]"#)).unwrap();
-        assert_eq!(s7.keybindings.len(), 89);
+        assert_eq!(s7.keybindings.len(), 90);
         assert_eq!(
             serde_json::to_string(&Value::Array(s7.issues)).unwrap(),
             r#"[{"kind":"keybindings.invalid-entry","message":"SchemaError: Invalid keybinding rule","index":0}]"#
@@ -383,12 +383,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let missing = dir.path().join("missing.json");
         let s_missing = read_keybindings_state(&missing).unwrap();
-        assert_eq!(s_missing.keybindings.len(), 89);
+        assert_eq!(s_missing.keybindings.len(), 90);
 
         let bom_path = dir.path().join("bom.json");
         std::fs::write(&bom_path, "\u{feff}[]").unwrap();
         let s_bom = read_keybindings_state(&bom_path).unwrap();
-        assert_eq!(s_bom.keybindings.len(), 89);
+        assert_eq!(s_bom.keybindings.len(), 90);
         assert!(s_bom.issues.is_empty());
 
         let bad_path = dir.path().join("bad.bin");

@@ -256,6 +256,7 @@ interface RightPanelStoreState {
   show: (ref: ScopedThreadRef) => void;
   close: (ref: ScopedThreadRef) => void;
   setMaximized: (ref: ScopedThreadRef, maximized: boolean) => void;
+  toggleMaximized: (ref: ScopedThreadRef) => void;
   toggleVisibility: (ref: ScopedThreadRef) => void;
   toggle: (
     ref: ScopedThreadRef,
@@ -1307,6 +1308,27 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return maximized ? { ...rest, maximized: true } : rest;
           }),
         ),
+      toggleMaximized: (ref) => {
+        const key = scopedThreadKey(ref);
+        set((state) => {
+          const host = panelHosts.get(key);
+          const threadKey = host === undefined ? key : scopedThreadKey(host);
+          if (state.byThreadKey[threadKey]?.isOpen !== true) {
+            return userAction(state, key, (current) => ({
+              ...current,
+              isOpen: true,
+              maximized: true,
+            }));
+          }
+          return automaticUpdate(state, threadKey, (current) => {
+            if (current.maximized === true) {
+              const { maximized: _maximized, ...rest } = current;
+              return rest;
+            }
+            return { ...current, maximized: true };
+          });
+        });
+      },
       toggleVisibility: (ref) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => ({
