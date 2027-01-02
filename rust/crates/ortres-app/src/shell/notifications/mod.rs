@@ -1,10 +1,12 @@
 //! Tells the user when another thread finishes, fails or needs them (U6): a toast while the
 //! window has the focus, a system notification while it does not, as the settings ask.
-//! `ThreadNotificationCoordinator.tsx`, for the one server this app shows. The app plays no
-//! sound yet. The one [`Coordinator`] is the app's, not a window's, so it goes on while the window
-//! is closed to the tray; the shell of each window [`attach`]es it.
+//! `ThreadNotificationCoordinator.tsx`, for the one server this app shows. Sound modes play a
+//! short chime, opening an output stream only while it plays. The one [`Coordinator`] is the
+//! app's, not a window's, so it goes on while the window is closed to the tray; the shell of
+//! each window [`attach`]es it.
 
 pub mod rules;
+pub mod sound;
 pub mod strings;
 
 use std::collections::HashMap;
@@ -56,6 +58,7 @@ pub struct Coordinator {
     environment_id: String,
     mode: String,
     in_app: bool,
+    sound: bool,
     toasts: Shown,
     /// Where each system notification leads, also once it is dismissed.
     posted: Shown,
@@ -149,6 +152,7 @@ impl Coordinator {
             sources: Sources::default(),
             mode: String::new(),
             in_app: false,
+            sound: false,
             toasts: Shown::default(),
             posted: Shown::default(),
             release: None,
@@ -189,6 +193,7 @@ impl Coordinator {
             .unwrap_or("off")
             .to_owned();
         let in_app = text("inAppNotificationsEnabled") == Some(&Value::Bool(true));
+        let sound = rules::plays_sound(&mode);
         // Every environment is watched; a thread's alert names its own.
         let moved = self
             .sources
@@ -211,11 +216,12 @@ impl Coordinator {
         }
         self.mode = mode;
         self.in_app = in_app;
+        self.sound = sound;
         self.environment_id = environment_id;
         let unchanged = matches!((&self.rows, &rows), (Some(a), Some(b))
             if std::sync::Arc::ptr_eq(a, b));
         self.rows = rows.clone();
-        if !rules::shows_on_desktop(&self.mode) && !self.in_app {
+        if !rules::shows_on_desktop(&self.mode) && !self.in_app && !self.sound {
             // Nothing is watched, so turning it on again starts afresh.
             self.gate = Gate::default();
             self.seen.clear();
@@ -306,6 +312,13 @@ impl Coordinator {
     }
 
     fn show(&mut self, alert: Alert, here: bool, cx: &mut Context<Self>) {
+        if self.sound {
+            let chime = match alert.kind {
+                Kind::Completion => sound::Chime::Completion,
+                Kind::Input => sound::Chime::Input,
+            };
+            sound::play(chime);
+        }
         // `None` while the window is away or does not have the focus.
         let focused = cx.windows().into_iter().find(|window| {
             window
