@@ -181,13 +181,20 @@ pub fn repeat_count(value: Option<&str>) -> Result<u64, Stop> {
     }
 }
 
+/// What a part gave before it ended or reached a limit.
+pub struct Parsed<'a> {
+    pub node: Node<'a>,
+    pub truncated: bool,
+}
+
 /// Reads one XML part of a document with this extension, such as `docx`. `Stop::Rejected` stands
-/// for a part that is not well-formed.
+/// for a part that is not well-formed. A part past a node, text or depth limit gives the tree read
+/// so far, marked truncated, so the text before the limit still counts.
 pub fn parse<'a>(
     source: &'a str,
     extension: &str,
     entities: Option<&'a HashMap<String, String>>,
-) -> Result<Node<'a>, Stop> {
+) -> Result<Parsed<'a>, Stop> {
     let mut reader = Reader::new(source, entities);
     let mut builder = Builder {
         extension,
@@ -198,15 +205,29 @@ pub fn parse<'a>(
         texts: 0,
     };
     loop {
-        let event = reader.next_event().map_err(|error| match error {
-            XmlError::Invalid => Stop::Rejected("Invalid XML"),
-            XmlError::TooManyAttributes => Stop::Truncated,
-        })?;
-        match event {
-            Some(Event::Start { name, attributes }) => builder.start(name, attributes)?,
-            Some(Event::Text(text)) => builder.text(text)?,
-            Some(Event::End) => builder.end(),
-            None => return Ok(builder.root),
+        let event = match reader.next_event() {
+            Ok(event) => event,
+            Err(XmlError::Invalid) => return Err(Stop::Rejected("Invalid XML")),
+            Err(XmlError::TooManyAttributes) => return Ok(builder.partial()),
+        };
+        let stopped = match event {
+            Some(Event::Start { name, attributes }) => builder.start(name, attributes),
+            Some(Event::Text(text)) => builder.text(text),
+            Some(Event::End) => {
+                builder.end();
+                Ok(())
+            }
+            None => {
+                return Ok(Parsed {
+                    node: builder.root,
+                    truncated: false,
+                });
+            }
+        };
+        match stopped {
+            Ok(()) => {}
+            Err(Stop::Truncated) => return Ok(builder.partial()),
+            Err(stop) => return Err(stop),
         }
     }
 }
@@ -221,6 +242,17 @@ struct Builder<'a, 'e> {
 }
 
 impl<'a> Builder<'a, '_> {
+    /// Closes the nodes still open and returns what the part read so far.
+    fn partial(mut self) -> Parsed<'a> {
+        while !self.open.is_empty() {
+            self.end();
+        }
+        Parsed {
+            node: self.root,
+            truncated: true,
+        }
+    }
+
     fn start(&mut self, name: &'a str, attributes: Vec<(&'a str, String)>) -> Result<(), Stop> {
         self.nodes += 1;
         if self.nodes > MAX_NODES || self.open.len() >= MAX_DEPTH {
