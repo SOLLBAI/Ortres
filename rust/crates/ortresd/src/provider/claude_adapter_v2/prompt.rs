@@ -90,6 +90,24 @@ fn text_block(text: &str) -> Value {
     json!({ "type": "text", "text": text })
 }
 
+/// A block or line comment at the start is ordinary text, not a slash command.
+fn starts_with_comment(text: &str) -> bool {
+    text.starts_with("/*") || text.starts_with("//")
+}
+
+fn is_slash_command(text: &str) -> bool {
+    text.starts_with('/') && !starts_with_comment(text)
+}
+
+fn literal_comment_message(message: Value, text: &str) -> Value {
+    if !starts_with_comment(text) {
+        return message;
+    }
+    let mut message = message;
+    message["client_composed"] = json!(true);
+    message
+}
+
 /// A user message as the SDK takes it.
 pub(super) fn sdk_user_message(
     content: Value,
@@ -137,7 +155,10 @@ pub(super) fn make_claude_user_message(input: &PromptInput<'_>) -> Value {
             None => json!(input.text),
         }
     };
-    sdk_user_message(content, input.priority, input.uuid)
+    literal_comment_message(
+        sdk_user_message(content, input.priority, input.uuid),
+        input.text,
+    )
 }
 
 /// `makeClaudeUserMessageWithAttachments`.
@@ -219,10 +240,9 @@ pub(super) fn make_claude_user_message_with_attachments(
         None if !text.is_empty() => content.push(text_block(&text)),
         None => {}
     }
-    Ok(sdk_user_message(
-        Value::Array(content),
-        input.priority,
-        input.uuid,
+    Ok(literal_comment_message(
+        sdk_user_message(Value::Array(content), input.priority, input.uuid),
+        input.text,
     ))
 }
 
@@ -421,7 +441,7 @@ pub(super) fn add_app_context(
     budget: &mut PromptBudget,
 ) -> bool {
     let content = &mut message["message"]["content"];
-    let is_command = content.as_str().is_some_and(|text| text.starts_with('/'));
+    let is_command = content.as_str().is_some_and(is_slash_command);
     if app_context.is_empty() || is_command {
         return false;
     }

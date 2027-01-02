@@ -119,6 +119,49 @@ fn a_document_past_the_page_budget_stays_a_path() {
     assert_eq!(documents(&steer(&[first], &root, &mut budget())), 0);
 }
 
+#[test]
+fn a_comment_at_the_start_is_literal_text_not_a_slash_command() {
+    let entry = ProviderAdapterV2AppContextEntry {
+        key: "note".to_owned(),
+        text: "seen".to_owned(),
+        trusted: Some(true),
+    };
+    for text in [
+        "/** How many items? */\nThen fix it.",
+        "// note\nThen fix it.",
+    ] {
+        let mut message = make_claude_user_message(&PromptInput {
+            text,
+            ..PromptInput::default()
+        });
+        assert_eq!(message["message"]["content"], json!(text));
+        assert_eq!(message["client_composed"], json!(true));
+        let mut budget = PromptBudget::new(ClaudePromptReservation {
+            bytes: 10_000,
+            pages: 0,
+        });
+        assert!(add_app_context(&mut message, &[&entry], &mut budget));
+        assert_eq!(
+            message["message"]["content"][0]["text"],
+            "<note>seen</note>"
+        );
+        assert_eq!(message["message"]["content"][1]["text"], json!(text));
+        assert_eq!(message["client_composed"], json!(true));
+    }
+
+    let mut command = make_claude_user_message(&PromptInput {
+        text: "/review src/lib.rs",
+        ..PromptInput::default()
+    });
+    assert!(command.get("client_composed").is_none());
+    let mut budget = PromptBudget::new(ClaudePromptReservation {
+        bytes: 10_000,
+        pages: 0,
+    });
+    assert!(!add_app_context(&mut command, &[&entry], &mut budget));
+    assert_eq!(command["message"]["content"], json!("/review src/lib.rs"));
+}
+
 // 6115 "keeps a /goal that mentions a skill as one native goal command"
 #[test]
 fn a_goal_that_mentions_a_skill_stays_one_command() {
