@@ -176,7 +176,7 @@ struct MemberIdentity {
     #[serde(default)]
     image_url: Option<String>,
     #[serde(default)]
-    is_container: bool,
+    is_container: Option<bool>,
 }
 
 /// An `organization/project` scope, as the organization URL and the project name.
