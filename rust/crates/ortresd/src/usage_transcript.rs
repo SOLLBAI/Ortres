@@ -19,7 +19,7 @@
 //! line the format parser hands back, a name that is not valid Unicode, or a saved position whose
 //! guard starts before the file does.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -182,6 +182,14 @@ fn read_listing(dir: &str) -> Option<Listing> {
         let Ok(kind) = entry.file_type() else {
             return Some(Listing::Unreadable);
         };
+        let kind = if kind.is_symlink() {
+            match std::fs::metadata(join(dir, &name)) {
+                Ok(metadata) => metadata,
+                Err(_) => kind,
+            }
+        } else {
+            kind
+        };
         named.push((name, kind.is_dir()));
     }
     // libuv's scandir sorts by `strcmp` off Windows; Windows lists in the file system's order,
@@ -223,13 +231,21 @@ pub fn list_transcript_files(
     since_ms: f64,
     file_name: Option<&str>,
 ) -> Option<TranscriptListing> {
-    // Sibling directories read together, one level of the tree at a time.
+    // Sibling directories read together, one level of the tree at a time. Real folders already
+    // walked are skipped, so two links to one folder count once and a link loop ends.
     let mut listings = HashMap::new();
+    let mut visited = HashSet::new();
     let mut level = vec![root.to_string()];
     while !level.is_empty() {
         let read = map_concurrently(&level, WALK_CONCURRENCY, |dir| read_listing(dir));
         let mut below = Vec::new();
         for (dir, listing) in level.into_iter().zip(read) {
+            if let Ok(real) = std::fs::canonicalize(&dir)
+                && !visited.insert(real)
+            {
+                listings.insert(dir, Listing::Entries(Vec::new()));
+                continue;
+            }
             let listing = listing?;
             if let Listing::Entries(entries) = &listing {
                 below.extend(
@@ -679,6 +695,61 @@ mod tests {
             actual.iter().map(numbers_as_f64).collect::<Vec<_>>(),
             golden.iter().map(numbers_as_f64).collect::<Vec<_>>()
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn transcript_files_follow_symlinked_folders_once_without_looping() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().join("projects");
+        let moved = dir.path().join("elsewhere").join("-moved");
+        std::fs::create_dir_all(root.join("-real")).unwrap();
+        std::fs::create_dir_all(&moved).unwrap();
+        std::fs::write(root.join("-real").join("a.jsonl"), "{}\n").unwrap();
+        std::fs::write(moved.join("b.jsonl"), "{}\n").unwrap();
+        symlink(&moved, root.join("-moved")).unwrap();
+        let root_text = root.to_string_lossy().into_owned();
+        let listed = list_transcript_files(&root_text, 0.0, None).expect("listed");
+        let mut names: Vec<String> = listed
+            .files
+            .iter()
+            .map(|file| {
+                Path::new(&file.path)
+                    .strip_prefix(&root)
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                Path::new("-moved")
+                    .join("b.jsonl")
+                    .to_string_lossy()
+                    .into_owned(),
+                Path::new("-real")
+                    .join("a.jsonl")
+                    .to_string_lossy()
+                    .into_owned(),
+            ]
+        );
+
+        let aliases = dir.path().join("aliases");
+        let shared = dir.path().join("shared");
+        std::fs::create_dir_all(&aliases).unwrap();
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::write(shared.join("b.jsonl"), "{}\n").unwrap();
+        symlink(&shared, aliases.join("-a")).unwrap();
+        symlink(&shared, aliases.join("-b")).unwrap();
+        symlink(&aliases, shared.join("loop")).unwrap();
+        let aliases_text = aliases.to_string_lossy().into_owned();
+        let listed = list_transcript_files(&aliases_text, 0.0, None).expect("listed");
+        assert_eq!(listed.files.len(), 1);
+        assert_eq!(listed.failed_paths, 0);
     }
 
     #[test]
