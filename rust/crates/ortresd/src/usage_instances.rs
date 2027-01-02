@@ -818,6 +818,7 @@ async fn cursor_scans(
     payload: &Value,
     sources: &SummarySources,
     prepared: &Prepared,
+    read_only: bool,
 ) -> Option<Vec<ProviderUsageScan>> {
     let now_ms = now_millis()?;
     let server = &sources.files.server;
@@ -847,7 +848,68 @@ async fn cursor_scans(
             }),
         )
     });
-    Some(accounts.scan(&input, now_ms).await)
+    Some(if read_only {
+        accounts.scan_read_only(&input, now_ms).await
+    } else {
+        accounts.scan(&input, now_ms).await
+    })
+}
+
+fn add_local_usage_models(found: &mut HashSet<String>, models: &Value, key: &str) {
+    for model in models.as_array().into_iter().flatten() {
+        let Some(model) = model.get(key).and_then(Value::as_str) else {
+            continue;
+        };
+        let key = model.trim().to_lowercase();
+        if let Some((_, last)) = key.rsplit_once('/') {
+            found.insert(last.to_owned());
+        }
+        found.insert(key);
+    }
+}
+
+/// `collectLocalUsageModels` from what the CLI can see: settings and cached provider snapshots.
+/// Live provider and inference-server model lists need a running server; usage reports call out
+/// inference servers they could not include.
+pub fn cached_local_models(settings: &Value, cache_dir: &Path) -> HashSet<String> {
+    let servers: Map<String, Value> = match settings.get("inferenceServers") {
+        Some(Value::Object(servers)) => servers.clone(),
+        Some(Value::Array(servers)) => servers
+            .iter()
+            .filter_map(|server| Some((server["id"].as_str()?.to_owned(), server.clone())))
+            .collect(),
+        _ => Map::new(),
+    };
+    let mut found = HashSet::new();
+    for server in servers.values().filter(|server| server["enabled"] == true) {
+        add_local_usage_models(&mut found, &server["models"], "id");
+    }
+    let mut files: Vec<PathBuf> = std::fs::read_dir(cache_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .collect();
+    files.sort();
+    for path in files {
+        let Some(provider) = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        else {
+            continue;
+        };
+        if ortres_shared::server_settings::is_local_provider_instance(
+            Some(&provider),
+            Some(&servers),
+        ) {
+            add_local_usage_models(&mut found, &provider["models"], "slug");
+        }
+    }
+    found
 }
 
 fn prepare(sources: &SummarySources) -> Option<Prepared> {
@@ -973,7 +1035,7 @@ pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
             .await
             .ok()??
     };
-    prepared.instances.cursor_scans = cursor_scans(&payload, &sources, &prepared).await?;
+    prepared.instances.cursor_scans = cursor_scans(&payload, &sources, &prepared, false).await?;
     let plan = sources
         .node
         .call(USAGE_SUMMARY_PLAN, payload.clone(), PLAN_TIMEOUT)
@@ -1033,8 +1095,15 @@ pub async fn local_answer(
         .await
         .ok()??
     };
-    prepared.instances.cursor_scans = cursor_scans(&payload, &sources, &prepared).await?;
-    let local_models = std::collections::HashSet::new();
+    prepared.instances.cursor_scans = cursor_scans(&payload, &sources, &prepared, true).await?;
+    let cache_dir = sources
+        .files
+        .server
+        .state_dir
+        .parent()
+        .map(|parent| parent.join("caches"))
+        .unwrap_or_default();
+    let local_models = cached_local_models(&prepared.settings, &cache_dir);
     let (answered, answer) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {
         let Some((summary, _)) = scan(&payload, &sources, &prepared, &local_models, started) else {

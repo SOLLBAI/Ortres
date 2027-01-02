@@ -28,6 +28,8 @@ use crate::provider_cursor::server_account_cache::{
 use crate::provider_cursor::server_cursor_account_reader::CursorAccountReader;
 
 pub const CURSOR_ACCOUNT_READ_ERROR: &str = "Cursor account usage could not be read.";
+const CURSOR_ACCOUNT_UNREAD_MESSAGE: &str =
+    "Cursor usage is not cached. Open Usage in the app to refresh it.";
 
 /// `decodeCacheFile` (`Schema.decodeUnknownEffect(fromJsonString(Unknown))`):
 /// any unreadable cache document becomes `null` (empty caches), never an error.
@@ -386,6 +388,7 @@ impl CursorUsageAccounts {
         retention_start_ms: f64,
         await_refresh: bool,
         now_ms: f64,
+        read_only: bool,
     ) -> Option<ProviderUsageScan> {
         self.ensure_loaded().await;
         let credential_key = credential_key_for(credential.api_key());
@@ -403,7 +406,7 @@ impl CursorUsageAccounts {
         let failure_expired = recent_failure
             .as_ref()
             .is_none_or(|failure| now_ms - failure.at_ms >= CURSOR_ACCOUNT_TTL_MS);
-        if failure_expired && !cache_fresh {
+        if failure_expired && !cache_fresh && !read_only {
             let refresh = self.start_refresh(
                 credential.clone(),
                 credential_key.clone(),
@@ -470,6 +473,16 @@ impl CursorUsageAccounts {
                     status: None,
                     refreshing: Some(true),
                 }
+            } else if read_only && failure_message.is_none() {
+                ProviderUsageScan {
+                    dir: "cursor-account".to_string(),
+                    host_id: None,
+                    volume_id: None,
+                    files: None,
+                    message: Some(CURSOR_ACCOUNT_UNREAD_MESSAGE.to_string()),
+                    status: Some("failed".to_string()),
+                    refreshing: None,
+                }
             } else {
                 ProviderUsageScan {
                     dir: "cursor-account".to_string(),
@@ -515,6 +528,20 @@ impl CursorUsageAccounts {
 
     /// `CursorUsageAccounts.scan`.
     pub async fn scan(&self, input: &ScanInput, now_ms: f64) -> Vec<ProviderUsageScan> {
+        self.scan_with(input, now_ms, false).await
+    }
+
+    /// Reads cached account usage without refreshing or persisting provider state.
+    pub async fn scan_read_only(&self, input: &ScanInput, now_ms: f64) -> Vec<ProviderUsageScan> {
+        self.scan_with(input, now_ms, true).await
+    }
+
+    async fn scan_with(
+        &self,
+        input: &ScanInput,
+        now_ms: f64,
+        read_only: bool,
+    ) -> Vec<ProviderUsageScan> {
         let mut api_keys: Vec<String> = Vec::new();
         for instance in &input.instances {
             let from_env = instance
@@ -541,8 +568,9 @@ impl CursorUsageAccounts {
                     CursorCredentialSource::ApiKey { api_key },
                     input.window_start_ms,
                     input.retention_cutoff_ms,
-                    input.await_refresh,
+                    input.await_refresh && !read_only,
                     now_ms,
+                    read_only,
                 )
                 .await
             }))
@@ -755,6 +783,63 @@ mod tests {
         assert_eq!(
             scans[0].message.as_deref(),
             Some("Cursor account usage could not be read.")
+        );
+    }
+
+    struct CountingReader(Arc<std::sync::atomic::AtomicUsize>);
+
+    impl CursorAccountReader for CountingReader {
+        fn read<'a>(
+            &'a self,
+            _credential: &'a CursorCredentialSource,
+            _since_ms: f64,
+            _until_ms: f64,
+        ) -> CursorAccountReadFuture<'a> {
+            let reads = Arc::clone(&self.0);
+            Box::pin(async move {
+                reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                CursorAccountUsageReadResult::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn read_only_scan_never_refreshes_or_writes_cache() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let accounts = CursorUsageAccounts::make(
+            directory.path().to_string_lossy().into_owned(),
+            Arc::new(CountingReader(Arc::clone(&reads))),
+            Arc::new(|_| Some("stored-key".to_string())),
+        );
+        let scans = accounts
+            .scan_read_only(
+                &ScanInput {
+                    instances: vec![UsageInstanceInput {
+                        instance_id: "cursor".to_string(),
+                        environment: HashMap::new(),
+                    }],
+                    window_start_ms: 0.0,
+                    retention_cutoff_ms: 0.0,
+                    await_refresh: true,
+                },
+                1_700_000_000_000.0,
+            )
+            .await;
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(scans.len(), 1);
+        assert!(scans[0].refreshing.is_none());
+        assert_eq!(scans[0].status.as_deref(), Some("failed"));
+        assert_eq!(
+            scans[0].message.as_deref(),
+            Some(CURSOR_ACCOUNT_UNREAD_MESSAGE)
+        );
+        accounts.await_persisted().await;
+        assert!(
+            !directory
+                .path()
+                .join(CURSOR_ACCOUNT_CACHE_FILE_NAME)
+                .exists()
         );
     }
 }

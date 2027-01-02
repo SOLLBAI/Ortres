@@ -78,13 +78,16 @@ async fn answer(invocation: &Invocation, host: &Host) -> Result<String, Failure>
             let summary = crate::usage_instances::local_answer(payload, sources, environment)
                 .await
                 .ok_or_else(|| Failure::from("Could not read the usage history.".to_owned()))?;
-            let report = usage_report(name, &summary);
+            let report = usage_report(name, &summary, &usage_notices(&summary, &home));
             Ok(if invocation.is_on("json") {
                 json_text(&report)
-            } else if name == "cost" {
-                cost_table(&report)
             } else {
-                tokens_table(&report)
+                let table = if name == "cost" {
+                    cost_table(&report)
+                } else {
+                    tokens_table(&report)
+                };
+                with_notices(&report, table)
             })
         }
         _ => Err(Failure::from("Unknown usage command.".to_owned())),
@@ -175,9 +178,62 @@ fn bucket_token_total(bucket: &Value) -> u64 {
     .sum()
 }
 
-fn usage_report(name: &str, summary: &Value) -> Value {
+fn usage_notices(summary: &Value, home: &Home) -> Vec<String> {
+    let mut notices: Vec<String> = Vec::new();
+    for source in summary["sources"].as_array().into_iter().flatten() {
+        let provider = text(&source["fingerprint"], "provider");
+        let provider = if provider.is_empty() {
+            text(source, "provider")
+        } else {
+            provider
+        };
+        let status = text(source, "status");
+        let message = text(source, "message");
+        let message = message.trim();
+        if message.is_empty() || !(status == "failed" || provider == "muse" || provider == "cursor")
+        {
+            continue;
+        }
+        let notice = format!("{provider}: {message}");
+        if !notices.contains(&notice) {
+            notices.push(notice);
+        }
+    }
+    let settings = fs::read_to_string(home.state_dir.join("settings.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .unwrap_or(Value::Null);
+    let has_inference_servers = match settings.get("inferenceServers") {
+        Some(Value::Object(servers)) => servers.values().any(|server| server["enabled"] == true),
+        Some(Value::Array(servers)) => servers.iter().any(|server| server["enabled"] == true),
+        _ => false,
+    };
+    if has_inference_servers {
+        notices.push(
+            "Local models on enabled inference servers are not loaded without the running server; their usage may be priced differently from the Usage page."
+                .to_owned(),
+        );
+    }
+    notices
+}
+
+fn with_notices(report: &Value, mut table: String) -> String {
+    for notice in report["notices"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+    {
+        table.push_str("\n\nNote: ");
+        table.push_str(notice);
+    }
+    table
+}
+
+fn usage_report(name: &str, summary: &Value, notices: &[String]) -> Value {
     let buckets = summary["buckets"].as_array().cloned().unwrap_or_default();
     let mut report: Map<String, Value> = summary.as_object().cloned().unwrap_or_default();
+    report.insert("notices".into(), json!(notices));
     if name == "cost" {
         report.insert("costKind".into(), json!("api-equivalent"));
         report.insert(
@@ -611,7 +667,10 @@ mod tests {
         settings["projectSettingsFolded"] = json!(true);
         let mut claude = settings["providerInstances"]["claudeAgent"].clone();
         claude["config"]["homePath"] = json!(at("claude").to_str().unwrap());
-        settings["providerInstances"] = json!({ "claudeAgent": claude });
+        settings["providerInstances"] = json!({
+            "claudeAgent": claude,
+            "cursor": {"driver": "cursor", "enabled": true, "config": {}},
+        });
         std::fs::write(state_dir.join("settings.json"), settings.to_string()).unwrap();
         std::fs::write(
             state_dir.join("usage-model-rates.json"),
@@ -628,6 +687,7 @@ mod tests {
             ("USERPROFILE", Some(home_text.clone())),
             ("ORTRES_HOME", Some(base.to_str().unwrap().to_owned())),
             ("ORTRES_HOST_ID", Some("cli-test-host".to_owned())),
+            ("CURSOR_API_KEY", Some("test-key".to_owned())),
             (
                 "GROK_HOME",
                 Some(home.join("grok").to_str().unwrap().to_owned()),
@@ -688,6 +748,20 @@ mod tests {
         assert_eq!(
             tokens["buckets"].as_array().unwrap().len(),
             expected_buckets.len()
+        );
+        let notices = tokens["notices"].as_array().unwrap();
+        assert!(
+            notices.iter().any(|notice| {
+                notice
+                    .as_str()
+                    .is_some_and(|notice| notice.starts_with("cursor: "))
+            }),
+            "cursor's unread cached source is not surfaced: {notices:?}"
+        );
+        assert!(
+            !state_dir
+                .join("usage-cursor-account-cache-v2.json")
+                .exists()
         );
         for (actual, expected) in tokens["buckets"]
             .as_array()
@@ -758,6 +832,75 @@ mod tests {
         {
             assert!(table.contains(model), "table misses {model}");
         }
+    }
+
+    #[test]
+    fn notices_surface_unread_sources_and_inference_servers() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path();
+        let state_dir = base.join("userdata");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        std::fs::write(
+            state_dir.join("settings.json"),
+            json!({
+                "projectSettingsFolded": true,
+                "inferenceServers": {"gpu": {"enabled": true}},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let home = Home::at(base);
+        let summary = json!({
+            "sources": [{
+                "fingerprint": {"provider": "muse"},
+                "status": "failed",
+                "message": "This server cannot read the usage of this provider yet."
+            }]
+        });
+        let notices = usage_notices(&summary, &home);
+        assert!(notices.iter().any(|notice| notice.starts_with("muse: ")));
+        assert!(
+            notices
+                .iter()
+                .any(|notice| notice.contains("inference servers"))
+        );
+    }
+
+    #[test]
+    fn local_models_follow_cached_local_provider_snapshots() {
+        let temp = tempfile::tempdir().unwrap();
+        let caches = temp.path().join("caches");
+        std::fs::create_dir_all(&caches).unwrap();
+        std::fs::write(
+            caches.join("local-pi.json"),
+            json!({
+                "instanceId": "local-pi",
+                "driver": "pi",
+                "enabled": true,
+                "inference": "local",
+                "models": [{"slug": "qwen3-8b"}, {"slug": "org/llama-3"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            caches.join("remote-pi.json"),
+            json!({
+                "instanceId": "remote-pi",
+                "driver": "pi",
+                "enabled": true,
+                "inference": "cloud",
+                "models": [{"slug": "remote-model"}]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let models =
+            crate::usage_instances::cached_local_models(&json!({"inferenceServers": {}}), &caches);
+        assert!(models.contains("qwen3-8b"));
+        assert!(models.contains("llama-3"));
+        assert!(models.contains("org/llama-3"));
+        assert!(!models.contains("remote-model"));
     }
 
     #[tokio::test]

@@ -274,20 +274,26 @@ t3 usage limits [--json]
 ```
 
 `tokens` and `cost` scan the same local history as the Usage page, so the
-totals for the same days match it. Days are inclusive UTC calendar days and
-default to today; `--since` must not be after `--until`. Each command prints a
-table by default and JSON with `--json`. Use `--base-dir` to select an
-Ortres data folder other than the default.
+totals for the same days match it for readable sources. Days are inclusive UTC
+calendar days and default to today; `--since` must not be after `--until`. Each
+command prints a table by default and JSON with `--json`. Use `--base-dir` to
+select an Ortres data folder other than the default. The commands never refresh
+providers: Cursor uses its cached account history, and sources the CLI cannot
+read (such as Muse, or model lists of enabled inference servers that only the
+running server knows) are listed in `notices` and marked failed in `sources`.
+Local models from cached provider snapshots keep the same pricing as the Usage
+page.
 
 The JSON for `tokens` contains the Usage page summary fields (`contractVersion`,
 `readAt`, `timeZone`, `sinceDay`, `untilDay`, `buckets`, `sources`, `pricing`,
 `scanDurationMs`) plus `totals` (`uncachedInputTokens`, `cachedInputTokens`,
-`cacheCreationTokens`, `outputTokens`, `reasoningTokens`) and `totalTokens`
-(uncached input, cached input, cache creation, and output).
+`cacheCreationTokens`, `outputTokens`, `reasoningTokens`), `totalTokens`
+(uncached input, cached input, cache creation, and output), and `notices`.
 
-The JSON for `cost` contains the same summary fields plus `costKind`
-(`api-equivalent`), `costUsd`, `cacheSavingsUsd`, and `unpricedRecords`. This
-is estimated API-equivalent cost, not what a subscription charged.
+The JSON for `cost` contains the same summary fields plus `notices`,
+`costKind` (`api-equivalent`), `costUsd`, `cacheSavingsUsd`, and
+`unpricedRecords`. This is estimated API-equivalent cost, not what a
+subscription charged.
 
 The JSON for `limits` contains `readAt`, `cached`, `accounts` (with `id`,
 `driver`, `displayName`, `email`, `plan`, `sourceLabel`, and `limits` with
