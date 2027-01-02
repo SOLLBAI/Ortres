@@ -164,6 +164,12 @@ pub fn normalize_watch(value: &Value) -> Option<Value> {
         }
     };
 
+    // 18. stoppedAt optional any string: Stop ended the watch
+    let stopped_at = match obj.get("stoppedAt") {
+        None => None,
+        Some(v) => Some(any_string(v)?),
+    };
+
     let mut out = Map::new();
     out.insert("startedAt".to_owned(), Value::String(started_at));
     out.insert("headSha".to_owned(), head_sha);
@@ -240,6 +246,9 @@ pub fn normalize_watch(value: &Value) -> Option<Value> {
         out.insert("until".to_owned(), Value::String(s));
     }
 
+    if let Some(stopped_at) = stopped_at {
+        out.insert("stoppedAt".to_owned(), Value::String(stopped_at));
+    }
     Some(Value::Object(out))
 }
 

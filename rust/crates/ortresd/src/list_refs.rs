@@ -638,27 +638,6 @@ pub fn assemble(
     Some(all)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn branch_list_skips_lossy_names_and_keeps_the_rest() {
-        let stdout = "refs/heads/main\t3\t\t\t\nrefs/heads/bad-\u{FFFD}\t1\t\t\t\n";
-        let snapshot = parse_snapshot(stdout, Some("main".to_owned()), "origin", &[], None)
-            .expect("collator")
-            .expect("sortable");
-        assert_eq!(
-            snapshot
-                .local
-                .iter()
-                .map(|r| r.name.as_str())
-                .collect::<Vec<_>>(),
-            ["main"]
-        );
-    }
-}
-
 /// `deriveLocalBranchNameFromRemoteRef` without a remote name.
 fn derive_local_branch_name(name: &str) -> &str {
     match name.find('/') {
@@ -703,4 +682,27 @@ fn ref_json(r: &Ref) -> Option<Value> {
     object.insert("isDefault".into(), json!(r.is_default));
     object.insert("worktreePath".into(), json!(r.worktree_path));
     Some(Value::Object(object))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn branch_list_skips_lossy_names_and_keeps_the_rest() {
+        let stdout = "refs/heads/main\t3\t\t\t\nrefs/heads/bad-\u{FFFD}\t1\t\t\t\n";
+        let snapshot = parse_snapshot(stdout, Some("main".to_owned()), "origin", &[], None)
+            .expect("collator")
+            .expect("sortable");
+        assert_eq!(
+            snapshot
+                .local
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            ["main"]
+        );
+    }
 }

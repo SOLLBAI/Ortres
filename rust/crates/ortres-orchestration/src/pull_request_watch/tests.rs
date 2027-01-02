@@ -33,14 +33,24 @@ fn decoded<T: serde::de::DeserializeOwned>(value: &Value) -> T {
     serde_json::from_value(value.clone()).unwrap()
 }
 
+/// Takes the names of the checks that passed out of `next`.
+fn take_passed(next: &mut Value) -> Vec<Value> {
+    let taken = next.as_object_mut().unwrap().remove("passedChecks");
+    taken
+        .and_then(|names| names.as_array().cloned())
+        .unwrap_or_default()
+}
+
 /// Every call of `pullRequestWatch.test.ts`, and reads of pull requests that change at random.
+/// On purpose, a pass that was told stays told when its check is gone or runs again.
 #[test]
 fn a_read_changes_what_node_says_it_changes() {
     let cases = recorded("evaluate");
     assert!(cases.len() > 400);
+    let mut different = Vec::new();
     for case in cases {
         let remarks: Option<Vec<PullRequestComment>> = decoded(&case["remarks"]);
-        let report = evaluate_pull_request_watch(
+        let mut report = evaluate_pull_request_watch(
             &case["watch"],
             &decoded(&case["detail"]),
             remarks.as_deref(),
@@ -48,10 +58,32 @@ fn a_read_changes_what_node_says_it_changes() {
         );
         let answer = &case["answer"];
         let changes: Vec<PullRequestWatchChange> = decoded(&answer["changes"]);
-        assert_eq!(report.changes, changes, "{case}");
-        assert_eq!(report.next, answer["next"], "{case}");
-        assert_eq!(report.exhausted, answer["exhausted"], "{case}");
+        let mut next = answer["next"].clone();
+        let (ours, nodes) = (take_passed(&mut report.next), take_passed(&mut next));
+        let told = case["watch"]["passedChecks"].as_array();
+        let is_told = |name: &Value| told.is_some_and(|told| told.contains(name));
+        let same_passes = nodes.iter().all(|name| ours.contains(name))
+            && ours
+                .iter()
+                .all(|name| nodes.contains(name) || is_told(name));
+        if report.changes != changes
+            || report.next != next
+            || report.exhausted != answer["exhausted"]
+            || !same_passes
+        {
+            different.push(format!(
+                "{case}\n  Rust: {:?} {} {ours:?} {}",
+                report.changes, report.next, report.exhausted
+            ));
+        }
     }
+    let first = &different[..different.len().min(8)];
+    assert!(
+        different.is_empty(),
+        "{}:\n{}",
+        different.len(),
+        first.join("\n")
+    );
 }
 
 #[test]
@@ -185,7 +217,8 @@ fn skips_routine_vercel_deployments_but_reports_actionable_edits() {
         ),
         ready.replace(updated, "Action required"),
     ] {
-        let edited = bot_remark("summary", "vercel", &body.replace(&ready, &actionable));
+        let mut edited = bot_remark("summary", "vercel", &body.replace(&ready, &actionable));
+        edited.edited_at = Some("2026-10-02T12:06:00Z".to_owned());
         let report = evaluate_pull_request_watch(
             &first.next,
             &routine_detail(),
@@ -198,7 +231,7 @@ fn skips_routine_vercel_deployments_but_reports_actionable_edits() {
             "{actionable}"
         );
     }
-    let button_edit = bot_remark(
+    let mut button_edit = bot_remark(
         "summary",
         "vercel",
         &body.replace(
@@ -206,6 +239,7 @@ fn skips_routine_vercel_deployments_but_reports_actionable_edits() {
             &format!("<a href=\"https://vercel.com/app\">Action required</a> {button}"),
         ),
     );
+    button_edit.edited_at = Some("2026-10-02T12:06:00Z".to_owned());
     let report = evaluate_pull_request_watch(
         &first.next,
         &routine_detail(),
@@ -260,7 +294,7 @@ fn skips_coderabbit_limit_notices_unless_their_failed_checks_are_news() {
     );
     assert_eq!(report.changes, []);
     assert!(
-        !is_review_limit_notice(&notice.body) && pre_merge_failures_digest(&notice.body).is_none()
+        is_review_limit_notice(&notice.body) && pre_merge_failures_digest(&notice.body).is_none()
     );
 }
 

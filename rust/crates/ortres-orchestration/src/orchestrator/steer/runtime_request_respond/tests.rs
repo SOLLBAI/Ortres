@@ -279,7 +279,7 @@ async fn dispatches_metadata_queue_resume_and_request_controls_without_hydrating
     ask(&world, "live", Value::Null, live()).await;
     let store = &world.orchestrator.orchestrator.projection_store;
     let pending = store.get_runtime_request("a", "live").await.unwrap();
-    let answers = json!({"text": "Blue", "list": ["Red"], "codex": {"answers": ["Green"]}});
+    let answers = json!({"color": "Blue", "sizes": ["Red"], "note": {"answers": ["Green"]}});
     let sequence = world.sequence("a").await;
     for (index, (invalid, problem)) in [
         (
@@ -333,7 +333,7 @@ async fn dispatches_metadata_queue_resume_and_request_controls_without_hydrating
     let command = respond("live", "live", json!({"answers": answers}));
     world.dispatch(&command).await.unwrap();
 
-    let normalized = json!({"text": "Blue", "list": ["Red"], "codex": ["Green"]});
+    let normalized = json!({"color": "Blue", "sizes": ["Red"], "note": ["Green"]});
     let response = store.get_runtime_response_context("a", "live").await;
     let response = response.unwrap();
     let request = response.request.unwrap();

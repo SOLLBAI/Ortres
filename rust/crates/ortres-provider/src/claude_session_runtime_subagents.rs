@@ -1319,7 +1319,11 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         if message_type == Some("system") {
             match str_field(message, "subtype") {
                 Some("task_started") => self.apply_task_started(context, message),
-                Some("task_progress") => self.apply_task_progress(context, message),
+                Some("task_progress") => {
+                    // A running agent's looked-up model shows with its next progress.
+                    self.apply_transcript_models(context);
+                    self.apply_task_progress(context, message);
+                }
                 Some("task_notification") => self.apply_task_notification(context, message),
                 _ => {}
             }

@@ -283,7 +283,8 @@ async fn a_watch_that_ends_on_the_comment_limit_keeps_what_it_saw() {
     world.advance(10 * MINUTE_MS);
     watch(&world, THREAD, 13, true).await;
     sweep(&world, &reactor).await;
-    assert_eq!(summaries(&world).await, [ended, "#13: checks passed"]);
+    // The pass was told on this commit before the watch ended.
+    assert_eq!(summaries(&world).await, [ended]);
 }
 
 #[tokio::test]

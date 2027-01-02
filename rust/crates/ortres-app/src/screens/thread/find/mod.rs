@@ -200,7 +200,7 @@ impl FindBar {
                         is_mac,
                         this.is_open,
                     )
-                    .map_or(false, |by| {
+                    .is_some_and(|by| {
                         this.step(by, cx);
                         true
                     })

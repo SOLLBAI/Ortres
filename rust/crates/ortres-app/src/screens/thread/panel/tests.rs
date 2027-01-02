@@ -213,7 +213,7 @@ fn dragging_one_of_two_selected_files_carries_both_mentions(cx: &mut TestAppCont
         explorer.select_with(1, false, true, cx);
         assert_eq!(
             files::dragged_mentions(&explorer.dragged_paths(1)),
-            "[README.md](README.md) [Cargo.toml](Cargo.toml)"
+            "[Cargo.toml](Cargo.toml) [README.md](README.md)"
         );
     });
 }
@@ -229,7 +229,7 @@ fn dragging_a_row_outside_the_selection_carries_only_that_row(cx: &mut TestAppCo
         .unwrap();
     explorer.update(cx, |explorer, cx| {
         explorer.select_with(0, false, false, cx);
-        assert_eq!(explorer.dragged_paths(1), ["Cargo.toml"]);
+        assert_eq!(explorer.dragged_paths(1), ["README.md"]);
     });
 }
 

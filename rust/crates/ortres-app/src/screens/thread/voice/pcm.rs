@@ -415,7 +415,7 @@ pub fn spaced(before: &str, after: &str, transcript: &str, language: &str) -> St
             it.is_alphanumeric()
         }
     };
-    let separated = |it: Option<char>| !auto || it.is_some_and(|it| word(it));
+    let separated = |it: Option<char>| !auto || it.is_some_and(word);
     let (left, right) = (before.chars().last(), after.chars().next());
     let ends = before_ends_a_word(before, text, language, word);
     let begins = after_begins_a_word(after, language, word);

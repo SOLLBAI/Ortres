@@ -20,8 +20,7 @@ impl Global for Windows {}
 /// Decides what a closed window means. Call before the first window opens.
 pub fn keep(cx: &mut App) {
     cx.set_quit_mode(QuitMode::Explicit);
-    cx.on_window_closed(|cx, window| closed(cx, window))
-        .detach();
+    cx.on_window_closed(closed).detach();
 }
 
 /// Without an icon nothing could bring the window back, so closing it quits.

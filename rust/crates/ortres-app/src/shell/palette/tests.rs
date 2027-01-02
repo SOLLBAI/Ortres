@@ -1,6 +1,6 @@
 use core::prelude::v1::test;
 
-use gpui_kit::TestAppContext;
+use gpui_kit::{AppContext as _, TestAppContext};
 use ortres_client::store::Row;
 use serde_json::Value;
 
@@ -300,8 +300,13 @@ fn copies_the_highlighted_thread_link_or_the_open_thread(cx: &mut TestAppContext
         gpui_kit::init(cx);
         crate::theme::apply_to_gpui_kit(&Theme::dark(), cx);
     });
-    let (palette, cx) =
-        cx.add_window_view(|window, cx| Palette::recorded(Theme::dark(), "", window, cx));
+    let mut held = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let palette = cx.new(|cx| Palette::recorded(Theme::dark(), "", window, cx));
+        held = Some(palette.clone());
+        gpui_kit::component::Root::new(palette, window, cx)
+    });
+    let palette = held.unwrap();
     palette.update_in(cx, |palette, window, cx| {
         palette
             .input
@@ -309,7 +314,12 @@ fn copies_the_highlighted_thread_link_or_the_open_thread(cx: &mut TestAppContext
     });
     cx.run_until_parked();
 
-    cx.simulate_keystrokes("mod+shift+c");
+    let copy = if cfg!(target_os = "macos") {
+        "cmd-shift-c"
+    } else {
+        "ctrl-shift-c"
+    };
+    cx.simulate_keystrokes(copy);
     assert_eq!(
         cx.update(|_, cx| cx.read_from_clipboard())
             .and_then(|item| item.text())
@@ -331,7 +341,7 @@ fn copies_the_highlighted_thread_link_or_the_open_thread(cx: &mut TestAppContext
             Some("thread:t-ssh")
         );
     });
-    cx.simulate_keystrokes("mod+shift+c");
+    cx.simulate_keystrokes(copy);
     assert_eq!(
         cx.update(|_, cx| cx.read_from_clipboard())
             .and_then(|item| item.text())

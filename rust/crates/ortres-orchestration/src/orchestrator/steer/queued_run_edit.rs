@@ -46,7 +46,6 @@ impl Orchestrator {
                 ],
                 ProjectionRecordFilter {
                     turn_item_types: strings(&["user_message"]),
-                    turn_item_run_ids: Some(vec![Some(run_id.to_owned())]),
                     message_roles: strings(&["user"]),
                     message_run_ids: Some(vec![run_id.to_owned()]),
                     ..ProjectionRecordFilter::default()
