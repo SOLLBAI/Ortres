@@ -146,6 +146,9 @@ fn path_around(line: &[char], at: usize) -> Option<String> {
     if token.contains("://") {
         return None;
     }
+    if is_request_route(line, start, &token) {
+        return None;
+    }
     let mut text = token.trim_start_matches(['(', '[', '{', ',', ':']);
     // Compilers end `file:line:col:` with a colon, and sentences end with their marks.
     text = text.trim_end_matches(['.', ',', ';', ':', '!', '?']);
@@ -189,6 +192,45 @@ fn is_drive(path: &str) -> bool {
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && matches!(bytes[2], b'/' | b'\\')
+}
+
+/// `REQUEST_ROUTE_PATTERN`: `GET /api/users?id=1` logs an address, not a file.
+fn is_request_route(line: &[char], token_start: usize, token: &str) -> bool {
+    if !token.contains('?') || !token.contains('/') {
+        return false;
+    }
+    let before = &line[..token_start];
+    let mut end = before.len();
+    while end > 0
+        && (before[end - 1].is_whitespace()
+            || matches!(before[end - 1], '"' | '\'' | '`' | '(' | '[' | '{' | '<'))
+    {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0
+        && !before[start - 1].is_whitespace()
+        && !matches!(
+            before[start - 1],
+            '"' | '\'' | '`' | '(' | '[' | '{' | '<' | ')' | ']' | '}' | '>' | '|' | '='
+        )
+    {
+        start -= 1;
+    }
+    let word: String = before[start..end].iter().collect();
+    matches!(
+        word.as_str(),
+        "GET"
+            | "HEAD"
+            | "POST"
+            | "PUT"
+            | "PATCH"
+            | "DELETE"
+            | "OPTIONS"
+            | "CONNECT"
+            | "TRACE"
+            | "proxying"
+    )
 }
 
 /// `resolvePathLinkTarget`
@@ -273,6 +315,37 @@ mod tests {
                 "see \"src/my project/app.py\":17:3 for details",
                 "app.py",
                 "/Users/a/shop/src/my project/app.py:17:3",
+            ),
+        ] {
+            assert_eq!(found(line, clicked).as_deref(), Some(path), "{line}");
+        }
+    }
+
+    #[test]
+    fn request_routes_with_a_query_are_not_file_paths() {
+        for (line, clicked) in [
+            ("GET /api/users?id=1 200", "users"),
+            ("POST /api/items?x=1", "items"),
+            ("proxying /api/users?id=1", "api"),
+            ("GET \"/api/users?id=1\"", "users"),
+        ] {
+            assert_eq!(found(line, clicked), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_file_path_after_a_request_route_is_still_found() {
+        for (line, clicked, path) in [
+            (
+                "GET /api/users?id=1 src/main.rs:3",
+                "main",
+                "/Users/a/shop/src/main.rs:3",
+            ),
+            ("POST /api/items?x=1 /tmp/a.js:1:2", "tmp", "/tmp/a.js:1:2"),
+            (
+                "GET /api/users?id=1 200 main.rs:9",
+                "main",
+                "/Users/a/shop/main.rs:9",
             ),
         ] {
             assert_eq!(found(line, clicked).as_deref(), Some(path), "{line}");
