@@ -37,6 +37,36 @@ fn input(repository: &TestRepository, seen_at: Option<i64>) -> CaptureHeadInput 
     }
 }
 
+#[test]
+fn clean_head_status_does_not_count_upstream_commits() {
+    assert!(CLEAN_HEAD_STATUS_ARGS.contains(&"--no-ahead-behind"));
+}
+
+#[tokio::test]
+async fn a_branch_ahead_of_its_upstream_is_still_clean() {
+    let repository = TestRepository::new();
+    repository.write("a.txt", "first\n");
+    repository.commit_all("first");
+    repository.git(&["branch", "upstream-base"]);
+    let branch = repository
+        .git(&["rev-parse", "--abbrev-ref", "HEAD"])
+        .trim()
+        .to_owned();
+    repository.write("b.txt", "ahead\n");
+    repository.commit_all("ahead");
+    repository.git(&["config", &format!("branch.{branch}.remote"), "."]);
+    repository.git(&[
+        "config",
+        &format!("branch.{branch}.merge"),
+        "refs/heads/upstream-base",
+    ]);
+    let checkpoints = GitCheckpoints::new("git");
+    assert_eq!(
+        checkpoints.resolve_clean_head(&repository.cwd()).await,
+        Ok(Some(head(&repository)))
+    );
+}
+
 #[tokio::test]
 async fn reads_a_folder_as_clean_only_when_nothing_in_it_differs_from_head() {
     let repository = committed_at(1_000);
