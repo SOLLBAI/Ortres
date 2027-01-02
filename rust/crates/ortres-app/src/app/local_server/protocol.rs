@@ -5,6 +5,8 @@ use std::path::PathBuf;
 use ortres_client::thread_commands::uuid_v4;
 use serde::{Deserialize, Serialize};
 
+use super::exposure::Exposure;
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Secrets {
     /// Makes the credentials this app signs in with.
@@ -36,6 +38,9 @@ pub struct Start {
     pub folder: PathBuf,
     pub home: PathBuf,
     pub secrets: Secrets,
+    pub exposure: Exposure,
+    /// What to go back to when the server does not start with `exposure`.
+    pub fallback: Option<Exposure>,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +51,10 @@ pub enum Event {
     },
     Ready {
         address: String,
+    },
+    /// The server did not start with the asked exposure; the keeper goes on with the fallback.
+    FellBack {
+        reason: String,
     },
     /// The keeper may still go on trying; a later `Ready` tells.
     Failed {

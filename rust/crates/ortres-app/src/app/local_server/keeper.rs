@@ -6,7 +6,7 @@
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead as _, BufReader, PipeReader, Write as _};
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::Path;
 use std::process::{ExitCode, ExitStatus};
 use std::sync::Arc;
@@ -38,6 +38,10 @@ const LOCK_TIMEOUT: Duration = Duration::from_secs(30);
 
 const STARTING_POLL: Duration = Duration::from_millis(100);
 const RUNNING_POLL: Duration = Duration::from_secs(1);
+
+/// The one the Electron app starts looking at (`DEFAULT_DESKTOP_BACKEND_PORT`).
+const FIXED_PORT: u16 = 3773;
+const PORT_TIMEOUT: Duration = Duration::from_millis(200);
 
 /// The server's own exit codes (apps/server/src/cli/server.ts).
 const EXIT_POLICY: i32 = 77;
@@ -93,6 +97,8 @@ enum Ended {
     OwnerGone,
     /// Starting again cannot help.
     ForGood(String),
+    /// A policy of the computer refuses this start.
+    Refused(String),
     Crashed {
         reason: String,
         was_ready: bool,
@@ -243,12 +249,16 @@ impl Keeper {
             servers.stop();
             let (reason, was_ready) = match ended {
                 Ended::OwnerGone => return,
-                Ended::ForGood(reason) => {
-                    self.log.write("app", &reason);
-                    tell(&Event::Failed { reason });
-                    while !self.owner_gone {
-                        self.pause(LONGEST_DELAY);
+                Ended::Refused(reason) => {
+                    if self.fall_back(&reason) {
+                        failures = 0;
+                        continue;
                     }
+                    self.give_up(reason);
+                    return;
+                }
+                Ended::ForGood(reason) => {
+                    self.give_up(reason);
                     return;
                 }
                 Ended::Crashed { reason, was_ready } => (reason, was_ready),
@@ -257,8 +267,14 @@ impl Keeper {
             self.log.write("app", &reason);
             if was_ready {
                 failures = 0;
+                // It works, so a later crash does not speak against it.
+                self.start.fallback = None;
             }
             failures += 1;
+            if failures >= QUIET_FAILURES && self.fall_back(&reason) {
+                failures = 0;
+                continue;
+            }
             if failures > QUIET_FAILURES {
                 let reason = [reason, tail].join("\n").trim_end().to_owned();
                 tell(&Event::Failed { reason });
@@ -269,6 +285,28 @@ impl Keeper {
                 return;
             }
         }
+    }
+
+    fn give_up(&mut self, reason: String) {
+        self.log.write("app", &reason);
+        tell(&Event::Failed { reason });
+        while !self.owner_gone {
+            self.pause(LONGEST_DELAY);
+        }
+    }
+
+    /// Goes back to the exposure that worked; `false` when there is none to go back to.
+    fn fall_back(&mut self, reason: &str) -> bool {
+        let Some(fallback) = self.start.fallback.take() else {
+            return false;
+        };
+        self.log.write("app", reason);
+        self.start.exposure = fallback;
+        self.port = None;
+        tell(&Event::FellBack {
+            reason: reason.to_owned(),
+        });
+        true
     }
 
     /// The next word of the servers of this start, if there is one within `time`.
@@ -320,11 +358,19 @@ impl Keeper {
     }
 
     fn free_port(&mut self) -> std::io::Result<u16> {
-        let listener = self
-            .port
-            .and_then(|port| TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok())
-            .map_or_else(|| TcpListener::bind((Ipv4Addr::LOCALHOST, 0)), Ok)?;
-        let port = listener.local_addr()?.port();
+        let fixed = self.start.exposure.wants_fixed_port();
+        let kept = self.port.filter(|port| is_free(*port));
+        let found = kept.or_else(|| {
+            fixed
+                .then(|| (FIXED_PORT..=u16::MAX).find(|port| is_free(*port)))
+                .flatten()
+        });
+        let port = match found {
+            Some(port) => port,
+            None => TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+                .local_addr()?
+                .port(),
+        };
         self.port = Some(port);
         Ok(port)
     }
@@ -355,18 +401,19 @@ impl Keeper {
             }
         }
         let secrets = &self.start.secrets;
+        let exposure = self.start.exposure;
         // `DesktopBackendBootstrap` in packages/contracts.
         let envelope = json!({
             "mode": "desktop",
             "noBrowser": true,
             "port": port,
             "t3Home": self.home.folder(),
-            "host": Ipv4Addr::LOCALHOST.to_string(),
+            "host": exposure.host().to_string(),
             "desktopBootstrapToken": secrets.token,
             "desktopBootstrapSecret": secrets.bootstrap,
             "desktopReadinessSecret": secrets.readiness,
-            "tailscaleServeEnabled": false,
-            "tailscaleServePort": 443,
+            "tailscaleServeEnabled": exposure.serve,
+            "tailscaleServePort": exposure.serve_port,
         });
         let (theirs, mut ours) = std::io::pipe()?;
         // It fits in the pipe's buffer, and the server waits only a second for it.
@@ -500,6 +547,13 @@ impl Keeper {
     }
 }
 
+/// Whether nothing listens at `port`, neither on loopback alone nor on every interface. It only
+/// ever listens on loopback itself.
+fn is_free(port: u16) -> bool {
+    let local = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+    TcpStream::connect_timeout(&local, PORT_TIMEOUT).is_err() && TcpListener::bind(local).is_ok()
+}
+
 fn server_ended(servers: &mut Servers, was_ready: bool) -> Option<Ended> {
     let status: Option<ExitStatus> = match servers.server.as_mut()?.try_wait() {
         Ok(None) => return None,
@@ -510,7 +564,7 @@ fn server_ended(servers: &mut Servers, was_ready: bool) -> Option<Ended> {
         Some(EXIT_HOME_TAKEN) => {
             Ended::ForGood("Another Ortres server already uses this data folder".to_owned())
         }
-        Some(EXIT_POLICY) => Ended::ForGood(
+        Some(EXIT_POLICY) => Ended::Refused(
             "This computer's administrator has set a policy the server cannot follow".to_owned(),
         ),
         code => Ended::Crashed {
