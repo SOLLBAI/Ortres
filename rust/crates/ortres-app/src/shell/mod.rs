@@ -290,6 +290,36 @@ pub fn set_theme(theme: Theme, cx: &mut App) {
     });
 }
 
+/// Text a printable keystroke types, including the first key an input method hands over.
+fn typed_text(event: &KeyDownEvent) -> Option<String> {
+    let keys = &event.keystroke;
+    if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform {
+        return None;
+    }
+    if let Some(text) = keys.key_char.as_deref()
+        && !text.is_empty()
+        && !text.chars().any(char::is_control)
+    {
+        return Some(text.to_owned());
+    }
+    if keys.key == "space" {
+        return Some(" ".to_owned());
+    }
+    let mut letters = keys.key.chars();
+    let (Some(letter), None) = (letters.next(), letters.next()) else {
+        return None;
+    };
+    if letter.is_control() {
+        return None;
+    }
+    let letter = if keys.modifiers.shift && letter.is_ascii_lowercase() {
+        letter.to_ascii_uppercase()
+    } else {
+        letter
+    };
+    Some(letter.to_string())
+}
+
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
@@ -931,6 +961,37 @@ impl Shell {
         voice::key_released(&event.keystroke.key, cx);
     }
 
+    /// A printable key typed while nothing takes text goes into the message box, as the web app
+    /// does, including the first key of an input method.
+    fn type_into_composer(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(text) = typed_text(event) else {
+            return false;
+        };
+        if window.has_focused_input(cx)
+            || self.search.is_some()
+            || self.open_menu.is_some()
+            || self.in_sheet
+            || self.route().is_app_modal_page()
+        {
+            return false;
+        }
+        let Some(page) = self
+            .front()
+            .and_then(|page| page.downcast::<ThreadPage>().ok())
+        else {
+            return false;
+        };
+        let context = page.read(cx).context().clone();
+        context.update(cx, |_, cx| cx.emit(ThreadEvent::InsertText(text)));
+        cx.stop_propagation();
+        true
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if event.keystroke.key == "tab"
             && event.keystroke.modifiers.control
@@ -963,6 +1024,9 @@ impl Shell {
                 self.close_modal(cx);
                 return;
             }
+        }
+        if self.type_into_composer(event, window, cx) {
+            return;
         }
         let modifiers = KeyModifiers {
             control: event.keystroke.modifiers.control,
