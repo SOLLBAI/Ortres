@@ -99,15 +99,21 @@ pub(crate) fn make_auth_controller(
     }
 }
 
+use crate::provider_acp_registry::server_probe::session_pages::AcpRegistrySessionPages;
+
 /// `acpSessionManagement`.
 #[derive(Clone)]
 pub struct AcpRegistrySessionManagementService {
     state: Arc<InstanceState>,
+    session_pages: Arc<AcpRegistrySessionPages>,
 }
 
 impl AcpRegistrySessionManagementService {
     pub(crate) fn new(state: Arc<InstanceState>) -> Self {
-        Self { state }
+        Self {
+            state,
+            session_pages: Arc::new(AcpRegistrySessionPages::new()),
+        }
     }
 
     fn input(&self, cwd: &str) -> AcpRegistryManagementInput {
@@ -140,7 +146,15 @@ impl AcpRegistrySessionManagementService {
         cwd: &str,
         cursor: Option<&str>,
     ) -> Result<AcpRegistryListSessionsResult, AcpRegistryOperationError> {
-        list_acp_registry_sessions(&self.state.probe_services(), &self.input(cwd), cursor).await
+        let services = self.state.probe_services();
+        let input = self.input(cwd);
+        self.session_pages
+            .list(cwd, cursor, move |cursor| {
+                let services = services.clone();
+                let input = input.clone();
+                async move { list_acp_registry_sessions(&services, &input, cursor.as_deref()).await }
+            })
+            .await
     }
 
     pub async fn delete_session(
@@ -149,7 +163,9 @@ impl AcpRegistrySessionManagementService {
         session_id: &str,
     ) -> Result<(), AcpRegistryOperationError> {
         delete_acp_registry_session(&self.state.probe_services(), &self.input(cwd), session_id)
-            .await
+            .await?;
+        self.session_pages.forget_session(session_id);
+        Ok(())
     }
 
     pub async fn list_providers(

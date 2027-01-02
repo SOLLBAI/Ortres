@@ -378,9 +378,13 @@ fn takes_only_what_node_decodes_to_itself() {
     let too_long = changed(&disable, "providerId", json!("a".repeat(257)));
     assert!(!taken(DISABLE_PROVIDER, &too_long));
     assert!(taken(LIST_SESSIONS, &changed(&list, "cursor", json!(""))));
-    for cursor in [json!(null), json!(1), json!("a".repeat(2_049))] {
+    for cursor in [json!(null), json!(1), json!("a".repeat(65_537))] {
         assert!(!taken(LIST_SESSIONS, &changed(&list, "cursor", cursor)));
     }
+    assert!(taken(
+        LIST_SESSIONS,
+        &changed(&list, "cursor", json!("a".repeat(4_000)))
+    ));
     for id in [json!(" s"), json!(""), json!("a".repeat(1_025))] {
         assert!(!taken(DELETE_SESSION, &changed(&delete, "sessionId", id)));
     }
