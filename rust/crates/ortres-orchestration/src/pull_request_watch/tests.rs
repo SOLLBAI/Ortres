@@ -101,6 +101,240 @@ fn wakes_combine_as_node_combines_them() {
     }
 }
 
+fn routine_watch() -> Value {
+    json!({
+        "startedAt": "2026-10-02T12:00:00Z",
+        "headSha": "aaaaaaaaaa",
+        "failedChecks": [],
+        "passed": false,
+        "passedChecks": [],
+        "remarksThrough": "2026-10-02T12:00:00Z",
+        "remarkIds": [],
+        "conflicting": false,
+        "wakes": 0,
+    })
+}
+
+fn routine_detail() -> PullRequestDetail {
+    decoded(&json!({
+        "capabilities": {},
+        "headSha": "aaaaaaaaaa",
+        "checks": [],
+        "mergeability": "clean",
+        "viewer": null,
+        "author": null,
+    }))
+}
+
+fn bot_remark(id: &str, login: &str, body: &str) -> PullRequestComment {
+    decoded(&json!({
+        "id": id,
+        "author": { "login": login },
+        "body": body,
+        "createdAt": "2026-10-02T12:05:00Z",
+        "kind": "issue-comment",
+        "path": null,
+    }))
+}
+
+fn comment_body(report: &PullRequestWatchReport) -> Option<&str> {
+    report.changes.iter().find_map(|change| match change {
+        PullRequestWatchChange::Remarks { remarks } => {
+            remarks.first().map(|remark| remark.body.as_str())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn skips_routine_vercel_deployments_but_reports_actionable_edits() {
+    let updated = r#"<relative-time datetime="2026-10-02T12:05:00.000Z">Oct 2, 2026 12:05pm UTC</relative-time>"#;
+    let deployment = |status: &str, actions: &str| {
+        format!(
+            "| [app](https://vercel.com/app) | ![{}](https://vercel.com/static/status/icon.svg) [{}](https://vercel.com/app) | {} | {} |",
+            status, status, actions, updated
+        )
+    };
+    let ready = deployment(
+        "Ready",
+        "[Preview](https://app.vercel.app), [v0](https://v0.app/app)",
+    );
+    let button = r#"<a href="https://vercel.com/vercel-agent/request-review?owner=o&repo=r&pr=1" rel="noreferrer"><picture><source media="(prefers-color-scheme: dark)" srcset="https://agents-vade-review.vercel.sh/request-review-dark.svg"><source media="(prefers-color-scheme: light)" srcset="https://agents-vade-review.vercel.sh/request-review-light.svg"><img src="https://agents-vade-review.vercel.sh/request-review-light.svg" alt="Request Review"></picture></a>"#;
+    let body = format!(
+        "[vc]: #metadata\nThe latest updates on your projects. Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more).\n\n| Project | Deployment | Actions | Updated |\n| :--- | :----- | :------ | :------ |\n{}\n{}\n\n{}",
+        ready,
+        deployment("Skipped", ""),
+        button
+    );
+    let summary = bot_remark("summary", "vercel", &body);
+    let first = evaluate_pull_request_watch(
+        &routine_watch(),
+        &routine_detail(),
+        Some(std::slice::from_ref(&summary)),
+        0,
+    );
+    assert_eq!(first.changes, []);
+    assert_eq!(first.next["wakes"], 0);
+    assert_eq!(first.next["remarksThrough"], "2026-10-02T12:05:00Z");
+
+    for actionable in [
+        deployment("Error", ""),
+        deployment(
+            "Ready",
+            "[v0](https://v0.app/app),[Inspect](https://vercel.com/error)",
+        ),
+        ready.replace(updated, "Action required"),
+    ] {
+        let edited = bot_remark("summary", "vercel", &body.replace(&ready, &actionable));
+        let report = evaluate_pull_request_watch(
+            &first.next,
+            &routine_detail(),
+            Some(std::slice::from_ref(&edited)),
+            0,
+        );
+        assert_eq!(
+            comment_body(&report),
+            Some(edited.body.as_str()),
+            "{actionable}"
+        );
+    }
+    let button_edit = bot_remark(
+        "summary",
+        "vercel",
+        &body.replace(
+            &button,
+            &format!("<a href=\"https://vercel.com/app\">Action required</a> {button}"),
+        ),
+    );
+    let report = evaluate_pull_request_watch(
+        &first.next,
+        &routine_detail(),
+        Some(std::slice::from_ref(&button_edit)),
+        0,
+    );
+    assert_eq!(comment_body(&report), Some(button_edit.body.as_str()));
+}
+
+#[test]
+fn skips_coderabbit_limit_notices_unless_their_failed_checks_are_news() {
+    let limit = "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n\n> [!WARNING]\n> ## Review limit reached\n";
+    let checks = "<!-- pre_merge_checks_walkthrough_start -->\n";
+    let docs = format!("{checks}Failed checks (1 warning)\n| Docstring Coverage |");
+    let title = format!("{checks}Failed checks: 1 warning\n| Title check |");
+    let mut watching = routine_watch();
+    let wakes: Vec<usize> = [
+        docs.clone(),
+        format!("{limit}{docs}"),
+        format!("{limit}{title}"),
+        format!("{limit}{title}"),
+        "All passed".to_owned(),
+        format!("{limit}{title}"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(minute, body)| {
+        let mut remark = bot_remark("summary", "coderabbitai[bot]", &body);
+        remark.edited_at = Some(format!("2026-10-02T12:1{minute}:00Z"));
+        let report = evaluate_pull_request_watch(
+            &watching,
+            &routine_detail(),
+            Some(std::slice::from_ref(&remark)),
+            0,
+        );
+        watching = report.next.clone();
+        report.changes.len()
+    })
+    .collect();
+    assert_eq!(wakes, [1, 0, 1, 0, 1, 1]);
+
+    let notice = bot_remark(
+        "summary",
+        "coderabbitai[bot]",
+        "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->\n\n> [!WARNING]\n> ## Review limit reached\n>\n\n<!-- walkthrough_start -->\nThe guide gains a section called Failed checks.\n<!-- walkthrough_end -->\n<!-- pre_merge_checks_walkthrough_start -->\n| Title check | Passed | The title names the Failed checks section. |\n<!-- pre_merge_checks_walkthrough_end -->",
+    );
+    let report = evaluate_pull_request_watch(
+        &routine_watch(),
+        &routine_detail(),
+        Some(std::slice::from_ref(&notice)),
+        0,
+    );
+    assert_eq!(report.changes, []);
+    assert!(
+        !is_review_limit_notice(&notice.body) && pre_merge_failures_digest(&notice.body).is_none()
+    );
+}
+
+#[test]
+fn skips_codex_progress_but_reports_findings_and_the_edited_result() {
+    let codex_summary = |status: &str, findings: Option<bool>, heading: &str| {
+        let state = json!({
+            "code_review": {
+                "commit_sha": "aaaaaaaaaa",
+                "has_any_findings": findings,
+                "has_unresolved_findings": findings,
+                "status": status,
+            },
+            "security_review": {
+                "commit_sha": null,
+                "has_any_findings": null,
+                "has_unresolved_findings": null,
+                "status": null,
+            },
+        });
+        bot_remark(
+            "codex-summary",
+            "chatgpt-codex-connector[bot]",
+            &format!(
+                "<!-- codex-pull-request-review-summary -->\n<!-- codex-review-state:v1 {state} -->\n\n<details>\n<summary><strong>Codex Review Summary</strong>: {heading}</summary>"
+            ),
+        )
+    };
+    let running = codex_summary("running", None, "🔄 Running");
+    let first = evaluate_pull_request_watch(
+        &routine_watch(),
+        &routine_detail(),
+        Some(std::slice::from_ref(&running)),
+        0,
+    );
+    assert_eq!(first.changes, []);
+    assert_eq!(first.next["wakes"], 0);
+
+    let finding = codex_summary("running", Some(true), "🔄 Running");
+    let report = evaluate_pull_request_watch(
+        &routine_watch(),
+        &routine_detail(),
+        Some(std::slice::from_ref(&finding)),
+        0,
+    );
+    assert_eq!(comment_body(&report), Some(finding.body.as_str()));
+
+    let mut completed = codex_summary("completed", Some(false), "✅ Completed");
+    completed.edited_at = Some("2026-10-02T12:06:00Z".to_owned());
+    let report = evaluate_pull_request_watch(
+        &first.next,
+        &routine_detail(),
+        Some(std::slice::from_ref(&completed)),
+        0,
+    );
+    assert_eq!(comment_body(&report), Some(completed.body.as_str()));
+    let again = evaluate_pull_request_watch(
+        &report.next,
+        &routine_detail(),
+        Some(std::slice::from_ref(&completed)),
+        0,
+    );
+    assert_eq!(again.changes, []);
+
+    let reply = bot_remark("reply", "reviewer", "A bot comment with real findings");
+    let report = evaluate_pull_request_watch(
+        &routine_watch(),
+        &routine_detail(),
+        Some(std::slice::from_ref(&reply)),
+        0,
+    );
+    assert_eq!(comment_body(&report), Some(reply.body.as_str()));
+}
+
 /// `pullRequestWatch.ts` finds the acknowledgement in the first 1000 UTF-16 units.
 #[test]
 fn an_acknowledgement_after_a_long_multibyte_body_is_none() {
@@ -116,6 +350,7 @@ fn an_acknowledgement_after_a_long_multibyte_body_is_none() {
         url: None,
         path: None,
         review_state: None,
+        kind: None,
     };
     let after = |emoji: usize| remark(format!("{}{acknowledgement}", "😀".repeat(emoji)));
     assert!(is_review_acknowledgement(&after(400)));
