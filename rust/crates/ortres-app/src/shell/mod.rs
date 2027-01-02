@@ -2071,6 +2071,13 @@ impl Focusable for Shell {
     }
 }
 
+/// Whether a dialog of the library lies over the shell, under its own shade. A window without the
+/// library's root has none, and asking would panic.
+fn has_library_dialog(window: &mut Window, cx: &mut App) -> bool {
+    let root = window.root::<gpui_kit::component::Root>().flatten();
+    root.is_some() && window.has_active_dialog(cx)
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.theme.clone();
@@ -2222,6 +2229,10 @@ impl Render for Shell {
             .children(self.render_recent_switcher(&theme))
             .children(themes::overlay(cx))
             .children(quit_hold::overlay(&theme, cx))
+            .when(has_library_dialog(window, cx), |root| {
+                let clear = gpui_kit::transparent_black();
+                root.child(crate::ui::behind::veil("dialog", clear, Size::default()))
+            })
     }
 }
 

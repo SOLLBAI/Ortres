@@ -6,6 +6,7 @@ use gpui_kit::component::{ActiveTheme as _, FocusTrapElement as _, IconName, Win
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use super::behind::veil;
 use super::button::{Button, ButtonSize, ButtonVariant};
 use crate::theme::dialog_backdrop;
 
@@ -309,7 +310,6 @@ impl RenderOnce for Dialog {
         }
         let backdrop_id = format!("{}-backdrop", self.id);
         let shade = miniwindow_shade(theme.background, theme.is_dark());
-        let animation_id = SharedString::from(format!("{}-shade-in", self.id));
         let _ = window;
         div()
             .id(ElementId::Name(backdrop_id.into()))
@@ -323,10 +323,7 @@ impl RenderOnce for Dialog {
             .items_center()
             .justify_center()
             .p_4()
-            .child(fade_backdrop(
-                div().absolute().inset_0().bg(shade),
-                animation_id,
-            ))
+            .child(veil(format!("{}-shade", self.id), shade, Size::default()))
             .child(popup)
             .into_any_element()
     }
@@ -771,7 +768,11 @@ impl RenderOnce for AlertDialog {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(dialog_backdrop(theme.background, theme.is_dark()))
+            .child(veil(
+                format!("{}-shade", self.id),
+                dialog_backdrop(theme.background, theme.is_dark()),
+                Size::default(),
+            ))
             .child(popup)
             .focus_trap(
                 ElementId::Name(format!("{}-backdrop", self.id).into()),

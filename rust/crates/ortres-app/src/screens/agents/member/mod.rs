@@ -756,15 +756,13 @@ impl Render for MemberWindow {
             .flex()
             .items_center()
             .justify_center()
-            .child(crate::ui::dialog::fade_backdrop(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .bg(crate::ui::dialog::miniwindow_shade(
-                        theme.colors.background,
-                        theme.appearance == crate::theme::Appearance::Dark,
-                    )),
-                "member-window-shade-in",
+            .child(crate::ui::behind::veil(
+                "member-window-shade",
+                crate::ui::dialog::miniwindow_shade(
+                    theme.colors.background,
+                    theme.appearance == crate::theme::Appearance::Dark,
+                ),
+                gpui_kit::Size::default(),
             ))
             .child(panel);
         let view = cx.weak_entity();

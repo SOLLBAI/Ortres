@@ -618,7 +618,8 @@ impl Theme {
         cx.global::<Self>()
     }
 
-    /// The shade over the page behind a dialog: `dialog-backdrop` of the web, without its blur.
+    /// The shade over the page behind a dialog: `dialog-backdrop` of the web. Its blur is
+    /// `ui::behind`.
     pub fn dialog_backdrop(&self) -> Hsla {
         dialog_backdrop(self.colors.background, self.appearance == Appearance::Dark)
     }
