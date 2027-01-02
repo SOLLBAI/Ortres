@@ -1995,6 +1995,44 @@ async fn metadata_follows_the_terminals() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn evicted_terminals_publish_closed_and_leave_metadata() {
+    let t = build(|setup| setup.options.max_inactive_sessions = 1);
+    t.open(t.on("first", "term-1")).await;
+    let (listener, seen) = recorder();
+    let subscription = t.host.subscribe_metadata(listener);
+    t.open(t.on("second", "term-1")).await;
+    t.pty.process(0).exit(0);
+    t.pty.process(1).exit(0);
+    assert!(lock(&seen).iter().any(|event| {
+        event["type"] == "remove" && event["threadId"] == "first" && event["terminalId"] == "term-1"
+    }));
+    let closed = lock(&t.events)
+        .iter()
+        .rev()
+        .find(|event| event["type"] == "closed" && event["threadId"] == "first")
+        .cloned()
+        .expect("a closed event for the evicted terminal");
+    assert!(closed["sequence"].as_u64().is_some());
+
+    let (fresh_listener, fresh) = recorder();
+    let fresh_subscription = t.host.subscribe_metadata(fresh_listener);
+    let snapshot = lock(&fresh)
+        .iter()
+        .find(|event| event["type"] == "snapshot")
+        .cloned()
+        .expect("a snapshot");
+    let listed: Vec<String> = snapshot["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|terminal| terminal["threadId"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(listed, ["second"]);
+    drop(subscription);
+    drop(fresh_subscription);
+}
+
+#[tokio::test(start_paused = true)]
 async fn finishes_the_shell_startup_when_its_attach_is_cancelled() {
     let t = fixture();
     let (release, gate) = oneshot::channel();
