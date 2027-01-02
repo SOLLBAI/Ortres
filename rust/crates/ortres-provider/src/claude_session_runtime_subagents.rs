@@ -30,7 +30,8 @@ use crate::claude_subagent_text::{
     claude_subagent_result_text, claude_tool_result_settles_subagent,
 };
 use crate::claude_tool_input::{
-    ClaudeNativeToolInput, ClaudeToolItemType, first_string_input_field,
+    ClaudeNativeToolInput, ClaudeToolItemType, classify_claude_native_tool,
+    first_string_input_field,
 };
 use crate::claude_tool_result::{
     ClaudeNativeToolOutput, claude_native_tool_output_value,
@@ -90,6 +91,9 @@ pub(super) struct ActiveSubagent {
     pub(super) result_item_ordinal: Option<u64>,
     pub(super) last_assistant_text: Option<String>,
     pub(super) last_assistant_message_id: Option<String>,
+    /// A nested subagent has its own messages; stop mirroring progress descriptions as steps then.
+    pub(super) received_streamed_step: bool,
+    pub(super) progress_step_count: u64,
     pub(super) confirmed_outcome: Option<ClaudeSubagentOutcome>,
     /// Changes with every new record of the task, so a process can name the ones it did not run.
     pub(super) generation: u64,
@@ -905,6 +909,16 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .as_ref()
                     .and_then(|known| known.last_assistant_message_id.clone())
             },
+            received_streamed_step: if input.reopen {
+                false
+            } else {
+                existing
+                    .as_ref()
+                    .is_some_and(|known| known.received_streamed_step)
+            },
+            progress_step_count: existing
+                .as_ref()
+                .map_or(0, |known| known.progress_step_count),
             confirmed_outcome: None,
             generation: 0,
         };
@@ -942,10 +956,15 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         {
             let ending_status = if input.status == "cancelled" {
                 "interrupted"
+            } else if input.status == "completed" {
+                "completed"
             } else {
                 "failed"
             };
             let completed_at = self.now();
+            if input.status == "completed" {
+                self.complete_subagent_progress_step(&task_id, completed_at);
+            }
             let (open, kept): (Vec<ToolCall>, Vec<ToolCall>) =
                 std::mem::take(&mut self.subagents.tool_calls)
                     .into_iter()
@@ -1410,11 +1429,19 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let is_background_task = self
             .background
             .has_task(&self.live_native_thread(), &task_id);
+        let existing = self.subagents.get(&task_id);
+        let prior_progress = existing
+            .and_then(|subagent| subagent.task.get("progress"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let nested_step = !progress.is_empty()
+            && prior_progress.as_deref() != Some(progress.as_str())
+            && existing.is_none_or(|subagent| {
+                subagent.workflow.is_none() && !subagent.received_streamed_step
+            })
+            && self.subagents.is_nested(&task_id);
         let carries_workflow_snapshot = has_claude_workflow_snapshot(message);
-        let is_workflow_coordinator = self
-            .subagents
-            .get(&task_id)
-            .is_some_and(|subagent| subagent.workflow.is_some());
+        let is_workflow_coordinator = existing.is_some_and(|subagent| subagent.workflow.is_some());
         if (carries_workflow_snapshot || (!progress.is_empty() && !is_workflow_coordinator))
             && !context.ignored_task_ids.contains(&task_id)
             && !is_background_task
@@ -1422,15 +1449,77 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.update_subagent_node(
                 context,
                 SubagentUpdate {
-                    task_id,
+                    task_id: task_id.clone(),
                     tool_use_id: str_field(message, "tool_use_id").map(str::to_owned),
-                    progress: (!progress.is_empty()).then_some(progress),
+                    progress: (!progress.is_empty()).then_some(progress.clone()),
                     workflow_frame: Some(message.clone()),
                     status: "running",
                     ..SubagentUpdate::default()
                 },
             );
         }
+        // Claude streams no messages for a nested subagent, only these descriptions.
+        if nested_step && !context.ignored_task_ids.contains(&task_id) && !is_background_task {
+            let now = self.now();
+            self.complete_subagent_progress_step(&task_id, now);
+            let Some(subagent) = self.subagents.get_mut(&task_id) else {
+                return;
+            };
+            subagent.progress_step_count += 1;
+            let native_item_id = format!(
+                "{}:progress:{}",
+                subagent.result_native_item_id, subagent.progress_step_count
+            );
+            let call = ToolCall {
+                native_item_id,
+                tool_name: "TaskProgress".to_owned(),
+                thread_id: subagent.child_thread_id.clone(),
+                run_id: None,
+                root_node_id: subagent.child_root_node_id.clone(),
+                classification: classify_claude_native_tool("TaskProgress"),
+                input: ClaudeNativeToolInput::from_value(&json!({})),
+                ordinal: 0,
+                started_at: now,
+                presentation: Some(crate::tool_activity_types::McpToolPresentation {
+                    // Clients replace known tool titles from input; this one keeps its own.
+                    title: Some(progress),
+                    tool_surface: None,
+                    tool_icon: None,
+                    tool_source: None,
+                }),
+            };
+            self.start_subagent_tool_call(context, &task_id, call);
+        }
+    }
+
+    /// Finishes the current nested progress step, if one is running.
+    fn complete_subagent_progress_step(&mut self, task_id: &str, completed_at: i64) {
+        let Some(subagent) = self.subagents.get(task_id) else {
+            return;
+        };
+        let native_item_id = format!(
+            "{}:progress:{}",
+            subagent.result_native_item_id, subagent.progress_step_count
+        );
+        let Some(index) = self
+            .subagents
+            .tool_calls
+            .iter()
+            .position(|call| call.native_item_id == native_item_id)
+        else {
+            return;
+        };
+        let call = self.subagents.tool_calls.remove(index);
+        let (node, item) = build_tool_call_artifacts(
+            None,
+            &call,
+            &ClaudeNativeToolOutput::None,
+            "completed",
+            completed_at,
+            None,
+        );
+        self.emit_node(node);
+        self.emit_turn_item(item);
     }
 
     fn apply_task_notification(&mut self, context: &mut TurnContext, message: &Value) {
@@ -1573,6 +1662,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             if !thinking.is_empty()
                 && let Some(task_id) = self.resolve_subagent_by_tool_use_id(context, &parent)
             {
+                if let Some(subagent) = self.subagents.get_mut(&task_id) {
+                    subagent.received_streamed_step = true;
+                }
+                self.complete_subagent_progress_step(&task_id, self.now());
                 self.emit_subagent_thinking(&task_id, message, &thinking);
             }
         }
@@ -1584,7 +1677,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let Some(task_id) = self.resolve_subagent_by_tool_use_id(context, &parent) else {
             return true;
         };
-        let now = iso(self.now());
+        let now_ms = self.now();
+        let now = iso(now_ms);
+        if let Some(subagent) = self.subagents.get_mut(&task_id) {
+            subagent.received_streamed_step = true;
+        }
+        self.complete_subagent_progress_step(&task_id, now_ms);
         let native_message_id = (str_field(message, "type") == Some("assistant"))
             .then(|| {
                 message
@@ -2415,6 +2513,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             result_item_ordinal: None,
             last_assistant_text: None,
             last_assistant_message_id: None,
+            received_streamed_step: false,
+            progress_step_count: 0,
             confirmed_outcome: None,
             generation: 0,
         };
