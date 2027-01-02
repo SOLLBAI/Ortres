@@ -11,6 +11,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { ComposerSurface } from "../chat/ComposerSurface";
 import { readableFailure } from "../pullRequest/pullRequestDetail.logic";
+import { issueCommentKey, usePullRequestReviewStore } from "../pullRequest/pullRequestReviewStore";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 
@@ -26,7 +27,13 @@ export function IssueCommentComposer({
   blocked: string | null;
 }) {
   const gt = useGT();
-  const [body, setBody] = useState("");
+  const commentKey = issueCommentKey(reference);
+  const savedBody = usePullRequestReviewStore((store) => store.comments[commentKey] ?? "");
+  const [body, setBody] = useState(savedBody);
+  const changeBody = (next: string) => {
+    setBody(next);
+    usePullRequestReviewStore.getState().setComment(commentKey, next);
+  };
   const [submitting, setSubmitting] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
@@ -37,7 +44,7 @@ export function IssueCommentComposer({
     ownerKey: JSON.stringify(["issue-comment", environmentId, reference]),
     text: body,
     textareaRef,
-    onTextChange: setBody,
+    onTextChange: changeBody,
     disabled: locked,
   });
 
@@ -57,6 +64,7 @@ export function IssueCommentComposer({
       });
       return;
     }
+    usePullRequestReviewStore.getState().clearComment(commentKey, text);
     setBody("");
   };
   const submitAfterDictation = () => speech.submitAfterDictation((text) => void submit(text));
@@ -84,7 +92,7 @@ export function IssueCommentComposer({
               // Lock while posting because success clears the draft.
               disabled={locked}
               readOnly={speech.freezesEditor}
-              onChange={(event) => setBody(event.target.value)}
+              onChange={(event) => changeBody(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                 if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.shiftKey) {

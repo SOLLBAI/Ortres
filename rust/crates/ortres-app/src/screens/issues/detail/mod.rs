@@ -101,6 +101,7 @@ pub struct IssueScreen {
     candidates: Loaded<Value>,
     reactions: Vec<PendingReaction>,
     composer: Entity<MarkdownTextarea>,
+    comment_key: String,
     _composing: Subscription,
     posting: bool,
     rows: TabList<Row>,
@@ -134,10 +135,24 @@ impl IssueScreen {
                 TextareaChange::Submit => this.post_comment(window, cx),
                 TextareaChange::Edited => {
                     this.composer.update(cx, |text, cx| text.fit_lines(cx));
+                    let text = this.composer.read(cx).value(cx);
+                    this.keep_comment(&text, cx);
                     cx.notify();
                 }
             },
         );
+        let comment_key = match &reference {
+            Some(reference) => json!([
+                "issue",
+                reference.project_id,
+                reference.tracker,
+                reference.host,
+                reference.scope,
+                reference.key
+            ])
+            .to_string(),
+            None => String::new(),
+        };
         Self {
             theme,
             reference,
@@ -158,6 +173,7 @@ impl IssueScreen {
             candidates: Loaded::default(),
             reactions: Vec::new(),
             composer,
+            comment_key,
             _composing: composing,
             posting: false,
             rows: TabList::default(),
@@ -177,9 +193,39 @@ impl IssueScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut screen = Self::empty(theme, reference, window, cx);
+        let kept = screen.kept_comment(cx);
+        if !kept.is_empty() {
+            screen.composer.update(cx, |text, cx| {
+                text.set_value(&kept, window, cx);
+                text.fit_lines(cx);
+            });
+        }
         screen.follow(cx);
         screen.live = Some(cx.observe_global::<Live>(|this, cx| this.follow(cx)));
         screen
+    }
+
+    fn drafts_file(&self, cx: &App) -> Option<(std::path::PathBuf, &str)> {
+        let path = Live::get(cx)?
+            .preferences()
+            .beside(crate::screens::pull_requests::code::drafts::COMMENTS)?;
+        Some((path, self.comment_key.as_str()))
+    }
+
+    fn kept_comment(&self, cx: &App) -> String {
+        match self.drafts_file(cx) {
+            Some((path, key)) => {
+                crate::screens::pull_requests::code::drafts::load_summary(&path, key)
+            }
+            None => String::new(),
+        }
+    }
+
+    fn keep_comment(&mut self, comment: &str, cx: &mut Context<Self>) {
+        let Some((path, key)) = self.drafts_file(cx) else {
+            return;
+        };
+        let _ = crate::screens::pull_requests::code::drafts::store_summary(&path, key, comment);
     }
 
     /// The issue `fixture.json` recorded, at the time it was recorded.
@@ -484,6 +530,7 @@ impl IssueScreen {
                     return;
                 }
                 let composer = this.composer.clone();
+                this.keep_comment("", cx);
                 // Clearing the field needs the window, which is free once this update is over.
                 cx.spawn(async move |_, cx| {
                     let _ = handle.update(cx, |_, window, cx| {
