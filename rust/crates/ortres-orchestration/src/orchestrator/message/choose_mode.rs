@@ -265,10 +265,36 @@ impl Orchestrator {
         // A steer whose run already ended still keeps its place in the queue.
         let steer_follow_up_source = text(command, "steerFollowUpOfRunId")
             .and_then(|run_id| find(&projection.runs, Some(run_id)));
+        // Client messages resume held queues; server continuations and scheduled tasks do not.
+        // Provider failure or usage limits re-hold the queue.
+        let worktree_setup_unresolved = worktree_setup_pending(&projection);
+        let sent_by_user_from_client = command.get("steerFollowUpOfRunId").is_none()
+            && text(command, "createdBy") == Some("user")
+            && matches!(text(command, "creationSource"), Some("web" | "mobile"))
+            && command.get("scheduledTaskId").is_none();
+        let held_runs_to_release: Vec<Value> =
+            if sent_by_user_from_client && !worktree_setup_unresolved {
+                projection
+                    .runs
+                    .iter()
+                    .filter(|run| text(run, "status") == Some("queued") && run["queueHeld"] == true)
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+        // An idle thread's first held message starts after a send releases the queue; the send
+        // itself waits behind the held messages.
+        let released_oldest_run = held_runs_to_release.iter().min_by_key(|run| {
+            run["queuePosition"]
+                .as_i64()
+                .unwrap_or_else(|| number(run, "ordinal"))
+        });
         // Every mode that is left starts or queues a run.
         let queue_behind_run = active_run
             .or(worktree_missing_run)
-            .or(steer_follow_up_source);
+            .or(steer_follow_up_source)
+            .or(released_oldest_run);
         let should_queue = queue_behind_run.is_some();
         // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
         // restart command that stops the active run goes first, so nothing queued applies before
@@ -297,24 +323,6 @@ impl Orchestrator {
             required(&model_selection, "instanceId"),
         )
         .await?;
-        // Client messages resume held queues; server continuations and scheduled tasks do not.
-        // Provider failure or usage limits re-hold the queue.
-        let worktree_setup_unresolved = worktree_setup_pending(&projection);
-        let sent_by_user_from_client = command.get("steerFollowUpOfRunId").is_none()
-            && text(command, "createdBy") == Some("user")
-            && matches!(text(command, "creationSource"), Some("web" | "mobile"))
-            && command.get("scheduledTaskId").is_none();
-        let held_runs_to_release: Vec<Value> =
-            if sent_by_user_from_client && !worktree_setup_unresolved {
-                projection
-                    .runs
-                    .iter()
-                    .filter(|run| text(run, "status") == Some("queued") && run["queueHeld"] == true)
-                    .cloned()
-                    .collect()
-            } else {
-                Vec::new()
-            };
         let released_at = self.now();
         for held in &held_runs_to_release {
             self.emit(
