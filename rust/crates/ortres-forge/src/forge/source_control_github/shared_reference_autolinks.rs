@@ -144,6 +144,24 @@ impl<'a> Scanner<'a> {
         None
     }
 
+    fn gh_issue_match(&self, start: usize) -> Option<usize> {
+        if !matches!(self.at(start), Some('G' | 'g'))
+            || !matches!(self.at(start + 1), Some('H' | 'h'))
+            || self.at(start + 2) != Some('-')
+        {
+            return None;
+        }
+        let number_start = start + 3;
+        if !self
+            .at(number_start)
+            .is_some_and(|c| ('1'..='9').contains(&c))
+        {
+            return None;
+        }
+        let end = self.run_end(number_start, |c| c.is_ascii_digit());
+        self.followed_ok(end).then_some(end)
+    }
+
     fn sha_match(&self, start: usize) -> Option<(usize, usize)> {
         // (hex start, match end)
         for qualified in self.qualifier(start) {
@@ -295,6 +313,26 @@ pub fn git_hub_reference_autolinks(text: &str, repository_url: &str) -> Vec<Refe
     let mut links = Vec::new();
     let mut index = 0;
     while index < scanner.chars.len() {
+        if scanner.at(index) == Some('`') {
+            let fence_end = scanner.run_end(index, |c| c == '`');
+            let fence = fence_end - index;
+            let mut close = fence_end;
+            let mut found = None;
+            while close < scanner.chars.len() {
+                if scanner.at(close) == Some('`') {
+                    let run_end = scanner.run_end(close, |c| c == '`');
+                    if run_end - close == fence {
+                        found = Some(run_end);
+                        break;
+                    }
+                    close = run_end;
+                } else {
+                    close += 1;
+                }
+            }
+            index = found.unwrap_or(fence_end);
+            continue;
+        }
         if !scanner.preceded_ok(index) {
             index += 1;
             continue;
@@ -318,6 +356,24 @@ pub fn git_hub_reference_autolinks(text: &str, repository_url: &str) -> Vec<Refe
                     "{}/{}/issues/{}",
                     repository.origin,
                     repository.repository_for(qualifier),
+                    number
+                ),
+                text: matched.clone(),
+                label: matched,
+                kind: ReferenceAutolinkKind::Reference,
+            });
+            index = end;
+            continue;
+        }
+        if let Some(end) = scanner.gh_issue_match(index) {
+            let matched = scanner.slice(index, end);
+            let number = &matched[3..];
+            links.push(ReferenceAutolink {
+                index: scanner.offsets[index],
+                url: format!(
+                    "{}/{}/issues/{}",
+                    repository.origin,
+                    repository.repository_for(None),
                     number
                 ),
                 text: matched.clone(),
@@ -454,6 +510,30 @@ mod tests {
                 ),
             ],
         );
+    }
+
+    #[test]
+    fn links_gh_references_case_insensitively() {
+        expect_links(
+            "Fixes GH-26 and gh-27",
+            &[
+                (
+                    "GH-26",
+                    "https://github.com/team/repo/issues/26",
+                    "reference",
+                ),
+                (
+                    "gh-27",
+                    "https://github.com/team/repo/issues/27",
+                    "reference",
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn leaves_gh_lookalikes_in_urls_code_and_words_alone() {
+        assert!(linked("xGH-26 GH-26a GH-0 https://example.com/GH-26 `GH-26` HIGH-5").is_empty());
     }
 
     #[test]
