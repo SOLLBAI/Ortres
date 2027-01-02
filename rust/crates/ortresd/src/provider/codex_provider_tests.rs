@@ -1255,6 +1255,10 @@ async fn a_signed_out_app_server_is_asked_nothing_more() {
 #[tokio::test]
 async fn reads_managed_requirements_for_supported_runtime_modes() {
     let mut results = chatgpt_answers("/codex-home");
+    // A ChatGPT account waits for a newer model catalog, on a clock that stands still here.
+    results["account/read"] = json!({
+        "account": { "type": "apiKey" }, "requiresOpenaiAuth": true,
+    });
     results["configRequirements/read"] = json!({ "requirements": {
         "allowedSandboxModes": ["read-only", "workspace-write"],
     } });
