@@ -10,8 +10,8 @@ use futures::stream::BoxStream;
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_protocol::Failure;
 use ortres_shared::server_settings::ServerSettings;
-use ortres_store::shell_snapshot::{get_shell_snapshot, get_thread_shell_by_value};
-use ortres_store::shell_thread_rows::ShellRowOptions;
+use ortres_store::shell_snapshot::get_thread_shell_by_value;
+use ortres_store::shell_thread_rows::get_worktree_cleanup_threads;
 use serde_json::{Value, json};
 use tokio::sync::{OnceCell, watch};
 
@@ -312,15 +312,10 @@ impl StorageCleanupInputs for LiveInputs {
 
     fn get_shell_snapshot(&self) -> Answer<'_, Vec<Value>> {
         Box::pin(async {
-            let snapshot = self
-                .sql
-                .read(|connection| get_shell_snapshot(connection, &ShellRowOptions::default()))
-                .await;
-            let threads = snapshot.and_then(|snapshot| {
-                let list = |key: &str| snapshot[key].as_array().cloned();
-                Some([list("threads")?, list("archivedThreads")?].concat())
-            });
-            threads.ok_or_else(|| failed("Could not read the threads"))
+            self.sql
+                .read(|connection| get_worktree_cleanup_threads(connection))
+                .await
+                .ok_or_else(|| failed("Could not read the threads"))
         })
     }
 
