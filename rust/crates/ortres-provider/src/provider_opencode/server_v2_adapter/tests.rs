@@ -180,7 +180,7 @@ async fn repeated_tool_ids_in_other_turns_and_threads_produce_separate_rows() {
         false,
     );
     let result = result("done", json!({}));
-    for turn in [harness.turn.as_ref(), second.as_ref(), third.as_ref()] {
+    for turn in [&harness.turn, &second, &third] {
         turn.fields().tools.insert(
             "call-repeat".to_owned(),
             Tool {
