@@ -135,18 +135,26 @@ pub struct Shell {
 }
 
 /// The shell of the window, for the screens inside it.
-struct OpenShell(WeakEntity<Shell>);
+/// The shells of the windows, the one that was used last at the end.
+#[derive(Default)]
+struct OpenShells(Vec<WeakEntity<Shell>>);
 
-impl Global for OpenShell {}
+impl Global for OpenShells {}
+
+fn bring_forward(shell: WeakEntity<Shell>, cx: &mut App) {
+    let shells = &mut cx.default_global::<OpenShells>().0;
+    shells.retain(|held| *held != shell && held.upgrade().is_some());
+    shells.push(shell);
+}
 
 /// Opens the page at `path`, an address of the web app. It happens after the current update, so
 /// a screen may call it from its own handlers.
 pub fn navigate(path: impl Into<String>, cx: &mut App) {
     let path = path.into();
     cx.defer(move |cx| {
-        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        let shell = open_shell(cx);
         if let Some(shell) = shell {
-            let _ = shell.update(cx, |shell, cx| shell.navigate_to_path(&path, cx));
+            shell.update(cx, |shell, cx| shell.navigate_to_path(&path, cx));
         }
     });
 }
@@ -155,9 +163,9 @@ pub fn navigate(path: impl Into<String>, cx: &mut App) {
 pub fn replace(path: impl Into<String>, cx: &mut App) {
     let path = path.into();
     cx.defer(move |cx| {
-        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        let shell = open_shell(cx);
         if let Some(shell) = shell {
-            let _ = shell.update(cx, |shell, cx| {
+            shell.update(cx, |shell, cx| {
                 shell.go(Step::Replace(Route::parse(&path)), cx);
             });
         }
@@ -167,9 +175,9 @@ pub fn replace(path: impl Into<String>, cx: &mut App) {
 /// Opens the file picker or the content search over the page, after the current update.
 pub fn open_search(mode: SearchMode, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |window, cx| {
-        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        let shell = open_shell(cx);
         if let Some(shell) = shell {
-            let _ = shell.update(cx, |shell, cx| shell.toggle_search(mode, window, cx));
+            shell.update(cx, |shell, cx| shell.toggle_search(mode, window, cx));
         }
     });
 }
@@ -177,9 +185,9 @@ pub fn open_search(mode: SearchMode, window: &mut Window, cx: &mut App) {
 /// Starts a thread on the computer that has a folder for threads without a project.
 pub fn start_without_project(window: &mut Window, cx: &mut App) {
     window.defer(cx, move |window, cx| {
-        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        let shell = open_shell(cx);
         if let Some(shell) = shell {
-            let _ = shell.update(cx, |shell, cx| {
+            shell.update(cx, |shell, cx| {
                 shell.new_without_project(window, cx);
             });
         }
@@ -189,9 +197,9 @@ pub fn start_without_project(window: &mut Window, cx: &mut App) {
 /// Asks the thread on screen for something, after the current update.
 pub fn tell_thread(event: ThreadEvent, window: &mut Window, cx: &mut App) {
     window.defer(cx, move |_, cx| {
-        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        let shell = open_shell(cx);
         if let Some(shell) = shell {
-            let _ = shell.update(cx, |shell, cx| {
+            shell.update(cx, |shell, cx| {
                 let main = shell.front();
                 let at = shell.route().pathname().to_owned();
                 search::tell_thread(main, &at, event, cx);
@@ -209,7 +217,7 @@ pub fn window(cx: &App) -> Option<AnyWindowHandle> {
 /// Does what an entry of the title bar's menus does, after the current update.
 pub fn perform(action: MenuAction, cx: &mut App) {
     cx.defer(move |cx| {
-        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        let shell = open_shell(cx);
         if let (Some(shell), Some(window)) = (shell, window(cx)) {
             let _ = window.update(cx, |_, window, cx| {
                 shell.update(cx, |shell, cx| {
@@ -226,12 +234,12 @@ fn read_bare(cx: &App) -> Option<no_projects::Bare> {
 
 /// Whether the window's shell shows the home page.
 pub fn at_home(cx: &App) -> bool {
-    let shell = cx.try_global::<OpenShell>().and_then(|it| it.0.upgrade());
-    shell.is_some_and(|shell| shell.read(cx).route().pathname() == "/")
+    open_shell(cx).is_some_and(|shell| shell.read(cx).route().pathname() == "/")
 }
 
 fn open_shell(cx: &App) -> Option<Entity<Shell>> {
-    cx.try_global::<OpenShell>().and_then(|it| it.0.upgrade())
+    let shells = cx.try_global::<OpenShells>()?;
+    shells.0.iter().rev().find_map(WeakEntity::upgrade)
 }
 
 /// Whether the window's page holds a draft that closing it would lose.
@@ -273,19 +281,19 @@ pub fn ask_about_draft(go: Proceed, cx: &mut App) -> bool {
 /// Closes the page that lies over another one and goes back to that one.
 pub fn close_modal(cx: &mut App) {
     cx.defer(|cx| {
-        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
+        let shell = open_shell(cx);
         if let Some(shell) = shell {
-            let _ = shell.update(cx, |shell, cx| shell.close_modal(cx));
+            shell.update(cx, |shell, cx| shell.close_modal(cx));
         }
     });
 }
 
-/// Paints the window with `theme`, after the current update.
+/// Paints every window with `theme`, after the current update.
 pub fn set_theme(theme: Theme, cx: &mut App) {
     cx.defer(move |cx| {
-        let shell = cx.try_global::<OpenShell>().map(|shell| shell.0.clone());
-        if let Some(shell) = shell {
-            let _ = shell.update(cx, |shell, cx| shell.set_theme(theme, cx));
+        let shells = cx.try_global::<OpenShells>();
+        for shell in shells.map(|shells| shells.0.clone()).unwrap_or_default() {
+            let _ = shell.update(cx, |shell, cx| shell.set_theme(theme.clone(), cx));
         }
     });
 }
@@ -323,7 +331,7 @@ fn typed_text(event: &KeyDownEvent) -> Option<String> {
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
-        cx.set_global(OpenShell(this));
+        bring_forward(this, cx);
         let focus_handle = cx.focus_handle();
         window.focus(&focus_handle, cx);
         crate::screens::welcome::watch(cx);
@@ -362,7 +370,9 @@ impl Shell {
         let appearance = cx.observe_window_appearance(window, |_, _, cx| themes::apply(cx));
         let voice_owner = voice::watch(cx, |_, cx| cx.notify());
         let activation = cx.observe_window_activation(window, |_, window, cx| {
-            if !window.is_window_active() {
+            if window.is_window_active() {
+                bring_forward(cx.weak_entity(), cx);
+            } else {
                 voice::blurred(cx);
             }
         });
