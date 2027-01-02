@@ -22,6 +22,8 @@ const MAX_TREE_CHARS: usize = 20_000;
 const TEXT_FLOOR_CHARS: usize = 2_000;
 const MAX_LOG_ENTRIES: usize = 40;
 const MAX_LOG_TEXT_CHARS: usize = 500;
+/// Per list, the failures that outlast page text and the ARIA tree above their floor.
+const RESERVED_FAILURES: usize = 5;
 const MAX_IDENTIFIER_CHARS: usize = 2_048;
 const MAX_SITE_SLUG_LENGTH: usize = 40;
 
@@ -93,10 +95,42 @@ fn text(value: &Value) -> Result<String, Stop> {
 struct Log {
     key: &'static str,
     entries: Vec<Value>,
+    /// Parallel to `entries`: newest failures that stay until text and the tree reach their floor.
+    reserved: Vec<bool>,
     bounded: usize,
 }
 
 impl Log {
+    fn has_spare(&self) -> bool {
+        self.reserved.iter().any(|reserved| !reserved)
+    }
+
+    /// Sheds the oldest half of a log's spare entries, or of all entries when none are spare.
+    fn shed(&mut self) {
+        let len = self.entries.len();
+        let mut shed = vec![false; len];
+        let spare: Vec<usize> = (0..len).filter(|index| !self.reserved[*index]).collect();
+        let candidates: Vec<usize> = if spare.is_empty() {
+            (0..len).collect()
+        } else {
+            spare
+        };
+        let take = candidates.len().div_ceil(2);
+        for index in candidates.into_iter().take(take) {
+            shed[index] = true;
+        }
+        let mut kept_entries = Vec::with_capacity(len);
+        let mut kept_reserved = Vec::with_capacity(len);
+        let reserved = std::mem::take(&mut self.reserved);
+        for (index, entry) in std::mem::take(&mut self.entries).into_iter().enumerate() {
+            if !shed[index] {
+                kept_entries.push(entry);
+                kept_reserved.push(reserved[index]);
+            }
+        }
+        self.entries = kept_entries;
+        self.reserved = kept_reserved;
+    }
     /// The latest entries, with their texts cut.
     fn tail(page: &Value, key: &'static str, label: &str, omitted: &mut Vec<String>) -> Self {
         let all = page.get(key).and_then(Value::as_array);
@@ -124,10 +158,12 @@ impl Log {
                 "{label} text after {MAX_LOG_TEXT_CHARS} characters"
             ));
         }
+        let bounded = entries.len();
         Self {
             key,
-            bounded: entries.len(),
+            reserved: vec![false; bounded],
             entries,
+            bounded,
         }
     }
 }
@@ -170,6 +206,51 @@ fn bound(mut metadata: Map<String, Value>) -> Result<Bounded, Stop> {
     .into_iter()
     .map(|(key, label)| Log::tail(&page, key, label, &mut omitted))
     .collect();
+    let reserve_newest = |reserved: &mut Vec<bool>, candidates: Vec<usize>| {
+        let skip = candidates.len().saturating_sub(RESERVED_FAILURES);
+        for index in candidates.into_iter().skip(skip) {
+            reserved[index] = true;
+        }
+    };
+    for log in &mut logs {
+        match log.key {
+            "consoleEntries" => {
+                let warnings: Vec<usize> = log
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| entry["level"] == "warning")
+                    .map(|(index, _)| index)
+                    .collect();
+                let errors: Vec<usize> = log
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| entry["level"] == "error")
+                    .map(|(index, _)| index)
+                    .collect();
+                // Errors come last so that warnings never take their place.
+                let candidates = warnings.into_iter().chain(errors).collect();
+                reserve_newest(&mut log.reserved, candidates);
+            }
+            "networkEntries" => {
+                let failures: Vec<usize> = log
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| {
+                        entry["failed"] == true
+                            || entry["status"]
+                                .as_f64()
+                                .is_some_and(|status| status >= 400.0)
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                reserve_newest(&mut log.reserved, failures);
+            }
+            _ => {}
+        }
+    }
     // The order in which they shed.
     logs.reverse();
 
@@ -190,13 +271,18 @@ fn bound(mut metadata: Map<String, Value>) -> Result<Bounded, Stop> {
         if text.len() <= MAX_TEXT_BYTES {
             break text;
         }
-        // Logs shed first, oldest first. Below the floors, the locator-bearing tree goes last.
-        if let Some(log) = logs.iter_mut().find(|log| !log.entries.is_empty()) {
-            log.entries.drain(..log.entries.len().div_ceil(2));
+        // Spare logs shed first, oldest first. Failed entries outlast text and tree above their
+        // floor; below the floors, the locator-bearing tree goes last.
+        let spare_log = logs.iter().position(Log::has_spare);
+        let any_log = logs.iter().position(|log| !log.entries.is_empty());
+        if let Some(at) = spare_log {
+            logs[at].shed();
         } else if visible_chars > TEXT_FLOOR_CHARS {
             visible_chars = halve_to_floor(visible_chars);
         } else if tree_chars > TEXT_FLOOR_CHARS {
             tree_chars = halve_to_floor(tree_chars);
+        } else if let Some(at) = any_log {
+            logs[at].shed();
         } else if visible_chars > 0 {
             visible_chars = halve_to_floor(visible_chars);
         } else if tree_chars > 0 {
@@ -524,6 +610,55 @@ mod tests {
                 "accessibilityTree after 10000 characters",
                 "40 of 40 consoleEntries",
             ]
+        );
+    }
+
+    #[test]
+    fn keeps_console_problems_and_failed_requests_when_a_large_tree_fills_the_snapshot() {
+        let problems = vec![
+            json!({ "level": "error", "text": "boom-load", "timestamp": "t" }),
+            json!({ "level": "warning", "text": "deprecated", "timestamp": "t" }),
+        ];
+        let request = |status: Value, failed: bool| {
+            json!({
+                "url": "http://localhost/", "method": "GET", "failed": failed,
+                "status": status, "timestamp": "t",
+            })
+        };
+        let failures = vec![request(json!(404), false), request(Value::Null, true)];
+        let mut page = snapshot();
+        page["accessibilityTree"] = "- button \"Order\" [ref=t3-snapshot-e0]\n"
+            .repeat(2_000)
+            .into();
+        page["visibleText"] = "Order\n".repeat(2_000).into();
+        let mut console = problems.clone();
+        console.extend((0..30).map(|_| json!({ "level": "log", "text": "ok", "timestamp": "t" })));
+        page["consoleEntries"] = console.into();
+        let mut network = failures.clone();
+        network.extend((0..30).map(|_| request(json!(200), false)));
+        page["networkEntries"] = network.into();
+
+        let bounded = bound(page.as_object().unwrap().clone()).unwrap();
+        assert!(bounded.text.len() <= MAX_TEXT_BYTES);
+        assert_eq!(bounded.value["consoleEntries"], json!(problems));
+        assert_eq!(bounded.value["networkEntries"], json!(failures));
+        let tree = bounded.value["accessibilityTree"].as_str().unwrap();
+        assert!(tree.len() > 5_000, "{}", tree.len());
+        assert!(
+            bounded
+                .omitted
+                .iter()
+                .any(|line| line.contains("consoleEntries")),
+            "{:?}",
+            bounded.omitted
+        );
+        assert!(
+            bounded
+                .omitted
+                .iter()
+                .any(|line| line.contains("networkEntries")),
+            "{:?}",
+            bounded.omitted
         );
     }
 
