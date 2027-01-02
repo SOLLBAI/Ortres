@@ -956,7 +956,7 @@ impl IssueList {
         });
         let trackers = self.trackers();
         if trackers.len() > 1 || search.host.is_some() {
-            let mut choices = vec![Choice::new("", copy::ALL, AssetIcon::Layers)];
+            let mut choices = vec![Choice::new("", copy::SHOW_ALL, AssetIcon::Layers)];
             choices.extend(
                 trackers
                     .into_iter()
