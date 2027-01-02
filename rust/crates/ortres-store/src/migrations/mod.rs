@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+﻿#![allow(dead_code)]
 
 //! Port of `apps/server/src/persistence/Migrations.ts`: the migration manifest, V2-preview history
 //! checks, the pending-migration probe and `runMigrations`.
@@ -138,7 +138,7 @@ mod m141_agent_task_statuses;
 mod m142_agent_task_ownership;
 mod m143_team_workspaces;
 mod m144_team_workspace_leases;
-mod m145_workflow_opened_run_receipts;
+mod m147_workflow_opened_run_receipts;
 mod sql_steps;
 
 use std::collections::HashMap;
@@ -278,7 +278,7 @@ pub const MIGRATION_ENTRIES: &[(i64, &str)] = &[
     (142, "AgentTaskOwnership"),
     (143, "TeamWorkspaces"),
     (144, "TeamWorkspaceLeases"),
-    (145, "WorkflowOpenedRunReceipts"),
+    (147, "WorkflowOpenedRunReceipts"),
 ];
 
 /// Applies one migration of `MIGRATION_ENTRIES`.
@@ -407,7 +407,7 @@ pub fn run_migration_module(id: i64, conn: &Connection) -> Result<(), String> {
         142 => m142_agent_task_ownership::run(conn),
         143 => m143_team_workspaces::run(conn),
         144 => m144_team_workspace_leases::run(conn),
-        145 => m145_workflow_opened_run_receipts::run(conn),
+        147 => m147_workflow_opened_run_receipts::run(conn),
         _ => Err(format!("Unknown migration {id}")),
     }
 }
@@ -760,9 +760,9 @@ mod tests {
         );
         assert_eq!(
             MIGRATION_MANIFEST.last(),
-            Some(&(145, "WorkflowOpenedRunReceipts"))
+            Some(&(147, "WorkflowOpenedRunReceipts"))
         );
-        assert_eq!(LATEST_MIGRATION_ID, 145);
+        assert_eq!(LATEST_MIGRATION_ID, 147);
         assert_eq!(FIRST_V2_MIGRATION_ID, 55);
         assert!(MIGRATION_MANIFEST.contains(&(55, "OrchestrationV2")));
         assert!(MIGRATION_MANIFEST.contains(&(81, "InferenceRequests")));
@@ -1022,7 +1022,7 @@ mod tests {
             .unwrap();
             lines.clone()
         };
-        let migration = "145_WorkflowOpenedRunReceipts".to_owned();
+        let migration = "147_WorkflowOpenedRunReceipts".to_owned();
         assert_eq!(
             run(&conn),
             [
@@ -1042,7 +1042,7 @@ mod tests {
             [
                 MigrationLog::Current,
                 MigrationLog::Diverged {
-                    divergent: vec!["145:NewerV2Migration (unknown to this build)".to_owned()],
+                    divergent: vec!["148:NewerV2Migration (unknown to this build)".to_owned()],
                 },
             ]
         );
