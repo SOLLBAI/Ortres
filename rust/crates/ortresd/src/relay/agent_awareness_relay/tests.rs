@@ -177,10 +177,13 @@ impl TestClock {
         self.set_time(end);
     }
 
-    /// Resolves once `count` timers have ever been set.
+    /// Resolves once `count` timers have ever been set, besides the heartbeat's.
     async fn set_timers(&self, count: usize) {
         let mut set = self.set.subscribe();
-        set.wait_for(|set| *set >= count).await.unwrap();
+        let is_heartbeat = |delay: &&u64| **delay == RELAY_AGENT_ACTIVITY_HEARTBEAT_INTERVAL_MS;
+        set.wait_for(|set| *set - self.delays().iter().filter(is_heartbeat).count() >= count)
+            .await
+            .unwrap();
     }
 
     fn delays(&self) -> Vec<u64> {

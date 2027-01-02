@@ -702,12 +702,8 @@ impl Checks {
         } else if is_gated {
             gate_names
         } else {
-            let mut merged = told;
-            for name in gate_names {
-                if !merged.contains(&name) {
-                    merged.push(name);
-                }
-            }
+            let mut merged = told.clone();
+            merged.extend(gate_names.into_iter().filter(|name| !told.contains(name)));
             merged
         };
     }

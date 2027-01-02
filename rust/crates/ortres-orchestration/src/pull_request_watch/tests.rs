@@ -185,7 +185,8 @@ fn skips_routine_vercel_deployments_but_reports_actionable_edits() {
         ),
         ready.replace(updated, "Action required"),
     ] {
-        let edited = bot_remark("summary", "vercel", &body.replace(&ready, &actionable));
+        let mut edited = bot_remark("summary", "vercel", &body.replace(&ready, &actionable));
+        edited.edited_at = Some("2026-10-02T12:06:00Z".to_owned());
         let report = evaluate_pull_request_watch(
             &first.next,
             &routine_detail(),
@@ -198,7 +199,7 @@ fn skips_routine_vercel_deployments_but_reports_actionable_edits() {
             "{actionable}"
         );
     }
-    let button_edit = bot_remark(
+    let mut button_edit = bot_remark(
         "summary",
         "vercel",
         &body.replace(
@@ -206,6 +207,7 @@ fn skips_routine_vercel_deployments_but_reports_actionable_edits() {
             &format!("<a href=\"https://vercel.com/app\">Action required</a> {button}"),
         ),
     );
+    button_edit.edited_at = Some("2026-10-02T12:06:00Z".to_owned());
     let report = evaluate_pull_request_watch(
         &first.next,
         &routine_detail(),

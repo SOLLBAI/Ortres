@@ -559,7 +559,7 @@ pub fn get_worktree_cleanup_threads(connection: &Connection) -> Option<Vec<serde
     WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL
   )
   SELECT json_object(
-    'id', json_extract(t.payload_json, '$.id'),
+    'id', t.thread_id,
     'projectId', json_extract(t.payload_json, '$.projectId'),
     'title', json_extract(t.payload_json, '$.title'),
     'branch', json_extract(t.payload_json, '$.branch'),

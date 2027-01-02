@@ -493,6 +493,18 @@
       "TeamWorkspaceLeases"
     ],
     [
+      145,
+      "ScheduledTaskRunFireKey"
+    ],
+    [
+      146,
+      "ProviderThreadNativeIdIndex"
+    ],
+    [
+      147,
+      "WorkflowOpenedRunReceipts"
+    ],
+    [
       148,
       "PromptSuggestions"
     ]
@@ -1001,6 +1013,12 @@
       "name": "orchestration_v2_projection_provider_threads_instance_status_idx",
       "tbl_name": "orchestration_v2_projection_provider_threads",
       "sql": "CREATE INDEX orchestration_v2_projection_provider_threads_instance_status_idx ON orchestration_v2_projection_provider_threads(provider_instance_id, status)"
+    },
+    {
+      "type": "index",
+      "name": "orchestration_v2_projection_provider_threads_native_id_idx",
+      "tbl_name": "orchestration_v2_projection_provider_threads",
+      "sql": "CREATE INDEX orchestration_v2_projection_provider_threads_native_id_idx\n         ON orchestration_v2_projection_provider_threads (\n           driver,\n           provider_instance_id,\n           CASE WHEN json_valid(payload_json)\n             THEN json_extract(payload_json, '$.nativeThreadRef.nativeId') END,\n           thread_id\n         )\n         WHERE (CASE WHEN json_valid(payload_json)\n           THEN json_extract(payload_json, '$.nativeThreadRef.nativeId') END) IS NOT NULL"
     },
     {
       "type": "index",
@@ -1598,6 +1616,12 @@
     },
     {
       "type": "index",
+      "name": "sqlite_autoindex_prompt_suggestions_1",
+      "tbl_name": "prompt_suggestions",
+      "sql": null
+    },
+    {
+      "type": "index",
       "name": "sqlite_autoindex_provider_session_runtime_1",
       "tbl_name": "provider_session_runtime",
       "sql": null
@@ -2122,7 +2146,7 @@
       "type": "table",
       "name": "scheduled_tasks",
       "tbl_name": "scheduled_tasks",
-      "sql": "CREATE TABLE scheduled_tasks (\n      task_id TEXT PRIMARY KEY,\n      title TEXT NOT NULL,\n      prompt TEXT NOT NULL,\n      enabled INTEGER NOT NULL,\n      schedule_json TEXT NOT NULL,\n      project_id TEXT NOT NULL,\n      thread_id TEXT,\n      workspace_strategy_json TEXT NOT NULL,\n      model_selection_json TEXT NOT NULL,\n      runtime_mode TEXT NOT NULL,\n      interaction_mode TEXT NOT NULL,\n      created_by TEXT NOT NULL,\n      creation_source TEXT NOT NULL,\n      created_at TEXT NOT NULL,\n      updated_at TEXT NOT NULL,\n      next_run_at TEXT,\n      last_run_at TEXT,\n      last_run_status TEXT NOT NULL,\n      last_run_error TEXT,\n      run_count INTEGER NOT NULL\n    , webhook_token TEXT, webhook_secret TEXT, last_run_webhook_delivery_id TEXT, thread_mode TEXT NOT NULL DEFAULT 'new_thread')"
+      "sql": "CREATE TABLE scheduled_tasks (\n      task_id TEXT PRIMARY KEY,\n      title TEXT NOT NULL,\n      prompt TEXT NOT NULL,\n      enabled INTEGER NOT NULL,\n      schedule_json TEXT NOT NULL,\n      project_id TEXT NOT NULL,\n      thread_id TEXT,\n      workspace_strategy_json TEXT NOT NULL,\n      model_selection_json TEXT NOT NULL,\n      runtime_mode TEXT NOT NULL,\n      interaction_mode TEXT NOT NULL,\n      created_by TEXT NOT NULL,\n      creation_source TEXT NOT NULL,\n      created_at TEXT NOT NULL,\n      updated_at TEXT NOT NULL,\n      next_run_at TEXT,\n      last_run_at TEXT,\n      last_run_status TEXT NOT NULL,\n      last_run_error TEXT,\n      run_count INTEGER NOT NULL\n    , webhook_token TEXT, webhook_secret TEXT, last_run_webhook_delivery_id TEXT, thread_mode TEXT NOT NULL DEFAULT 'new_thread', last_run_fire_key TEXT)"
     },
     {
       "type": "table",
@@ -2153,6 +2177,12 @@
       "name": "workflow_marks",
       "tbl_name": "workflow_marks",
       "sql": "CREATE TABLE workflow_marks (\n      run_id TEXT NOT NULL,\n      name TEXT NOT NULL,\n      count INTEGER NOT NULL,\n      PRIMARY KEY (run_id, name)\n    )"
+    },
+    {
+      "type": "table",
+      "name": "workflow_opened_run_receipts",
+      "tbl_name": "workflow_opened_run_receipts",
+      "sql": "CREATE TABLE workflow_opened_run_receipts (\n      workflow TEXT NOT NULL,\n      idempotency_key TEXT NOT NULL,\n      PRIMARY KEY (workflow, idempotency_key)\n    ) WITHOUT ROWID\n  "
     },
     {
       "type": "table",
@@ -7469,6 +7499,15 @@
         "'new_thread'",
         0,
         0
+      ],
+      [
+        24,
+        "last_run_fire_key",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
       ]
     ],
     "sqlite_sequence": [
@@ -8259,6 +8298,26 @@
         1,
         null,
         0,
+        0
+      ]
+    ],
+    "workflow_opened_run_receipts": [
+      [
+        0,
+        "workflow",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "idempotency_key",
+        "TEXT",
+        1,
+        null,
+        2,
         0
       ]
     ]
