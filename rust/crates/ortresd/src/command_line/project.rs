@@ -330,9 +330,15 @@ fn folder_name(path: &str) -> String {
 }
 
 /// The folders of `--track`, each once.
-fn named_folders(invocation: &Invocation, host: &Host) -> Vec<ProjectTrackedFolder> {
+fn named_folders(
+    invocation: &Invocation,
+    host: &Host,
+) -> Result<Vec<ProjectTrackedFolder>, Failure> {
     let mut named: Vec<ProjectTrackedFolder> = Vec::new();
     for folder in invocation.all("track") {
+        if js_trim(folder).is_empty() {
+            return Err(Failure::from("--track folder cannot be empty.".to_owned()));
+        }
         let path = host.resolve(folder);
         if named.iter().all(|other| other.path != path) {
             named.push(ProjectTrackedFolder {
@@ -342,7 +348,7 @@ fn named_folders(invocation: &Invocation, host: &Host) -> Vec<ProjectTrackedFold
             });
         }
     }
-    named
+    Ok(named)
 }
 
 fn check_count(count: usize) -> Result<(), Failure> {
@@ -366,7 +372,7 @@ async fn add(
 ) -> Result<String, Failed> {
     let root = normalize(invocation.argument(0), host);
     let root = root.map_err(|error| Failure::from(error.message()))?;
-    let named = named_folders(invocation, host);
+    let named = named_folders(invocation, host)?;
     let title = invocation.flag("title").map(given_title);
     let mut same_root = active.iter();
     if let Some(existing) = same_root.find(|project| project["workspaceRoot"] == root.as_str()) {
