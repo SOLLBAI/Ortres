@@ -225,6 +225,22 @@ async fn answers_the_recorded_requests_as_node_does() {
 }
 
 #[tokio::test]
+async fn a_same_named_tag_does_not_replace_the_base_branch() {
+    let fixture = fixture(written()).await;
+    fixture.git("repos/base", &["tag", "main", "HEAD~1"]);
+    let payload = fixture.payload("written", "commit_push_pr");
+    let (events, failure) = fixture.run(&payload).await;
+    assert_eq!(failure, None);
+    assert_eq!(events.last().unwrap()["result"]["pr"]["baseBranch"], "main");
+    let asked = fixture.node.asked();
+    let (_, text) = (asked.iter())
+        .find(|(tag, _)| tag == PULL_REQUEST_TEXT)
+        .unwrap();
+    assert_eq!(text["baseBranch"], "main");
+    assert_eq!(text["baseRef"], "refs/heads/main");
+}
+
+#[tokio::test]
 async fn tells_node_what_to_link_and_refresh() {
     let fixture = fixture(written()).await;
     let mut payload = fixture.payload("written", "commit_push_pr");
@@ -248,7 +264,7 @@ async fn tells_node_what_to_link_and_refresh() {
         *text,
         json!({
             "cwd": payload["cwd"], "threadId": "thread", "projectId": "project",
-            "baseBranch": "main", "baseRef": "main", "headBranch": "ten",
+            "baseBranch": "main", "baseRef": "refs/heads/main", "headBranch": "ten",
         })
     );
 }
