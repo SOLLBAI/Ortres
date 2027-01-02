@@ -123,8 +123,13 @@ struct Rename {
 /// The changes the footer still offers to take back.
 struct Undo {
     word: &'static str,
-    steps: Vec<(String, commands::Op)>,
+    steps: Vec<UndoStep>,
     _expiry: Task<()>,
+}
+
+enum UndoStep {
+    Thread { id: String, op: commands::Op },
+    Draft(composer::state::DiscardedDraft),
 }
 
 pub struct SidebarView {
@@ -875,11 +880,22 @@ impl SidebarView {
 
     fn render_undo(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let undo = self.undo.as_ref()?;
-        let text = match undo.steps.len() {
-            1 => strings::UNDO_ONE.replace("{action}", undo.word),
-            count => strings::UNDO_MANY
-                .replace("{action}", undo.word)
-                .replace("{count}", &count.to_string()),
+        let drafts = undo
+            .steps
+            .iter()
+            .all(|step| matches!(step, UndoStep::Draft(_)));
+        let text = if drafts {
+            match undo.steps.len() {
+                1 => strings::UNDO_DRAFT_ONE.to_owned(),
+                count => strings::UNDO_DRAFT_MANY.replace("{count}", &count.to_string()),
+            }
+        } else {
+            match undo.steps.len() {
+                1 => strings::UNDO_ONE.replace("{action}", undo.word),
+                count => strings::UNDO_MANY
+                    .replace("{action}", undo.word)
+                    .replace("{count}", &count.to_string()),
+            }
         };
         Some(
             h_flex()
