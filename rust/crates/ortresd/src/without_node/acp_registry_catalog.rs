@@ -151,7 +151,14 @@ impl Catalog {
     }
 
     async fn resolve_executable(&self, command: &str, environment: &Environment) -> Option<String> {
-        let (command, platform) = (command.to_owned(), self.platform.clone());
+        let home = environment
+            .get("HOME")
+            .or_else(|| environment.get("USERPROFILE"))
+            .filter(|home| !home.is_empty())
+            .cloned()
+            .unwrap_or_else(host_process::home_directory);
+        let command = ortres_paths::expand_home_path(command, &home);
+        let (command, platform) = (command, self.platform.clone());
         let environment = environment.clone();
         tokio::task::spawn_blocking(move || {
             resolve_spawn_executable_with_node(&command, &platform, &environment)
