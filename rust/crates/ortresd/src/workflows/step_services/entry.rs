@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use super::{EveryoneAt, KeyValues, RunFilter, RunSummary, Runs, Signals, StoreValueError};
-use crate::workflows::options::check_options;
+use crate::workflows::options::{check_options, duration_of};
 use crate::workflows::workflow::ask_kinds::WorkflowDefinition;
 use crate::workflows::workflow::{Cause, Codec, SchemaError};
 use crate::workflows::workflow_store::json_text;
@@ -184,6 +184,9 @@ pub async fn signal(
         }
     };
     let SignalSent { id, ttl } = options.map(read).transpose()?.unwrap_or_default();
+    if let Some(ttl) = &ttl {
+        duration_of("signal's ttl", ttl).map_err(Cause::die)?;
+    }
     let id = id.map(|id| id.kept());
     signals.send(address, value, id, ttl).await
 }

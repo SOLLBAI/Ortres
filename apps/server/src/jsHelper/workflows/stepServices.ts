@@ -8,7 +8,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { checkOptions } from "./options.ts";
+import { checkOptions, durationOf } from "./options.ts";
 import { type StepReferences, stepReferences } from "./runReferences.ts";
 import type { WorkflowDefinition } from "./workflow.ts";
 import { WorkflowForge } from "./WorkflowForge.ts";
@@ -348,6 +348,7 @@ export const signal = (
       "runId" in address ? ["runId", "wait"] : ["workflow", "channel"],
     );
     checkOptions("signal", options, ["id", "ttl"]);
+    if (options?.ttl !== undefined) durationOf("signal's ttl", options.ttl);
     return signals.send(
       "runId" in address
         ? address
