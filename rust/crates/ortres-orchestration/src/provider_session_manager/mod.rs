@@ -253,7 +253,7 @@ fn session_scoped_artifact_thread_id(event: &ProviderAdapterV2Event) -> Option<&
         ProviderAdapterV2Event::TurnItemUpdated(event) => (
             event.turn_item["threadId"].as_str(),
             match event.turn_item["type"].as_str() {
-                Some("command_execution") => event.session_scoped == Some(true),
+                Some("command_execution" | "system_notice") => event.session_scoped == Some(true),
                 Some("approval_request" | "user_input_request") => {
                     event.turn_item["runId"].is_null()
                 }

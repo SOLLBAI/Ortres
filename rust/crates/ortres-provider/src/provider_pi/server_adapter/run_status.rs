@@ -15,8 +15,8 @@ use super::{
 use crate::adapter_event::{
     FailedTurnStatus, NodeUpdated, OrchestrationV2ProviderFailure,
     OrchestrationV2ProviderFailureClass, ProviderAdapterV2Event, ProviderTurnUpdated,
-    RuntimeRequestUpdated, SettledTurnStatus, SteerStatus, ThreadDisposition, TurnTerminal,
-    TurnTerminalFailed, TurnTerminalSettled,
+    RuntimeRequestUpdated, SettledTurnStatus, SteerStatus, ThreadDisposition, TurnItemUpdated,
+    TurnTerminal, TurnTerminalFailed, TurnTerminalSettled,
 };
 use crate::claude_result_failure::iso_from_epoch_ms;
 use crate::provider_core::server_id_allocator::{allocate, derive};
@@ -117,16 +117,24 @@ impl PiSession {
         level: Option<&str>,
     ) {
         let emitted_at = now_iso();
-        self.emit_item_node(
-            turn,
-            native_item_id,
-            "system",
-            "completed",
-            &emitted_at,
-            Some(&emitted_at),
-            None,
-        );
-        let base = self.base_item_fields(turn, native_item_id, &emitted_at, &emitted_at, None);
+        let settled = self
+            .active_turn()
+            .is_none_or(|active| !std::ptr::eq(Arc::as_ptr(&active), turn));
+        if !settled {
+            self.emit_item_node(
+                turn,
+                native_item_id,
+                "system",
+                "completed",
+                &emitted_at,
+                Some(&emitted_at),
+                None,
+            );
+        }
+        let mut base = self.base_item_fields(turn, native_item_id, &emitted_at, &emitted_at, None);
+        if settled {
+            base["nodeId"] = Value::Null;
+        }
         let mut item = json!({
             "status": "completed",
             "completedAt": emitted_at,
@@ -137,7 +145,11 @@ impl PiSession {
         if let Some(level) = level {
             item["level"] = json!(level);
         }
-        self.emit_turn_item(patched(base, item));
+        self.emit(ProviderAdapterV2Event::TurnItemUpdated(TurnItemUpdated {
+            driver: self.driver.clone(),
+            turn_item: patched(base, item),
+            session_scoped: settled.then_some(true),
+        }));
     }
 
     /// `clearNativeQueue`. Abort leaves queued steers and follow-ups for Pi's next prompt, and Pi
@@ -201,7 +213,11 @@ impl PiSession {
         let native_request_id = pi_record_string(event, "id");
         if method == "notify" {
             let message = pi_record_string(event, "message").unwrap_or_default();
-            let Some(turn) = self.active_turn().filter(|_| !message.is_empty()) else {
+            let Some(turn) = self
+                .thread_state()
+                .and_then(|state| state.extension_output_turn())
+                .filter(|_| !message.is_empty())
+            else {
                 return Ok(());
             };
             let level = pi_record_string(event, "notifyType")
@@ -591,8 +607,13 @@ impl PiSession {
     }
 
     async fn settle_turn(self: &Arc<Self>, state: &Arc<PiThreadState>, read_usage: bool) {
-        let Some(turn) = state.fields().active_turn.take() else {
-            return;
+        let turn = {
+            let mut fields = state.fields();
+            let Some(turn) = fields.active_turn.take() else {
+                return;
+            };
+            fields.settled_turn = Some(Arc::clone(&turn));
+            turn
         };
         let interrupted = {
             let fields = turn.fields();

@@ -29,6 +29,7 @@ use crate::server_adapter_session_events::{
     PI_COMPACTING_PROMPT_REJECTION, PI_UNSOLICITED_ACTIVITY_ERROR, non_negative_integer,
 };
 use crate::server_adapter_stream::{PiCompactionState, PiCompactionStatus, PiStreamItemKind};
+use crate::server_adapter_tool_output::content_text;
 use crate::server_rpc::{PiRpcError, pi_record_field, pi_record_number, pi_record_string};
 
 const INTERACTIVE_METHODS: [&str; 4] = ["select", "confirm", "input", "editor"];
@@ -236,6 +237,9 @@ impl PiSession {
             }
         };
         if is_current {
+            if let Some(thread) = self.thread_state() {
+                thread.fields().settled_turn = None;
+            }
             self.clear_extension_statuses();
             ready.succeed();
         }
@@ -279,7 +283,9 @@ impl PiSession {
             }
             ("message_start", Some(turn)) => self.message_started(&turn, event),
             ("message_update", Some(turn)) => self.message_updated(&turn, event),
-            ("message_end", Some(turn)) => self.message_ended(&turn, &event["message"]),
+            ("message_end", turn) => {
+                self.message_ended(state.as_ref(), turn.as_ref(), &event["message"]);
+            }
             ("tool_execution_start", Some(turn)) => {
                 turn.fields().saw_agent_activity = true;
                 self.emit_tool_item(&turn, event, PiToolPhase::Start);
@@ -466,7 +472,25 @@ impl PiSession {
         }
     }
 
-    fn message_ended(&self, turn: &ActivePiTurn, message: &Value) {
+    fn message_ended(
+        &self,
+        state: Option<&Arc<PiThreadState>>,
+        turn: Option<&Arc<ActivePiTurn>>,
+        message: &Value,
+    ) {
+        if pi_record_string(message, "role") == Some("custom") && message["display"] == true {
+            let text = content_text(pi_record_field(message, "content").unwrap_or(&Value::Null));
+            let target = state.and_then(|state| state.extension_output_turn());
+            if let Some(target) = target.filter(|_| !text.is_empty()) {
+                let ordinal = target.fields().next_item_ordinal;
+                let native_item_id = format!("custom:{}:{ordinal}", target.provider_turn_id());
+                self.emit_system_notice(&target, &native_item_id, &text, Some("info"));
+            }
+            return;
+        }
+        let Some(turn) = turn else {
+            return;
+        };
         if pi_record_string(message, "role") != Some("assistant") {
             return;
         }
