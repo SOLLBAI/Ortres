@@ -355,23 +355,27 @@ impl Checks {
         }
         let gate_names = names(gate.iter().copied());
         let told = if self.passed && self.passed_names.is_empty() {
-            &gate_names
+            gate_names.clone()
         } else {
-            &self.passed_names
+            self.passed_names.clone()
         };
         // Required checks can finish between sweeps; detect new names. With no required checks,
         // ignore advisory gate growth.
         let has_gate_grown = is_gated && gate_names.iter().any(|name| !told.contains(name));
+        let gate_failed = gate.iter().any(|check| is_failed_check(check));
         let owed_before = std::mem::take(&mut self.owed);
         let optional = || all().filter(|check| check.required != Some(true));
         // Other checks still pending when required ones passed are owed one wake when all settle.
         // Only those are owed, so later advisory churn never wakes. One turned required is gate
         // news.
-        if is_passed && self.passed {
-            self.owed = names(optional().filter(|check| owed_before.contains(&check.name)));
-        }
+        let owed = if !gate_failed && !told.is_empty() {
+            names(optional().filter(|check| owed_before.contains(&check.name)))
+        } else {
+            Vec::new()
+        };
         let is_settled = failed.is_empty() && self.awaiting_approval.is_empty() && !is_any_pending;
-        if is_passed && (!self.passed || has_gate_grown) {
+        self.owed = owed.clone();
+        if is_passed && (told.is_empty() || has_gate_grown) {
             // CI running at the start that has since settled green is news. The start rollup can be
             // pending only on optional checks, so a passed gate alone is not.
             if !is_baseline || (was_pending && is_settled) {
@@ -385,13 +389,13 @@ impl Checks {
             } else {
                 Vec::new()
             };
-        } else if is_settled && !self.owed.is_empty() {
+        } else if is_settled && !owed.is_empty() {
             changes.push(PullRequestWatchChange::ChecksPassed {
                 count: checks.len(),
                 required: false,
             });
             self.owed = Vec::new();
-        } else if gate.iter().any(|check| is_failed_check(check)) {
+        } else if gate_failed {
             // A failed gate never sends the passed wake. A failure seen while other checks still
             // run, or a failed check that ran again, owes one wake once every check has finished.
             // Only whether the list is empty matters here, and the failed checks are never empty.
@@ -413,7 +417,22 @@ impl Checks {
             }
         }
         self.passed = is_passed;
-        self.passed_names = if is_passed { gate_names } else { Vec::new() };
+        // A pass already told on this head stays told through reruns until a gate check fails.
+        self.passed_names = if gate_failed {
+            Vec::new()
+        } else if !is_passed {
+            told
+        } else if is_gated {
+            gate_names
+        } else {
+            let mut merged = told;
+            for name in gate_names {
+                if !merged.contains(&name) {
+                    merged.push(name);
+                }
+            }
+            merged
+        };
     }
 }
 

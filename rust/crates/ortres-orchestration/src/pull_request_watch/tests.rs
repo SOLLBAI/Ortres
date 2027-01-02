@@ -101,6 +101,57 @@ fn wakes_combine_as_node_combines_them() {
     }
 }
 
+#[test]
+fn a_rerun_on_the_same_head_stays_quiet_unless_a_check_fails() {
+    for required in [true, false] {
+        let detail = |status: &str| -> PullRequestDetail {
+            decoded(&serde_json::json!({
+                "capabilities": { "checksAlwaysReport": true },
+                "headSha": "aaaa",
+                "checks": [{ "name": "test", "status": status, "required": required }],
+                "mergeability": "mergeable",
+                "viewer": "me",
+                "author": { "login": "me" },
+            }))
+        };
+        let watch = serde_json::json!({
+            "startedAt": "2026-10-02T12:00:00.000Z", "headSha": "aaaa",
+            "failedChecks": [], "passed": false, "passedChecks": [],
+            "owedChecks": [], "awaitingApproval": [], "approvalAnnounced": false,
+            "remarksThrough": "2026-10-02T12:00:00.000Z", "remarkIds": [],
+            "conflicting": false, "rebaseRequired": false, "wakes": 1,
+            "checksPending": true, "checksAwaitedSince": null,
+        });
+        let passed = evaluate_pull_request_watch(&watch, &detail("success"), Some(&[]), 0);
+        assert!(
+            passed
+                .changes
+                .iter()
+                .any(|change| matches!(change, PullRequestWatchChange::ChecksPassed { .. }))
+        );
+        let rerun = evaluate_pull_request_watch(&passed.next, &detail("pending"), Some(&[]), 1);
+        assert!(rerun.changes.is_empty());
+        let green = evaluate_pull_request_watch(&rerun.next, &detail("success"), Some(&[]), 2);
+        assert!(green.changes.is_empty(), "a green re-run is not news");
+
+        let failed = evaluate_pull_request_watch(&green.next, &detail("failure"), Some(&[]), 3);
+        assert!(
+            failed
+                .changes
+                .iter()
+                .any(|change| matches!(change, PullRequestWatchChange::ChecksFailed { .. }))
+        );
+        let passed_again =
+            evaluate_pull_request_watch(&failed.next, &detail("success"), Some(&[]), 4);
+        assert!(
+            passed_again
+                .changes
+                .iter()
+                .any(|change| matches!(change, PullRequestWatchChange::ChecksPassed { .. }))
+        );
+    }
+}
+
 /// `pullRequestWatch.ts` finds the acknowledgement in the first 1000 UTF-16 units.
 #[test]
 fn an_acknowledgement_after_a_long_multibyte_body_is_none() {
