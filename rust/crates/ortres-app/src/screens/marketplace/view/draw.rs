@@ -365,6 +365,7 @@ impl MarketplaceView {
         &self,
         item: &MarketplaceItem,
         count: Option<String>,
+        compact: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let theme = Theme::installed(cx).clone();
@@ -385,9 +386,17 @@ impl MarketplaceView {
         if let Some(count) = count {
             meta = format!("{count} · {meta}");
         }
+        let meta = self.note(meta, cx).mt_0p5().min_w_0().truncate();
+        let mut badge = Some(badge.size(BadgeSize::Sm));
+        let meta = if compact {
+            h_flex().gap_1().child(meta.flex_1()).children(badge.take())
+        } else {
+            meta
+        };
         let head = h_flex()
             .items_start()
             .gap_3()
+            .when(compact, |head| head.gap_2())
             .child(self.icon_box(item, 40., 20., cx))
             .child(
                 v_flex()
@@ -400,9 +409,9 @@ impl MarketplaceView {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(item.name.clone()),
                     )
-                    .child(self.note(meta, cx).mt_0p5().truncate()),
+                    .child(meta),
             )
-            .child(badge.size(BadgeSize::Sm));
+            .children(badge);
         let chips = item.capabilities.iter().take(2).map(|capability| {
             div()
                 .px_1p5()
@@ -565,7 +574,7 @@ impl MarketplaceView {
         } else {
             grid().children(items.iter().map(|item| {
                 let count = self.state.shelf.and_then(|shelf| shelf.note(item));
-                self.card(item, count, cx)
+                self.card(item, count, columns == 4, cx)
             }))
         };
         if let Some(shelf) = self.state.shelf {
@@ -588,7 +597,7 @@ impl MarketplaceView {
         let shelves: Vec<_> = (shelves.into_iter())
             .map(|(shelf, items)| {
                 let cards: Vec<_> = (items.iter())
-                    .map(|item| self.card(item, shelf.note(item), cx))
+                    .map(|item| self.card(item, shelf.note(item), columns == 4, cx))
                     .collect();
                 let all = Button::new(key("see-all", shelf.label()))
                     .label(s::SEE_ALL)
@@ -622,7 +631,9 @@ impl MarketplaceView {
         let colors = Theme::installed(cx).colors;
         let width = window.viewport_size().width;
         let narrow = width < px(768.);
-        let columns = if width >= px(1280.) {
+        let columns = if width >= px(1440.) {
+            4
+        } else if width >= px(1280.) {
             3
         } else if width >= px(640.) {
             2
