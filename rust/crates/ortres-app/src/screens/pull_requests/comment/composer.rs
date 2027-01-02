@@ -1,4 +1,5 @@
-//! The floating composer: a comment, or a review of the whole pull request
+//! The composer: a comment, or a review of the whole pull request. It stands under the page, and
+//! floats over the code, which needs the room
 //! (`PullRequestComposer.tsx`, `PullRequestCommentForm.tsx`, `PullRequestReviewForm.tsx`).
 
 use gpui_kit::assets::IconName as AssetIcon;
@@ -14,8 +15,8 @@ use super::textarea::{MarkdownTextarea, TextStart, TextareaChange};
 use crate::live;
 use crate::screens::pull_requests::code::model::{PendingComment, Progress};
 use crate::screens::pull_requests::code::{review_key, sending};
-use crate::screens::pull_requests::detail::PullRequestScreen;
 use crate::screens::pull_requests::detail::model::{Detail, readable_failure};
+use crate::screens::pull_requests::detail::{PullRequestScreen, Tab};
 use crate::ui::select::{SelectList, SelectState, select_state};
 use crate::ui::{
     Button, ButtonSize, ButtonVariant, IconButton, Select, SelectOption, SelectSize, ToastType,
@@ -334,6 +335,7 @@ impl PullRequestScreen {
             }
         }
         let open = self.comments.composer_open;
+        let docked = self.tab != Tab::Code;
         let term = detail.term().lower();
         let label = if can_comment {
             copy::COMMENT_ON
@@ -346,7 +348,19 @@ impl PullRequestScreen {
             .composer
             .as_ref()
             .filter(|_| open)
-            .map(|composer| self.composer_panel(composer, detail, cx));
+            .map(|composer| self.composer_panel(composer, detail, docked, cx));
+        if docked {
+            let form = panel.unwrap_or_else(|| self.closed_composer(label, can_comment, cx));
+            return Some(
+                div()
+                    .flex_none()
+                    .px_3()
+                    .pt_2()
+                    .pb_3()
+                    .child(form)
+                    .into_any_element(),
+            );
+        }
         Some(
             div()
                 .absolute()
@@ -375,10 +389,53 @@ impl PullRequestScreen {
         )
     }
 
+    /// Looks like the field it turns into.
+    fn closed_composer(
+        &self,
+        label: String,
+        can_comment: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let colors = self.theme.colors;
+        let words = if can_comment {
+            copy::LEAVE_A_COMMENT.to_owned()
+        } else {
+            label.clone()
+        };
+        div()
+            .id("pull-request-composer")
+            .role(Role::Button)
+            .aria_label(label)
+            .tab_index(0)
+            .flex()
+            .items_center()
+            .gap_2()
+            .min_h(px(40.))
+            .px_3()
+            .rounded(self.theme.sizes.radius_xl)
+            .border_1()
+            .border_color(colors.border)
+            .bg(colors.popover)
+            .text_sm()
+            .text_color(colors.muted_foreground)
+            .cursor_text()
+            .hover(|field| field.border_color(colors.ring))
+            .focus_visible(|field| field.border_color(colors.ring))
+            .on_click(cx.listener(|this, _, window, cx| this.open_composer(window, cx)))
+            .child(
+                Icon::new(AssetIcon::MessageSquare)
+                    .size(px(14.))
+                    .text_color(colors.muted_foreground),
+            )
+            .child(words)
+            .into_any_element()
+    }
+
     fn composer_panel(
         &self,
         composer: &Composer,
         detail: &Detail,
+        docked: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let colors = &self.theme.colors;
@@ -425,8 +482,14 @@ impl PullRequestScreen {
         div()
             .id("pull-request-composer-panel")
             .occlude()
-            .w(px(440.))
             .max_w_full()
+            .map(|panel| {
+                if docked {
+                    panel.w_full()
+                } else {
+                    panel.w(px(440.)).shadow_lg()
+                }
+            })
             .flex()
             .flex_col()
             .gap_2()
@@ -437,7 +500,6 @@ impl PullRequestScreen {
             .border_color(colors.border)
             .bg(colors.popover)
             .text_color(colors.popover_foreground)
-            .shadow_lg()
             .on_action(cx.listener(|this, _: &Escape, _, cx| {
                 this.comments.composer_open = false;
                 cx.notify();
