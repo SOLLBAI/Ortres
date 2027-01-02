@@ -151,6 +151,33 @@ fn a_refused_comment_stays_in_the_field(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn both_issue_editors_keep_their_drafts(cx: &mut TestAppContext) {
+    let (_runtime, _server, window) = open(cx, Vec::new());
+    window
+        .update(cx, |screen, window, cx| {
+            screen.edit_body(window, cx);
+            screen
+                .body
+                .as_ref()
+                .unwrap()
+                .view
+                .update(cx, |editor, cx| editor.set_value("Typed steps", window, cx));
+            screen.edit_title(window, cx);
+            assert_eq!(
+                screen.body.as_ref().unwrap().view.read(cx).value(cx),
+                "Typed steps"
+            );
+
+            let title = screen.title.as_ref().unwrap().0.clone();
+            title.update(cx, |title, cx| title.set_value("Half title", window, cx));
+            screen.body = None;
+            screen.edit_body(window, cx);
+            assert_eq!(screen.title.as_ref().unwrap().0.read(cx).value(), "Half title");
+        })
+        .unwrap();
+}
+
+#[gpui_kit::test]
 fn a_reaction_on_the_issue_names_no_subject(cx: &mut TestAppContext) {
     let (_runtime, server, window) = open(cx, vec!["issues.react"]);
     window

@@ -453,7 +453,7 @@ export function IssueDetailPanel({
   const loadComments = useAtomCommand(issueEnvironment.comments, { reportFailure: false });
   const update = useAtomCommand(issueEnvironment.update, { reportFailure: false });
   const setState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
-  const [editing, setEditing] = useState<"title" | "body" | null>(null);
+  const [editing, setEditing] = useState({ title: false, body: false });
   const [titleDraft, setTitleDraft] = useState("");
   const [saving, setSaving] = useState(false);
   const [changingState, setChangingState] = useState(false);
@@ -520,9 +520,16 @@ export function IssueDetailPanel({
     }
   };
 
-  const save = async (patch: { title?: string; body?: string }) => {
+  const cancelEditing = (target: "title" | "body") => {
+    setEditing((current) => ({ ...current, [target]: false }));
+  };
+
+  const save = async (field: "title" | "body", value: string) => {
     setSaving(true);
-    const result = await update({ environmentId, input: { ...reference, ...patch } });
+    const result = await update({
+      environmentId,
+      input: { ...reference, [field]: value },
+    });
     setSaving(false);
     if (result._tag === "Failure") {
       toastManager.add({
@@ -536,7 +543,7 @@ export function IssueDetailPanel({
       return;
     }
     refreshIssueLists(environmentId);
-    setEditing(null);
+    setEditing((current) => ({ ...current, [field]: false }));
   };
 
   const moveTo = async (state: string) => {
@@ -704,14 +711,14 @@ export function IssueDetailPanel({
             </div>
           ) : null}
 
-          {editing === "title" ? (
+          {editing.title ? (
             <form
               className="mt-1 flex items-center gap-2"
               onSubmit={(event) => {
                 event.preventDefault();
                 const next = titleDraft.trim();
-                if (next.length > 0 && next !== detail.title) void save({ title: next });
-                else setEditing(null);
+                if (next.length > 0 && next !== detail.title) void save("title", next);
+                else cancelEditing("title");
               }}
             >
               <Input
@@ -721,7 +728,7 @@ export function IssueDetailPanel({
                 disabled={saving}
                 onChange={(event) => setTitleDraft(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === "Escape") setEditing(null);
+                  if (event.key === "Escape") cancelEditing("title");
                 }}
               />
               <Button type="submit" size="sm" disabled={saving}>
@@ -732,7 +739,7 @@ export function IssueDetailPanel({
                 size="sm"
                 variant="outline"
                 disabled={saving}
-                onClick={() => setEditing(null)}
+                onClick={() => cancelEditing("title")}
               >
                 <T>Cancel</T>
               </Button>
@@ -747,7 +754,7 @@ export function IssueDetailPanel({
                   aria-label={gt("Edit title")}
                   onClick={() => {
                     setTitleDraft(detail.title);
-                    setEditing("title");
+                    setEditing((current) => ({ ...current, title: true }));
                   }}
                 />
               ) : null}
@@ -833,20 +840,19 @@ export function IssueDetailPanel({
         </div>
 
         <PullRequestSection
-          key={`description:${detail.url}`}
           title={gt("Description")}
           keepMounted
           actions={
-            canEdit && editing !== "body" ? (
+            canEdit && !editing.body ? (
               <PullRequestEditButton
                 aria-label={gt("Edit description")}
-                onClick={() => setEditing("body")}
+                onClick={() => setEditing((current) => ({ ...current, body: true }))}
               />
             ) : null
           }
         >
           <div className="flex flex-col gap-2">
-            {editing === "body" ? (
+            {editing.body ? (
               <PullRequestMarkdownEditor
                 value={detail.body}
                 cwd={cwd}
@@ -856,8 +862,8 @@ export function IssueDetailPanel({
                 completionScope={null}
                 saving={saving}
                 allowEmpty
-                onSave={(next) => void save({ body: next })}
-                onCancel={() => setEditing(null)}
+                onSave={(next) => void save("body", next)}
+                onCancel={() => cancelEditing("body")}
               />
             ) : (
               <PullRequestMarkdown

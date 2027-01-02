@@ -369,7 +369,7 @@ impl IssueScreen {
         );
     }
 
-    fn save(&mut self, patch: Value, cx: &mut Context<Self>) {
+    fn save(&mut self, patch: Value, close_title: bool, cx: &mut Context<Self>) {
         self.saving = true;
         if let Some(editor) = &self.body {
             editor.view.update(cx, |it, cx| it.set_saving(true, cx));
@@ -379,11 +379,17 @@ impl IssueScreen {
             patch,
             copy::ISSUE_NOT_UPDATED,
             cx,
-            |this, saved, cx| {
+            move |this, saved, cx| {
                 this.saving = false;
                 if saved {
-                    this.title = None;
-                    this.body = None;
+                    if close_title {
+                        this.title = None;
+                        if let Some(editor) = &this.body {
+                            editor.view.update(cx, |it, cx| it.set_saving(false, cx));
+                        }
+                    } else {
+                        this.body = None;
+                    }
                 } else if let Some(editor) = &this.body {
                     editor.view.update(cx, |it, cx| it.set_saving(false, cx));
                 }
@@ -404,7 +410,6 @@ impl IssueScreen {
         });
         state.update(cx, |state, cx| state.focus(window, cx));
         self.title = Some((state, typing));
-        self.body = None;
         self.changed(cx);
     }
 
@@ -420,7 +425,7 @@ impl IssueScreen {
             self.title = None;
             self.changed(cx);
         } else {
-            self.save(json!({ "title": title }), cx);
+            self.save(json!({ "title": title }), true, cx);
         }
     }
 
@@ -440,7 +445,7 @@ impl IssueScreen {
         let theme = self.theme.clone();
         let view = cx.new(|cx| MarkdownEditor::new(theme, "issue-body", start, window, cx));
         let events = cx.subscribe(&view, |this, _, event, cx| match event {
-            EditorEvent::Save(body) => this.save(json!({ "body": body }), cx),
+            EditorEvent::Save(body) => this.save(json!({ "body": body }), false, cx),
             EditorEvent::Cancel => {
                 this.body = None;
                 this.changed(cx);
@@ -450,7 +455,6 @@ impl IssueScreen {
             view,
             _events: events,
         });
-        self.title = None;
         self.changed(cx);
     }
 
