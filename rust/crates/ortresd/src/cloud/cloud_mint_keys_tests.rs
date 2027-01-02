@@ -123,7 +123,9 @@ fn follows_a_key_list_vouched_for_by_the_pinned_key_and_rejects_an_unsigned_one(
             .verify(&proof(&b.pair, &b.kid), &expected())
             .is_none()
     );
-    assert!(untouched.follow(&manifest(&a.pair, 0, &[&a])));
+    // Only a newer generation than the one it holds, which starts at 0.
+    assert!(!untouched.follow(&manifest(&a.pair, 0, &[&a])));
+    assert!(untouched.follow(&manifest(&a.pair, 1, &[&a])));
     let other_pin = MintKeySet::load(&c.pem, Some(&stored)).unwrap();
     assert!(!other_pin.has_kid(&b.kid));
 }

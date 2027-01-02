@@ -88,7 +88,10 @@ async fn repeats(name: &str) {
         let args: Vec<_> = args.iter().map(String::as_str).collect();
         let printed = match answer(&invocation(&args), host) {
             Ok(stdout) => json!([shown(&format!("{stdout}\n"), root), null]),
-            Err(Failure(message)) => json!([null, shown(&message, root)]),
+            Err(Failure(message)) => {
+                let own = host.command("theme", &[]);
+                json!([null, shown(&message.replace(&own, "t3 theme"), root)])
+            }
         };
         assert_eq!(
             printed,

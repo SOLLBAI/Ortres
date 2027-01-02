@@ -552,12 +552,20 @@ mod tests {
     }
 
     #[test]
-    fn a_time_out_of_range_has_no_text_and_a_time_below_zero_is_not_waited_for() {
+    fn a_time_out_of_range_ends_far_ahead_and_a_time_below_zero_is_not_waited_for() {
         assert_eq!(format_iso_after(1_000, -5_000.0), crate::iso::format(0.0));
         assert_eq!(format_iso_after(1_000, 1.75), crate::iso::format(1_001.0));
-        for millis in [f64::INFINITY, f64::NEG_INFINITY, 1e300] {
-            assert_eq!(format_iso_after(1_000, millis), None);
+        for millis in [f64::INFINITY, 1e300] {
+            assert_eq!(
+                format_iso_after(1_000, millis).as_deref(),
+                Some(FAR_FUTURE_ISO)
+            );
         }
+        assert_eq!(
+            format_iso_after(1_000, f64::NEG_INFINITY),
+            crate::iso::format(1_000.0)
+        );
+        assert_eq!(format_iso_after(1_000, f64::NAN), None);
         assert_eq!(wait_of(-5.0), Duration::ZERO);
         assert_eq!(wait_of(1_500.0), Duration::from_millis(1_500));
         assert_eq!(wait_of(f64::INFINITY), Duration::MAX);

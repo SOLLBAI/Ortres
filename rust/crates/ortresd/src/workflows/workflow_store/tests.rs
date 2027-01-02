@@ -53,7 +53,7 @@ pub(crate) struct Fixture {
 impl Fixture {
     pub(crate) fn new() -> Self {
         let connection = Connection::open_in_memory().unwrap();
-        for id in [133, 136, 137, 138, 145] {
+        for id in [133, 136, 137, 138, 147] {
             run_migration_module(id, &connection).unwrap();
         }
         let now = Arc::new(AtomicI64::new(0));

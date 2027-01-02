@@ -194,6 +194,12 @@ async fn protect_and_undo_name_the_restart_hint_for_the_same_home() {
             .contains("`t3 service restart --base-dir /tmp/other`"),
         "{said:?}"
     );
+    assert!(
+        said.last()
+            .unwrap()
+            .contains("Undo with `t3 service protect --undo`"),
+        "{said:?}"
+    );
     said.clear();
     let mut say = |line: &str| said.push(line.to_owned());
     protector
@@ -204,12 +210,6 @@ async fn protect_and_undo_name_the_restart_hint_for_the_same_home() {
         said.last()
             .unwrap()
             .contains("`t3 service restart --base-dir /tmp/other`"),
-        "{said:?}"
-    );
-    assert!(
-        said.last()
-            .unwrap()
-            .contains("Undo with `t3 service protect --undo`"),
         "{said:?}"
     );
 }

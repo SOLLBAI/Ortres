@@ -805,6 +805,14 @@ mod tests {
         }
     }
 
+    /// Rates of a model whose table does not say what a cached read costs.
+    fn no_read(input: f64, output: f64, cache_write: f64) -> TokenRates {
+        TokenRates {
+            cache_read_cost_per_token: None,
+            ..r(input, output, 0.0, cache_write, cache_write)
+        }
+    }
+
     fn document_table() -> RateTable {
         let document: Value = serde_json::from_str(FIXTURE).unwrap();
         parse_rate_table(&document)
@@ -944,26 +952,14 @@ mod tests {
         assert_eq!(gpt5.context_tiers, Vec::new());
 
         let grok = table.get("grok-4").expect("grok-4");
-        assert_eq!(
-            grok.speeds.standard,
-            r(0.000003, 0.000015, 0.000003, 0.000003, 0.000003)
-        );
-        assert_eq!(
-            grok.speeds.fast,
-            Some(r(0.000006, 0.00003, 0.000006, 0.000006, 0.000006))
-        );
+        assert_eq!(grok.speeds.standard, no_read(0.000003, 0.000015, 0.000003));
+        assert_eq!(grok.speeds.fast, Some(no_read(0.000006, 0.00003, 0.000006)));
         assert_eq!(grok.context_tiers, Vec::new());
 
         let haiku = table.get("claude-haiku-4-5").expect("haiku");
-        assert_eq!(
-            haiku.speeds.standard,
-            r(0.000001, 0.000005, 0.000001, 0.000001, 0.000001)
-        );
+        assert_eq!(haiku.speeds.standard, no_read(0.000001, 0.000005, 0.000001));
         let mixed = table.get("mixed-case").expect("mixed-case");
-        assert_eq!(
-            mixed.speeds.standard,
-            r(0.000001, 0.000001, 0.000001, 0.000001, 0.000001)
-        );
+        assert_eq!(mixed.speeds.standard, no_read(0.000001, 0.000001, 0.000001));
         assert_eq!(table.get(""), None);
         assert_eq!(table.get("no-output"), None);
         assert_eq!(table.get("string-rates"), None);
@@ -976,7 +972,7 @@ mod tests {
                 ContextTier {
                     threshold_tokens: 128_000,
                     rate: SpeedRates {
-                        standard: r(0.000001, 0.000002, 0.000001, 0.000001, 0.000001),
+                        standard: no_read(0.000001, 0.000002, 0.000001),
                         fast: None,
                         ultrafast: None,
                     },
@@ -984,7 +980,7 @@ mod tests {
                 ContextTier {
                     threshold_tokens: 32_000,
                     rate: SpeedRates {
-                        standard: r(0.000002, 0.000002, 0.000002, 0.000002, 0.000002),
+                        standard: no_read(0.000002, 0.000002, 0.000002),
                         fast: None,
                         ultrafast: None,
                     },
