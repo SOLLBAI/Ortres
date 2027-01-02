@@ -11,6 +11,7 @@ use ortres_shared::agent_awareness::background_work_holds_completion;
 use ortres_shared::drainable_worker::{DrainableWorker, make_drainable_worker};
 use ortres_shared::orchestration_timing::is_orchestration_v2_work_active;
 use ortres_shared::project_scripts::{resolve_project_scripts, settle_project_script};
+use ortres_store::shell_thread_rows::ShellRowOptions;
 use serde_json::Value;
 use tokio::sync::{Semaphore, watch};
 
@@ -47,9 +48,46 @@ pub(super) struct SettlementState {
     quiet_paused_at_ms: Option<i64>,
     /// Repeated thread.settled retains settledAt; run the action only once per settlement.
     settle_action_run_at: HashMap<String, i64>,
+    /// Settled threads whose settle script waits for the last open thread in their worktree.
+    held_settle_scripts: HashMap<String, HeldSettleScript>,
     pub(super) no_pull_request_rechecks: NoPullRequestRechecks,
     full_sweep_pending: bool,
     thread_sweep_states: HashMap<String, ThreadSweepState>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct HeldSettleScript {
+    worktree_path: String,
+    settled_at_ms: i64,
+}
+
+/// Another open thread in the worktree may still need what a settle script tears down, so only the
+/// last one to leave runs it. Children that leave cleanup to a parent there, archived or not, don't
+/// hold it back.
+pub(super) fn worktree_used_by_other_thread(thread_id: &str, snapshot: &Value) -> bool {
+    let threads = snapshot["threads"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let archived_threads = snapshot["archivedThreads"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    let ids: HashSet<&str> = threads
+        .iter()
+        .chain(archived_threads)
+        .filter_map(|thread| text(thread, "id"))
+        .collect();
+    threads.iter().any(|other| {
+        let Some(other_id) = text(other, "id") else {
+            return false;
+        };
+        if other_id == thread_id || other["settledOverride"] == "settled" {
+            return false;
+        }
+        match text(&other["lineage"], "parentThreadId") {
+            Some(parent) => !ids.contains(parent),
+            None => true,
+        }
+    })
 }
 
 pub(super) struct Settlement {
@@ -246,7 +284,7 @@ impl Settlement {
     }
 
     async fn clean_up_settled_thread(&self, thread_id: &str) {
-        if let Err(cause) = caught(self.try_clean_up_settled_thread(thread_id)).await {
+        if let Err(cause) = caught(self.try_clean_up_settled_thread(thread_id, true)).await {
             tracing::warn!(thread_id, %cause, "cleaning up a settled thread failed");
         }
     }
@@ -261,12 +299,19 @@ impl Settlement {
     }
 
     /// Skips settle scripts in shared checkouts where other threads may still work.
-    async fn try_clean_up_settled_thread(&self, thread_id: &str) -> Result<(), Failure> {
+    async fn try_clean_up_settled_thread(
+        &self,
+        thread_id: &str,
+        close_terminals: bool,
+    ) -> Result<(), Failure> {
         let services = &self.services;
+        let held = self.state().held_settle_scripts.remove(thread_id);
         let Some(settled) = self.settled_thread(thread_id).await? else {
             return Ok(());
         };
-        services.terminals.close_on_settle(thread_id).await;
+        if close_terminals {
+            services.terminals.close_on_settle(thread_id).await;
+        }
         let Some(worktree_path) = text(&settled, "worktreePath") else {
             return Ok(());
         };
@@ -295,6 +340,34 @@ impl Settlement {
                 return Ok(());
             }
         }
+        // A held script tears down the worktree that held it, never the one its thread moved to.
+        let held_in = held
+            .filter(|held| held.settled_at_ms == settled_at_ms)
+            .map(|held| held.worktree_path);
+        if held_in
+            .as_deref()
+            .is_some_and(|held_in| held_in != worktree_path)
+        {
+            return Ok(());
+        }
+        let snapshot = services
+            .projections
+            .get_shell_snapshot(&ShellRowOptions {
+                worktree_path: Some(worktree_path.to_owned()),
+                ..ShellRowOptions::default()
+            })
+            .await?;
+        // Stays held: the last thread to leave the worktree retries it.
+        if worktree_used_by_other_thread(thread_id, &snapshot) {
+            self.state().held_settle_scripts.insert(
+                thread_id.to_owned(),
+                HeldSettleScript {
+                    worktree_path: worktree_path.to_owned(),
+                    settled_at_ms,
+                },
+            );
+            return Ok(());
+        }
         let input = SettleScriptInput {
             thread_id: thread_id.to_owned(),
             project_id: text(&thread, "projectId").unwrap_or_default().to_owned(),
@@ -304,10 +377,52 @@ impl Settlement {
         self.state()
             .settle_action_run_at
             .insert(thread_id.to_owned(), settled_at_ms);
+        self.cover_settled_worktree_scripts(thread_id, &snapshot);
         if let Some(completion) = completion {
             tokio::spawn(completion);
         }
         Ok(())
+    }
+
+    /// The script that ran covers the queued scripts of the other threads settled in its worktree.
+    fn cover_settled_worktree_scripts(&self, thread_id: &str, snapshot: &Value) {
+        let mut state = self.state();
+        for other in ["threads", "archivedThreads"]
+            .into_iter()
+            .filter_map(|key| snapshot[key].as_array())
+            .flatten()
+        {
+            let Some(other_id) = text(other, "id") else {
+                continue;
+            };
+            if other_id == thread_id || other["settledOverride"] != "settled" {
+                continue;
+            }
+            let Some(other_settled_at_ms) = to_millis(other, "settledAt") else {
+                continue;
+            };
+            state
+                .settle_action_run_at
+                .insert(other_id.to_owned(), other_settled_at_ms);
+            state.held_settle_scripts.remove(other_id);
+        }
+    }
+
+    /// A thread that settles, archives, is deleted or moves may be the last one a held script waited
+    /// for. The event names only that thread's new state, so every held script re-checks its worktree.
+    async fn retry_held_settle_scripts(&self, skip_thread_id: Option<&str>) {
+        let held: Vec<String> = self
+            .state()
+            .held_settle_scripts
+            .keys()
+            .filter(|thread_id| skip_thread_id != Some(thread_id.as_str()))
+            .cloned()
+            .collect();
+        for thread_id in held {
+            if let Err(cause) = caught(self.try_clean_up_settled_thread(&thread_id, false)).await {
+                tracing::warn!(thread_id, %cause, "cleaning up a settled thread failed");
+            }
+        }
     }
 
     /// A settle script that tears something down would otherwise be skipped with no trace.
@@ -343,9 +458,17 @@ impl Settlement {
         let can_settle = match text(event, "type").unwrap_or_default() {
             "thread.settled" => {
                 self.clean_up_settled_thread(thread_id).await;
+                self.retry_held_settle_scripts(Some(thread_id)).await;
                 return self.enqueue_full_sweep();
             }
-            "thread.archived" | "thread.deleted" => return self.enqueue_full_sweep(),
+            "thread.archived" | "thread.deleted" => {
+                self.retry_held_settle_scripts(None).await;
+                return self.enqueue_full_sweep();
+            }
+            "thread.metadata-updated" => {
+                self.retry_held_settle_scripts(None).await;
+                return;
+            }
             "thread.pull-request-link-updated"
             | "thread.pull-request-synced"
             | "thread.issue-synced"

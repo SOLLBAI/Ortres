@@ -13,6 +13,7 @@ use super::fixture::{
 };
 use crate::provider_session_manager::test_fixture::clock::settle;
 use crate::thread_settlement_service::SettleScriptInput;
+use crate::thread_settlement_service::full_sweeps::worktree_used_by_other_thread;
 
 /// Options of a case that stores only the threads its events name.
 fn holding(threads: &[Value], existing: &[&'static str]) -> Options {
@@ -31,6 +32,57 @@ fn stale(thread: &Value, state: &str) -> Value {
         json!({ "deletedAt": NOW })
     };
     merged(thread.clone(), change)
+}
+
+#[test]
+fn a_worktree_is_used_until_its_last_open_thread_settles() {
+    let settling = app_thread("settling", Some("settled"), Some("/worktrees/shared"));
+    let open = app_thread("open", None, Some("/worktrees/shared"));
+    let settled = app_thread("settled", Some("settled"), Some("/worktrees/shared"));
+    let snapshot = |threads: Vec<Value>, archived: Vec<Value>| json!({ "threads": threads, "archivedThreads": archived });
+    assert!(worktree_used_by_other_thread(
+        "settling",
+        &snapshot(vec![settling.clone(), open], vec![]),
+    ));
+    assert!(!worktree_used_by_other_thread(
+        "settling",
+        &snapshot(vec![settling.clone(), settled], vec![]),
+    ));
+    let child = |parent: &str| {
+        merged(
+            app_thread("child", None, Some("/worktrees/shared")),
+            json!({
+                "lineage": {
+                    "parentThreadId": parent,
+                    "relationshipToParent": "subagent",
+                    "rootThreadId": parent,
+                },
+            }),
+        )
+    };
+    assert!(!worktree_used_by_other_thread(
+        "settling",
+        &snapshot(vec![settling.clone(), child("settling")], vec![]),
+    ));
+    assert!(worktree_used_by_other_thread(
+        "settling",
+        &snapshot(vec![settling.clone(), child("parent-elsewhere")], vec![]),
+    ));
+    let archived_parent = merged(
+        app_thread(
+            "archived-parent",
+            Some("settled"),
+            Some("/worktrees/shared"),
+        ),
+        json!({ "archivedAt": NOW }),
+    );
+    assert!(!worktree_used_by_other_thread(
+        "settling",
+        &snapshot(
+            vec![settling, child("archived-parent")],
+            vec![archived_parent]
+        ),
+    ));
 }
 
 #[tokio::test]
@@ -217,6 +269,38 @@ async fn skips_the_settle_script_for_a_subagent_in_its_parents_worktree() {
     assert_eq!(world.closed_idle.take().await, "subagent-shared");
     assert_eq!(world.closed_idle.take().await, "subagent-own");
     assert_eq!(world.script_runs.take().await.thread_id, "subagent-own");
+}
+
+#[tokio::test]
+async fn runs_the_settle_script_only_after_the_last_thread_in_a_shared_worktree_settles() {
+    let first = app_thread("first", Some("settled"), Some("/worktrees/shared"));
+    let second_open = app_thread("second", None, Some("/worktrees/shared"));
+    let second_settled = app_thread("second", Some("settled"), Some("/worktrees/shared"));
+    let current = Arc::new(Mutex::new(vec![first.clone(), second_open]));
+    let harness = Harness::started(Options {
+        current_threads: Arc::clone(&current),
+        existing_worktree_paths: vec!["/worktrees/shared"],
+        ..Options::default()
+    })
+    .await;
+    let world = &harness.world;
+    world.publish_event(settled_event(&first));
+    assert_eq!(world.closed_idle.take().await, "first");
+    settle().await;
+    assert!(world.script_runs.poll().is_none());
+
+    current.lock().unwrap()[1] = second_settled.clone();
+    world.publish_event(settled_event(&second_settled));
+    assert_eq!(world.closed_idle.take().await, "second");
+    let run = world.script_runs.take().await;
+    assert_eq!(run.thread_id, "second");
+    assert_eq!(run.worktree_path, "/worktrees/shared");
+
+    // The script that ran covers the first thread's settlement.
+    world.publish_event(settled_event(&first));
+    assert_eq!(world.closed_idle.take().await, "first");
+    settle().await;
+    assert!(world.script_runs.poll().is_none());
 }
 
 #[tokio::test]
