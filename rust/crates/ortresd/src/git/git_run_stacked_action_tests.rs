@@ -343,6 +343,39 @@ mod over_repositories {
         );
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_selected_files_commit_succeeds_when_the_index_stays_locked() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = fixture(false);
+        let repo = format!("{}/selected", fixture.root);
+        let before = fixture.head("selected");
+        let hook = format!("{repo}/.git/hooks/post-commit");
+        std::fs::write(
+            &hook,
+            "#!/bin/sh\n: > \"$(git rev-parse --absolute-git-dir)/index.lock\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let payload = with(commit(&repo), "filePaths", json!(["sub/b.txt"]));
+        let (events, failure) = fixture.run(&payload).await;
+        assert_eq!(failure, None);
+        assert_ne!(fixture.head("selected"), before);
+        let result = events
+            .iter()
+            .find_map(|event| event.pointer("/result"))
+            .unwrap();
+        assert_eq!(result["commit"]["status"], "created");
+        assert_eq!(
+            result["toast"]["description"],
+            COMMIT_INDEX_SYNC_FAILED_DESCRIPTION
+        );
+        let lock = format!("{repo}/.git/index.lock");
+        assert!(Path::new(&lock).exists());
+        std::fs::remove_file(lock).unwrap();
+    }
+
     #[tokio::test]
     async fn names_the_hook_that_prints() {
         let fixture = fixture(false);
