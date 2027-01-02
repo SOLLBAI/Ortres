@@ -18,8 +18,8 @@ use self::member::{Done, MemberDialog};
 use self::picker::{MemberPicker, Picked};
 use self::strings as s;
 use super::edit::close_button;
-use super::fields::avatar::swatches;
-use super::fields::controls::{Block, Line, caption, field, problem};
+use super::fields::avatar::{AvatarPicker, Look, Picked as AvatarPicked, swatches};
+use super::fields::controls::{Line, caption, problem};
 use super::fields::frame;
 use super::kit::{self, AvatarSize, avatar, pressable, provider_model};
 use super::strings::{count, with};
@@ -34,8 +34,6 @@ use super::workspace::{Conversation, Workspace, edits, now_ms};
 use crate::shell::Shell;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
-
-const FORM_FONT_SIZE: Rems = rems(0.8125);
 
 pub const SCREEN_ID: &str = "A7";
 pub const IMPLEMENTED: bool = true;
@@ -57,7 +55,9 @@ pub struct CreateTeam {
     /// Set once the workspace was there to make the first members.
     started: bool,
     name: Line,
-    description: Block,
+    description: String,
+    logo: Entity<AvatarPicker>,
+    picture: Option<String>,
     color: &'static str,
     members: Vec<Entry>,
     manager: Option<String>,
@@ -80,13 +80,25 @@ impl CreateTeam {
         let notify = |_: &mut Self, _: String, _: &mut Window, cx: &mut Context<Self>| cx.notify();
         let name = Line::new("", s::TEAM_NAME_EXAMPLE, window, cx, notify);
         name.focus(window, cx);
+        let logo = cx.new(|_| {
+            let mut picker = AvatarPicker::new();
+            picker.look(Look::TeamLarge);
+            picker
+        });
+        cx.subscribe(&logo, |this, _, AvatarPicked(picture), cx| {
+            this.picture.clone_from(picture);
+            cx.notify();
+        })
+        .detach();
         Self {
             workspace,
             template,
             parent,
             started: false,
             name,
-            description: Block::new("", s::TEAM_PURPOSE, window, cx, notify),
+            description: String::new(),
+            logo,
+            picture: None,
             color: ROLE_COLORS[0],
             members: Vec::new(),
             manager: None,
@@ -134,7 +146,7 @@ impl CreateTeam {
             .filter(|template| template.team);
         if let Some(template) = template {
             self.name.follow(template.name, window, cx);
-            self.description.follow(template.description, window, cx);
+            self.description = template.description.to_owned();
             self.color = template.color;
             let provider = self.workspace.read(cx).providers().first();
             self.members = entries_for_roles(template.roles, provider);
@@ -214,23 +226,25 @@ impl CreateTeam {
         let (Some(manager_key), true) = (self.manager_key(), workspace.can_edit()) else {
             return;
         };
-        let description = self.description.state.read(cx).value().to_string();
         let draft = TeamDraft {
             name: &name,
-            description: &description,
+            description: &self.description,
             color: self.color,
             members: &self.members,
             manager_key,
             manager: &self.settings,
             parent_id: self.parent.as_deref(),
         };
-        let Some((group, members, manager)) = build_team(workspace.doc(), &draft)
+        let Some((mut group, members, manager)) = build_team(workspace.doc(), &draft)
             .filter(|(_, members, _)| members.len() == self.members.len())
         else {
             self.error = Some(s::MEMBER_GONE.into());
             cx.notify();
             return;
         };
+        if let Some(picture) = &self.picture {
+            group["avatar"] = serde_json::json!(picture);
+        }
         let id = text(&group, "id").to_owned();
         self.workspace.update(cx, |workspace, cx| {
             workspace.edit(
@@ -241,16 +255,12 @@ impl CreateTeam {
         crate::shell::navigate(Conversation::Team(id).path(), cx);
     }
 
-    fn identity(
-        &self,
-        wrong: Option<NameProblem>,
-        narrow: bool,
-        theme: &Theme,
-        cx: &Context<Self>,
-    ) -> Div {
+    fn identity(&self, wrong: Option<NameProblem>, theme: &Theme, cx: &mut Context<Self>) -> Div {
         let typed = self.typed_name(cx);
         let shown = if typed.is_empty() { s::TEAM } else { &typed };
-        let face = avatar(shown, self.color, None, AvatarSize::Md, true, theme);
+        self.logo.update(cx, |logo, _| {
+            logo.follow(shown, self.color, self.picture.as_deref())
+        });
         let taken = match wrong {
             Some(NameProblem::Duplicate) => Some(s::NAME_TAKEN),
             Some(NameProblem::Deleted) => Some(s::NAME_DELETED),
@@ -261,7 +271,7 @@ impl CreateTeam {
             "team-color",
             s::TEAM_COLOR,
             self.color,
-            true,
+            false,
             theme,
             move |color, _, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -270,16 +280,12 @@ impl CreateTeam {
                 });
             },
         );
-        let name = self
-            .name
-            .field("team-name", s::TEAM_NAME)
-            .font_size(FORM_FONT_SIZE);
+        let name = self.name.field("team-name", s::TEAM_NAME);
         div()
             .flex()
-            .when(narrow, |this| this.flex_col())
-            .items_start()
-            .gap_2()
-            .child(face)
+            .items_center()
+            .gap_5()
+            .child(self.logo.clone())
             .child(
                 div()
                     .flex_1()
@@ -287,17 +293,10 @@ impl CreateTeam {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child(
-                        field(s::TEAM_NAME, None, name, theme)
-                            .children(taken.map(|words| problem(words, theme))),
-                    )
-                    .child(colors)
-                    .child(
-                        self.description
-                            .field("team-description", s::TEAM_PURPOSE, px(48.))
-                            .font_size(FORM_FONT_SIZE),
-                    ),
+                    .gap_3()
+                    .child(name)
+                    .children(taken.map(|words| problem(words, theme)))
+                    .child(colors),
             )
     }
 
@@ -414,10 +413,11 @@ impl CreateTeam {
                     .child(small(detail, theme).truncate()),
             )
             .child(
-                IconButton::new(format!("edit-{key}"), IconName::Pencil)
-                    .label(with(s::EDIT, "name", &name))
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::IconXs)
+                Button::new(format!("edit-{key}"))
+                    .label(s::CONFIGURE)
+                    .aria_label(with(s::EDIT, "name", &name))
+                    .variant(ButtonVariant::Outline)
+                    .size(ButtonSize::Xs)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.edit_member(&edit, window, cx);
                     })),
@@ -557,12 +557,11 @@ impl CreateTeam {
         let failed = self.error.is_some();
         let blocked = wrong.is_some() || manager.is_none() || !self.workspace.read(cx).can_edit();
         frame::footer(theme)
-            .h_12()
             .child(
                 Button::new("team-cancel")
                     .label(s::CANCEL)
                     .variant(ButtonVariant::GhostMuted)
-                    .size(ButtonSize::Xs)
+                    .size(ButtonSize::Sm)
                     .on_click(|_, _, cx| crate::shell::close_modal(cx)),
             )
             .child(
@@ -577,7 +576,7 @@ impl CreateTeam {
                 Button::new("team-create")
                     .label(s::CREATE)
                     .icon(IconName::Check)
-                    .size(ButtonSize::Xs)
+                    .size(ButtonSize::Sm)
                     .disabled(blocked)
                     .on_click(cx.listener(|this, _, _, cx| this.create(cx))),
             )
@@ -602,8 +601,7 @@ impl Render for CreateTeam {
             Some(s::TITLE_HINT.into()),
             Some(close.into_any_element()),
             &theme,
-        )
-        .h(px(44.));
+        );
         if let Some(state) = kit::without_workspace(&self.workspace, &theme, cx) {
             let content = div()
                 .child(header)
@@ -637,8 +635,8 @@ impl Render for CreateTeam {
         let body = div()
             .flex()
             .flex_col()
-            .gap_4()
-            .child(self.identity(wrong, frame::is_narrow(window), &theme, cx))
+            .gap_5()
+            .child(self.identity(wrong, &theme, cx))
             .child(members)
             .child(self.advanced(&theme, cx));
         let content = div()
@@ -650,9 +648,9 @@ impl Render for CreateTeam {
                 if frame::is_narrow(window) {
                     px(16.)
                 } else {
-                    px(20.)
+                    px(24.)
                 },
-                px(620.),
+                px(744.),
             ))
             .child(self.footer(wrong, &theme, cx));
         let icon = div()

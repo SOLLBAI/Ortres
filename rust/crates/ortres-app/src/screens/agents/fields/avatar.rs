@@ -45,6 +45,7 @@ pub enum Look {
     Face,
     /// The picture of a team, which has no ready-made icons: a press asks for a file.
     Team,
+    TeamLarge,
 }
 
 impl EventEmitter<Picked> for AvatarPicker {}
@@ -164,8 +165,13 @@ impl AvatarPicker {
 
     fn team(&self, theme: &Theme, cx: &Context<Self>) -> Div {
         const GROUP: &str = "team-picture";
+        let (size, radius) = if self.look == Look::TeamLarge {
+            (AvatarSize::Xxl, px(36.))
+        } else {
+            (AvatarSize::Xl, px(28.))
+        };
         let corner = if self.value.is_some() {
-            px(28.)
+            radius
         } else {
             theme.sizes.radius_lg
         };
@@ -208,7 +214,7 @@ impl AvatarPicker {
                 &self.name,
                 &self.color,
                 self.value.as_deref(),
-                AvatarSize::Xl,
+                size,
                 true,
                 theme,
             ))
@@ -390,13 +396,16 @@ impl Render for AvatarPicker {
         let choices = match self.look {
             Look::Row => self.row(&theme, cx),
             Look::Face => self.face(&theme, cx),
-            Look::Team => self.team(&theme, cx),
+            Look::Team | Look::TeamLarge => self.team(&theme, cx),
         };
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .when(self.look == Look::Team, Styled::items_center)
+            .when(
+                matches!(self.look, Look::Team | Look::TeamLarge),
+                Styled::items_center,
+            )
             .child(choices)
             .when(self.failed, |this| {
                 this.child(super::controls::problem(s::IMAGE_UNREADABLE, &theme))

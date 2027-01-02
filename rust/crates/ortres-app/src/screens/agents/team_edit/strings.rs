@@ -74,3 +74,7 @@ pub const MCP_AND_TOOLS: &str = "MCP servers and tools";
 pub const SAVE_MEMBER: &str = "Save member";
 
 pub const GIVE_A_NAME: &str = "Give the team a name.";
+
+pub const CONFIGURE: &str = "Configure";
+
+pub const NEW_MEMBER_TOOLS: &str = "Tools, Skills and MCP";

@@ -7,22 +7,23 @@ use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::InputEvent;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use super::super::fields::controls::{Choice, Line, as_model_picker, columns, field};
-use super::super::fields::{model_options, strings as f};
+use super::super::fields::controls::{Line, columns, field};
+use super::super::fields::{AgentFields, Kind, strings as f};
 use super::super::kit::{AvatarSize, avatar, pressable, provider_model};
 use super::super::workspace::Workspace;
 use super::super::workspace::document::{self, some_text, text};
-use super::super::workspace::form::{first_model, model_after_switch};
+use super::super::workspace::form::{ROLE_COLORS, first_model, merge};
 use super::super::workspace::providers::find;
 use super::super::workspace::team_form::{
     Entry, entry_values, existing_entry, new_entry, suggest_name, unique_name,
 };
 use super::strings as s;
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant, SelectOption};
+use crate::ui::{Button, ButtonSize, ButtonVariant};
 
+const TOOLS: &str = "new-member-tools";
 const ROW: Pixels = px(44.);
 const MOST_ROWS: usize = 5;
 /// In a window of its own the list has room for more.
@@ -38,10 +39,7 @@ pub struct MemberPicker {
     /// Offers only agents that exist; the page around it has its own way to make one.
     existing_only: bool,
     search: Line,
-    provider: String,
-    model: String,
-    providers: Choice,
-    models: Choice,
+    fields: Entity<AgentFields>,
     name: Line,
     _enter: Subscription,
 }
@@ -73,8 +71,9 @@ impl MemberPicker {
     pub fn new(workspace: Entity<Workspace>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let adds_new = standalone(workspace.read(cx).doc()).next().is_none();
         let first = workspace.read(cx).providers().first();
-        let provider = first.map_or_else(String::new, |first| first.id.clone());
-        let model = first_model(first).to_owned();
+        let initial = new_entry("", first, first_model(first), 0).settings;
+        let fields = cx.new(|cx| AgentFields::new(workspace.clone(), None, initial, cx));
+        cx.observe(&fields, |_, _, cx| cx.notify()).detach();
         let name = Line::new("", s::CALLED, window, cx, |_: &mut Self, _, _, _| {});
         let enter = cx.subscribe_in(&name.state, window, |this, _, event, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
@@ -96,21 +95,7 @@ impl MemberPicker {
                     cx.notify();
                 },
             ),
-            provider,
-            model,
-            providers: Choice::new(false, window, cx, |this: &mut Self, id, _, cx| {
-                let providers = this.workspace.read(cx).providers();
-                if let Some(next) = find(providers, id) {
-                    let before = find(providers, &this.provider);
-                    this.model = model_after_switch(before, next, &this.model);
-                }
-                this.provider = id.to_owned();
-                cx.notify();
-            }),
-            models: Choice::new(true, window, cx, |this: &mut Self, model, _, cx| {
-                this.model = model.to_owned();
-                cx.notify();
-            }),
+            fields,
             name,
             _enter: enter,
         }
@@ -156,10 +141,13 @@ impl MemberPicker {
 
     fn add_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let workspace = self.workspace.read(cx);
-        let Some(provider) = find(workspace.providers(), &self.provider) else {
+        let values = self.fields.read(cx).values().clone();
+        let model = text(&values, "model");
+        let Some(provider) = find(workspace.providers(), text(&values, "providerInstanceId"))
+        else {
             return;
         };
-        if self.model.trim().is_empty() {
+        if model.trim().is_empty() {
             return;
         }
         let doc = workspace.doc();
@@ -178,8 +166,21 @@ impl MemberPicker {
             unique_name(&typed, &taken)
         };
         let mut members = self.members.clone();
-        members.push(new_entry(&name, Some(provider), &self.model, members.len()));
+        let mut entry = new_entry(&name, Some(provider), model, members.len());
+        let mut next = new_entry("", Some(provider), model, 0).settings;
+        if let Some(effort) = values.get("effort") {
+            next["effort"] = effort.clone();
+        }
+        merge(&mut entry.settings, &values);
+        entry.settings["name"] = json!(name);
+        entry.settings["color"] = json!(ROLE_COLORS[members.len() % ROLE_COLORS.len()]);
+        members.push(entry);
+        self.fields.update(cx, |fields, cx| {
+            fields.follow(&next);
+            fields.unfold(TOOLS, false, cx);
+        });
         self.name.follow("", window, cx);
+        self.name.focus(window, cx);
         self.change(members, cx);
     }
 
@@ -296,11 +297,6 @@ impl MemberPicker {
         };
         let height = self.row_height() * shown.len().min(most) as f32;
         let search = self.search.field("pick-search", s::SEARCH_AGENTS);
-        let search = if self.existing_only {
-            search
-        } else {
-            search.font_size(super::FORM_FONT_SIZE)
-        };
         let rows = uniform_list(
             "agents-to-pick",
             shown.len(),
@@ -338,29 +334,37 @@ impl MemberPicker {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let providers = self.workspace.read(cx).providers();
-        let options = providers
-            .iter()
-            .map(|provider| SelectOption::new(provider.id.clone(), provider.label.clone()))
-            .collect();
-        let models = model_options(find(providers, &self.provider));
-        let blocked = find(providers, &self.provider).is_none() || self.model.trim().is_empty();
-        let provider = self
-            .providers
-            .show(
-                options,
-                &self.provider,
-                s::NO_PROVIDER_AVAILABLE,
-                window,
+        let workspace = self.workspace.read(cx);
+        let values = self.fields.read(cx).values();
+        let blocked = find(workspace.providers(), text(values, "providerInstanceId")).is_none()
+            || text(values, "model").trim().is_empty();
+        let (provider, model, effort, tools) = self.fields.update(cx, |fields, cx| {
+            let provider = fields.provider(true, false, s::NO_PROVIDER_AVAILABLE, window, cx);
+            let model = fields.model(f::DEFAULT_MODEL, false, window, cx);
+            let effort = fields.effort(window, cx);
+            let status = fields.tools_status(false, cx);
+            let tools = fields.group(
+                TOOLS,
+                s::NEW_MEMBER_TOOLS,
+                f::TOOLS_AND_SKILLS_HINT,
+                status,
                 cx,
-            )
-            .accessibility_label(s::RUNS_ON);
-        let model =
-            as_model_picker(
-                self.models
-                    .show(models, &self.model, self.model.clone(), window, cx),
-            )
-            .accessibility_label(f::MODEL);
+                |fields, cx| {
+                    vec![
+                        fields
+                            .capability_rows(Kind::Skills, f::NO_SKILLS, false, cx)
+                            .into_any_element(),
+                        fields
+                            .capability_rows(Kind::Integrations, s::NO_INTEGRATIONS, false, cx)
+                            .into_any_element(),
+                        fields
+                            .server_rows(s::MCP_AND_TOOLS, false, cx)
+                            .into_any_element(),
+                    ]
+                },
+            );
+            (provider, model, effort, tools)
+        });
         div()
             .flex()
             .flex_col()
@@ -369,6 +373,12 @@ impl MemberPicker {
             .border_1()
             .border_color(theme.colors.border)
             .p_3()
+            .child(field(
+                f::NAME,
+                None,
+                self.name.field("pick-name", f::NAME),
+                theme,
+            ))
             .child(columns(
                 narrow,
                 [
@@ -376,37 +386,20 @@ impl MemberPicker {
                     field(f::MODEL, None, model, theme).into_any_element(),
                 ],
             ))
-            .child(field(
-                f::NAME,
-                None,
-                self.name
-                    .field("pick-name", f::NAME)
-                    .font_size(super::FORM_FONT_SIZE),
-                theme,
-            ))
+            .children(effort.map(|control| field(f::EFFORT, None, control, theme)))
+            .child(tools)
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_size(theme.typography.text_3xs)
-                            .text_color(theme.colors.muted_foreground)
-                            .child(s::REST_LATER),
-                    )
-                    .child(
-                        Button::new("pick-add")
-                            .label(s::ADD_TO_TEAM)
-                            .icon(IconName::Plus)
-                            .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Xs)
-                            .disabled(blocked)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.add_new(window, cx);
-                            })),
-                    ),
+                div().flex().justify_end().child(
+                    Button::new("pick-add")
+                        .label(s::ADD_TO_TEAM)
+                        .icon(IconName::Plus)
+                        .variant(ButtonVariant::Outline)
+                        .size(ButtonSize::Xs)
+                        .disabled(blocked)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.add_new(window, cx);
+                        })),
+                ),
             )
     }
 }
