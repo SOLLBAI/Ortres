@@ -41,6 +41,15 @@ const RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS: [u64; 5] = [1_000, 2_000, 4_000, 8_0
 /// Nothing else re-queues a thread when the network returns, so a lost terminal state is retried
 /// until it lands.
 const RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS: u64 = 60_000;
+/// The relay marks a Live Activity stale 10 minutes after each push, so a long run with no phase
+/// change must be re-published sooner or iOS shows "Out of date".
+pub(super) const RELAY_AGENT_ACTIVITY_HEARTBEAT_INTERVAL_MS: u64 = 4 * 60 * 1_000;
+
+/// Waiting phases are left out: Android keys alerts by phase and time, so a fresh time would
+/// re-alert.
+pub(super) fn is_heartbeat_phase(phase: Option<&str>) -> bool {
+    matches!(phase, Some("starting" | "running"))
+}
 
 /// The `TestClock` and `DateTime.now` of the relay.
 pub trait RelayClock: Send + Sync {

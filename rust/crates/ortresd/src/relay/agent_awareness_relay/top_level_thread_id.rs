@@ -20,10 +20,10 @@ use super::subagent_request::{
 };
 use super::{
     AgentAwarenessPublishWorker, AgentAwarenessRelayProjects, AgentAwarenessRelaySecrets,
-    AgentAwarenessRelayThreads, RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS,
-    RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS, RelayClock, RelayFetch, lock,
-    make_agent_awareness_publish_worker, resolve_agent_awareness_relay_active_thread_ids,
-    should_publish_agent_awareness_event, text,
+    AgentAwarenessRelayThreads, RELAY_AGENT_ACTIVITY_HEARTBEAT_INTERVAL_MS,
+    RELAY_AGENT_ACTIVITY_RETRY_DELAYS_MS, RELAY_AGENT_ACTIVITY_STEADY_RETRY_DELAY_MS, RelayClock,
+    RelayFetch, lock, make_agent_awareness_publish_worker,
+    resolve_agent_awareness_relay_active_thread_ids, should_publish_agent_awareness_event, text,
 };
 
 const STARTUP_DELAY_MS: u64 = 1_000;
@@ -325,6 +325,42 @@ impl Relay {
     }
 }
 
+impl Relay {
+    /// Re-publishes working threads before the relay's stale window ends, until they stop working.
+    fn schedule_heartbeat(self: &Arc<Self>) {
+        let mut state = lock(&self.state);
+        let relay = Arc::downgrade(self);
+        let timer = self.clock.set_timeout(
+            RELAY_AGENT_ACTIVITY_HEARTBEAT_INTERVAL_MS,
+            Box::new(move || {
+                let Some(relay) = relay.upgrade() else {
+                    return;
+                };
+                // Marked before any enqueue yields, so a thread that finishes meanwhile stays gone.
+                let thread_ids = {
+                    let mut state = lock(&relay.state);
+                    let thread_ids: Vec<String> = state
+                        .heartbeat_due_by_working_thread
+                        .keys()
+                        .cloned()
+                        .collect();
+                    for thread_id in &thread_ids {
+                        state
+                            .heartbeat_due_by_working_thread
+                            .insert(thread_id.clone(), true);
+                    }
+                    thread_ids
+                };
+                for thread_id in thread_ids {
+                    relay.enqueue_thread_publish(&thread_id);
+                }
+                relay.schedule_heartbeat();
+            }),
+        );
+        state.heartbeat_timer = Some(timer);
+    }
+}
+
 /// The delayed first publish and `publishActiveThreadsWhenConfigured`: many environments never
 /// link, so while unlinked the retry backs off from 5 s to 60 s. A linked environment keeps the 5 s
 /// retry, because `t3 connect publish` can turn publishing on from another process.
@@ -495,6 +531,7 @@ impl AgentAwarenessRelay {
         })
         .await;
         lock(&self.tasks).push(catch_up.abort_handle());
+        relay.schedule_heartbeat();
         let events = fork_parked_fiber(activation, {
             let relay = Arc::clone(relay);
             async move {

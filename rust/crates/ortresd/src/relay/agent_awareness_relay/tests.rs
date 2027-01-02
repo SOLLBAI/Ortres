@@ -823,6 +823,91 @@ async fn deduplicates_state_and_republishes_title_changes() {
 }
 
 #[tokio::test]
+async fn republishes_a_long_running_thread_before_its_card_goes_stale() {
+    let world = world(Options {
+        respond: Box::new(|attempt| {
+            if attempt == 3 {
+                answer(503, "unavailable")
+            } else {
+                accepted()
+            }
+        }),
+        ..Options::default()
+    });
+    world.relay.start(None).await;
+    world.publish().await;
+    assert_eq!(world.publications().len(), 1);
+
+    world.adjust(3 * 60 * SECOND).await;
+    assert_eq!(world.publications().len(), 1);
+
+    world.adjust(60 * SECOND).await;
+    assert_eq!(world.publications().len(), 2);
+    assert_eq!(world.publications()[1].phase().as_deref(), Some("running"));
+    assert_ne!(
+        world.publications()[1].state["updatedAt"],
+        world.publications()[0].state["updatedAt"]
+    );
+
+    // A heartbeat the relay rejects is retried, not left for the next sweep.
+    world.adjust(4 * 60 * SECOND).await;
+    assert_eq!(world.publications().len(), 3);
+    world.adjust(SECOND).await;
+    assert_eq!(world.publications().len(), 4);
+    assert_eq!(world.publications()[3].phase().as_deref(), Some("running"));
+}
+
+#[tokio::test]
+async fn does_not_refresh_finished_or_cleared_threads() {
+    let world = world(Options::default());
+    world.relay.start(None).await;
+    world.publish().await;
+    let completed = shell(json!({ "status": "completed" }));
+    world.set_shell(completed.clone());
+    world.publish().await;
+    world.adjust(5 * SECOND).await;
+    assert_eq!(
+        world.phases(),
+        phases(&[Some("running"), Some("completed")])
+    );
+
+    world.adjust(10 * 60 * SECOND).await;
+    assert_eq!(
+        world.phases(),
+        phases(&[Some("running"), Some("completed")])
+    );
+
+    world.set_shell(settled(completed));
+    world.publish().await;
+    world.adjust(5 * SECOND).await;
+    let cleared = world.publications().len();
+    assert_eq!(world.publications().last().unwrap().state, Value::Null);
+    world.adjust(10 * 60 * SECOND).await;
+    assert_eq!(world.publications().len(), cleared);
+}
+
+#[tokio::test]
+async fn does_not_refresh_a_waiting_thread_so_alerts_do_not_repeat() {
+    let world = world(Options::default());
+    world.relay.start(None).await;
+    world.set_shell(shell(json!({
+        "pendingRuntimeRequest": {
+            "id": "parent-request",
+            "kind": "command",
+            "createdAt": NOW
+        }
+    })));
+    world.publish().await;
+    assert_eq!(
+        world.publications()[0].phase().as_deref(),
+        Some("waiting_for_approval")
+    );
+    let before = world.publications().len();
+    world.adjust(12 * 60 * SECOND).await;
+    assert_eq!(world.publications().len(), before);
+}
+
+#[tokio::test]
 async fn republishes_unchanged_state_with_fresh_credentials_after_relinking() {
     let world = world(Options::default());
     world.publish().await;
@@ -1303,13 +1388,14 @@ async fn catches_up_after_startup_without_polling_after_success() {
     assert_eq!(snapshot_reads(), 2);
 
     let reads_before_idle = world.secrets.reads.load(Ordering::SeqCst);
-    world.adjust(10 * 60 * SECOND).await;
+    // Stay under the heartbeat interval: a running thread is re-published every few minutes.
+    world.adjust(3 * 60 * SECOND).await;
     assert_eq!(snapshot_reads(), 2);
     assert_eq!(
         world.secrets.reads.load(Ordering::SeqCst),
         reads_before_idle
     );
-    assert_eq!(world.clock.pending(), 0);
+    assert_eq!(world.clock.pending(), 1);
 
     world
         .secrets
@@ -1424,8 +1510,14 @@ async fn an_unlinked_environment_looks_again_after_5_10_20_40_and_then_60_second
         world.adjust(seconds * SECOND).await;
         world.waits(waits + 1).await;
     }
+    let delays: Vec<u64> = world
+        .clock
+        .delays()
+        .into_iter()
+        .filter(|delay| *delay != RELAY_AGENT_ACTIVITY_HEARTBEAT_INTERVAL_MS)
+        .collect();
     assert_eq!(
-        world.clock.delays(),
+        delays,
         [1_000, 5_000, 10_000, 20_000, 40_000, 60_000, 60_000]
     );
     assert_eq!(world.publications().len(), 0);
