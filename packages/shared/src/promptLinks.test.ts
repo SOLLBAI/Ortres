@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildNewThreadLink,
   parseNewThreadLink,
+  parsePromptLinkRepository,
   parseThreadLinkPrompt,
   promptLinkAppPath,
   promptLinkDeepLink,
@@ -85,9 +86,7 @@ describe("parseNewThreadLink", () => {
   });
 
   it("reads Bitbucket and GitLab repositories and pull requests", () => {
-    const repository = parseNewThreadLink(
-      "?prompt=go&repo=https://bitbucket.org/team/app",
-    );
+    const repository = parseNewThreadLink("?prompt=go&repo=https://bitbucket.org/team/app");
     expect(repository).toEqual({
       ok: true,
       value: {
@@ -102,21 +101,15 @@ describe("parseNewThreadLink", () => {
         model: null,
       },
     });
-    const gitlab = parseNewThreadLink(
-      "?prompt=go&repo=https://gitlab.com/group/sub/app.git",
-    );
+    const gitlab = parseNewThreadLink("?prompt=go&repo=https://gitlab.com/group/sub/app.git");
     expect(gitlab.ok && gitlab.value.kind === "new" && gitlab.value.repository).toEqual({
       host: "gitlab.com",
       path: "group/sub/app",
       url: "https://gitlab.com/group/sub/app",
     });
-    const bitbucketPr = parseNewThreadLink(
-      "?pr=https://bitbucket.org/team/app/pull-requests/7",
-    );
+    const bitbucketPr = parseNewThreadLink("?pr=https://bitbucket.org/team/app/pull-requests/7");
     expect(
-      bitbucketPr.ok &&
-        bitbucketPr.value.kind === "pull-request" &&
-        bitbucketPr.value.pullRequest,
+      bitbucketPr.ok && bitbucketPr.value.kind === "pull-request" && bitbucketPr.value.pullRequest,
     ).toEqual({
       repository: {
         host: "bitbucket.org",
@@ -126,9 +119,7 @@ describe("parseNewThreadLink", () => {
       number: 7,
       url: "https://bitbucket.org/team/app/pull-requests/7",
     });
-    const gitlabPr = parseNewThreadLink(
-      "?pr=https://gitlab.com/group/sub/app/-/merge_requests/9",
-    );
+    const gitlabPr = parseNewThreadLink("?pr=https://gitlab.com/group/sub/app/-/merge_requests/9");
     expect(
       gitlabPr.ok && gitlabPr.value.kind === "pull-request" && gitlabPr.value.pullRequest,
     ).toEqual({
@@ -139,6 +130,39 @@ describe("parseNewThreadLink", () => {
       },
       number: 9,
       url: "https://gitlab.com/group/sub/app/-/merge_requests/9",
+    });
+  });
+
+  it("reads Azure DevOps repositories and pull requests", () => {
+    expect(parsePromptLinkRepository("https://dev.azure.com/org/project/_git/app")).toEqual({
+      host: "dev.azure.com",
+      path: "org/project/_git/app",
+      url: "https://dev.azure.com/org/project/_git/app",
+    });
+    expect(parsePromptLinkRepository("https://dev.azure.com/org/project/app")).toBeNull();
+    const repository = parseNewThreadLink(
+      "?prompt=go&repo=https://dev.azure.com/org/project/_git/app",
+    );
+    expect(repository.ok && repository.value.kind === "new" && repository.value.repository).toEqual(
+      {
+        host: "dev.azure.com",
+        path: "org/project/_git/app",
+        url: "https://dev.azure.com/org/project/_git/app",
+      },
+    );
+    const pullRequest = parseNewThreadLink(
+      "?pr=https://dev.azure.com/org/project/_git/app/pullrequest/7",
+    );
+    expect(
+      pullRequest.ok && pullRequest.value.kind === "pull-request" && pullRequest.value.pullRequest,
+    ).toEqual({
+      repository: {
+        host: "dev.azure.com",
+        path: "org/project/_git/app",
+        url: "https://dev.azure.com/org/project/_git/app",
+      },
+      number: 7,
+      url: "https://dev.azure.com/org/project/_git/app/pullrequest/7",
     });
   });
 
