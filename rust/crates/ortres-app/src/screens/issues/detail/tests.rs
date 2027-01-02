@@ -93,6 +93,40 @@ fn sent(server: &Recorded, method: &str) -> Value {
 }
 
 #[gpui_kit::test]
+fn an_unsent_comment_survives_rebuilding_the_issue_page(cx: &mut TestAppContext) {
+    let folder = std::env::temp_dir().join(format!("ortres-issue-comment-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Recorded::default());
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server, None);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Live::with_data(Arc::new(data)));
+        cx.update_global::<Live, _>(|live, _| live.keep_preferences_in(&folder));
+    });
+    let window = cx
+        .add_window(|window, cx| IssueScreen::live(Theme::light(), Some(reference()), window, cx));
+    cx.run_until_parked();
+    window
+        .update(cx, |screen, _, cx| screen.keep_comment("Held comment", cx))
+        .unwrap();
+
+    let reopened = cx
+        .add_window(|window, cx| IssueScreen::live(Theme::light(), Some(reference()), window, cx));
+    cx.run_until_parked();
+    reopened
+        .update(cx, |screen, _, _| {
+            assert_eq!(screen.composer.read(cx).value(cx), "Held comment");
+        })
+        .unwrap();
+}
+
+#[gpui_kit::test]
 fn older_comments_stay_through_the_next_read(cx: &mut TestAppContext) {
     let (_runtime, server, window) = open(cx, Vec::new());
     window

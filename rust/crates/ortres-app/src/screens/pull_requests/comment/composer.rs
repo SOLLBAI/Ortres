@@ -105,7 +105,16 @@ impl PullRequestScreen {
         let changes = vec![
             cx.subscribe(&comment, |this, _, event, cx| match event {
                 TextareaChange::Submit => this.post_comment("comment", cx),
-                TextareaChange::Edited => cx.notify(),
+                TextareaChange::Edited => {
+                    let text = this
+                        .comments
+                        .composer
+                        .as_ref()
+                        .map(|composer| composer.comment.read(cx).value(cx))
+                        .unwrap_or_default();
+                    this.keep_comment(&text, cx);
+                    cx.notify();
+                }
             }),
             cx.subscribe(&summary, |this, summary, event, cx| match event {
                 TextareaChange::Submit => this.submit_review(cx),
@@ -142,6 +151,12 @@ impl PullRequestScreen {
         let kept = self.kept_summary(cx);
         if !kept.is_empty() {
             summary.update(cx, |summary, cx| summary.set_value(&kept, window, cx));
+        }
+        let kept_comment = self.kept_comment(cx);
+        if !kept_comment.is_empty() {
+            comment.update(cx, |comment, cx| {
+                comment.set_value(&kept_comment, window, cx)
+            });
         }
         Composer {
             review: !detail.can_comment(),
@@ -230,6 +245,7 @@ impl PullRequestScreen {
                 }
                 this.comments.composer_open = false;
                 this.comments.clear_comment = true;
+                this.keep_comment("", cx);
                 if then == "comment" {
                     this.load(cx);
                 } else {

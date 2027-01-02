@@ -1,4 +1,4 @@
-import { type PullRequestRef, PullRequestReviewCommentDraft } from "@ortres/contracts";
+import { type IssueRef, type PullRequestRef, PullRequestReviewCommentDraft } from "@ortres/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -22,15 +22,29 @@ export function pullRequestReviewKey(reference: PullRequestRef): string {
   ]);
 }
 
+export function issueCommentKey(reference: IssueRef): string {
+  return JSON.stringify([
+    "issue",
+    reference.projectId,
+    reference.tracker,
+    reference.host?.toLowerCase() ?? null,
+    reference.scope.toLowerCase(),
+    reference.key,
+  ]);
+}
+
 interface PullRequestReviewStoreState {
   readonly drafts: Readonly<Record<string, ReadonlyArray<PendingReviewComment>>>;
   readonly summaries: Readonly<Record<string, string>>;
+  readonly comments: Readonly<Record<string, string>>;
   readonly addComment: (key: string, comment: PendingReviewComment) => void;
   readonly removeComment: (key: string, commentId: string) => void;
   readonly removeComments: (key: string, commentIds: ReadonlyArray<string>) => void;
   readonly clear: (key: string) => void;
   readonly setSummary: (key: string, body: string) => void;
   readonly clearSummary: (key: string, submittedBody: string) => void;
+  readonly setComment: (key: string, body: string) => void;
+  readonly clearComment: (key: string, submittedBody: string) => void;
 }
 
 const EMPTY: ReadonlyArray<PendingReviewComment> = [];
@@ -39,7 +53,7 @@ const isCommentDraft = Schema.is(PullRequestReviewCommentDraft);
 const isPendingComment = (entry: unknown): entry is PendingReviewComment =>
   isCommentDraft(entry) && typeof (entry as { id?: unknown }).id === "string";
 
-type PersistedReviewDrafts = Pick<PullRequestReviewStoreState, "drafts" | "summaries">;
+type PersistedReviewDrafts = Pick<PullRequestReviewStoreState, "drafts" | "summaries" | "comments">;
 
 function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
   const candidate = persisted as Partial<Record<keyof PersistedReviewDrafts, unknown>> | null;
@@ -52,7 +66,11 @@ function restoreReviewDrafts(persisted: unknown): PersistedReviewDrafts {
   for (const [key, body] of Object.entries(candidate?.summaries ?? {})) {
     if (typeof body === "string") summaries[key] = body;
   }
-  return { drafts, summaries };
+  const comments: Record<string, string> = {};
+  for (const [key, body] of Object.entries(candidate?.comments ?? {})) {
+    if (typeof body === "string" && body.length > 0) comments[key] = body;
+  }
+  return { drafts, summaries, comments };
 }
 
 export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
@@ -60,6 +78,7 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
     (set) => ({
       drafts: {},
       summaries: {},
+      comments: {},
       addComment: (key, comment) =>
         set((state) => ({
           drafts: { ...state.drafts, [key]: [...(state.drafts[key] ?? EMPTY), comment] },
@@ -95,13 +114,22 @@ export const usePullRequestReviewStore = create<PullRequestReviewStoreState>()(
           const { [key]: _removed, ...rest } = state.summaries;
           return { summaries: rest };
         }),
+      setComment: (key, body) =>
+        set((state) => ({ comments: { ...state.comments, [key]: body } })),
+      clearComment: (key, submittedBody) =>
+        set((state) => {
+          // Keep edits made during submission; the textarea stays editable.
+          if (state.comments[key] !== submittedBody) return state;
+          const { [key]: _removed, ...rest } = state.comments;
+          return { comments: rest };
+        }),
     }),
     {
       name: "ortres:pull-request-review-drafts:v1",
       storage: createJSONStorage(() =>
         resolveStorage(typeof localStorage !== "undefined" ? localStorage : undefined),
       ),
-      partialize: ({ drafts, summaries }) => ({ drafts, summaries }),
+      partialize: ({ drafts, summaries, comments }) => ({ drafts, summaries, comments }),
       merge: (persisted, current) => ({ ...current, ...restoreReviewDrafts(persisted) }),
     },
   ),
