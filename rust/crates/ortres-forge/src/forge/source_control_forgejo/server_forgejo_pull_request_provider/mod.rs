@@ -25,8 +25,9 @@ use crate::forge::source_control_forgejo::server_forgejo_required_checks::{
 use crate::server_forgejo_pull_request_json::{
     self as forgejo_json, ForgejoComment, ForgejoCommit, ForgejoLabel, ForgejoPullRequest,
     ForgejoReaction, ForgejoRepository, ForgejoReview, ForgejoReviewComment, ForgejoStatus,
-    ForgejoUser, forgejo_actor, forgejo_change_request, forgejo_checks, forgejo_comment,
-    forgejo_commit, forgejo_reactions, forgejo_review, forgejo_review_thread,
+    ForgejoTimelineEvent, ForgejoUser, forgejo_actor, forgejo_auto_merge_scheduled,
+    forgejo_change_request, forgejo_checks, forgejo_comment, forgejo_commit, forgejo_reactions,
+    forgejo_review, forgejo_review_thread,
 };
 use crate::server_pull_request_provider::provider_diff_file_contents::{
     ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities, PullRequestEditCapabilities,
@@ -62,6 +63,8 @@ pub fn capabilities() -> PullRequestCapabilities {
         comment: true,
         actions: vec![
             PullRequestAction::Merge,
+            PullRequestAction::EnableAutoMerge,
+            PullRequestAction::DisableAutoMerge,
             PullRequestAction::Close,
             PullRequestAction::Reopen,
             PullRequestAction::UpdateBranch,
@@ -246,6 +249,8 @@ fn permissions(
     let active = !repo.archived.unwrap_or(false);
     let actions = [
         ("merge", can_write),
+        ("enable-auto-merge", can_write),
+        ("disable-auto-merge", can_write),
         ("close", can_edit),
         ("reopen", can_edit),
         ("update-branch", can_write),
@@ -767,6 +772,23 @@ impl ForgejoPullRequestProvider {
         Ok((state, self.read_checks(at(input), &pr).await?))
     }
 
+    /// Auto merge lives in the issue timeline, which is open ended, so only a complete read can
+    /// tell whether it is scheduled.
+    async fn read_auto_merge(&self, input: At<'_>, number: u64) -> Option<bool> {
+        let path = format!(
+            "{}/timeline",
+            issue_path(input.repository.unwrap_or_default(), number)
+        );
+        match self.page::<ForgejoTimelineEvent>(input, &path).await {
+            Ok((events, truncated)) if !truncated => Some(forgejo_auto_merge_scheduled(&events)),
+            Ok(_) => None,
+            Err(failed) => {
+                tracing::warn!(?failed, "could not read Forgejo auto-merge state");
+                None
+            }
+        }
+    }
+
     pub async fn get_change_request(
         &self,
         input: &ProviderRepositoryRef,
@@ -777,7 +799,16 @@ impl ForgejoPullRequestProvider {
             self.get_repo(at(input)),
             self.viewer_of(at(input)),
         )?;
-        let checks = self.read_checks(at(input), &pr).await?;
+        let auto_merge = async {
+            if pr.state == "open" {
+                self.read_auto_merge(at(input), number).await
+            } else {
+                None
+            }
+        };
+        let (checks, auto_merge_enabled) =
+            tokio::join!(self.read_checks(at(input), &pr), auto_merge);
+        let checks = checks?;
         let viewer_permissions = permissions(&repo, &pr, &viewer);
         let base = change_request(&pr);
         let base_comparison = match pr.merge_base.as_deref().filter(|sha| !sha.is_empty()) {
@@ -832,7 +863,7 @@ impl ForgejoPullRequestProvider {
                 fast_forward: Some(repo.allow_fast_forward_only_merge.unwrap_or(false)),
             },
             behind_by: None,
-            auto_merge_enabled: None,
+            auto_merge_enabled,
             auto_merge_method: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,
@@ -994,7 +1025,7 @@ impl ForgejoPullRequestProvider {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     fn provider(
         respond: impl Fn(&str) -> Value + Send + Sync + 'static,
@@ -1099,6 +1130,117 @@ mod tests {
         let allowed = detail.merge_capabilities;
         assert!(!allowed.merge && !allowed.squash && !allowed.rebase);
         assert_eq!(allowed.fast_forward, Some(true));
+    }
+
+    #[tokio::test]
+    async fn enables_and_disables_auto_merge_through_the_merge_endpoint() {
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let api = ForgejoPullRequestProvider::make(Arc::new({
+            let requests = Arc::clone(&requests);
+            move |input: ForgejoApiInput| {
+                requests.lock().unwrap().push((
+                    input.path.clone(),
+                    input.method.clone(),
+                    input.body.clone(),
+                ));
+                let stdout = match input.path.split('?').next().unwrap() {
+                    "repos/maria/project" => json!({
+                        "full_name": "maria/project",
+                        "permissions": { "push": true, "admin": true },
+                        "default_delete_branch_after_merge": false,
+                    }),
+                    _ => json!({}),
+                }
+                .to_string();
+                Box::pin(async move {
+                    Ok(SourceControlProcessOutput {
+                        exit_code: json!(0),
+                        stdout,
+                        stderr: String::new(),
+                        stdout_truncated: false,
+                        stderr_truncated: false,
+                        stdout_invalid_utf8: None,
+                        stderr_invalid_utf8: None,
+                    })
+                })
+            }
+        }));
+        api.run_action(
+            &reference(),
+            3,
+            PullRequestAction::EnableAutoMerge,
+            Some("head-sha"),
+            Some(PullRequestMergeMethod::Squash),
+            None,
+        )
+        .await
+        .unwrap();
+        api.run_action(
+            &reference(),
+            3,
+            PullRequestAction::DisableAutoMerge,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let requests = requests.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[0].0, "repos/maria/project");
+        assert_eq!(requests[1].0, "repos/maria/project/pulls/3/merge");
+        assert_eq!(requests[1].1.as_deref(), Some("POST"));
+        let body = requests[1].2.as_ref().unwrap();
+        assert_eq!(body["Do"], "squash");
+        assert_eq!(body["delete_branch_after_merge"], false);
+        assert_eq!(body["head_commit_id"], "head-sha");
+        assert_eq!(body["merge_when_checks_succeed"], true);
+        assert_eq!(requests[2].0, "repos/maria/project/pulls/3/merge");
+        assert_eq!(requests[2].1.as_deref(), Some("DELETE"));
+        assert_eq!(requests[2].2, None);
+    }
+
+    #[tokio::test]
+    async fn reads_auto_merge_from_the_timeline_and_offers_its_actions() {
+        let detail = |timeline: Value| {
+            let timeline = timeline.clone();
+            let provider = provider(move |path| match path.split('?').next().unwrap() {
+                "user" => json!({ "login": "maria" }),
+                "repos/maria/project" => json!({
+                    "full_name": "maria/project",
+                    "permissions": { "push": true, "admin": true },
+                    "allow_merge_commits": true,
+                    "allow_squash_merge": true,
+                    "allow_rebase": true,
+                }),
+                "repos/maria/project/pulls/3" => row(3, "open", false),
+                "repos/maria/project/branches/main" => json!({ "enable_status_check": false }),
+                "repos/maria/project/statuses/head-sha" => json!([]),
+                "repos/maria/project/issues/3/timeline" => timeline.clone(),
+                other => panic!("unexpected request {other}"),
+            });
+            async move { provider.get_change_request(&reference(), 3).await.unwrap() }
+        };
+        let scheduled = detail(json!([
+            { "type": "auto_merge_scheduled" },
+            { "type": "commented" }
+        ]))
+        .await;
+        assert_eq!(scheduled.auto_merge_enabled, Some(true));
+        assert!(
+            scheduled
+                .viewer_permissions
+                .actions
+                .contains(&"enable-auto-merge".to_string())
+        );
+        assert!(
+            scheduled
+                .viewer_permissions
+                .actions
+                .contains(&"disable-auto-merge".to_string())
+        );
+        let absent = detail(json!([{ "type": "commented" }])).await;
+        assert_eq!(absent.auto_merge_enabled, Some(false));
     }
 
     #[tokio::test]

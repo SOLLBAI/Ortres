@@ -82,6 +82,27 @@ pub struct ForgejoPullRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ForgejoTimelineEvent {
+    #[serde(rename = "type")]
+    pub kind: String,
+}
+
+/// `forgejoAutoMergeScheduled`: Forgejo works auto merge from the pull request's timeline; the
+/// latest `auto_merge_scheduled` event toggles it, and no later cancel event can disable it because
+/// cancelling removes that event.
+pub fn forgejo_auto_merge_scheduled(events: &[ForgejoTimelineEvent]) -> bool {
+    for event in events.iter().rev() {
+        if event.kind == "auto_merge_cancelled" {
+            return false;
+        }
+        if event.kind == "auto_merge_scheduled" {
+            return true;
+        }
+    }
+    false
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ForgejoComment {
     pub id: i64,
     pub body: String,
