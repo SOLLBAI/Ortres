@@ -74,7 +74,8 @@ export async function startKeeper(input: {
     throw new Error("The keeper ended without a word");
   })();
   const { folder, home } = input;
-  child.stdin.write(`${JSON.stringify({ folder, home, withoutNode: true, secrets })}\n`);
+  const exposure = { network: false, serve: false, servePort: 443 };
+  child.stdin.write(`${JSON.stringify({ folder, home, withoutNode: true, secrets, exposure })}\n`);
   try {
     const first = await within("the server", input.startTimeout, said);
     return { secrets, first, close };

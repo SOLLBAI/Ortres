@@ -93,12 +93,10 @@ fn scrollable(method: &str, payload: &Value) -> Result<Value, RpcError> {
     Ok(match method {
         "review.getDiffPreview" => {
             let kind = payload["sourceKind"].as_str().unwrap_or("branch-range");
-            let diff = [
-                patch::tests::edit("a.rs", "x"),
-                patch::tests::edit("b.rs", "y"),
-                patch::tests::edit("c.rs", "z"),
-            ]
-            .concat();
+            // More than one window of rows, or the list would not scroll.
+            let diff: String = (0..80)
+                .map(|file| patch::tests::edit(&format!("f{file:02}.rs"), "x"))
+                .collect();
             json!({"cwd": "/work", "sources": [{"id": kind, "kind": kind, "title": "x",
                 "baseRef": "main", "headRef": "topic", "truncated": false,
                 "patchesDeferred": false, "diff": diff, "files": []}]})
