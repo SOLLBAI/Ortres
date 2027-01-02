@@ -1093,6 +1093,7 @@ async fn replayed_tools_follow_the_live_rules() {
         "id": "call_question",
         "name": "question",
         "executed": true,
+        "time": { "created": 2, "ran": 2, "completed": 2 },
         "state": {
             "status": "completed",
             "input": { "questions": [{ "question": "Pick one" }] },
@@ -1105,6 +1106,7 @@ async fn replayed_tools_follow_the_live_rules() {
         "id": "call_shell",
         "name": "shell",
         "executed": true,
+        "time": { "created": 2, "ran": 2, "completed": 2 },
         "state": {
             "status": "completed",
             "input": { "command": "sleep 600" },
@@ -1117,6 +1119,7 @@ async fn replayed_tools_follow_the_live_rules() {
         "id": "call_aborted",
         "name": "edit",
         "executed": true,
+        "time": { "created": 2, "ran": 2, "completed": 2 },
         "state": {
             "status": "error",
             "input": { "path": "notes.txt" },
@@ -1142,7 +1145,7 @@ async fn replayed_tools_follow_the_live_rules() {
     ]);
     let entries = all([
         prompt_recorded(),
-        recovered(Vec::new(), &[SESSION], history),
+        recovered(Vec::new(), &[], history),
         vec![
             out("shell.output", json!({ "id": "sh_replayed" })),
             reply(
@@ -1167,7 +1170,7 @@ async fn replayed_tools_follow_the_live_rules() {
             .next_back()
     };
     assert!(item_of("call_question").is_none());
-    assert_eq!(item_of("call_shell").unwrap()["status"], json!("running"));
+    assert_eq!(item_of("sh_replayed").unwrap()["status"], json!("running"));
     assert_eq!(
         item_of("call_aborted").unwrap()["status"],
         json!("interrupted")
