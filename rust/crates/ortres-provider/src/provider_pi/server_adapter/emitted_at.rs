@@ -151,7 +151,7 @@ impl PiSession {
             else {
                 return;
             };
-            if item.flush_scheduled || item.completed {
+            if item.flush_scheduled || item.completed || item.text.trim().is_empty() {
                 return;
             }
             item.flush_scheduled = true;
@@ -169,7 +169,7 @@ impl PiSession {
                 .find(|item| item.native_item_id == native_item_id)
                 .is_some_and(|item| {
                     item.flush_scheduled = false;
-                    !item.completed
+                    !item.completed && !item.text.trim().is_empty()
                 });
             if open {
                 session.emit_stream_item(&turn, &native_item_id, true);
@@ -232,7 +232,7 @@ impl PiSession {
                 item.text = text.to_owned();
             }
             // A block that was shown and then started again empty still replaces what it showed.
-            !item.text.is_empty() || item.published
+            !item.text.trim().is_empty() || item.published
         };
         if show {
             self.emit_stream_item(turn, native_item_id, false);

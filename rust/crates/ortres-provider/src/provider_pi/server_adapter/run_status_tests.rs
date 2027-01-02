@@ -2010,3 +2010,35 @@ async fn leaves_no_item_for_a_block_that_never_had_text() {
         .clone();
     assert_eq!(item["type"], "assistant_message");
 }
+
+#[tokio::test]
+async fn leaves_no_item_for_a_whitespace_only_block_and_keeps_leading_whitespace() {
+    for wait_past_flush in [false, true] {
+        let (fake, mut runtime, _) = started().await;
+        fake.emit(json!({ "type": "agent_start" }));
+        fake.emit(json!({ "type": "message_start", "message": { "role": "assistant" } }));
+        let update = |index: u64, event: Value| {
+            fake.emit(json!({
+                "type": "message_update",
+                "assistantMessageEvent": super::patched(json!({ "contentIndex": index }), event),
+            }));
+        };
+        update(0, json!({ "type": "text_start" }));
+        update(0, json!({ "type": "text_delta", "delta": "\n\n" }));
+        if wait_past_flush {
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        }
+        update(0, json!({ "type": "text_end", "content": "\n\n" }));
+        update(1, json!({ "type": "text_start" }));
+        update(1, json!({ "type": "text_delta", "delta": " \nAnswer" }));
+        update(1, json!({ "type": "text_end", "content": " \nAnswer" }));
+        let item = runtime
+            .take_event(|event| {
+                event["type"] == "turn_item.updated"
+                    && event["turnItem"]["type"] == "assistant_message"
+            })
+            .await["turnItem"]
+            .clone();
+        assert_eq!(item["text"], " \nAnswer", "wait={wait_past_flush}");
+    }
+}
