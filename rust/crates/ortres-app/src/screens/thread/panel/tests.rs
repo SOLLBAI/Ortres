@@ -21,6 +21,8 @@ pub struct Recorded {
     answer: fn(&str, &Value) -> Result<Value, RpcError>,
     /// Only the test of a new thread has one: with it, more of the page asks the server.
     config: Option<Value>,
+    /// Set to lose the connection.
+    pub down: std::sync::atomic::AtomicBool,
 }
 
 impl Recorded {
@@ -33,7 +35,12 @@ impl Recorded {
 
 impl EnvironmentTransport for Recorded {
     fn status(&self) -> ortres_client::connection::ConnectionStatus {
-        ortres_client::connection::ConnectionStatus::Connected
+        use ortres_client::connection::ConnectionStatus;
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            ConnectionStatus::Disconnected
+        } else {
+            ConnectionStatus::Connected
+        }
     }
     fn server_config(&self) -> Option<Arc<Value>> {
         self.config.clone().map(Arc::new)
@@ -52,7 +59,11 @@ impl EnvironmentTransport for Recorded {
         }))
     }
     fn call(&self, method: String, payload: Value) -> Reply<Value> {
-        let answer = (self.answer)(&method, &payload);
+        let answer = if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            Err(RpcError::Disconnected)
+        } else {
+            (self.answer)(&method, &payload)
+        };
         self.calls.lock().unwrap().push((method, payload));
         Box::pin(async { answer })
     }
@@ -89,6 +100,7 @@ fn open_panel_at(
         .unwrap();
     let server = Arc::new(Recorded {
         calls: Mutex::new(Vec::new()),
+        down: Default::default(),
         answer,
         config: route
             .starts_with("/new")

@@ -42,6 +42,7 @@ use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
 use crate::screens::thread::queue::stash;
 use crate::screens::thread::queue::state::Queue;
 use crate::screens::thread::requests::state::Requests;
+use crate::screens::thread::timeline::rewind::Rewinding;
 use crate::screens::thread::voice::Voice;
 
 /// `(environment id, thread id)`; both are empty for the new thread.
@@ -757,6 +758,10 @@ pub struct Composer {
     pub strip: Option<Entity<BranchBar>>,
     pub banners: Banners,
     pub recalled: Option<Recalled>,
+    /// "Edit from here" under way, and what it could not do until a page has shown that.
+    pub(in crate::screens::thread) rewind: Option<Rewinding>,
+    pub(in crate::screens::thread) rewind_problem: Option<String>,
+    _rewind: Subscription,
     /// The pending debounced draft save, dropped when another edit restarts the wait.
     draft_save: Option<Task<()>>,
     _stash: Subscription,
@@ -803,6 +808,9 @@ impl Composer {
             strip: None,
             banners: Banners::default(),
             recalled: None,
+            rewind: None,
+            rewind_problem: None,
+            _rewind: cx.observe_global::<Live>(Self::follow_open_rewind),
             draft_save: None,
             _stash: stash_changes(window, cx),
             _dropped: cx.observe_global_in::<Dropped>(window, Self::take_dropped),
@@ -1033,6 +1041,7 @@ impl Composer {
         self.context.upgrade().is_none()
             && self.voice.is_idle()
             && self.queue.editing.is_none()
+            && self.rewind.is_none()
             && self.drafts.values().all(|draft| draft.is_disposable(cx))
     }
 
