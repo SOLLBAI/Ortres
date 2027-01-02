@@ -72,6 +72,105 @@ fn refuses_another_protocol_as_node_does() {
     assert!(Descriptor::read(&server).is_none());
 }
 
+#[tokio::test]
+async fn refuses_tailscale_pairing_when_tailscale_is_stopped_without_serving() {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use futures::FutureExt as _;
+    use futures::future::BoxFuture;
+    use futures::stream::{self, BoxStream};
+
+    use crate::process_runner::ChildProcessHandle;
+
+    struct Printed(String);
+    impl ChildProcessHandle for Printed {
+        fn stdout(&self) -> BoxStream<'static, Result<Vec<u8>, Value>> {
+            stream::iter([Ok(self.0.as_bytes().to_vec())]).boxed()
+        }
+        fn stderr(&self) -> BoxStream<'static, Result<Vec<u8>, Value>> {
+            stream::empty().boxed()
+        }
+        fn write_stdin(&self, _input: Vec<u8>) -> BoxFuture<'static, Result<(), Value>> {
+            async { Ok(()) }.boxed()
+        }
+        fn exit_code(&self) -> BoxFuture<'static, Result<i32, Value>> {
+            async { Ok(0) }.boxed()
+        }
+    }
+
+    struct StoppedSpawner {
+        calls: Arc<Mutex<Vec<Vec<String>>>>,
+    }
+    impl ChildProcessSpawner for StoppedSpawner {
+        fn spawn(
+            &self,
+            _command: String,
+            args: Vec<String>,
+            _cwd: Option<String>,
+            _env: Option<HashMap<String, String>>,
+            _extend_env: bool,
+            _shell: bool,
+            _force_kill_after_ms: u64,
+        ) -> BoxFuture<'static, Result<Arc<dyn ChildProcessHandle>, Value>> {
+            self.calls.lock().unwrap().push(args);
+            let printed = Printed(
+                r#"{"BackendState":"Stopped","Self":{"DNSName":"pair-test.invalid.","CapMap":{"https":null}}}"#
+                    .to_owned(),
+            );
+            async move { Ok(Arc::new(printed) as Arc<dyn ChildProcessHandle>) }.boxed()
+        }
+    }
+
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let tailscale = Tailscale {
+        spawner: Arc::new(StoppedSpawner {
+            calls: Arc::clone(&calls),
+        }),
+        http: reqwest::Client::new(),
+        serve_port: 443,
+    };
+    let state: PersistedServerRuntimeState = serde_json::from_value(json!({
+        "version": 1,
+        "pid": 1,
+        "port": 1234,
+        "origin": "http://127.0.0.1:1234",
+        "startedAt": "2026-01-01T00:00:00.000Z",
+    }))
+    .unwrap();
+    let descriptor = Descriptor::read(&json!({
+        "environmentId": "environment-1",
+        "label": "Test machine",
+        "serverVersion": "9.8.7",
+        "orchestrationProtocolVersion": 3,
+    }))
+    .unwrap();
+    let target = Target {
+        home: Home {
+            state_dir: PathBuf::from("/tmp/state"),
+            base_dir: PathBuf::from("/tmp/base"),
+        },
+        is_dev: false,
+        state,
+        descriptor,
+    };
+
+    let error = tailscale.publish(&target).await.unwrap_err();
+    assert_eq!(
+        error,
+        Failure::from(
+            "Tailscale is stopped. Run `tailscale up`, then run this command again.".to_owned()
+        )
+    );
+    let calls = calls.lock().unwrap().clone();
+    assert!(
+        calls
+            .iter()
+            .all(|args| args.first().is_some_and(|first| first == "status")),
+        "{calls:?}"
+    );
+}
+
 fn interfaces(entries: &[(&str, &str, &str)]) -> NetworkInterfacesMap {
     let mut interfaces = NetworkInterfacesMap::default();
     for (name, address, mac) in entries {
@@ -112,7 +211,7 @@ fn names_the_address_that_other_devices_reach() {
     assert_eq!(host(None, false), "127.0.0.1");
     assert_eq!(host(Some("[::1]"), false), "::1");
     assert_eq!(host(Some("10.0.0.7"), true), "10.0.0.7");
-    assert_eq!(host(Some("0.0.0.0"), false), "100.64.0.1");
+    assert_eq!(host(Some("0.0.0.0"), false), "192.168.1.5");
     assert_eq!(host(Some("0.0.0.0"), true), "192.168.1.5");
 
     let only_six = interfaces(&[("lo", "::1", ""), ("eth0", "2001:db8::5", "")]);

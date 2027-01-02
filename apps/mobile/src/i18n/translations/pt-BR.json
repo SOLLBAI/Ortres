@@ -2782,6 +2782,7 @@
   "0a5031567a04178b": "Sua revisão foi solicitada",
   "f4be944ea960d671": "Revisão",
   "9466f10320362861": "Revisão necessária",
+  "90c7d27c15d7d4b9": "Aguardando revisão",
   "3c14296e2858142d": "Abertos",
   "8dc8f90b3388ee3b": "Fechados",
   "9797f6711102caea": "Mesclados",
@@ -5586,5 +5587,7 @@
   "856812e7e1fc445e": "Chamadas de ferramentas no chat",
   "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
   "a340a02fdce7dbbb": "O app se conecta direto ao endereço que você informa. Endereços de rede local e do Tailscale não usam os servidores da T3 Tools.",
-  "988aa861f1b7241d": "Mais informações"
+  "988aa861f1b7241d": "Mais informações",
+  "15166c1be00d83be": "Indisponível",
+  "9934be8a15d616f3": [["amount"]," (parcial)"]
 }

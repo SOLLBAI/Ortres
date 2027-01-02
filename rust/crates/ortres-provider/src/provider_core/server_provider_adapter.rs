@@ -460,6 +460,11 @@ pub trait ProviderAdapterV2SessionRuntime: Send + Sync {
         None
     }
 
+    /// Whether the session still owes a wake for background work its roster dropped.
+    fn owes_background_wake(&self, _provider_thread: Value) -> Option<BoxFuture<'static, bool>> {
+        None
+    }
+
     fn background_tasks_end_with_process(&self) -> Option<bool> {
         None
     }

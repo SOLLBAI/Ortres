@@ -337,6 +337,8 @@ impl std::error::Error for TailscaleStatusParseError {}
 #[serde(rename_all = "camelCase")]
 pub struct TailscaleStatus {
     pub running: Option<bool>,
+    /// Narrower than `running == Some(false)`: `tailscale serve` still works while starting.
+    pub stopped: bool,
     pub magic_dns_name: Option<String>,
     pub tailnet_ipv4_addresses: Vec<String>,
     pub https_serve_enabled: Option<bool>,
@@ -456,6 +458,7 @@ pub fn parse_tailscale_status(
     let running = root
         .get("BackendState")
         .map(|backend_state| backend_state.as_str() == Some("Running"));
+    let stopped = root.get("BackendState").and_then(Value::as_str) == Some("Stopped");
 
     let magic_dns_name = normalize_magic_dns_name(
         self_object
@@ -465,6 +468,7 @@ pub fn parse_tailscale_status(
 
     Ok(TailscaleStatus {
         running,
+        stopped,
         magic_dns_name,
         tailnet_ipv4_addresses,
         https_serve_enabled,
@@ -717,6 +721,7 @@ mod tests {
             status,
             TailscaleStatus {
                 running: None,
+                stopped: false,
                 magic_dns_name: Some("desktop.tail.ts.net".to_string()),
                 tailnet_ipv4_addresses: vec!["100.100.100.100".to_string()],
                 https_serve_enabled: None,
@@ -738,6 +743,8 @@ mod tests {
         )
         .expect("status parses");
         assert_eq!(disabled.running, Some(false));
+        assert!(disabled.stopped);
+        assert!(!enabled.stopped);
         assert_eq!(disabled.https_serve_enabled, Some(false));
 
         let old_cli = parse_tailscale_status(r#"{"Self":{"CapMap":[]}}"#).expect("status parses");

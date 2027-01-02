@@ -13,7 +13,7 @@ use super::*;
 use crate::git_execute::{GitFailure, GitResult, execute_git};
 use crate::storage_cleanup::BranchPullRequest;
 use crate::storage_cleanup::inputs::{Answer, CleanupLease, CleanupProject};
-use crate::storage_cleanup::testkit::{AT, database, execute, insert};
+use crate::storage_cleanup::testkit::{AT, NOW_MS, at, database, execute, insert};
 use crate::workspace::task_folders::{RemoveTaskFolder, TaskFolderRemoval};
 use crate::workspace::workspace_folders::TaskFolder;
 
@@ -87,7 +87,7 @@ impl StorageCleanupInputs for Fake {
                 .await
                 .map_err(|failure| match failure {
                     GitFailure::Error(error) => CleanupError::Git(error),
-                    GitFailure::HandBack => CleanupError::Failed("git did not run".into()),
+                    GitFailure::Deferred => CleanupError::Failed("git did not run".into()),
                 })
         })
     }
@@ -399,6 +399,40 @@ async fn a_thread_that_already_has_the_tombstone_title_is_not_written_again() {
     );
 }
 
+#[tokio::test]
+async fn purges_only_the_deleted_thread_asked_for() {
+    let sql = database();
+    add_row(&sql, "one", true, &json!({})).await;
+    add_row(&sql, "two", true, &json!({})).await;
+    for table in CONTENT {
+        for id in ["one", "two"] {
+            insert(
+                &sql,
+                table,
+                &format!("{table}:{id}"),
+                &[("thread_id", Some(id))],
+            )
+            .await;
+        }
+    }
+
+    purge_deleted_thread_content_for(&sql, "one").await.unwrap();
+
+    for table in CONTENT {
+        let query = format!("SELECT DISTINCT thread_id FROM {table} ORDER BY thread_id");
+        assert_eq!(texts(&sql, &query).await, ["two"], "{table}");
+    }
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT thread_id FROM orchestration_v2_projection_threads
+             WHERE title = 'Deleted thread' ORDER BY thread_id"
+        )
+        .await,
+        ["one"]
+    );
+}
+
 // Checkpoint ref cleanup.
 
 async fn git(cwd: &str, args: &[&str], stdin: Option<String>) -> String {
@@ -510,6 +544,22 @@ impl Checkpoints {
             ],
         )
         .await;
+        let checkpoint = format!("checkpoint:{id}");
+        insert(
+            &self.sql,
+            "orchestration_v2_projection_checkpoints",
+            &checkpoint,
+            &[
+                ("checkpoint_id", Some(&checkpoint)),
+                ("thread_id", Some(id)),
+                ("scope_id", Some(&scope)),
+                ("node_id", Some("node")),
+                ("ordinal_within_scope", Some("0")),
+                ("status", Some("ready")),
+                ("captured_at", Some(AT)),
+            ],
+        )
+        .await;
         let refs = vec![
             checkpoint_ref_for_scope_ordinal(&scope, 0),
             checkpoint_ref_for_scope_ordinal(&scope, 1),
@@ -526,6 +576,41 @@ impl Checkpoints {
             .await
             .unwrap();
     }
+}
+
+async fn checkpoint_threads(sql: &SqlClient) -> (Vec<String>, Vec<String>) {
+    (
+        texts(
+            sql,
+            "SELECT DISTINCT thread_id FROM orchestration_v2_projection_checkpoints
+             ORDER BY thread_id",
+        )
+        .await,
+        texts(
+            sql,
+            "SELECT DISTINCT thread_id FROM orchestration_v2_projection_checkpoint_scopes
+             ORDER BY thread_id",
+        )
+        .await,
+    )
+}
+
+#[tokio::test]
+async fn removes_a_deleted_threads_checkpoint_rows_once_its_refs_are_gone() {
+    let fixture = checkpoints().await;
+    fixture.add_thread("deleted", true, None).await;
+    fixture.add_thread("deleted-ancestor", true, None).await;
+    fixture
+        .add_thread("fork", false, Some("deleted-ancestor"))
+        .await;
+    fixture.add_thread("active", false, None).await;
+
+    fixture.clean().await;
+
+    let kept = ["active", "deleted-ancestor", "fork"];
+    let (checkpoints, scopes) = checkpoint_threads(&fixture.sql).await;
+    assert_eq!(checkpoints, kept);
+    assert_eq!(scopes, kept);
 }
 
 #[tokio::test]
@@ -555,6 +640,61 @@ async fn prunes_refs_owned_by_deleted_threads_after_their_worktree_is_removed() 
     fixture.clean().await;
 
     assert_eq!(list_refs(&fixture.repo).await, sorted(retained));
+}
+
+#[tokio::test]
+async fn prunes_refs_of_deleted_threads_inside_nested_submodules() {
+    let fixture = checkpoints().await;
+    let library_source = repository(fixture.folder.path(), "library-source").await;
+    let nested_source = repository(fixture.folder.path(), "nested-source").await;
+    let allow = ["-c", "protocol.file.allow=always", "submodule"];
+    git(
+        &library_source,
+        &[&allow[..], &["add", "-q", nested_source.as_str(), "nested"]].concat(),
+        None,
+    )
+    .await;
+    git(&library_source, &["add", "."], None).await;
+    git(&library_source, &["commit", "-q", "-m", "add nested"], None).await;
+    git(
+        &fixture.worktree,
+        &[
+            &allow[..],
+            &["add", "-q", library_source.as_str(), "library"],
+        ]
+        .concat(),
+        None,
+    )
+    .await;
+    git(
+        &fixture.worktree,
+        &[&allow[..], &["update", "-q", "--init", "--recursive"]].concat(),
+        None,
+    )
+    .await;
+    let library = path_text(&fixture.folder.path().join("worktree").join("library"));
+    let nested = path_text(
+        &fixture
+            .folder
+            .path()
+            .join("worktree")
+            .join("library")
+            .join("nested"),
+    );
+    let deleted = fixture.add_thread("deleted", true, None).await;
+    let live = fixture.add_thread("live", false, None).await;
+    let folders = [&fixture.worktree, &library, &nested];
+    for folder in folders {
+        for name in deleted.iter().chain(&live) {
+            update_ref(folder, name).await;
+        }
+    }
+
+    fixture.clean().await;
+
+    for folder in folders {
+        assert_eq!(list_refs(folder).await, sorted(live.clone()), "{folder}");
+    }
 }
 
 #[tokio::test]
@@ -733,6 +873,152 @@ async fn commit_at(repo: &str, seconds: i64) -> String {
         .unwrap();
     assert!(output.status.success());
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
+}
+
+#[tokio::test]
+async fn expires_old_tool_outputs_only_with_the_retention_setting() {
+    let sql = database();
+    let old = at(-10 * DAY_MS);
+    let recent = at(-DAY_MS);
+    add_row(&sql, "thread-1", false, &json!({})).await;
+    for (run, ordinal, completed) in [
+        ("run-old", "1", old.as_str()),
+        ("run-recent", "2", recent.as_str()),
+    ] {
+        insert(
+            &sql,
+            "orchestration_v2_projection_runs",
+            run,
+            &[
+                ("run_id", Some(run)),
+                ("thread_id", Some("thread-1")),
+                ("ordinal", Some(ordinal)),
+                ("provider", Some("codex")),
+                ("status", Some("completed")),
+                ("requested_at", Some(completed)),
+                ("completed_at", Some(completed)),
+                ("payload_json", Some("{}")),
+            ],
+        )
+        .await;
+    }
+    let old_payload =
+        json!({ "type": "command_execution", "input": "make", "output": "old log" }).to_string();
+    let recent_payload =
+        json!({ "type": "dynamic_tool", "toolName": "read", "input": {}, "output": "recent log" })
+            .to_string();
+    for (item, run, kind, updated, payload) in [
+        (
+            "old-tool",
+            "run-old",
+            "command_execution",
+            old.as_str(),
+            old_payload.as_str(),
+        ),
+        (
+            "recent-tool",
+            "run-recent",
+            "dynamic_tool",
+            recent.as_str(),
+            recent_payload.as_str(),
+        ),
+    ] {
+        insert(
+            &sql,
+            "orchestration_v2_projection_turn_items",
+            item,
+            &[
+                ("turn_item_id", Some(item)),
+                ("thread_id", Some("thread-1")),
+                ("run_id", Some(run)),
+                ("ordinal", Some(if run == "run-old" { "1" } else { "2" })),
+                ("type", Some(kind)),
+                ("status", Some("completed")),
+                ("updated_at", Some(updated)),
+                ("payload_json", Some(payload)),
+            ],
+        )
+        .await;
+    }
+    insert(
+        &sql,
+        "orchestration_v2_projection_messages",
+        "message-1",
+        &[
+            ("message_id", Some("message-1")),
+            ("thread_id", Some("thread-1")),
+            ("role", Some("assistant")),
+            ("streaming", Some("0")),
+            ("created_at", Some(&old)),
+            ("updated_at", Some(&old)),
+            ("payload_json", Some("{}")),
+        ],
+    )
+    .await;
+
+    super::records::expire_old_tool_outputs(&sql, &Fake::default(), NOW_MS)
+        .await
+        .unwrap();
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT json_extract(payload_json, '$.output')
+             FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'old-tool'"
+        )
+        .await,
+        ["old log"]
+    );
+
+    let settings = json!({ "storageCleanup": { "toolCallsAfterDays": 7 } })
+        .as_object()
+        .unwrap()
+        .clone();
+    super::records::expire_old_tool_outputs(
+        &sql,
+        &Fake {
+            settings,
+            ..Fake::default()
+        },
+        NOW_MS,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT coalesce(json_extract(payload_json, '$.output'), '<removed>')
+             FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'old-tool'"
+        )
+        .await,
+        ["<removed>"]
+    );
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT CAST(json_extract(payload_json, '$.outputOmitted') AS TEXT)
+             FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'old-tool'"
+        )
+        .await,
+        ["1"]
+    );
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT json_extract(payload_json, '$.output')
+             FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'recent-tool'"
+        )
+        .await,
+        ["recent log"]
+    );
+    assert_eq!(
+        texts(
+            &sql,
+            "SELECT message_id FROM orchestration_v2_projection_messages
+             WHERE message_id = 'message-1'"
+        )
+        .await,
+        ["message-1"]
+    );
 }
 
 #[tokio::test]

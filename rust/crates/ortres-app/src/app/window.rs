@@ -20,11 +20,13 @@ impl Global for Windows {}
 /// Decides what a closed window means. Call before the first window opens.
 pub fn keep(cx: &mut App) {
     cx.set_quit_mode(QuitMode::Explicit);
-    cx.on_window_closed(|cx, _| closed(cx)).detach();
+    cx.on_window_closed(|cx, window| closed(cx, window))
+        .detach();
 }
 
 /// Without an icon nothing could bring the window back, so closing it quits.
-fn closed(cx: &mut App) {
+fn closed(cx: &mut App, window: WindowId) {
+    super::popout::closed(window, cx);
     thread::voice::window_closed(cx);
     if !cx.windows().is_empty() {
         return;
@@ -137,6 +139,7 @@ fn opened_window(window: AnyWindowHandle, shell: &Entity<Shell>, cx: &mut App) {
         // The shell starts this on a new connection, which a reopened window does not see.
         add_project::clones::watch(window, cx);
     });
+    super::popout::restore(cx);
 }
 
 #[cfg(test)]

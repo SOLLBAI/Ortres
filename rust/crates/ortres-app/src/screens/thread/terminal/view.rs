@@ -2,6 +2,8 @@
 //! GPUI draws at most once a frame and never a view that is not on the window, so output is
 //! only fed to the screen as it comes.
 
+use std::collections::VecDeque;
+
 use gpui_kit::component::menu::ContextMenuExt as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
@@ -46,6 +48,88 @@ pub enum Typed {
     Size { rows: u16, cols: u16 },
 }
 
+/// One `terminal.write` in the queue; chunks of a long bracketed paste share `group`.
+#[derive(Clone, Debug)]
+struct QueuedWrite {
+    data: String,
+    group: u64,
+    paste: bool,
+    close_marker: bool,
+}
+
+#[derive(Default)]
+struct WriteQueue {
+    items: VecDeque<QueuedWrite>,
+    next_group: u64,
+    writing: bool,
+}
+
+impl WriteQueue {
+    fn push(&mut self, data: &str) {
+        if data.is_empty() {
+            return;
+        }
+        let chunks = chunk_write(data, WRITE_LIMIT);
+        let group = self.next_group;
+        self.next_group += 1;
+        let paste =
+            chunks.len() > 1 && data.starts_with("\x1b[200~") && data.ends_with("\x1b[201~");
+        for data in chunks {
+            self.items.push_back(QueuedWrite {
+                data,
+                group,
+                paste,
+                close_marker: false,
+            });
+        }
+    }
+
+    fn start(&mut self) -> Option<QueuedWrite> {
+        if self.writing {
+            return None;
+        }
+        let item = self.items.pop_front()?;
+        self.writing = true;
+        Some(item)
+    }
+
+    /// Clears `writing`; a failed bracketed paste leaves its end marker before later input.
+    fn finish(&mut self, item: &QueuedWrite, failed: bool) {
+        self.writing = false;
+        if !failed {
+            return;
+        }
+        if item.close_marker {
+            self.items.clear();
+        } else if item.paste {
+            let group = item.group;
+            self.items.retain(|queued| queued.group != group);
+            self.items.push_front(QueuedWrite {
+                data: "\x1b[201~".to_owned(),
+                group,
+                paste: true,
+                close_marker: true,
+            });
+        } else {
+            self.items.clear();
+        }
+    }
+}
+
+fn chunk_write(data: &str, limit: usize) -> Vec<String> {
+    let mut chunks = Vec::new();
+    let mut rest = data;
+    while !rest.is_empty() {
+        let mut end = rest.len().min(limit);
+        while !rest.is_char_boundary(end) {
+            end -= 1;
+        }
+        chunks.push(rest[..end].to_owned());
+        rest = &rest[end..];
+    }
+    chunks
+}
+
 pub struct TerminalView {
     launch: Launch,
     screen: Screen,
@@ -63,8 +147,7 @@ pub struct TerminalView {
     pressed: Option<u8>,
     hovered: At,
     /// Typed and not yet sent: one write is under way at a time, so their order holds.
-    pending: String,
-    writing: bool,
+    writes: WriteQueue,
     scrolled: f32,
     stream: Option<Task<()>>,
     /// The stream ended; a change of the connection asks again.
@@ -112,8 +195,7 @@ impl TerminalView {
             all: false,
             pressed: None,
             hovered: (0, 0),
-            pending: String::new(),
-            writing: false,
+            writes: WriteQueue::default(),
             scrolled: 0.,
             stream: None,
             failed: false,
@@ -339,40 +421,39 @@ impl TerminalView {
             return;
         }
         if !holds(cx, TERMINAL_OPERATE) {
-            self.pending.clear();
+            self.writes.items.clear();
             return;
         }
-        self.pending.push_str(&data);
-        if self.writing || self.pending.is_empty() {
-            return;
+        self.writes.push(&data);
+        if let Some(item) = self.writes.start() {
+            self.send_write(item, cx);
         }
-        let mut end = self.pending.len().min(WRITE_LIMIT);
-        while !self.pending.is_char_boundary(end) {
-            end -= 1;
-        }
-        let rest = self.pending.split_off(end);
-        let data = std::mem::replace(&mut self.pending, rest);
-        self.writing = true;
+    }
+
+    fn send_write(&mut self, item: QueuedWrite, cx: &mut Context<Self>) {
         let request = json!({
             "threadId": self.launch.thread_id,
             "terminalId": self.launch.terminal_id,
-            "data": data,
+            "data": item.data,
         });
         live::call(
             cx,
             "terminal.write",
             request,
-            |this: &mut Self, answer, cx| {
-                this.writing = false;
+            move |this: &mut Self, answer, cx| {
+                let failed = answer.is_err();
                 if let Err(error) = answer {
-                    this.pending.clear();
                     let message = format!("{}: {}", strings::WRITE_FAILED, reason(&error));
                     this.screen
                         .apply(&json!({ "type": "error", "message": message }));
-                    cx.notify();
-                    return;
                 }
-                this.write(String::new(), cx);
+                this.writes.finish(&item, failed);
+                if let Some(next) = this.writes.start() {
+                    this.send_write(next, cx);
+                }
+                if failed {
+                    cx.notify();
+                }
             },
         );
     }
@@ -895,5 +976,41 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         assert_eq!(*sent.borrow(), "\x1b[<0;1;1M\x1b[<0;1;1m");
+    }
+
+    #[test]
+    fn a_failed_second_write_of_a_long_paste_sends_the_end_marker_next() {
+        let paste = format!("\x1b[200~{}~\x1b[201~", "a".repeat(WRITE_LIMIT));
+        let mut queue = WriteQueue::default();
+        queue.push(&paste);
+        let first = queue.start().expect("first write");
+        assert!(first.data.starts_with("\x1b[200~"));
+        queue.finish(&first, false);
+        let second = queue.start().expect("second write");
+        assert!(second.paste);
+        queue.finish(&second, true);
+        let marker = queue.start().expect("end marker");
+        assert_eq!(marker.data, "\x1b[201~");
+        queue.finish(&marker, false);
+        assert!(queue.start().is_none());
+    }
+
+    #[test]
+    fn text_typed_during_a_failed_paste_reaches_the_shell_after_the_end_marker() {
+        let paste = format!("\x1b[200~{}~\x1b[201~", "a".repeat(WRITE_LIMIT));
+        let mut queue = WriteQueue::default();
+        queue.push(&paste);
+        let first = queue.start().expect("first write");
+        queue.finish(&first, false);
+        let second = queue.start().expect("second write");
+        queue.push("typed");
+        queue.finish(&second, true);
+        let marker = queue.start().expect("end marker");
+        assert_eq!(marker.data, "\x1b[201~");
+        queue.finish(&marker, false);
+        let typed = queue.start().expect("typed keys");
+        assert_eq!(typed.data, "typed");
+        queue.finish(&typed, false);
+        assert!(queue.start().is_none());
     }
 }

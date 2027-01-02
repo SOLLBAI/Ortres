@@ -4,7 +4,7 @@
 //! P14 (`git_worktree_add`), P15 (`git_worktree_remove`) and S15 (`git_branch_run`).
 //!
 //! Neither write can be handed to Node once git has written, so every case Rust does
-//! not own is answered with `GitFailure::HandBack` before the first write:
+//! not own is answered with `GitFailure::Deferred` before the first write:
 //!
 //! - a `t3.json` at the ref that the Rust parser may read otherwise than Node's
 //!   (`parsers_may_differ`);
@@ -328,7 +328,7 @@ fn spawn_failed(run: &GitRun<'_>) -> GitFailure {
 /// `execute_git`, turning a hand-back into Node's spawn error once git has written.
 async fn run_git(git: &str, run: &GitRun<'_>, wrote: bool) -> Result<GitResult, GitFailure> {
     match execute_git(git, run).await {
-        Err(GitFailure::HandBack) if wrote => Err(spawn_failed(run)),
+        Err(GitFailure::Deferred) if wrote => Err(spawn_failed(run)),
         other => other,
     }
 }
@@ -721,15 +721,63 @@ where
             detail,
         )));
     }
+    // Git reports the prefix from its physical cwd, so aliases and 8.3 names need no comparison.
+    let mut prefix_run = stable(GitRun::new(
+        "GitVcsDriver.createWorktree.checkRoot",
+        cwd,
+        vec!["rev-parse".to_string(), "--show-prefix".to_string()],
+    ));
+    prefix_run.timeout = Some(Duration::from_secs(5));
+    let prefix = execute_git(git, &prefix_run).await?;
+    // A tracked subfolder is a monorepo package; an untracked one only sits inside the repository.
+    if !prefix.stdout.trim().is_empty() {
+        let mut tracked_run = stable(GitRun::new(
+            "GitVcsDriver.createWorktree.checkTracked",
+            cwd,
+            vec![
+                "rev-parse".to_string(),
+                "--verify".to_string(),
+                "--quiet".to_string(),
+                "HEAD:./".to_string(),
+            ],
+        ));
+        tracked_run.timeout = Some(Duration::from_secs(5));
+        tracked_run.allow_non_zero_exit = true;
+        let tracked = execute_git(git, &tracked_run).await?;
+        if tracked.exit_code != Some(0) {
+            let mut root_run = stable(GitRun::new(
+                "GitVcsDriver.createWorktree.findRoot",
+                cwd,
+                vec!["rev-parse".to_string(), "--show-toplevel".to_string()],
+            ));
+            root_run.timeout = Some(Duration::from_secs(5));
+            root_run.allow_non_zero_exit = true;
+            let repository_root = execute_git(git, &root_run)
+                .await
+                .ok()
+                .filter(|result| result.exit_code == Some(0))
+                .map(|result| result.stdout.trim().to_owned())
+                .filter(|root| !root.is_empty())
+                .unwrap_or_else(|| "an ancestor folder".to_owned());
+            return Err(GitFailure::Error(plain_error(
+                CREATE_OPERATION,
+                ADD_COMMAND,
+                cwd,
+                &format!(
+                    "Cannot create a worktree from \"{cwd}\" because it is not tracked by the Git repository at \"{repository_root}\" that contains it. Add the repository root as a project to create a worktree of that repository, or run git init in the project folder to give it its own repository."
+                ),
+            )));
+        }
+    }
     if !is_plain_root(cwd) {
-        return Err(GitFailure::HandBack);
+        return Err(GitFailure::Deferred);
     }
     let branch = target_branch(input.ref_name, input.new_ref_name);
     let resolved_cwd = resolve_absolute(cwd);
     let repo_name = basename(&resolved_cwd).to_string();
 
     let worktree_path = match input.path {
-        Some(path) => resolve_in(cwd, path).ok_or(GitFailure::HandBack)?,
+        Some(path) => resolve_in(cwd, path).ok_or(GitFailure::Deferred)?,
         None => {
             let parent = match worktrees_parent(&options) {
                 Ok(Some(parent)) => parent,
@@ -741,10 +789,10 @@ where
                         &location_detail(options.worktrees_directory),
                     )));
                 }
-                Err(()) => return Err(GitFailure::HandBack),
+                Err(()) => return Err(GitFailure::Deferred),
             };
             if !is_plain_root(&parent) {
-                return Err(GitFailure::HandBack);
+                return Err(GitFailure::Deferred);
             }
             let common_dir = read_git_common_dir(git, cwd)
                 .await?
@@ -767,7 +815,7 @@ where
     );
     project_run.allow_non_zero_exit = true;
     let project = execute_git(git, &project_run).await?;
-    let file = decode_project_file(cwd, git_ref, &project).map_err(|()| GitFailure::HandBack)?;
+    let file = decode_project_file(cwd, git_ref, &project).map_err(|()| GitFailure::Deferred)?;
     let sparse_patterns = read_sparse_patterns(git, cwd, input.ref_name, file.as_ref()).await?;
 
     let lock = match input.new_ref_name {
@@ -791,7 +839,7 @@ where
     // sparse patterns it is held through `sparse-checkout set`: the `worktree add --no-checkout`
     // in between is quick, and a second wait there could no longer hand back.
     let mut config = if input.new_ref_name.is_some() || sparse_patterns.is_some() {
-        Some(config_lock.hold().await.ok_or(GitFailure::HandBack)?)
+        Some(config_lock.hold().await.ok_or(GitFailure::Deferred)?)
     } else {
         None
     };
@@ -1157,13 +1205,13 @@ async fn stock_checkout(
     run.fallback_error_detail = Some(ADD_FAILED_DETAIL);
     let error = match run_checkout(git, &mut run, progress).await {
         Ok(_) => return Ok(()),
-        Err(GitFailure::HandBack) if !wrote => return Err(GitFailure::HandBack),
-        Err(GitFailure::HandBack) => spawn_failed(&run),
+        Err(GitFailure::Deferred) if !wrote => return Err(GitFailure::Deferred),
+        Err(GitFailure::Deferred) => spawn_failed(&run),
         Err(error) => error,
     };
     let reason = match &error {
         GitFailure::Error(value) => value.get("reason").and_then(Value::as_str),
-        GitFailure::HandBack => None,
+        GitFailure::Deferred => None,
     };
     match add_retry(reason, !exists(worktree_path)) {
         AddRetry::No => Err(error),
@@ -1183,7 +1231,7 @@ async fn again(
 ) -> Result<(), GitFailure> {
     match run_checkout(git, run, progress).await {
         Ok(_) => Ok(()),
-        Err(GitFailure::HandBack) => Err(spawn_failed(run)),
+        Err(GitFailure::Deferred) => Err(spawn_failed(run)),
         Err(error) => Err(error),
     }
 }
@@ -1260,7 +1308,7 @@ async fn update_submodules(
     let on_line = |line: &str| progress.on_submodule_line(line);
     match execute_git_watched(git, &run, Some(&on_line)).await {
         Ok(_) => Ok(()),
-        Err(GitFailure::HandBack) => Err(spawn_failed(&run)),
+        Err(GitFailure::Deferred) => Err(spawn_failed(&run)),
         Err(error) => Err(error),
     }
 }
@@ -1344,7 +1392,7 @@ async fn init_submodules<L: ConfigLock>(
     if let Some(progress) = progress {
         let detail = match &error {
             GitFailure::Error(error) => message_of(error),
-            GitFailure::HandBack => SPAWN_FAILED_DETAIL.to_string(),
+            GitFailure::Deferred => SPAWN_FAILED_DETAIL.to_string(),
         };
         progress.on_submodules_finished(false, Some(&detail));
     }
@@ -1678,11 +1726,10 @@ async fn remove_linked_worktree_inner(
             return Err(refuse(cwd, &replace_failed_detail(git_file)));
         }
     }
-    let linked =
-        cfg!(windows) && std::fs::metadata(git_file).is_ok_and(|metadata| metadata.is_file());
+    let linked = std::fs::metadata(git_file).is_ok_and(|metadata| metadata.is_file());
     if !linked {
         return match run_removal(git, cwd, remove_args(worktree_path, force)).await {
-            Err(GitFailure::HandBack) if wrote => {
+            Err(GitFailure::Deferred) if wrote => {
                 let args = remove_args(worktree_path, force);
                 Err(GitFailure::Error(context_error(
                     REMOVE_OPERATION,
@@ -1708,7 +1755,7 @@ async fn remove_linked_worktree_inner(
         }
         match execute_git(git, &run).await {
             Ok(result) => Ok(result.stdout),
-            Err(GitFailure::HandBack) if wrote => Err(spawn_failed(&run)),
+            Err(GitFailure::Deferred) if wrote => Err(spawn_failed(&run)),
             Err(failure) => Err(failure),
         }
     };
@@ -1764,6 +1811,11 @@ async fn remove_linked_worktree_inner(
         }
     }
 
+    let stale = worktree_path.to_owned();
+    let _ = outlive(blocking(move || {
+        crate::worktree_trash::clean_trash_siblings(&stale);
+    }))
+    .await;
     let trash = join(
         &dirname(worktree_path),
         &trash_name(basename(worktree_path), random_u24()),
@@ -1771,9 +1823,11 @@ async fn remove_linked_worktree_inner(
     if std::fs::rename(worktree_path, &trash).is_err() {
         return Err(refuse(cwd, &busy_detail(worktree_path)));
     }
-    // `remove_dir_all` unlinks symlinks and NTFS junctions without following them.
-    let doomed = trash.clone();
-    let deleted = outlive(blocking(move || std::fs::remove_dir_all(&doomed))).await;
+    let doomed = std::path::PathBuf::from(&trash);
+    let deleted = outlive(blocking(move || {
+        crate::worktree_trash::remove_tree(&doomed)
+    }))
+    .await;
     let deleted = matches!(deleted, Ok(Ok(())));
     // Deleting takes time, and Node may have given the workspace to someone else meanwhile.
     if !still_held() {
@@ -1781,7 +1835,7 @@ async fn remove_linked_worktree_inner(
     }
     let args = final_remove_args(worktree_path);
     let removal = match run_removal(git, cwd, args.clone()).await {
-        Err(GitFailure::HandBack) => Err(GitFailure::Error(context_error(
+        Err(GitFailure::Deferred) => Err(GitFailure::Error(context_error(
             REMOVE_OPERATION,
             cwd,
             &args,
@@ -1862,7 +1916,7 @@ pub async fn remove_worktree(
     path: &str,
     force: bool,
 ) -> Result<(), GitFailure> {
-    let target = resolve_in(cwd, path).ok_or(GitFailure::HandBack)?;
+    let target = resolve_in(cwd, path).ok_or(GitFailure::Deferred)?;
     // The caller holds no lease of its own to lose.
     let removed = remove_linked_worktree(git, cwd, &target, force, &|| true);
     let Removal { result, args } = removed.await?;
@@ -1876,7 +1930,7 @@ pub async fn remove_worktree(
     // Threads share paths and outside Git can remove worktrees; already-gone removals are no-ops.
     if is_missing_worktree_stderr(&result.stderr) && !exists(&target) {
         return match prune_worktrees(git, cwd).await {
-            Err(GitFailure::HandBack) => Err(GitFailure::Error(context_error(
+            Err(GitFailure::Deferred) => Err(GitFailure::Error(context_error(
                 "GitVcsDriver.pruneWorktrees",
                 cwd,
                 &crate::git_worktree_remove::prune_args(),
@@ -1988,7 +2042,7 @@ mod tests {
     fn error_value(failure: GitFailure) -> Value {
         match failure {
             GitFailure::Error(value) => value,
-            GitFailure::HandBack => Value::Null,
+            GitFailure::Deferred => Value::Null,
         }
     }
 
@@ -2170,6 +2224,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn refuses_worktrees_from_folders_the_repository_does_not_track() {
+        let f = fixture();
+        let nested = join(&f.repo, "nested");
+        std::fs::create_dir(&nested).expect("nested dir");
+        std::fs::write(join(&nested, "b.txt"), "b\n").expect("b.txt");
+        let target = join(&f.root, "cold");
+
+        let failure = create_worktree(
+            "git",
+            input(&nested, "main", Some("feature/cold"), Some(&target)),
+            options(&f.root),
+        )
+        .await
+        .expect_err("untracked folder refused");
+        let value = error_value(failure);
+        assert_eq!(value["operation"], "GitVcsDriver.createWorktree");
+        assert_eq!(value["command"], "git worktree add");
+        assert_eq!(value["cwd"], nested);
+        let detail = value["detail"].as_str().expect("detail");
+        assert!(detail.contains(&nested), "{detail}");
+        assert!(detail.contains(&f.repo), "{detail}");
+        assert!(!exists(&target));
+        assert!(!branch_exists(&f.repo, "feature/cold"));
+
+        let package = join(&f.repo, "packages/pkg");
+        std::fs::create_dir_all(&package).expect("package dir");
+        std::fs::write(join(&package, "p.txt"), "p\n").expect("p.txt");
+        run(&f.repo, &["add", "."]);
+        run(&f.repo, &["commit", "-q", "-m", "package"]);
+        let tracked_target = join(&f.root, "tracked");
+        create_worktree(
+            "git",
+            input(&package, "main", Some("feature/pkg"), Some(&tracked_target)),
+            options(&f.root),
+        )
+        .await
+        .expect("tracked subfolder creates a worktree");
+        assert!(exists(&join(&tracked_target, "p.txt")));
+        assert!(branch_exists(&f.repo, "feature/pkg"));
+    }
+
+    #[tokio::test]
     async fn refuses_option_like_refs_and_unusable_locations() {
         let f = fixture();
         let failure = create_worktree(
@@ -2223,7 +2319,7 @@ mod tests {
                 options(&f.root)
             )
             .await,
-            Err(GitFailure::HandBack)
+            Err(GitFailure::Deferred)
         );
         assert!(!branch_exists(&f.repo, "b2"));
     }
@@ -2438,60 +2534,35 @@ mod tests {
         let failure = remove_worktree("git", &f.repo, &path, false)
             .await
             .expect_err("modified");
-        if cfg!(windows) {
-            assert_eq!(
-                error_value(failure),
-                json!({
-                    "_tag": "GitCommandError",
-                    "operation": "GitVcsDriver.removeWorktree",
-                    "command": "git worktree remove",
-                    "cwd": f.repo,
-                    "detail": format!("fatal: '{path}' contains modified or untracked files, use --force to delete it")
-                })
-            );
-        } else {
-            assert_eq!(
-                without_stderr_length(failure),
-                json!({
-                    "_tag": "GitCommandError",
-                    "operation": "GitVcsDriver.removeWorktree",
-                    "command": "git",
-                    "cwd": f.repo,
-                    "argumentCount": 6,
-                    "exitCode": 128,
-                    "stdoutLength": 0,
-                    "detail": "git worktree remove failed"
-                })
-            );
-        }
+        assert_eq!(
+            error_value(failure),
+            json!({
+                "_tag": "GitCommandError",
+                "operation": "GitVcsDriver.removeWorktree",
+                "command": "git worktree remove",
+                "cwd": f.repo,
+                "detail": format!("fatal: '{path}' contains modified or untracked files, use --force to delete it")
+            })
+        );
         assert!(exists(&join(&path, "new.txt")));
 
         run(&f.repo, &["worktree", "lock", "--reason", "in use", &path]);
         let failure = remove_worktree("git", &f.repo, &path, true)
             .await
             .expect_err("locked");
-        if cfg!(windows) {
-            assert_eq!(
-                error_value(failure)["detail"],
-                "fatal: cannot remove a locked working tree, lock reason: in use\nuse 'remove -f -f' to override or unlock first"
-            );
-        } else {
-            assert_eq!(
-                without_stderr_length(failure)["detail"],
-                "git worktree remove failed"
-            );
-        }
+        assert_eq!(
+            error_value(failure)["detail"],
+            "fatal: cannot remove a locked working tree, lock reason: in use\nuse 'remove -f -f' to override or unlock first"
+        );
         run(&f.repo, &["worktree", "unlock", &path]);
         run(&f.repo, &["worktree", "lock", &path]);
         let failure = remove_worktree("git", &f.repo, &path, true)
             .await
             .expect_err("locked");
-        if cfg!(windows) {
-            assert_eq!(
-                error_value(failure)["detail"],
-                "fatal: cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
-            );
-        }
+        assert_eq!(
+            error_value(failure)["detail"],
+            "fatal: cannot remove a locked working tree;\nuse 'remove -f -f' to override or unlock first"
+        );
         run(&f.repo, &["worktree", "unlock", &path]);
         remove_worktree("git", &f.repo, &path, true)
             .await
@@ -2504,25 +2575,73 @@ mod tests {
         let failure = remove_worktree("git", &f.repo, &plain, true)
             .await
             .expect_err("not a worktree");
-        if cfg!(windows) {
-            assert_eq!(
-                error_value(failure)["detail"],
-                format!("fatal: '{plain}' is not a working tree")
-            );
-        } else {
-            assert_eq!(
-                without_stderr_length(failure)["detail"],
-                "git worktree remove failed"
-            );
-        }
+        assert_eq!(
+            error_value(failure)["detail"],
+            format!("fatal: '{plain}' is not a working tree")
+        );
         assert!(exists(&plain));
     }
 
-    #[cfg(windows)]
     #[tokio::test]
-    async fn refuses_worktrees_with_submodule_metadata_and_busy_folders() {
-        use std::os::windows::fs::OpenOptionsExt;
+    async fn removes_a_worktree_holding_a_read_only_folder_or_leaves_it_untouched() {
+        let f = fixture();
+        let path = join(&f.root, "readonly");
+        run(&f.repo, &["worktree", "add", "-q", "-b", "readonly", &path]);
+        let locked = join(&path, "locked");
+        let file = join(&locked, "file.txt");
+        std::fs::create_dir(&locked).expect("locked folder");
+        std::fs::write(&file, "kept\n").expect("file");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let probe = tempfile::tempdir().expect("probe");
+            let probe_path = probe.path().to_string_lossy().into_owned();
+            std::fs::set_permissions(&probe_path, std::fs::Permissions::from_mode(0o555))
+                .expect("probe mode");
+            let ignored = std::fs::read_dir(&probe_path).is_err();
+            std::fs::set_permissions(&probe_path, std::fs::Permissions::from_mode(0o755))
+                .expect("probe restore");
+            if ignored {
+                return;
+            }
+            std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555))
+                .expect("read-only folder");
+        }
+        #[cfg(windows)]
+        {
+            let mut permissions = std::fs::metadata(&file).expect("file").permissions();
+            permissions.set_readonly(true);
+            std::fs::set_permissions(&file, permissions).expect("read-only file");
+        }
+        let failure = remove_worktree("git", &f.repo, &path, true).await;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            if exists(&locked) {
+                std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755))
+                    .expect("restore mode");
+            }
+        }
+        #[cfg(windows)]
+        if exists(&file) {
+            let mut permissions = std::fs::metadata(&file).expect("file").permissions();
+            permissions.set_readonly(false);
+            std::fs::set_permissions(&file, permissions).expect("restore file");
+        }
+        match failure {
+            Ok(()) => assert!(!exists(&path)),
+            Err(_) => {
+                assert_eq!(std::fs::read_to_string(&file).expect("kept"), "kept\n");
+                assert_eq!(
+                    std::fs::read_to_string(join(&path, "a.txt")).expect("a"),
+                    "a\n"
+                );
+            }
+        }
+    }
 
+    #[tokio::test]
+    async fn refuses_worktrees_with_submodule_metadata() {
         let f = fixture();
         let path = join(&f.root, "sub");
         run(&f.repo, &["worktree", "add", "-q", "-b", "sub", &path]);
@@ -2537,7 +2656,19 @@ mod tests {
             "fatal: working trees containing submodules cannot be moved or removed"
         );
         std::fs::remove_dir(&modules).expect("rm modules");
+        remove_worktree("git", &f.repo, &path, true)
+            .await
+            .expect("removed");
+    }
 
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn refuses_busy_folders() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let f = fixture();
+        let path = join(&f.root, "busy");
+        run(&f.repo, &["worktree", "add", "-q", "-b", "busy", &path]);
         let held = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(0)

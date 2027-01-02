@@ -206,7 +206,8 @@ impl OpenCode2Session {
             model_selection: input.model_selection.clone(),
             cwd: input.runtime_policy.cwd.clone(),
         };
-        let turn = make_turn(owner, provider_turn.clone(), "", awaiting_start);
+        let scope = format!("{attempt_id}:");
+        let turn = make_turn(owner, provider_turn.clone(), &scope, awaiting_start);
         if self.has_stream_failure() {
             return Err(self.stream_error());
         }
@@ -642,6 +643,7 @@ impl OpenCode2Session {
             Err(failure) => {
                 let message = "Could not check whether an OpenCode command started.";
                 self.log_failure(message, &failure);
+                self.settle_unchecked(state, turn, session_id).await;
                 return Ok(());
             }
         }
@@ -653,6 +655,7 @@ impl OpenCode2Session {
             Ok(false) => {}
             Err(failure) => {
                 self.log_failure("Could not check whether an OpenCode command ran.", &failure);
+                self.settle_unchecked(state, turn, session_id).await;
                 return Ok(());
             }
         }
@@ -661,6 +664,31 @@ impl OpenCode2Session {
             self.end_execution(state, turn, success_of(turn));
         }
         Ok(())
+    }
+
+    /// The outcome of a command whose status check failed is unknown, so fail it visibly. A held
+    /// end means an execution ran during the check and owns the turn; a trailing execution end is
+    /// swallowed and the next turn rechecks OpenCode.
+    async fn settle_unchecked(
+        self: &Arc<Self>,
+        state: &Arc<ThreadState>,
+        turn: &Arc<ActiveTurn>,
+        session_id: &str,
+    ) {
+        let _permit = self.lock.lock().await;
+        if !state.is_active(turn) || self.is_busy(session_id) || turn.fields().held_end.is_some() {
+            return;
+        }
+        self.mark_unsettled(state);
+        let terminal = if turn.fields().interrupted {
+            TurnTerminal::Interrupted
+        } else {
+            failed(
+                "Ortres couldn't confirm how the OpenCode command ended.",
+                OrchestrationV2ProviderFailureClass::ProviderError,
+            )
+        };
+        self.finish_turn(state, &terminal, ThreadDisposition::Reusable);
     }
 
     /// `ensureThread`.
@@ -1133,6 +1161,43 @@ impl OpenCode2Session {
             let _permit = self.lock.lock().await;
             self.finish_turn(&state, &stopped, ThreadDisposition::Reusable);
             return Ok(());
+        }
+        if !interrupted && self.is_busy(session_id) {
+            let starts = state.fields().starts;
+            let active = match within(self.timeouts.active_check, client.session_active()).await {
+                Ok(active) => active,
+                Err(failure) => {
+                    turn.fields().interrupted = false;
+                    return Err(failure.into());
+                }
+            };
+            let settled = {
+                let _permit = self.lock.lock().await;
+                if state.is_active(&turn)
+                    && !active.iter().any(|id| id == session_id)
+                    && state.fields().starts == starts
+                    && !self.has_stream_failure()
+                {
+                    for session in self.sessions_of(&state) {
+                        if !active.iter().any(|id| *id == session.session_id) {
+                            self.state().busy.remove(&session.session_id);
+                        }
+                    }
+                    {
+                        let mut fields = state.fields();
+                        fields.unsettled = true;
+                        fields.unsettled_started = true;
+                    }
+                    self.finish_turn(&state, &stopped, ThreadDisposition::Reusable);
+                    true
+                } else {
+                    false
+                }
+            };
+            if settled {
+                self.cancel_stranded_steers(&state).await;
+                return Ok(());
+            }
         }
         turn.fields().interrupted = false;
         Err(protocol_failure(format!(

@@ -108,6 +108,7 @@ pub struct IssueScreen {
     candidates: Loaded<Value>,
     reactions: Vec<PendingReaction>,
     composer: Entity<MarkdownTextarea>,
+    comment_key: String,
     form: Entity<CommentForm>,
     _composing: [Subscription; 2],
     posting: bool,
@@ -145,11 +146,25 @@ impl IssueScreen {
                     if this.composer.update(cx, |text, cx| text.fit_lines(cx)) {
                         this.rows.show_last();
                     }
+                    let text = this.composer.read(cx).value(cx);
+                    this.keep_comment(&text, cx);
                     cx.notify();
                 }
             },
         );
         let composing = [typing, cx.observe(&form, |this, _, cx| this.changed(cx))];
+        let comment_key = match &reference {
+            Some(reference) => json!([
+                "issue",
+                reference.project_id,
+                reference.tracker,
+                reference.host,
+                reference.scope,
+                reference.key
+            ])
+            .to_string(),
+            None => String::new(),
+        };
         Self {
             theme,
             reference,
@@ -171,6 +186,7 @@ impl IssueScreen {
             reactions: Vec::new(),
             composer,
             form,
+            comment_key,
             _composing: composing,
             posting: false,
             rows: TabList::default(),
@@ -190,9 +206,39 @@ impl IssueScreen {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut screen = Self::empty(theme, reference, window, cx);
+        let kept = screen.kept_comment(cx);
+        if !kept.is_empty() {
+            screen.composer.update(cx, |text, cx| {
+                text.set_value(&kept, window, cx);
+                text.fit_lines(cx);
+            });
+        }
         screen.follow(cx);
         screen.live = Some(cx.observe_global::<Live>(|this, cx| this.follow(cx)));
         screen
+    }
+
+    fn drafts_file(&self, cx: &App) -> Option<(std::path::PathBuf, &str)> {
+        let path = Live::get(cx)?
+            .preferences()
+            .beside(crate::screens::pull_requests::code::drafts::COMMENTS)?;
+        Some((path, self.comment_key.as_str()))
+    }
+
+    fn kept_comment(&self, cx: &App) -> String {
+        match self.drafts_file(cx) {
+            Some((path, key)) => {
+                crate::screens::pull_requests::code::drafts::load_summary(&path, key)
+            }
+            None => String::new(),
+        }
+    }
+
+    fn keep_comment(&mut self, comment: &str, cx: &mut Context<Self>) {
+        let Some((path, key)) = self.drafts_file(cx) else {
+            return;
+        };
+        let _ = crate::screens::pull_requests::code::drafts::store_summary(&path, key, comment);
     }
 
     /// The issue `fixture.json` recorded, at the time it was recorded.
@@ -391,7 +437,7 @@ impl IssueScreen {
         );
     }
 
-    fn save(&mut self, patch: Value, cx: &mut Context<Self>) {
+    fn save(&mut self, patch: Value, close_title: bool, cx: &mut Context<Self>) {
         self.saving = true;
         if let Some(editor) = &self.body {
             editor.view.update(cx, |it, cx| it.set_saving(true, cx));
@@ -401,11 +447,17 @@ impl IssueScreen {
             patch,
             copy::ISSUE_NOT_UPDATED,
             cx,
-            |this, saved, cx| {
+            move |this, saved, cx| {
                 this.saving = false;
                 if saved {
-                    this.title = None;
-                    this.body = None;
+                    if close_title {
+                        this.title = None;
+                        if let Some(editor) = &this.body {
+                            editor.view.update(cx, |it, cx| it.set_saving(false, cx));
+                        }
+                    } else {
+                        this.body = None;
+                    }
                 } else if let Some(editor) = &this.body {
                     editor.view.update(cx, |it, cx| it.set_saving(false, cx));
                 }
@@ -426,7 +478,6 @@ impl IssueScreen {
         });
         state.update(cx, |state, cx| state.focus(window, cx));
         self.title = Some((state, typing));
-        self.body = None;
         self.changed(cx);
     }
 
@@ -442,7 +493,7 @@ impl IssueScreen {
             self.title = None;
             self.changed(cx);
         } else {
-            self.save(json!({ "title": title }), cx);
+            self.save(json!({ "title": title }), true, cx);
         }
     }
 
@@ -462,7 +513,7 @@ impl IssueScreen {
         let theme = self.theme.clone();
         let view = cx.new(|cx| MarkdownEditor::new(theme, "issue-body", start, window, cx));
         let events = cx.subscribe(&view, |this, _, event, cx| match event {
-            EditorEvent::Save(body) => this.save(json!({ "body": body }), cx),
+            EditorEvent::Save(body) => this.save(json!({ "body": body }), false, cx),
             EditorEvent::Cancel => {
                 this.body = None;
                 this.changed(cx);
@@ -472,7 +523,6 @@ impl IssueScreen {
             view,
             _events: events,
         });
-        self.title = None;
         self.changed(cx);
     }
 
@@ -502,6 +552,7 @@ impl IssueScreen {
                 if !posted {
                     return;
                 }
+                this.keep_comment("", cx);
                 if let Some(state) = then {
                     this.move_to(state, cx);
                 }

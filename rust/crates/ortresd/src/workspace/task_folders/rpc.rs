@@ -11,7 +11,6 @@ use super::TaskFolderService;
 use super::types::{AddRepository, ProjectCommandsNow, ProjectFolderWorktree};
 use crate::layout_command_approvals::TaskFolderError;
 use crate::list_refs::trim_ascii;
-use crate::methods::{HandBack, hand_back_because};
 use crate::vcs_branch::VcsState;
 use crate::vcs_write::{WriteLease, WriteLock, refresh_status_after, refresh_status_after_removal};
 use crate::workspace::restore_missing_worktree::ProjectCommands;
@@ -158,7 +157,14 @@ pub async fn add_task_folder_repository(
     let requested = service.requested_addition(input).await.map_err(failed)?;
     // Node's storage cleanup, rewinds and restores write the same record under it.
     let lease = WriteLease::acquire(vcs.node(), &requested.workspace, WriteLock::Workspace).await;
-    let lease = lease.ok_or_else(|| hand_back_because(HandBack::Lease))?;
+    let Some(lease) = lease else {
+        let busy = TaskFolderError {
+            operation: "add-repository".to_owned(),
+            detail: "Another action is still using this. Try again when it is done.".to_owned(),
+            cause: None,
+        };
+        return Err(Failure::Fail(busy.to_json()));
+    };
     let added = service.add_repository(requested, lease).await;
     Ok(json!(added.map_err(failed)?))
 }

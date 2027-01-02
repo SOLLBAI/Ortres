@@ -20,12 +20,11 @@ use super::take_reports::settle_steer;
 use super::turn_item::ShellOutput;
 use super::wake::string_field;
 use super::window::{
-    Asked, ends_execution, failed, session_of_event, starts_execution, success_of,
+    Asked, ends_execution, failed, native_failure, session_of_event, starts_execution, success_of,
 };
 use super::{
     ActiveTurn, BlockKind, BlockRef, CallStatus, ImageJobStatus, OpenCode2Failure,
-    OpenCode2Session, ThreadState, Tool, TurnTerminal, WorkStatus, epoch_ms, now_iso, text_at,
-    within,
+    OpenCode2Session, ThreadState, TurnTerminal, WorkStatus, epoch_ms, text_at, within,
 };
 use crate::adapter_event::{OrchestrationV2ProviderFailureClass, ThreadDisposition};
 use crate::provider_opencode::server_adapter::abort_descendants::lock;
@@ -48,12 +47,15 @@ pub struct ServerLink {
 }
 
 /// What a turn's history says of its end.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 enum Backfill {
     /// OpenCode no longer knows the session.
     Missing,
-    /// The `outcome` of its `idle` message.
-    Ended(String),
+    /// The `outcome` of its `idle` message and its `error`, when failed.
+    Ended {
+        outcome: String,
+        error: Option<Value>,
+    },
 }
 
 /// One page of `OpenCode2Client.paginate`; `next` becomes the input of the page after it.
@@ -209,11 +211,14 @@ impl OpenCode2Session {
         }
         for message in recent.iter().rev() {
             if message["type"] == "assistant" && state.is_active(&turn) {
-                self.backfill_message(state, &turn, message);
+                self.backfill_message(state, &turn, message).await;
             }
         }
         let idle = recent.iter().find(|it| it["type"] == "idle");
-        Ok(idle.map(|idle| Backfill::Ended(text_at(idle, "outcome"))))
+        Ok(idle.map(|idle| Backfill::Ended {
+            outcome: text_at(idle, "outcome"),
+            error: idle.get("error").filter(|error| !error.is_null()).cloned(),
+        }))
     }
 
     fn backfill_retry(&self, state: &ThreadState, turn: &ActiveTurn, assistant: &Value) {
@@ -233,7 +238,12 @@ impl OpenCode2Session {
         }
     }
 
-    fn backfill_message(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, message: &Value) {
+    async fn backfill_message(
+        self: &Arc<Self>,
+        state: &Arc<ThreadState>,
+        turn: &Arc<ActiveTurn>,
+        message: &Value,
+    ) {
         let content = message["content"].as_array().map_or(&[][..], Vec::as_slice);
         let streams = message["time"].get("streamed").is_none();
         let (mut texts, mut reasonings) = (0, 0);
@@ -242,7 +252,7 @@ impl OpenCode2Session {
                 Some("text") => (BlockKind::Text, &mut texts),
                 Some("reasoning") => (BlockKind::Reasoning, &mut reasonings),
                 Some("tool") => {
-                    self.backfill_tool(state, turn, part);
+                    self.backfill_tool(state, turn, part).await;
                     continue;
                 }
                 _ => continue,
@@ -267,36 +277,41 @@ impl OpenCode2Session {
         }
     }
 
-    fn backfill_tool(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, part: &Value) {
+    async fn backfill_tool(
+        self: &Arc<Self>,
+        state: &Arc<ThreadState>,
+        turn: &Arc<ActiveTurn>,
+        part: &Value,
+    ) {
         let id = text_at(part, "id");
+        let name = text_at(part, "name");
         let native = &part["state"];
-        {
-            let mut fields = turn.fields();
-            fields.closing_text = None;
-            if !fields.tools.contains_key(&id) {
-                let tool = Tool {
-                    name: text_at(part, "name"),
-                    input: json!({}),
-                };
-                fields.tools.insert(id.as_str(), tool);
-                fields.started_at.insert(id.clone(), now_iso());
-            }
-            if native["input"].is_object()
-                && let Some(tool) = fields.tools.get_mut(&id)
-            {
-                tool.input = native["input"].clone();
-            }
+        self.on_tool_started(state, turn, &json!({ "id": id, "name": name }));
+        if name == "question" {
+            return;
         }
-        let metadata = native.get("metadata");
+        let input = if native["input"].is_object() {
+            native["input"].clone()
+        } else {
+            json!({})
+        };
+        self.on_tool_called(state, turn, &json!({ "id": id, "input": input }));
         match native["status"].as_str() {
             Some("completed") => {
-                self.complete_tool(state, turn, &id, &native["content"], metadata);
+                let mut data = json!({ "id": id, "content": native["content"].clone() });
+                if let Some(metadata) = native.get("metadata") {
+                    data["metadata"] = metadata.clone();
+                }
+                self.on_tool_success(state, turn, &data).await;
             }
             Some("error") => {
-                let message = text_at(&native["error"], "message");
-                self.fail_tool(state, turn, &id, WorkStatus::Failed, message, metadata);
+                let mut data = json!({ "id": id, "error": native["error"].clone() });
+                if let Some(metadata) = native.get("metadata") {
+                    data["metadata"] = metadata.clone();
+                }
+                self.on_tool_failed(state, turn, &data);
             }
-            _ => self.emit_tool(state, turn, &id, WorkStatus::Running, None),
+            _ => {}
         }
     }
 
@@ -442,11 +457,14 @@ impl OpenCode2Session {
                 self.finish_turn(state, &interrupted, ThreadDisposition::Broken);
                 return Ok(());
             }
-            Some(Backfill::Ended(outcome)) if outcome == "succeeded" => success_of(&turn),
-            Some(Backfill::Ended(outcome)) if outcome == "failed" => failed(
-                "OpenCode ended the turn with an error while Ortres was reconnecting.",
-                OrchestrationV2ProviderFailureClass::ProviderError,
-            ),
+            Some(Backfill::Ended { outcome, .. }) if outcome == "succeeded" => success_of(&turn),
+            Some(Backfill::Ended { outcome, error }) if outcome == "failed" => match error {
+                Some(error) => native_failure(&error),
+                None => failed(
+                    "OpenCode ended the turn with an error while Ortres was reconnecting.",
+                    OrchestrationV2ProviderFailureClass::ProviderError,
+                ),
+            },
             _ => TurnTerminal::Interrupted,
         };
         self.end_execution(state, &turn, terminal);
@@ -727,15 +745,50 @@ impl OpenCode2Session {
                     if !same || !unread || next.cursor <= cursor {
                         return;
                     }
+                    let chunk = appended_output(cursor, next.cursor, &next.output);
                     fields.cursor = next.cursor;
                     fields.output = next.output;
+                    drop(fields);
+                    if !chunk.is_empty() {
+                        session.emit_shell_delta(&id, &chunk);
+                    }
                 }
-                session.emit_shell(&id, WorkStatus::Running, None);
             }));
         }
         stream::iter(reads)
             .buffer_unordered(4)
             .for_each(std::future::ready)
             .await;
+    }
+}
+
+fn appended_output(previous_cursor: u64, cursor: u64, output: &str) -> String {
+    let added = usize::try_from(cursor.saturating_sub(previous_cursor)).unwrap_or(usize::MAX);
+    let mut start = output.len().saturating_sub(added);
+    while start < output.len() && !output.is_char_boundary(start) {
+        start += 1;
+    }
+    output[start..].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::appended_output;
+
+    #[test]
+    fn polls_only_publish_the_bytes_they_added() {
+        let mut output = String::new();
+        let mut cursor = 0_u64;
+        let mut persisted = 0_usize;
+        for part in ["first\n", "second\n", "third\n"] {
+            output.push_str(part);
+            let next = cursor + part.len() as u64;
+            let chunk = appended_output(cursor, next, &output);
+            assert_eq!(chunk, part);
+            persisted += chunk.len();
+            cursor = next;
+        }
+        assert_eq!(persisted, output.len());
+        assert_eq!(appended_output(0, 4, "a??b"), "a??b");
     }
 }

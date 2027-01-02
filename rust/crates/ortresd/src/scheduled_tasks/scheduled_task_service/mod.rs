@@ -145,7 +145,7 @@ pub struct ScheduledTaskService {
 }
 
 /// The message `managedRuntimeModeDenial` answers for a mode above the policy's ceiling.
-fn runtime_mode_denial(policy: &ManagedPolicy, mode: &str) -> Option<String> {
+pub(crate) fn runtime_mode_denial(policy: &ManagedPolicy, mode: &str) -> Option<String> {
     const MODES: [(&str, &str); 4] = [
         ("approval-required", "Supervised"),
         ("auto-accept-edits", "Auto-accept edits"),

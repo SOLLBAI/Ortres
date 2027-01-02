@@ -653,6 +653,38 @@ async fn one_attached_viewer_answers_terminal_queries() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_stalled_viewer_hands_query_replies_to_another_viewer() {
+    let t = fixture();
+    let (first, _) = t.attach(t.attach_input(), Some("first")).await;
+    let (_second, _) = t.attach(t.attach_input(), Some("second")).await;
+    let reply = "\x1b[1;1R";
+    let write = |viewer: &str| {
+        let mut input = write_input("term-1", reply);
+        input.reply = true;
+        t.host.write(&input, Some(viewer)).unwrap();
+    };
+
+    // The first viewer to answer owns replies; the other's duplicate is dropped.
+    write("first");
+    write("second");
+    // Once the owner falls behind, the other viewer takes over.
+    t.host
+        .set_viewer_behind("thread-1", "term-1", "first", true);
+    write("first");
+    write("second");
+    // While the new owner is ahead, the caught-up old owner still does not answer.
+    t.host
+        .set_viewer_behind("thread-1", "term-1", "first", false);
+    write("first");
+    write("second");
+    drop(first);
+    assert_eq!(
+        t.pty.process(0).written(),
+        [reply.as_bytes().to_vec(), reply.as_bytes().to_vec()]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn resumed_attaches_do_not_respawn_a_closed_terminal() {
     let t = fixture();
     t.open(t.input()).await;
@@ -1992,6 +2024,44 @@ async fn metadata_follows_the_terminals() {
     drop(subscription);
     t.open(t.input()).await;
     assert_eq!(lock(&seen).len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn evicted_terminals_publish_closed_and_leave_metadata() {
+    let t = build(|setup| setup.options.max_inactive_sessions = 1);
+    t.open(t.on("first", "term-1")).await;
+    let (listener, seen) = recorder();
+    let subscription = t.host.subscribe_metadata(listener);
+    t.open(t.on("second", "term-1")).await;
+    t.pty.process(0).exit(0);
+    t.pty.process(1).exit(0);
+    assert!(lock(&seen).iter().any(|event| {
+        event["type"] == "remove" && event["threadId"] == "first" && event["terminalId"] == "term-1"
+    }));
+    let closed = lock(&t.events)
+        .iter()
+        .rev()
+        .find(|event| event["type"] == "closed" && event["threadId"] == "first")
+        .cloned()
+        .expect("a closed event for the evicted terminal");
+    assert!(closed["sequence"].as_u64().is_some());
+
+    let (fresh_listener, fresh) = recorder();
+    let fresh_subscription = t.host.subscribe_metadata(fresh_listener);
+    let snapshot = lock(&fresh)
+        .iter()
+        .find(|event| event["type"] == "snapshot")
+        .cloned()
+        .expect("a snapshot");
+    let listed: Vec<String> = snapshot["terminals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|terminal| terminal["threadId"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(listed, ["second"]);
+    drop(subscription);
+    drop(fresh_subscription);
 }
 
 #[tokio::test(start_paused = true)]

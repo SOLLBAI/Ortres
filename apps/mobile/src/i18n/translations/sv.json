@@ -2786,6 +2786,7 @@
   "0a5031567a04178b": "Din granskning begärd",
   "f4be944ea960d671": "Granskning",
   "9466f10320362861": "Granskning krävs",
+  "90c7d27c15d7d4b9": "Väntar på granskning",
   "3c14296e2858142d": "Öppna",
   "8dc8f90b3388ee3b": "Stängda",
   "9797f6711102caea": "Mergade",
@@ -5592,5 +5593,7 @@
   "856812e7e1fc445e": "Verktygsanrop i chatten",
   "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
   "a340a02fdce7dbbb": "Appen ansluter direkt till adressen du anger. Adresser i lokalt nätverk och Tailscale använder inte T3 Tools servrar.",
-  "988aa861f1b7241d": "Mer information"
+  "988aa861f1b7241d": "Mer information",
+  "15166c1be00d83be": "Inte tillgänglig",
+  "9934be8a15d616f3": [["amount"]," (delvis)"]
 }

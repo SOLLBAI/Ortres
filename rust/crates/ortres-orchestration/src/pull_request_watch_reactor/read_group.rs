@@ -115,7 +115,7 @@ fn plan_read(
 
 /// `watchesEqual`, where an absent field is not `null`.
 fn watches_equal(left: &Value, right: &Value) -> bool {
-    const FIELDS: [&str; 15] = [
+    const FIELDS: [&str; 16] = [
         "startedAt",
         "headSha",
         "failedChecks",
@@ -123,6 +123,7 @@ fn watches_equal(left: &Value, right: &Value) -> bool {
         "passedChecks",
         "remarksThrough",
         "remarkIds",
+        "reportedPreMergeFailures",
         "conflicting",
         "rebaseRequired",
         "mergeQueueRemovalId",

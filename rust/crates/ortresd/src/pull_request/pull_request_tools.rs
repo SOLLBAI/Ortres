@@ -19,7 +19,7 @@ pub enum Refusal {
 /// Why a tool's call ends without a result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
-    ToNode,
+    DeferredTool,
     /// A declared failure's message.
     Error(String),
     Defect,
@@ -35,7 +35,7 @@ pub fn error_message(error: &Value) -> String {
 impl From<Refusal> for Stop {
     fn from(refusal: Refusal) -> Self {
         match refusal {
-            Refusal::Node => Self::ToNode,
+            Refusal::Node => Self::DeferredTool,
             Refusal::Failed(error) => Self::Error(error_message(&error)),
             Refusal::Defect => Self::Defect,
         }

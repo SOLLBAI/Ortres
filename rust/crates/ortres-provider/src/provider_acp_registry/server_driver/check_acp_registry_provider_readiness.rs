@@ -18,8 +18,8 @@ use tokio::sync::watch;
 use super::{
     AcpRegistryAuthController, AcpRegistryEnrichmentCache, AcpRegistryEnrichmentEntry,
     AcpRegistrySessionManagementService, CHECKING_AGENT, CheckProviderStatus, CheckedSnapshot,
-    DRIVER_KIND, Provider, ProviderModelDiscovery, SnapshotIdentity, SnapshotInspection,
-    acp_registry_probe_expires_at, apply_acp_registry_available_commands,
+    DRIVER_KIND, PROBE_FAILURE_TTL_MS, Provider, ProviderModelDiscovery, SnapshotIdentity,
+    SnapshotInspection, acp_registry_probe_expires_at, apply_acp_registry_available_commands,
     apply_acp_registry_live_configuration, apply_acp_registry_url_auth_action,
     build_checked_acp_registry_snapshot, build_initial_acp_registry_snapshot,
     check_acp_registry_provider_status, cline_thinking, inspection_failure,
@@ -68,7 +68,9 @@ use crate::provider_core::server_managed_provider::EnrichSnapshotInput;
 use crate::provider_core::server_provider_auth_flow::ProviderAuthScope;
 use crate::provider_core::server_provider_continuation_requests::ProviderContinuationRequest;
 use crate::provider_core::server_snapshot::ServerProvider;
-use crate::provider_core::server_snapshot_settings::ProviderSnapshotSettings;
+use crate::provider_core::server_snapshot_settings::{
+    ProviderSnapshotSettings, have_provider_snapshot_settings_changed,
+};
 use crate::provider_core::server_text_generation_operations::GitBranchNames;
 use crate::provider_opencode::settings::OpenCodeSettings;
 use crate::settings::{AcpRegistrySettings, is_local_acp_source};
@@ -349,20 +351,24 @@ impl InstanceState {
         }
     }
 
-    /// `rememberEnrichment`.
+    /// `rememberEnrichment`: ready and failed results are both reused until their deadline.
     fn remember(&self, enriched: &Provider, generation: u64) {
-        if text_of(enriched, "status") != Some("ready") {
-            return;
-        }
-        if is_local_acp_source(&self.settings.source) {
+        if text_of(enriched, "status") == Some("ready")
+            && is_local_acp_source(&self.settings.source)
+        {
             *lock(&self.reported_local_version) = text_of(enriched, "version").map(str::to_owned);
         }
         let completed_at = now_millis();
+        let expires_at = if text_of(enriched, "status") == Some("ready") {
+            acp_registry_probe_expires_at(enriched, completed_at)
+        } else {
+            Some(completed_at.saturating_add(PROBE_FAILURE_TTL_MS))
+        };
         let mut cache = lock(&self.enrichment);
         if cache.generation == generation {
             cache.entry = Some(AcpRegistryEnrichmentEntry {
                 provider: enriched.clone(),
-                expires_at: acp_registry_probe_expires_at(enriched, completed_at),
+                expires_at,
             });
         }
     }
@@ -737,6 +743,19 @@ pub async fn create_acp_registry_provider_instance(
         },
         DriverSnapshotHooks {
             enrich: Some(enrich_snapshot(Arc::clone(&state))),
+            have_settings_changed: Some(Arc::new({
+                let state = Arc::clone(&state);
+                move |previous: &ProviderSnapshotSettings<AcpRegistrySettings>,
+                      next: &ProviderSnapshotSettings<AcpRegistrySettings>| {
+                    let changed = have_provider_snapshot_settings_changed(previous, next);
+                    if changed {
+                        let mut cache = lock(&state.enrichment);
+                        cache.generation += 1;
+                        cache.entry = None;
+                    }
+                    changed
+                }
+            })),
             ..DriverSnapshotHooks::default()
         },
         &env.snapshot,

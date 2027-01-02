@@ -364,6 +364,7 @@ pub fn pull_request_checks_from_contexts(
                 status: check.status,
                 description: check.description,
                 url: check.url,
+                native_id: None,
                 required: check.required,
                 placeholder: None,
             })

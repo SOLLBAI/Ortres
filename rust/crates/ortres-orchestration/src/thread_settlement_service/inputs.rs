@@ -7,6 +7,7 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 use futures::stream::BoxStream;
 use ortres_shared::server_settings::ServerSettings;
+use ortres_store::shell_thread_rows::ShellRowOptions;
 use serde_json::Value;
 
 use crate::provider_commit_batch::BoxError;
@@ -42,6 +43,12 @@ pub trait SettlementProjections: PullRequestProjections {
         &'a self,
         thread_id: &'a str,
     ) -> BoxFuture<'a, Result<Option<Value>, BoxError>>;
+    /// `getShellSnapshot`: encoded `OrchestrationV2ThreadShellSnapshot` of the threads at the
+    /// options' `worktree_path`.
+    fn get_shell_snapshot<'a>(
+        &'a self,
+        options: &'a ShellRowOptions,
+    ) -> BoxFuture<'a, Result<Value, BoxError>>;
 }
 
 /// `ProjectStoreV2`, as far as settlement uses it.

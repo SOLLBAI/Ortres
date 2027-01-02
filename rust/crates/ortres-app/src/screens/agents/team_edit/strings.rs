@@ -46,7 +46,7 @@ pub const MEMBER_GONE: &str =
 pub const ADD_EXISTING: &str = "Add existing agents";
 pub const ADD_NEW: &str = "Add a new agent";
 pub const SEARCH_AGENTS: &str = "Search agents";
-pub const NONE_FREE: &str = "No agent is free to join. Create a new one below.";
+pub const NONE_FREE: &str = "No agent is free to join. Create a new one instead.";
 pub const NO_AGENTS: &str = "You have no agents yet. Add a new agent instead.";
 pub const ALL_IN_TEAMS: &str = "All your agents are already in a team. Add a new agent instead.";
 pub const NO_MATCH: &str = "No agents match your search.";
@@ -73,8 +73,4 @@ pub const NO_INTEGRATIONS: &str = "No installed integrations";
 pub const MCP_AND_TOOLS: &str = "MCP servers and tools";
 pub const SAVE_MEMBER: &str = "Save member";
 
-pub const EDIT_TEAM: &str = "Edit team";
-pub const EDIT_TEAM_HINT: &str = "Change the team's name, description and logo.";
 pub const GIVE_A_NAME: &str = "Give the team a name.";
-pub const TEAM_AVATAR: &str = "Team avatar";
-pub const SAVE: &str = "Save";

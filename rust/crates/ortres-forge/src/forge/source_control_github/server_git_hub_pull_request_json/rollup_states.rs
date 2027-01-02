@@ -149,6 +149,12 @@ pub struct GitHubPullRequestSummary {
     /// Null means no stack; absent means not requested.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<Option<PullRequestStackMembership>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_merge_enabled: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auto_merge_method: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_queue: Option<crate::server_pull_request_provider::PullRequestMergeQueueEntry>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -193,6 +199,12 @@ pub struct SummarizedPullRequest {
     #[serde(default, deserialize_with = "deserialize_present")]
     pub stack: Option<Option<RawStack>>,
     pub stack_entry: Option<RawStackEntry>,
+    #[serde(default)]
+    pub auto_merge_request: Option<AutoMergeRequestNode>,
+    #[serde(default)]
+    pub is_in_merge_queue: Option<bool>,
+    #[serde(default)]
+    pub merge_queue_entry: Option<crate::server_git_hub_pull_request_json::MergeQueueEntryFields>,
 }
 
 /// `toPullRequestSummary`.
@@ -230,6 +242,18 @@ pub fn to_pull_request_summary(pr: &SummarizedPullRequest) -> GitHubPullRequestS
             .stack
             .as_ref()
             .map(|stack| to_stack_membership(stack.as_ref(), pr.stack_entry.as_ref())),
+        auto_merge_enabled: pr
+            .auto_merge_request
+            .as_ref()
+            .map(|_| pr.auto_merge_request.is_some() || pr.is_in_merge_queue == Some(true)),
+        auto_merge_method: pr
+            .auto_merge_request
+            .as_ref()
+            .and_then(|request| review_events::to_merge_method(request.merge_method.as_deref())),
+        merge_queue: crate::server_git_hub_pull_request_json::merge_queue_entry(
+            pr.is_in_merge_queue,
+            pr.merge_queue_entry.as_ref(),
+        ),
     }
 }
 
@@ -442,6 +466,10 @@ pub struct CorePullRequest {
     pub head_ref: Option<serde_json::Value>,
     pub author: Option<ActorFields>,
     pub auto_merge_request: Option<AutoMergeRequestNode>,
+    #[serde(default)]
+    pub is_in_merge_queue: Option<bool>,
+    #[serde(default)]
+    pub merge_queue_entry: Option<crate::server_git_hub_pull_request_json::MergeQueueEntryFields>,
     pub merge_queue_removals: Option<Connection<RemovalNode>>,
     pub viewer_can_update: Option<bool>,
     pub viewer_did_author: Option<bool>,
@@ -535,8 +563,11 @@ pub fn to_pull_request_core(result: &PullRequestCoreResult) -> Option<GitHubPull
             .auto_merge_request
             .as_ref()
             .map(|request| request.merge_method.clone()),
+        is_in_merge_queue: pr.is_in_merge_queue,
+        merge_queue_entry: pr.merge_queue_entry.clone(),
     });
-    detail.auto_merge_enabled = Some(pr.auto_merge_request.is_some());
+    detail.auto_merge_enabled =
+        Some(pr.auto_merge_request.is_some() || pr.is_in_merge_queue == Some(true));
     detail.head_repository_name_with_owner = Some(trimmed(
         pr.head_repository
             .as_ref()
@@ -593,6 +624,7 @@ pub fn to_pull_request_core(result: &PullRequestCoreResult) -> Option<GitHubPull
                 squash: repository.squash_merge_allowed,
                 rebase: repository.rebase_merge_allowed,
                 fast_forward: None,
+                merge_trains_enabled: None,
             },
             auto_merge_allowed: repository.auto_merge_allowed,
             can_write: to_can_write(Some(viewer_permission)),

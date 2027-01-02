@@ -72,7 +72,12 @@ function session(client: WsRpcProtocolClient): RpcSession.RpcSession {
 
 const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(function* (
   saveShell: Persistence.EnvironmentCacheStore["Service"]["saveShell"],
+  options?: {
+    readonly loadShell?: Persistence.EnvironmentCacheStore["Service"]["loadShell"];
+    readonly skipInitialSnapshot?: boolean;
+  },
 ) {
+  const removed = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
   const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: () => Stream.fromQueue(events),
@@ -87,11 +92,12 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
     retryNow: Effect.void,
   });
   const cache = Persistence.EnvironmentCacheStore.of({
-    loadShell: () => Effect.succeedNone,
+    loadShell: () => options?.loadShell?.() ?? Effect.succeedNone,
     saveShell,
     loadThread: () => Effect.succeedNone,
     saveThread: () => Effect.void,
-    removeThread: () => Effect.void,
+    removeThread: (_environmentId, threadId) =>
+      Ref.update(removed, (current) => [...current, threadId]),
     loadServerConfig: () => Effect.succeedNone,
     saveServerConfig: () => Effect.void,
     loadVcsRefs: () => Effect.succeedNone,
@@ -123,8 +129,10 @@ const makePersistenceHarness = Effect.fn("test.makeShellPersistenceHarness")(fun
       Effect.map(Option.getOrThrow),
     );
   });
-  yield* send({ kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT }, () => true);
-  return { state, send };
+  if (options?.skipInitialSnapshot !== true) {
+    yield* send({ kind: "snapshot", snapshot: LIVE_SHELL_SNAPSHOT }, () => true);
+  }
+  return { state, send, removed };
 });
 
 describe("environment shell synchronization", () => {
@@ -530,6 +538,55 @@ describe("environment shell synchronization", () => {
       );
 
       expect(yield* SubscriptionRef.get(saved)).toEqual([LIVE_SHELL_SNAPSHOT]);
+    }),
+  );
+
+  it.effect("removes a deleted thread's cached copy but keeps an archived thread's", () =>
+    Effect.gen(function* () {
+      const { send, removed } = yield* makePersistenceHarness(() => Effect.void);
+      const deleted = ThreadId.make("thread-deleted");
+      const archived = ThreadId.make("thread-archived");
+      yield* send(
+        { kind: "thread.removed", sequence: 2, location: "active", threadId: archived },
+        (snapshot) => snapshot.snapshotSequence === 2,
+      );
+      expect(yield* Ref.get(removed)).toEqual([]);
+      yield* send(
+        {
+          kind: "thread.removed",
+          sequence: 3,
+          location: "active",
+          threadId: deleted,
+          deleted: true,
+        },
+        (snapshot) => snapshot.snapshotSequence === 3,
+      );
+      expect(yield* Ref.get(removed)).toEqual([deleted]);
+    }),
+  );
+
+  it.effect("removes the cached copy of a thread deleted while offline", () =>
+    Effect.gen(function* () {
+      const deleted = ThreadId.make("thread-deleted-offline");
+      const cachedSnapshot: OrchestrationV2ShellSnapshot = {
+        ...LIVE_SHELL_SNAPSHOT,
+        snapshotSequence: 7,
+      };
+      const { send, removed } = yield* makePersistenceHarness(() => Effect.void, {
+        loadShell: () => Effect.succeedSome(cachedSnapshot),
+        skipInitialSnapshot: true,
+      });
+      yield* send(
+        {
+          kind: "thread.removed",
+          sequence: 8,
+          location: "active",
+          threadId: deleted,
+          deleted: true,
+        },
+        (snapshot) => snapshot.snapshotSequence === 8,
+      );
+      expect(yield* Ref.get(removed)).toEqual([deleted]);
     }),
   );
 

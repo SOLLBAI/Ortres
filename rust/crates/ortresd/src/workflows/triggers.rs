@@ -117,6 +117,9 @@ fn js_join(items: &[Value]) -> String {
 pub fn every(interval: &Value) -> Result<Trigger<Tick>, String> {
     let what = format!("every({})", json_stringify(interval));
     let every_ms = duration_of(&what, interval)?;
+    if !every_ms.is_finite() {
+        return Err(format!("{what} needs a finite interval."));
+    }
     // The sweep would quietly stretch a shorter one to a minute.
     if every_ms < 60_000.0 {
         return Err(format!("{what} is shorter than the shortest, one minute."));
@@ -402,8 +405,15 @@ mod tests {
             assert_eq!(scheduled(interval).0, "every:7200000");
         }
         assert_eq!(scheduled(json!(90_000.5)).0, "every:90000.5");
-        assert_eq!(scheduled(json!("Infinity")).0, "every:Infinity");
-        for short in [json!("-5 minutes"), json!("-Infinity"), json!({})] {
+        assert_eq!(
+            every(&json!("Infinity")).unwrap_err(),
+            "every(\"Infinity\") needs a finite interval."
+        );
+        assert_eq!(
+            every(&json!("-Infinity")).unwrap_err(),
+            "every(\"-Infinity\") needs a finite interval."
+        );
+        for short in [json!("-5 minutes"), json!({})] {
             assert_eq!(
                 every(&short).unwrap_err(),
                 format!("every({short}) is shorter than the shortest, one minute.")

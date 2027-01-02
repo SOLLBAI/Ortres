@@ -17,7 +17,7 @@ import {
   PullRequestMarkdownTextarea,
   pullRequestCompletionScope,
 } from "./PullRequestMarkdownTextarea";
-import { pullRequestReviewKey } from "./pullRequestReviewStore";
+import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 import { useInlineActionConfirm } from "./useInlineActionConfirm";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -48,7 +48,13 @@ export function PullRequestCommentForm({
   onClose: () => void;
 }) {
   const gt = useGT();
-  const [body, setBody] = useState("");
+  const commentKey = pullRequestReviewKey(reference);
+  const savedBody = usePullRequestReviewStore((store) => store.comments[commentKey] ?? "");
+  const [body, setBody] = useState(savedBody);
+  const changeBody = (next: string) => {
+    setBody(next);
+    usePullRequestReviewStore.getState().setComment(commentKey, next);
+  };
   const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
   const locked = submitting !== null || actionPending;
   const speech = useTextFieldSpeech({
@@ -57,7 +63,7 @@ export function PullRequestCommentForm({
     ownerKey: JSON.stringify(["pr-comment", environmentId, reference]),
     text: body,
     textareaRef,
-    onTextChange: setBody,
+    onTextChange: changeBody,
     disabled: !active || locked,
   });
   const { cancel } = speech;
@@ -87,6 +93,7 @@ export function PullRequestCommentForm({
     if (action !== "comment") {
       const result = await onCommentAction(trimmed, action);
       if (result.commentPosted) {
+        usePullRequestReviewStore.getState().clearComment(commentKey, text);
         setBody("");
         onClose();
       }
@@ -105,6 +112,7 @@ export function PullRequestCommentForm({
       toastManager.add({ type: "error", title: m(msg("Could not post the comment")) });
       return;
     }
+    usePullRequestReviewStore.getState().clearComment(commentKey, text);
     setBody("");
     setSubmitting(null);
     onClose();
@@ -132,7 +140,7 @@ export function PullRequestCommentForm({
             term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
           },
         )}
-        onValueChange={setBody}
+        onValueChange={changeBody}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (

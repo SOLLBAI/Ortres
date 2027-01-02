@@ -7,12 +7,16 @@ use gpui_kit::component::input::Enter;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
 use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
+use ortres_client::store::Row;
 use ortres_client::supervisor::reducer::{
     ConnectionAttemptError, ConnectionTransientReason, NetworkStatus, SupervisorConnectionPhase,
     SupervisorConnectionState,
 };
+use ortres_shared::assistant_citations::AssistantCitation;
+use ortres_shared::composer_context_legacy::upgrade_legacy_context_message::format_composer_context_reference;
 use serde_json::{Value, json};
 
+use super::draft::used_contexts;
 use super::recorded::{self, composer, config, connect, question, working, write};
 use super::state::{BoxId, Composer, Part};
 use super::strings as copy;
@@ -187,6 +191,92 @@ fn clear_makes_the_next_message_start_afresh(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_quoted_selection_is_a_citation_in_the_box(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    cx.update(|window, cx| {
+        let citation = AssistantCitation {
+            version: 1,
+            environment_id: "env".to_owned(),
+            thread_id: "t".to_owned(),
+            message_id: "m".to_owned(),
+            text: "important sentence".to_owned(),
+            comment: None,
+            start: 0,
+            end: 18,
+            prefix: String::new(),
+            suffix: String::new(),
+        };
+        composer.update(cx, |composer, cx| {
+            composer.quote_citation(citation, window, cx);
+        });
+    });
+    let text = text(&composer, cx);
+    assert!(text.starts_with("[Assistant quote](t3-citation://v1/env/t/m?"));
+    assert!(text.ends_with(") "));
+}
+
+#[gpui_kit::test]
+fn rewinding_restores_every_context_record_with_a_chip(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(Some(json!({})), cx);
+    let records = vec![
+        json!({"version": 1, "kind": "thread", "contextId": "thread_t", "label": "Thread T"}),
+        json!({"version": 1, "kind": "environment", "contextId": "environment_e", "label": "Build box"}),
+        json!({"version": 1, "kind": "terminal", "contextId": "terminal_t", "label": "Terminal lines 1-2"}),
+        json!({"version": 1, "kind": "review-comment", "contextId": "review-comment_r", "label": "#7"}),
+        json!({"version": 1, "kind": "preview-annotation", "contextId": "preview-annotation_p", "label": "Note"}),
+        json!({"version": 1, "kind": "image", "contextId": "image_i", "label": "shot.png", "attachmentId": "i"}),
+        json!({"version": 1, "kind": "file", "contextId": "file_f", "label": "notes.txt", "attachmentId": "f"}),
+    ];
+    let response = json!({
+        "version": 1,
+        "kind": "response",
+        "contextId": "response_m",
+        "label": "Quote",
+        "itemId": "item-1",
+        "citation": {"version": 1, "text": "Quote", "start": 0, "end": 5},
+    });
+    let links: Vec<String> = records
+        .iter()
+        .map(format_composer_context_reference)
+        .collect();
+    let expected = format!("Review {}", links.join(" "));
+    let reply_link = format_composer_context_reference(&response);
+    let mut all = records.clone();
+    all.push(response.clone());
+    let message = Row::from(json!({
+        "messageId": "m",
+        "text": format!("{reply_link} {expected}"),
+        "context": { "version": 1, "records": all },
+    }));
+    composer.update_in(cx, |composer, window, cx| {
+        composer.restore_rewound(&message, Vec::new(), window, cx);
+    });
+    assert_eq!(text(&composer, cx), expected);
+    composer.read_with(cx, |composer, cx| {
+        let draft = &composer.drafts[&BoxId::Thread];
+        let ids: Vec<&str> = draft
+            .contexts
+            .iter()
+            .filter_map(|record| record["contextId"].as_str())
+            .collect();
+        let expected_ids: Vec<&str> = records
+            .iter()
+            .map(|record| record["contextId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, expected_ids);
+        let sent = used_contexts(&draft.contexts, &draft.text(cx));
+        let sent_ids: Vec<&str> = sent
+            .iter()
+            .filter_map(|record| record["contextId"].as_str())
+            .collect();
+        assert_eq!(sent_ids, expected_ids);
+        assert_eq!(draft.reply_to.as_ref(), Some(&response));
+    });
+}
+
+#[gpui_kit::test]
 fn a_question_has_its_own_text(cx: &mut TestAppContext) {
     cx.update(|cx| connect(config(), cx).unwrap());
     let (composer, cx) = window(Some(json!({})), cx);
@@ -231,6 +321,105 @@ fn the_keys_pick_a_model_and_then_its_effort(cx: &mut TestAppContext) {
     });
     cx.simulate_keystrokes("left escape");
     composer.update(cx, |composer, _| assert!(composer.popup.is_none()));
+}
+
+#[gpui_kit::test]
+fn a_discarded_draft_comes_back_with_its_text_attachments_and_contexts(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    cx.update(|window, cx| {
+        super::state::hold(&composer, window, cx);
+        write(&composer, "keep this", window, cx);
+        composer.update(cx, |composer, _| {
+            let draft = composer.drafts.get_mut(&BoxId::Thread).unwrap();
+            draft.attachments.push(super::draft::DraftAttachment {
+                id: 1,
+                is_image: false,
+                name: "notes.txt".into(),
+                mime_type: "text/plain".into(),
+                bytes: Arc::new(b"notes".to_vec()),
+                pasted_text: false,
+                preview: None,
+                stored: None,
+            });
+            draft.contexts.push(json!({
+                "kind": "file", "contextId": "file_1", "label": "notes.txt",
+                "path": "/work/notes.txt",
+            }));
+        });
+    });
+    let discarded = cx.update(|window, cx| {
+        let discarded =
+            super::state::discard_with_undo("", "", window, cx).expect("the draft is discarded");
+        composer.read_with(cx, |composer, cx| {
+            let draft = composer.drafts.get(&BoxId::Thread).unwrap();
+            assert_eq!(draft.text(cx), "");
+            assert!(draft.attachments.is_empty());
+            assert!(draft.contexts.is_empty());
+        });
+        discarded
+    });
+    cx.update(|window, cx| {
+        assert!(super::state::apply_discarded(discarded, window, cx).is_ok());
+    });
+    composer.read_with(cx, |composer, cx| {
+        let draft = composer.drafts.get(&BoxId::Thread).unwrap();
+        assert_eq!(draft.text(cx), "keep this");
+        assert_eq!(draft.attachments.len(), 1);
+        assert_eq!(draft.attachments[0].name, "notes.txt");
+        assert_eq!(draft.contexts[0]["contextId"], "file_1");
+    });
+}
+
+#[gpui_kit::test]
+fn undoing_a_discarded_draft_keeps_a_newer_message(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    cx.update(|window, cx| {
+        super::state::hold(&composer, window, cx);
+        write(&composer, "old", window, cx);
+    });
+    let discarded =
+        cx.update(|window, cx| super::state::discard_with_undo("", "", window, cx).unwrap());
+    cx.update(|window, cx| write(&composer, "new", window, cx));
+    cx.update(|window, cx| {
+        assert!(super::state::apply_discarded(discarded, window, cx).is_err());
+    });
+    assert_eq!(text(&composer, cx), "new");
+}
+
+#[gpui_kit::test]
+fn the_effort_shortcut_opens_the_choices_on_a_new_thread(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(None, cx);
+    composer.update_in(cx, |composer, window, cx| {
+        composer.run_command("composer.effort", window, cx);
+    });
+    composer.read_with(cx, |composer, _| {
+        assert!(
+            composer
+                .popup
+                .as_ref()
+                .is_some_and(|popup| popup.kind == super::popup::PopupKind::Effort)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn the_effort_shortcut_opens_the_choices_on_a_thread(cx: &mut TestAppContext) {
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let (composer, cx) = window(Some(json!({})), cx);
+    composer.update_in(cx, |composer, window, cx| {
+        composer.run_command("composer.effort", window, cx);
+    });
+    composer.read_with(cx, |composer, _| {
+        assert!(
+            composer
+                .popup
+                .as_ref()
+                .is_some_and(|popup| popup.kind == super::popup::PopupKind::Effort)
+        );
+    });
 }
 
 #[test]

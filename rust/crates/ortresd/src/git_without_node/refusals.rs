@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::git_command_error::plain_error;
 use crate::git_resolve_pull_request::unresolved_repository;
-use crate::methods::{HandBack, hand_back_because, is_hand_back};
+use crate::methods::{Deferred, hand_back_because, is_hand_back};
 use crate::vcs_driver_registry::{VcsDriverResolveInput, layer};
 
 /// Of every Git action whose lock another one held for too long.
@@ -37,7 +37,7 @@ pub async fn settle(
 ) -> Result<Value, Failure> {
     let cwd = payload["cwd"].as_str().unwrap_or_default();
     match answer {
-        Err(failure) if failure == hand_back_because(HandBack::Busy) => {
+        Err(failure) if failure == hand_back_because(Deferred::Busy) => {
             Err(Failure::Fail(plain_error(operation, "git", cwd, BUSY)))
         }
         Err(failure) if alone() && is_hand_back(&failure) => Err(refused(operation, cwd).await),

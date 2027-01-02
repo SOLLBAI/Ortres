@@ -96,7 +96,7 @@ pub enum TimelinePageRead {
     /// `ProjectionStoreReadError` for this thread id.
     ReadError(String),
     /// A row, an option or a case this port does not cover; let Node read it.
-    HandBack,
+    Deferred,
 }
 
 /// `beforePosition` once it passed the local read's checks.
@@ -179,7 +179,7 @@ enum Lookup<T> {
     Found(T),
     NotFound(String),
     ReadError(String),
-    HandBack,
+    Deferred,
 }
 
 /// `getTimelinePage(threadId, options)`.
@@ -189,14 +189,14 @@ pub fn get_timeline_page(
     options: &TimelinePageOptions,
 ) -> rusqlite::Result<TimelinePageRead> {
     let Some(options) = integer_options(options) else {
-        return Ok(TimelinePageRead::HandBack);
+        return Ok(TimelinePageRead::Deferred);
     };
     let local = if options.attachment_id.is_none() {
         match open_local_timeline(connection, thread_id)? {
             Lookup::Found(local) => local,
             Lookup::NotFound(id) => return Ok(TimelinePageRead::ThreadNotFound(id)),
             Lookup::ReadError(id) => return Ok(TimelinePageRead::ReadError(id)),
-            Lookup::HandBack => return Ok(TimelinePageRead::HandBack),
+            Lookup::Deferred => return Ok(TimelinePageRead::Deferred),
         }
     } else {
         None
@@ -207,7 +207,7 @@ pub fn get_timeline_page(
             Lookup::Found(selected) => selected,
             Lookup::NotFound(id) => return Ok(TimelinePageRead::ThreadNotFound(id)),
             Lookup::ReadError(id) => return Ok(TimelinePageRead::ReadError(id)),
-            Lookup::HandBack => return Ok(TimelinePageRead::HandBack),
+            Lookup::Deferred => return Ok(TimelinePageRead::Deferred),
         },
     };
 
@@ -234,7 +234,7 @@ pub fn get_timeline_page(
                     TurnItemPayload::Rejected => {
                         return Ok(TimelinePageRead::ReadError(row.source_thread_id));
                     }
-                    TurnItemPayload::HandBack => return Ok(TimelinePageRead::HandBack),
+                    TurnItemPayload::Deferred => return Ok(TimelinePageRead::Deferred),
                 }
             }
         };
@@ -413,7 +413,7 @@ fn open_local_timeline(
     let thread = match decode_thread_row(&thread_row) {
         ProjectionPayload::Row(thread) | ProjectionPayload::ByValue(thread) => thread,
         ProjectionPayload::Rejected => return Ok(Lookup::ReadError(thread_id.to_owned())),
-        ProjectionPayload::HandBack => return Ok(Lookup::HandBack),
+        ProjectionPayload::Deferred => return Ok(Lookup::Deferred),
     };
     if inherited_run_fork(&thread).is_some() {
         return Ok(Lookup::Found(None));
@@ -911,7 +911,7 @@ fn read_index_records(
         return Ok(Lookup::ReadError(thread_id.to_owned()));
     }
     let (Some(thread), false) = (thread, outcome.handed_back) else {
-        return Ok(Lookup::HandBack);
+        return Ok(Lookup::Deferred);
     };
     let turn_items = query(
         connection,
@@ -956,7 +956,7 @@ fn read_timeline_index(
         Lookup::Found(projection) => projection,
         Lookup::NotFound(id) => return Ok(Lookup::NotFound(id)),
         Lookup::ReadError(id) => return Ok(Lookup::ReadError(id)),
-        Lookup::HandBack => return Ok(Lookup::HandBack),
+        Lookup::Deferred => return Ok(Lookup::Deferred),
     };
     let fork = inherited_run_fork(&projection.thread).map(|forked_from| {
         (
@@ -973,7 +973,7 @@ fn read_timeline_index(
             }));
         }
         Some((Some(source_thread_id), Some(source_run_id))) => (source_thread_id, source_run_id),
-        Some(_) => return Ok(Lookup::HandBack),
+        Some(_) => return Ok(Lookup::Deferred),
     };
     if seen.contains(&source_thread_id) {
         let visible = local_visible_turn_items(&projection);
@@ -988,12 +988,12 @@ fn read_timeline_index(
         Lookup::Found(source) => source,
         Lookup::NotFound(id) => return Ok(Lookup::NotFound(id)),
         Lookup::ReadError(id) => return Ok(Lookup::ReadError(id)),
-        Lookup::HandBack => return Ok(Lookup::HandBack),
+        Lookup::Deferred => return Ok(Lookup::Deferred),
     };
     let Some(visible) =
         build_visible_turn_items(&projection, &source, &source_thread_id, &source_run_id)
     else {
-        return Ok(Lookup::HandBack);
+        return Ok(Lookup::Deferred);
     };
     Ok(Lookup::Found(ReadProjection {
         projection,
@@ -1015,7 +1015,7 @@ pub enum VisibleIndexRead {
     Rows(Vec<VisibleIndexRow>),
     ThreadNotFound(String),
     ReadError(String),
-    HandBack,
+    Deferred,
 }
 
 /// The visible timeline index of a thread with its inherited fork history, in timeline order.
@@ -1028,7 +1028,7 @@ pub fn read_visible_index(
         Lookup::Found(index) => index,
         Lookup::NotFound(id) => return Ok(VisibleIndexRead::ThreadNotFound(id)),
         Lookup::ReadError(id) => return Ok(VisibleIndexRead::ReadError(id)),
-        Lookup::HandBack => return Ok(VisibleIndexRead::HandBack),
+        Lookup::Deferred => return Ok(VisibleIndexRead::Deferred),
     };
     let rows = index.visible.iter().map(|row| {
         let item = row.get("item").unwrap_or(&Value::Null);
@@ -1093,7 +1093,7 @@ fn read_whole_timeline_page(
         Lookup::Found(index) => index,
         Lookup::NotFound(id) => return Ok(Lookup::NotFound(id)),
         Lookup::ReadError(id) => return Ok(Lookup::ReadError(id)),
-        Lookup::HandBack => return Ok(Lookup::HandBack),
+        Lookup::Deferred => return Ok(Lookup::Deferred),
     };
     let visible = &index.visible;
     let attachment_owners: Option<HashSet<String>> = match &options.attachment_id {
@@ -1255,7 +1255,7 @@ mod tests {
                 "error": "ProjectionStoreReadError",
                 "threadId": thread_id,
             }),
-            TimelinePageRead::HandBack => Value::String("hand back".into()),
+            TimelinePageRead::Deferred => Value::String("hand back".into()),
         }
     }
 
@@ -1407,7 +1407,7 @@ mod tests {
         ] {
             assert_eq!(
                 get_timeline_page(&connection, "tl", &options).unwrap(),
-                TimelinePageRead::HandBack,
+                TimelinePageRead::Deferred,
                 "{options:?}"
             );
         }

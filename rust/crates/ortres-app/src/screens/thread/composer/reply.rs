@@ -7,7 +7,8 @@ use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use ortres_client::store::ThreadProjection;
 use ortres_shared::assistant_citations::{
-    AssistantCitation, assistant_citation_label, create_assistant_text_selector,
+    ASSISTANT_CITATION_MAX_TEXT_LENGTH, AssistantCitation, assistant_citation_label,
+    create_assistant_text_selector, serialize_assistant_citation,
 };
 use ortres_shared::composer_context_legacy::upgrade_legacy_context_message::sanitize_composer_context_label;
 use ortres_shared::composer_context_references::to_kind_scoped_composer_context_id;
@@ -33,6 +34,52 @@ pub struct Response<'a> {
     pub text: &'a str,
 }
 
+fn citation_for(
+    response: &Response,
+    start: usize,
+    end: usize,
+    selected: Option<&str>,
+) -> Option<AssistantCitation> {
+    let mut selector = create_assistant_text_selector(response.text, start, end)?;
+    if let Some(selected) = selected.map(str::trim).filter(|text| !text.is_empty()) {
+        selector.text = selected.to_owned();
+    }
+    if selector.text.encode_utf16().count() > ASSISTANT_CITATION_MAX_TEXT_LENGTH {
+        return None;
+    }
+    Some(AssistantCitation {
+        version: 1,
+        environment_id: response.environment_id.to_owned(),
+        thread_id: response.thread_id.to_owned(),
+        message_id: response.message_id.to_owned(),
+        text: selector.text,
+        comment: None,
+        start: selector.start as u64,
+        end: selector.end as u64,
+        prefix: selector.prefix,
+        suffix: selector.suffix,
+    })
+}
+
+/// The citation of a range of the response, in UTF-16 units.
+pub fn citation_for_range(
+    response: &Response,
+    start: usize,
+    end: usize,
+) -> Option<AssistantCitation> {
+    citation_for(response, start, end, None)
+}
+
+/// The citation of a selection, named by the text the reader selected.
+pub fn citation_for_selection(
+    response: &Response,
+    start: usize,
+    end: usize,
+    selected: &str,
+) -> Option<AssistantCitation> {
+    citation_for(response, start, end, Some(selected))
+}
+
 /// `None` for a response without words.
 pub fn record(response: &Response) -> Option<Value> {
     let text = response.text;
@@ -44,9 +91,9 @@ pub fn record(response: &Response) -> Option<Value> {
     if end > 0 && (0xd800..=0xdbff).contains(units.get(end - 1)?) && end < units.len() {
         end -= 1;
     }
-    let selector = create_assistant_text_selector(text, start, end)?;
+    let citation = citation_for_range(response, start, end)?;
     let mut units = 0;
-    let head: String = selector
+    let head: String = citation
         .text
         .chars()
         .take_while(|letter| {
@@ -54,18 +101,6 @@ pub fn record(response: &Response) -> Option<Value> {
             units <= LABEL
         })
         .collect();
-    let citation = AssistantCitation {
-        version: 1,
-        environment_id: response.environment_id.to_owned(),
-        thread_id: response.thread_id.to_owned(),
-        message_id: response.message_id.to_owned(),
-        text: selector.text,
-        comment: None,
-        start: selector.start as u64,
-        end: selector.end as u64,
-        prefix: selector.prefix,
-        suffix: selector.suffix,
-    };
     Some(json!({
         "version": 1,
         "kind": "response",
@@ -235,6 +270,21 @@ impl Composer {
         cx.notify();
     }
 
+    /// Puts a citation of the selected response text in the message being written.
+    pub fn quote_citation(
+        &mut self,
+        citation: AssistantCitation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_box() != BoxId::Thread {
+            return;
+        }
+        let marker = serialize_assistant_citation(&citation);
+        self.insert(&format!("{marker} "), window, cx);
+        self.focus(window, cx);
+    }
+
     pub(super) fn reply_card(&self, record: &Value, cx: &mut Context<Self>) -> Banner {
         let citation: Option<AssistantCitation> =
             serde_json::from_value(record["citation"].clone()).ok();
@@ -296,6 +346,33 @@ mod tests {
         assert_eq!(record["contextId"], "response_m-1");
         assert_eq!(record["citation"]["text"].as_str().unwrap().len(), 300);
         assert!(record["label"].as_str().unwrap().starts_with("Done. See x"));
+    }
+
+    #[test]
+    fn a_selection_quotes_its_range_in_the_middle() {
+        let text = "First line. The important sentence is here. Last line.";
+        let quote = "important sentence";
+        let byte = text.find(quote).unwrap();
+        let start = text[..byte].encode_utf16().count();
+        let end = start + quote.encode_utf16().count();
+        let citation = citation_for_range(
+            &Response {
+                environment_id: "e",
+                thread_id: "t",
+                message_id: "m-1",
+                item_id: "i",
+                text,
+            },
+            start,
+            end,
+        )
+        .unwrap();
+        assert_eq!(citation.message_id, "m-1");
+        assert_eq!(citation.text, quote);
+        assert_eq!(citation.start, start as u64);
+        assert_eq!(citation.end, end as u64);
+        assert_eq!(citation.prefix, "First line. The ");
+        assert_eq!(citation.suffix, " is here. Last line.");
     }
 
     #[test]

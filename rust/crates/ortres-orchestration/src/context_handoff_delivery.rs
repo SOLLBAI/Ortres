@@ -576,7 +576,8 @@ mod tests {
     }
 
     async fn records_omitted_recovery_coverage(native: bool) {
-        let oversized = message("item:oversized", "user", &"x".repeat(20_000));
+        let mut oversized = message("item:oversized", "assistant", &"x".repeat(20_000));
+        oversized["kind"] = json!("command_execution");
         let mut prepared = handoff();
         let mut all = messages();
         all.push(oversized);

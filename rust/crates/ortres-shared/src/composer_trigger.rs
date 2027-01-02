@@ -11,10 +11,13 @@ use crate::js_text::js_trim;
 static PULL_REQUEST: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?:^|\p{Ps})#([\p{L}\p{N}][\p{L}\p{N}_-]*)?$").ok());
 static CURRENCY_SYMBOL: LazyLock<Option<Regex>> = LazyLock::new(|| Regex::new(r"^\p{Sc}").ok());
-static CURRENCY_AMOUNT: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?[.,;:!?)]*$").ok());
+static CURRENCY_AMOUNT: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(r"^\.?[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?(?:[-–](?:\p{Sc})?(?:[0-9][0-9,._]*(?:[kKmMbBtT]|[eE][0-9]+)?)?)?[+%]?(?:/[A-Za-z]*)?[.,;:!?)]*$").ok()
+});
 static SLASH_COMMAND: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"^/[A-Za-z0-9_:-]+(?:\s|$)").ok());
+static COLON_SKILL: LazyLock<Option<Regex>> =
+    LazyLock::new(|| Regex::new(r"^:(?=[\p{L}\p{N}_-]|$)(\S*)$").ok());
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ComposerTriggerKind {
@@ -125,6 +128,10 @@ pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrig
             .then(|| trigger(ComposerTriggerKind::SlashCommand, query, range_start))
             .flatten();
     }
+    if let Some(found) = COLON_SKILL.as_ref().and_then(|regex| regex.captures(token)) {
+        let query = found.get(1).map_or("", |query| query.as_str());
+        return trigger(ComposerTriggerKind::Skill, query, range_start);
+    }
     let symbol = currency_symbol_len(token);
     if symbol.is_none()
         && !token.starts_with('@')
@@ -138,16 +145,63 @@ pub fn detect_composer_trigger(text: &str, cursor: usize) -> Option<ComposerTrig
     }
     if let Some(symbol) = symbol {
         let query = &token[symbol..];
-        // `$5` and `$10k` are money, not skills.
+        // `$5`, `$10k`, `$5-10`, `$5–$10`, `$1,000+` and `$20/month` are money, not skills;
+        // partial prices (`$5-`, `$20/`) match so the menu does not flash mid-typing.
         return (!is_match(&CURRENCY_AMOUNT, query))
             .then(|| trigger(ComposerTriggerKind::Skill, query, range_start))
             .flatten();
     }
-    trigger(
-        ComposerTriggerKind::Path,
-        token.strip_prefix('@')?,
-        range_start,
-    )
+    // A word-leading `(` opens the mention, as in `(@src`; the range begins at the `@`.
+    let (at_offset, query) = if let Some(query) = token.strip_prefix('@') {
+        (0, query)
+    } else if let Some(query) = token.strip_prefix("(@") {
+        // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
+        if query.matches(')').count() > query.matches('(').count() {
+            return None;
+        }
+        (1, query)
+    } else {
+        return None;
+    };
+    trigger(ComposerTriggerKind::Path, query, range_start + at_offset)
+}
+
+/// Keeps an active `@` path query open across spaces while `matches` says a suggestion matches it.
+pub fn continue_composer_trigger(
+    active: &ComposerTrigger,
+    text: &str,
+    cursor: usize,
+    matches: impl Fn(&str) -> bool,
+) -> Option<ComposerTrigger> {
+    if active.kind != ComposerTriggerKind::Path || cursor <= active.range_start {
+        return None;
+    }
+    let before = text.get(..cursor)?;
+    let active_text = format!("@{}", active.query);
+    let kept_end = active.range_end.min(cursor);
+    if kept_end < active.range_start
+        || before.get(active.range_start..kept_end)
+            != active_text.get(..kept_end - active.range_start)
+    {
+        return None;
+    }
+    let query = before.get(active.range_start + 1..)?;
+    if query.starts_with(is_whitespace)
+        || query
+            .chars()
+            .any(|ch| matches!(ch, '\n' | '\r' | '\t' | '\u{FFFC}' | '@'))
+    {
+        return None;
+    }
+    if !matches(query) {
+        return None;
+    }
+    Some(ComposerTrigger {
+        kind: ComposerTriggerKind::Path,
+        query: query.to_owned(),
+        range_start: active.range_start,
+        range_end: cursor,
+    })
 }
 
 /// `isSlashCommand`, for a message without attachments.
@@ -203,6 +257,34 @@ mod tests {
         assert_eq!(found("mail a@b.c"), None);
         assert_eq!(found("@src done"), None);
         assert_eq!(detect_composer_trigger("@src done", 3).unwrap().query, "sr");
+    }
+
+    #[test]
+    fn opens_a_path_trigger_after_an_opening_parenthesis() {
+        use ComposerTriggerKind::Path;
+        for (text, query) in [
+            ("see (@src", "src"),
+            ("(@app/(home)/a.ts", "app/(home)/a.ts"),
+        ] {
+            let trigger = at_end(text).expect(text);
+            assert_eq!(
+                (
+                    trigger.kind,
+                    trigger.query,
+                    trigger.range_start,
+                    trigger.range_end
+                ),
+                (
+                    Path,
+                    query.to_owned(),
+                    text.find('@').expect("@"),
+                    text.len()
+                )
+            );
+        }
+        for text in ["(@src/app.ts)", "foo(@bar", "mail a@b.c"] {
+            assert_eq!(at_end(text), None, "{text}");
+        }
     }
 
     // TS: "keeps the path in %j out of the slash menu"
@@ -289,6 +371,23 @@ mod tests {
     }
 
     #[test]
+    fn detects_the_colon_skill_form_but_not_clock_times() {
+        use ComposerTriggerKind::Skill;
+        for (text, query) in [
+            (":", ""),
+            (":review", "review"),
+            ("Use :2fa", "2fa"),
+            ("Use :123", "123"),
+        ] {
+            let start = text.rfind(':').unwrap();
+            assert_eq!(found(text), Some((Skill, query.to_owned(), start)));
+        }
+        for text in ["time 12:30", "Looks :(", "http://example.com", "::"] {
+            assert_eq!(found(text), None, "{text}");
+        }
+    }
+
+    #[test]
     fn detects_skills_but_not_amounts() {
         use ComposerTriggerKind::Skill;
         for prefix in ["$", "€", "𑿝"] {
@@ -308,9 +407,59 @@ mod tests {
             "$1,000",
             "£2e6",
             "raise $10k.",
+            "$20/month",
+            "$20/",
+            "$5-10",
+            "$5-",
+            "$5–$10",
+            "$1,000+",
+            "$5-$10).",
         ] {
             assert_eq!(found(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn keeps_a_mention_open_across_spaces_while_a_name_matches() {
+        use ComposerTriggerKind::Path;
+        let active = |query: &str, range_end| ComposerTrigger {
+            kind: Path,
+            query: query.to_owned(),
+            range_start: 0,
+            range_end,
+        };
+        let files = |query: &str| {
+            "Foreign Subsidiaries Motion Video"
+                .to_lowercase()
+                .contains(&query.to_lowercase())
+        };
+        let previous = active("Foreign", 8);
+        let continued = |text: &str| continue_composer_trigger(&previous, text, text.len(), files);
+        assert_eq!(
+            continued("@Foreign S"),
+            Some(ComposerTrigger {
+                kind: Path,
+                query: "Foreign S".to_owned(),
+                range_start: 0,
+                range_end: 10,
+            })
+        );
+        assert_eq!(
+            continued("@Foreign Subsidiaries"),
+            Some(ComposerTrigger {
+                kind: Path,
+                query: "Foreign Subsidiaries".to_owned(),
+                range_start: 0,
+                range_end: 21,
+            })
+        );
+        assert_eq!(continued("@Foreign notes"), None);
+        assert_eq!(continued("@Foreign\nSubsidiaries"), None);
+        assert_eq!(continued("@Foreign @Subsidiaries"), None);
+        assert_eq!(continued("@ Foreign"), None);
+
+        let continued = continue_composer_trigger(&active("Foreign ", 9), "@Foreign S", 10, files);
+        assert_eq!(continued.unwrap().query, "Foreign S");
     }
 
     #[test]

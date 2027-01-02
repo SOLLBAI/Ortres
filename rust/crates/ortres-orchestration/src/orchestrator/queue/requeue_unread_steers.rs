@@ -102,6 +102,7 @@ impl Orchestrator {
                 self.write_system_events(events, Vec::new())
                     .await
                     .map_err(projection_error(thread_id))?;
+                self.notify_dropped_steer_sender(thread_id, message).await?;
                 continue;
             }
             placed.push(self.place_steer(projection, item, run, message).await?);
@@ -109,6 +110,59 @@ impl Orchestrator {
         // Each requeue starts the queue once it commits, so earlier places go first.
         placed.sort_by_key(|steer| (steer.after_run_ordinal, number(steer.item, "ordinal")));
         Ok(placed)
+    }
+
+    /// Tells the thread that sent a steer that Stop ended the receiving run before it was read.
+    /// The id derives from the message, so a repeated reaction sends one notice.
+    async fn notify_dropped_steer_sender(&self, thread_id: &str, message: &Value) -> Dispatched {
+        let Some(sender_thread_id) = text(message, "senderThreadId") else {
+            return Ok(());
+        };
+        if sender_thread_id == thread_id {
+            return Ok(());
+        }
+        let sender = self
+            .projection_store
+            .get_thread_shell(sender_thread_id)
+            .await
+            .map_err(projection_error(thread_id))?;
+        let Some(sender) = sender else {
+            return Ok(());
+        };
+        if !sender["archivedAt"].is_null() || !sender["deletedAt"].is_null() {
+            return Ok(());
+        }
+        let message_id = required(message, "id");
+        let key = format!("{thread_id}:{message_id}");
+        let command = json!({
+            "type": "message.dispatch",
+            "commandId": format!("server:dropped-steer:{key}"),
+            "threadId": sender_thread_id,
+            "messageId": format!("message:dropped-steer:{key}"),
+            "text": format!(
+                "Your steer to thread {thread_id} may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send: \"{}\"",
+                text(message, "text").unwrap_or_default(),
+            ),
+            "notification": {
+                "source": {"kind": "system"},
+                "outcome": "unknown",
+                "summary": "Steer delivery not confirmed",
+            },
+            "attachments": [],
+            "dispatchMode": {"type": "queue_after_active"},
+            "createdBy": "agent",
+            "creationSource": "server",
+        });
+        if let Err(cause) = self.dispatch_with_receipt_effect(&command, &[], None).await {
+            tracing::warn!(
+                thread_id,
+                sender_thread_id,
+                message_id,
+                %cause,
+                "Failed to tell a sender its steer was dropped"
+            );
+        }
+        Ok(())
     }
 
     /// Where the queue takes the steer in. Its first steer effect recorded which runs were queued

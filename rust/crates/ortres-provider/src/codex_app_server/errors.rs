@@ -279,10 +279,15 @@ pub enum CodexAppServerError {
     },
     /// `CodexAppServerProcessExitedError`.
     #[error("Codex App Server process exited{}{}",
-        .code.map(|code| format!(" with code {code}")).unwrap_or_default(),
+        match (.signal.as_deref(), .code) {
+            (Some(signal), _) => format!(" after signal {signal}"),
+            (None, Some(code)) => format!(" with code {code}"),
+            (None, None) => String::new(),
+        },
         .stderr.as_deref().filter(|stderr| !stderr.is_empty()).map(|stderr| format!(": {stderr}")).unwrap_or_default())]
     ProcessExited {
         code: Option<i32>,
+        signal: Option<String>,
         pid: Option<u32>,
         stderr: Option<String>,
     },
@@ -403,6 +408,7 @@ mod tests {
         );
         let exited = |code, stderr: Option<&str>| CodexAppServerError::ProcessExited {
             code,
+            signal: None,
             pid: Some(1),
             stderr: stderr.map(str::to_owned),
         };

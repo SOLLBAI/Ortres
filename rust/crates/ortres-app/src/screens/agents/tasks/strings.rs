@@ -92,3 +92,13 @@ pub const QUEUED: &str = "Queued";
 pub const COMPLETED: &str = "Completed";
 pub const NO_TASKS: &str = "No tasks yet";
 pub const NO_TASKS_DETAIL: &str = "Start the conversation to create work for its agents.";
+
+pub const OPEN_DETAILS: &str = "Open task details for {title}";
+pub const CLOSE_DETAILS: &str = "Close task details";
+pub const OPEN_ISSUE: &str = "Open issue #{number}";
+pub const OPEN_SESSION: &str = "Open agent session";
+pub const TASK_DETAILS: &str = "Task details";
+pub const NUMBERED_CARD: &str = "Card #{number}";
+pub const TASK_DESCRIPTION: &str = "Task description";
+pub const NO_DESCRIPTION: &str = "No task description";
+pub const BRANCH: &str = "Branch";

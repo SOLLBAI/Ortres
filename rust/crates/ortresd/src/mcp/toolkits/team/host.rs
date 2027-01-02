@@ -68,7 +68,12 @@ impl ThreadAccessReads for ServerTeamHost {
 impl TeamHost for ServerTeamHost {
     fn get_workspace<'a>(&'a self, project_id: &'a str) -> BoxFuture<'a, Result<Value, Stop>> {
         async move {
-            let reader = self.services.tables.reader().await.ok_or(Stop::ToNode)?;
+            let reader = self
+                .services
+                .tables
+                .reader()
+                .await
+                .ok_or(Stop::DeferredTool)?;
             let payload = json!({ "projectId": project_id });
             reader
                 .read(|connection| crate::team_workspace::answer(connection, &payload))
@@ -87,7 +92,7 @@ impl TeamHost for ServerTeamHost {
         async move {
             let tables = &self.services.tables;
             // Nothing is written yet, so a database that is Node's to write sends the call there.
-            (tables.ensure_owned(Caller::Client).await).map_err(|_| Stop::ToNode)?;
+            (tables.ensure_owned(Caller::Client).await).map_err(|_| Stop::DeferredTool)?;
             // The tool made its own check of the running members.
             let mut payload = json!({
                 "projectId": project_id,
@@ -97,7 +102,8 @@ impl TeamHost for ServerTeamHost {
             if let Some(revision) = revision {
                 payload["revision"] = json!(revision);
             }
-            let write = WorkspaceWrite::read("save", &payload, Source::Node).ok_or(Stop::ToNode)?;
+            let write =
+                WorkspaceWrite::read("save", &payload, Source::Node).ok_or(Stop::DeferredTool)?;
             team_workspace_service::write(tables, &self.node, Caller::Client, write)
                 .await
                 .map(drop)

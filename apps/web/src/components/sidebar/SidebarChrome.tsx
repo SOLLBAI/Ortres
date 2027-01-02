@@ -18,7 +18,7 @@ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-route
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../../keybindings";
 import type { HistoryDirection } from "../../navigationHistory";
-import { primaryServerKeybindingsAtom } from "../../state/server";
+import { primaryServerConfigAtom, primaryServerKeybindingsAtom } from "../../state/server";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useEnvironmentStageLabel } from "../SidebarStageBackdrop";
 import { resolveEnvironmentStagePill } from "../../branding.logic";
@@ -411,9 +411,24 @@ export function MobileNavigationMenu() {
   );
 }
 
+function SidebarHostLoadWarning() {
+  const config = useAtomValue(primaryServerConfigAtom);
+  const warning = config?.hostLoad?.warning;
+  if (!warning) return null;
+  return (
+    <div
+      role="status"
+      className="flex min-h-7 w-full shrink-0 items-center gap-2 rounded-lg bg-warning/12 px-2 py-1.5 text-2xs leading-4 font-medium text-warning"
+    >
+      <span className="min-w-0 wrap-break-word">{warning.message}</span>
+    </div>
+  );
+}
+
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
+      <SidebarHostLoadWarning />
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
       <SidebarUtilityMenu />

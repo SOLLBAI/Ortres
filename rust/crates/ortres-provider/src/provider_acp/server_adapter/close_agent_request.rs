@@ -1056,8 +1056,14 @@ mod tests {
                     |_: Value, _: Option<String>| -> futures::future::BoxFuture<'static, _> {
                         Box::pin(std::future::ready(Ok(Value::Null)))
                     };
+                let read_file = |_: Value,
+                                 _: Option<String>,
+                                 _: Vec<String>|
+                 -> futures::future::BoxFuture<'static, _> {
+                    Box::pin(std::future::ready(Ok(Value::Null)))
+                };
                 flavor.client_file_system = Some(AcpClientFileSystem {
-                    read_text_file: Arc::new(file),
+                    read_text_file: Arc::new(read_file),
                     write_text_file: Some(Arc::new(file)),
                 });
             },

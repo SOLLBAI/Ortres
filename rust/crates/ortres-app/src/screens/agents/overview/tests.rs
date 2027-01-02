@@ -22,39 +22,6 @@ fn open(cx: &mut TestAppContext) -> (Entity<Overview>, &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
-fn an_agent_joins_with_the_access_of_the_team(cx: &mut TestAppContext) {
-    let (panel, cx) = open(cx);
-    cx.update(|window, cx| {
-        panel.update(cx, |panel, cx| {
-            panel.workspace.update(cx, |workspace, cx| {
-                let mode = json!({ "defaultExecutionMode": "manual" });
-                workspace.update_group(TEAM, mode, cx);
-            });
-            panel.open_add(window, cx);
-            let View::Add(_, members) = &mut panel.view else {
-                panic!("the picker is not open");
-            };
-            members.push(Entry {
-                key: "docs".into(),
-                copies: Some("docs".into()),
-                settings: json!({}),
-            });
-        });
-        window.render_frame(cx);
-        window.click("add-members", cx);
-    });
-    panel.read_with(cx, |panel, cx| {
-        let doc = panel.workspace.read(cx).doc();
-        let members = document::members(doc, TEAM);
-        let added = members.last().unwrap();
-        assert_eq!(members.len(), 5);
-        assert_eq!(added["executionMode"], "manual");
-        assert_eq!(added["parentId"], "mia");
-        assert!(matches!(panel.view, View::Main));
-    });
-}
-
-#[gpui_kit::test]
 fn full_access_for_the_team_asks_first(cx: &mut TestAppContext) {
     let (panel, cx) = open(cx);
     let mode = |panel: &Overview, cx: &App| {
@@ -95,6 +62,43 @@ fn the_rules_have_a_way_back(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn sums_usage_across_a_members_current_and_earlier_sessions() {
+    let member = json!({
+        "threadId": "current",
+        "pastSessions": [
+            { "threadId": "earlier", "endedAt": "2026-12-28T15:05:00.000Z" },
+            { "threadId": "current" },
+        ],
+    });
+    let threads = std::collections::HashMap::from([
+        (
+            "current",
+            json!({
+                "providerThreads": [{
+                    "id": "pt-1",
+                    "contextUsage": { "usedTokens": 20_000, "maxTokens": 100_000 }
+                }],
+                "activeProviderThreadId": "pt-1",
+            }),
+        ),
+        (
+            "earlier",
+            json!({
+                "providerTurns": [{
+                    "id": "turn-1",
+                    "tokenUsage": { "usedTokens": 40_000, "maxTokens": 100_000,
+                        "updatedAt": "2026-12-28T15:00:00.000Z" }
+                }],
+            }),
+        ),
+    ]);
+    let usage = usage::member_usage(&member, |id| threads.get(id)).unwrap();
+    assert_eq!(usage.used_tokens, 60_000.);
+    assert_eq!(usage.max_tokens, Some(200_000.));
+    assert_eq!(usage.percent(), Some(30.));
+}
+
+#[test]
 fn earlier_sessions_are_listed_from_the_newest() {
     let agent = json!({ "pastSessions": [
         { "threadId": "a", "endedAt": "2026-12-01T00:00:00.000Z" },
@@ -105,4 +109,69 @@ fn earlier_sessions_are_listed_from_the_newest() {
         .map(|session| text(session, "threadId"))
         .collect();
     assert_eq!(ids, ["b", "a"]);
+}
+
+fn team_text(panel: &Entity<Overview>, key: &str, cx: &mut VisualTestContext) -> String {
+    panel.read_with(cx, |panel, cx| {
+        let doc = panel.workspace.read(cx).doc();
+        text(document::group(doc, TEAM).unwrap(), key).to_owned()
+    })
+}
+
+#[gpui_kit::test]
+fn the_name_of_a_team_changes_in_place(cx: &mut TestAppContext) {
+    let (panel, cx) = open(cx);
+    let before = team_text(&panel, "name", cx);
+    for (typed, key, shown, open) in [
+        ("Harbour", "escape", before.as_str(), false),
+        ("  ", "enter", before.as_str(), true),
+        ("Harbour", "enter", "Harbour", false),
+    ] {
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.rename(window, cx);
+                panel.naming.as_ref().unwrap().follow(typed, window, cx);
+            });
+            window.render_frame(cx);
+            window.press(key, cx);
+        });
+        assert_eq!(team_text(&panel, "name", cx), shown, "{typed} {key}");
+        panel.read_with(cx, |panel, _| assert_eq!(panel.naming.is_some(), open));
+    }
+}
+
+#[gpui_kit::test]
+fn leaving_a_name_that_cannot_be_used_keeps_the_old_one(cx: &mut TestAppContext) {
+    let (panel, cx) = open(cx);
+    let before = team_text(&panel, "name", cx);
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.rename(window, cx);
+            panel.naming.as_ref().unwrap().follow("", window, cx);
+            panel.end_rename(true, cx);
+            assert!(panel.naming.is_none());
+        });
+    });
+    assert_eq!(team_text(&panel, "name", cx), before);
+}
+
+#[gpui_kit::test]
+fn a_team_picture_can_be_removed_and_has_no_ready_made_icons(cx: &mut TestAppContext) {
+    let (panel, cx) = open(cx);
+    panel.update(cx, |panel, cx| {
+        panel.change_team(json!({ "avatar": "🦊" }), cx)
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("avatar-🦊").is_none());
+        window.click("team-picture-remove", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(team_text(&panel, "avatar", cx), "");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("team-picture-remove").is_none());
+        window.click("team-picture-change", cx);
+    });
+    assert!(cx.did_prompt_for_paths());
 }

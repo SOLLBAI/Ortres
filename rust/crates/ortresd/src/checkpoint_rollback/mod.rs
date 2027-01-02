@@ -194,7 +194,7 @@ impl Drop for HalfMade {
 fn failed(failure: GitFailure, operation: &str, command: &str, cwd: &str) -> RunExecutionCause {
     RunExecutionCause(match failure {
         GitFailure::Error(error) => error,
-        GitFailure::HandBack => {
+        GitFailure::Deferred => {
             let detail = "Git could not be started, or the project's folder or t3.json is written in a way this server does not read.";
             plain_error(operation, command, cwd, detail)
         }

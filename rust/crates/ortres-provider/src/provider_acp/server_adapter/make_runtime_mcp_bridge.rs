@@ -659,6 +659,7 @@ impl AcpSession {
             state.active_interaction_mode = None;
             state.prompt_instruction_states.clear();
             state.prompt_runtime_instructions.clear();
+            state.restored_instruction_sessions.clear();
             state.delivered_app_context.clear();
             state.compaction_markers.clear();
             state.completed_compaction_ids.clear();

@@ -11,6 +11,7 @@ use ortres_store::shell_snapshot::ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION;
 
 pub const EVENT_LOG_PRUNED_THROUGH: &str = "event-log-pruned-through";
 pub const EVENT_LOG_PRUNE_MARK: &str = "event-log-prune-mark";
+pub const LEGACY_RECEIPTS_THROUGH: &str = "legacy-receipts-through";
 pub const RETAINED_EVENT_HISTORY_MS: i64 = 24 * 60 * 60 * 1_000;
 pub const PAGE_SIZE: i64 = 50;
 pub const REFERENCE_SCAN_WINDOW: i64 = 1_000;
@@ -124,6 +125,17 @@ fn write_metadata(
     Ok(())
 }
 
+/// Reads `$.promptSequence` only when the payload is valid JSON; a malformed payload aborts the
+/// whole statement in SQLite.
+fn prompt_sequence(column: &str) -> String {
+    format!(
+        "CASE WHEN json_valid({column}) THEN
+           CASE WHEN json_type({column}, '$.promptSequence') = 'integer'
+             THEN json_extract({column}, '$.promptSequence') END
+         END"
+    )
+}
+
 /// `readPromptReferences`.
 fn read_prompt_references(
     connection: &Connection,
@@ -133,19 +145,35 @@ fn read_prompt_references(
 ) -> rusqlite::Result<HashSet<i64>> {
     let mut referenced = HashSet::new();
     let mut cursor = after_sequence;
+    let prompt_sequence_sql = prompt_sequence("payload_json");
     while cursor < through_sequence {
         let window_end = (cursor + REFERENCE_SCAN_WINDOW).min(through_sequence);
-        let mut statement = connection.prepare(
-            "SELECT json_extract(payload_json, '$.promptSequence') AS prompt_sequence
-             FROM orchestration_events
-             WHERE sequence > ?1
-               AND sequence <= ?2
-               AND event_type IN ('subagent.updated', 'turn-item.updated')
-               AND json_type(payload_json, '$.promptSequence') = 'integer'",
-        )?;
-        let rows = statement.query_map(params![cursor, window_end], |row| row.get::<_, i64>(0))?;
+        let mut statement = connection.prepare(&format!(
+            "SELECT sequence, prompt_sequence, damaged FROM (
+               SELECT sequence,
+                 {prompt_sequence_sql} AS prompt_sequence,
+                 NOT json_valid(payload_json) AS damaged
+               FROM orchestration_events
+               WHERE sequence > ?1
+                 AND sequence <= ?2
+                 AND event_type IN ('subagent.updated', 'turn-item.updated')
+             )
+             WHERE prompt_sequence IS NOT NULL OR damaged = 1",
+        ))?;
+        let rows = statement.query_map(params![cursor, window_end], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
         for row in rows {
-            referenced.insert(row?);
+            let (sequence, prompt_sequence, damaged) = row?;
+            if damaged == 1 {
+                tracing::warn!(sequence, "Skipping an event with an invalid JSON payload");
+            } else if let Some(prompt_sequence) = prompt_sequence {
+                referenced.insert(prompt_sequence);
+            }
         }
         cursor = window_end;
         between_pages();
@@ -157,6 +185,7 @@ fn read_prompt_references(
 struct PruneRow {
     sequence: i64,
     prunable: i64,
+    damaged: i64,
 }
 
 /// `pruneEvents`.
@@ -168,8 +197,9 @@ fn prune_events(
 ) -> rusqlite::Result<i64> {
     let mut referenced = read_prompt_references(connection, through_sequence, head, between_pages)?;
     {
-        let mut statement = connection.prepare(
-            "SELECT json_extract(event.payload_json, '$.promptSequence') AS prompt_sequence
+        let prompt_sequence_sql = prompt_sequence("event.payload_json");
+        let mut statement = connection.prepare(&format!(
+            "SELECT {prompt_sequence_sql} AS prompt_sequence
              FROM (
                SELECT MAX(sequence) AS sequence FROM orchestration_events
                GROUP BY aggregate_kind, stream_id
@@ -177,8 +207,8 @@ fn prune_events(
              JOIN orchestration_events AS event ON event.sequence = heads.sequence
              WHERE heads.sequence <= ?1
                AND event.event_type IN ('subagent.updated', 'turn-item.updated')
-               AND json_type(event.payload_json, '$.promptSequence') = 'integer'",
-        )?;
+               AND {prompt_sequence_sql} IS NOT NULL",
+        ))?;
         let rows = statement.query_map(params![through_sequence], |row| row.get::<_, i64>(0))?;
         for row in rows {
             referenced.insert(row?);
@@ -195,16 +225,19 @@ fn prune_events(
                    event.sequence,
                    CASE
                      WHEN event.application_event_version = 1 THEN 0
+                     WHEN NOT json_valid(event.payload_json) THEN 0
                      WHEN event.event_type = 'thread.created' THEN 0
                      WHEN event.event_type = 'run.updated'
-                       AND json_extract(event.payload_json, '$.status') = 'running' THEN 0
+                       AND (CASE WHEN json_valid(event.payload_json)
+                         THEN json_extract(event.payload_json, '$.status') END) = 'running' THEN 0
                      WHEN event.sequence = (
                        SELECT MAX(newer.sequence) FROM orchestration_events AS newer
                        WHERE newer.aggregate_kind = event.aggregate_kind
                          AND newer.stream_id = event.stream_id
                      ) THEN 0
                      ELSE 1
-                   END AS prunable
+                   END AS prunable,
+                   NOT json_valid(event.payload_json) AS damaged
                  FROM orchestration_events AS event
                  WHERE event.sequence > ?1
                    AND event.sequence <= ?2
@@ -216,6 +249,7 @@ fn prune_events(
                     Ok(PruneRow {
                         sequence: row.get(0)?,
                         prunable: row.get(1)?,
+                        damaged: row.get(2)?,
                     })
                 })?;
             let mut collected = Vec::new();
@@ -224,6 +258,12 @@ fn prune_events(
             }
             collected
         };
+        for row in rows.iter().filter(|row| row.damaged == 1) {
+            tracing::warn!(
+                sequence = row.sequence,
+                "Skipping an event with an invalid JSON payload"
+            );
+        }
         let candidates: Vec<i64> = rows
             .iter()
             .filter(|row| row.prunable == 1)
@@ -233,18 +273,18 @@ fn prune_events(
             // It reads before it writes, and another process may write in between.
             let transaction =
                 Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+            let prompt_sequence_sql = prompt_sequence("payload_json");
             let appended: Vec<(i64, Option<i64>)> = {
-                let mut statement = transaction.prepare(
+                let mut statement = transaction.prepare(&format!(
                     "SELECT
                        sequence,
                        CASE
                          WHEN event_type IN ('subagent.updated', 'turn-item.updated')
-                           AND json_type(payload_json, '$.promptSequence') = 'integer'
-                         THEN json_extract(payload_json, '$.promptSequence')
+                         THEN {prompt_sequence_sql}
                        END AS prompt_sequence
                      FROM orchestration_events
                      WHERE sequence > ?1",
-                )?;
+                ))?;
                 let mapped = statement.query_map(params![references_through], |row| {
                     Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
                 })?;
@@ -294,7 +334,7 @@ fn prune_imported_legacy_history(
     through_sequence: i64,
     through_receipt_row_id: i64,
     between_pages: &mut dyn FnMut(),
-) -> rusqlite::Result<(i64, i64)> {
+) -> rusqlite::Result<(i64, i64, i64)> {
     let mut deleted_event_count = 0i64;
     let mut deleted_receipt_count = 0i64;
     let mut cursor = 0i64;
@@ -344,13 +384,16 @@ fn prune_imported_legacy_history(
         }
         cursor = rows.last().map(|(sequence, _)| *sequence).unwrap_or(cursor);
     }
+    // Only the v2 migration made legacy receipts, so every later receipt has a higher rowid.
+    let mut legacy_receipts_through = 0i64;
     let mut cursor = 0i64;
     loop {
-        let rows: Vec<(i64, String, i64)> = {
+        let rows: Vec<(i64, String, i64, i64)> = {
             let mut statement = connection.prepare(
                 "SELECT
                    receipt.rowid AS row_id,
                    receipt.command_id,
+                   receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AS legacy,
                    receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AND EXISTS (
                      SELECT 1 FROM orchestration_v2_legacy_imports AS legacy_import
                      WHERE legacy_import.thread_id = receipt.aggregate_id
@@ -367,6 +410,7 @@ fn prune_imported_legacy_history(
                         row.get::<_, i64>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
                     ))
                 })?;
             let mut collected = Vec::new();
@@ -377,9 +421,14 @@ fn prune_imported_legacy_history(
         };
         let obsolete: Vec<String> = rows
             .iter()
-            .filter(|(_, _, imported)| *imported == 1)
-            .map(|(_, command_id, _)| command_id.clone())
+            .filter(|(_, _, _, imported)| *imported == 1)
+            .map(|(_, command_id, _, _)| command_id.clone())
             .collect();
+        for (row_id, _, legacy, imported) in &rows {
+            if *legacy == 1 && *imported == 0 {
+                legacy_receipts_through = *row_id;
+            }
+        }
         if !obsolete.is_empty() {
             let placeholders = vec!["?"; obsolete.len()].join(", ");
             let sql = format!(
@@ -392,9 +441,16 @@ fn prune_imported_legacy_history(
         if (rows.len() as i64) < PAGE_SIZE {
             break;
         }
-        cursor = rows.last().map(|(row_id, _, _)| *row_id).unwrap_or(cursor);
+        cursor = rows
+            .last()
+            .map(|(row_id, _, _, _)| *row_id)
+            .unwrap_or(cursor);
     }
-    Ok((deleted_event_count, deleted_receipt_count))
+    Ok((
+        deleted_event_count,
+        deleted_receipt_count,
+        legacy_receipts_through,
+    ))
 }
 
 /// `layer` binds the maintenance service to the SQL connection.
@@ -421,11 +477,15 @@ impl<'a> ProjectionMaintenanceV2<'a> {
                     "SELECT projection_name, last_sequence, updated_at
                      FROM orchestration_v2_projection_metadata
                      WHERE projection_name IN (
-                       'thread-projections', ?1, ?2
+                       'thread-projections', ?1, ?2, ?3
                      )",
                 )?;
                 let mapped = statement.query_map(
-                    params![EVENT_LOG_PRUNE_MARK, EVENT_LOG_PRUNED_THROUGH],
+                    params![
+                        EVENT_LOG_PRUNE_MARK,
+                        EVENT_LOG_PRUNED_THROUGH,
+                        LEGACY_RECEIPTS_THROUGH
+                    ],
                     |row| {
                         Ok(MetadataRow {
                             projection_name: row.get(0)?,
@@ -477,13 +537,23 @@ impl<'a> ProjectionMaintenanceV2<'a> {
                 write_metadata(connection, EVENT_LOG_PRUNE_MARK, head, now)?;
             }
 
-            let (legacy_events, legacy_receipts) = prune_imported_legacy_history(
-                connection,
-                head,
-                through_receipt_row_id,
-                between_pages,
-            )?;
+            let legacy_receipts_through =
+                read(LEGACY_RECEIPTS_THROUGH).map(|row| row.last_sequence);
+            let receipt_bound = match legacy_receipts_through {
+                Some(mark) => through_receipt_row_id.min(mark),
+                None => through_receipt_row_id,
+            };
+            let (legacy_events, legacy_receipts, scanned_legacy_through) =
+                prune_imported_legacy_history(connection, head, receipt_bound, between_pages)?;
             deleted_event_count += legacy_events;
+            if legacy_receipts_through != Some(scanned_legacy_through) {
+                write_metadata(
+                    connection,
+                    LEGACY_RECEIPTS_THROUGH,
+                    scanned_legacy_through,
+                    now,
+                )?;
+            }
 
             let freelist_count: i64 =
                 connection.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
@@ -722,6 +792,108 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_damaged_event_and_prunes_the_rest() {
+        for (recent, damaged_type) in [
+            (false, "turn-item.updated"),
+            (true, "turn-item.updated"),
+            (true, "subagent.updated"),
+            (true, "run.updated"),
+        ] {
+            let label = format!("recent={recent} {damaged_type}");
+            let connection = connection();
+            insert_event(&connection, "event:thread", "t1", "thread.created", "{}", 2);
+            insert_event(
+                &connection,
+                "event:anchor",
+                "t1",
+                "subagent.updated",
+                "{}",
+                2,
+            );
+            insert_event(
+                &connection,
+                "event:item:0",
+                "t1",
+                "turn-item.updated",
+                "{}",
+                2,
+            );
+            if !recent {
+                insert_event(&connection, "event:damaged", "t1", damaged_type, "", 2);
+            }
+            insert_event(
+                &connection,
+                "event:item:1",
+                "t1",
+                "turn-item.updated",
+                "{}",
+                2,
+            );
+            insert_event(
+                &connection,
+                "event:run-running",
+                "t1",
+                "run.updated",
+                "{\"status\":\"running\"}",
+                2,
+            );
+            let head: i64 = connection
+                .query_row(
+                    "SELECT MAX(sequence) FROM orchestration_events",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            set_projection_metadata(&connection, "thread-projections", head, 0).unwrap();
+            let maintenance = layer(&connection);
+            let mut noop = || {};
+            let first = maintenance.prune_event_store(&mut noop).unwrap();
+            assert_eq!(first.deleted_event_count, 0, "{label}");
+
+            age_mark(&connection);
+            let anchor_sequence: i64 = connection
+                .query_row(
+                    "SELECT sequence FROM orchestration_events WHERE event_id = 'event:anchor'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if recent {
+                insert_event(&connection, "event:damaged", "t1", damaged_type, "", 2);
+            }
+            insert_event(
+                &connection,
+                "event:borrower",
+                "t1",
+                "turn-item.updated",
+                &format!("{{\"promptSequence\":{anchor_sequence}}}"),
+                2,
+            );
+            insert_event(
+                &connection,
+                "event:item:2",
+                "t1",
+                "turn-item.updated",
+                "{}",
+                2,
+            );
+
+            let second = maintenance.prune_event_store(&mut noop).unwrap();
+            assert_eq!(second.deleted_event_count, 2, "{label}");
+            let mut expected = vec!["event:thread", "event:anchor"];
+            if !recent {
+                expected.push("event:damaged");
+            }
+            expected.push("event:run-running");
+            if recent {
+                expected.push("event:damaged");
+            }
+            expected.extend(["event:borrower", "event:item:2"]);
+            assert_eq!(remaining_ids(&connection, "t1"), expected, "{label}");
+        }
+    }
+
+    #[test]
     fn keeps_the_anchor_a_retained_stream_head_borrows_from() {
         let connection = connection();
         insert_event(&connection, "event:thread", "t2", "thread.created", "{}", 2);
@@ -861,5 +1033,91 @@ mod tests {
         assert_eq!(result.deleted_receipt_count, 1);
         assert!(!remaining_ids(&connection, "legacy-1").contains(&"event:legacy-1".to_owned()));
         assert!(remaining_ids(&connection, "legacy-2").contains(&"event:legacy-2".to_owned()));
+    }
+
+    #[test]
+    fn does_not_reread_receipts_an_earlier_pass_found_nothing_to_prune_in() {
+        let connection = connection();
+        for index in 1..=120 {
+            connection
+                .execute(
+                    "INSERT INTO orchestration_command_receipts (
+                       command_id, command_type, aggregate_kind, aggregate_id
+                     ) VALUES (?1, 'thread.turn.start', 'thread', 'thread')",
+                    params![format!("command-{index}")],
+                )
+                .unwrap();
+        }
+        set_projection_metadata(&connection, "thread-projections", 0, 0).unwrap();
+        let maintenance = layer(&connection);
+        let mut first_pages = 0;
+        maintenance
+            .prune_event_store(&mut || first_pages += 1)
+            .unwrap();
+        assert_eq!(first_pages, 3);
+        let mut second_pages = 0;
+        maintenance
+            .prune_event_store(&mut || second_pages += 1)
+            .unwrap();
+        assert_eq!(second_pages, 1);
+        let receipt_count: i64 = connection
+            .query_row(
+                "SELECT COUNT(*) FROM orchestration_command_receipts",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(receipt_count, 120);
+    }
+
+    #[test]
+    fn prunes_a_legacy_receipt_when_its_thread_is_imported_after_an_earlier_pass() {
+        let connection = connection();
+        connection
+            .execute(
+                "INSERT INTO orchestration_v2_legacy_imports (thread_id, transcript_imported_at) VALUES ('legacy-1', NULL)",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO orchestration_command_receipts (
+                   command_id, command_type, aggregate_kind, aggregate_id
+                 ) VALUES ('command:legacy', 'legacy', 'thread', 'legacy-1')",
+                [],
+            )
+            .unwrap();
+        set_projection_metadata(&connection, "thread-projections", 0, 0).unwrap();
+        let maintenance = layer(&connection);
+        let mut noop = || {};
+        let first = maintenance.prune_event_store(&mut noop).unwrap();
+        assert_eq!(first.deleted_receipt_count, 0);
+
+        connection
+            .execute(
+                "INSERT INTO orchestration_command_receipts (
+                   command_id, command_type, aggregate_kind, aggregate_id
+                 ) VALUES ('command:later', 'thread.turn.start', 'thread', 'thread')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute(
+                "UPDATE orchestration_v2_legacy_imports SET transcript_imported_at = '2026-01-01T00:00:00.000Z' WHERE thread_id = 'legacy-1'",
+                [],
+            )
+            .unwrap();
+        let second = maintenance.prune_event_store(&mut noop).unwrap();
+        assert_eq!(second.deleted_receipt_count, 1);
+        let remaining: Vec<String> = {
+            let mut statement = connection
+                .prepare("SELECT command_id FROM orchestration_command_receipts ORDER BY rowid")
+                .unwrap();
+            let rows = statement
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap();
+            rows.map(|row| row.unwrap()).collect()
+        };
+        assert_eq!(remaining, vec!["command:later".to_owned()]);
     }
 }

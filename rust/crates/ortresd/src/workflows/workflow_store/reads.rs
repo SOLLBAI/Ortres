@@ -20,6 +20,10 @@ pub struct RunsWhere {
     pub kind: Option<String>,
     /// Runs tagged with this.
     pub tag: Option<String>,
+    /// Only runs listed after this run, by id.
+    pub before: Option<String>,
+    /// At most this many. Defaults to 500.
+    pub limit: Option<i64>,
 }
 
 impl WorkflowStore {
@@ -209,12 +213,13 @@ impl WorkflowStore {
     pub async fn running_threads(&self, run_id: &str) -> rusqlite::Result<Vec<RunningThread>> {
         self.select(
             "
-        SELECT thread_id, environment_id, turn_id FROM workflow_steps
+        SELECT name, thread_id, environment_id, turn_id FROM workflow_steps
         WHERE run_id = ? AND status = 'running' AND thread_id IS NOT NULL
       ",
             bind![run_id],
             |row| {
                 Ok(RunningThread {
+                    name: row.get("name")?,
                     thread_id: row.get("thread_id")?,
                     environment: row.get("environment_id")?,
                     turn_id: row.get("turn_id")?,
@@ -436,17 +441,56 @@ impl WorkflowStore {
             );
             given.push(kind);
         }
+        if let Some(before) = &filter.before {
+            clauses.push(
+                "(r.started_at, r.rowid) < (
+                  SELECT b.started_at, b.rowid FROM workflow_runs b WHERE b.run_id = ?
+                )",
+            );
+            given.push(before);
+        }
         let where_clause = match clauses.as_slice() {
             [] => "1=1".to_owned(),
             [clause] => (*clause).to_owned(),
             several => format!("({})", several.join(" AND ")),
         };
+        let limit = filter.limit.unwrap_or(500).clamp(1, 500);
+        if filter.status.is_none() && filter.tag.is_some() && filter.limit.is_none() {
+            // Skipped runs are counted apart, as in the unfiltered list, so a trigger that skips
+            // most of what it brings cannot push the runs that did something out of a tag's list.
+            return self
+                .select(
+                    &format!(
+                        "
+        WITH matching AS (
+          SELECT {SUMMARY_COLUMNS}, r.rowid AS _rowid FROM workflow_runs r
+          WHERE {where_clause}
+        )
+        SELECT {SUMMARY_COLUMNS} FROM (
+          SELECT {SUMMARY_COLUMNS} FROM matching
+          WHERE NOT (status = 'skipped' AND parent_run_id IS NULL)
+          ORDER BY started_at DESC, _rowid DESC LIMIT 500
+        )
+        UNION ALL
+        SELECT {SUMMARY_COLUMNS} FROM (
+          SELECT {SUMMARY_COLUMNS} FROM matching
+          WHERE status = 'skipped' AND parent_run_id IS NULL
+          ORDER BY started_at DESC, _rowid DESC LIMIT 500
+        )
+        ORDER BY started_at DESC
+      "
+                    ),
+                    &given,
+                    RunSummaryRow::read,
+                )
+                .await;
+        }
         self.select(
             &format!(
                 "
         SELECT {SUMMARY_COLUMNS} FROM workflow_runs r
         WHERE {where_clause}
-        ORDER BY started_at DESC, rowid DESC LIMIT 500
+        ORDER BY started_at DESC, rowid DESC LIMIT {limit}
       "
             ),
             &given,
@@ -455,27 +499,17 @@ impl WorkflowStore {
         .await
     }
 
-    pub async fn runs(&self, status: Option<&str>) -> rusqlite::Result<Vec<RunSummaryRow>> {
+    /// Unfinished runs are always listed, however many newer runs there are.
+    async fn unfinished_where(&self, status: Option<&str>) -> rusqlite::Result<Vec<RunSummaryRow>> {
         match status {
-            // Skipped runs are counted apart, so a trigger that skips most of what it brings does
-            // not push the runs that did something out of the list.
             None => {
                 self.select(
                     &format!(
                         "
-              SELECT {SUMMARY_COLUMNS} FROM (
-                SELECT {SUMMARY_COLUMNS} FROM workflow_runs
-                WHERE NOT (status = 'skipped' AND parent_run_id IS NULL)
-                ORDER BY started_at DESC LIMIT 500
-              )
-              UNION ALL
-              SELECT {SUMMARY_COLUMNS} FROM (
-                SELECT {SUMMARY_COLUMNS} FROM workflow_runs
-                WHERE status = 'skipped' AND parent_run_id IS NULL
-                ORDER BY started_at DESC LIMIT 500
-              )
-              ORDER BY started_at DESC
-            "
+          SELECT {SUMMARY_COLUMNS} FROM workflow_runs
+          WHERE ended_at IS NULL AND NOT (status = 'skipped' AND parent_run_id IS NULL)
+          ORDER BY started_at DESC, rowid DESC
+        "
                     ),
                     &[],
                     RunSummaryRow::read,
@@ -486,14 +520,82 @@ impl WorkflowStore {
                 self.select(
                     &format!(
                         "
-              SELECT {SUMMARY_COLUMNS} FROM workflow_runs WHERE status = ?
-              ORDER BY started_at DESC LIMIT 500
-            "
+          SELECT {SUMMARY_COLUMNS} FROM workflow_runs
+          WHERE ended_at IS NULL AND status = ?
+          ORDER BY started_at DESC, rowid DESC
+        "
                     ),
                     bind![status],
                     RunSummaryRow::read,
                 )
                 .await
+            }
+        }
+    }
+
+    async fn recent_ended(&self, status: Option<&str>) -> rusqlite::Result<Vec<RunSummaryRow>> {
+        match status {
+            None => {
+                self.select(
+                    &format!(
+                        "
+          SELECT {SUMMARY_COLUMNS} FROM workflow_runs
+          WHERE ended_at IS NOT NULL AND NOT (status = 'skipped' AND parent_run_id IS NULL)
+          ORDER BY started_at DESC, rowid DESC LIMIT 500
+        "
+                    ),
+                    &[],
+                    RunSummaryRow::read,
+                )
+                .await
+            }
+            Some(status) => {
+                self.select(
+                    &format!(
+                        "
+          SELECT {SUMMARY_COLUMNS} FROM workflow_runs
+          WHERE ended_at IS NOT NULL AND status = ?
+          ORDER BY started_at DESC, rowid DESC LIMIT 500
+        "
+                    ),
+                    bind![status],
+                    RunSummaryRow::read,
+                )
+                .await
+            }
+        }
+    }
+
+    pub async fn runs(&self, status: Option<&str>) -> rusqlite::Result<Vec<RunSummaryRow>> {
+        match status {
+            // Skipped runs are counted apart, so a trigger that skips most of what it brings does
+            // not push the runs that did something out of the list.
+            None => {
+                let mut listed = self.unfinished_where(None).await?;
+                listed.extend(self.recent_ended(None).await?);
+                listed.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+                let skipped = self
+                    .select(
+                        &format!(
+                            "
+              SELECT {SUMMARY_COLUMNS} FROM workflow_runs
+              WHERE status = 'skipped' AND parent_run_id IS NULL
+              ORDER BY started_at DESC, rowid DESC LIMIT 500
+            "
+                        ),
+                        &[],
+                        RunSummaryRow::read,
+                    )
+                    .await?;
+                listed.extend(skipped);
+                listed.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+                Ok(listed)
+            }
+            Some(status) => {
+                let mut listed = self.unfinished_where(Some(status)).await?;
+                listed.extend(self.recent_ended(Some(status)).await?);
+                listed.sort_by(|a, b| b.started_at.cmp(&a.started_at));
+                Ok(listed)
             }
         }
     }

@@ -4867,6 +4867,69 @@
           "prompt": {
             "type": "string"
           },
+          "target": {
+            "type": "object",
+            "properties": {
+              "providerInstanceId": {
+                "type": "string"
+              },
+              "driverKind": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              },
+              "options": {
+                "description": "Ids vary by provider; see `orchestrator_capabilities`. Given values override inherited. [] or {} clears.",
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "value": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "boolean"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "value"
+                      ]
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    }
+                  }
+                ]
+              },
+              "environmentId": {
+                "type": "string"
+              },
+              "projectId": {
+                "type": "string"
+              }
+            }
+          },
           "schedule": {
             "type": "object",
             "properties": {
@@ -8726,7 +8789,7 @@
     },
     {
       "name": "t3_thread_organize",
-      "description": "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
+      "description": "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`. Settling or archiving this thread applies at turn end. A failed turn or queued message leaves it active.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -9727,12 +9790,16 @@
     {
       "name": "t3_thread_send_attachments",
       "enabledWhen": "hiddenFromTeamMembers",
-      "description": "Send uploaded attachments as a new message to a thread. No retry key. Target modes cannot exceed yours. Success does not mean the provider read them or finished.",
+      "description": "Send attachments within your mode limits. Retry with the same `clientRequestId`. Success: T3 accepted it.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "threadId": {
             "type": "string"
+          },
+          "clientRequestId": {
+            "type": "string",
+            "description": "Reuse it to retry the same call. A new call gets a new key."
           },
           "message": {
             "type": "string",
@@ -9894,6 +9961,10 @@
           },
           "generateTitle": {
             "type": "boolean"
+          },
+          "notifyOnCompletion": {
+            "type": "boolean",
+            "description": "Wake you once when its first run ends, only to act on its result. Best effort."
           },
           "modelSelection": {
             "type": "object",

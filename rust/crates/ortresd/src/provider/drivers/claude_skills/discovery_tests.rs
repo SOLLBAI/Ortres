@@ -244,6 +244,66 @@ fn discovers_enabled_plugin_skills_with_manifest_names_and_ignores_skill_overrid
 }
 
 #[test]
+fn loads_only_the_skills_a_non_strict_marketplace_entry_declares() {
+    let fixture = Fixture::new();
+    let config_dir = fixture.join(&["claude-home"]);
+    let marketplace = fixture.join(&["marketplace"]);
+    let marketplace_json = json!({
+        "name": "shared-root",
+        "plugins": [
+            { "name": "collection-a", "source": "./", "strict": false, "skills": ["./skills/skill-one"] },
+            { "name": "collection-b", "source": "./", "strict": false, "skills": ["./skills/skill-two"] },
+        ],
+    });
+    let installs: Vec<PathBuf> = ["collection-a", "collection-b"]
+        .iter()
+        .map(|name| {
+            join(
+                &config_dir,
+                &["plugins", "cache", "shared-root", name, "abc123"],
+            )
+        })
+        .collect();
+    for root in [&marketplace].into_iter().chain(&installs) {
+        write_skill(&root.join("skills"), "skill-one", "# One");
+        write_skill(&root.join("skills"), "skill-two", "# Two");
+        write(
+            &join(root, &[".claude-plugin", "marketplace.json"]),
+            &marketplace_json.to_string(),
+        );
+    }
+    write_json(
+        &join(&config_dir, &["plugins", "known_marketplaces.json"]),
+        &json!({
+            "shared-root": {
+                "source": { "source": "directory", "path": path_string(&marketplace) },
+                "installLocation": path_string(&marketplace),
+            },
+        }),
+    );
+    write_json(
+        &join(&config_dir, &["plugins", "installed_plugins.json"]),
+        &json!({
+            "version": 2,
+            "plugins": {
+                "collection-a@shared-root": [{ "scope": "user", "installPath": path_string(&installs[0]) }],
+                "collection-b@shared-root": [{ "scope": "user", "installPath": path_string(&installs[1]) }],
+            },
+        }),
+    );
+    write(
+        &config_dir.join("settings.json"),
+        r#"{"enabledPlugins":{"collection-a@shared-root":true,"collection-b@shared-root":true}}"#,
+    );
+
+    let skills = fixture.discover(&config_dir, None);
+    assert_eq!(
+        names(&skills),
+        ["collection-a:skill-one", "collection-b:skill-two"]
+    );
+}
+
+#[test]
 fn merges_plugin_enablement_and_selects_installs_in_native_registry_order() {
     let fixture = Fixture::new();
     let config_dir = fixture.join(&["claude-home"]);
@@ -937,6 +997,77 @@ fn discovers_user_and_project_skills_with_frontmatter_metadata() {
                 Some("Deploy the app."),
             ),
         ]
+    );
+}
+
+#[test]
+fn discovers_skills_from_the_settings_launch_argument_file_with_claude_precedence() {
+    let fixture = Fixture::new();
+    let config_dir = fixture.join(&["claude-home"]);
+    let plugin = join(&config_dir, &["plugins", "cache", "shop", "work", "1.0.0"]);
+    write_skill(&plugin.join("skills"), "deploy", "# Deploy");
+    write_json(
+        &join(&config_dir, &["plugins", "installed_plugins.json"]),
+        &json!({ "plugins": {
+            "work@shop": [{ "scope": "user", "installPath": path_string(&plugin) }],
+        } }),
+    );
+    let settings_path = fixture.join(&["work-settings.json"]);
+    write(&settings_path, r#"{"enabledPlugins":{"work@shop":true}}"#);
+    let launch_args = format!("--settings '{}'", path_string(&settings_path));
+    assert_eq!(
+        names(&fixture.discover_with(&config_dir, Some(&launch_args), None, &[])),
+        ["work:deploy"]
+    );
+
+    // --settings outranks the project's local file and yields to managed policy.
+    let workspace = fixture.join(&["workspace"]);
+    write(
+        &join(&workspace, &[".claude", "settings.local.json"]),
+        r#"{"enabledPlugins":{"work@shop":false}}"#,
+    );
+    assert_eq!(
+        names(&fixture.discover_with(&config_dir, Some(&launch_args), Some(&workspace), &[])),
+        ["work:deploy"]
+    );
+    let program_files = fixture.join(&["ProgramFiles"]);
+    write(
+        &join(&program_files, &["ClaudeCode", "managed-settings.json"]),
+        r#"{"enabledPlugins":{"work@shop":false}}"#,
+    );
+    let program_files = path_string(&program_files);
+    let environment = [("ProgramFiles", program_files.as_str())];
+    assert_eq!(
+        fixture.discover_with(
+            &config_dir,
+            Some(&launch_args),
+            Some(&workspace),
+            &environment
+        ),
+        []
+    );
+}
+
+#[test]
+fn applies_skill_overrides_from_inline_settings_launch_argument() {
+    let fixture = Fixture::new();
+    let config_dir = fixture.join(&["claude-home"]);
+    write_skill(&config_dir.join("skills"), "review", "# Review");
+    let settings_path = fixture.join(&["work-settings.json"]);
+    write(&settings_path, r#"{"skillOverrides":{"review":"off"}}"#);
+    let launch_args = format!("--settings '{}'", path_string(&settings_path));
+    assert_eq!(
+        enablement(&fixture.discover_with(&config_dir, Some(&launch_args), None, &[])),
+        [("review", false)]
+    );
+    assert_eq!(
+        enablement(&fixture.discover_with(
+            &config_dir,
+            Some("--settings '{\"skillOverrides\":{\"review\":\"on\"}}'"),
+            None,
+            &[]
+        )),
+        [("review", true)]
     );
 }
 

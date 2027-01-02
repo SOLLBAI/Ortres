@@ -447,6 +447,27 @@ async fn runs_claude_instance_probes_in_the_server_state_dir_not_the_server_cwd(
     assert_eq!(snapshot["auth"]["status"], "authenticated");
 }
 
+#[tokio::test]
+async fn snapshot_offers_auto_only_when_claude_settings_allow_it() {
+    let allowed = Fixture::new();
+    let claude = allowed.create(&[]).await;
+    let snapshot = refresh(&claude).await;
+    assert_eq!(snapshot.get("supportedRuntimeModes"), None);
+
+    let disabled = Fixture::new();
+    std::fs::write(
+        disabled.home("settings.json"),
+        r#"{ "disableAutoMode": "disable" }"#,
+    )
+    .unwrap();
+    let claude = disabled.create(&[]).await;
+    let snapshot = refresh(&claude).await;
+    assert_eq!(
+        snapshot["supportedRuntimeModes"],
+        json!(["approval-required", "auto-accept-edits", "full-access"])
+    );
+}
+
 // apps/server/src/provider/ProviderInstanceRegistry.test.ts:430, its Claude half. The CLI is
 // in-process, so the folder named under the home never has to exist.
 #[tokio::test]

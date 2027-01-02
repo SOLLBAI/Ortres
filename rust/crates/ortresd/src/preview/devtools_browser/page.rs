@@ -21,7 +21,7 @@ use super::script;
 use super::{CLOSED, TABLES, js_error, lock, next_id, prefixed, started};
 use crate::preview::server_browser::{
     BrowserContext, BrowserPage, Dialog, Download, FileChooserListener, Frame, NavigationOptions,
-    PageConsoleMessage, PageEvent, PageListener, Size,
+    PageConsoleMessage, PageEvent, PageListener, SharedError, Size,
 };
 use crate::preview::server_browser_page::{self, Error, Locator};
 
@@ -82,6 +82,36 @@ impl Page {
     pub(super) fn of(page: &dyn BrowserPage) -> Result<Arc<Self>, Error> {
         let known = lock(&PAGES).get(&page.page_id()).and_then(Weak::upgrade);
         known.ok_or_else(|| js_error(CLOSED))
+    }
+
+    pub(super) fn dialogs(&self) -> watch::Receiver<u64> {
+        self.dialogs_opened.subscribe()
+    }
+
+    pub(super) fn open_dialog(&self) -> Option<(String, String)> {
+        let state = lock(&self.state);
+        let dialog = state.dialogs.last()?;
+        Some((dialog.kind.clone(), dialog.message.clone()))
+    }
+
+    /// Ends an operation that a dialog interrupts, naming the dialog for the reader.
+    pub(super) fn dialog_error(&self) -> SharedError {
+        let message = match self.open_dialog() {
+            Some((kind, message)) if !message.is_empty() => format!(
+                "A browser dialog is pending: {kind} \"{message}\". Read preview_status and use preview_dialog first."
+            ),
+            Some((kind, _)) => format!(
+                "A browser dialog is pending: {kind}. Read preview_status and use preview_dialog first."
+            ),
+            None => {
+                "A browser dialog is pending. Read preview_status and use preview_dialog first."
+                    .to_owned()
+            }
+        };
+        Arc::new(crate::preview::session_control::BrowserControlInterrupted {
+            message,
+            reason: "dialogPending".to_owned(),
+        })
     }
 
     /// Runs on the reading task, so nothing the target sends is missed.

@@ -278,7 +278,7 @@ fn patch(
     draft: &SelectionDraft<Candidate>,
 ) -> Option<serde_json::Value> {
     Some(match kind {
-        PickerKind::Labels => json!({ "labels": detail.labels_after(draft)? }),
-        PickerKind::Assignees => json!({ "assignees": detail.assignees_after(draft)? }),
+        PickerKind::Labels => detail.labels_update(draft)?,
+        PickerKind::Assignees => detail.assignees_update(draft)?,
     })
 }

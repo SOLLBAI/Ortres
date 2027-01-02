@@ -14,7 +14,7 @@ use super::to_changed_files::{
 use super::{
     GitLabDiffRefs, GitLabLabel, GitLabMergeRequestDetail, GitLabMergeRequestListItem,
     RawDiffRefs, RawDiffRefsEnvelope, RawDiscussion, RawMergeRequest, RawProjectMergeSettings,
-    RawTriggerJob, RawUser, RawViewer, to_actor,
+    RawTriggerJob, RawUser, RawViewer, merge_blocker, to_actor,
 };
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json_decode_json_result::js_trim;
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json_pull_request_actor::{
@@ -69,6 +69,12 @@ pub fn decode_merge_request_detail_json(
     decode::<RawMergeRequest>(raw).map(|raw| to_detail(&raw))
 }
 
+/// `decodeMergeBlockerJson`: why GitLab refuses the merge, when its detailed status says.
+pub fn decode_merge_blocker_json(raw: &str) -> Result<Option<String>, DecodeFailure> {
+    decode::<RawMergeRequest>(raw)
+        .map(|raw| merge_blocker(text(&raw.detailed_merge_status)).map(str::to_owned))
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct GitLabTriggerJobChecks {
     pub checks: Vec<PullRequestCheck>,
@@ -90,18 +96,17 @@ pub fn decode_trigger_job_checks_json(raw: &str) -> Result<GitLabTriggerJobCheck
         };
         let status = to_pipeline_status(text(&downstream.status));
         // The same reading as `manual`: GitLab was told this failure does not fail the pipeline.
-        let status =
-            if status == PullRequestCheckStatus::Failure && job.allow_failure == Some(Some(true)) {
-                PullRequestCheckStatus::Neutral
-            } else {
-                status
-            };
+        let status = super::to_changed_files::with_allowed_failure(
+            status,
+            job.allow_failure == Some(Some(true)),
+        );
         checks.push(PullRequestCheck {
             name,
             status,
             description: Some("Downstream pipeline".to_string()),
             url: trimmed(text(&downstream.web_url)),
             required: None,
+            native_id: None,
             placeholder: None,
         });
     }
@@ -246,6 +251,8 @@ pub fn decode_project_merge_capabilities_json(
             Some("always" | "default_on" | "default_off")
         ),
         fast_forward: None,
+        merge_trains_enabled: (settings.merge_trains_enabled.flatten() == Some(true))
+            .then_some(true),
     })
 }
 
@@ -647,6 +654,8 @@ mod tests {
     fn reads_an_allowed_downstream_failure_as_neutral() {
         let raw = json!([
             { "name": "e2e", "allow_failure": true, "downstream_pipeline": { "status": "failed" } },
+            { "name": "flaky", "allow_failure": true, "downstream_pipeline": { "status": "canceled" } },
+            { "name": "must", "allow_failure": false, "downstream_pipeline": { "status": "canceled" } },
             { "name": "deploy", "allow_failure": false,
               "downstream_pipeline": { "status": "running" } },
             { "name": 7 },
@@ -658,8 +667,16 @@ mod tests {
             .iter()
             .map(|c| (c.name.as_str(), c.status.as_str()))
             .collect();
-        assert_eq!(rows, [("e2e", "neutral"), ("deploy", "pending")]);
-        assert_eq!(result.raw_count, 3);
+        assert_eq!(
+            rows,
+            [
+                ("e2e", "neutral"),
+                ("flaky", "neutral"),
+                ("must", "cancelled"),
+                ("deploy", "pending")
+            ]
+        );
+        assert_eq!(result.raw_count, 5);
     }
 
     #[test]
@@ -684,5 +701,40 @@ mod tests {
         assert_eq!(decoded.raw_count, 4);
         let issues = decode_reference_candidates_json(&raw, "issue").unwrap();
         assert_eq!(issues.items[0].reference, "#5");
+    }
+
+    #[test]
+    fn decodes_why_gitlab_refuses_a_merge_from_its_detailed_status() {
+        let blocker = |status: &str| {
+            let raw = entry_json(json!({ "detailed_merge_status": status })).to_string();
+            decode_merge_blocker_json(&raw).unwrap()
+        };
+        assert_eq!(
+            blocker("discussions_not_resolved").as_deref(),
+            Some("all threads must be resolved first")
+        );
+        assert_eq!(
+            blocker(" DRAFT_STATUS ").as_deref(),
+            Some("this merge request is a draft")
+        );
+        assert_eq!(
+            blocker("not_approved").as_deref(),
+            Some("this merge request needs approval first")
+        );
+        assert_eq!(
+            blocker("need_rebase").as_deref(),
+            Some("this merge request must be rebased first")
+        );
+        assert_eq!(blocker("mergeable"), None);
+        assert_eq!(blocker("not_a_gitlab_status"), None);
+        assert_eq!(
+            detail(json!({ "detailed_merge_status": "discussions_not_resolved" }))
+                .unresolved_threads_block_merge,
+            Some(true)
+        );
+        assert_eq!(
+            detail(json!({ "detailed_merge_status": "mergeable" })).unresolved_threads_block_merge,
+            None
+        );
     }
 }

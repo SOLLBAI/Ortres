@@ -97,6 +97,97 @@ fn a_shell_can_read_the_scripts() {
     }
 }
 
+const FAKE_LAUNCH_RUNNER: &str = r#"#!/bin/sh
+set -eu
+case "$1" in
+  --version) printf 't3 v1.2.3\n' ;;
+  __ssh-helper)
+    case "$2" in
+      pick-port) printf '40123\n' ;;
+      home-owned) exit 1 ;;
+      runtime-port) cat "$HOME/runtime-info" 2>/dev/null || true ;;
+      update-remaining) ;;
+      keep-server) exit 1 ;;
+      wait-ready)
+        if [ -f "$HOME/serve-exits" ]; then exit 2; fi
+        if [ -s "$HOME/ready-failures" ]; then
+          left="$(cat "$HOME/ready-failures")"
+          if [ "$left" -gt 0 ]; then
+            printf '%s\n' "$((left - 1))" >"$HOME/ready-failures"
+            exit 2
+          fi
+        fi
+        exit 0
+        ;;
+    esac
+    ;;
+  serve)
+    printf 'server log line\n'
+    if [ -f "$HOME/serve-exits" ]; then exit 3; fi
+    printf '%s 40123\n' "$$" >"$HOME/runtime-info"
+    sleep 5
+    ;;
+esac
+"#;
+
+#[cfg(unix)]
+#[test]
+fn a_slow_starting_server_is_not_killed_by_the_launch_script() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("ready-failures"), "75\n").unwrap();
+    let script = scripts::launch(FAKE_LAUNCH_RUNNER);
+    let output = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .arg("sh")
+        .arg("test-state")
+        .env("HOME", home.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("still starting"),
+        "{output:?}"
+    );
+    let pid: i32 = std::fs::read_to_string(home.path().join(".t3/ssh-launch/test-state/pid"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    // The test's server is still alive after the launch answers.
+    assert!(
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .unwrap()
+            .success()
+    );
+    let _ = std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_server_that_exits_is_reported_with_its_log() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(home.path().join("serve-exits"), "1").unwrap();
+    let script = scripts::launch(FAKE_LAUNCH_RUNNER);
+    let output = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(&script)
+        .arg("sh")
+        .arg("test-state")
+        .env("HOME", home.path())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("server log line"),
+        "{output:?}"
+    );
+}
+
 #[tokio::test]
 async fn the_server_is_launched_from_the_login_shell() {
     let noisy = "Welcome {user}\n{\"remotePort\":3774,\"serverKind\":\"managed\"}\n";

@@ -200,6 +200,15 @@ async fn answers_what_node_was_recorded_to_answer() {
         }
         let exit = renamed(&case["exit"], &names);
         let expected = match exit.get("err") {
+            Some(cause) if name == "folder.remove.dirty" => {
+                let checkout = format!("{}/api", names[0].1);
+                let mut error = cause["reasons"][0]["error"].clone();
+                error["detail"] = json!(format!(
+                    "Kept {checkout} ({}).",
+                    crate::git_worktree_remove::modified_detail(&checkout)
+                ));
+                Err(Failure::Fail(error))
+            }
             Some(cause) => Err(Failure::Fail(cause["reasons"][0]["error"].clone())),
             None => Ok(Some(exit.get("ok").cloned().unwrap_or_default())),
         };
@@ -302,7 +311,17 @@ async fn an_addition_waits_for_nodes_lease_and_is_nodes_without_it() {
     let vcs = vcs_state();
     answer_as_node(&vcs, |_, _| refused_by_node());
     let refused = add_task_folder_repository(&vcs, &world.service, input()).await;
-    assert_eq!(refused, Err(hand_back_because(HandBack::Lease)));
+    assert_eq!(
+        refused,
+        Err(Failure::Fail(
+            TaskFolderError {
+                operation: "add-repository".to_owned(),
+                detail: "Another action is still using this. Try again when it is done.".to_owned(),
+                cause: None,
+            }
+            .to_json()
+        ))
+    );
     assert!(is_link(&link));
     assert_eq!(world.worktree_count(&web), 1);
     let repositories = |folder: Option<TaskFolder>| folder.unwrap().repositories.len();

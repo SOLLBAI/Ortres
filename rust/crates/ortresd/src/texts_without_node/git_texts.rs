@@ -125,7 +125,26 @@ impl Writing {
             let parsed = run("GitVcsDriver.resolveRemoteTrackingCommit", &args).await;
             Some(js_trim(&parsed.ok()?.stdout).to_owned())
         };
-        commit.await.unwrap_or_else(|| base.to_owned())
+        if let Some(commit) = commit.await {
+            return commit;
+        }
+        // A tag with the same name wins over a short branch name in Git, so pin a local branch.
+        let local = format!("refs/heads/{base}");
+        let commit = format!("{local}^{{commit}}");
+        let args = ["rev-parse", "--verify", commit.as_str()];
+        let parsed = self
+            .git
+            .run(GitRun::new(
+                "GitVcsDriver.resolveLocalBaseCommit",
+                cwd,
+                args.iter().map(|arg| (*arg).to_owned()).collect(),
+            ))
+            .await;
+        if parsed.is_ok_and(|parsed| !js_trim(&parsed.stdout).is_empty()) {
+            local
+        } else {
+            base.to_owned()
+        }
     }
 
     async fn range(

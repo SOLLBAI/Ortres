@@ -77,6 +77,7 @@ fn is_field_valid(method: &str, key: &str, value: &Value) -> bool {
                 "labels" if listing => (20, 200),
                 "labels" => (50, MAX_TEXT),
                 "assignees" => (25, MAX_TEXT),
+                "removedNames" => (1_000, MAX_TEXT),
                 "excludeProjectIds" => (1_000, MAX_TEXT),
                 "additionalScopes" => (250, MAX_TEXT),
                 _ => return false,
@@ -93,6 +94,30 @@ fn is_field_valid(method: &str, key: &str, value: &Value) -> bool {
                     && field
                         .as_str()
                         .is_some_and(|text| is_trimmed(text) && length(text) <= MAX_TEXT)
+            } else if key == "labelChanges" {
+                match name.as_str() {
+                    "add" => is_field_valid(method, "labels", field),
+                    "remove" => is_field_valid(method, "removedNames", field),
+                    _ => false,
+                }
+            } else if key == "assigneeChanges" {
+                match name.as_str() {
+                    "add" => field.as_array().is_some_and(|items| {
+                        items.len() <= 25
+                            && items.iter().all(|item| {
+                                item.as_object().is_some_and(|person| {
+                                    person.len() == 2
+                                        && ["id", "login"].iter().all(|field| {
+                                            person.get(*field).and_then(Value::as_str).is_some_and(
+                                                |text| is_trimmed(text) && length(text) <= MAX_TEXT,
+                                            )
+                                        })
+                                })
+                            })
+                    }),
+                    "remove" => is_field_valid(method, "removedNames", field),
+                    _ => false,
+                }
             } else {
                 is_field_valid(method, name, field)
             }

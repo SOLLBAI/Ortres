@@ -229,6 +229,37 @@ fn names(snapshot: &Value, field: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn expands_a_tilde_in_the_pi_binary_path() {
+    let machine = default_machine();
+    let input = ProviderDriverCreateInput {
+        instance_id: INSTANCE.to_owned(),
+        display_name: Some("My Pi".to_owned()),
+        accent_color: None,
+        environment: Vec::new(),
+        enabled: true,
+        config: PiSettings {
+            binary_path: "~/bin/pi".to_owned(),
+            ..PiSettings::default()
+        },
+        inference_server_id: None,
+    };
+    let (_instance, snapshot) = create_pi_provider_instance(PI_FLAVOR, input, machine.env.clone())
+        .await
+        .expect("instance");
+    snapshot.refresh().await;
+    let expected = ortres_paths::expand_home_path("~/bin/pi", &machine.env.adapter.home);
+    assert!(
+        machine
+            .resolved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .any(|command| command == &expected),
+        "{expected}"
+    );
+}
+
+#[tokio::test]
 async fn keeps_each_workspaces_skills_and_commands_separate_from_the_machine_catalog() {
     let machine = default_machine();
     let (first_cwd, second_cwd) = (machine.path("first"), machine.path("second"));

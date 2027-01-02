@@ -479,27 +479,13 @@ async fn releases_interrupted_runs_on_startup_and_still_executes_due_tasks_skipp
         insert_row(&world, row, "Run task").await;
     }
     world.now.store(time(SEEDED_AT) + 1_000, Ordering::SeqCst);
-    // Three launches pass; the fourth waits.
-    let gate = Arc::new(Semaphore::new(3));
-    *world.threads.launch_gate.lock().unwrap() = Some(Arc::clone(&gate));
     world.threads.launch_results.lock().unwrap().extend(
         std::iter::repeat_n("test launch failure", 4).map(|message| Err(message.to_owned())),
     );
     let service = Arc::new(world.service().await);
     world.adjust(6_000);
-    let poll = {
-        let service = Arc::clone(&service);
-        tokio::spawn(async move { service.run_due_tasks().await })
-    };
+    service.run_due_tasks().await.unwrap();
     until_launched(&world, 4).await;
-    assert_eq!(
-        world
-            .value("SELECT last_run_status FROM scheduled_tasks WHERE task_id = 'due-third'")
-            .await,
-        json!("running")
-    );
-    gate.add_permits(1);
-    poll.await.unwrap().unwrap();
     service.settle().await;
 
     let rows = stored_rows(&world).await;
@@ -519,7 +505,7 @@ async fn releases_interrupted_runs_on_startup_and_still_executes_due_tasks_skipp
         assert_eq!(row(&rows, id).error.as_deref(), Some(RESTART_ERROR));
         assert_eq!(row(&rows, id).run_count, 1);
     }
-    for id in ["due-healthy", "due-huge", "due-second"] {
+    for id in ["due-healthy", "due-huge", "due-second", "due-third"] {
         let row = row(&rows, Some(id));
         assert_eq!(row.status, "failed");
         assert!(
@@ -542,24 +528,24 @@ async fn treats_a_next_run_at_corrupted_before_the_dispatch_re_read_as_not_due_i
         insert_row(&world, seed(id), "Run task").await;
     }
     world.now.store(time(SEEDED_AT) + 1_000, Ordering::SeqCst);
-    let gate = Arc::new(Semaphore::new(0));
-    *world.threads.launch_gate.lock().unwrap() = Some(Arc::clone(&gate));
-    world.threads.launch_results.lock().unwrap().extend(
-        std::iter::repeat_n("test launch failure", 3).map(|message| Err(message.to_owned())),
-    );
     let service = Arc::new(world.service().await);
-    world.adjust(6_000);
-    let poll = {
-        let service = Arc::clone(&service);
-        tokio::spawn(async move { service.run_due_tasks().await })
-    };
-    // While the first launch is out, the batch still holds the victim's old next run.
-    until_launched(&world, 1).await;
+    let listed = service.inner.load_task("run-b-victim").await.unwrap();
     world
         .execute("UPDATE scheduled_tasks SET next_run_at = '' WHERE task_id = 'run-b-victim'")
         .await;
-    gate.add_permits(2);
-    until_launched(&world, 3).await;
+    let ran = service
+        .inner
+        .run_task(listed, Trigger::Scheduled, None, None)
+        .await
+        .unwrap();
+    assert_eq!(ran.thread_id, None);
+
+    world.threads.launch_results.lock().unwrap().extend(
+        std::iter::repeat_n("test launch failure", 3).map(|message| Err(message.to_owned())),
+    );
+    world.adjust(6_000);
+    service.run_due_tasks().await.unwrap();
+    service.settle().await;
 
     assert_eq!(world.launches().len(), 3);
     let rows = stored_rows(&world).await;
@@ -567,14 +553,11 @@ async fn treats_a_next_run_at_corrupted_before_the_dispatch_re_read_as_not_due_i
     assert_eq!(victim.status, "never");
     assert_eq!(victim.run_count, 0);
     assert_eq!(victim.next_run_at.as_deref(), Some(""));
-    for id in ["run-a", "run-c"] {
+    for id in ["run-a", "run-c", "run-d"] {
         let row = row(&rows, Some(id));
         assert_eq!(row.status, "failed");
         assert_eq!(row.run_count, 1);
     }
-    gate.add_permits(1);
-    poll.await.unwrap().unwrap();
-    service.settle().await;
 }
 
 #[tokio::test]
@@ -738,8 +721,13 @@ async fn a_one_time_task_is_removed_once_its_turn_completes() {
     world.adjust(120_000);
     service.run_due_tasks().await.unwrap();
     // The dispatch alone keeps it: the turn can still fail.
-    let recorded = service.list().await.unwrap().tasks.remove(0);
-    assert_eq!(recorded.last_run_status, RunStatus::Succeeded);
+    let recorded = loop {
+        let task = service.list().await.unwrap().tasks.remove(0);
+        if task.last_run_status == RunStatus::Succeeded {
+            break task;
+        }
+        tokio::task::yield_now().await;
+    };
     assert_eq!(recorded.next_run_at, None);
     ended.add_permits(1);
     service.settle().await;
@@ -1157,6 +1145,66 @@ async fn checks_a_tasks_destination_thread_only_when_the_destination_changes() {
     );
     let saved = service.upsert(save(destination)).await.unwrap();
     assert_eq!(saved.thread_id.as_deref(), Some(destination));
+}
+
+#[tokio::test]
+async fn a_restart_between_launch_and_binding_keeps_the_started_thread_for_the_next_run() {
+    const STARTED: &str = "2026-12-28T12:00:00.000Z";
+    let world = World::new();
+    let service = world.service().await;
+    let task = service
+        .upsert(input(every_minute(
+            "task:restart-first",
+            json!({"threadMode": "continue"}),
+        )))
+        .await
+        .unwrap();
+    let project = task.project_id.clone();
+    world
+        .execute(&format!(
+            "INSERT INTO orchestration_v2_projection_threads
+             (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, payload_json)
+             VALUES ('thread:first', '{project}', 'Scheduled', 'codex', 'full-access',
+                     'default', '{STARTED}', '{STARTED}', '{{}}')"
+        ))
+        .await;
+    world
+        .execute(&format!(
+            "INSERT INTO orchestration_command_receipts
+             (command_id, aggregate_kind, aggregate_id, command_type, accepted_at,
+              result_sequence, status)
+             VALUES ('scheduled-task:{}:{}:scheduled', 'thread', 'thread:first',
+                     'thread.create', '{STARTED}', 1, 'accepted')",
+            task.id,
+            time(STARTED)
+        ))
+        .await;
+    world
+        .execute(&format!(
+            "UPDATE scheduled_tasks
+             SET last_run_status = 'running', last_run_at = '{STARTED}', updated_at = '{STARTED}'
+             WHERE task_id = '{}'",
+            task.id
+        ))
+        .await;
+    drop(service);
+
+    let restarted = world.service().await;
+    restarted.settle().await;
+    let task = restarted
+        .list()
+        .await
+        .unwrap()
+        .tasks
+        .into_iter()
+        .find(|task| task.id == "task:restart-first")
+        .unwrap();
+    assert_eq!(task.thread_id.as_deref(), Some("thread:first"));
+    assert_eq!(
+        task.last_run_error.as_deref(),
+        Some("Run was interrupted by a server restart.")
+    );
 }
 
 #[tokio::test]

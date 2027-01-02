@@ -27,6 +27,7 @@ pub mod notifications;
 pub mod palette;
 pub mod placeholder;
 pub mod rail;
+pub mod recent;
 pub mod registry;
 #[cfg(test)]
 mod request_tests;
@@ -65,6 +66,7 @@ use crate::screens::thread::composer::state::kept_place;
 use crate::screens::thread::page::{Layout, ThreadEvent, ThreadPage, thread_of};
 use crate::screens::thread::{draft_id, voice};
 use crate::screens::usage::UsageScreen;
+use crate::theme::wordmark::Splash;
 use crate::theme::{Theme, wordmark};
 use crate::ui::{Button, ButtonSize, ButtonVariant, Empty, IconButton};
 
@@ -107,6 +109,7 @@ pub struct Shell {
     first_start: Option<Entity<sidebar::SidebarView>>,
     _appearance: Subscription,
     _own_server: Subscription,
+    splash: Option<Entity<Splash>>,
     _notifications: [Subscription; 2],
     /// Provider updates, at the foot of the sidebar.
     updates: Entity<updates::Updates>,
@@ -126,6 +129,9 @@ pub struct Shell {
     in_sheet: bool,
     /// The page under the sheet, while it is drawn.
     under: Option<Route>,
+    /// Threads and new-thread pages in visit order, and the open Ctrl+Tab switcher.
+    recent: recent::RecentThreads,
+    recent_switcher: Option<recent::Switcher>,
 }
 
 /// The shell of the window, for the screens inside it.
@@ -284,6 +290,36 @@ pub fn set_theme(theme: Theme, cx: &mut App) {
     });
 }
 
+/// Text a printable keystroke types, including the first key an input method hands over.
+fn typed_text(event: &KeyDownEvent) -> Option<String> {
+    let keys = &event.keystroke;
+    if keys.modifiers.control || keys.modifiers.alt || keys.modifiers.platform {
+        return None;
+    }
+    if let Some(text) = keys.key_char.as_deref()
+        && !text.is_empty()
+        && !text.chars().any(char::is_control)
+    {
+        return Some(text.to_owned());
+    }
+    if keys.key == "space" {
+        return Some(" ".to_owned());
+    }
+    let mut letters = keys.key.chars();
+    let (Some(letter), None) = (letters.next(), letters.next()) else {
+        return None;
+    };
+    if letter.is_control() {
+        return None;
+    }
+    let letter = if keys.modifiers.shift && letter.is_ascii_lowercase() {
+        letter.to_ascii_uppercase()
+    } else {
+        letter
+    };
+    Some(letter.to_string())
+}
+
 impl Shell {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let this = cx.weak_entity();
@@ -380,6 +416,7 @@ impl Shell {
             first_start: None,
             _appearance: appearance,
             _own_server: own_server,
+            splash: None,
             _notifications: notifications,
             updates,
             account,
@@ -393,6 +430,8 @@ impl Shell {
             sheet_focus: cx.focus_handle(),
             in_sheet: false,
             under: None,
+            recent: recent::RecentThreads::default(),
+            recent_switcher: None,
         }
     }
 
@@ -487,6 +526,7 @@ impl Shell {
     }
 
     pub fn with_route(mut self, route: Route) -> Self {
+        self.remember_visit(&route);
         self.navigator = Navigator::new(route);
         self
     }
@@ -650,9 +690,83 @@ impl Shell {
             return;
         }
         if let Some(route) = self.navigator.step(&step) {
+            self.remember_visit(&route);
+            self.recent_switcher = None;
             self.open_menu = None;
             settings_nav::lead_to(&route, cx);
             self.open_placeholder_if_needed(&route, cx);
+            cx.notify();
+        }
+    }
+
+    fn remember_visit(&mut self, route: &Route) {
+        if let Some(target) = recent::target_of(route) {
+            self.recent.visit(target);
+        }
+    }
+
+    fn recent_entries(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<recent::SwitchEntry> {
+        let current = recent::target_of(self.route());
+        let theme = self.theme.clone();
+        let sidebar = sidebar::shared(&theme, window, cx);
+        let sidebar = sidebar.read(cx);
+        self.recent.switch_entries(
+            current.as_ref(),
+            |target| match target {
+                recent::RecentTarget::Thread {
+                    environment_id,
+                    thread_id,
+                } => sidebar.has_recent_thread(environment_id, thread_id),
+                recent::RecentTarget::New { .. } => true,
+            },
+            |target| match target {
+                recent::RecentTarget::Thread { thread_id, .. } => {
+                    sidebar.recent_thread_label(thread_id)
+                }
+                recent::RecentTarget::New { .. } => "New thread".to_owned(),
+            },
+        )
+    }
+
+    fn press_recent_tab(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(switcher) = &mut self.recent_switcher {
+            switcher.step(reverse);
+            cx.notify();
+            return;
+        }
+        let entries = self.recent_entries(window, cx);
+        if entries.is_empty() {
+            return;
+        }
+        let selected = if reverse { entries.len() - 1 } else { 0 };
+        self.recent_switcher = Some(recent::Switcher { entries, selected });
+        cx.notify();
+    }
+
+    fn finish_recent_switch(&mut self, cx: &mut Context<Self>) {
+        let Some(switcher) = self.recent_switcher.take() else {
+            return;
+        };
+        let Some(entry) = switcher.selected() else {
+            cx.notify();
+            return;
+        };
+        let route = match &entry.target {
+            recent::RecentTarget::Thread {
+                environment_id,
+                thread_id,
+            } => Route::parse(format!("/{environment_id}/{thread_id}")),
+            recent::RecentTarget::New { href } => Route::parse(href.clone()),
+        };
+        self.navigate_to(route, cx);
+    }
+
+    fn cancel_recent_switch(&mut self, cx: &mut Context<Self>) {
+        if self.recent_switcher.take().is_some() {
             cx.notify();
         }
     }
@@ -847,13 +961,56 @@ impl Shell {
         voice::key_released(&event.keystroke.key, cx);
     }
 
+    /// A printable key typed while nothing takes text goes into the message box, as the web app
+    /// does, including the first key of an input method.
+    fn type_into_composer(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some(text) = typed_text(event) else {
+            return false;
+        };
+        if window.has_focused_input(cx)
+            || self.search.is_some()
+            || self.open_menu.is_some()
+            || self.in_sheet
+            || self.route().is_app_modal_page()
+        {
+            return false;
+        }
+        let Some(page) = self
+            .front()
+            .and_then(|page| page.downcast::<ThreadPage>().ok())
+        else {
+            return false;
+        };
+        let context = page.read(cx).context().clone();
+        context.update(cx, |_, cx| cx.emit(ThreadEvent::InsertText(text)));
+        cx.stop_propagation();
+        true
+    }
+
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.key == "tab"
+            && event.keystroke.modifiers.control
+            && !event.keystroke.modifiers.platform
+            && !event.keystroke.modifiers.alt
+        {
+            self.press_recent_tab(event.keystroke.modifiers.shift, window, cx);
+            return;
+        }
         if self.route().pathname().starts_with("/settings/")
             && self.settings_shortcut(event, window, cx)
         {
             return;
         }
         if event.keystroke.key == "escape" {
+            if self.recent_switcher.is_some() {
+                self.cancel_recent_switch(cx);
+                return;
+            }
             if let Some(owner) = voice::owner(cx).filter(|owner| owner.read(cx).voice.is_busy()) {
                 owner.update(cx, |composer, cx| composer.cancel_voice(cx));
                 return;
@@ -867,6 +1024,9 @@ impl Shell {
                 self.close_modal(cx);
                 return;
             }
+        }
+        if self.type_into_composer(event, window, cx) {
+            return;
         }
         let modifiers = KeyModifiers {
             control: event.keystroke.modifiers.control,
@@ -962,6 +1122,7 @@ impl Shell {
             "thread.stop",
             "composer.increaseEffort",
             "composer.decreaseEffort",
+            "composer.effort",
             "modelPicker.toggle",
             "composer.dictation",
             "terminal.toggle",
@@ -1344,6 +1505,10 @@ impl Shell {
                 this.child(window_buttons::WindowButtons)
             });
         TitleBar::new()
+            // The kit's own button on Linux would close past the question.
+            .on_close_window(|_, window, cx| {
+                crate::app::quit::close_window(window.window_handle(), cx)
+            })
             .children(start)
             .child(end)
             .window_controls(!window_buttons::OWN)
@@ -1921,14 +2086,25 @@ impl Render for Shell {
         }
         self.viewport_width = window.viewport_size().width;
         let waiting = own_server::waiting(cx);
-        let starting = matches!(&waiting, Some(Waiting::Starting(_)));
+        let starting = matches!(&waiting, Some(Waiting::Starting));
+        if !starting {
+            self.splash = None;
+        }
         let recovery = waiting
             .is_none()
             .then(|| crate::screens::welcome::recovery(&theme, cx))
             .flatten();
         let shell_less = shell_less && waiting.is_none();
         let (content, sheet) = if let Some(waiting) = waiting {
-            (render_waiting(waiting, &theme, cx), None)
+            let content = match waiting {
+                Waiting::Starting => self
+                    .splash
+                    .get_or_insert_with(|| cx.new(Splash::new))
+                    .clone()
+                    .into_any_element(),
+                Waiting::Failed(reason) => render_start_failure(reason, &theme),
+            };
+            (content, None)
         } else if shell_less {
             let page = match registry::screen_for_route(&route) {
                 Some(spec) => (spec.render)(self, window, cx),
@@ -1989,8 +2165,11 @@ impl Render for Shell {
             .on_key_down(cx.listener(Self::on_key_down))
             // Before the field with the keyboard, which may keep the release to itself.
             .capture_key_up(cx.listener(Self::on_key_up))
-            .on_modifiers_changed(cx.listener(|_, event: &ModifiersChangedEvent, _, cx| {
+            .on_modifiers_changed(cx.listener(|shell, event: &ModifiersChangedEvent, _, cx| {
                 voice::modifiers_changed(event.modifiers, cx);
+                if !event.modifiers.control && shell.recent_switcher.is_some() {
+                    shell.finish_recent_switch(cx);
+                }
             }));
         if let Some(recovery) = recovery {
             return root
@@ -2030,8 +2209,53 @@ impl Render for Shell {
             self.voice_indicator = None;
         }
         root.children(indicator)
+            .children(self.render_recent_switcher(&theme))
             .children(themes::overlay(cx))
             .children(quit_hold::overlay(&theme, cx))
+    }
+}
+
+impl Shell {
+    fn render_recent_switcher(&self, theme: &Theme) -> Option<AnyElement> {
+        let switcher = self.recent_switcher.as_ref()?;
+        let entries = switcher.entries.iter().enumerate().map(|(index, entry)| {
+            let selected = index == switcher.selected;
+            h_flex()
+                .px_3()
+                .py_1p5()
+                .gap_2()
+                .rounded(px(6.))
+                .when(selected, |row| {
+                    row.bg(theme.colors.accent)
+                        .text_color(theme.colors.accent_foreground)
+                })
+                .child(entry.label.clone())
+        });
+        Some(
+            div()
+                .absolute()
+                .top(px(48.))
+                .left_0()
+                .right_0()
+                .flex()
+                .justify_center()
+                .child(
+                    v_flex()
+                        .id("recent-switcher")
+                        .w(px(320.))
+                        .max_h(px(360.))
+                        .overflow_hidden()
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(theme.colors.border)
+                        .bg(theme.colors.popover)
+                        .text_color(theme.colors.popover_foreground)
+                        .p_1()
+                        .gap_0p5()
+                        .children(entries),
+                )
+                .into_any_element(),
+        )
     }
 }
 
@@ -2056,37 +2280,17 @@ pub fn render_placeholder(
     shell.render_placeholder_view(window, cx)
 }
 
-/// The app's own server is not there yet, or could not start.
-fn render_waiting(waiting: Waiting, theme: &Theme, cx: &App) -> AnyElement {
-    let content = match waiting {
-        Waiting::Starting(message) => v_flex()
-            .w_full()
-            .items_center()
-            .gap_5()
-            .px_6()
-            .child(wordmark::mark().size(px(168.)))
-            .child(wordmark::wordmark(cx))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(640.))
-                    .text_center()
-                    .text_sm()
-                    .text_color(theme.colors.muted_foreground)
-                    .child(message),
-            )
-            .into_any_element(),
-        Waiting::Failed(reason) => Empty::new("own-server")
-            .title(own_server::FAILED)
-            .description(reason)
-            .action(
-                Button::new("own-server-retry")
-                    .label(own_server::RETRY)
-                    .size(ButtonSize::Sm)
-                    .on_click(|_, _, cx| own_server::retry(cx)),
-            )
-            .into_any_element(),
-    };
+/// The app's own server could not start.
+fn render_start_failure(reason: SharedString, theme: &Theme) -> AnyElement {
+    let content = Empty::new("own-server")
+        .title(own_server::FAILED)
+        .description(reason)
+        .action(
+            Button::new("own-server-retry")
+                .label(own_server::RETRY)
+                .size(ButtonSize::Sm)
+                .on_click(|_, _, cx| own_server::retry(cx)),
+        );
     v_flex()
         .flex_1()
         .min_h_0()
@@ -2124,15 +2328,33 @@ fn render_off(theme: &Theme) -> AnyElement {
 /// Applies the shell's `Theme` to GPUI Kit so the `crate::ui` controls in the
 /// title bar, rail and sidebar share the same tokens as the screens.
 pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
+    open_shell_window_at(cx, "/")
+}
+
+/// Opens a shell window showing `route`; a popped-out thread opens its side panel.
+pub fn open_shell_window_at(
+    cx: &mut App,
+    route: &str,
+) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let theme = themes::Library::read(cx).theme().with_installed_fonts(cx);
     let options = window::options(cx);
+    let route = route.to_owned();
+    if let Some(route::ThreadRouteTarget::Server { thread_id, .. }) =
+        Route::parse(&route).thread_target()
+    {
+        cx.default_global::<Layout>().open_panels.insert(thread_id);
+    }
     gpui_kit::open_window(options, cx, move |window, cx| {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         let shell_theme = theme.clone();
         window.set_window_title("Ortres");
         cx.new(move |cx| {
             window::watch(window, cx);
-            Shell::new(window, cx).with_theme(shell_theme)
+            let mut shell = Shell::new(window, cx).with_theme(shell_theme);
+            if route != "/" {
+                shell.navigate_to_path(&route, cx);
+            }
+            shell
         })
     })
 }

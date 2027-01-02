@@ -987,6 +987,66 @@ async fn aggregates_expired_artifacts_and_rotated_logs_while_retaining_current_l
     assert!(!f.exists(&format!("{logs}/server.log.2")));
 }
 
+async fn add_thread_log_row(f: &Fixture, id: &str, deleted: bool) {
+    let deleted_at = deleted.then_some("2026-01-01T00:00:00.000Z");
+    let payload = json!({ "id": id, "deletedAt": deleted_at });
+    let payload = payload.to_string();
+    let values = [
+        ("thread_id", Some(id)),
+        ("project_id", Some("project-1")),
+        ("deleted_at", deleted_at),
+        ("payload_json", Some(payload.as_str())),
+    ];
+    insert(&f.sql, "orchestration_v2_projection_threads", AT, &values).await;
+}
+
+#[tokio::test]
+async fn removes_deleted_thread_provider_logs_even_without_retention() {
+    let f = fixture().await;
+    disable(&f);
+    add_thread_log_row(&f, "deleted", true).await;
+    add_thread_log_row(&f, "active", false).await;
+    let provider = format!("{}/provider", f.config.logs_dir);
+    let deleted_log = format!("{provider}/events.deleted.log");
+    let deleted_rotated = format!("{deleted_log}.1");
+    let active_log = format!("{provider}/events.active.log");
+    write(&deleted_log, "deleted");
+    write(&deleted_rotated, "deleted rotated");
+    write(&active_log, "active");
+    swept(&f).await;
+    assert!(!f.exists(&deleted_log));
+    assert!(!f.exists(&deleted_rotated));
+    assert!(f.exists(&active_log));
+}
+
+#[tokio::test]
+async fn retains_expired_provider_logs_only_for_live_threads() {
+    let f = fixture().await;
+    disable(&f);
+    enable_files(&f);
+    add_thread_log_row(&f, "deleted", true).await;
+    add_thread_log_row(&f, "active", false).await;
+    let provider = format!("{}/provider", f.config.logs_dir);
+    let deleted_log = format!("{provider}/events.deleted.log");
+    let orphan_log = format!("{provider}/events.orphan.log");
+    let active_log = format!("{provider}/events.active.log");
+    for log in [&deleted_log, &orphan_log, &active_log] {
+        write(log, "events");
+        utime(log);
+    }
+    let report = swept(&f).await;
+    let logs = report
+        .entries
+        .iter()
+        .find(|entry| entry.kind == Kind::Logs)
+        .unwrap();
+    assert_eq!(logs.outcome, Outcome::Removed);
+    assert_eq!(logs.files, Some(2));
+    assert!(!f.exists(&deleted_log));
+    assert!(!f.exists(&orphan_log));
+    assert!(f.exists(&active_log));
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn skips_dangling_symlinks_during_file_cleanup() {

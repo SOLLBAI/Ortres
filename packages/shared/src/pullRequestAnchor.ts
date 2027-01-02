@@ -42,7 +42,9 @@ function normalizePullRequestCommentAnchor(anchor: string): string {
 // GitHub pull request tabs and their GitLab merge request equivalents. Forgejo and Gitea spell the
 // path `/pulls/`.
 function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
-  const tab = /\/(?:pulls?|-\/merge_requests)\/\d+\/([a-z]+)(?:\/(.*))?$/i.exec(pathname);
+  const tab = /\/(?:pulls?|pull-requests|-\/merge_requests)\/\d+\/([a-z]+)(?:\/(.*))?$/i.exec(
+    pathname,
+  );
   const rest = tab?.[2] ?? "";
   switch (tab?.[1]?.toLowerCase()) {
     case "files":
@@ -61,6 +63,20 @@ function pullRequestPathTab(pathname: string): PullRequestAnchor | null {
 }
 
 const isLine = (line: number) => Number.isSafeInteger(line) && line >= 1;
+
+// Azure DevOps names a pull request tab in the query (`?_a=files`), not the path.
+function pullRequestQueryTab(params: URLSearchParams): PullRequestAnchor | null {
+  switch (params.get("_a")?.toLowerCase()) {
+    case "files":
+      return { kind: "code" };
+    case "commits":
+      return { kind: "commits" };
+    case "checks":
+      return { kind: "checks" };
+    default:
+      return null;
+  }
+}
 
 function gitLabLine(
   start: number,
@@ -116,7 +132,7 @@ export function parsePullRequestAnchor(url: string | null | undefined): PullRequ
   } catch {
     return null;
   }
-  const fallback = pullRequestPathTab(parsed.pathname);
+  const fallback = pullRequestPathTab(parsed.pathname) ?? pullRequestQueryTab(parsed.searchParams);
   const anchor = pullRequestUrlHash(url);
   const gitLab = gitLabDiffAnchor(
     anchor,
@@ -207,7 +223,9 @@ export function pullRequestLinkCommit(url: string | null | undefined): string | 
     const { pathname, searchParams } = new URL(url);
     const commit = /\/-\/merge_requests\/\d+\/diffs\/?$/i.test(pathname)
       ? searchParams.get("commit_id")
-      : /\/pulls?\/\d+\/commits\/([a-f0-9]{40})\/?$/i.exec(pathname)?.[1];
+      : /\/(?:pulls?|pull-requests)\/\d+\/(?:commits|changes)\/([a-f0-9]{40})\/?$/i.exec(
+          pathname,
+        )?.[1];
     return commit && /^[a-f0-9]{40}$/i.test(commit) ? commit : null;
   } catch {
     return null;

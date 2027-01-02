@@ -20,7 +20,7 @@ use crate::forge::source_control_core::server_discovery::{
     SourceControlApiDiscoverySpec, SourceControlProviderDiscoverySpec,
 };
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::owned_tables::testing::{TASK_FOLDERS, TestTables, tables};
 use crate::project::project_service::test_fixture::temp_directory;
 use crate::server_source_control_provider::{
@@ -559,6 +559,138 @@ async fn refuses_a_busy_checkout_as_node_does() {
 }
 
 #[tokio::test]
+async fn refuses_a_switch_while_a_thread_works_in_a_folder_of_the_checkout() {
+    let made = Made::new();
+    made.prepare(&golden()["checkoutSetup"]);
+    let work = made.at("work");
+    let sub = format!("{work}/apps/web");
+    std::fs::create_dir_all(Path::new(&sub)).unwrap();
+    let other = made.at("other");
+    std::fs::create_dir_all(Path::new(&other)).unwrap();
+
+    let check = |worktree_path: &str| {
+        let snapshot = json!({
+            "threads": [{
+                "id": "t1",
+                "title": "running",
+                "projectId": "p1",
+                "worktreePath": worktree_path,
+                "activityRunStatus": "running",
+            }],
+            "archivedThreads": [],
+        });
+        let input = json!({ "operation": "switchRef", "cwd": work.clone() });
+        let read = move |_| std::future::ready(Some(snapshot.clone()));
+        let projects = Vec::new();
+        async move {
+            made.server
+                .idle_among(&input, &projects, read)
+                .await
+                .unwrap()
+        }
+    };
+    let blocked = check(&sub).await;
+    assert!(
+        blocked["error"]["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("'running' is still working")),
+        "{blocked}"
+    );
+    assert_eq!(check(&other).await, json!(true));
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn refuses_a_switch_while_a_thread_works_in_a_symlinked_project_folder() {
+    let made = Made::new();
+    made.prepare(&golden()["checkoutSetup"]);
+    let work = made.at("work");
+    let sub = format!("{work}/apps/web");
+    std::fs::create_dir_all(Path::new(&sub)).unwrap();
+    let alias_sub = made.at("alias-sub");
+    std::os::unix::fs::symlink(&sub, &alias_sub).unwrap();
+    let alias_root = made.at("alias-root");
+    std::os::unix::fs::symlink(&work, &alias_root).unwrap();
+    let other = made.at("other");
+    std::fs::create_dir_all(Path::new(&other)).unwrap();
+
+    let check_path = |worktree_path: &str| {
+        let snapshot = json!({
+            "threads": [{
+                "id": "t1",
+                "title": "running",
+                "projectId": "p1",
+                "worktreePath": worktree_path,
+                "activityRunStatus": "running",
+            }],
+            "archivedThreads": [],
+        });
+        let input = json!({ "operation": "switchRef", "cwd": work.clone() });
+        let read = move |_| std::future::ready(Some(snapshot.clone()));
+        let projects = Vec::new();
+        async move {
+            made.server
+                .idle_among(&input, &projects, read)
+                .await
+                .unwrap()
+        }
+    };
+    for path in [&sub, &alias_sub] {
+        let answer = check_path(path).await;
+        assert!(
+            answer["error"]["detail"]
+                .as_str()
+                .is_some_and(|detail| detail.contains("'running' is still working")),
+            "{answer}"
+        );
+    }
+    assert_eq!(check_path(&other).await, json!(true));
+
+    let snapshot = json!({
+        "threads": [{
+            "id": "t2",
+            "title": "running",
+            "projectId": "symlinked",
+            "worktreePath": null,
+            "activityRunStatus": "running",
+        }],
+        "archivedThreads": [],
+    });
+    let projects = vec![json!({ "id": "symlinked", "workspaceRoot": alias_root })];
+    let input = json!({ "operation": "switchRef", "cwd": work.clone() });
+    let read = move |_| std::future::ready(Some(snapshot.clone()));
+    let answer = made
+        .server
+        .idle_among(&input, &projects, read)
+        .await
+        .unwrap();
+    assert!(
+        answer["error"]["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("'running' is still working")),
+        "{answer}"
+    );
+    let other_project = vec![json!({ "id": "unrelated", "workspaceRoot": other })];
+    let snapshot = json!({
+        "threads": [{
+            "id": "t3",
+            "title": "running",
+            "projectId": "unrelated",
+            "worktreePath": null,
+            "activityRunStatus": "running",
+        }],
+        "archivedThreads": [],
+    });
+    let read = move |_| std::future::ready(Some(snapshot.clone()));
+    let answer = made
+        .server
+        .idle_among(&input, &other_project, read)
+        .await
+        .unwrap();
+    assert_eq!(answer, json!(true));
+}
+
+#[tokio::test]
 async fn leaves_what_is_not_about_git() {
     let made = Made::new();
     for (tag, payload) in [
@@ -645,7 +777,7 @@ fn kept_busy(busy: &'static str) -> Arc<VcsState> {
 
 #[tokio::test]
 async fn a_lock_that_stays_busy_is_told_apart_from_a_git_that_did_not_start() {
-    let busy = Err(hand_back_because(HandBack::Busy));
+    let busy = Err(hand_back_because(Deferred::Busy));
     let mut create = new_branch("/made-up", "side");
     let created = create_ref(&kept_busy("config"), "no-such-git", &create).await;
     assert_eq!(created, busy);

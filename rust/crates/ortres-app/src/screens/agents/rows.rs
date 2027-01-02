@@ -1,6 +1,7 @@
 //! The rows of My Agents, from one or more team workspaces (`AgentsWorkspacePage.tsx`,
 //! `otherProjectRows.ts`, `teamSessions`).
 
+use ortres_shared::team_runtime::text::task_headline;
 use serde_json::Value;
 
 use super::strings as s;
@@ -154,7 +155,10 @@ pub fn sessions(
                     .unwrap_or_default(),
                 badge: group.and_then(|group| member_badge(group, id)),
                 status: shown_status(doc, agent),
-                task: document::task_title(doc, agent).map(str::to_owned),
+                // What woke a member can be a report of hundreds of lines.
+                task: document::task_title(doc, agent)
+                    .map(task_headline)
+                    .filter(|task| !task.is_empty()),
                 started_at: document::current_task(doc, id)
                     .and_then(|task| some_text(task, "startedAt"))
                     .map(str::to_owned),
@@ -348,5 +352,18 @@ mod tests {
         assert_eq!(line(&session), "Idle · gpt-5");
         session.status = Status::Completed;
         assert_eq!(line(&session), "Done · gpt-5");
+    }
+
+    #[test]
+    fn a_long_report_is_one_short_line_on_its_member() {
+        let report = format!("[Everyone has replied]\n{}", "- done card\n".repeat(238));
+        let doc = serde_json::json!({});
+        let task = |said: &str| {
+            let agent = serde_json::json!({ "id": "leo", "name": "Leo", "currentTask": said });
+            sessions(&doc, &[&agent], None, &[])[0].task.clone()
+        };
+        assert_eq!(task(&report).as_deref(), Some("[Everyone has replied]"));
+        let long = task(&"word ".repeat(60)).unwrap();
+        assert!(long.chars().count() <= 100 && long.ends_with('…'));
     }
 }

@@ -234,6 +234,53 @@ impl ForgejoPullRequestProvider {
         })
     }
 
+    async fn merge_pull(
+        &self,
+        input: At<'_>,
+        number: u64,
+        expected_head_sha: Option<&str>,
+        merge_method: Option<PullRequestMergeMethod>,
+        merge_when_checks_succeed: bool,
+    ) -> Result<(), Failed> {
+        let pull = pull_path(input.repository.unwrap_or_default(), number);
+        let delete_branch = self
+            .get_repo(input)
+            .await
+            .default_delete_branch_after_merge
+            .unwrap_or(false);
+        let method = match merge_method {
+            Some(PullRequestMergeMethod::FastForward) => json!("fast-forward-only"),
+            Some(method) => json!(method),
+            None => json!("merge"),
+        };
+        let mut body = Map::new();
+        body.insert("Do".to_owned(), method);
+        body.insert("delete_branch_after_merge".to_owned(), json!(delete_branch));
+        if let Some(sha) = expected_head_sha {
+            body.insert("head_commit_id".to_owned(), json!(sha));
+        }
+        if merge_when_checks_succeed {
+            body.insert("merge_when_checks_succeed".to_owned(), json!(true));
+        }
+        let merged = self
+            .write(
+                input,
+                &format!("{pull}/merge"),
+                "POST",
+                Some(Value::Object(body)),
+            )
+            .await;
+        // Forgejo merges before deleting the branch, so a refused deletion still merged.
+        if let Err(error) = merged {
+            let merged_anyway =
+                delete_branch && self.get_pull(input, number).await.is_ok_and(|pr| pr.merged);
+            if !merged_anyway {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
     /// The answer of a close or reopen carries the pull request.
     #[allow(clippy::too_many_arguments)]
     pub async fn run_action(
@@ -248,41 +295,18 @@ impl ForgejoPullRequestProvider {
         let pull = pull_path(&input.repository, number);
         match action {
             PullRequestAction::Merge => {
-                let delete_branch = self
-                    .get_repo(at(input))
-                    .await?
-                    .default_delete_branch_after_merge
-                    .unwrap_or(false);
-                let method = match merge_method {
-                    Some(PullRequestMergeMethod::FastForward) => json!("fast-forward-only"),
-                    Some(method) => json!(method),
-                    None => json!("merge"),
-                };
-                let mut body = Map::new();
-                body.insert("Do".to_owned(), method);
-                body.insert("delete_branch_after_merge".to_owned(), json!(delete_branch));
-                if let Some(sha) = expected_head_sha {
-                    body.insert("head_commit_id".to_owned(), json!(sha));
-                }
-                let merged = self
-                    .write(
-                        at(input),
-                        &format!("{pull}/merge"),
-                        "POST",
-                        Some(Value::Object(body)),
-                    )
-                    .await;
-                // Forgejo merges before deleting the branch, so a refused deletion still merged.
-                if let Err(error) = merged {
-                    let merged_anyway = delete_branch
-                        && self
-                            .get_pull(at(input), number)
-                            .await
-                            .is_ok_and(|pr| pr.merged);
-                    if !merged_anyway {
-                        return Err(error.into());
-                    }
-                }
+                self.merge_pull(at(input), number, expected_head_sha, merge_method, false)
+                    .await?;
+                Ok(None)
+            }
+            PullRequestAction::EnableAutoMerge => {
+                self.merge_pull(at(input), number, expected_head_sha, merge_method, true)
+                    .await?;
+                Ok(None)
+            }
+            PullRequestAction::DisableAutoMerge => {
+                self.write(at(input), &format!("{pull}/merge"), "DELETE", None)
+                    .await?;
                 Ok(None)
             }
             PullRequestAction::Close | PullRequestAction::Reopen => {

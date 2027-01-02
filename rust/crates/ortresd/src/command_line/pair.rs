@@ -266,6 +266,11 @@ impl Tailscale {
         let platform = host_process::platform();
         let status = read_tailscale_status(Arc::clone(&self.spawner), platform).await;
         let status = status.map_err(|_| unavailable())?;
+        if status.stopped {
+            return Err(Failure::from(
+                "Tailscale is stopped. Run `tailscale up`, then run this command again.".to_owned(),
+            ));
+        }
         let Some(name) = status.magic_dns_name else {
             return Err(Failure::from(
                 "This machine has no MagicDNS name. Run `tailscale up` and enable MagicDNS."

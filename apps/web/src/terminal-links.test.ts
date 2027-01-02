@@ -60,7 +60,24 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it.each(['"', "'", "`"])("finds paths containing spaces enclosed in %s", (quote) => {
+  it.each([
+    ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
+    [String.raw`  File "C:\app\x.py", line 12, in <module>`, String.raw`C:\app\x.py`],
+    ['  File "/home/Jane Doe/app.py", line 7', "/home/Jane Doe/app.py"],
+  ])("opens the quoted path at the line that follows it in %s", (line, path) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${line.includes(", line 12") ? "12" : "7"}`, start, end: start + path.length },
+    ]);
+  });
+
+  it("keeps the position a quoted traceback path already carries", () => {
+    expect(extractTerminalLinks('  File "/home/dev/app/x.py:5", line 12')).toEqual([
+      { kind: "path", text: "/home/dev/app/x.py:5", start: 8, end: 28 },
+    ]);
+  });
+
+  it("finds paths containing spaces enclosed in %s", () => {
     const text = String.raw`C:\Users\Jane Doe\project\index.ts:12:7`;
     expect(extractTerminalLinks(`see ${quote}${text}${quote}.`)).toEqual([
       { kind: "path", text, start: 5, end: 5 + text.length },
@@ -130,6 +147,22 @@ describe("extractTerminalLinks", () => {
         start: 28,
         end: 44,
       },
+    ]);
+  });
+
+  it.each([
+    ["see https://en.wikipedia.org/wiki/Foo_(bar) now", "https://en.wikipedia.org/wiki/Foo_(bar)"],
+    ["see https://example.com/path。next", "https://example.com/path"],
+    ["see https://example.com/path）next", "https://example.com/path"],
+    ["see **https://example.com/path** now", "https://example.com/path"],
+    ["see _https://example.com/path_ now", "https://example.com/path"],
+    ["see *https://example.com/path* now", "https://example.com/path"],
+    ["see “https://example.com/path” now", "https://example.com/path"],
+    ["see https://example.com/path… now", "https://example.com/path"],
+  ])("keeps the URL whole without surrounding punctuation or emphasis in %s", (line, url) => {
+    const start = line.indexOf(url);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "url", text: url, start, end: start + url.length },
     ]);
   });
 

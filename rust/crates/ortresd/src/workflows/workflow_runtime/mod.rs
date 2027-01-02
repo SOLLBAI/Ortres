@@ -85,6 +85,7 @@ pub trait Engine<D>: Send + Sync {
     fn build(
         &self,
         definitions: Vec<D>,
+        before: Option<Vec<D>>,
     ) -> BoxFuture<'static, Result<Arc<dyn RunningEngine>, String>>;
 }
 

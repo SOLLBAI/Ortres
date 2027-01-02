@@ -46,6 +46,7 @@ const DEFAULT_KEYBINDINGS: &[(&str, &str, Option<&str>)] = &[
     ("mod+]", "navigation.forward", Some("!terminalFocus")),
     ("mod+j", "terminal.toggle", None),
     ("mod+alt+b", "rightPanel.toggle", None),
+    ("mod+alt+e", "rightPanel.toggleMaximized", None),
     ("mod+shift+b", "threadPanel.toggle", Some("!terminalFocus")),
     (
         "mod+t",
@@ -357,8 +358,8 @@ mod tests {
 
     #[test]
     fn compiles_all_default_keybindings() {
-        assert_eq!(default_rules().len(), 89);
-        assert_eq!(default_resolved().len(), 89);
+        assert_eq!(default_rules().len(), 90);
+        assert_eq!(default_resolved().len(), 90);
         assert_eq!(
             serde_json::to_string(&default_resolved()[0].to_json()).expect("serializes"),
             "{\"command\":\"sidebar.toggle\",\"shortcut\":{\"key\":\"b\",\"metaKey\":false,\"ctrlKey\":false,\"shiftKey\":false,\"altKey\":false,\"modKey\":true}}"
@@ -432,7 +433,7 @@ mod tests {
 
         let custom = compile_config(&[rule("mod+shift+y", "sidebar.toggle", None)]);
         let merged = merge_with_defaults(&custom);
-        assert_eq!(merged.len(), 89);
+        assert_eq!(merged.len(), 90);
         assert_eq!(
             merged
                 .iter()
@@ -448,7 +449,7 @@ mod tests {
 
         let custom = compile_config(&[rule("mod+shift+y", "workspace.focusNext", None)]);
         let merged = merge_with_defaults(&custom);
-        assert_eq!(merged.len(), 88);
+        assert_eq!(merged.len(), 89);
         assert_eq!(
             merged.first().map(|rule| rule.command.as_str()),
             Some("sidebar.toggle")

@@ -144,6 +144,66 @@ impl<'a> Scanner<'a> {
         None
     }
 
+    /// The trailing lookahead after a SHA: no word, path, `@`, `-`, or dot then identifier.
+    fn sha_followed_ok(&self, end: usize) -> bool {
+        let Some(next) = self.at(end) else {
+            return true;
+        };
+        if is_word(next) || matches!(next, '/' | '\\' | '@' | '-') {
+            return false;
+        }
+        if next == '.' {
+            let mut dots = 0;
+            while dots < 3 && self.at(end + dots) == Some('.') {
+                dots += 1;
+            }
+            if self.at(end + dots).is_some_and(is_word) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// The checks the mention alternative makes after its `(?![\w])`.
+    fn mention_end_ok(&self, end: usize, includes_slash: bool) -> bool {
+        if !self.followed_ok(end) {
+            return false;
+        }
+        match self.at(end) {
+            Some('/' | '-') => return false,
+            Some('@') if includes_slash => return false,
+            Some('.') if self.at(end + 1).is_some_and(is_word) => return false,
+            _ => {}
+        }
+        if !includes_slash
+            && "[bot]"
+                .chars()
+                .enumerate()
+                .all(|(offset, character)| self.at(end + offset) == Some(character))
+        {
+            return false;
+        }
+        true
+    }
+
+    fn gh_issue_match(&self, start: usize) -> Option<usize> {
+        if !matches!(self.at(start), Some('G' | 'g'))
+            || !matches!(self.at(start + 1), Some('H' | 'h'))
+            || self.at(start + 2) != Some('-')
+        {
+            return None;
+        }
+        let number_start = start + 3;
+        if !self
+            .at(number_start)
+            .is_some_and(|c| ('1'..='9').contains(&c))
+        {
+            return None;
+        }
+        let end = self.run_end(number_start, |c| c.is_ascii_digit());
+        self.followed_ok(end).then_some(end)
+    }
+
     fn sha_match(&self, start: usize) -> Option<(usize, usize)> {
         // (hex start, match end)
         for qualified in self.qualifier(start) {
@@ -154,14 +214,18 @@ impl<'a> Scanner<'a> {
                     }
                     end + 1
                 }
-                None => start,
+                None => {
+                    if start > 0 && self.chars[start - 1] == '#' {
+                        continue;
+                    }
+                    start
+                }
             };
             let hex_end = self.run_end(hex_start, is_hex);
             let length = hex_end - hex_start;
-            if (7..=40).contains(&length) && self.followed_ok(hex_end) {
+            if (7..=40).contains(&length) && self.sha_followed_ok(hex_end) {
                 return Some((hex_start, hex_end));
             }
-            let _ = length;
         }
         None
     }
@@ -195,14 +259,14 @@ impl<'a> Scanner<'a> {
                         self.run_end(team_start, |c| c.is_ascii_alphanumeric() || c == '-');
                     let mut team_end = team_run_end;
                     while team_end > team_start {
-                        if self.followed_ok(team_end) {
+                        if self.mention_end_ok(team_end, true) {
                             return Some(team_end);
                         }
                         team_end -= 1;
                     }
                 }
             }
-            if self.followed_ok(segment_end) {
+            if self.mention_end_ok(segment_end, false) {
                 return Some(segment_end);
             }
         }
@@ -295,6 +359,26 @@ pub fn git_hub_reference_autolinks(text: &str, repository_url: &str) -> Vec<Refe
     let mut links = Vec::new();
     let mut index = 0;
     while index < scanner.chars.len() {
+        if scanner.at(index) == Some('`') {
+            let fence_end = scanner.run_end(index, |c| c == '`');
+            let fence = fence_end - index;
+            let mut close = fence_end;
+            let mut found = None;
+            while close < scanner.chars.len() {
+                if scanner.at(close) == Some('`') {
+                    let run_end = scanner.run_end(close, |c| c == '`');
+                    if run_end - close == fence {
+                        found = Some(run_end);
+                        break;
+                    }
+                    close = run_end;
+                } else {
+                    close += 1;
+                }
+            }
+            index = found.unwrap_or(fence_end);
+            continue;
+        }
         if !scanner.preceded_ok(index) {
             index += 1;
             continue;
@@ -318,6 +402,24 @@ pub fn git_hub_reference_autolinks(text: &str, repository_url: &str) -> Vec<Refe
                     "{}/{}/issues/{}",
                     repository.origin,
                     repository.repository_for(qualifier),
+                    number
+                ),
+                text: matched.clone(),
+                label: matched,
+                kind: ReferenceAutolinkKind::Reference,
+            });
+            index = end;
+            continue;
+        }
+        if let Some(end) = scanner.gh_issue_match(index) {
+            let matched = scanner.slice(index, end);
+            let number = &matched[3..];
+            links.push(ReferenceAutolink {
+                index: scanner.offsets[index],
+                url: format!(
+                    "{}/{}/issues/{}",
+                    repository.origin,
+                    repository.repository_for(None),
                     number
                 ),
                 text: matched.clone(),
@@ -419,7 +521,7 @@ mod tests {
     #[test]
     fn links_references_commits_and_mentions() {
         expect_links(
-            "Closes #123, fixes other/project#9; other#4 @julius @team/mobile abc1234 other/project@abcdef1",
+            "Closes #123, fixes other/project#9; other#4 @julius @team/mobile abc1234 other/project@abcdef1 deadbeef@cafebabe GH-26 gh-27",
             &[
                 (
                     "#123",
@@ -452,8 +554,76 @@ mod tests {
                     "https://github.com/other/project/commit/abcdef1",
                     "commit",
                 ),
+                (
+                    "deadbeef@cafebab",
+                    "https://github.com/deadbeef/repo/commit/cafebabe",
+                    "commit",
+                ),
+                (
+                    "GH-26",
+                    "https://github.com/team/repo/issues/26",
+                    "reference",
+                ),
+                (
+                    "gh-27",
+                    "https://github.com/team/repo/issues/27",
+                    "reference",
+                ),
             ],
         );
+    }
+
+    #[test]
+    fn links_commits_followed_by_sentence_punctuation() {
+        expect_links(
+            "Fixed in abcdef1. (see abcdef2). Fixed in abcdef3... other/project@abcdef7.",
+            &[
+                (
+                    "abcdef1",
+                    "https://github.com/team/repo/commit/abcdef1",
+                    "commit",
+                ),
+                (
+                    "abcdef2",
+                    "https://github.com/team/repo/commit/abcdef2",
+                    "commit",
+                ),
+                (
+                    "abcdef3",
+                    "https://github.com/team/repo/commit/abcdef3",
+                    "commit",
+                ),
+                (
+                    "other/project@abcdef7",
+                    "https://github.com/other/project/commit/abcdef7",
+                    "commit",
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn links_gh_references_case_insensitively() {
+        expect_links(
+            "Fixes GH-26 and gh-27",
+            &[
+                (
+                    "GH-26",
+                    "https://github.com/team/repo/issues/26",
+                    "reference",
+                ),
+                (
+                    "gh-27",
+                    "https://github.com/team/repo/issues/27",
+                    "reference",
+                ),
+            ],
+        );
+    }
+
+    #[test]
+    fn leaves_gh_lookalikes_in_urls_code_and_words_alone() {
+        assert!(linked("xGH-26 GH-26a GH-0 https://example.com/GH-26 `GH-26` HIGH-5").is_empty());
     }
 
     #[test]
@@ -464,10 +634,12 @@ mod tests {
     }
 
     #[test]
-    fn leaves_urls_escapes_emails_words_and_plain_numbers_alone() {
+    fn leaves_urls_escapes_emails_decorators_packages_words_colours_and_ids_alone() {
         assert!(
-            linked("https://example.com/#123 user@example.com \\#123 1234567 issue#x a#1b")
-                .is_empty()
+            linked(
+                r"https://example.com/#123 user@example.com renovate[bot]@users.noreply.github.com @mona-cat_octo @pytest.mark.skip @angular/* @testing-library/jest-dom/vitest @sveltejs/kit@3.7.0 deadbeef@example.com \#123 1234567 issue#x a#1b #1a2b3c4d #000000cc #ff00aa80 #deadbeef 550e8400-e29b-41d4-a716-446655440000 deadbeef.png deadbeef.1 abcdef01/index.ts abcdef01\index.ts deadbeef-rc1 other@deadbeef.png other@deadbeef-rc1 other/project@deadbeef.png deadbeef@deadbeef-rc1 deadbeef..cafebabe deadbeef...cafebabe deadbeef..HEAD HIGH-5 gh-pages GH-0 GH-26x xGH-31"
+            )
+            .is_empty()
         );
     }
 

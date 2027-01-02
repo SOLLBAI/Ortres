@@ -30,7 +30,8 @@ use crate::claude_subagent_text::{
     claude_subagent_result_text, claude_tool_result_settles_subagent,
 };
 use crate::claude_tool_input::{
-    ClaudeNativeToolInput, ClaudeToolItemType, first_string_input_field,
+    ClaudeNativeToolInput, ClaudeToolItemType, classify_claude_native_tool,
+    first_string_input_field,
 };
 use crate::claude_tool_result::{
     ClaudeNativeToolOutput, claude_native_tool_output_value,
@@ -51,7 +52,9 @@ const PENDING_CLAUDE_SUBAGENT_FRAME_CAP: usize = 256;
 /// `PendingClaudeSubagentLaunch`: what an `Agent` call asked for, until its `task_started`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct PendingLaunch {
-    pub(super) model: Option<String>,
+    /// `None` when unstated (the model is the owner's), `Some(None)` when a named agent
+    /// definition chooses it from the transcript, or `Some(Some(model))` when named on the call.
+    pub(super) model: Option<Option<String>>,
     pub(super) effort: Option<String>,
     pub(super) owner_tool_use_id: Option<String>,
 }
@@ -71,6 +74,8 @@ pub struct ClaudeSubagentOutcome {
 pub(super) struct ActiveSubagent {
     /// The `OrchestrationV2Subagent` record `subagent.updated` carries.
     pub(super) task: Map<String, Value>,
+    /// A named nested agent definition chooses the model; wait for its transcript to say which.
+    pub(super) awaiting_model: bool,
     pub(super) workflow: Option<SubagentWorkflow>,
     pub(super) native_task_type: Option<String>,
     pub(super) root_node_id: String,
@@ -90,6 +95,9 @@ pub(super) struct ActiveSubagent {
     pub(super) result_item_ordinal: Option<u64>,
     pub(super) last_assistant_text: Option<String>,
     pub(super) last_assistant_message_id: Option<String>,
+    /// A nested subagent has its own messages; stop mirroring progress descriptions as steps then.
+    pub(super) received_streamed_step: bool,
+    pub(super) progress_step_count: u64,
     pub(super) confirmed_outcome: Option<ClaudeSubagentOutcome>,
     /// Changes with every new record of the task, so a process can name the ones it did not run.
     pub(super) generation: u64,
@@ -247,11 +255,11 @@ impl SessionSubagents {
         Some(self.pending_launches.remove(index).1)
     }
 
-    fn pending_launch_model(&self, tool_use_id: &str) -> Option<&str> {
+    fn pending_launch_model(&self, tool_use_id: &str) -> Option<&Option<String>> {
         self.pending_launches
             .iter()
             .find(|(id, _)| id == tool_use_id)
-            .and_then(|(_, launch)| launch.model.as_deref())
+            .and_then(|(_, launch)| launch.model.as_ref())
     }
 
     /// Holds a frame for a subagent that is not known yet. Returns the tool use whose frames
@@ -426,6 +434,8 @@ pub(super) struct SubagentUpdate {
     pub(super) prompt: Option<String>,
     pub(super) title: Option<String>,
     pub(super) model: Option<String>,
+    pub(super) awaiting_model: bool,
+    pub(super) owner_model_selection: Option<Value>,
     pub(super) effort: Option<String>,
     /// The owner's node id (`owner.task.id`), for a nested subagent.
     pub(super) owner_node_id: Option<String>,
@@ -487,17 +497,32 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             return;
         }
         let requested = first_string_input_field(input, &["model"]);
+        let agent = first_string_input_field(input, &["subagent_type"]);
         let model = match requested.as_deref() {
             Some("inherit") => owner_tool_use_id
                 .is_none()
                 .then(|| js_model(&context.model_selection))
-                .flatten(),
-            Some(requested) if !requested.is_empty() => Some(self.host.model_slug(requested)),
-            Some(_) | None => None,
+                .flatten()
+                .map(Some),
+            Some(requested) if !requested.is_empty() => Some(Some(self.host.model_slug(requested))),
+            // The built-in general-purpose agent names no model, so it runs on its owner's. A
+            // named nested agent definition chooses it: wait for its transcript.
+            _ if owner_tool_use_id.is_some()
+                && agent
+                    .as_deref()
+                    .is_some_and(|agent| agent != "general-purpose") =>
+            {
+                Some(None)
+            }
+            _ => None,
         };
+        let has_known_model = self
+            .subagents
+            .pending_launch_model(tool_use_id)
+            .is_some_and(|model| model.is_some());
         let effort = first_string_input_field(input, &["effort"]);
         let launch = PendingLaunch {
-            model: model.filter(|_| self.subagents.pending_launch_model(tool_use_id).is_none()),
+            model: model.filter(|_| !has_known_model),
             effort,
             owner_tool_use_id: owner_tool_use_id.map(str::to_owned),
         };
@@ -720,28 +745,33 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         .map(|workflow| with_workflow_member_thread_ids(workflow, &child_thread_id));
         // Unstated effort stays unknown until the transcript reports it. Read it before the
         // settle: a run stops consuming events once its subagents settle.
-        let effort = match &existing {
-            None => input.effort.clone(),
-            Some(known) => known.effort.clone().or_else(|| {
-                let native_task_type = input
-                    .native_task_type
-                    .as_deref()
-                    .or(known.native_task_type.as_deref());
-                (lifecycle_changed
-                    && input.status != "running"
-                    && known.task.contains_key("modelSelection")
-                    && native_task_type != Some(CLAUDE_WORKFLOW_TASK_TYPE))
-                .then(|| {
-                    self.host.subagent_transcript_effort(
-                        context.cwd.as_deref(),
-                        &context.native_thread_id,
-                        &task_id,
-                        input.status == "completed",
-                    )
-                })
-                .flatten()
-            }),
-        };
+        let awaiting_model = input.model.is_none()
+            && (existing.as_ref().is_some_and(|known| known.awaiting_model)
+                || input.awaiting_model);
+        let known_effort = existing
+            .as_ref()
+            .and_then(|known| known.effort.clone())
+            .or_else(|| input.effort.clone());
+        let effort = known_effort.clone().or_else(|| {
+            let known = existing.as_ref()?;
+            let native_task_type = input
+                .native_task_type
+                .as_deref()
+                .or(known.native_task_type.as_deref());
+            (lifecycle_changed
+                && input.status != "running"
+                && known.task.contains_key("modelSelection")
+                && native_task_type != Some(CLAUDE_WORKFLOW_TASK_TYPE))
+            .then(|| {
+                self.host.subagent_transcript_effort(
+                    context.cwd.as_deref(),
+                    &context.native_thread_id,
+                    &task_id,
+                    input.status == "completed",
+                )
+            })
+            .flatten()
+        });
         let model: Value = match &input.model {
             Some(model) => json!(model),
             None => prior_task
@@ -750,6 +780,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 .cloned()
                 .unwrap_or(Value::Null),
         };
+        let still_awaiting_model = awaiting_model && model.is_null();
         let moves_to_current_run = input.reopen && input.status == "running" && existing.is_some();
         let mut task = prior_task.clone().unwrap_or_else(|| {
             let mut task = Map::new();
@@ -801,10 +832,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             task.insert("title".to_owned(), json!(title));
         }
         task.insert("model".to_owned(), model.clone());
-        if existing
+        let can_select = existing
             .as_ref()
-            .is_none_or(|known| known.task.contains_key("modelSelection"))
-        {
+            .is_none_or(|known| known.awaiting_model || known.task.contains_key("modelSelection"));
+        if !still_awaiting_model && can_select {
             let selected = match model.as_str() {
                 Some(model) if !model.is_empty() => model.to_owned(),
                 _ => js_model(&context.model_selection).unwrap_or_default(),
@@ -842,6 +873,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
 
         let mut subagent = ActiveSubagent {
             task,
+            awaiting_model: still_awaiting_model,
             workflow,
             native_task_type: input.native_task_type.clone().or_else(|| {
                 existing
@@ -905,6 +937,16 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                     .as_ref()
                     .and_then(|known| known.last_assistant_message_id.clone())
             },
+            received_streamed_step: if input.reopen {
+                false
+            } else {
+                existing
+                    .as_ref()
+                    .is_some_and(|known| known.received_streamed_step)
+            },
+            progress_step_count: existing
+                .as_ref()
+                .map_or(0, |known| known.progress_step_count),
             confirmed_outcome: None,
             generation: 0,
         };
@@ -942,10 +984,15 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         {
             let ending_status = if input.status == "cancelled" {
                 "interrupted"
+            } else if input.status == "completed" {
+                "completed"
             } else {
                 "failed"
             };
             let completed_at = self.now();
+            if input.status == "completed" {
+                self.complete_subagent_progress_step(&task_id, completed_at);
+            }
             let (open, kept): (Vec<ToolCall>, Vec<ToolCall>) =
                 std::mem::take(&mut self.subagents.tool_calls)
                     .into_iter()
@@ -1008,6 +1055,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 .task
                 .get("modelSelection")
                 .cloned()
+                .or_else(|| input.owner_model_selection.clone())
                 .unwrap_or_else(|| context.model_selection.clone());
             let child_thread = make_subagent_child_thread(
                 &context.app_thread,
@@ -1303,7 +1351,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             None => self.subagents.remember_pending_launch(
                 &parent,
                 PendingLaunch {
-                    model: Some(model),
+                    model: Some(Some(model)),
                     ..PendingLaunch::default()
                 },
             ),
@@ -1347,11 +1395,20 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             .and_then(|launch| launch.owner_tool_use_id.as_deref())
             .and_then(|owner| self.resolve_subagent_by_tool_use_id(context, owner))
             .and_then(|task_id| self.subagents.get(&task_id));
-        // Nested subagents default to their owner's model.
-        let model = launch
+        let awaiting_model = launch
             .as_ref()
-            .and_then(|launch| launch.model.clone())
-            .or_else(|| owner.and_then(|owner| owner.model().map(str::to_owned)));
+            .and_then(|launch| launch.model.as_ref())
+            .is_some_and(Option::is_none);
+        let model = if awaiting_model {
+            None
+        } else {
+            launch
+                .as_ref()
+                .and_then(|launch| launch.model.clone().flatten())
+                .or_else(|| owner.and_then(|owner| owner.model().map(str::to_owned)))
+        };
+        let owner_model_selection =
+            owner.and_then(|owner| owner.task.get("modelSelection").cloned());
         let owner_node_id = owner.map(|owner| owner.node_id().to_owned());
         if message.get("is_backgrounded") == Some(&Value::Bool(true))
             && !self.subagents.is_nested(&task_id)
@@ -1382,6 +1439,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 tool_use_id,
                 prompt: str_field(message, "prompt").map(str::to_owned),
                 model,
+                awaiting_model,
+                owner_model_selection,
                 effort: launch.and_then(|launch| launch.effort),
                 owner_node_id,
                 workflow_frame: is_workflow.then(|| message.clone()),
@@ -1410,11 +1469,19 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let is_background_task = self
             .background
             .has_task(&self.live_native_thread(), &task_id);
+        let existing = self.subagents.get(&task_id);
+        let prior_progress = existing
+            .and_then(|subagent| subagent.task.get("progress"))
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let nested_step = !progress.is_empty()
+            && prior_progress.as_deref() != Some(progress.as_str())
+            && existing.is_none_or(|subagent| {
+                subagent.workflow.is_none() && !subagent.received_streamed_step
+            })
+            && self.subagents.is_nested(&task_id);
         let carries_workflow_snapshot = has_claude_workflow_snapshot(message);
-        let is_workflow_coordinator = self
-            .subagents
-            .get(&task_id)
-            .is_some_and(|subagent| subagent.workflow.is_some());
+        let is_workflow_coordinator = existing.is_some_and(|subagent| subagent.workflow.is_some());
         if (carries_workflow_snapshot || (!progress.is_empty() && !is_workflow_coordinator))
             && !context.ignored_task_ids.contains(&task_id)
             && !is_background_task
@@ -1422,15 +1489,77 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             self.update_subagent_node(
                 context,
                 SubagentUpdate {
-                    task_id,
+                    task_id: task_id.clone(),
                     tool_use_id: str_field(message, "tool_use_id").map(str::to_owned),
-                    progress: (!progress.is_empty()).then_some(progress),
+                    progress: (!progress.is_empty()).then_some(progress.clone()),
                     workflow_frame: Some(message.clone()),
                     status: "running",
                     ..SubagentUpdate::default()
                 },
             );
         }
+        // Claude streams no messages for a nested subagent, only these descriptions.
+        if nested_step && !context.ignored_task_ids.contains(&task_id) && !is_background_task {
+            let now = self.now();
+            self.complete_subagent_progress_step(&task_id, now);
+            let Some(subagent) = self.subagents.get_mut(&task_id) else {
+                return;
+            };
+            subagent.progress_step_count += 1;
+            let native_item_id = format!(
+                "{}:progress:{}",
+                subagent.result_native_item_id, subagent.progress_step_count
+            );
+            let call = ToolCall {
+                native_item_id,
+                tool_name: "TaskProgress".to_owned(),
+                thread_id: subagent.child_thread_id.clone(),
+                run_id: None,
+                root_node_id: subagent.child_root_node_id.clone(),
+                classification: classify_claude_native_tool("TaskProgress"),
+                input: ClaudeNativeToolInput::from_value(&json!({})),
+                ordinal: 0,
+                started_at: now,
+                presentation: Some(crate::tool_activity_types::McpToolPresentation {
+                    // Clients replace known tool titles from input; this one keeps its own.
+                    title: Some(progress),
+                    tool_surface: None,
+                    tool_icon: None,
+                    tool_source: None,
+                }),
+            };
+            self.start_subagent_tool_call(context, &task_id, call);
+        }
+    }
+
+    /// Finishes the current nested progress step, if one is running.
+    fn complete_subagent_progress_step(&mut self, task_id: &str, completed_at: i64) {
+        let Some(subagent) = self.subagents.get(task_id) else {
+            return;
+        };
+        let native_item_id = format!(
+            "{}:progress:{}",
+            subagent.result_native_item_id, subagent.progress_step_count
+        );
+        let Some(index) = self
+            .subagents
+            .tool_calls
+            .iter()
+            .position(|call| call.native_item_id == native_item_id)
+        else {
+            return;
+        };
+        let call = self.subagents.tool_calls.remove(index);
+        let (node, item) = build_tool_call_artifacts(
+            None,
+            &call,
+            &ClaudeNativeToolOutput::None,
+            "completed",
+            completed_at,
+            None,
+        );
+        self.emit_node(node);
+        self.emit_turn_item(item);
     }
 
     fn apply_task_notification(&mut self, context: &mut TurnContext, message: &Value) {
@@ -1573,6 +1702,10 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             if !thinking.is_empty()
                 && let Some(task_id) = self.resolve_subagent_by_tool_use_id(context, &parent)
             {
+                if let Some(subagent) = self.subagents.get_mut(&task_id) {
+                    subagent.received_streamed_step = true;
+                }
+                self.complete_subagent_progress_step(&task_id, self.now());
                 self.emit_subagent_thinking(&task_id, message, &thinking);
             }
         }
@@ -1584,7 +1717,12 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let Some(task_id) = self.resolve_subagent_by_tool_use_id(context, &parent) else {
             return true;
         };
-        let now = iso(self.now());
+        let now_ms = self.now();
+        let now = iso(now_ms);
+        if let Some(subagent) = self.subagents.get_mut(&task_id) {
+            subagent.received_streamed_step = true;
+        }
+        self.complete_subagent_progress_step(&task_id, now_ms);
         let native_message_id = (str_field(message, "type") == Some("assistant"))
             .then(|| {
                 message
@@ -2275,6 +2413,24 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 })
                 .map(|(task_id, _)| task_id.clone())
                 .collect();
+        } else {
+            // A nested agent definition that chooses its own model has none until its
+            // transcript reports one.
+            lookups.models = self
+                .subagents
+                .iter()
+                .filter(|(task_id, subagent)| {
+                    subagent.awaiting_model
+                        && subagent.status() == "running"
+                        && self.subagents.is_nested(task_id)
+                })
+                .filter(|(task_id, _)| {
+                    self.active
+                        .as_ref()
+                        .is_none_or(|context| context.subagent_task_ids.contains(task_id))
+                })
+                .map(|(task_id, _)| task_id.clone())
+                .collect();
         }
         lookups
     }
@@ -2317,13 +2473,19 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
                 .subagents
                 .get(&task_id)
                 .filter(|subagent| subagent.model().is_none())
-                .map(|subagent| match subagent.status() {
-                    "completed" => "completed",
-                    "failed" => "failed",
-                    "cancelled" => "cancelled",
-                    _ => "running",
+                .map(|subagent| {
+                    (
+                        match subagent.status() {
+                            "completed" => "completed",
+                            "failed" => "failed",
+                            "cancelled" => "cancelled",
+                            _ => "running",
+                        },
+                        subagent.awaiting_model,
+                    )
                 })
-                .filter(|status| *status != "running")
+                .filter(|(status, awaiting)| *status != "running" || *awaiting)
+                .map(|(status, _)| status)
             else {
                 continue;
             };
@@ -2399,6 +2561,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         }
         let subagent = ActiveSubagent {
             task,
+            awaiting_model: false,
             workflow: None,
             native_task_type: None,
             root_node_id: context.root_node_id.clone(),
@@ -2415,6 +2578,8 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             result_item_ordinal: None,
             last_assistant_text: None,
             last_assistant_message_id: None,
+            received_streamed_step: false,
+            progress_step_count: 0,
             confirmed_outcome: None,
             generation: 0,
         };

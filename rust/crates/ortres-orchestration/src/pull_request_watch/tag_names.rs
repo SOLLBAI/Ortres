@@ -781,6 +781,7 @@ mod tests {
             url: Some("https://github.com/o/r/pull/1#reviewer".to_string()),
             path: Some("src/index.ts".to_string()),
             review_state: None,
+            kind: None,
         }
     }
 

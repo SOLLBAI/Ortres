@@ -168,7 +168,7 @@ async fn hands_back_when_the_folder_cannot_be_read() {
     let host = Arc::new(AgentProfilesHost::new(home.path(), None));
     let payload = json!({ "name": "Reviewer", "instructions": "" });
     let answered = answer(AGENT_PROFILES_CREATE, &host, &payload, true).await;
-    assert_eq!(answered, Err(hand_back_because(HandBack::Io)));
+    assert_eq!(answered, Err(hand_back_because(Deferred::Io)));
 }
 
 #[tokio::test]

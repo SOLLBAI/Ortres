@@ -225,6 +225,71 @@ fn read_shell_snapshot_rows(
     Some((target_ids, rows, snapshot_sequence))
 }
 
+/// `listedThreadStatus` of each row of `select_shell_thread_rows`, without building its shell.
+pub fn read_listed_statuses(
+    connection: &Connection,
+    options: &ShellRowOptions,
+) -> Option<Vec<(String, String)>> {
+    in_read_transaction(connection, || {
+        let thread_rows = select_shell_thread_rows(connection, options)?;
+        let thread_ids: Vec<String> = thread_rows
+            .iter()
+            .map(|row| row.thread_id.clone())
+            .collect();
+        let provider_thread_rows = select_shell_provider_thread_rows(connection, &thread_ids)?;
+        let pending_turn_item_rows = select_shell_pending_turn_item_rows(
+            connection,
+            &thread_ids,
+            &active_running_run_ids(&thread_rows),
+        )?;
+        let rows = ShellRows {
+            thread_rows,
+            run_rows: Vec::new(),
+            item_count_rows: Vec::new(),
+            shell_item_count_rows: Vec::new(),
+            provider_thread_rows,
+            pending_turn_item_rows,
+        };
+        let (provider_threads, turn_items) = pending_background_data(&rows)?;
+        let mut statuses = Vec::with_capacity(rows.thread_rows.len());
+        for row in &rows.thread_rows {
+            let thread = decode_thread_payload(&row.payload_json)?;
+            let latest = latest_run_fields(row)?;
+            let thread_id = string_field(&thread, "id")?.to_owned();
+            let latest_run_status = if latest.latest_run_id.is_none() || latest.status == "idle" {
+                None
+            } else {
+                Some(latest.status.as_str())
+            };
+            let raw_pull_requests = thread
+                .get("pullRequests")
+                .and_then(Value::as_array)
+                .map_or(&[], Vec::as_slice);
+            let pending_background_tasks = derive_pending_background_work(&PendingWorkInput {
+                latest_run_status,
+                has_active_run: row.active_run_id.is_some(),
+                active_provider_thread_id: string_field(&thread, "activeProviderThreadId"),
+                provider_threads: provider_threads.get(&thread_id).map_or(&[], Vec::as_slice),
+                turn_items: turn_items.get(&thread_id).map_or(&[], Vec::as_slice),
+                pull_requests: raw_pull_requests,
+            });
+            let status = if let Some(active) = latest.activity_run_status.as_deref() {
+                active
+            } else if latest.status != "failed"
+                && ortres_shared::agent_awareness::background_work_holds_completion(
+                    &pending_background_tasks,
+                )
+            {
+                "waiting"
+            } else {
+                latest.status.as_str()
+            };
+            statuses.push((row.thread_id.clone(), status.to_owned()));
+        }
+        Some(statuses)
+    })
+}
+
 fn string_field<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
     value.get(key).and_then(Value::as_str)
 }
@@ -557,6 +622,9 @@ fn shell_from_state(
     ] {
         put(key, or_null(key));
     }
+    if let Some(value) = thread.get("snoozedIndefinitely") {
+        put("snoozedIndefinitely", value.clone());
+    }
     if let Some(value) = thread.get("activeOrderKey") {
         put("activeOrderKey", value.clone());
     }
@@ -564,6 +632,9 @@ fn shell_from_state(
         && !tags.is_empty()
     {
         put("tags", Value::Array(tags.clone()));
+    }
+    if let Some(group) = thread.get("group").filter(|group| !group.is_null()) {
+        put("group", group.clone());
     }
     put("lastVisitedAt", field("lastVisitedAt"));
     for key in ["opens", "titleRegeneration", "lastTitleRegeneration"] {

@@ -130,6 +130,59 @@ fn a_pending_approval_shows_once_in_the_timeline(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn held_digits_and_enter_do_nothing_on_a_question_card() {
+    let event = |key: &str, is_held: bool| KeyDownEvent {
+        keystroke: Keystroke::parse(key).unwrap(),
+        is_held,
+        prefer_character_input: false,
+    };
+    assert_eq!(
+        super::view::question_key(&event("1", false), 2),
+        Some(super::view::QuestionKey::Pick(0))
+    );
+    assert_eq!(
+        super::view::question_key(&event("enter", false), 2),
+        Some(super::view::QuestionKey::Advance)
+    );
+    assert_eq!(super::view::question_key(&event("1", true), 2), None);
+    assert_eq!(super::view::question_key(&event("enter", true), 2), None);
+}
+
+#[gpui_kit::test]
+fn a_held_key_down_leaves_the_question_draft_unchanged(cx: &mut TestAppContext) {
+    ready(cx);
+    cx.update(|cx| connect(config(), cx).unwrap());
+    let cx = cx.add_empty_window();
+    let composer = cx.update(|window, cx| composer(Some(&question()), window, cx));
+    for key in ["1", "enter"] {
+        let event = KeyDownEvent {
+            keystroke: Keystroke::parse(key).unwrap(),
+            is_held: true,
+            prefer_character_input: false,
+        };
+        cx.update(|window, cx| {
+            composer.update(cx, |composer, cx| {
+                match super::view::question_key(&event, 2) {
+                    Some(super::view::QuestionKey::Pick(option)) => {
+                        composer.pick_option(option, window, cx);
+                    }
+                    Some(super::view::QuestionKey::Advance) => {
+                        composer.advance_question(window, cx);
+                    }
+                    None => {}
+                }
+            });
+        });
+    }
+    composer.read_with(cx, |composer, cx| {
+        let open = composer.open_question().unwrap();
+        assert_eq!(open.index, 0);
+        assert_eq!(composer.selected(&open, cx), [false, false]);
+        assert_eq!(composer.drafts[&answer_box("q", "one")].text(cx), "");
+    });
+}
+
+#[test]
 fn only_running_subagents_and_side_chats_ask_through_their_parent() {
     let child = |id: &str, relation: &str, status: &str, kind: &str| {
         Row::from(json!({ "id": id, "title": id, "status": status,

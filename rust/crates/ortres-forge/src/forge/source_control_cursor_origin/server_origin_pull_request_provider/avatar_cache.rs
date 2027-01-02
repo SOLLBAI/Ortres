@@ -426,6 +426,7 @@ impl OriginPullRequestProvider {
             stack: None,
             head_sha: None,
             auto_merge_enabled: None,
+            merge_queue: None,
             auto_merge_method: None,
         })
     }
@@ -527,12 +528,15 @@ impl OriginPullRequestProvider {
                 squash: allowed(|repository| repository.allow_squash_merge),
                 rebase: false,
                 fast_forward: None,
+                merge_trains_enabled: None,
             },
             viewer_permissions: viewer_permissions(),
             base_comparison: None,
             behind_by: None,
             auto_merge_enabled: None,
+            merge_queue: None,
             auto_merge_method: None,
+            unresolved_threads_block_merge: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,
         })

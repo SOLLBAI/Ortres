@@ -430,6 +430,34 @@ fn cards_made_and_handed_out_in_one_turn_go_out_and_the_chat_shows_the_message_o
     assert_eq!(times("The long words"), 0);
     assert_eq!(times("Not handed out"), 0);
     assert!(in_chat.contains(&"@Leo card #7") && in_chat.contains(&"@Ana card #8"));
+    let posts = state.log("shop");
+    let grouped: Vec<_> = posts
+        .iter()
+        .filter(|post| !post.team_send_assignments.is_empty())
+        .collect();
+    assert_eq!(grouped.len(), 1);
+    assert_eq!(grouped[0].text, message);
+    assert_eq!(
+        grouped[0]
+            .team_send_assignments
+            .iter()
+            .map(|assignment| (
+                assignment.name.as_str(),
+                assignment.card,
+                assignment.title.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("Leo", Some(7), "The long words of issue A"),
+            ("Ana", Some(8), "The long words of issue B")
+        ]
+    );
+    for assignment in &grouped[0].team_send_assignments {
+        assert!(posts.iter().any(|post| {
+            post.handoff_task_id.as_deref() == Some(assignment.task_id.as_str())
+                && post.text.starts_with(&format!("@{}", assignment.name))
+        }));
+    }
 
     // A card handed out alone shows what was written with it, not the words of the card.
     server.end("leo", "completed", "A is fixed.", &[]);
@@ -1158,6 +1186,79 @@ fn workflow() -> Value {
         link("leo", "ana", json!("code changed")),
     ]);
     state
+}
+
+/// Mia manages Leo and Ana, who hand work back and forth; Ana to Leo may happen twice.
+fn looped_workflow() -> Value {
+    let mut state = team();
+    let link = |source: &str, target: &str, max: Value| {
+        let mut link = json!({
+            "id": format!("{source}-{target}"), "source": source, "target": target,
+            "kind": "delegation", "condition": "always", "label": Value::Null,
+        });
+        if !max.is_null() {
+            link["maxLoops"] = max;
+        }
+        link
+    };
+    state["groups"][0]["handoffLimit"] = json!(20);
+    state["edges"] = json!([
+        link("mia", "leo", Value::Null),
+        link("leo", "ana", Value::Null),
+        link("ana", "leo", json!(2)),
+    ]);
+    state
+}
+
+#[test]
+fn a_loop_past_its_max_loops_is_refused_and_wakes_the_manager() {
+    let mut server = Server::new(looped_workflow());
+    let app = server.open();
+    app.say("shop", "mia", "Fix the login", server.now);
+    server.run();
+    server.end("mia", "completed", "Leo starts.", &["@Leo: Start the loop"]);
+    let leo_thread = server.turn_of(0, "leo").thread_id;
+    server.end("leo", "completed", "To Ana 1.", &["@Ana: Round 1"]);
+    server.end("ana", "completed", "To Leo 1.", &["@Leo: Round 2"]);
+    server.end("leo", "completed", "To Ana 2.", &["@Ana: Round 3"]);
+    server.end("ana", "completed", "To Leo 2.", &["@Leo: Round 4"]);
+    server.end("leo", "completed", "To Ana 3.", &["@Ana: Round 5"]);
+    let leo_turns = server
+        .turns
+        .iter()
+        .filter(|turn| turn.thread_id == leo_thread)
+        .count();
+    let before = server.turns.len();
+    server.end("ana", "completed", "One more.", &["@Leo: Round 6"]);
+
+    let leo_after = server
+        .turns
+        .iter()
+        .filter(|turn| turn.thread_id == leo_thread)
+        .count();
+    assert_eq!(
+        leo_after, leo_turns,
+        "the third Ana-to-Leo hand-off is not started"
+    );
+    assert_eq!(server.turns.len(), before + 1, "only the manager is woken");
+    let manager_turn = &server.turns[before];
+    assert!(manager_turn.text.contains("limit of 2 hand-offs"));
+    let chat = told(&server.saved());
+    assert!(
+        chat.iter().any(|text| {
+            text.contains("Not handed out to @Leo")
+                && text.contains("limit of 2 hand-offs")
+                && text.contains("@Mia was woken to decide")
+        }),
+        "{chat:?}"
+    );
+    let saved = server.saved();
+    let trips = saved
+        .tasks
+        .iter()
+        .filter(|task| task.assigned_by.as_deref() == Some("ana") && task.agent_id == "leo")
+        .count();
+    assert_eq!(trips, 2);
 }
 
 /// Leo did what Mia gave it and handed the next work to Ana.

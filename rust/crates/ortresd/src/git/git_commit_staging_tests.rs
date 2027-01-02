@@ -17,21 +17,69 @@ fn knows_which_git_reads_pathspecs_from_a_file() {
 }
 
 #[test]
-fn reads_the_lines_of_conflict_markers() {
-    for (report, line) in [
-        ("a:b.txt:3: leftover conflict marker", Some(2)),
-        ("a:b.txt:3: trailing whitespace.", None),
-        ("a:b.txt:x: leftover conflict marker", None),
-        ("c.txt:3: leftover conflict marker", None),
-        ("+a:b.txt:3: leftover conflict marker", None),
+fn reads_conflict_marker_sizes_as_git_does() {
+    for (attribute, size) in [
+        ("10", 10),
+        ("12abc", 12),
+        ("+8", 8),
+        ("-3", 7),
+        ("0", 7),
+        ("2147483648", 7),
+        ("4294967306", 10),
+        ("99999999999999999999", 7),
+        ("unspecified", 7),
+        ("", 7),
     ] {
-        assert_eq!(marker_line(report, "a:b.txt"), line, "{report}");
+        assert_eq!(conflict_marker_size(attribute), size, "{attribute}");
     }
-    let diff =
-        "--- /dev/null\n+++ b/a\n@@ -0,0 +1,5 @@\n+<<<<<<< a\n+x\n+=======\n+y\n+>>>>>>> b\n";
-    assert!(is_conflicted(diff, &HashSet::from([0, 2, 4])));
-    assert!(!is_conflicted(diff, &HashSet::from([2])));
-    assert!(!is_conflicted(diff, &HashSet::from([0, 2])));
+}
+
+#[test]
+fn refuses_only_both_ends_of_a_conflict() {
+    let diff = concat!(
+        "@@ -0,0 +1,5 @@\n",
+        "~<<<<<<< a\n",
+        "~x\n",
+        "~=======\n",
+        "~y\n",
+        "~>>>>>>> b\n",
+    );
+    assert!(is_conflicted(diff, 7));
+    assert!(!is_conflicted(diff, 10));
+    assert!(!is_conflicted("@@ -0,0 +1 @@\n~=======\n", 7));
+    assert!(!is_conflicted("@@ -0,0 +1 @@\n~<<<<<<< a\n", 7));
+    assert!(!is_conflicted("@@ -0,0 +1 @@\n~>>>>>>> b\n", 7));
+    assert!(!is_conflicted(
+        "@@ -0,0 +1 @@\n~~<<<<<<< a\n~~>>>>>>> b\n",
+        7
+    ));
+    // A bare CR ends the marker run as Git takes it.
+    assert!(is_conflicted(
+        "@@ -1 +1,5 @@\n~<<<<<<< Updated upstream\n~=======\n~>>>>>>>\rStashed changes\n",
+        7,
+    ));
+    // Ten-character markers from conflict-marker-size=10.
+    assert!(is_conflicted(
+        "@@ -1 +1,5 @@\n~<<<<<<<<<< a\n~==========\n~>>>>>>>>>> b\n",
+        10,
+    ));
+}
+
+#[test]
+fn patch_for_a_model_uses_minimal_then_falls_back_to_the_fast_algorithm() {
+    let minimal = context_patch_args("--minimal", &[]);
+    assert!(minimal.iter().any(|arg| arg == "--minimal"));
+    assert!(minimal.iter().any(|arg| arg == "--cached"));
+    assert!(!minimal.iter().any(|arg| arg == "--diff-algorithm=myers"));
+    let fallback = context_patch_args("--diff-algorithm=myers", &[]);
+    assert!(fallback.iter().any(|arg| arg == "--diff-algorithm=myers"));
+    assert!(!fallback.iter().any(|arg| arg == "--minimal"));
+    let range = context_patch_args("--minimal", &["--end-of-options", "a..b"]);
+    assert!(range.ends_with(&[
+        "--minimal".to_owned(),
+        "--end-of-options".to_owned(),
+        "a..b".to_owned()
+    ]));
 }
 
 #[test]

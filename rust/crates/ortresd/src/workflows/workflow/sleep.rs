@@ -33,6 +33,27 @@ fn after(run: &RunContext, millis: f64) -> Result<String, Cause> {
     format_iso_after((run.clock)(), millis).ok_or_else(|| Cause::die("Invalid time value"))
 }
 
+#[cfg(test)]
+mod checks {
+    use super::*;
+
+    #[test]
+    fn an_infinite_duration_uses_the_farthest_date_or_the_current_one() {
+        assert_eq!(
+            format_iso_after(0, f64::INFINITY).as_deref(),
+            Some(crate::workflows::options::FAR_FUTURE_ISO)
+        );
+        assert_eq!(
+            format_iso_after(1_000, f64::NEG_INFINITY).as_deref(),
+            Some("1970-01-01T00:00:01.000Z")
+        );
+        assert_eq!(
+            format_iso_after(1_000, 9_007_199_254_740_991.0).as_deref(),
+            Some(crate::workflows::options::FAR_FUTURE_ISO)
+        );
+    }
+}
+
 /// A sleep that survives a restart. `duration` is a `Duration.Input` as the file wrote it.
 pub async fn sleep(run: &RunContext, name: &str, duration: &Value) -> Result<(), Cause> {
     let length = duration_of(&format!("sleep(\"{name}\")"), duration).map_err(Cause::die)?;
@@ -51,8 +72,13 @@ pub async fn sleep(run: &RunContext, name: &str, duration: &Value) -> Result<(),
         }
     };
     once(run, &format!("sleep/{name}/open"), opened).await;
+    let sleep_for = if length == f64::INFINITY {
+        wait_of(253_402_300_799_999.0)
+    } else {
+        wait_of(length)
+    };
     run.instance
-        .clock_sleep(&format!("sleep/{name}"), wait_of(length))
+        .clock_sleep(&format!("sleep/{name}"), sleep_for)
         .await;
     let closed = {
         let (run, name) = (run.clone(), name.to_owned());
@@ -202,6 +228,7 @@ where
         async move {
             let Mailbox { run, name, .. } = &mailbox;
             let deadline = timeout
+                .filter(|timeout| *timeout != Duration::MAX)
                 .map(|timeout| after(run, timeout.as_millis() as f64))
                 .transpose()?;
             let opened = WaitOpened { deadline, ..opened };

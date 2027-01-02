@@ -3,6 +3,7 @@ import { unified } from "unified";
 import { assert, describe, expect, it } from "vite-plus/test";
 
 import {
+  continueComposerTrigger,
   detectComposerTrigger,
   parseSideChatCommand,
   serializeComposerFileLink,
@@ -25,6 +26,22 @@ function parsedLinkLabel(markdown: string): string | undefined {
 }
 
 describe("detectComposerTrigger", () => {
+  it("opens a path mention after a word-leading parenthesis and closes on an extra )", () => {
+    for (const [text, query] of [
+      ["see (@src", "src"],
+      ["(@app/(home)/a.ts", "app/(home)/a.ts"],
+    ] as const) {
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind: "path",
+        query,
+        rangeStart: text.indexOf("@"),
+        rangeEnd: text.length,
+      });
+    }
+    for (const text of ["(@src/app.ts)", "foo(@bar", "mail a@b.c"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+  });
   it.each([
     ["Run /tmp/build.sh", "Run /tmp/build.sh".length],
     ["/etc/hosts", "/etc/hosts".length],
@@ -119,6 +136,18 @@ describe("detectComposerTrigger", () => {
     });
   });
 
+  it("starts a new path query at a second mention after full-width punctuation", () => {
+    const text = "请看，@src/a.ts，@b";
+    expect(detectComposerTrigger(text, text.length)).toEqual({
+      kind: "path",
+      query: "b",
+      rangeStart: "请看，@src/a.ts，".length,
+      rangeEnd: text.length,
+    });
+    const named = "@docs/说明，草稿";
+    expect(detectComposerTrigger(named, named.length)).toMatchObject({ query: "docs/说明，草稿" });
+  });
+
   it.each([
     "budget $9.99",
     "only $.99",
@@ -137,6 +166,40 @@ describe("detectComposerTrigger", () => {
       query: text.slice(1),
     });
   });
+  it("keeps a mention open across spaces while a name matches", () => {
+    const matches = (query: string) =>
+      "Foreign Subsidiaries Motion Video".toLowerCase().includes(query.toLowerCase());
+    const previous = {
+      kind: "path" as const,
+      query: "Foreign",
+      rangeStart: 0,
+      rangeEnd: 8,
+    };
+    expect(continueComposerTrigger(previous, "@Foreign S", 10, matches)).toEqual({
+      kind: "path",
+      query: "Foreign S",
+      rangeStart: 0,
+      rangeEnd: 10,
+    });
+    expect(continueComposerTrigger(previous, "@Foreign Subsidiaries", 21, matches)).toEqual({
+      kind: "path",
+      query: "Foreign Subsidiaries",
+      rangeStart: 0,
+      rangeEnd: 21,
+    });
+    expect(continueComposerTrigger(previous, "@Foreign notes", 14, matches)).toBeNull();
+    expect(continueComposerTrigger(previous, "@Foreign\nSubsidiaries", 21, matches)).toBeNull();
+    expect(continueComposerTrigger(previous, "@Foreign @Subsidiaries", 21, matches)).toBeNull();
+    expect(continueComposerTrigger(previous, "@ Foreign", 9, matches)).toBeNull();
+    expect(
+      continueComposerTrigger(
+        { ...previous, query: "Foreign ", rangeEnd: 9 },
+        "@Foreign S",
+        10,
+        matches,
+      ),
+    ).toEqual({ kind: "path", query: "Foreign S", rangeStart: 0, rangeEnd: 10 });
+  });
 });
 
 describe("serializeComposerFileLink", () => {
@@ -145,6 +208,7 @@ describe("serializeComposerFileLink", () => {
       "[My File (draft).md](docs/My%20File%20%28draft%29.md)",
     );
   });
+
 
   it("preserves literal HTML entities in the file label and destination", () => {
     const path = "docs/R&copy;.md";

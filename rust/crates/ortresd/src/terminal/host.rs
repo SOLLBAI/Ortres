@@ -272,6 +272,8 @@ struct Persist {
 pub struct TerminalHost {
     options: HostOptions,
     state: Mutex<State>,
+    /// Viewers whose output stream fell behind and that missed queries.
+    viewers_behind: Mutex<HashSet<(String, String)>>,
     /// Operations on one thread take turns.
     threads: KeyedLock<String>,
     ending: watch::Sender<Ending>,
@@ -323,6 +325,7 @@ impl Drop for ViewerGuard {
         if !locked(&host.state).viewers.release(&key, &self.viewer) {
             return;
         }
+        locked(&host.viewers_behind).retain(|(of, viewer)| of != &key || viewer != &self.viewer);
         // The viewers that stay may now have a larger grid.
         let thread_id = std::mem::take(&mut self.thread_id);
         let runtime = host.runtime.clone();
@@ -347,6 +350,7 @@ impl TerminalHost {
         let host = Arc::new(Self {
             options,
             state: Mutex::default(),
+            viewers_behind: Mutex::default(),
             threads: keyed_lock::make(),
             ending: watch::Sender::default(),
             persist,
@@ -509,9 +513,21 @@ impl TerminalHost {
         let evicted: Vec<String> = (inactive.into_iter().take(excess))
             .map(|(key, _)| key.clone())
             .collect();
+        let mut closed = Vec::new();
         for key in evicted {
-            state.sessions.remove(&key);
+            let Some(session) = state.sessions.remove(&key) else {
+                continue;
+            };
             state.closed.insert(key);
+            closed.push(json!({
+                "type": "closed",
+                "threadId": session.thread_id,
+                "terminalId": session.terminal_id,
+                "sequence": session.event_sequence + 1,
+            }));
+        }
+        for event in &closed {
+            self.publish(state, event);
         }
     }
 
@@ -1315,8 +1331,26 @@ impl TerminalHost {
         self.threads.with_lock(thread_id.to_owned(), turn).await
     }
 
-    /// The first attached viewer to answer a terminal query answers until it detaches; marked
-    /// replies of others are dropped.
+    /// Marks a viewer as behind (or caught up), so another viewer may answer terminal queries.
+    pub fn set_viewer_behind(
+        &self,
+        thread_id: &str,
+        terminal_id: &str,
+        viewer: &str,
+        behind: bool,
+    ) {
+        let key = session_key(thread_id, terminal_id);
+        let mut behind_viewers = locked(&self.viewers_behind);
+        if behind {
+            behind_viewers.insert((key, viewer.to_owned()));
+        } else {
+            behind_viewers.remove(&(key, viewer.to_owned()));
+        }
+    }
+
+    /// The first attached viewer to answer a terminal query answers until it detaches or falls
+    /// behind; a caught-up viewer that answers shifts the role to it, and marked replies of others
+    /// are dropped.
     pub fn write(&self, input: &WriteInput, viewer: Option<&str>) -> Result<(), TerminalError> {
         let (thread_id, terminal_id) = (&input.thread_id, &input.terminal_id);
         let process = {
@@ -1330,8 +1364,14 @@ impl TerminalHost {
                 return Err(not_running(thread_id, terminal_id));
             };
             let key = session_key(thread_id, terminal_id);
-            if input.reply && !state.viewers.accepts_reply(&key, viewer) {
-                return Ok(());
+            if input.reply {
+                let behind = locked(&self.viewers_behind);
+                let accepts = state.viewers.accepts_reply_while(&key, viewer, |id| {
+                    behind.contains(&(key.clone(), id.to_owned()))
+                });
+                if !accepts {
+                    return Ok(());
+                }
             }
             if let Some(session) = state.sessions.get_mut(&key) {
                 session.input_count += 1;

@@ -134,7 +134,7 @@ fn nested_ls_directory(raw_node: Option<&Value>) -> Value {
 /// A tool call and the id it has in its conversation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NestedToolCall {
-    pub call_id: String,
+    pub call_id: Option<String>,
     /// The SDK's `ToolCall`.
     pub tool_call: Value,
 }
@@ -306,7 +306,7 @@ pub fn nested_tool_call_from_envelope(envelope: &Map<String, Value>) -> Option<N
         tool_call.insert("result".to_owned(), result);
     }
     Some(NestedToolCall {
-        call_id: call_id.map_or_else(|| format!("nested-{wrapper_name}"), str::to_owned),
+        call_id: call_id.map(str::to_owned),
         tool_call: Value::Object(tool_call),
     })
 }
@@ -321,10 +321,10 @@ pub fn tool_calls_from_conversation_steps(steps: &[Value]) -> Vec<NestedToolCall
                 return nested_tool_call_from_envelope(record.get("toolCall")?.as_object()?);
             }
             let message = record.get("message")?;
-            let kind = message.get("type")?.as_str()?;
+            message.get("type")?.as_str()?;
             let call_id = record.get("callId").and_then(Value::as_str);
             Some(NestedToolCall {
-                call_id: call_id.map_or_else(|| format!("nested-{kind}"), str::to_owned),
+                call_id: call_id.map(str::to_owned),
                 tool_call: message.clone(),
             })
         })
@@ -379,7 +379,7 @@ mod tests {
         assert_eq!(
             nested_tool_call_from_envelope(envelope.as_object().unwrap()),
             Some(NestedToolCall {
-                call_id: "tool:failed-read".to_owned(),
+                call_id: Some("tool:failed-read".to_owned()),
                 tool_call: json!({
                     "type": "read",
                     "args": { "path": "<unknown path>" },
@@ -434,10 +434,15 @@ mod tests {
                 },
             } }),
         ]);
-        let ids: Vec<&str> = calls.iter().map(|call| call.call_id.as_str()).collect();
+        let ids: Vec<Option<&str>> = calls.iter().map(|call| call.call_id.as_deref()).collect();
         assert_eq!(
             ids,
-            ["tool:ls", "tool:lints", "tool:lints-clean-file", "tool:mcp"]
+            [
+                Some("tool:ls"),
+                Some("tool:lints"),
+                Some("tool:lints-clean-file"),
+                Some("tool:mcp")
+            ]
         );
         assert_eq!(
             cursor_tool_search_results(&calls[0].tool_call),
@@ -466,11 +471,11 @@ mod tests {
             ]),
             [
                 NestedToolCall {
-                    call_id: "call-1".to_owned(),
+                    call_id: Some("call-1".to_owned()),
                     tool_call: message.clone(),
                 },
                 NestedToolCall {
-                    call_id: "nested-shell".to_owned(),
+                    call_id: None,
                     tool_call: message,
                 },
             ]

@@ -191,6 +191,37 @@ async fn removes_a_clean_detached_worktree_only_when_every_commit_is_on_a_branch
     assert_eq!(fixture.run().await.entries[0].outcome, Outcome::Removed);
 }
 
+#[tokio::test]
+async fn keeps_a_branch_worktree_with_a_paused_cherry_pick() {
+    let fixture = fixture().await;
+    let worktree = fixture.worktree.clone();
+    // A worktree on a branch, not detached, can still be stopped on a clean cherry-pick.
+    let mut run = GitRun::new(
+        "cleanup-test",
+        &worktree,
+        vec!["cherry-pick".to_owned(), "main".to_owned()],
+    );
+    run.allow_non_zero_exit = true;
+    let paused = execute_git("git", &run).await.unwrap();
+    assert_ne!(paused.exit_code, Some(0));
+    assert_eq!(fixture.run().await.entries[0].outcome, Outcome::Kept);
+    git(&worktree, &["cherry-pick", "--abort"]).await;
+    assert_eq!(fixture.run().await.entries[0].outcome, Outcome::Removed);
+}
+
+#[tokio::test]
+async fn keeps_a_branch_worktree_with_a_sequencer_folder() {
+    let fixture = fixture().await;
+    let worktree = fixture.worktree.clone();
+    // A multi-commit pick keeps its remaining commits in the sequencer folder.
+    let git_dir = git(&worktree, &["rev-parse", "--absolute-git-dir"]).await;
+    let sequencer = format!("{}/sequencer", git_dir.trim());
+    fs::create_dir_all(&sequencer).unwrap();
+    assert_eq!(fixture.run().await.entries[0].outcome, Outcome::Kept);
+    fs::remove_dir_all(&sequencer).unwrap();
+    assert_eq!(fixture.run().await.entries[0].outcome, Outcome::Removed);
+}
+
 fn allocated_bytes(path: &std::path::Path) -> u64 {
     let metadata = fs::metadata(path).unwrap();
     #[cfg(unix)]
@@ -429,6 +460,72 @@ async fn archived_with_trunk_remote() -> Fixture {
     }))]);
     add_remote(&fixture, "trunk").await;
     fixture
+}
+
+#[tokio::test]
+async fn removes_a_settled_worktree_whose_commits_landed_by_cherry_pick() {
+    let fixture = fixture_with(json!({
+        "worktreeOnMerge": true,
+        "worktreeUnchanged": true,
+        "worktreeAfterDays": null,
+    }))
+    .await;
+    let repo = fixture.repo.as_str();
+    let worktree = fixture.worktree.as_str();
+    add_remote(&fixture, "main").await;
+    git(repo, &["push", "origin", "main"]).await;
+    fs::write(format!("{repo}/other.txt"), "someone else's work\n").unwrap();
+    git(repo, &["add", "other.txt"]).await;
+    git(repo, &["commit", "-m", "other work"]).await;
+    git(repo, &["push", "origin", "main"]).await;
+    fs::write(format!("{worktree}/tracked.txt"), "landed work\n").unwrap();
+    git(worktree, &["commit", "-am", "landed work"]).await;
+    git(repo, &["cherry-pick", "feature"]).await;
+    git(repo, &["push", "origin", "main"]).await;
+    fixture.set_threads(vec![shell(json!({
+        "branch": "feature",
+        "worktreePath": worktree,
+        "status": "completed",
+        "settledAt": at(-DAY_MS),
+    }))]);
+
+    let report = fixture.run().await;
+
+    assert_eq!(first(&report).1, Outcome::Removed);
+    assert!(!fixture.exists(worktree));
+}
+
+#[tokio::test]
+async fn keeps_a_worktree_with_a_commit_missing_from_the_default_branch() {
+    let fixture = fixture_with(json!({
+        "worktreeOnMerge": true,
+        "worktreeUnchanged": true,
+        "worktreeAfterDays": null,
+    }))
+    .await;
+    let repo = fixture.repo.as_str();
+    let worktree = fixture.worktree.as_str();
+    add_remote(&fixture, "main").await;
+    git(repo, &["push", "origin", "main"]).await;
+    fs::write(format!("{worktree}/tracked.txt"), "landed work\n").unwrap();
+    git(worktree, &["commit", "-am", "landed work"]).await;
+    let landed = git(worktree, &["rev-parse", "HEAD"]).await;
+    fs::write(format!("{worktree}/missing.txt"), "missing work\n").unwrap();
+    git(worktree, &["add", "missing.txt"]).await;
+    git(worktree, &["commit", "-m", "missing work"]).await;
+    git(repo, &["cherry-pick", landed.trim()]).await;
+    git(repo, &["push", "origin", "main"]).await;
+    fixture.set_threads(vec![shell(json!({
+        "branch": "feature",
+        "worktreePath": worktree,
+        "status": "completed",
+        "settledAt": at(-DAY_MS),
+    }))]);
+
+    let report = fixture.run().await;
+
+    assert_eq!(first(&report).1, Outcome::Kept);
+    assert!(fixture.exists(worktree));
 }
 
 #[tokio::test]

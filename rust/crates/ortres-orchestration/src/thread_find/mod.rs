@@ -490,7 +490,7 @@ fn decode_item(thread_id: &str, payload: &str) -> Result<Value, ControlReadError
     match decode_turn_item_payload(payload) {
         TurnItemPayload::Item(item) | TurnItemPayload::ByValue(item) => Ok(item),
         TurnItemPayload::Rejected => Err(ControlReadError::read(thread_id, ReadCause::Rejected)),
-        TurnItemPayload::HandBack => Err(ControlReadError::read(thread_id, ReadCause::HandBack)),
+        TurnItemPayload::Deferred => Err(ControlReadError::read(thread_id, ReadCause::Deferred)),
     }
 }
 
@@ -757,11 +757,11 @@ impl Scan {
             {
                 if matches!(
                     decode_turn_item_payload(&row.payload),
-                    TurnItemPayload::HandBack
+                    TurnItemPayload::Deferred
                 ) {
                     return Err(ControlReadError::read(
                         &self.input.thread_id,
-                        ReadCause::HandBack,
+                        ReadCause::Deferred,
                     ));
                 }
                 tokio::task::yield_now().await;

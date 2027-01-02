@@ -208,7 +208,7 @@ fn a_lock_lost_at_any_step_leaves_no_half_of_the_change() {
         let asked = AtomicUsize::new(0);
         let still_held: StillHeld = Arc::new(move || asked.fetch_add(1, Ordering::SeqCst) < steps);
         let answer = apply(&change, &files.target(EVERYTHING), &still_held);
-        assert_eq!(answer, Err(hand_back_because(HandBack::Lease)), "{steps}");
+        assert_eq!(answer, Err(hand_back_because(Deferred::Lease)), "{steps}");
         assert_eq!(files.read(), before, "{steps}");
     }
 }
@@ -300,7 +300,7 @@ async fn writes_only_while_it_holds_nodes_lock() {
 
     node.refuse(true);
     let refused = change(&node).await;
-    assert_eq!(refused, Err(hand_back_because(HandBack::Lease)));
+    assert_eq!(refused, Err(hand_back_because(Deferred::Lease)));
     assert_eq!(files.read(), saved);
 }
 

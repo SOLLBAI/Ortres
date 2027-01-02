@@ -299,7 +299,7 @@ fn lease_node(refused: Arc<AtomicBool>) -> Arc<NodeCalls> {
 fn git_failure(failure: GitFailure) -> CleanupError {
     match failure {
         GitFailure::Error(error) => CleanupError::Git(error),
-        GitFailure::HandBack => CleanupError::Failed("git did not run".into()),
+        GitFailure::Deferred => CleanupError::Failed("git did not run".into()),
     }
 }
 
@@ -350,8 +350,24 @@ impl StorageCleanupInputs for Fake {
     fn get_shell_snapshot(&self) -> Answer<'_, Vec<Value>> {
         Box::pin(async {
             self.counts.snapshot_reads.fetch_add(1, Ordering::SeqCst);
-            Ok((locked(&self.state).threads.iter())
+            let state = locked(&self.state);
+            let roots: Vec<&str> = state
+                .threads
+                .iter()
                 .filter(|thread| thread["deletedAt"].is_null())
+                .filter(|thread| thread["worktreePath"].as_str().is_some())
+                .filter_map(|thread| thread["lineage"]["rootThreadId"].as_str())
+                .collect();
+            Ok(state
+                .threads
+                .iter()
+                .filter(|thread| thread["deletedAt"].is_null())
+                .filter(|thread| {
+                    thread["worktreePath"].as_str().is_some()
+                        || thread["lineage"]["rootThreadId"]
+                            .as_str()
+                            .is_some_and(|root| roots.contains(&root))
+                })
                 .cloned()
                 .collect())
         })
@@ -591,6 +607,7 @@ pub async fn fixture_with(policy: Value) -> Fixture {
         worktrees_dir: worktrees_dir.clone(),
         browser_artifacts_dir: below("home/browser-artifacts"),
         logs_dir: below("home/logs"),
+        provider_event_log_path: below("home/logs/provider/events.log"),
         home_directory: below("home"),
     };
     for directory in [&repo, &worktrees_dir, &config.state_dir] {

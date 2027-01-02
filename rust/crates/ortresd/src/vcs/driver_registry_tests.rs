@@ -356,6 +356,39 @@ async fn treats_a_missing_git_executable_as_outside_any_repository() {
 }
 
 #[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn waits_ten_seconds_for_a_slow_git_and_answers_a_non_repository_at_once() {
+    let cwd = tempfile::tempdir().unwrap();
+    let timeouts = Arc::new(Mutex::new(Vec::new()));
+    let recorder = Arc::clone(&timeouts);
+    let slow = GitVcsDriver::new(Arc::new(move |input| {
+        recorder.lock().unwrap().push(input.timeout);
+        async move {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            Ok(output(0, "true\n/repo\n.git\n", ""))
+        }
+        .boxed()
+    }));
+    let repository = slow
+        .detect_repository(&text(cwd.path()))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(repository.root_path, "/repo");
+    assert!(timeouts.lock().unwrap()[0] >= Duration::from_secs(60));
+
+    let timeouts = Arc::new(Mutex::new(Vec::new()));
+    let recorder = Arc::clone(&timeouts);
+    let none = GitVcsDriver::new(Arc::new(move |input| {
+        recorder.lock().unwrap().push(input.timeout);
+        async move { Ok(output(128, "", "fatal: not a git repository")) }.boxed()
+    }));
+    let started = std::time::Instant::now();
+    assert_eq!(none.detect_repository(&text(cwd.path())).await, Ok(None));
+    assert!(started.elapsed() < Duration::from_millis(500));
+    assert!(timeouts.lock().unwrap()[0] >= Duration::from_secs(60));
+}
+
 #[tokio::test]
 async fn detects_a_repository_whose_path_contains_a_newline() {
     let parent = tempfile::tempdir().unwrap();

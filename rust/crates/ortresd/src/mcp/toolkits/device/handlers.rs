@@ -134,10 +134,10 @@ fn decode(tool: Tool, arguments: &Map<String, Value>) -> Option<Input> {
 
 async fn start(call: ToolCall, tool: Tool) -> ToolOutcome {
     let Some(input) = decode(tool, &call.arguments) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let Some(running) = call.host.threads() else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let live = Live {
         store: call.host.services.store.clone(),
@@ -172,7 +172,7 @@ pub async fn call_over<T: ThreadAccessReads + ?Sized>(
     };
     Some(match decode(tool, arguments) {
         Some(input) => run(calls, threads, scope, tool, &input).await,
-        None => ToolOutcome::ToNode,
+        None => ToolOutcome::DeferredTool,
     })
 }
 
@@ -491,8 +491,24 @@ impl Devices<'_> {
             ));
         }
         let is_booted = |device: &&&Value| device.get("booted") == Some(&Value::Bool(true));
-        let booted = candidates.iter().find(is_booted);
-        Ok((*booted.unwrap_or(first)).clone())
+        // Another thread's open session holds the device; this thread's own does not.
+        let in_use = |device: &&&Value| {
+            items(state, "sessions").iter().any(|session| {
+                text(session, "threadId") != Some(self.thread_id)
+                    && text(session, "hostId") == text(device, "hostId")
+                    && text(session, "deviceId") == text(device, "id")
+            })
+        };
+        let chosen = candidates
+            .iter()
+            .find(|device| is_booted(device) && !in_use(device))
+            .or_else(|| candidates.iter().find(|device| !in_use(device)));
+        let Some(chosen) = chosen else {
+            return Err(refused(
+                "Every device is already in use by another thread. Call device_list to see which are open.",
+            ));
+        };
+        Ok((*chosen).clone())
     }
 
     async fn device_with_id(

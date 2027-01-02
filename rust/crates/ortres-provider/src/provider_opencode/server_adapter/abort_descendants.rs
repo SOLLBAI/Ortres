@@ -600,6 +600,7 @@ impl NewOpenCodeTurn {
                 admission_status_sequence: 0,
                 admission_settled: watch::Sender::new(false),
                 admission_abort_controller: self.admission_abort_controller,
+                retry: None,
             }),
             admission: Mutex::new(self.admission),
         })
@@ -1014,6 +1015,10 @@ impl OpenCodeSession {
         let text = str_field(part, "text").unwrap_or_default();
         if text.is_empty() {
             return;
+        }
+        // Completion replays parts that may predate the retry.
+        if !force_completed {
+            self.settle_retry(state, turn);
         }
         let emitted_at = now_iso();
         let part_id = id_of(part);

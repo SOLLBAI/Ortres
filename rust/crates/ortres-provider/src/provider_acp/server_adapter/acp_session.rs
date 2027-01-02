@@ -159,6 +159,20 @@ pub struct T3AcpInstructionState {
     pub tools_instructed_by_mcp: Option<bool>,
 }
 
+/// The compact form persisted in `nativeMetadata.deliveredInstructions.instructions`.
+pub(super) fn instruction_state_tag(state: T3AcpInstructionState) -> String {
+    json!([
+        match state.interaction_mode {
+            ProviderInteractionMode::Plan => "plan",
+            ProviderInteractionMode::Default => "default",
+        },
+        state.has_t3_mcp,
+        state.has_device_tools,
+        state.tools_instructed_by_mcp,
+    ])
+    .to_string()
+}
+
 /// `lastCapturedProposedPlan`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AcpCapturedProposedPlan {
@@ -235,6 +249,8 @@ pub struct AcpSessionState {
 
     pub prompt_instruction_states: HashMap<String, T3AcpInstructionState>,
     pub prompt_runtime_instructions: HashMap<String, String>,
+    /// Sessions whose persisted `deliveredInstructions` was already read.
+    pub restored_instruction_sessions: HashSet<String>,
     pub delivered_app_context: HashMap<String, HashMap<String, String>>,
     pub compaction_markers: HashMap<String, AcpCompactionMarker>,
     pub completed_compaction_ids: HashSet<String>,
@@ -246,6 +262,7 @@ pub struct AcpSessionState {
     pub native_response_acknowledgements: AcpOrderedMap<AcpNativeResponseAcknowledgement>,
     pub pending_runtime_requests: AcpOrderedMap<PendingRuntimeRequest>,
     pub next_elicitation_ordinal: u64,
+    pub elicitation_session_nonce: u64,
     pub snapshot: SnapshotMessageState,
 
     pub last_turn_route: Option<AcpTurnRoute>,
@@ -370,6 +387,12 @@ impl AcpItemIds<'_> {
     }
 }
 
+static NEXT_ELICITATION_SESSION_NONCE: AtomicU64 = AtomicU64::new(1);
+
+fn next_elicitation_session_nonce() -> u64 {
+    NEXT_ELICITATION_SESSION_NONCE.fetch_add(1, Ordering::Relaxed)
+}
+
 impl AcpSession {
     /// Lines 2259–2501 of `openSession`, without starting a runtime.
     pub async fn open(input: AcpSessionInput) -> Arc<Self> {
@@ -424,6 +447,7 @@ impl AcpSession {
             configured_runtime_mode: None,
             prompt_instruction_states: HashMap::new(),
             prompt_runtime_instructions: HashMap::new(),
+            restored_instruction_sessions: HashSet::new(),
             delivered_app_context: HashMap::new(),
             compaction_markers: HashMap::new(),
             completed_compaction_ids: HashSet::new(),
@@ -434,6 +458,7 @@ impl AcpSession {
             native_response_acknowledgements: AcpOrderedMap::default(),
             pending_runtime_requests: AcpOrderedMap::default(),
             next_elicitation_ordinal: 0,
+            elicitation_session_nonce: next_elicitation_session_nonce(),
             snapshot: empty_snapshot_state(),
             last_turn_route: None,
             wake_buffer: Vec::new(),

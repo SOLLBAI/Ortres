@@ -12,7 +12,6 @@ use pretty_assertions::assert_eq;
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
-#[cfg(unix)]
 use super::git::HostGit;
 use super::process::{VcsProcess, environment_of, exit_error, in_background};
 use super::{ServerSourceControlHost, ServerSourceControlHostServices};
@@ -123,6 +122,44 @@ fn remote_branch(cwd: &str, branch: &str) -> SourceControlGitRemoteBranch {
         remote_name: "origin".to_string(),
         remote_branch: branch.to_string(),
     }
+}
+
+#[tokio::test]
+async fn refresh_leaves_an_ignored_local_file_the_new_head_tracks() {
+    let (dir, cwd) = repository();
+    git(dir.path(), &["checkout", "-b", "topic"]);
+    std::fs::write(dir.path().join(".env"), "API_KEY=theirs\n").expect("env");
+    git(dir.path(), &["add", "-f", ".env"]);
+    git(dir.path(), &["commit", "-m", "track env"]);
+    let target = git(dir.path(), &["rev-parse", "HEAD"]);
+    git(dir.path(), &["checkout", "main"]);
+    std::fs::write(dir.path().join(".env"), "API_KEY=mine\n").expect("env");
+    let exclude = dir.path().join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).expect("exclude dir");
+    std::fs::write(&exclude, ".env\n").expect("exclude");
+    let head = git(dir.path(), &["rev-parse", "HEAD"]);
+    let host = HostGit::new(
+        "git".to_string(),
+        Arc::new(built_in_source_control_definitions().expect("definitions")),
+    );
+
+    let error = host
+        .refresh_checked_out_branch(&cwd, &target, None)
+        .await
+        .expect_err("an ignored file blocks the move");
+
+    assert!(
+        error["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(".env"),
+        "{error}"
+    );
+    assert_eq!(git(dir.path(), &["rev-parse", "HEAD"]), head);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".env")).unwrap(),
+        "API_KEY=mine\n"
+    );
 }
 
 #[tokio::test]

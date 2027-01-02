@@ -14,6 +14,13 @@ fn with(mut payload: Value, key: &str, value: Value) -> Value {
 }
 
 #[test]
+fn a_body_keeps_the_indentation_of_its_first_line() {
+    let message = super::Message::read("Subject\n\n    four spaces\nbody");
+    assert_eq!(message.subject, "Subject");
+    assert_eq!(message.body, "    four spaces\nbody");
+}
+
+#[test]
 fn says_why_the_checkout_was_not_given() {
     let told =
         |detail: &str| Failure::Fail(StepError::manager("runStackedAction", "/a", detail).error);
@@ -62,6 +69,27 @@ fn reads_what_the_contract_allows() {
     let mut unwritten = valid;
     unwritten.as_object_mut().unwrap().remove("commitMessage");
     assert_eq!(ActionInput::read(&unwritten).unwrap().message, None);
+}
+
+#[test]
+fn names_a_feature_branch_from_a_message_with_a_path() {
+    assert_eq!(
+        feature_branch_name_from_subject("Fix apps/web crash"),
+        "feature/fix-apps-web-crash"
+    );
+    assert_eq!(
+        feature_branch_name_from_subject("Fix apps／web crash"),
+        "feature/fix-apps-web-crash"
+    );
+    assert_eq!(
+        feature_branch_name_from_subject("fix/login"),
+        "feature/fix-login"
+    );
+    // A branch name written for the branch keeps its namespace.
+    assert_eq!(
+        ortres_shared::branch_names::sanitize_feature_branch_name("feature/x"),
+        "feature/x"
+    );
 }
 
 #[test]
@@ -341,6 +369,63 @@ mod over_repositories {
             (tag.as_str(), &lease["lock"]),
             ("vcsWriteLease", &json!("checkout"))
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_selected_files_commit_succeeds_when_the_index_stays_locked() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = fixture(false);
+        let repo = format!("{}/selected", fixture.root);
+        let before = fixture.head("selected");
+        let hook = format!("{repo}/.git/hooks/post-commit");
+        std::fs::write(
+            &hook,
+            "#!/bin/sh\n: > \"$(git rev-parse --absolute-git-dir)/index.lock\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let payload = with(commit(&repo), "filePaths", json!(["sub/b.txt"]));
+        let (events, failure) = fixture.run(&payload).await;
+        assert_eq!(failure, None);
+        assert_ne!(fixture.head("selected"), before);
+        let result = events
+            .iter()
+            .find_map(|event| event.pointer("/result"))
+            .unwrap();
+        assert_eq!(result["commit"]["status"], "created");
+        assert_eq!(
+            result["toast"]["description"],
+            COMMIT_INDEX_SYNC_FAILED_DESCRIPTION
+        );
+        let lock = format!("{repo}/.git/index.lock");
+        assert!(Path::new(&lock).exists());
+        std::fs::remove_file(lock).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_selected_commit_keeps_other_staged_and_partly_staged_files() {
+        let fixture = fixture(false);
+        let repo = format!("{}/selected", fixture.root);
+        fixture.git("selected", &["add", "a.txt"]);
+        std::fs::write(format!("{repo}/a.txt"), "three\n").unwrap();
+        let mut payload = commit(&repo);
+        payload["filePaths"] = json!(["[new].txt"]);
+        let (_events, failure) = fixture.run(&payload).await;
+        assert_eq!(failure, None);
+        let committed = fixture.git("selected", &["show", "--format=", "--name-only"]);
+        assert_eq!(committed.trim(), "[new].txt");
+        // Other staged files stay staged, with only the staged hunk, not the later edit.
+        assert_eq!(fixture.git("selected", &["show", ":a.txt"]).trim(), "two");
+        assert_eq!(
+            fixture
+                .git("selected", &["diff", "--cached", "--name-only"])
+                .trim(),
+            "a.txt"
+        );
+        let unstaged = fixture.git("selected", &["diff", "--name-only"]);
+        assert!(unstaged.lines().any(|file| file == "a.txt"));
     }
 
     #[tokio::test]

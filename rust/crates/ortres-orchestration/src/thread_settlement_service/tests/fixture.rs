@@ -10,6 +10,7 @@ use futures::{FutureExt, StreamExt};
 use ortres_shared::date_parse::date_parse;
 use ortres_shared::server_settings::ServerSettings;
 use ortres_store::payload_scalars::format_iso_millis;
+use ortres_store::shell_thread_rows::ShellRowOptions;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
@@ -728,6 +729,32 @@ impl SettlementProjections for World {
             };
             assert!(thread.is_some(), "Unexpected thread read: {thread_id}");
             Ok(thread)
+        })
+    }
+
+    fn get_shell_snapshot<'a>(
+        &'a self,
+        options: &'a ShellRowOptions,
+    ) -> BoxFuture<'a, Result<Value, BoxError>> {
+        Box::pin(async move {
+            let threads = match &self.options.store {
+                Some(store) => store.threads.lock().unwrap().clone(),
+                None => self.options.current_threads.lock().unwrap().clone(),
+            };
+            let (archived_threads, active_threads): (Vec<Value>, Vec<Value>) = threads
+                .into_iter()
+                .filter(|thread| thread["deletedAt"].is_null())
+                .filter(|thread| {
+                    options
+                        .worktree_path
+                        .as_deref()
+                        .is_none_or(|path| thread["worktreePath"].as_str() == Some(path))
+                })
+                .partition(|thread| !thread["archivedAt"].is_null());
+            Ok(json!({
+                "threads": active_threads,
+                "archivedThreads": archived_threads,
+            }))
         })
     }
 }

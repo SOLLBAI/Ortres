@@ -204,8 +204,8 @@ impl PullRequestProviderApi for TanStackSourceApi {
 
     fn unavailable_requirement(&self) -> Option<UnavailableRequirement> {
         Some(UnavailableRequirement {
-            missing: tanstack_source::UNAVAILABLE_MISSING.to_owned(),
-            unauthenticated: tanstack_source::UNAVAILABLE_UNAUTHENTICATED.to_owned(),
+            missing: Some(tanstack_source::UNAVAILABLE_MISSING.to_owned()),
+            unauthenticated: Some(tanstack_source::UNAVAILABLE_UNAUTHENTICATED.to_owned()),
         })
     }
 

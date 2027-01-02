@@ -34,6 +34,13 @@ impl Saves {
         Some(text)
     }
 
+    /// A write was refused because the file changed on disk. The text stays unsaved.
+    pub fn ended_conflict(&mut self, text: String) {
+        self.writing = None;
+        self.failed = false;
+        self.unsaved = Some(text);
+    }
+
     /// A write of `text` ended. A failed text stays unsaved unless a newer one took its place.
     pub fn ended(&mut self, text: String, written: bool) {
         self.writing = None;

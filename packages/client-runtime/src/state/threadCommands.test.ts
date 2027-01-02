@@ -108,6 +108,8 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
   readonly connected?: boolean;
   /** Shared between harnesses to stand in for a restart. */
   readonly storage?: { value: string | null };
+  /** Emits when another tab changes the shared storage. */
+  readonly changes?: Stream.Stream<void>;
 }) {
   const requests = yield* Queue.unbounded<{
     command: OrchestrationV2Command;
@@ -143,10 +145,12 @@ const makeHarness = Effect.fn("TestThreadCommands.makeHarness")(function* (optio
     session,
   } as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
   const storage = options?.storage ?? { value: null };
-  const store = makeThreadTriageOutboxStore((next) =>
-    Effect.sync(() => {
-      storage.value = next(storage.value) ?? storage.value;
-    }),
+  const store = makeThreadTriageOutboxStore(
+    (next) =>
+      Effect.sync(() => {
+        storage.value = next(storage.value) ?? storage.value;
+      }),
+    options?.changes,
   );
   const runtime = Atom.runtime(
     Layer.mergeAll(
@@ -1022,6 +1026,54 @@ describe("settle and snooze while the environment is offline", () => {
         message: "Test is not connected.",
       });
       expect(yield* queued(h)).toEqual(before);
+    }),
+  );
+
+  it.effect("shows a change queued by another tab when the storage event arrives", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const changes = yield* Queue.unbounded<void>();
+      const h = yield* makeHarness({
+        connected: false,
+        storage,
+        changes: Stream.fromQueue(changes),
+      });
+      const otherTab = yield* makeHarness({ connected: false, storage });
+      yield* Effect.exit(otherTab.commands.settle.run(otherTab.registry, target));
+      expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).not.toBe("settled");
+
+      yield* Queue.offer(changes, undefined);
+      yield* waitFor(h.registry, h.pendingSyncAtom, (threads) => threads.has(THREAD_ID));
+      expect(h.registry.get(h.visibleAtom)?.threads[0]?.settledOverride).toBe("settled");
+      expect(yield* queued(h)).toHaveLength(1);
+    }),
+  );
+
+  it.effect("a live tab sends a change from another tab exactly once", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const changes = yield* Queue.unbounded<void>();
+      const h = yield* makeHarness({ storage, changes: Stream.fromQueue(changes) });
+      const otherTab = yield* makeHarness({ connected: false, storage });
+      yield* Effect.exit(otherTab.commands.snooze.run(otherTab.registry, snooze));
+      const [entry] = yield* queued(otherTab);
+      expect(h.registry.get(h.visibleAtom)?.threads[0]?.snoozedUntil ?? null).toBeNull();
+
+      yield* Queue.offer(changes, undefined);
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toMatchObject({
+        type: "thread.snooze",
+        threadId: THREAD_ID,
+        commandId: entry!.commandId,
+      });
+      expect(h.registry.get(h.visibleAtom)?.threads[0]?.snoozedUntil).not.toBeNull();
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* nothingPending(h);
+      expect(yield* queued(h)).toEqual([]);
+
+      // A repeated storage event must not send the change again.
+      yield* Queue.offer(changes, undefined);
+      yield* expectNothingSent(h);
     }),
   );
 });

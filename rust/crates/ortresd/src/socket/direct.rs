@@ -17,7 +17,10 @@ use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Response, StatusCode, header};
 use futures::{FutureExt as _, Sink, Stream};
-use ortres_protocol::frame::{FRAME_PARTS_QUERY_PARAM, decode_frame};
+use ortres_protocol::frame::{
+    COMPRESS_FRAME_MIN_BYTES, FRAME_COMPRESSION_QUERY_ALIASES, FRAME_COMPRESSION_QUERY_PARAM,
+    FRAME_PARTS_QUERY_PARAM, compress_frame, decode_frame,
+};
 use ortres_protocol::message::error_defect;
 use ortres_protocol::{Exit, Failure, FromServer, RequestId, Router, Session, encode_frames};
 use ortres_shared::js_text::js_trim;
@@ -51,6 +54,7 @@ use crate::rpc_log::{self, Outcome};
 use crate::server_get_thread_inference_stop;
 use crate::server_list_text_generator_models::LIST_TEXT_GENERATOR_MODELS;
 use crate::server_settings::SettingsClient;
+use crate::server_settings::{OwnerRead, under_policy};
 use crate::settings_secret_value::is_secret_reference;
 use crate::socket_e2ee::{self, ClientSocket, MAX_FRAME_BYTES, ServerIdentity, text_of};
 use crate::vcs_branch::{self, VcsState};
@@ -144,14 +148,17 @@ impl Rules {
     };
 
     /// `None` when they are not known, which must not let anyone in.
-    fn read(source: &SettingsSource) -> Option<Self> {
+    fn read(source: &SettingsSource, owner: Option<OwnerRead>) -> Option<Self> {
         if source.managed_policy {
             return None;
         }
-        let settings: Map<String, Value> = match std::fs::read(&source.path) {
-            Ok(raw) => serde_json::from_slice(&raw).ok()?,
-            Err(error) if error.kind() == ErrorKind::NotFound => return Some(Self::DEFAULT),
-            Err(_) => return None,
+        let settings: Map<String, Value> = match owner {
+            Some(owner) => owner(&source.path)?.as_object()?.clone(),
+            None => match std::fs::read(&source.path) {
+                Ok(raw) => serde_json::from_slice(&raw).ok()?,
+                Err(error) if error.kind() == ErrorKind::NotFound => return Some(Self::DEFAULT),
+                Err(_) => return None,
+            },
         };
         Some(Self {
             transport: match settings.get("remoteTransportPolicy") {
@@ -166,6 +173,31 @@ impl Rules {
                 Some(_) => return None,
             },
         })
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod rules_tests {
+    use super::*;
+
+    #[test]
+    fn takes_the_rules_of_a_policy_over_the_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let source = SettingsSource {
+            path: folder.path().join("settings.json"),
+            managed_policy: false,
+        };
+        std::fs::write(&source.path, r#"{"e2eeMode":"off"}"#).unwrap();
+        let locked: OwnerRead = |_| {
+            Some(json!({ "e2eeMode": "require", "remoteTransportPolicy": "private-e2ee-only" }))
+        };
+
+        let rules = Rules::read(&source, Some(locked)).unwrap();
+        assert!(rules.encryption == Encryption::Require);
+        assert!(rules.transport != Rules::DEFAULT.transport);
+        // Settings that cannot be read let nobody in, whatever the file says.
+        assert!(Rules::read(&source, Some(|_| None)).is_none());
     }
 }
 
@@ -245,6 +277,7 @@ struct Admitted {
     /// What to encrypt the socket with, when the client asked for that.
     identity: Option<ServerIdentity>,
     split_frames: bool,
+    compressed_frames: bool,
     settings_client: SettingsClient,
 }
 
@@ -280,7 +313,7 @@ async fn admit(
         classify_request_transport(&TransportRequest::from_headers(address, &parts.headers));
     let is_local = transport == RequestTransportKind::Loopback;
     let encrypts = parameter(&url, "e2ee").as_deref() == Some("1");
-    let rules = match Rules::read(settings) {
+    let rules = match Rules::read(settings, under_policy()) {
         Some(rules) => rules,
         // No setting refuses this machine a socket in the clear.
         None if is_local && !encrypts => Rules::DEFAULT,
@@ -335,6 +368,16 @@ async fn admit(
         split_frames: url
             .query_pairs()
             .any(|(name, _)| name == FRAME_PARTS_QUERY_PARAM),
+        compressed_frames: url.query_pairs().any(|(name, value)| {
+            let name = name.as_ref();
+            let asked = name == FRAME_COMPRESSION_QUERY_PARAM
+                || FRAME_COMPRESSION_QUERY_ALIASES.contains(&name);
+            asked
+                && matches!(
+                    value.as_ref(),
+                    "" | "1" | "true" | "yes" | "on" | "gzip" | "deflate"
+                )
+        }),
         settings_client: SettingsClient::from_query(parts.uri.query().unwrap_or_default()),
     })
 }
@@ -399,7 +442,13 @@ impl Admitted {
                     tracing::error!(error = error.tag(), "could not check a socket's session");
                 }
             }
-            () = converse(&mut client, &self.client.scopes, router, self.split_frames) => {}
+            () = converse(
+                &mut client,
+                &self.client.scopes,
+                router,
+                self.split_frames,
+                self.compressed_frames,
+            ) => {}
         }
         client.end().await;
     }
@@ -411,6 +460,7 @@ async fn converse<S, E>(
     scopes: &[String],
     router: Router,
     split_frames: bool,
+    compressed_frames: bool,
 ) where
     S: Stream<Item = Result<Message, E>> + Sink<Message> + Unpin,
     E: Display,
@@ -436,15 +486,21 @@ async fn converse<S, E>(
             reply = session.next() => vec![reply],
             _ = heartbeat.tick() => vec![FromServer::Pong],
         };
-        for mut reply in replies {
+        for reply in replies {
             calls.log(&reply);
-            if let Some(id) = methods::deferred_request(&reply) {
-                reply = failed(id.clone(), without_node());
-            }
             let frames = encode_frames(&reply, split_frames);
             // The values are not needed while the text goes out.
             drop(reply);
             for frame in frames {
+                let frame = if compressed_frames && frame.len() >= COMPRESS_FRAME_MIN_BYTES {
+                    let source = frame.clone();
+                    match tokio::task::spawn_blocking(move || compress_frame(&source)).await {
+                        Ok(compressed) => compressed,
+                        Err(_) => frame,
+                    }
+                } else {
+                    frame
+                };
                 if client.send(Message::Text(frame.into())).await.is_err() {
                     return;
                 }
@@ -459,12 +515,6 @@ fn failed(request_id: RequestId, failure: Failure) -> FromServer {
         Failure::Die(defect) => Exit::die(defect),
     };
     FromServer::Exit { request_id, exit }
-}
-
-/// The answer where a method ported to Rust would leave the request to Node.
-fn without_node() -> Failure {
-    let message = "This server runs without Node and cannot answer this request yet.";
-    Failure::Die(error_defect("Error", message))
 }
 
 /// Starts the requests in one frame and returns what is answered at once.

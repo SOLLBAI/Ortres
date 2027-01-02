@@ -25,11 +25,13 @@ use crate::forge::source_control_forgejo::server_forgejo_required_checks::{
 use crate::server_forgejo_pull_request_json::{
     self as forgejo_json, ForgejoComment, ForgejoCommit, ForgejoLabel, ForgejoPullRequest,
     ForgejoReaction, ForgejoRepository, ForgejoReview, ForgejoReviewComment, ForgejoStatus,
-    ForgejoUser, forgejo_actor, forgejo_change_request, forgejo_checks, forgejo_comment,
-    forgejo_commit, forgejo_reactions, forgejo_review, forgejo_review_thread,
+    ForgejoUser, forgejo_actions_run_id, forgejo_actor, forgejo_change_request, forgejo_checks,
+    forgejo_comment, forgejo_commit, forgejo_reactions, forgejo_review, forgejo_review_thread,
+    forgejo_team_actor,
 };
 use crate::server_pull_request_provider::provider_diff_file_contents::{
-    ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities, PullRequestEditCapabilities,
+    ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun, ProviderRepositoryRef,
+    PullRequestAction, PullRequestCapabilities, PullRequestEditCapabilities,
     PullRequestListFilters, PullRequestMergeMethod, PullRequestReviewCapabilities,
     PullRequestReviewVerdict, PullRequestReviewerCapabilities, PullRequestUpdateMethod,
     UnavailableRequirement,
@@ -40,6 +42,7 @@ use crate::server_pull_request_provider::{
     PullRequestCheck, PullRequestComment, PullRequestCommit, PullRequestLabel,
     PullRequestMergeCapabilities, PullRequestProviderError, PullRequestReaction,
     PullRequestReviewThread, PullRequestThreadComment, PullRequestViewerPermissions,
+    tail_log_lines,
 };
 use crate::server_source_control_host::SourceControlProcessOutput;
 
@@ -62,6 +65,8 @@ pub fn capabilities() -> PullRequestCapabilities {
         comment: true,
         actions: vec![
             PullRequestAction::Merge,
+            PullRequestAction::EnableAutoMerge,
+            PullRequestAction::DisableAutoMerge,
             PullRequestAction::Close,
             PullRequestAction::Reopen,
             PullRequestAction::UpdateBranch,
@@ -115,8 +120,8 @@ pub fn capabilities() -> PullRequestCapabilities {
 /// `UNAVAILABLE_REQUIREMENT`.
 pub fn unavailable_requirement() -> UnavailableRequirement {
     UnavailableRequirement {
-        missing: "Install Forgejo CLI (`fj` 0.6 or later) from https://codeberg.org/forgejo-contrib/forgejo-cli or Gitea CLI (`gt`) from https://gitea.com/gitea/cli to browse Forgejo pull requests.".to_string(),
-        unauthenticated: "Authenticate your Forgejo or Gitea server with `fj --host <server-url> auth add-token` on the Ortres server. If fj is missing or unconfigured for that server, use `gt auth login`. A configured fj account must be repaired with fj.".to_string(),
+        missing: Some("Install Forgejo CLI (`fj` 0.6 or later) from https://codeberg.org/forgejo-contrib/forgejo-cli or Gitea CLI (`gt`) from https://gitea.com/gitea/cli to browse Forgejo pull requests.".to_string()),
+        unauthenticated: Some("Authenticate your Forgejo or Gitea server with `fj --host <server-url> auth add-token` on the Ortres server. If fj is missing or unconfigured for that server, use `gt auth login`. A configured fj account must be repaired with fj.".to_string()),
     }
 }
 
@@ -246,6 +251,8 @@ fn permissions(
     let active = !repo.archived.unwrap_or(false);
     let actions = [
         ("merge", can_write),
+        ("enable-auto-merge", can_write),
+        ("disable-auto-merge", can_write),
         ("close", can_edit),
         ("reopen", can_edit),
         ("update-branch", can_write),
@@ -312,6 +319,7 @@ pub fn forgejo_action_summary(stdout: &str) -> Option<ProviderChangeRequestSumma
         stack: None,
         head_sha: Some(pr.head.sha.clone()).filter(|sha| !js_trim(sha).is_empty()),
         auto_merge_enabled: None,
+        merge_queue: None,
         auto_merge_method: None,
     })
 }
@@ -561,6 +569,154 @@ impl ForgejoPullRequestProvider {
         Ok(permissions(&repo, &pr, &viewer))
     }
 
+    fn actions_run_id(check: &ProviderCheckReference) -> Option<String> {
+        let id = check.native_id.as_deref()?;
+        (!id.is_empty() && id.chars().all(|c| c.is_ascii_digit())).then(|| id.to_owned())
+    }
+
+    pub async fn get_check_logs(
+        &self,
+        input: &ProviderRepositoryRef,
+        checks: &[ProviderCheckReference],
+        tail_lines: usize,
+    ) -> Result<Vec<ProviderCheckLog>, PullRequestProviderError> {
+        const NOT_A_RUN: &str = "This check is not a Forgejo Actions run.";
+        const EMPTY_LOG: &str = "Forgejo returned no logs for this run.";
+        const LOG_TOO_LARGE: &str = "The log is larger than 16 MiB; this is its beginning.";
+        let at = at(input);
+        let repository = repo_path(&input.repository);
+        let mut logs = Vec::new();
+        for check in checks {
+            let Some(run) = Self::actions_run_id(check) else {
+                logs.push(ProviderCheckLog {
+                    name: check.name.clone(),
+                    url: check.url.clone(),
+                    log: None,
+                    truncated: false,
+                    detail: Some(NOT_A_RUN.to_owned()),
+                });
+                continue;
+            };
+            let jobs_path = format!("{repository}/actions/runs/{run}/jobs");
+            let jobs = match self.read::<Vec<Value>>(at, &jobs_path).await {
+                Ok(jobs) => jobs,
+                Err(failed) => {
+                    logs.push(ProviderCheckLog {
+                        name: check.name.clone(),
+                        url: check.url.clone(),
+                        log: None,
+                        truncated: false,
+                        detail: Some(failed.error.detail),
+                    });
+                    continue;
+                }
+            };
+            let failed: Vec<&Value> = jobs
+                .iter()
+                .filter(|job| {
+                    matches!(
+                        job["status"].as_str(),
+                        Some("failure" | "error" | "cancelled")
+                    ) || matches!(
+                        job["conclusion"].as_str(),
+                        Some("failure" | "cancelled" | "timed_out" | "startup_failure")
+                    )
+                })
+                .collect();
+            let selected = if failed.is_empty() {
+                jobs.iter().collect()
+            } else {
+                failed
+            };
+            let mut parts: Vec<String> = Vec::new();
+            let mut truncated = false;
+            let mut detail = None;
+            for job in selected {
+                let Some(id) = job["id"].as_i64() else {
+                    continue;
+                };
+                let path = format!("{repository}/actions/runs/{run}/jobs/{id}/logs");
+                let output = self
+                    .request(at, &path)
+                    .await
+                    .map_err(PullRequestProviderError::from)?;
+                truncated |= output.stdout_truncated;
+                if output.stdout_truncated {
+                    detail = Some(LOG_TOO_LARGE.to_owned());
+                }
+                if !output.stdout.is_empty() {
+                    parts.push(output.stdout);
+                }
+            }
+            if parts.is_empty() {
+                logs.push(ProviderCheckLog {
+                    name: check.name.clone(),
+                    url: check.url.clone(),
+                    log: None,
+                    truncated: false,
+                    detail: Some(detail.unwrap_or_else(|| EMPTY_LOG.to_owned())),
+                });
+                continue;
+            }
+            let combined = parts.join("\n");
+            let (log, cut) = tail_log_lines(&combined, tail_lines);
+            logs.push(ProviderCheckLog {
+                name: check.name.clone(),
+                url: check.url.clone(),
+                log: Some(log),
+                truncated: truncated || cut,
+                detail,
+            });
+        }
+        Ok(logs)
+    }
+
+    pub async fn rerun_checks(
+        &self,
+        input: &ProviderRepositoryRef,
+        checks: &[ProviderCheckReference],
+    ) -> Result<Vec<ProviderCheckRerun>, PullRequestProviderError> {
+        const NOT_A_RUN: &str = "This check is not a Forgejo Actions run.";
+        let at = at(input);
+        let repository = repo_path(&input.repository);
+        let located: Vec<(&ProviderCheckReference, Option<String>)> = checks
+            .iter()
+            .map(|check| (check, Self::actions_run_id(check)))
+            .collect();
+        let mut runs: Vec<String> = Vec::new();
+        for (_, run) in &located {
+            if let Some(run) = run
+                && !runs.contains(run)
+            {
+                runs.push(run.clone());
+            }
+        }
+        let mut outcomes: std::collections::HashMap<String, Option<String>> =
+            std::collections::HashMap::new();
+        for run in runs {
+            let path = format!("{repository}/actions/runs/{run}/rerun");
+            let detail = match self.send(at, &path, Some("POST"), None).await {
+                Ok(_) => None,
+                Err(failed) => Some(failed.error.detail),
+            };
+            outcomes.insert(run, detail);
+        }
+        Ok(located
+            .into_iter()
+            .map(|(check, run)| {
+                let detail = match run {
+                    None => Some(NOT_A_RUN.to_owned()),
+                    Some(run) => outcomes.remove(&run).unwrap_or(None),
+                };
+                ProviderCheckRerun {
+                    name: check.name.clone(),
+                    rerun: detail.is_none(),
+                    detail,
+                }
+            })
+            .collect())
+    }
+
     async fn read_checks(
         &self,
         input: At<'_>,
@@ -601,12 +757,16 @@ impl ForgejoPullRequestProvider {
         let checks: Vec<Value> = forgejo_checks(&statuses, &pr.html_url)
             .into_iter()
             .map(|check| {
-                json!({
+                let mut value = json!({
                     "name": check.name,
                     "status": check.status,
                     "description": check.description,
                     "url": check.url,
-                })
+                });
+                if let Some(native_id) = check.url.as_deref().and_then(forgejo_actions_run_id) {
+                    value["nativeId"] = json!(native_id);
+                }
+                value
             })
             .collect();
         mark_required_forgejo_checks(&checks, &policy)
@@ -767,6 +927,23 @@ impl ForgejoPullRequestProvider {
         Ok((state, self.read_checks(at(input), &pr).await?))
     }
 
+    /// Auto merge lives in the issue timeline, which is open ended, so only a complete read can
+    /// tell whether it is scheduled.
+    async fn read_auto_merge(&self, input: At<'_>, number: u64) -> Option<bool> {
+        let path = format!(
+            "{}/timeline",
+            issue_path(input.repository.unwrap_or_default(), number)
+        );
+        match self.page::<ForgejoTimelineEvent>(input, &path).await {
+            Ok((events, truncated)) if !truncated => Some(forgejo_auto_merge_scheduled(&events)),
+            Ok(_) => None,
+            Err(failed) => {
+                tracing::warn!(?failed, "could not read Forgejo auto-merge state");
+                None
+            }
+        }
+    }
+
     pub async fn get_change_request(
         &self,
         input: &ProviderRepositoryRef,
@@ -777,7 +954,16 @@ impl ForgejoPullRequestProvider {
             self.get_repo(at(input)),
             self.viewer_of(at(input)),
         )?;
-        let checks = self.read_checks(at(input), &pr).await?;
+        let auto_merge = async {
+            if pr.state == "open" {
+                self.read_auto_merge(at(input), number).await
+            } else {
+                None
+            }
+        };
+        let (checks, auto_merge_enabled) =
+            tokio::join!(self.read_checks(at(input), &pr), auto_merge);
+        let checks = checks?;
         let viewer_permissions = permissions(&repo, &pr, &viewer);
         let base = change_request(&pr);
         let base_comparison = match pr.merge_base.as_deref().filter(|sha| !sha.is_empty()) {
@@ -819,7 +1005,14 @@ impl ForgejoPullRequestProvider {
                 .requested_reviewers
                 .iter()
                 .flatten()
-                .filter_map(|user| forgejo_actor(Some(user)).map(actor))
+                .filter_map(|user| forgejo_actor(Some(user)))
+                .chain(
+                    pr.requested_reviewers_teams
+                        .iter()
+                        .flatten()
+                        .filter_map(|team| forgejo_team_actor(team.as_ref())),
+                )
+                .map(actor)
                 .collect(),
             checks,
             base_comparison: Some(base_comparison.to_string()),
@@ -830,10 +1023,12 @@ impl ForgejoPullRequestProvider {
                 rebase: repo.allow_rebase.unwrap_or(true),
                 // Added in Forgejo 7; older servers cannot fast-forward-only merge.
                 fast_forward: Some(repo.allow_fast_forward_only_merge.unwrap_or(false)),
+                merge_trains_enabled: None,
             },
             behind_by: None,
-            auto_merge_enabled: None,
+            auto_merge_enabled,
             auto_merge_method: None,
+            unresolved_threads_block_merge: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,
         })
@@ -994,7 +1189,7 @@ impl ForgejoPullRequestProvider {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     fn provider(
         respond: impl Fn(&str) -> Value + Send + Sync + 'static,
@@ -1102,10 +1297,90 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn lists_team_review_requests_alongside_people() {
+        let api = provider(|path| match path.split('?').next().unwrap() {
+            "user" => json!({ "login": "maria" }),
+            "repos/maria/project" => json!({
+                "full_name": "maria/project",
+                "permissions": { "push": true, "admin": true },
+                "allow_merge_commits": true,
+                "allow_squash_merge": true,
+                "allow_rebase": true,
+            }),
+            "repos/maria/project/pulls/3" => {
+                let mut pull = row(3, "open", false);
+                pull["requested_reviewers"] = json!([{ "login": "sam" }]);
+                pull["requested_reviewers_teams"] = json!([
+                    null,
+                    { "name": "Docs", "organization": { "username": "acme" } },
+                    { "name": "Infra" }
+                ]);
+                pull
+            }
+            "repos/maria/project/branches/main" => json!({}),
+            "repos/maria/project/statuses/head-sha" => json!([]),
+            "repos/maria/project/issues/3/timeline" => json!([]),
+            _ => json!([]),
+        });
+        let detail = api.get_change_request(&reference(), 3).await.unwrap();
+        let logins: Vec<String> = detail
+            .reviewers
+            .into_iter()
+            .map(|reviewer| reviewer.login)
+            .collect();
+        assert_eq!(logins, ["sam", "acme/Docs", "Infra"]);
+    }
+
+    #[tokio::test]
     async fn does_not_offer_fast_forward_when_forgejo_omits_the_setting() {
         let api = fast_forward_only(json!({}));
         let detail = api.get_change_request(&reference(), 3).await.unwrap();
         assert_eq!(detail.merge_capabilities.fast_forward, Some(false));
         assert!(detail.merge_capabilities.merge);
+    }
+
+    #[tokio::test]
+    async fn reads_action_job_logs_and_reruns_the_run() {
+        let api = ForgejoPullRequestProvider::make(Arc::new(|input| {
+            let path = input.path.clone();
+            let method = input.method.clone();
+            Box::pin(async move {
+                let stdout = if path.ends_with("/logs") {
+                    "line1\nline2\n".to_owned()
+                } else if path.ends_with("/jobs") {
+                    json!([{
+                        "id": 9, "name": "unit", "status": "completed", "conclusion": "failure",
+                    }])
+                    .to_string()
+                } else if path.ends_with("/rerun") && method.as_deref() == Some("POST") {
+                    "{}".to_owned()
+                } else {
+                    "{}".to_owned()
+                };
+                Ok(SourceControlProcessOutput {
+                    exit_code: json!(0),
+                    stdout,
+                    stderr: String::new(),
+                    stdout_truncated: false,
+                    stderr_truncated: false,
+                    stdout_invalid_utf8: None,
+                    stderr_invalid_utf8: None,
+                })
+            })
+        }));
+        let check = ProviderCheckReference {
+            name: "ci / unit".to_owned(),
+            url: Some("https://forge.example:3000/maria/project/actions/runs/5".to_owned()),
+            native_id: Some("5".to_owned()),
+        };
+        let logs = api
+            .get_check_logs(&reference(), std::slice::from_ref(&check), 1)
+            .await
+            .unwrap();
+        assert_eq!(logs[0].log.as_deref(), Some("line2"));
+        assert_eq!(logs[0].detail, None);
+        let reruns = api.rerun_checks(&reference(), &[check]).await.unwrap();
+        assert!(reruns[0].rerun);
+        assert_eq!(reruns[0].detail, None);
     }
 }

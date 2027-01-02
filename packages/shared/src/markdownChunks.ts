@@ -85,12 +85,60 @@ const FRONTMATTER_CLOSE = /^(?:---|\.\.\.)[ \t]*\r?$/;
 // An opening rule with no closer is a thematic break, not frontmatter; stop waiting for one.
 const FRONTMATTER_MAX_LINES = 1000;
 
-// A one-line link reference definition; footnotes are left alone so each piece does not grow
-// a footnote section.
+// A link reference definition or footnote definition, anywhere a container (quote or list) puts it.
 const LINK_DEFINITION =
-  /^ {0,3}\[(?!\^)(?:[^\]\\]|\\.)+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*\r?$/;
+  /^\[(?!\^)(?:[^\]\\]|\\.)+\]:[ \t]*(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/;
+const FOOTNOTE_DEFINITION = /^\[\^(?:[^\]\\]|\\.)+\]:[ \t]*\S.*$/;
+const DEFINITION_LABEL = /^\[(?!\^)(?:[^\]\\]|\\.)+\]:[ \t]*$/;
+const DEFINITION_DESTINATION =
+  /^(?:<[^<>\n]*>|[^\s<]\S*)(?:[ \t]+(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|\((?:[^()\\]|\\.)*\)))?[ \t]*$/;
+const SETEXT_UNDERLINE = /^ {0,3}=+[ \t]*$/;
 // Definitions past this are not repeated into every piece; their parse cost would outweigh links.
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
+
+function withoutContainers(line: string): string {
+  let rest = line.trimStart();
+  while (rest.startsWith(">")) {
+    rest = rest.slice(1);
+    if (rest.startsWith(" ")) rest = rest.slice(1);
+    rest = rest.trimStart();
+  }
+  return rest;
+}
+
+/** A one- or two-line definition at `index`, with its footnote continuation lines. */
+function definitionAt(
+  lines: readonly string[],
+  index: number,
+): { text: string[]; next: number } | null {
+  const content = withoutContainers(lines[index] ?? "");
+  if (FOOTNOTE_DEFINITION.test(content)) {
+    const text = [content.trimEnd()];
+    let next = index + 1;
+    while (
+      next < lines.length &&
+      /^(?: {2,}|\t)/.test(lines[next]!) &&
+      lines[next]!.trim() !== ""
+    ) {
+      text.push(lines[next]!);
+      next += 1;
+    }
+    return { text, next };
+  }
+  if (LINK_DEFINITION.test(content)) {
+    return { text: [content.trimEnd()], next: index + 1 };
+  }
+  if (DEFINITION_LABEL.test(content) && index + 1 < lines.length) {
+    const destination = withoutContainers(lines[index + 1]!);
+    if (destination.trim() !== "" && DEFINITION_DESTINATION.test(destination)) {
+      return {
+        text: [content.trimEnd(), `  ${destination.trimEnd()}`],
+        next: index + 2,
+      };
+    }
+  }
+  return null;
+}
 
 export interface SplitMarkdown {
   readonly chunks: readonly MarkdownChunk[];
@@ -117,13 +165,20 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
   let definitionChars = 0;
   let openWrappers = 0;
   let heldCut = 0;
+  let skipDefinitionsUntil = 0;
+  let previousPlainText = false;
   const flush = () => {
     chunks.push({ text: lines.join("\n"), lines: lines.length });
     lines = [];
     chars = 0;
     heldCut = 0;
   };
-  for (const line of text.split("\n")) {
+  const sourceLines = text.split(/\r\n|\r|\n/);
+  for (let index = 0; index < sourceLines.length; index += 1) {
+    const line = sourceLines[index]!;
+    const wasInsideBlock = closes !== null;
+    let setextHeading = false;
+    let definition: string[] | null = null;
     if (closes !== null) {
       if (closes(line)) closes = null;
     } else if (first && FRONTMATTER_OPEN.test(line)) {
@@ -140,14 +195,29 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
       closes = blockCloser(line);
       // An indented fence may sit in a list item, which this does not track.
       openedFence = /^[`~]/.test(line) && FENCE_OPEN.test(line);
+      const content = withoutContainers(line);
+      setextHeading =
+        previousPlainText && SETEXT_UNDERLINE.test(content) && !openedFence;
       // A definition cannot interrupt a paragraph, so it follows a blank line, a heading,
       // a closing code fence or another definition.
-      const definition: boolean =
-        (first || afterBlankLine || afterDefinition || afterHeading) && LINK_DEFINITION.test(line);
-      afterDefinition = definition;
-      if (definition && definitionChars + line.length < SHARED_DEFINITIONS_MAX_CHARS) {
-        definitions.push(line.trim());
-        definitionChars += line.length + 1;
+      const canDefine =
+        (first || afterBlankLine || afterDefinition || afterHeading) &&
+        index >= skipDefinitionsUntil;
+      if (canDefine) {
+        const found = definitionAt(sourceLines, index);
+        if (found) {
+          definition = found.text;
+          skipDefinitionsUntil = found.next;
+        }
+      }
+      afterDefinition = definition !== null;
+      if (definition) {
+        for (const defined of definition) {
+          if (definitionChars + defined.length < SHARED_DEFINITIONS_MAX_CHARS) {
+            definitions.push(defined);
+            definitionChars += defined.length + 1;
+          }
+        }
       }
     }
     if (closes === closesAtBlankLine)
@@ -163,9 +233,25 @@ export function splitMarkdown(text: string, targetChars = CHUNK_TARGET_CHARS): S
       chars = rest.reduce((sum, kept) => sum + kept.length + 1, 0);
       openWrappers = 0;
     }
-    afterBlankLine = line.trim() === "";
+    const blank = line.trim() === "";
+    const content = withoutContainers(line);
+    afterBlankLine = blank;
     afterHeading =
-      closes === null && (openedFence || ATX_HEADING.test(line) || THEMATIC_BREAK.test(line));
+      closes === null &&
+      (openedFence ||
+        ATX_HEADING.test(line) ||
+        THEMATIC_BREAK.test(line) ||
+        setextHeading);
+    previousPlainText =
+      !wasInsideBlock &&
+      closes === null &&
+      !blank &&
+      definition === null &&
+      !openedFence &&
+      !ATX_HEADING.test(line) &&
+      !THEMATIC_BREAK.test(line) &&
+      !setextHeading &&
+      !FENCE_OPEN.test(content);
   }
   flush();
   return { chunks, definitions: definitions.join("\n") };

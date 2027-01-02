@@ -26,7 +26,7 @@ use crate::provider_cursor::server_auth::CursorAuth;
 use crate::provider_cursor::server_cursor_agent_sdk::cursor_agent_sdk_protocol_logger::SdkFuture;
 use crate::provider_cursor::server_cursor_agent_sdk::{
     CursorAgentSdkRunner, CursorAgentSdkRunnerError, CursorAgentSdkTextGenerateInput,
-    CursorSdkCall, SdkErrorShape, is_cursor_usage_limit_error,
+    CursorSdkCall, SdkErrorShape, is_cursor_rate_limit_error, is_cursor_usage_limit_error,
 };
 use crate::provider_cursor::server_cursor_agent_sdk_process_runner::to_runner_error;
 
@@ -129,6 +129,8 @@ fn cursor_sdk_result_detail(result: &Value) -> &'static str {
             let error = result.get("error").map(SdkErrorShape::from);
             if is_cursor_usage_limit_error(None, error.as_ref()) {
                 "Cursor usage limit reached. Try again later or choose another text-generation provider."
+            } else if is_cursor_rate_limit_error(None, error.as_ref()) {
+                "Cursor is rate-limiting requests or temporarily out of capacity. Try again shortly or choose another text-generation provider."
             } else {
                 "Cursor SDK request finished with an error."
             }

@@ -5,7 +5,9 @@ use std::collections::HashSet;
 
 use ortres_shared::date_parse::date_parse;
 use ortres_shared::js_text::is_js_space;
+use ortres_shared::relay_jwt::sha256_base64url;
 use ortres_store::payload_scalars::format_iso_millis;
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -43,6 +45,8 @@ pub struct PullRequestComment {
     pub url: Option<String>,
     pub path: Option<String>,
     pub review_state: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -86,6 +90,275 @@ pub struct PullRequestWatchReport {
     /// A `ThreadPullRequestWatch`.
     pub next: Value,
     pub exhausted: bool,
+}
+
+const CODEX_PROGRESS_MARKER: &str = "<!-- codex-pull-request-review-summary -->";
+const CODEX_RUNNING_SUMMARY: &str =
+    "<summary><strong>Codex Review Summary</strong>: 🔄 Running</summary>";
+const CODERABBIT_LIMIT_MARKER: &str =
+    "<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->";
+const PRE_MERGE_CHECKS_START: &str = "<!-- pre_merge_checks_walkthrough_start -->";
+const PRE_MERGE_CHECKS_END: &str = "<!-- pre_merge_checks_walkthrough_end -->";
+
+fn codex_running_review(review: Option<&Value>) -> bool {
+    let Some(review) = review else {
+        return false;
+    };
+    review.get("status").and_then(Value::as_str) == Some("running")
+        && matches!(
+            review.get("has_any_findings"),
+            Some(Value::Null | Value::Bool(false))
+        )
+        && matches!(
+            review.get("has_unresolved_findings"),
+            Some(Value::Null | Value::Bool(false))
+        )
+}
+
+fn codex_inactive_review(review: &Value) -> bool {
+    [
+        "commit_sha",
+        "status",
+        "has_any_findings",
+        "has_unresolved_findings",
+    ]
+    .iter()
+    .all(|key| review.get(*key) == Some(&Value::Null))
+}
+
+/// A Codex review still running with no findings is progress; its first findings and the edited
+/// completion wake the agent.
+fn is_codex_running_summary(body: &str) -> bool {
+    let header = first_utf16_units(body, 2_000);
+    let Some(rest) = header.strip_prefix(CODEX_PROGRESS_MARKER) else {
+        return false;
+    };
+    let rest = skip_js_whitespace(rest);
+    let Some(rest) = rest.strip_prefix("<!-- codex-review-state:v1 ") else {
+        return false;
+    };
+    let Some(end) = rest.find(" -->") else {
+        return false;
+    };
+    let state = &rest[..end];
+    if state.is_empty() || state.contains('\r') || state.contains('\n') {
+        return false;
+    }
+    if !header.contains(CODEX_RUNNING_SUMMARY) {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<Value>(state) else {
+        return false;
+    };
+    if !codex_running_review(value.get("code_review")) {
+        return false;
+    }
+    match value.get("security_review") {
+        None => true,
+        Some(security) => {
+            security.is_null()
+                || codex_running_review(Some(security))
+                || codex_inactive_review(security)
+        }
+    }
+}
+
+fn is_review_limit_notice(body: &str) -> bool {
+    let header = first_utf16_units(body, 2_000);
+    let Some(index) = header.find(CODERABBIT_LIMIT_MARKER) else {
+        return false;
+    };
+    let Some(rest) = header.get(index + CODERABBIT_LIMIT_MARKER.len()..) else {
+        return false;
+    };
+    let rest = skip_js_whitespace(rest);
+    let Some(rest) = rest.strip_prefix("> [!WARNING]") else {
+        return false;
+    };
+    let rest = skip_js_whitespace(rest);
+    let Some(rest) = rest.strip_prefix("> ## Review limit reached") else {
+        return false;
+    };
+    rest.starts_with(is_js_space)
+}
+
+/// Identifies the failed pre-merge checks in a CodeRabbit summary; none when it lists none.
+fn pre_merge_failures_digest(body: &str) -> Option<String> {
+    let start = body.find(PRE_MERGE_CHECKS_START)?;
+    let end = body[start..]
+        .find(PRE_MERGE_CHECKS_END)
+        .map(|offset| start + offset)
+        .unwrap_or(body.len());
+    let section = &body[start..end];
+    let mut search = 0;
+    loop {
+        let relative = section[search..].find("Failed checks")?;
+        let index = search + relative;
+        let after = &section[index + "Failed checks".len()..];
+        let marker = after
+            .strip_prefix(": ")
+            .or_else(|| after.strip_prefix(" ("));
+        if let Some(rest) = marker
+            && rest.chars().next().is_some_and(|ch| ch.is_ascii_digit())
+        {
+            return Some(sha256_base64url(&section[index..]));
+        }
+        search = index + 1;
+    }
+}
+
+fn matches_regex(pattern: &str, text: &str) -> bool {
+    Regex::new(pattern).is_ok_and(|regex| regex.is_match(text))
+}
+
+fn is_vercel_project(cell: &str) -> bool {
+    const PATTERN: &str = r#"^(?:<a href="https://vercel\.com/[^"]+"><sup><img [^<>]+></sup></a> )?\[[\w.-]+\]\(https://vercel\.com/[^\s()]+\)$"#;
+    matches_regex(PATTERN, cell)
+}
+
+fn is_vercel_deployment(cell: &str) -> bool {
+    let Some(rest) = cell.strip_prefix("![") else {
+        return false;
+    };
+    let Some(status_end) = rest.find("](") else {
+        return false;
+    };
+    let status = &rest[..status_end];
+    if !matches!(status, "Ready" | "Building" | "Skipped" | "Ignored") {
+        return false;
+    }
+    let Some(url_end) = rest[status_end + 2..].find(')') else {
+        return false;
+    };
+    let url = &rest[status_end + 2..status_end + 2 + url_end];
+    if !url.starts_with("https://")
+        || url
+            .chars()
+            .any(|ch| is_js_space(ch) || matches!(ch, '(' | ')'))
+    {
+        return false;
+    }
+    let rest = &rest[status_end + 2 + url_end + 1..];
+    let Some(rest) = rest.strip_prefix(" ![") else {
+        return false;
+    };
+    let Some(second_end) = rest.find("](") else {
+        return false;
+    };
+    if &rest[..second_end] != status {
+        return false;
+    }
+    let Some(second_url_end) = rest[second_end + 2..].find(')') else {
+        return false;
+    };
+    let second_url = &rest[second_end + 2..second_end + 2 + second_url_end];
+    second_url.starts_with("https://")
+        && !second_url
+            .chars()
+            .any(|ch| is_js_space(ch) || matches!(ch, '(' | ')'))
+        && second_end + 2 + second_url_end + 1 == rest.len()
+}
+
+fn is_vercel_action(cell: &str) -> bool {
+    const PATTERN: &str = r"^\[(Preview|v0)\]\(https://[^\s()]+\)$";
+    matches_regex(PATTERN, cell)
+}
+
+fn is_vercel_updated(cell: &str) -> bool {
+    const PATTERN: &str = r#"^<relative-time datetime="[\dT:.Z-]+">[A-Z][a-z]{2} \d{1,2}, \d{4} \d{1,2}:\d{2}[ap]m UTC</relative-time>$"#;
+    matches_regex(PATTERN, cell)
+}
+
+fn is_vercel_request_review(line: &str) -> bool {
+    const PATTERN: &str = r#"^<a href="https://vercel\.com/vercel-agent/request-review\?[^\s"<>]+" rel="noreferrer"><picture><source media="\(prefers-color-scheme: dark\)" srcset="https://agents-vade-review\.vercel\.sh/request-review-dark\.svg"><source media="\(prefers-color-scheme: light\)" srcset="https://agents-vade-review\.vercel\.sh/request-review-light\.svg"><img src="https://agents-vade-review\.vercel\.sh/request-review-light\.svg" alt="Request Review"></picture></a>$"#;
+    matches_regex(PATTERN, line)
+}
+
+/// A routine Vercel deployment table is progress, unless it shows an error, action required or an
+/// unexpected action.
+fn is_routine_vercel_update(body: &str) -> bool {
+    let Some((header, rest)) = body.split_once('\n') else {
+        return false;
+    };
+    let header = header.strip_suffix('\r').unwrap_or(header);
+    let Some(tag) = header.strip_prefix("[vc]: #") else {
+        return false;
+    };
+    if tag.is_empty() || tag.chars().any(is_js_space) {
+        return false;
+    }
+    let mut lines = rest
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line));
+    let Some(intro) = lines.next() else {
+        return false;
+    };
+    if intro
+        != "The latest updates on your projects. Learn more about [Vercel for GitHub](https://vercel.link/github-learn-more)."
+    {
+        return false;
+    }
+    let mut saw_deployment = false;
+    for line in lines {
+        if line.is_empty()
+            || line == "| Project | Deployment | Actions | Updated |"
+            || line == "| :--- | :----- | :------ | :------ |"
+            || line == "</details>"
+            || is_vercel_request_review(line)
+            || matches_regex(
+                r"^<details><summary>\d+ Skipped Deployments?</summary>$",
+                line,
+            )
+        {
+            continue;
+        }
+        if !line.starts_with("| ") || !line.ends_with(" |") {
+            return false;
+        }
+        let cells: Vec<&str> = line[2..line.len() - 2].split(" | ").collect();
+        let [project, deployment, actions, updated] = cells.as_slice() else {
+            return false;
+        };
+        if !is_vercel_project(project)
+            || !is_vercel_deployment(deployment)
+            || (!actions.is_empty() && !actions.split(", ").all(is_vercel_action))
+            || !is_vercel_updated(updated)
+        {
+            return false;
+        }
+        saw_deployment = true;
+    }
+    saw_deployment
+}
+
+/// Bot comments that are progress or repeated notices rather than news for the agent.
+fn is_routine_bot_update(remark: &PullRequestComment, reported: Option<&Value>) -> bool {
+    let login = bot_login(remark);
+    let login = login.as_deref();
+    if login == Some("vercel") && is_issue_comment(remark) {
+        return is_routine_vercel_update(&remark.body);
+    }
+    if login == Some("chatgpt-codex-connector") && is_issue_comment(remark) {
+        return is_codex_running_summary(&remark.body);
+    }
+    if login != Some("coderabbitai") {
+        return false;
+    }
+    if is_review_acknowledgement(remark) {
+        return true;
+    }
+    // Other notices share this marker, such as "Too many files!", which the agent can act on.
+    if !is_review_limit_notice(&remark.body) {
+        return false;
+    }
+    // The notice sits above the last walkthrough, whose failed checks may not have been reported.
+    match pre_merge_failures_digest(&remark.body) {
+        None => true,
+        Some(failures) => {
+            reported.and_then(|reported| text(reported, "remarkId")) == Some(remark.id.as_str())
+                && reported.and_then(|reported| text(reported, "digest")) == Some(failures.as_str())
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -214,18 +487,22 @@ fn matches_after_summary(after_summary: &str) -> bool {
     rest.starts_with("Full review triggered.") || rest.starts_with("Review triggered.")
 }
 
-fn is_review_acknowledgement(remark: &PullRequestComment) -> bool {
-    let author = match &remark.author {
-        Some(a) => {
-            let login = a.login.to_lowercase();
-            match login.strip_suffix("[bot]") {
-                Some(stripped) => stripped.to_owned(),
-                None => login,
-            }
+fn bot_login(remark: &PullRequestComment) -> Option<String> {
+    remark.author.as_ref().map(|author| {
+        let login = author.login.to_lowercase();
+        match login.strip_suffix("[bot]") {
+            Some(stripped) => stripped.to_owned(),
+            None => login,
         }
-        None => return false,
-    };
-    if author != "coderabbitai" {
+    })
+}
+
+fn is_issue_comment(remark: &PullRequestComment) -> bool {
+    remark.kind.as_deref() == Some("issue-comment")
+}
+
+fn is_review_acknowledgement(remark: &PullRequestComment) -> bool {
+    if bot_login(remark).as_deref() != Some("coderabbitai") {
         return false;
     }
     let body_slice = first_utf16_units(&remark.body, 1000);
@@ -355,23 +632,27 @@ impl Checks {
         }
         let gate_names = names(gate.iter().copied());
         let told = if self.passed && self.passed_names.is_empty() {
-            &gate_names
+            gate_names.clone()
         } else {
-            &self.passed_names
+            self.passed_names.clone()
         };
         // Required checks can finish between sweeps; detect new names. With no required checks,
         // ignore advisory gate growth.
         let has_gate_grown = is_gated && gate_names.iter().any(|name| !told.contains(name));
+        let gate_failed = gate.iter().any(|check| is_failed_check(check));
         let owed_before = std::mem::take(&mut self.owed);
         let optional = || all().filter(|check| check.required != Some(true));
         // Other checks still pending when required ones passed are owed one wake when all settle.
         // Only those are owed, so later advisory churn never wakes. One turned required is gate
         // news.
-        if is_passed && self.passed {
-            self.owed = names(optional().filter(|check| owed_before.contains(&check.name)));
-        }
+        let owed = if !gate_failed && !told.is_empty() {
+            names(optional().filter(|check| owed_before.contains(&check.name)))
+        } else {
+            Vec::new()
+        };
         let is_settled = failed.is_empty() && self.awaiting_approval.is_empty() && !is_any_pending;
-        if is_passed && (!self.passed || has_gate_grown) {
+        self.owed = owed.clone();
+        if is_passed && (told.is_empty() || has_gate_grown) {
             // CI running at the start that has since settled green is news. The start rollup can be
             // pending only on optional checks, so a passed gate alone is not.
             if !is_baseline || (was_pending && is_settled) {
@@ -385,13 +666,13 @@ impl Checks {
             } else {
                 Vec::new()
             };
-        } else if is_settled && !self.owed.is_empty() {
+        } else if is_settled && !owed.is_empty() {
             changes.push(PullRequestWatchChange::ChecksPassed {
                 count: checks.len(),
                 required: false,
             });
             self.owed = Vec::new();
-        } else if gate.iter().any(|check| is_failed_check(check)) {
+        } else if gate_failed {
             // A failed gate never sends the passed wake. A failure seen while other checks still
             // run, or a failed check that ran again, owes one wake once every check has finished.
             // Only whether the list is empty matters here, and the failed checks are never empty.
@@ -413,7 +694,22 @@ impl Checks {
             }
         }
         self.passed = is_passed;
-        self.passed_names = if is_passed { gate_names } else { Vec::new() };
+        // A pass already told on this head stays told through reruns until a gate check fails.
+        self.passed_names = if gate_failed {
+            Vec::new()
+        } else if !is_passed {
+            told
+        } else if is_gated {
+            gate_names
+        } else {
+            let mut merged = told;
+            for name in gate_names {
+                if !merged.contains(&name) {
+                    merged.push(name);
+                }
+            }
+            merged
+        };
     }
 }
 
@@ -461,6 +757,7 @@ struct Remarks {
     actionable: Vec<PullRequestComment>,
     through: Value,
     ids: Vec<Value>,
+    reported_pre_merge_failures: Option<Value>,
 }
 
 fn read_remarks(
@@ -500,13 +797,35 @@ fn read_remarks(
         _ => (watch["remarksThrough"].clone(), told.to_vec()),
     };
     ids.extend(at_latest.map(|remark| json!(remark.id)));
-    let actionable = fresh
+    let reported_before = watch
+        .get("reportedPreMergeFailures")
+        .filter(|value| !value.is_null());
+    let actionable: Vec<PullRequestComment> = fresh
         .iter()
-        .filter(|remark| !is_review_acknowledgement(remark));
+        .filter(|remark| !is_routine_bot_update(remark, reported_before))
+        .map(|remark| (*remark).clone())
+        .collect();
+    let mut reported_after = reported_before.cloned();
+    for remark in &actionable {
+        if !is_issue_comment(remark) || bot_login(remark).as_deref() != Some("coderabbitai") {
+            continue;
+        }
+        let digest = pre_merge_failures_digest(&remark.body);
+        if let Some(digest) = digest {
+            reported_after = Some(json!({ "remarkId": remark.id, "digest": digest }));
+        } else if reported_after
+            .as_ref()
+            .and_then(|reported| text(reported, "remarkId"))
+            == Some(remark.id.as_str())
+        {
+            reported_after = None;
+        }
+    }
     Remarks {
-        actionable: actionable.map(|&remark| remark.clone()).collect(),
+        actionable,
         through,
         ids,
+        reported_pre_merge_failures: reported_after,
     }
 }
 
@@ -564,10 +883,15 @@ pub fn evaluate_pull_request_watch(
         told.pending = true;
     }
 
-    let remarks = read_remarks(watch, detail, remarks.unwrap_or_default());
-    if !remarks.actionable.is_empty() {
+    let Remarks {
+        actionable,
+        through,
+        ids,
+        reported_pre_merge_failures,
+    } = read_remarks(watch, detail, remarks.unwrap_or_default());
+    if !actionable.is_empty() {
         changes.push(PullRequestWatchChange::Remarks {
-            remarks: remarks.actionable,
+            remarks: actionable,
         });
     }
 
@@ -617,8 +941,8 @@ pub fn evaluate_pull_request_watch(
         "owedChecks": told.owed,
         "awaitingApproval": told.awaiting_approval,
         "approvalAnnounced": told.approval_announced,
-        "remarksThrough": remarks.through,
-        "remarkIds": remarks.ids,
+        "remarksThrough": through,
+        "remarkIds": ids,
         "conflicting": conflicting,
         "mergeQueueRemovalId": merge_queue_removal_id,
         "wakes": wakes,
@@ -628,6 +952,9 @@ pub fn evaluate_pull_request_watch(
     let rebase_required = detail.rebase_required.map(Value::from);
     if let Some(required) = rebase_required.or_else(|| watch.get("rebaseRequired").cloned()) {
         next["rebaseRequired"] = required;
+    }
+    if let Some(reported) = reported_pre_merge_failures {
+        next["reportedPreMergeFailures"] = reported;
     }
     // Only a read that cannot be trusted to show the checks leaves the baseline to the next one.
     if is_baseline && (is_unread || (detail.head_sha.is_none() && checks.is_empty())) {

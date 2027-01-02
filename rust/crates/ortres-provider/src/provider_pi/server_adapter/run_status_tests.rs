@@ -710,6 +710,81 @@ async fn observes_official_subagent_results_without_inventing_child_threads() {
     assert_eq!(item["childThreadId"], Value::Null);
 }
 
+#[tokio::test]
+async fn maps_each_omp_task_to_a_subagent_item_with_its_outcome() {
+    let (fake, mut runtime, _) = started().await;
+    fake.emit(json!({ "type": "agent_start" }));
+    let mut end = tool_end(
+        "call_task",
+        "task",
+        json!({
+            "content": [{ "type": "text", "text": "done" }],
+            "details": {
+                "results": [
+                    {
+                        "index": 0,
+                        "id": "scout-1",
+                        "agent": "scout",
+                        "agentSource": "bundled",
+                        "task": "map the repo",
+                        "exitCode": 0,
+                        "output": "repo has one file",
+                        "stderr": "",
+                        "truncated": false,
+                        "durationMs": 10,
+                        "resolvedModel": "anthropic/claude-haiku-5-5",
+                    },
+                    {
+                        "index": 1,
+                        "id": "worker-1",
+                        "agent": "worker",
+                        "agentSource": "bundled",
+                        "task": "fix the bug",
+                        "exitCode": 1,
+                        "output": "",
+                        "stderr": "",
+                        "truncated": false,
+                        "error": "apply failed",
+                        "durationMs": 20,
+                    },
+                ],
+            },
+        }),
+    );
+    end["isError"] = json!(false);
+    fake.emit(end);
+
+    let mut subagents = Vec::new();
+    let mut items = Vec::new();
+    while subagents.len() < 2 || items.len() < 2 {
+        let event = runtime
+            .take_event(|event| {
+                event["type"] == "subagent.updated"
+                    || (event["type"] == "turn_item.updated"
+                        && event["turnItem"]["type"] == "subagent")
+            })
+            .await;
+        if event["type"] == "subagent.updated" {
+            subagents.push(event["subagent"].clone());
+        } else {
+            items.push(event["turnItem"].clone());
+        }
+    }
+    subagents.sort_by_key(|subagent| subagent["title"].as_str().unwrap().to_owned());
+    assert_eq!(subagents.len(), 2);
+    assert_eq!(subagents[0]["title"], "scout");
+    assert_eq!(subagents[0]["prompt"], "map the repo");
+    assert_eq!(subagents[0]["status"], "completed");
+    assert_eq!(subagents[0]["result"], "repo has one file");
+    assert_eq!(subagents[0]["model"], "anthropic/claude-haiku-5-5");
+    assert_eq!(subagents[1]["title"], "worker");
+    assert_eq!(subagents[1]["prompt"], "fix the bug");
+    assert_eq!(subagents[1]["status"], "failed");
+    assert_eq!(subagents[1]["result"], "apply failed");
+    assert_eq!(items.len(), 2);
+    assert!(items.iter().all(|item| item["childThreadId"].is_null()));
+}
+
 /// The statuses of the subagents and the background flags up to the marker tool.
 async fn collect(
     fake: &FakePi,
@@ -2009,4 +2084,100 @@ async fn leaves_no_item_for_a_block_that_never_had_text() {
         .await["turnItem"]
         .clone();
     assert_eq!(item["type"], "assistant_message");
+}
+
+// adapter.test.ts: late extension messages and notices
+#[tokio::test]
+async fn shows_a_displayable_extension_custom_message_during_a_turn() {
+    let (fake, mut runtime, _) = started().await;
+    accepted(&fake).await;
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(json!({
+        "type": "message_end",
+        "message": {
+            "role": "custom",
+            "display": true,
+            "content": "Turn summary",
+        },
+    }));
+    let event = runtime
+        .take_event(|event| {
+            event["type"] == "turn_item.updated" && event["turnItem"]["type"] == "system_notice"
+        })
+        .await;
+    let notice = &event["turnItem"];
+    assert_eq!(notice["message"], "Turn summary");
+    assert_eq!(notice["level"], "info");
+    assert!(!notice["nodeId"].is_null());
+    assert!(event.get("sessionScoped").is_none());
+}
+
+#[tokio::test]
+async fn shows_extension_messages_and_notices_after_the_turn_settles() {
+    let (fake, mut runtime, _) = started().await;
+    accepted(&fake).await;
+    fake.emit(json!({ "type": "agent_start" }));
+    fake.emit(json!({ "type": "agent_settled" }));
+    runtime.take_type("turn.terminal").await;
+
+    fake.notify("Indexing finished");
+    let notice = runtime
+        .take_event(|event| {
+            event["type"] == "turn_item.updated"
+                && event["turnItem"]["message"] == "Indexing finished"
+        })
+        .await;
+    assert_eq!(notice["turnItem"]["type"], "system_notice");
+    assert_eq!(notice["turnItem"]["level"], "info");
+    assert!(notice["turnItem"]["nodeId"].is_null());
+    assert_eq!(notice["sessionScoped"], true);
+
+    fake.emit(json!({
+        "type": "message_end",
+        "message": {
+            "role": "custom",
+            "display": true,
+            "content": "Late summary",
+        },
+    }));
+    let message = runtime
+        .take_event(|event| {
+            event["type"] == "turn_item.updated" && event["turnItem"]["message"] == "Late summary"
+        })
+        .await;
+    assert_eq!(message["turnItem"]["type"], "system_notice");
+    assert!(message["turnItem"]["nodeId"].is_null());
+    assert_eq!(message["sessionScoped"], true);
+}
+
+#[tokio::test]
+async fn leaves_no_item_for_a_whitespace_only_block_and_keeps_leading_whitespace() {
+    for wait_past_flush in [false, true] {
+        let (fake, mut runtime, _) = started().await;
+        fake.emit(json!({ "type": "agent_start" }));
+        fake.emit(json!({ "type": "message_start", "message": { "role": "assistant" } }));
+        let update = |index: u64, event: Value| {
+            fake.emit(json!({
+                "type": "message_update",
+                "assistantMessageEvent": super::patched(json!({ "contentIndex": index }), event),
+            }));
+        };
+        update(0, json!({ "type": "text_start" }));
+        update(0, json!({ "type": "text_delta", "delta": "\n\n" }));
+        if wait_past_flush {
+            tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        }
+        update(0, json!({ "type": "text_end", "content": "\n\n" }));
+        update(1, json!({ "type": "text_start" }));
+        update(1, json!({ "type": "text_delta", "delta": " \nAnswer" }));
+        update(1, json!({ "type": "text_end", "content": " \nAnswer" }));
+        let item = runtime
+            .take_event(|event| {
+                event["type"] == "turn_item.updated"
+                    && event["turnItem"]["type"] == "assistant_message"
+            })
+            .await["turnItem"]
+            .clone();
+        assert_eq!(item["text"], " \nAnswer", "wait={wait_past_flush}");
+    }
 }

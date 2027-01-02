@@ -4,7 +4,7 @@
 //! Each write reads what it checks inside its one immediate transaction, so no other write can
 //! come between a check and what it allows, and a refused or failed write leaves nothing.
 
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::owned_tables::{Caller, OwnedTables, Written};
 use crate::task_input::{
     Actor, AddUpdate, Assign, Claim, Confirm, Create, Delete, SetStatus, TaskWrite, Update,
@@ -805,7 +805,7 @@ pub fn subscribe_list(
                 }
                 list(store, input.clone()).await?.ok_or_else(|| {
                     if first {
-                        hand_back_because(HandBack::Db)
+                        hand_back_because(Deferred::Db)
                     } else {
                         die("The tasks could not be read.")
                     }

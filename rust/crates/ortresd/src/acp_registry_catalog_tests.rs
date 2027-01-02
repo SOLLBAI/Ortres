@@ -367,7 +367,7 @@ async fn node_reloads_each_downloaded_index_once_from_the_shared_cache() {
     // Not connected: the next search still has Node reload it.
     assert_eq!(
         f.catalog.search_at(&NodeCalls::default(), &query, 1).await,
-        Err(hand_back_because(HandBack::NodeCall))
+        Err(hand_back_because(Deferred::NodeCall))
     );
     let directory = f.base.path().join("caches/acp-registry");
     assert_eq!(

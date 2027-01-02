@@ -1271,6 +1271,14 @@ impl ProviderAdapterV2SessionRuntime for ClaudeSession {
         Some(std::future::ready(pending).boxed())
     }
 
+    fn owes_background_wake(&self, provider_thread: Value) -> Option<BoxFuture<'static, bool>> {
+        let native_thread_id = native_id(&provider_thread)?;
+        let owed = self
+            .inner
+            .with_runtime(|runtime| !runtime.owed_wake_tasks(native_thread_id).is_empty());
+        Some(std::future::ready(owed).boxed())
+    }
+
     fn background_tasks_end_with_process(&self) -> Option<bool> {
         Some(true)
     }

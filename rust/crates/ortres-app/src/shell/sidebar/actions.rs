@@ -14,11 +14,11 @@ use ortres_shared::project_settings::resolve_worktree_cleanup;
 use ortres_shared::thread_links::{ScopedThreadRef, hosted_thread_link};
 use serde_json::{Value, json};
 
-use super::commands::{Op, top_of_pinned_order_key};
-use super::list::Entry as Listed;
+use super::commands::{Op, can_reorder, plan_reorder, top_of_pinned_order_key};
+use super::list::{Entry as Listed, Kind};
 use super::menu::{BulkMenu, Entry, Pick, ThreadMenu, bulk_entries, thread_entries};
 use super::model::{self, Section, field};
-use super::{Rename, SidebarView, Undo, groups, snooze, strings};
+use super::{Rename, RenameGroup, SidebarView, Undo, UndoStep, groups, snooze, strings};
 use crate::data::{DataError, ORCHESTRATION_OPERATE, SOURCE_CONTROL_WRITE};
 use crate::live::call_in;
 use crate::live::commands::{
@@ -30,6 +30,17 @@ use crate::shell::navigate;
 use crate::ui::input::input_state;
 
 const UNDO_TIME: Duration = Duration::from_secs(5);
+
+/// The snooze command for a preset or custom wake time.
+fn snooze_op(until_ms: i64) -> Op {
+    let indefinite = until_ms == snooze::INDEFINITE_UNTIL_MS;
+    let until = if indefinite {
+        snooze::INDEFINITE_UNTIL.to_owned()
+    } else {
+        iso_from_ms(until_ms)
+    };
+    Op::Snooze { until, indefinite }
+}
 
 /// A worktree that goes with its thread, and the project it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +75,20 @@ pub fn orphaned_worktree<'a>(
                 .is_some_and(|other| normalize_project_path_for_comparison(other) == key)
     });
     (!path.is_empty() && !shared).then_some(path)
+}
+
+/// Whether the server's answer lets deleting `id` offer to remove the worktree: Ortres must
+/// manage the folder, and no surviving thread may use it.
+pub fn may_remove_worktree(answer: &Value, id: &str, going: &HashSet<String>) -> bool {
+    answer.get("managed") == Some(&Value::Bool(true))
+        && answer
+            .get("threadIds")
+            .and_then(Value::as_array)
+            .is_some_and(|ids| {
+                ids.iter()
+                    .filter_map(Value::as_str)
+                    .all(|other| other == id || going.contains(other))
+            })
 }
 
 /// `formatWorktreePathForDisplay`
@@ -108,7 +133,7 @@ impl SidebarView {
         self.fixed_time || holds(cx, ORCHESTRATION_OPERATE)
     }
 
-    fn capability(&self, name: &str) -> bool {
+    pub(super) fn capability(&self, name: &str) -> bool {
         let capabilities = self.config.as_ref().and_then(|config| {
             config
                 .get("environment")?
@@ -202,6 +227,38 @@ impl SidebarView {
         let requests = model::subagent_requests(&snapshot.threads);
         let running = !model::can_archive(thread);
         let project = self.folder_of(thread);
+        let current_project = thread.str("projectId");
+        let has_worktree = thread.str("worktreePath").is_some();
+        let move_targets = snapshot
+            .projects
+            .iter()
+            .filter(|project| {
+                project.str("archivedAt").is_none()
+                    && (Some(project.id()) != current_project || has_worktree)
+            })
+            .map(|project| {
+                (
+                    project.id().to_owned(),
+                    project.str("title").unwrap_or_default().to_owned(),
+                )
+            })
+            .collect();
+        let group_of = |row: &Row| {
+            let group = row.get("group").filter(|group| !group.is_null())?;
+            Some((
+                field(group, "id")?.to_owned(),
+                field(group, "name")?.to_owned(),
+            ))
+        };
+        let group = group_of(thread);
+        let mut groups: Vec<(String, String)> =
+            snapshot.threads.iter().filter_map(group_of).collect();
+        groups.sort_by(|a, b| {
+            a.1.to_lowercase()
+                .cmp(&b.1.to_lowercase())
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        groups.dedup();
         thread_entries(&ThreadMenu {
             can_operate: self.can_operate(cx),
             can_find,
@@ -227,7 +284,10 @@ impl SidebarView {
                     .str("projectId")
                     .and_then(|id| self.project(id))
                     .is_some_and(|project| self.is_scratch(project)),
+            move_targets,
             presets,
+            group,
+            groups,
         })
     }
 
@@ -257,6 +317,25 @@ impl SidebarView {
             self.ask_snooze_time(targets, window, cx);
             return;
         }
+        match &pick {
+            Pick::NewGroup => {
+                self.start_new_group(targets, window, cx);
+                return;
+            }
+            Pick::RenameGroup { id: group_id, name } => {
+                let ids = self.group_threads(group_id);
+                self.start_rename_group(group_id, name, ids, window, cx);
+                return;
+            }
+            Pick::RemoveGroup { id: group_id } => {
+                let handle = window.window_handle();
+                for thread_id in self.group_threads(group_id) {
+                    self.send(&thread_id, Op::LeaveGroup, handle, cx);
+                }
+                return;
+            }
+            _ => {}
+        }
         if targets.len() > 1 {
             self.selected.clear();
             cx.notify();
@@ -265,14 +344,21 @@ impl SidebarView {
                 return;
             }
             // Threads put away together are no place to move on to.
-            let parked = match pick {
-                Pick::Settle => Some((None, targets.clone())),
-                Pick::Snooze { until_ms } => Some((Some(iso_from_ms(until_ms)), targets.clone())),
-                _ => None,
-            };
-            if let Some((until, targets)) = parked {
-                self.park(&targets, until.as_deref(), window.window_handle(), cx);
-                return;
+            match &pick {
+                Pick::Settle => {
+                    self.park(&targets, None, window.window_handle(), cx);
+                    return;
+                }
+                Pick::Snooze { until_ms } => {
+                    self.park(
+                        &targets,
+                        Some(snooze_op(*until_ms)),
+                        window.window_handle(),
+                        cx,
+                    );
+                    return;
+                }
+                _ => {}
             }
         }
         for id in targets {
@@ -296,7 +382,15 @@ impl SidebarView {
                         this.selected.clear();
                         cx.notify();
                     }
-                    this.park(&targets, Some(&until), handle, cx);
+                    this.park(
+                        &targets,
+                        Some(Op::Snooze {
+                            until: until.clone(),
+                            indefinite: false,
+                        }),
+                        handle,
+                        cx,
+                    );
                 });
             },
             window,
@@ -308,15 +402,13 @@ impl SidebarView {
     fn park(
         &mut self,
         ids: &[String],
-        until: Option<&str>,
+        snooze: Option<Op>,
         window: AnyWindowHandle,
         cx: &mut Context<Self>,
     ) {
         for id in ids {
-            let op = match until {
-                Some(until) => Op::Snooze {
-                    until: until.to_owned(),
-                },
+            let op = match snooze.clone() {
+                Some(op) => op,
                 None if self
                     .thread(id)
                     .is_none_or(|it| it.str("settledOverride") == Some("settled")) =>
@@ -402,11 +494,27 @@ impl SidebarView {
             Pick::Settle => self.send(id, Op::Settle, handle, cx),
             Pick::Unsettle => self.send(id, Op::Unsettle, handle, cx),
             Pick::Snooze { until_ms } => {
-                let until = iso_from_ms(until_ms);
-                self.send(id, Op::Snooze { until }, handle, cx);
+                self.send(id, snooze_op(until_ms), handle, cx);
             }
             Pick::Wake => self.send(id, Op::Unsnooze, handle, cx),
             Pick::Rename => self.start_rename(id, window, cx),
+            Pick::OpenInNewWindow => {
+                let path = format!("/{}/{id}", self.environment_of(id));
+                crate::app::popout::open(path, cx);
+            }
+            Pick::SetGroup { id: group_id, name } => {
+                self.send(
+                    id,
+                    Op::SetGroup {
+                        id: group_id.clone(),
+                        name: name.clone(),
+                    },
+                    handle,
+                    cx,
+                );
+            }
+            Pick::LeaveGroup => self.send(id, Op::LeaveGroup, handle, cx),
+            Pick::NewGroup | Pick::RenameGroup { .. } | Pick::RemoveGroup { .. } => {}
             Pick::RegenerateTitle => {
                 if thread.get("titleRegeneration").is_none_or(Value::is_null) {
                     self.send(id, Op::RegenerateTitle, handle, cx);
@@ -444,6 +552,26 @@ impl SidebarView {
                             notify(handle, Notification::success(strings::PROJECT_CREATED), cx)
                         }
                         Err(error) => notify_failure(handle, strings::FAILED_TURN, &error, cx),
+                    },
+                );
+            }
+            Pick::MoveToProject { project_id } => {
+                let command = json!({
+                    "type": "thread.workspace.move",
+                    "threadId": id,
+                    "projectId": project_id,
+                    "worktreePath": null,
+                    "expectedProjectId": thread.str("projectId").unwrap_or_default(),
+                    "expectedWorktreePath": thread.get("worktreePath").cloned().unwrap_or(Value::Null),
+                });
+                dispatch_in(
+                    cx,
+                    Some(self.environment_of(id)),
+                    command,
+                    move |_, answer, cx| {
+                        if let Err(error) = answer {
+                            notify_failure(handle, strings::FAILED_MOVE, &error, cx);
+                        }
                     },
                 );
             }
@@ -636,6 +764,90 @@ impl SidebarView {
         });
     }
 
+    /// Drops `moved_id` onto `over_id` in the pinned or active section and writes the new order
+    /// keys. Search results, folders' active rows and the Working shelf do not reorder.
+    pub(super) fn drop_thread(
+        &mut self,
+        moved_id: &str,
+        over_id: &str,
+        window: AnyWindowHandle,
+        cx: &mut Context<Self>,
+    ) {
+        if moved_id == over_id || !self.can_operate(cx) {
+            return;
+        }
+        let searching = !self.query(cx).is_empty();
+        let working_shelf = self.preference("sidebarWorkingShelfEnabled", true);
+        let section_of = |id: &str| {
+            self.list.entries.iter().find_map(|entry| match entry {
+                Listed::Thread { row, kind, .. }
+                    if row.id.as_str() == id && *kind == Kind::Card =>
+                {
+                    Some(row.section)
+                }
+                _ => None,
+            })
+        };
+        let Some(section) = section_of(moved_id) else {
+            return;
+        };
+        if !can_reorder(section, searching, self.settings.flat, working_shelf) {
+            return;
+        }
+        let capability = match section {
+            Section::Pinned => "threadPinReorder",
+            Section::Active => "threadActiveReorder",
+            Section::Snoozed | Section::Settled => return,
+        };
+        if !self.capability(capability) {
+            return;
+        }
+        let ordered: Vec<String> = self
+            .list
+            .entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Listed::Thread { row, kind, .. }
+                    if row.section == section && *kind == Kind::Card =>
+                {
+                    Some(row.id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        if !ordered.iter().any(|id| id.as_str() == over_id) {
+            return;
+        }
+        let key_field = match section {
+            Section::Pinned => "pinOrderKey",
+            Section::Active => "activeOrderKey",
+            Section::Snoozed | Section::Settled => return,
+        };
+        let assignments = {
+            let Some(snapshot) = self.snapshot() else {
+                return;
+            };
+            let keys: Vec<(String, Option<String>)> = snapshot
+                .threads
+                .iter()
+                .map(|row| (row.id().to_owned(), row.str(key_field).map(str::to_owned)))
+                .collect();
+            plan_reorder(&ordered, &keys, moved_id, over_id)
+        };
+        for assignment in assignments {
+            let op = match section {
+                Section::Pinned => Op::ReorderPin {
+                    order_key: assignment.order_key,
+                },
+                Section::Active => Op::ReorderActive {
+                    order_key: assignment.order_key,
+                },
+                Section::Snoozed | Section::Settled => return,
+            };
+            self.send(&assignment.id, op, window, cx);
+        }
+    }
+
     /// Sends one change, and offers to take it back once the server has it.
     pub fn send(&mut self, id: &str, op: Op, window: AnyWindowHandle, cx: &mut Context<Self>) {
         self.send_leaving(id, op, &[], window, cx);
@@ -672,7 +884,14 @@ impl SidebarView {
                         navigate(path, cx);
                     }
                     if let Some((word, step)) = undo {
-                        this.offer_undo(word, id, step, cx);
+                        this.offer_undo(
+                            word,
+                            UndoStep::Thread {
+                                id: id.clone(),
+                                op: step,
+                            },
+                            cx,
+                        );
                     }
                 }
                 Err(error) => notify_failure(window, op.failure(), &error, cx),
@@ -680,7 +899,36 @@ impl SidebarView {
         );
     }
 
-    fn offer_undo(&mut self, word: &'static str, id: String, step: Op, cx: &mut Context<Self>) {
+    /// Discards a draft from the sidebar, offering Undo in the footer.
+    pub(super) fn discard_draft(
+        &mut self,
+        environment: &str,
+        thread: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let discarded = crate::screens::thread::composer::state::discard_with_undo(
+            environment,
+            thread,
+            window,
+            cx,
+        );
+        if let Some(discarded) = discarded {
+            self.offer_undo(strings::DISCARDED, UndoStep::Draft(discarded), cx);
+        }
+        cx.notify();
+    }
+
+    fn offer_undo(&mut self, word: &'static str, step: UndoStep, cx: &mut Context<Self>) {
+        self.offer_undo_steps(word, vec![step], cx);
+    }
+
+    fn offer_undo_steps(
+        &mut self,
+        word: &'static str,
+        mut added: Vec<UndoStep>,
+        cx: &mut Context<Self>,
+    ) {
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(UNDO_TIME).await;
             let _ = this.update(cx, |this, cx| {
@@ -693,7 +941,7 @@ impl SidebarView {
             Some(undo) if undo.word == word => undo.steps,
             _ => Vec::new(),
         };
-        steps.push((id, step));
+        steps.append(&mut added);
         self.undo = Some(Undo {
             word,
             steps,
@@ -703,8 +951,34 @@ impl SidebarView {
     }
 
     pub(super) fn take_back(&mut self, window: AnyWindowHandle, cx: &mut Context<Self>) {
-        for (id, op) in self.undo.take().map(|undo| undo.steps).unwrap_or_default() {
-            self.send(&id, op, window, cx);
+        let Some(undo) = self.undo.take() else {
+            return;
+        };
+        let mut refused = Vec::new();
+        for step in undo.steps {
+            match step {
+                UndoStep::Thread { id, op } => self.send(&id, op, window, cx),
+                UndoStep::Draft(discarded) => {
+                    if !crate::screens::thread::composer::state::can_restore_discarded(
+                        &discarded, window, cx,
+                    ) {
+                        refused.push(UndoStep::Draft(discarded));
+                        continue;
+                    }
+                    let sidebar = cx.entity();
+                    cx.defer(move |cx| {
+                        let _ = window.update(cx, |_, window, cx| {
+                            let _ = crate::screens::thread::composer::state::apply_discarded(
+                                discarded, window, cx,
+                            );
+                        });
+                        let _ = sidebar.update(cx, |_, cx| cx.notify());
+                    });
+                }
+            }
+        }
+        if !refused.is_empty() {
+            self.offer_undo_steps(undo.word, refused, cx);
         }
         cx.notify();
     }
@@ -745,6 +1019,104 @@ impl SidebarView {
         if !title.is_empty() && held != Some(title.as_str()) {
             let handle = window.window_handle();
             self.send(&rename.thread_id, Op::Rename { title }, handle, cx);
+        }
+        cx.notify();
+    }
+
+    fn group_threads(&self, group_id: &str) -> Vec<String> {
+        let Some(snapshot) = self.snapshot() else {
+            return Vec::new();
+        };
+        snapshot
+            .threads
+            .iter()
+            .filter(|thread| thread.str("deletedAt").is_none())
+            .filter(|thread| {
+                thread.get("group").and_then(|group| field(group, "id")) == Some(group_id)
+            })
+            .map(|thread| thread.id().to_owned())
+            .collect()
+    }
+
+    fn start_new_group(
+        &mut self,
+        targets: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if targets.is_empty() || self.rename_group.is_some() {
+            return;
+        }
+        let id = crate::live::commands::new_id();
+        let name = strings::DEFAULT_GROUP_NAME.to_owned();
+        let handle = window.window_handle();
+        for thread_id in &targets {
+            self.send(
+                thread_id,
+                Op::SetGroup {
+                    id: id.clone(),
+                    name: name.clone(),
+                },
+                handle,
+                cx,
+            );
+        }
+        self.start_rename_group(&id, &name, targets, window, cx);
+    }
+
+    pub(super) fn start_rename_group(
+        &mut self,
+        id: &str,
+        name: &str,
+        thread_ids: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if thread_ids.is_empty() || self.rename_group.is_some() {
+            return;
+        }
+        let input = input_state(window, cx, strings::GROUP_NAME);
+        input.update(cx, |input, cx| {
+            input.set_value(name.to_owned(), window, cx);
+            input.focus(window, cx);
+        });
+        let done = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
+            InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                this.finish_rename_group(window, cx)
+            }
+            InputEvent::Change | InputEvent::Focus => {}
+        });
+        self.rename_group = Some(RenameGroup {
+            id: id.to_owned(),
+            thread_ids,
+            input,
+            _input: done,
+        });
+        cx.notify();
+    }
+
+    pub(super) fn finish_rename_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(rename) = self.rename_group.take() else {
+            return;
+        };
+        let name = rename.input.read(cx).value().trim().to_owned();
+        let held = self
+            .thread(&rename.thread_ids[0])
+            .and_then(|thread| thread.get("group"))
+            .and_then(|group| field(group, "name"));
+        if !name.is_empty() && held != Some(name.as_str()) {
+            let handle = window.window_handle();
+            for thread_id in &rename.thread_ids {
+                self.send(
+                    thread_id,
+                    Op::SetGroup {
+                        id: rename.id.clone(),
+                        name: name.clone(),
+                    },
+                    handle,
+                    cx,
+                );
+            }
         }
         cx.notify();
     }
@@ -813,7 +1185,8 @@ impl SidebarView {
         })
     }
 
-    /// The rows here may leave out idle subagents, so the server says who else uses the worktree.
+    /// The rows here may leave out idle subagents, so the server says whether Ortres manages the
+    /// worktree and who else uses it.
     fn check_worktree(
         &mut self,
         id: &str,
@@ -822,13 +1195,6 @@ impl SidebarView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let families = self
-            .config_of(id)
-            .and_then(|config| config.get("shellThreadFamilies").cloned());
-        if families != Some(Value::Bool(true)) {
-            self.ask_worktree(id, worktree, window, cx);
-            return;
-        }
         let mut going = deleted.clone();
         if let Some(snapshot) = self.snapshot() {
             let side_chats = snapshot.threads.iter().filter(|it| is_side_chat_of(it, id));
@@ -842,16 +1208,7 @@ impl SidebarView {
             "orchestration.getWorktreeThreadIds",
             request,
             move |this, answer, cx| {
-                let free = answer.ok().is_some_and(|answer| {
-                    answer
-                        .get("threadIds")
-                        .and_then(Value::as_array)
-                        .is_some_and(|ids| {
-                            ids.iter()
-                                .filter_map(Value::as_str)
-                                .all(|other| other == id || going.contains(other))
-                        })
-                });
+                let free = answer.is_ok_and(|answer| may_remove_worktree(&answer, &id, &going));
                 if !free {
                     this.stop_and_delete(&id, None, handle, cx);
                     return;

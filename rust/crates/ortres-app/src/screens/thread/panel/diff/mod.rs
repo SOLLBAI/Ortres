@@ -3,6 +3,8 @@
 //! know nothing about threads, so the review of a pull request can use them too.
 
 pub mod comment;
+#[cfg(test)]
+mod draft_tests;
 pub mod expand;
 pub mod files;
 mod links;
@@ -39,7 +41,7 @@ use self::links::commit_url;
 use self::load::{Commit, Loaded, Selection, Target, read_commits, read_patch, read_refs};
 use self::repositories::{Reached, Repository};
 use self::turns::{Turn, turns};
-use self::view::{DiffOptions, DiffView, Post, stat};
+use self::view::{DiffOptions, DiffView, Post, ScrollPlace, stat};
 use super::linked;
 use super::shared::{
     READ_FILES, code_font, failed, failure, folder, is_connected, may, menu_button, message,
@@ -124,6 +126,10 @@ pub struct DiffPanel {
     pull_request: Entity<FromChat>,
     /// A comment was being written when this was last looked at.
     was_writing: bool,
+    /// Where each selection was scrolled to, so returning to it keeps its place.
+    scroll: HashMap<String, ScrollPlace>,
+    /// The diff on screen has to be read again once there is a connection.
+    stale: bool,
     _subscriptions: [Subscription; 3],
 }
 
@@ -282,6 +288,8 @@ impl DiffPanel {
             hide_tests: false,
             pull_request,
             was_writing: false,
+            scroll: HashMap::new(),
+            stale: false,
             _subscriptions: subscriptions,
         };
         this.follow(cx);
@@ -337,6 +345,7 @@ impl DiffPanel {
         }
         let asked = self.context.read(cx).asked_diff();
         if let Some((count, diff)) = asked.filter(|(count, _)| *count != self.asked) {
+            self.remember_scroll(cx);
             self.asked = *count;
             self.selection = Selection::Tool(diff.clone());
             cx.notify();
@@ -359,8 +368,12 @@ impl DiffPanel {
         let is_old = turn_ended
             && matches!(self.selection, Selection::Branch | Selection::Uncommitted)
             && !self.diff.read(cx).is_writing();
-        if target != self.target || (is_old && target.is_some()) {
+        // A lost connection leaves the diff on screen; it is read again once the server is back.
+        if target.is_none() && self.target.is_some() && !is_connected(cx) {
+            self.stale = true;
+        } else if target != self.target || ((is_old || self.stale) && target.is_some()) {
             self.target = target;
+            self.stale = false;
             self.load(cx);
         }
         self.list(cx);
@@ -508,6 +521,7 @@ impl DiffPanel {
         // A commit or a base of the repository being left means nothing in the next one.
         self.base = None;
         if matches!(self.selection, Selection::Commit(_)) {
+            self.remember_scroll(cx);
             self.selection = Selection::Branch;
         }
         self.commits = None;
@@ -629,6 +643,13 @@ impl DiffPanel {
                         this.show(loaded, cx);
                     }
                     Ok(None) => this.state = State::Failed(strings::NO_PATCH.to_owned()),
+                    Err(_)
+                        if matches!(this.state, State::Ready)
+                            && this.shown == this.target
+                            && !is_connected(cx) =>
+                    {
+                        this.stale = true;
+                    }
                     Err(error) => this.state = State::Failed(failure(&error)),
                 }
                 cx.notify();
@@ -716,9 +737,14 @@ impl DiffPanel {
         self.loaded = loaded;
         let same = self.shown.is_some() && self.shown == self.target;
         self.shown.clone_from(&self.target);
+        let place = self.scroll.get(&self.section_id()).cloned();
         if is_listed {
             self.diff
                 .update(cx, |diff, cx| diff.set_listed(listed, same, cx));
+            if !same && let Some(place) = &place {
+                self.diff
+                    .update(cx, |diff, cx| diff.restore_scroll(place, cx));
+            }
             let document = self.diff.read(cx).document().clone();
             let hide_tests = self.hide_tests;
             self.files.update(cx, |files, cx| {
@@ -736,8 +762,17 @@ impl DiffPanel {
                 diff.refresh_document(document, cx);
             } else {
                 diff.set_document(document, cx);
+                if let Some(place) = &place {
+                    diff.restore_scroll(place, cx);
+                }
             }
         });
+    }
+
+    fn remember_scroll(&mut self, cx: &App) {
+        if let Some(place) = self.diff.read(cx).scroll_place() {
+            self.scroll.insert(self.section_id(), place);
+        }
     }
 
     /// Reads the commits and branches for the menus, once per folder and base.
@@ -792,8 +827,16 @@ impl DiffPanel {
     }
 
     fn select(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        if self.selection != selection {
+            self.remember_scroll(cx);
+        }
         self.selection = selection;
         self.part = None;
+        // What is held over a lost connection belongs to the choice before.
+        if !is_connected(cx) {
+            self.target = None;
+            self.load(cx);
+        }
         self.follow(cx);
         cx.notify();
     }
@@ -1142,7 +1185,9 @@ impl DiffPanel {
     }
 
     fn render_body(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let has_files = !self.diff.read(cx).document().files.is_empty();
+        // The view also holds a comment whose file left the diff.
+        let diff = self.diff.read(cx);
+        let has_files = !diff.document().files.is_empty() || diff.is_writing();
         let missing = self.turn().is_some_and(|turn| turn.missing);
         if self.context.read(cx).work_id().is_none() {
             return message("diff-empty", strings::NO_THREAD, theme);

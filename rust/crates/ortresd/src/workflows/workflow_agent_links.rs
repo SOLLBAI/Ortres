@@ -142,6 +142,7 @@ struct TimelineItem {
     kind: String,
     #[serde(deserialize_with = "required")]
     text: Option<String>,
+    #[serde(default)]
     text_truncated: bool,
     #[serde(default)]
     next_text_offset: Option<u64>,
@@ -517,18 +518,24 @@ impl<P: PeerCalls> WorkflowAgentLinks<P> {
             if waited.timed_out {
                 continue;
             }
+            // The newest activity carries a turn's error, so a failed turn needs no second read.
             let read: ReadResult = self
                 .call(
                     environment,
                     "t3_thread_read",
-                    arguments(json!({ "threadId": turn.thread_id, "limit": 1, "runLimit": 50 })),
+                    arguments(json!({
+                        "threadId": turn.thread_id,
+                        "view": "activity",
+                        "limit": 10,
+                        "runLimit": 50,
+                    })),
                 )
                 .await?;
             let status = read
                 .recent_runs
-                .into_iter()
+                .iter()
                 .find(|run| run.run_id == turn.turn_id)
-                .map(|run| run.status);
+                .map(|run| run.status.clone());
             let Some(status) = status else {
                 return Err(WorkflowAgentError {
                     reason: format!(
@@ -548,6 +555,8 @@ impl<P: PeerCalls> WorkflowAgentLinks<P> {
                         detail: String::new(),
                         reply: self.reply(turn, environment).await?,
                         output,
+                        usage_limited: None,
+                        reset_at: None,
                     });
                 }
                 "failed" | "interrupted" | "cancelled" | "rolled_back" => {
@@ -556,11 +565,23 @@ impl<P: PeerCalls> WorkflowAgentLinks<P> {
                     } else {
                         "stopped"
                     };
+                    let error = read.items.iter().rev().find_map(|item| {
+                        (item.kind == "error"
+                            && item.run_id.as_deref() == Some(turn.turn_id.as_str()))
+                        .then(|| item.text.clone())
+                        .flatten()
+                    });
+                    let detail = match error {
+                        Some(error) if !error.is_empty() => format!("{status}: {error}"),
+                        _ => status,
+                    };
                     return Ok(AgentResult {
                         ending: ending.to_owned(),
-                        detail: status,
+                        detail,
                         reply: String::new(),
                         output: None,
+                        usage_limited: None,
+                        reset_at: None,
                     });
                 }
                 // The wait answered for a turn that has not ended. Asking again at once would spin.

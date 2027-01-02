@@ -33,6 +33,10 @@ pub const PARENT_AGENT: &str = "Parent agent";
 
 pub const USE_EMOJI: &str = "Use {emoji} as the avatar";
 pub const UPLOAD_IMAGE: &str = "Upload image";
+pub const UPLOAD: &str = "Upload";
+pub const CHANGE_PICTURE: &str = "Change picture";
+pub const PICK_ICON: &str = "Or pick an icon";
+pub const REMOVE_PICTURE: &str = "Remove picture";
 pub const CLEAR: &str = "Clear";
 pub const IMAGE_UNREADABLE: &str = "That image could not be read.";
 

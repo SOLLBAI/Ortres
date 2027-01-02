@@ -51,6 +51,8 @@ pub(super) struct Recording {
 pub(super) struct FrameDelivery {
     pub pending: Mutex<Option<(String, f64)>>,
     pub delivering: watch::Sender<bool>,
+    /// Set once stopping starts; frames that arrive after are not encoded.
+    pub stopping: AtomicBool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

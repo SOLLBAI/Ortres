@@ -548,6 +548,23 @@ async fn finishes_a_command_that_never_starts_an_execution() {
     run.finish().await;
 }
 
+// TS: "fails a workspace command whose status check fails"
+#[tokio::test]
+async fn fails_a_command_whose_status_check_fails() {
+    let before = json!([idle_message("msg_idle_before", 1, "succeeded")]);
+    let entries = all([
+        command("noop", "", before.clone()),
+        vec![
+            asked("session.active"),
+            failure("session.active", 503, json!({ "message": "Unavailable" })),
+        ],
+    ]);
+    let (run, thread) = Run::resumed(entries, Options::default()).await;
+    run.start(saying(&thread, "/noop")).await.unwrap();
+    assert_eq!(run.statuses(1).await, ["failed"]);
+    run.finish().await;
+}
+
 // TS: "ends a command from execution events that arrive after its reply"
 #[tokio::test]
 async fn ends_a_command_from_events_that_arrive_after_its_reply() {

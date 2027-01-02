@@ -27,7 +27,24 @@ use super::verdict_labels::{
     list_cursor_at, next_list_cursor, operation_error, optional_text, parse_list_cursor, text,
     unavailable_error,
 };
+use crate::forge::source_control_core::server_source_control_rate_limit::retry_hint;
 use crate::server_pull_request_provider::PullRequestProviderError;
+
+fn repository_read_error(repository: &str, error: Option<&PullRequestProviderError>) -> String {
+    if let Some(error) = error
+        && error.reason == "rate-limited"
+        && let Some(retry_at) = error.retry_at
+    {
+        return format!(
+            "Reads of {repository} are paused due to a rate limit. {}",
+            retry_hint(retry_at as i64)
+        );
+    }
+    match error.and_then(|error| error.access_hint.as_deref()) {
+        Some(hint) => format!("{repository} could not be read. {hint}"),
+        None => format!("{repository} could not be read."),
+    }
+}
 
 /// What every repository of one list is read with.
 struct ListRead {
@@ -117,16 +134,12 @@ impl ListRead {
         {
             Ok(page) => page,
             Err(error) => {
-                let mut message = format!("{} could not be read.", project.repository);
-                if let Some(hint) = &error.access_hint {
-                    message = format!("{message} {hint}");
-                }
                 return RepositoryBatch {
                     key: project.cursor_key.clone(),
                     errors: vec![json!({
                         "projectId": project.id(),
                         "projectTitle": project.title(),
-                        "message": message,
+                        "message": repository_read_error(&project.repository, Some(&error)),
                     })],
                     ..RepositoryBatch::default()
                 };
@@ -351,7 +364,7 @@ pub fn to_summary(
     copy_fields(
         change_request,
         &mut summary,
-        &["autoMergeEnabled", "autoMergeMethod"],
+        &["autoMergeEnabled", "autoMergeMethod", "mergeQueue"],
     );
     summary
 }
@@ -422,10 +435,14 @@ impl PullRequestService {
             .partition(|project| viewers.contains_key(&project.host));
         let mut errors = workspace.repository_access.clone();
         errors.extend(unreadable.iter().map(|project| {
+            let viewer_error = viewer_results
+                .iter()
+                .find(|result| result.host == project.host)
+                .and_then(|result| result.error.as_ref());
             json!({
                 "projectId": project.id(),
                 "projectTitle": project.title(),
-                "message": format!("{} could not be read.", project.repository),
+                "message": repository_read_error(&project.repository, viewer_error),
             })
         }));
         if readable.is_empty() {

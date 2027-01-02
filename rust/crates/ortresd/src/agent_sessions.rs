@@ -2,6 +2,7 @@
 //! history import is off, when Node reads no transcripts and finds nothing.
 //! With import on, `project/agent_session_scanner` scans.
 
+use crate::server_settings::{OwnerRead, under_policy};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
@@ -13,7 +14,7 @@ pub struct SettingsSource {
 
 /// The scan answer at `now_millis`, or `None` for Node to answer.
 pub fn scan(source: &SettingsSource, now_millis: f64) -> Option<Value> {
-    if source.managed_policy || import_enabled(&source.path)? {
+    if source.managed_policy || import_enabled(&source.path, under_policy())? {
         return None;
     }
     Some(json!({
@@ -24,13 +25,18 @@ pub fn scan(source: &SettingsSource, now_millis: f64) -> Option<Value> {
 
 /// Whether an import has nothing to read. `false` also stands for settings only Node can read.
 pub fn is_import_off(source: &SettingsSource) -> bool {
-    !source.managed_policy && import_enabled(&source.path) == Some(false)
+    !source.managed_policy && import_enabled(&source.path, under_policy()) == Some(false)
 }
 
 /// `enableAgentHistoryImport` as Node reads `settings.json`: a missing file is
 /// the defaults, where it is off. Text strict JSON rejects goes to Node, which
 /// reads JSON with comments; valid JSON reads the same either way.
-fn import_enabled(path: &std::path::Path) -> Option<bool> {
+fn import_enabled(path: &std::path::Path, owner: Option<OwnerRead>) -> Option<bool> {
+    if let Some(owner) = owner {
+        let on = owner(path).is_some_and(|settings| settings["enableAgentHistoryImport"] == true);
+        // `None` sends the caller to the scanner, which reads the settings itself.
+        return (!on).then_some(false);
+    }
     let raw = match std::fs::read(path) {
         Ok(raw) => raw,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(false),
@@ -118,5 +124,18 @@ mod tests {
             managed_policy: false,
         };
         assert_eq!(scan(&settings, NOW), None);
+    }
+
+    #[test]
+    fn follows_the_setting_a_policy_holds_over_the_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let off = source(&dir, Some(r#"{"enableAgentHistoryImport":false}"#));
+        let locked_on: OwnerRead = |_| Some(json!({ "enableAgentHistoryImport": true }));
+        assert_eq!(import_enabled(&off.path, Some(locked_on)), None);
+        let on = source(&dir, Some(r#"{"enableAgentHistoryImport":true}"#));
+        let locked_off: OwnerRead = |_| Some(json!({ "enableAgentHistoryImport": false }));
+        assert_eq!(import_enabled(&on.path, Some(locked_off)), Some(false));
+        // Unreadable settings keep the import off.
+        assert_eq!(import_enabled(&on.path, Some(|_| None)), Some(false));
     }
 }

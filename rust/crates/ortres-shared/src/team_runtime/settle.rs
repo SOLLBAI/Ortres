@@ -12,10 +12,10 @@ use super::recovery::{HELD_STOP_NOTICE, RunFailure, release_backup_model};
 use super::requests::{complete_superseded, stopped_task_ids};
 use super::stamp::Stamp;
 use super::state::{
-    Agent, CardBatch, Group, Mention, Message, Reply, Request, State, Task, Unfinished, WaitsFor,
-    model_key_of,
+    Agent, CardBatch, Group, Mention, Message, Reply, Request, State, Task, TeamSendAssignment,
+    Unfinished, WaitsFor, model_key_of,
 };
-use super::task_cards::take_pool_cards;
+use super::task_cards::{card_text, take_pool_cards};
 use super::task_queue::{
     QueueChange, QueueChanged, apply_queue_ops, running_work_owner, too_deep_note,
 };
@@ -24,7 +24,7 @@ use super::turn::{Mark, QueueOp, Send};
 use super::words::msg;
 use super::workflow::{Harness, apply_mermaid};
 use crate::js_text::{js_trim, js_trim_end};
-use crate::team_reach::Reach;
+use crate::team_reach::{Link, Reach};
 use crate::team_work::{card_reference, find_team_message_by_ref, same_team_work, team_send_lines};
 use crate::team_workflow::{extract_mermaid_block, parse_workflow_mermaid};
 
@@ -204,6 +204,10 @@ struct Handouts {
     /// Members `wanted` names whose work really goes out.
     accepted: HashSet<String>,
     too_deep: bool,
+    /// A capped link refused a hand-off, so the manager is woken to decide.
+    wake_manager: bool,
+    /// Members refused because a loop link reached its limit, with the limit.
+    capped: Vec<(String, i64)>,
     refusals: Vec<String>,
 }
 
@@ -268,6 +272,7 @@ fn hand_out(
     text: &str,
     (sent, missing): (Vec<Given>, Vec<u64>),
     too_deep: bool,
+    task_id: Option<&str>,
 ) -> Handouts {
     let mut given: Vec<Given> = sent
         .into_iter()
@@ -281,6 +286,7 @@ fn hand_out(
     given.extend(task_lines(text, &team.roster()));
     let (mut unknown, mut doubled, mut unlinked, mut busy) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut capped: Vec<(String, i64)> = Vec::new();
     let mut wanted: Vec<(String, Given)> = Vec::new();
     for given in &given {
         let name = given.to.to_lowercase();
@@ -312,6 +318,10 @@ fn hand_out(
     for (id, given) in &wanted {
         if !team.reach.can_hand_to(id) {
             unlinked.push(id.clone());
+            continue;
+        }
+        if let Some(max) = loop_cap_reached(state, team, id, task_id) {
+            capped.push((id.clone(), max));
             continue;
         }
         if state.has_work_out(id) {
@@ -387,6 +397,30 @@ fn hand_out(
             ],
         ));
     }
+    for (id, max) in &capped {
+        let manager = team
+            .reach
+            .manager
+            .filter(|manager| *manager != team.reach.member && *manager != id.as_str())
+            .and_then(|manager| state.agent(manager))
+            .map(|manager| manager.name.clone());
+        let mut values = vec![
+            ("name", json!(team.name(id))),
+            ("from", json!(team.sender)),
+            ("limit", json!(max)),
+        ];
+        if let Some(manager) = &manager {
+            values.push(("manager", json!(manager)));
+        }
+        refusals.push(msg(
+            if manager.is_some() {
+                "Not handed out to @{name}: the link from @{from} reached its limit of {limit} hand-offs. @{manager} was woken to decide."
+            } else {
+                "Not handed out to @{name}: the link from @{from} reached its limit of {limit} hand-offs."
+            },
+            &values,
+        ));
+    }
     for id in &busy {
         refusals.push(msg(
             "Not handed out: @{name} is still working on {task}. Wait for its answer, then hand it out again.",
@@ -396,13 +430,62 @@ fn hand_out(
             ],
         ));
     }
+    let wake_manager = !capped.is_empty()
+        && team
+            .reach
+            .manager
+            .is_some_and(|manager| manager != team.reach.member);
     Handouts {
         too_deep: too_deep && !wanted.is_empty(),
+        wake_manager,
+        capped,
         accepted: if too_deep { HashSet::new() } else { accepted },
         given,
         wanted,
         refusals,
     }
+}
+
+/// How many hand-offs along a capped link the task's chain already made, when the next would pass
+/// the link's `max_loops`.
+fn loop_cap_reached(state: &State, team: &Team, to: &str, task_id: Option<&str>) -> Option<i64> {
+    let inside = |id: &str| team.reach.members.iter().any(|(member, _)| *member == id);
+    let links: Vec<(Link<'_>, i64)> = (state.edges.iter())
+        .filter(|edge| inside(&edge.source) && inside(&edge.target))
+        .filter_map(|edge| {
+            let link = Link {
+                source: &edge.source,
+                target: &edge.target,
+                kind: &edge.kind,
+            };
+            link.hands(team.reach.member, to)
+                .then_some((link, edge.max_loops?))
+        })
+        .collect();
+    if links.is_empty() {
+        return None;
+    }
+    let mut chain = Vec::new();
+    let mut seen = HashSet::new();
+    let mut next = task_id.and_then(|id| state.task(id));
+    while let Some(task) = next.filter(|task| seen.insert(task.id.as_str())) {
+        chain.push(task);
+        next = task.parent_task_id.as_deref().and_then(|id| state.task(id));
+    }
+    for (link, max) in links {
+        let count = chain
+            .iter()
+            .filter(|task| {
+                task.assigned_by
+                    .as_deref()
+                    .is_some_and(|by| link.hands(by, &task.agent_id))
+            })
+            .count() as i64;
+        if count >= max {
+            return Some(max);
+        }
+    }
+    None
 }
 
 /// Whether every hand-off of the `team_send` at `index` went out, so the chat shows those messages
@@ -580,7 +663,14 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
     };
     let handouts = if input.succeeded && group.is_some() {
         let sent = sent_work(state, &request, &team, input.sends, &queued);
-        hand_out(state, &team, input.text, sent, depth > limit)
+        hand_out(
+            state,
+            &team,
+            input.text,
+            sent,
+            depth > limit,
+            request.handoff_task_id.as_deref(),
+        )
     } else {
         Handouts::default()
     };
@@ -673,10 +763,13 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
         }
     }
 
-    let mut assigned: Vec<Task> = handouts
+    let accepted: Vec<_> = handouts
         .wanted
         .iter()
         .filter(|(id, _)| handouts.accepted.contains(id))
+        .collect();
+    let mut assigned: Vec<Task> = accepted
+        .iter()
         .map(|(id, given)| Task {
             id: stamp.id(),
             agent_id: id.clone(),
@@ -708,6 +801,23 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
         }
     }
 
+    let mut assignments = HashMap::<usize, Vec<TeamSendAssignment>>::new();
+    for ((_, given), task) in accepted.into_iter().zip(&assigned) {
+        if let Some(index) = given
+            .send
+            .filter(|&index| !input.sends[index].tasks.is_empty())
+        {
+            assignments
+                .entry(index)
+                .or_default()
+                .push(TeamSendAssignment {
+                    task_id: task.id.clone(),
+                    name: given.to.clone(),
+                    card: task.card.or_else(|| card_reference(&given.task)),
+                    title: task_headline(&card_text(task)),
+                });
+        }
+    }
     let log = state.log(&request.group_id);
     let mut names = team.roster();
     names.push(&sender_name);
@@ -744,6 +854,7 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                 visibility: Some(if hidden { "session" } else { "group" }.into()),
                 for_user,
                 ask: send.ask.clone().filter(|_| is_manager && !told),
+                team_send_assignments: assignments.remove(&index).unwrap_or_default(),
                 ..Message::default()
             }
         })
@@ -888,6 +999,23 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                 && told_of_stop.is_none_or(|told| told.id != *id)
         })
         .map(|id| (id, stopped_reply.clone()));
+    if handouts.wake_manager
+        && told.manager.is_none()
+        && let Some(manager) = manager_id.clone().filter(|id| id != &request.agent_id)
+    {
+        let targets = at_names(handouts.capped.iter().map(|(id, _)| team.name(id)));
+        let max = handouts.capped.first().map_or(0, |(_, max)| *max);
+        told.manager = Some((
+            manager,
+            Reply {
+                from_name: sender_name.clone(),
+                text: format!(
+                    "@{sender_name} could not hand work to {targets}: the link reached its limit of {max} hand-offs. Decide how to continue."
+                ),
+                ..Reply::default()
+            },
+        ));
+    }
     told.stopped = told_of_stop.map(|agent| (agent.id.clone(), stopped_reply));
     let no_report = input.failure.is_some_and(RunFailure::is_no_report) && take_over.is_none();
     // A reply that only handed the work on is not an answer yet; the asker hears the real one.

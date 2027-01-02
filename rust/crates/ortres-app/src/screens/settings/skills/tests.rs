@@ -42,7 +42,7 @@ fn a_server_of_a_harness_is_named_with_its_file() {
     assert!(!rules::can_switch(&claude) && rules::can_switch(&library));
     assert!(rules::can_switch(&server("harness", "Kilo Code")));
     assert!(!rules::can_remove(&server("harness", "Codex")));
-    assert!(!rules::can_remove(&server("project", "Project")));
+    assert!(rules::can_remove(&server("project", "Project")));
     let input = |server| rules::server_input(server, &json!([]));
     assert_eq!(input(&claude)["path"], "/home/.x.json");
     assert!(input(&library).get("path").is_none());
@@ -69,6 +69,116 @@ fn an_older_server_asks_for_a_restart() {
     );
     assert_eq!(said(""), copy::THE_SCAN_FAILED);
     assert_eq!(said("No such folder"), "No such folder");
+}
+
+#[test]
+fn mcp_server_rows_build_stdio_and_http_transports() {
+    let stdio = rules::transport_input(
+        "stdio",
+        "npx",
+        "",
+        "-y\n  @modelcontextprotocol/server-filesystem  \n/tmp\n",
+        "TOKEN=abc\n  EMPTY=\n",
+        "",
+    )
+    .unwrap();
+    assert_eq!(stdio["type"], "stdio");
+    assert_eq!(stdio["command"], "npx");
+    assert_eq!(
+        stdio["args"],
+        json!(["-y", "@modelcontextprotocol/server-filesystem", "/tmp"])
+    );
+    assert_eq!(
+        stdio["env"],
+        json!([{ "name": "TOKEN", "value": "abc" }, { "name": "EMPTY", "value": "" }])
+    );
+    assert_eq!(rules::transport_input("stdio", "", "", "", "", ""), None);
+
+    let http = rules::transport_input(
+        "http",
+        "",
+        " https://mcp.example/rpc ",
+        "",
+        "",
+        "Authorization=Bearer x\nX-Trace=on\n",
+    )
+    .unwrap();
+    assert_eq!(http["type"], "http");
+    assert_eq!(http["url"], "https://mcp.example/rpc");
+    assert_eq!(http["headers"][0]["name"], "Authorization");
+    assert_eq!(http["headers"][1]["value"], "on");
+    assert_eq!(rules::transport_input("http", "", "", "", "", ""), None);
+}
+
+#[test]
+fn a_project_mcp_server_is_removed_by_its_project_folder() {
+    let server = json!({
+        "name": "local",
+        "origin": "project",
+        "source": "Project",
+        "path": "/workspace/demo/.mcp.json",
+    });
+    assert!(rules::can_edit(&server));
+    assert!(rules::can_remove(&server));
+    let input = rules::server_input(&server, &json!([]));
+    assert_eq!(input["scope"], "project");
+    assert_eq!(input["projectPath"], "/workspace/demo");
+    assert!(input.get("path").is_none());
+}
+
+#[gpui_kit::test]
+fn saving_and_importing_custom_mcp_servers_calls_the_server(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Arc::new(Recorded {
+        calls: Mutex::new(Vec::new()),
+    });
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport(LOCAL_ENVIRONMENT, server.clone(), None);
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+        cx.set_global(Live::with_data(Arc::new(data)));
+    });
+    let (screen, window) = cx.add_window_view(|_, cx| SkillsScreen::new(cx));
+    window.run_until_parked();
+    window.update(|window, cx| {
+        screen.update(cx, |screen, cx| {
+            screen.open_editor(None, window, cx);
+            let form = screen.editor.as_ref().unwrap();
+            form.name
+                .update(cx, |input, cx| input.set_value("custom", window, cx));
+            form.command
+                .update(cx, |input, cx| input.set_value("node", window, cx));
+            form.args.update(cx, |input, cx| {
+                input.set_value("server.js\n--flag", window, cx)
+            });
+            form.env
+                .update(cx, |input, cx| input.set_value("TOKEN=abc", window, cx));
+            screen.save_editor(cx);
+        });
+    });
+    window.run_until_parked();
+    screen.update(window, |screen, cx| screen.import_servers(cx));
+    window.run_until_parked();
+    let calls = server.calls.lock().unwrap();
+    let saved = calls
+        .iter()
+        .find(|(method, _)| method == "server.upsertAgentMcpServer")
+        .expect("a save call");
+    assert_eq!(saved.1["name"], "custom");
+    assert_eq!(saved.1["scope"], "environment");
+    assert_eq!(saved.1["transport"]["type"], "stdio");
+    assert_eq!(saved.1["transport"]["command"], "node");
+    assert_eq!(saved.1["transport"]["args"], json!(["server.js", "--flag"]));
+    assert_eq!(
+        saved.1["transport"]["env"],
+        json!([{ "name": "TOKEN", "value": "abc" }])
+    );
+    assert!(calls.iter().any(|(method, payload)| {
+        method == "server.importAgentMcpServers" && payload["projectRoots"].is_array()
+    }));
 }
 
 type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;

@@ -57,7 +57,16 @@ pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) 
 /// A file of the tree on its way to the message box, and what follows the pointer.
 #[derive(Clone)]
 pub struct DraggedFile {
-    pub path: String,
+    pub paths: Vec<String>,
+}
+
+/// Every selected file's mention, in selection order.
+pub fn dragged_mentions(paths: &[String]) -> String {
+    paths
+        .iter()
+        .map(|path| ortres_shared::composer_trigger::serialize_composer_file_link(path))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 impl Render for DraggedFile {
@@ -72,7 +81,11 @@ impl Render for DraggedFile {
             .bg(theme.colors.popover)
             .text_xs()
             .text_color(theme.colors.popover_foreground)
-            .child(self.path.clone())
+            .child(if self.paths.len() == 1 {
+                self.paths[0].clone()
+            } else {
+                format!("{} files", self.paths.len())
+            })
     }
 }
 
@@ -120,6 +133,10 @@ pub struct FileExplorer {
     scroll: UniformListScrollHandle,
     focus: FocusHandle,
     at: Option<usize>,
+    /// Paths selected in the tree, in the order they were selected.
+    selected: Vec<String>,
+    /// The row a Shift click extends from.
+    anchor: Option<String>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -159,6 +176,8 @@ impl FileExplorer {
             scroll: UniformListScrollHandle::new(),
             focus: cx.focus_handle(),
             at: None,
+            selected: Vec::new(),
+            anchor: None,
             _subscriptions: [typed, follow],
         };
         this.follow(cx);
@@ -204,6 +223,8 @@ impl FileExplorer {
             self.tree = Tree::default();
             self.waiting.clear();
             self.error = None;
+            self.selected.clear();
+            self.anchor = None;
             self.lay_out(cx);
         }
         self.note_written(mark, cx);
@@ -353,6 +374,19 @@ impl FileExplorer {
             None => self.tree.rows(),
         };
         self.at = at.and_then(|path| self.rows.iter().position(|row| row.entry.path == path));
+        let shown: HashSet<&str> = self
+            .rows
+            .iter()
+            .map(|row| row.entry.path.as_str())
+            .collect();
+        self.selected.retain(|path| shown.contains(path.as_str()));
+        if self
+            .anchor
+            .as_deref()
+            .is_some_and(|anchor| !shown.contains(anchor))
+        {
+            self.anchor = None;
+        }
         cx.notify();
     }
 
@@ -381,6 +415,8 @@ impl FileExplorer {
         };
         self.at = Some(index);
         let path = row.entry.path;
+        self.selected = vec![path.clone()];
+        self.anchor = Some(path.clone());
         if !row.entry.is_folder {
             let tab = PanelTab::File { path, line: None };
             self.context
@@ -399,6 +435,79 @@ impl FileExplorer {
             self.read(path, cx);
         }
         self.lay_out(cx);
+    }
+
+    /// Selects a row the way a click with `Shift` or an additive modifier does. A plain click
+    /// opens and selects only that row.
+    pub(super) fn select_with(
+        &mut self,
+        index: usize,
+        extend: bool,
+        additive: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(row) = self.rows.get(index).cloned() else {
+            return;
+        };
+        let path = row.entry.path;
+        if extend {
+            let anchor = self
+                .anchor
+                .as_deref()
+                .and_then(|anchor| self.rows.iter().position(|row| row.entry.path == anchor))
+                .or(self.at);
+            if let Some(anchor) = anchor {
+                let (from, to) = if anchor <= index {
+                    (anchor, index)
+                } else {
+                    (index, anchor)
+                };
+                self.selected = self.rows[from..=to]
+                    .iter()
+                    .map(|row| row.entry.path.clone())
+                    .collect();
+                self.at = Some(index);
+                cx.notify();
+                return;
+            }
+        }
+        if additive {
+            if let Some(at) = self.selected.iter().position(|selected| selected == &path) {
+                self.selected.remove(at);
+            } else {
+                self.selected.push(path.clone());
+                if self.anchor.is_none() {
+                    self.anchor = Some(path);
+                }
+            }
+            self.at = Some(index);
+            cx.notify();
+            return;
+        }
+        self.activate(index, cx);
+    }
+
+    /// What a drag that starts on this row carries: the whole selection when the row is selected,
+    /// otherwise only the row.
+    pub(super) fn dragged_paths(&self, index: usize) -> Vec<String> {
+        let Some(row) = self.rows.get(index) else {
+            return Vec::new();
+        };
+        if self.selected.iter().any(|path| path == &row.entry.path) && !self.selected.is_empty() {
+            self.selected.clone()
+        } else {
+            vec![row.entry.path.clone()]
+        }
+    }
+
+    fn clicked(&mut self, index: usize, event: &ClickEvent, cx: &mut Context<Self>) {
+        let modifiers = event.modifiers();
+        self.select_with(
+            index,
+            modifiers.shift,
+            modifiers.secondary(cx) || modifiers.control,
+            cx,
+        );
     }
 
     fn close_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -449,7 +558,7 @@ impl FileExplorer {
             depth: row.depth,
             name: row.name.clone().into(),
             open: row.open,
-            selected: false,
+            selected: self.selected.iter().any(|path| path == &row.entry.path),
             focused: self.at == Some(index),
             color: if row.entry.ignored {
                 theme.colors.muted_foreground
@@ -458,12 +567,21 @@ impl FileExplorer {
             },
         };
         let (path, cwd) = (row.entry.path.clone(), folder.cwd.clone());
+        let dragged = DraggedFile {
+            paths: if self.selected.iter().any(|selected| selected == &path)
+                && !self.selected.is_empty()
+            {
+                self.selected.clone()
+            } else {
+                vec![path.clone()]
+            },
+        };
         let (view, context) = (cx.entity(), self.context.clone());
         tree_row(("file", index), shown, theme)
-            .on_click(cx.listener(move |this, _, _, cx| this.activate(index, cx)))
-            .on_drag(DraggedFile { path: path.clone() }, |dragged, _, _, cx| {
-                cx.new(|_| dragged.clone())
-            })
+            .on_click(
+                cx.listener(move |this, event: &ClickEvent, _, cx| this.clicked(index, event, cx)),
+            )
+            .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
             .context_menu(move |menu, window, cx| {
                 file_menu(menu, &path, &cwd, &view, &context, window, cx)
             })

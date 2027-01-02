@@ -31,7 +31,7 @@ use crate::git_worktree_run::{
     reads_project_file,
 };
 use crate::list_refs::{has_project_vcs_config, trim_ascii};
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::nested_defect::{caused_by, defect};
 use crate::pull_request::pull_request_review_guide_service::change_request_head_ref;
 use crate::server_source_control_host::SourceControlGitRemoteBranch;
@@ -249,6 +249,10 @@ fn manager_error(operation: &str, cwd: &str, detail: &str) -> Value {
 
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_owned()).collect()
+}
+
+fn is_commit_sha(value: &str) -> bool {
+    (7..=64).contains(&value.len()) && value.chars().all(|character| character.is_ascii_hexdigit())
 }
 
 fn canonicalize_existing_path(value: &str) -> String {
@@ -512,6 +516,61 @@ impl Request {
         Ok(())
     }
 
+    /// A closed or merged pull request's source branch can move on without it, so its branch
+    /// starts at the commit the host recorded, not at a tip.
+    async fn materialize_settled_head(&self, head_sha: &str) -> Result<String, Fault> {
+        let cwd = self.input.cwd.as_str();
+        let mut head = self.git().resolve_commit(cwd, head_sha).await.ok();
+        if head.is_none() {
+            let fetched = async {
+                let git_ref = self.change_request_head_ref(cwd).await?;
+                self.git().fetch_ref_commit(cwd, &git_ref).await?;
+                Ok::<_, Fault>(())
+            };
+            let _ = fetched.await;
+            head = self.git().resolve_commit(cwd, head_sha).await.ok();
+        }
+        if head.is_none() {
+            let fetched = async {
+                let repository = head_repository(&self.pull_request);
+                if repository.is_none() && self.pull_request.is_cross_repository == Some(true) {
+                    return Ok(());
+                }
+                let remote = match repository {
+                    Some(repository) => self.fork_remote(cwd, repository).await?.name,
+                    None => self.git().resolve_primary_remote_name(cwd).await?,
+                };
+                let remote = self.remote_branch(cwd, &remote);
+                self.git().fetch_remote_tracking_branch(&remote).await?;
+                Ok::<_, Fault>(())
+            };
+            let _ = fetched.await;
+            head = self.git().resolve_commit(cwd, head_sha).await.ok();
+        }
+        let Some(commit) = head else {
+            return Err(Fault::Git(manager_error(
+                OPERATION,
+                cwd,
+                &format!(
+                    "Pull request #{} is no longer open, and the commit it ended on is gone from its host, so it can't be checked out.",
+                    self.pull_request.number
+                ),
+            )));
+        };
+        self.git()
+            .create_branch(cwd, &self.local_branch, &commit)
+            .await?;
+        Ok(commit)
+    }
+
+    fn settled_head_sha(&self) -> Option<String> {
+        if self.pull_request.state == "open" {
+            return None;
+        }
+        let head_sha = js_trim(self.pull_request.head_sha.as_deref()?);
+        is_commit_sha(head_sha).then(|| head_sha.to_owned())
+    }
+
     /// `materializePullRequestHeadBranch`.
     async fn materialize(&self) -> Result<(), Fault> {
         let Err(primary) = self.try_materialize().await else {
@@ -708,9 +767,17 @@ impl Request {
         }
         // Without a head ref, the remote-tracking branch, only where it is the head branch's own
         // and not whatever the checkout was cut from.
-        let (_, upstream) = self.status_details(worktree_path).await?;
-        let own = format!("/{}", self.pull_request.head_ref_name);
-        match upstream.filter(|upstream| upstream.ends_with(&own)) {
+        let expected = format!("refs/heads/{}", self.local_branch);
+        let format =
+            "--format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)";
+        let mut run = GitRun::new(
+            "GitManager.preparePullRequestThread.upstreamRef",
+            worktree_path,
+            strings(&["for-each-ref", format, &expected]),
+        );
+        run.timeout = Some(Duration::from_secs(5));
+        let stdout = self.git().run(run).await?.stdout;
+        match upstream_head_commit(&stdout, &expected, &self.pull_request.head_ref_name) {
             Some(upstream) => Ok(self.git().resolve_commit(worktree_path, &upstream).await?),
             None => Err(Fault::Git(manager_error(
                 OPERATION,
@@ -721,20 +788,12 @@ impl Request {
     }
 
     /// Git refuses to move a checked-out branch, so a reused checkout is moved from inside it.
-    async fn reuse_worktree(
-        &self,
-        worktree_path: String,
-        checked_out: &str,
-    ) -> Result<Prepared, Failure> {
+    async fn reuse_worktree(&self, worktree_path: String) -> Result<Prepared, Failure> {
         let prepared = |on_head| Prepared {
             branch: self.local_branch.clone(),
             worktree_path: Some(worktree_path.clone()),
             on_head,
         };
-        // A bare-name match may be an unrelated branch of the user's: left as it is.
-        if checked_out != self.local_branch {
-            return Ok(prepared(false));
-        }
         // Read before the forced fetch, to tell a rewritten head from local commits.
         let upstream_before = self
             .git()
@@ -772,48 +831,33 @@ impl Request {
     }
 
     /// `wrote`: the request can no longer be handed to Node.
-    async fn find_local_head_branch(
-        &self,
-        root: &str,
-        wrote: bool,
-    ) -> Result<Option<LocalRef>, Failure> {
-        let mut names = vec![self.local_branch.as_str()];
-        if self.pull_request.head_ref_name != self.local_branch {
-            names.push(&self.pull_request.head_ref_name);
-        }
-        for name in names {
-            let mut cursor = None::<u64>;
-            loop {
-                let mut payload =
-                    json!({ "cwd": self.input.cwd, "refKind": "local", "query": name });
-                if let Some(cursor) = cursor {
-                    payload["cursor"] = json!(cursor);
-                }
-                let listed = crate::list_refs::answer(self.git().executable(), &payload).await;
-                let Some(Ok(listed)) = listed else {
-                    return Err(match wrote || ortres_fs::collation::alone() {
-                        true => self.not_prepared(),
-                        false => hand_back_because(HandBack::Unsupported),
-                    });
-                };
-                for branch in listed["refs"].as_array().into_iter().flatten() {
-                    if branch["name"] != name {
-                        continue;
-                    }
+    async fn find_local_head_branch(&self, wrote: bool) -> Result<Option<LocalRef>, Failure> {
+        let name = self.local_branch.as_str();
+        let mut cursor = None::<u64>;
+        loop {
+            let mut payload = json!({ "cwd": self.input.cwd, "refKind": "local", "query": name });
+            if let Some(cursor) = cursor {
+                payload["cursor"] = json!(cursor);
+            }
+            let listed = crate::list_refs::answer(self.git().executable(), &payload).await;
+            let Some(Ok(listed)) = listed else {
+                return Err(match wrote || ortres_fs::collation::alone() {
+                    true => self.not_prepared(),
+                    false => hand_back_because(Deferred::Unsupported),
+                });
+            };
+            for branch in listed["refs"].as_array().into_iter().flatten() {
+                if branch["name"] == name {
                     let worktree_path = branch["worktreePath"].as_str();
-                    let elsewhere =
-                        worktree_path.is_some_and(|path| canonicalize_existing_path(path) != root);
-                    if name == self.local_branch || elsewhere {
-                        return Ok(Some(LocalRef {
-                            name: name.to_owned(),
-                            worktree_path: worktree_path.map(str::to_owned),
-                        }));
-                    }
+                    return Ok(Some(LocalRef {
+                        name: name.to_owned(),
+                        worktree_path: worktree_path.map(str::to_owned),
+                    }));
                 }
-                cursor = listed["nextCursor"].as_u64();
-                if cursor.is_none() {
-                    break;
-                }
+            }
+            cursor = listed["nextCursor"].as_u64();
+            if cursor.is_none() {
+                break;
             }
         }
         Ok(None)
@@ -829,7 +873,7 @@ impl Request {
         branch: Option<&LocalRef>,
         root: &str,
     ) -> Result<Option<Prepared>, Failure> {
-        let Some((name, path)) =
+        let Some((_name, path)) =
             branch.and_then(|branch| Some((&branch.name, branch.worktree_path.as_ref()?)))
         else {
             return Ok(None);
@@ -839,7 +883,7 @@ impl Request {
                 Fault::Git(manager_error(OPERATION, &self.input.cwd, CHECKED_OUT_HERE)).into(),
             );
         }
-        self.reuse_worktree(path.clone(), name).await.map(Some)
+        self.reuse_worktree(path.clone()).await.map(Some)
     }
 
     /// `wrote`: the request can no longer be handed to Node.
@@ -869,7 +913,7 @@ impl Request {
             create_worktree_claimed(self.git().executable(), input, options, &lock, claim)
                 .await
                 .map_err(|cause| match (cause, wrote) {
-                    (GitFailure::HandBack, _) if wrote || ortres_fs::collation::alone() => {
+                    (GitFailure::Deferred, _) if wrote || ortres_fs::collation::alone() => {
                         self.not_prepared()
                     }
                     (cause, _) => crate::vcs_write::failure(cause),
@@ -1010,7 +1054,7 @@ impl Request {
             true => Ok(()),
             // Git did not start, as `parsers_may_differ` never holds without Node.
             false if ortres_fs::collation::alone() => Err(self.not_prepared()),
-            false => Err(hand_back_because(HandBack::Unsupported)),
+            false => Err(hand_back_because(Deferred::Unsupported)),
         }
     }
 
@@ -1018,12 +1062,12 @@ impl Request {
         let local_branches = self.local_branches().await.map_err(Fault::Git)?;
         self.local_branch = worktree_local_branch_name(&self.pull_request, &local_branches);
 
-        let mut existing = self.find_local_head_branch(root, false).await?;
+        let mut existing = self.find_local_head_branch(false).await?;
         self.still_wanted()?;
         self.ensure_project_file_readable(existing.as_ref()).await?;
         if existing.is_none() {
             // That fetched, and a branch made meanwhile must not be forced onto the head.
-            existing = self.find_local_head_branch(root, false).await?;
+            existing = self.find_local_head_branch(false).await?;
             self.still_wanted()?;
             if existing.is_some() {
                 self.ensure_project_file_readable(existing.as_ref()).await?;
@@ -1055,8 +1099,14 @@ impl Request {
             });
         }
 
-        self.materialize().await?;
-        let fetched = self.find_local_head_branch(root, true).await?;
+        let settled_commit = match self.settled_head_sha() {
+            Some(head_sha) => Some(self.materialize_settled_head(&head_sha).await?),
+            None => None,
+        };
+        if settled_commit.is_none() {
+            self.materialize().await?;
+        }
+        let fetched = self.find_local_head_branch(true).await?;
         if let Some(prepared) = self.answer_for_checkout(fetched.as_ref(), root).await? {
             return Ok(prepared);
         }
@@ -1066,10 +1116,18 @@ impl Request {
             .await
             .map_err(Fault::Git)?;
         self.run_setup_script(&path).await;
+        let on_head = match &settled_commit {
+            None => true,
+            Some(commit) => self
+                .git()
+                .resolve_commit(&path, "HEAD")
+                .await
+                .is_ok_and(|head| head == *commit),
+        };
         Ok(Prepared {
             branch,
             worktree_path: Some(path),
-            on_head: true,
+            on_head,
         })
     }
 }
@@ -1115,7 +1173,7 @@ async fn prepare(
                 let error = manager_error(OPERATION, &cwd, NOT_AFTER_WRITES);
                 return Err(Fault::Git(error).into());
             }
-            return Err(hand_back_because(HandBack::Unsupported));
+            return Err(hand_back_because(Deferred::Unsupported));
         }
     }
     let pull_request = handle
@@ -1198,7 +1256,7 @@ async fn run(
     if !ortres_fs::collation::alone()
         && std::env::vars_os().any(|(key, _)| key.eq_ignore_ascii_case("GIT_CONFIG_COUNT"))
     {
-        return Err(hand_back_because(HandBack::Unsupported));
+        return Err(hand_back_because(Deferred::Unsupported));
     }
     let cwd = input.cwd.clone();
     if input.local {
@@ -1236,6 +1294,65 @@ async fn run(
     let result = result?;
     services.inputs.refresh_git_status(&cwd).await;
     Ok(result)
+}
+
+/// The upstream of `expected` from `for-each-ref`, when it is a published remote's own copy of
+/// `head_branch` rather than another branch whose name merely ends the same way.
+fn upstream_head_commit(stdout: &str, expected: &str, head_branch: &str) -> Option<String> {
+    let line = stdout
+        .split('\n')
+        .find(|line| line.split('\0').next() == Some(expected))?;
+    let fields: Vec<&str> = line.split('\0').collect();
+    let upstream = fields.get(1).copied().unwrap_or_default();
+    let remote_name = fields.get(2).copied().unwrap_or_default();
+    let remote_ref = fields.get(3).copied().unwrap_or_default();
+    // A branch remote of "." tracks another local branch, not a change request head.
+    if upstream.is_empty() || remote_name.is_empty() || remote_name == "." {
+        return None;
+    }
+    (remote_ref == format!("refs/heads/{head_branch}")).then(|| upstream.to_owned())
+}
+
+#[cfg(test)]
+mod reused_upstream_checks {
+    use super::upstream_head_commit;
+
+    #[test]
+    fn only_the_heads_own_upstream_branch_matches() {
+        let line = |upstream: &str, remote: &str, remote_ref: &str| {
+            format!("refs/heads/fix\0{upstream}\0{remote}\0{remote_ref}\0")
+        };
+        assert_eq!(
+            upstream_head_commit(
+                &line("origin/feature/fix", "origin", "refs/heads/feature/fix"),
+                "refs/heads/fix",
+                "fix"
+            ),
+            None
+        );
+        assert_eq!(
+            upstream_head_commit(
+                &line("origin/fix", "origin", "refs/heads/fix"),
+                "refs/heads/fix",
+                "fix"
+            )
+            .as_deref(),
+            Some("origin/fix")
+        );
+        assert_eq!(
+            upstream_head_commit(
+                &line("fork/seed/fix", "fork/seed", "refs/heads/fix"),
+                "refs/heads/fix",
+                "fix"
+            )
+            .as_deref(),
+            Some("fork/seed/fix")
+        );
+        assert_eq!(
+            upstream_head_commit(&line("fix", ".", "refs/heads/fix"), "refs/heads/fix", "fix"),
+            None
+        );
+    }
 }
 
 #[cfg(test)]

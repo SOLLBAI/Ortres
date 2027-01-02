@@ -166,7 +166,37 @@ pub enum Run {
     },
     OpenChanges,
     Search(SearchMode),
+    /// Puts a remembered query back in the search field.
+    RecentSearch(String),
+    ClearRecentSearches,
     AddProject(Start),
+}
+
+/// The queries that led to a thread before, then the way to clear them.
+pub fn recent_searches(recent: &[String]) -> Group {
+    let mut items: Vec<Item> = recent
+        .iter()
+        .map(|query| {
+            item(
+                &format!("recent:{query}"),
+                query,
+                IconName::Clock,
+                Run::RecentSearch(query.clone()),
+                &["recent", "search"],
+            )
+        })
+        .collect();
+    items.push(item(
+        "action:clear-recent-searches",
+        strings::CLEAR_RECENT_SEARCHES,
+        IconName::Trash,
+        Run::ClearRecentSearches,
+        &["clear", "recent", "searches"],
+    ));
+    Group {
+        label: strings::RECENT_SEARCHES,
+        items,
+    }
 }
 
 /// A line under the title with the matched words lit.
@@ -1003,6 +1033,30 @@ impl<'a> Source<'a> {
             let hidden = ["copy", "share", "prompt", "link", "repository", "model"];
             actions.push(item(value, title, IconName::Link, run, &hidden));
         }
+    }
+
+    /// The copy run of a highlighted thread row: its hosted thread link.
+    pub(super) fn highlighted_thread_copy(item: &Item) -> Option<Run> {
+        let (path, thread_id) = match &item.run {
+            Run::OpenThread { path, thread, .. } | Run::FindMessage { path, thread, .. } => {
+                (path, thread)
+            }
+            _ => return None,
+        };
+        let environment_id = path
+            .trim_start_matches('/')
+            .split('/')
+            .next()
+            .filter(|id| !id.is_empty())?;
+        let link = ScopedThreadRef {
+            environment_id: environment_id.to_owned(),
+            thread_id: thread_id.clone(),
+        };
+        let text = hosted_thread_link(&link, None).ok()?;
+        Some(Run::Copy {
+            text,
+            done: strings::THREAD_COPIED,
+        })
     }
 
     /// What acts on the thread of the page.

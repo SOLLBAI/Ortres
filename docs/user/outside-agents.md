@@ -183,8 +183,12 @@ Option ids and allowed values depend on the provider and model; use those
 reported by `orchestrator_capabilities`. `true` and `false` set on/off options.
 
 `--wait` prints the agent's reply. It exits 1 when the run fails or stops, and
-2 when the agent waits for an answer you give in the app. Add `--json` for a
-result that always includes the thread id.
+2 when the agent asks a question (use `thread show` and `thread send` to answer
+it). `thread list` shows a thread waiting for input as `needs input`, and
+`thread show` prints its question and options. `thread send` answers a single
+pending question, matching a listed option by name (or several options,
+comma-separated, for a multiple choice); requests with more than one question
+are refused. Add `--json` for a result that always includes the thread id.
 
 ## Remove an agent
 

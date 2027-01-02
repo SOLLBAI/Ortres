@@ -16,10 +16,11 @@ use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 
 use crate::decode_label_events_json::{
-    ISSUE_AWARD_EMOJI_GRAPHQL_QUERY, decode_label_events_json, decode_linked_merge_requests_json,
-    decode_project_labels_json, decode_project_members_json, decode_template_entries_json,
-    decode_template_json,
+    ISSUE_AWARD_EMOJI_GRAPHQL_QUERY, decode_label_events_page_json,
+    decode_linked_merge_requests_json, decode_project_labels_json, decode_project_members_json,
+    decode_template_entries_json, decode_template_json,
 };
+use crate::decode_state_events_json::decode_state_events_json;
 use crate::forge::source_control_gitlab::server_git_lab_cli::GitLabCliError;
 use crate::forge::source_control_gitlab::server_git_lab_cli::git_lab_cli::{
     ExecuteInput, GitLabCli, encode_uri_component,
@@ -438,10 +439,12 @@ impl GitLabIssueTracker {
         target: Target<'_>,
         operation: &str,
         assignees: &[String],
+        held: usize,
     ) -> Result<Vec<i64>, IssueTrackerError> {
         let mut ids = Vec::with_capacity(assignees.len());
-        for assignee in assignees {
-            if matches(&NUMBER, assignee)
+        for (index, assignee) in assignees.iter().enumerate() {
+            if index >= held
+                && matches(&NUMBER, assignee)
                 && let Ok(id) = assignee.parse()
             {
                 ids.push(id);
@@ -511,6 +514,38 @@ impl GitLabIssueTracker {
                 .await?;
             events.extend(notes.events);
             let Some(next) = notes.next_cursor.and_then(|next| next.parse().ok()) else {
+                break;
+            };
+            page = next;
+        }
+        Ok(events)
+    }
+
+    /// Every label change, wherever it falls among GitLab's pages, for the issue's timeline.
+    async fn label_activity(
+        &self,
+        target: Target<'_>,
+        path: &str,
+    ) -> Result<Vec<Value>, IssueTrackerError> {
+        let mut events = Vec::new();
+        let mut page = 1u64;
+        for _ in 0..MAX_ACTIVITY_PAGES {
+            let label_path = paged(&format!("{path}/resource_label_events"), page);
+            let request = Request {
+                include_headers: true,
+                ..Request::get(&label_path)
+            };
+            let raw = self.api(target, "getIssue", request).await?;
+            let PagedResponse { body, next_page } = split_paged_response(&raw);
+            let decoded = decode_label_events_page_json(body)
+                .map_err(|failure| unreadable("getIssue", format!("{failure:?}")))?;
+            if let Some(list) = decoded["events"].as_array() {
+                events.extend(list.iter().cloned());
+            }
+            let next = next_page.or_else(|| {
+                (decoded["rawCount"].as_i64().unwrap_or_default() >= PAGE_SIZE).then_some(page + 1)
+            });
+            let Some(next) = next else {
                 break;
             };
             page = next;
@@ -665,7 +700,7 @@ impl GitLabIssueTracker {
                 ("per_page", "1"),
             ])
         );
-        let label_path = paged(&format!("{path}/resource_label_events"), 1);
+        let state_path = paged(&format!("{path}/resource_state_events"), 1);
         let award_path = paged(&format!("{path}/award_emoji"), 1);
         let permits = Semaphore::new(4);
         let (
@@ -674,6 +709,7 @@ impl GitLabIssueTracker {
             notes,
             system_events,
             label_events,
+            state_events,
             closing,
             related,
             award_page,
@@ -699,13 +735,14 @@ impl GitLabIssueTracker {
                 self.notes_page(target, &path, 1, operation, false)
             ),
             limited(&permits, self.activity(target, &path)),
+            limited(&permits, self.label_activity(target, &path)),
             limited(
                 &permits,
                 self.read(
                     target,
                     operation,
-                    Request::get(&label_path),
-                    decode_label_events_json
+                    Request::get(&state_path),
+                    decode_state_events_json
                 )
             ),
             limited(&permits, self.linked(target, &path, "closed_by")),
@@ -745,6 +782,19 @@ impl GitLabIssueTracker {
             .map(|event| with_mention_reference(event, url, &input.scope))
             .chain(label_events)
             .collect();
+        for event in state_events {
+            let is_state = matches!(event["kind"].as_str(), Some("closed" | "reopened"));
+            // A host that writes both the state event and its old system note says it once.
+            let written_as_note = is_state
+                && events.iter().any(|existing| {
+                    existing["kind"] == event["kind"]
+                        && existing["createdAt"] == event["createdAt"]
+                        && matches!(existing["kind"].as_str(), Some("closed" | "reopened"))
+                });
+            if !written_as_note {
+                events.push(event);
+            }
+        }
         events.sort_by(|left, right| left["createdAt"].as_str().cmp(&right["createdAt"].as_str()));
         let reactions: Vec<IssueReaction> = typed(
             operation,
@@ -817,7 +867,7 @@ impl GitLabIssueTracker {
         let operation = "create";
         let target = Target::of_scope(&input.target);
         let assignee_ids = self
-            .assignee_ids(target, operation, &input.assignees)
+            .assignee_ids(target, operation, &input.assignees, 0)
             .await?;
         let path = format!("projects/{}/issues", project_path(&input.target.scope));
         let request = Request {
@@ -868,7 +918,14 @@ impl GitLabIssueTracker {
             body.insert("labels".to_owned(), json!(labels.join(",")));
         }
         if let Some(assignees) = &input.assignees {
-            let ids = self.assignee_ids(target, "update", assignees).await?;
+            let ids = self
+                .assignee_ids(
+                    target,
+                    "update",
+                    assignees,
+                    input.held_assignees.unwrap_or(0),
+                )
+                .await?;
             body.insert("assignee_ids".to_owned(), json!(ids));
         }
         self.write(target, "update", "PUT", &path, Some(Value::Object(body)))

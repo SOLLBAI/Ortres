@@ -317,26 +317,32 @@ impl CursorSession {
         };
         let saved_tools = tool_calls_from_conversation_steps(steps);
         for mut tool in subagent.tools.take_values() {
-            let saved = saved_tools
-                .iter()
-                .find(|nested| child_tool_id(&subagent.call_id, &nested.call_id) == tool.call_id);
+            let saved = saved_tools.iter().find(|nested| {
+                nested.call_id.as_deref().is_some_and(|nested_call_id| {
+                    child_tool_id(&subagent.call_id, nested_call_id) == tool.call_id
+                })
+            });
             if let Some(saved) = saved {
                 tool.tool_call.clone_from(&saved.tool_call);
             }
             self.emit_tool_artifacts(&tool, true, saved.is_none().then_some(unfinished_status));
         }
         for (index, nested) in saved_tools.into_iter().enumerate() {
-            if subagent.live_tool_call_ids.contains(&nested.call_id) {
+            if nested
+                .call_id
+                .as_deref()
+                .is_some_and(|call_id| subagent.live_tool_call_ids.contains(call_id))
+            {
                 continue;
             }
-            let nested_call_id = if nested.call_id.is_empty() {
-                (index + 1).to_string()
-            } else {
-                nested.call_id
+            // Ordinals get their own path so they cannot collide with a real Cursor call ID like "1".
+            let call_id = match nested.call_id.filter(|call_id| !call_id.is_empty()) {
+                Some(nested_call_id) => child_tool_id(&subagent.call_id, &nested_call_id),
+                None => format!("{}:saved-child-tool:{}", subagent.call_id, index + 1),
             };
             subagent.next_child_ordinal += 1;
             let active = ActiveCursorToolCall {
-                call_id: child_tool_id(&subagent.call_id, &nested_call_id),
+                call_id,
                 tool_call: nested.tool_call,
                 target: child_projection_target(subagent),
                 ordinal: subagent.next_child_ordinal,

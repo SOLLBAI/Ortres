@@ -31,7 +31,7 @@ impl HttpRequest {
     }
 }
 
-type Routes = dyn Fn(&HttpRequest) -> Option<(u16, Value)> + Send + Sync;
+type Routes = dyn Fn(&HttpRequest) -> Option<(u16, Value, Duration)> + Send + Sync;
 
 pub struct FakeServer {
     pub address: String,
@@ -43,6 +43,16 @@ impl FakeServer {
     /// `routes` answers before the defaults: the descriptor, and a ticket for the right token.
     pub async fn start(
         routes: impl Fn(&HttpRequest) -> Option<(u16, Value)> + Send + Sync + 'static,
+    ) -> Self {
+        Self::start_delayed(move |request| {
+            routes(request).map(|(status, body)| (status, body, Duration::ZERO))
+        })
+        .await
+    }
+
+    /// Like [`Self::start`], holding each answered reply back by the returned delay.
+    pub async fn start_delayed(
+        routes: impl Fn(&HttpRequest) -> Option<(u16, Value, Duration)> + Send + Sync + 'static,
     ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
@@ -144,7 +154,13 @@ async fn serve(
     }
     let length = text.find("\r\n\r\n").unwrap() + 4;
     stream.read_exact(&mut head[..length]).await.unwrap();
-    let (status, body) = routes(&request).unwrap_or_else(|| default_route(&request));
+    let (status, body, delay) = routes(&request).unwrap_or_else(|| {
+        let (status, body) = default_route(&request);
+        (status, body, Duration::ZERO)
+    });
+    if !delay.is_zero() {
+        tokio::time::sleep(delay).await;
+    }
     let body = body.to_string();
     let reply = format!(
         "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",

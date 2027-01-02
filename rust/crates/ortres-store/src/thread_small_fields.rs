@@ -154,6 +154,37 @@ pub fn stored_tags(value: &Value) -> Value {
     }
 }
 
+/// `ThreadGroup`: an id the server stores and the name its heading shows.
+pub fn thread_group(value: &Value) -> Option<Value> {
+    let object = value.as_object()?;
+    let id = object.get("id")?.as_str()?.trim();
+    let name = object.get("name")?.as_str()?.trim();
+    if id.is_empty()
+        || id.len() > 64
+        || !id
+            .chars()
+            .all(|letter| letter.is_ascii_alphanumeric() || letter == '-' || letter == '_')
+        || name.is_empty()
+        || name.chars().count() > 80
+        || name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let mut out = Map::new();
+    out.insert("id".to_owned(), Value::String(id.to_owned()));
+    out.insert("name".to_owned(), Value::String(name.to_owned()));
+    Some(Value::Object(out))
+}
+
+/// `group: ThreadGroup | null` of a stored thread; never fails, an unreadable group reads as none.
+pub fn stored_group(value: &Value) -> Value {
+    if value.is_null() {
+        Value::Null
+    } else {
+        thread_group(value).unwrap_or(Value::Null)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {

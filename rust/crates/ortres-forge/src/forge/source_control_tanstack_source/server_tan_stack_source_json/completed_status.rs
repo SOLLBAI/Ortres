@@ -186,6 +186,7 @@ pub fn to_checks(
             status: check.status,
             description: check.description,
             url: check.url,
+            native_id: None,
             placeholder: None,
         })
         .collect()

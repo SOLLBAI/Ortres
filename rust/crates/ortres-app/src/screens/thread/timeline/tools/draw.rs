@@ -494,9 +494,9 @@ impl TimelineView {
                 .label(strings::OPEN_CHAT)
                 .variant(ButtonVariant::Link)
                 .size(ButtonSize::Sm)
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     cx.stop_propagation();
-                    this.open_thread(None, &thread, cx);
+                    this.open_subagent(&thread, window, cx);
                 }))
         });
         let hover = id(&row.key, "row");
@@ -772,7 +772,9 @@ impl TimelineView {
         let line = match agent.thread.clone() {
             Some(thread) => pressable(name, strings::open_thread(&agent.title), theme)
                 .hover(move |style| style.bg(colors.accent.opacity(0.2)))
-                .on_click(cx.listener(move |this, _, _, cx| this.open_thread(None, &thread, cx))),
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.open_subagent(&thread, window, cx)),
+                ),
             None => div().id(name),
         };
         line.w_full()

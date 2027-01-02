@@ -140,6 +140,28 @@ fn request(
     request
 }
 
+/// The matches step for the platform's `G` chord: `mod+G` forward and `mod+Shift+G` back, only
+/// while the find bar is open. Modifiers are the raw keystroke flags so the rule is testable.
+fn key_step(
+    key: &str,
+    control: bool,
+    alt: bool,
+    shift: bool,
+    platform: bool,
+    is_mac: bool,
+    is_open: bool,
+) -> Option<i64> {
+    if !is_open || key != "g" || alt {
+        return None;
+    }
+    let primary = if is_mac {
+        platform && !control
+    } else {
+        control && !platform
+    };
+    primary.then_some(if shift { -1 } else { 1 })
+}
+
 pub struct FindBar {
     context: Option<Entity<ThreadContext>>,
     input: Entity<InputState>,
@@ -162,7 +184,34 @@ impl FindBar {
         cx: &mut Context<Self>,
     ) -> Self {
         let input = input_state(window, cx, strings::FIND);
+        let view = cx.weak_entity();
+        let step_keys = cx.intercept_keystrokes(move |event, _window, cx| {
+            let consumed = view
+                .update(cx, |this, cx| {
+                    let keys = &event.keystroke;
+                    let held = keys.modifiers;
+                    let is_mac = cfg!(target_os = "macos");
+                    key_step(
+                        &keys.key,
+                        held.control,
+                        held.alt,
+                        held.shift,
+                        held.platform,
+                        is_mac,
+                        this.is_open,
+                    )
+                    .map_or(false, |by| {
+                        this.step(by, cx);
+                        true
+                    })
+                })
+                .unwrap_or(false);
+            if consumed {
+                cx.stop_propagation();
+            }
+        });
         let mut subscriptions = vec![
+            step_keys,
             cx.subscribe_in(&input, window, |this, _, event, _, cx| match event {
                 InputEvent::Change => this.search_soon(TYPING_REST, cx),
                 InputEvent::PressEnter { shift, .. } => this.step(if *shift { -1 } else { 1 }, cx),
@@ -515,6 +564,31 @@ mod tests {
             "match": null, "complete": false});
         assert_eq!(read_found(&none).unwrap().at, None);
         assert_eq!(read_found(&json!({})), None);
+    }
+
+    #[test]
+    fn steps_by_platform_g_and_shift_g_only_while_find_is_open() {
+        assert_eq!(
+            key_step("g", false, false, false, true, true, true),
+            Some(1)
+        );
+        assert_eq!(
+            key_step("g", false, false, true, true, true, true),
+            Some(-1)
+        );
+        assert_eq!(
+            key_step("g", true, false, false, false, false, true),
+            Some(1)
+        );
+        assert_eq!(
+            key_step("g", true, false, true, false, false, true),
+            Some(-1)
+        );
+        assert_eq!(key_step("g", false, false, false, true, true, false), None);
+        assert_eq!(key_step("g", true, false, false, false, true, true), None);
+        assert_eq!(key_step("g", false, false, false, false, false, true), None);
+        assert_eq!(key_step("g", false, true, false, true, true, true), None);
+        assert_eq!(key_step("h", false, false, false, true, true, true), None);
     }
 
     #[test]

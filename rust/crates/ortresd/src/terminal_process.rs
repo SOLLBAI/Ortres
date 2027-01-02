@@ -197,6 +197,30 @@ fn find_key_ignore_case(env: &[(String, String)], key: &str) -> Option<String> {
         .map(|(k, _)| k.clone())
 }
 
+/// `launcherNpmPrefix`: npx exports the launching Node's own prefix as `npm_config_prefix`, which
+/// makes nvm refuse to switch in terminals or sends global installs to that Node. Any other prefix
+/// is the user's choice.
+pub fn launcher_npm_prefix(base: &[(String, String)], windows: bool) -> Option<String> {
+    if windows {
+        return None;
+    }
+    let exec_path = base
+        .iter()
+        .find(|(key, _)| key == "npm_node_execpath")
+        .map(|(_, value)| value.as_str())?;
+    if exec_path.is_empty() {
+        return None;
+    }
+    let prefix = exec_path.strip_suffix("/bin/node")?;
+    // Homebrew's Node runs from <prefix>/Cellar/<formula>/<version>/bin/node.
+    if let Some((before_cellar, cellar_tail)) = prefix.rsplit_once("/Cellar/")
+        && cellar_tail.split('/').count() == 2
+    {
+        return Some(before_cellar.to_owned());
+    }
+    Some(prefix.to_owned())
+}
+
 /// `createTerminalSpawnEnv`. `version` is apps/server/package.json's `version`.
 pub fn spawn_env(
     base: &[(String, String)],
@@ -206,9 +230,13 @@ pub fn spawn_env(
     thread_id: &str,
     version: &str,
 ) -> Vec<(String, String)> {
+    let npm_prefix = launcher_npm_prefix(base, windows);
     let mut spawn_env: Vec<(String, String)> = Vec::new();
     for (key, value) in base {
         if should_exclude_env_key(key) {
+            continue;
+        }
+        if key == "npm_config_prefix" && npm_prefix.as_deref() == Some(value.as_str()) {
             continue;
         }
         if windows {
@@ -646,6 +674,43 @@ mod tests {
             assert!(should_exclude_env_key(key), "{key}");
         }
         assert!(!should_exclude_env_key("PATH"));
+    }
+
+    #[test]
+    fn spawn_env_drops_only_the_launchers_npm_prefix() {
+        let nvm = "/home/user/.nvm/versions/node/v22/bin/node";
+        let nvm_prefix = "/home/user/.nvm/versions/node/v22";
+        let base = pairs(&[
+            ("npm_node_execpath", nvm),
+            ("npm_config_prefix", nvm_prefix),
+            ("npm_config_registry", "https://registry.npmjs.org/"),
+        ]);
+        let env = spawn_env(&base, None, false, "/home/user", "th-1", "1.1.0");
+        assert!(!env.iter().any(|(key, _)| key == "npm_config_prefix"));
+        assert_eq!(
+            env.iter()
+                .find(|(key, _)| key == "npm_config_registry")
+                .map(|(_, value)| value.as_str()),
+            Some("https://registry.npmjs.org/")
+        );
+
+        let brew = "/opt/homebrew/Cellar/node/26.15.1_2/bin/node";
+        let base = pairs(&[
+            ("npm_node_execpath", brew),
+            ("npm_config_prefix", "/opt/homebrew"),
+        ]);
+        let env = spawn_env(&base, None, false, "/Users/u", "th-2", "1.1.0");
+        assert!(!env.iter().any(|(key, _)| key == "npm_config_prefix"));
+
+        let custom = "/home/user/custom-prefix";
+        let base = pairs(&[("npm_node_execpath", nvm), ("npm_config_prefix", custom)]);
+        let env = spawn_env(&base, None, false, "/home/user", "th-3", "1.1.0");
+        assert_eq!(
+            env.iter()
+                .find(|(key, _)| key == "npm_config_prefix")
+                .map(|(_, value)| value.as_str()),
+            Some(custom)
+        );
     }
 
     #[test]

@@ -103,6 +103,32 @@ export function detectComposerPullRequestTrigger(token: string, cursor: number) 
   };
 }
 
+/** Keeps an active `@` path query open across spaces while `matches` says a suggestion matches it. */
+export function continueComposerTrigger(
+  active: ComposerTrigger | null,
+  text: string,
+  cursorInput: number,
+  matches: (query: string) => boolean,
+): ComposerTrigger | null {
+  if (active?.kind !== "path") return null;
+  const cursor = clampCursor(text, cursorInput);
+  if (cursor <= active.rangeStart) return null;
+  const activeText = `@${active.query}`;
+  const keptEnd = Math.min(active.rangeEnd, cursor);
+  if (text.slice(active.rangeStart, keptEnd) !== activeText.slice(0, keptEnd - active.rangeStart)) {
+    return null;
+  }
+  const query = text.slice(active.rangeStart + 1, cursor);
+  if (/^[\s\uFFFC@]/u.test(query) || /[\n\r\t\uFFFC@]/u.test(query)) return null;
+  if (!matches(query)) return null;
+  return {
+    kind: "path",
+    query,
+    rangeStart: active.rangeStart,
+    rangeEnd: cursor,
+  };
+}
+
 export function detectComposerTrigger(
   text: string,
   cursorInput: number,
@@ -138,16 +164,27 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  if (!token.startsWith("@")) {
-    return null;
+  const SCRIPT_PUNCTUATION = "(?=[　-〿＀-￯،؛؟۔])[\\p{P}\\p{S}]";
+  const pathMatch = new RegExp(
+    `(?:^|(?<=${SCRIPT_PUNCTUATION}))@((?:(?!${SCRIPT_PUNCTUATION}@)\\S)*)$`,
+    "u",
+  ).exec(token);
+  if (pathMatch) {
+    return {
+      kind: "path",
+      query: pathMatch[1] ?? "",
+      rangeStart: cursor - (pathMatch[0]?.length ?? 0),
+      rangeEnd: cursor,
+    };
   }
-
-  return {
-    kind: "path",
-    query: token.slice(1),
-    rangeStart: tokenStart,
-    rangeEnd: cursor,
-  };
+  // A word-leading `(` opens the mention, as in `(@src`; the range begins at the `@`.
+  if (token.startsWith("(@")) {
+    const query = token.slice(2);
+    // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
+    if (query.split(")").length > query.split("(").length) return null;
+    return { kind: "path", query, rangeStart: tokenStart + 1, rangeEnd: cursor };
+  }
+  return null;
 }
 
 export function replaceTextRange(

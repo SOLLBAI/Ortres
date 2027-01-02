@@ -83,6 +83,8 @@ struct Described {
     resume_after_ms: Vec<f64>,
     triggers: Vec<RemoteTrigger>,
     asks: AskKinds,
+    #[serde(default)]
+    pools: std::collections::HashMap<String, usize>,
     has_on_end: bool,
 }
 
@@ -93,6 +95,7 @@ struct Known {
     resume_after: Vec<Duration>,
     triggers: Vec<EngineTrigger>,
     asks: AskKinds,
+    pools: std::collections::HashMap<String, usize>,
     has_on_end: bool,
 }
 
@@ -115,6 +118,7 @@ impl RemoteDefinition {
                     .collect(),
                 triggers: described.triggers.into_iter().map(Into::into).collect(),
                 asks: described.asks,
+                pools: described.pools,
                 has_on_end: described.has_on_end,
             }),
             bodies,
@@ -147,6 +151,10 @@ impl EngineDefinition for RemoteDefinition {
 
     fn asks(&self) -> &AskKinds {
         &self.known.asks
+    }
+
+    fn pools(&self) -> std::collections::HashMap<String, usize> {
+        self.known.pools.clone()
     }
 
     fn has_on_end(&self) -> bool {

@@ -13,6 +13,23 @@ pub struct PendingUserInputQuestion {
     pub allow_custom_answer: Option<bool>,
     pub initial_answer: Option<String>,
     pub required: Option<bool>,
+    pub min_selections: Option<u32>,
+    pub max_selections: Option<u32>,
+}
+
+fn selection_limits(question: &PendingUserInputQuestion) -> (usize, Option<usize>) {
+    if question.multi_select != Some(true) {
+        return (0, None);
+    }
+    (
+        question.min_selections.unwrap_or(0) as usize,
+        question.max_selections.map(|max| max as usize),
+    )
+}
+
+fn selection_count_allowed(question: &PendingUserInputQuestion, count: usize) -> bool {
+    let (min, max) = selection_limits(question);
+    count >= min && max.is_none_or(|max| count <= max)
 }
 
 /// TS `PendingUserInputDraftAnswer`. A missing key is `None`.
@@ -105,6 +122,9 @@ pub fn resolve_pending_user_input_answer(
     if let Some(answer) = custom_answer.as_deref()
         && !answer.is_empty()
     {
+        if !selection_count_allowed(question, 1) {
+            return None;
+        }
         return Some(PendingUserInputAnswer::Text(answer.to_string()));
     }
     if question.required == Some(false) && question.options.is_empty() {
@@ -126,10 +146,19 @@ pub fn resolve_pending_user_input_answer(
     };
     if question.multi_select == Some(true) {
         if !selected.is_empty() {
+            if !selection_count_allowed(question, selected.len()) {
+                return None;
+            }
             return Some(PendingUserInputAnswer::Values(selected));
         }
         if let Some(answer) = fallback {
+            if !selection_count_allowed(question, 0) {
+                return None;
+            }
             return Some(PendingUserInputAnswer::Text(answer));
+        }
+        if !selection_count_allowed(question, 0) {
+            return None;
         }
         return if question.required == Some(true) {
             None
@@ -208,6 +237,9 @@ pub fn toggle_pending_user_input_option_selection(
             question,
             draft.and_then(|draft| draft.selected_option_values.as_deref()),
         );
+        let at_max = selection_limits(question)
+            .1
+            .is_some_and(|max| selected.len() >= max);
         let next: Vec<String> = if selected.contains(&resolved) {
             selected
                 .into_iter()
@@ -215,7 +247,9 @@ pub fn toggle_pending_user_input_option_selection(
                 .collect()
         } else {
             let mut next = selected;
-            next.push(resolved);
+            if !at_max {
+                next.push(resolved);
+            }
             next
         };
         let mut result = PendingUserInputDraftAnswer {
@@ -241,7 +275,17 @@ pub fn build_pending_user_input_answers(
 ) -> Option<Vec<(String, PendingUserInputAnswer)>> {
     let mut entries: Vec<(String, PendingUserInputAnswer)> = Vec::new();
     for question in questions {
-        let answer = resolve_pending_user_input_answer(question, draft_answers.get(&question.id))?;
+        let draft = draft_answers.get(&question.id);
+        let answer = resolve_pending_user_input_answer(question, draft);
+        let Some(answer) = answer else {
+            // An optional single choice left unselected is skipped: it gets no entry.
+            if question.required == Some(false)
+                && draft.and_then(|draft| draft.attachments_blocked) != Some(true)
+            {
+                continue;
+            }
+            return None;
+        };
         if let Some(entry) = entries.iter_mut().find(|(id, _)| id == &question.id) {
             entry.1 = answer;
         } else {
@@ -279,6 +323,8 @@ mod tests {
             allow_custom_answer: None,
             initial_answer: None,
             required: None,
+            min_selections: None,
+            max_selections: None,
         }
     }
 
@@ -336,6 +382,33 @@ mod tests {
 
     fn values_answer(values: &[&str]) -> PendingUserInputAnswer {
         PendingUserInputAnswer::Values(values.iter().map(|value| value.to_string()).collect())
+    }
+
+    #[test]
+    fn blocks_a_multiselect_below_its_minimum_and_stops_at_its_maximum() {
+        let question = PendingUserInputQuestion {
+            multi_select: Some(true),
+            required: Some(true),
+            min_selections: Some(2),
+            max_selections: Some(2),
+            ..question("pair", vec![option("One"), option("Two"), option("Three")])
+        };
+        let one = draft_with_selected(&["One"]);
+        assert_eq!(
+            resolve_pending_user_input_answer(&question, Some(&one)),
+            None
+        );
+        let picked_two = toggle_pending_user_input_option_selection(&question, Some(&one), "Two");
+        assert_eq!(
+            resolve_pending_user_input_answer(&question, Some(&picked_two)),
+            Some(values_answer(&["One", "Two"]))
+        );
+        let picked_three =
+            toggle_pending_user_input_option_selection(&question, Some(&picked_two), "Three");
+        assert_eq!(
+            resolve_pending_user_input_answer(&question, Some(&picked_three)),
+            Some(values_answer(&["One", "Two"]))
+        );
     }
 
     #[test]
@@ -674,6 +747,76 @@ mod tests {
             &drafts(vec![("extras", PendingUserInputDraftAnswer::default())]),
         );
         assert_eq!(answers, None);
+    }
+
+    #[test]
+    fn build_omits_an_unselected_optional_single_choice() {
+        let extras = PendingUserInputQuestion {
+            id: "extras".to_string(),
+            options: vec![
+                PendingUserInputOption {
+                    label: "true".to_string(),
+                    value: Some("true".to_string()),
+                },
+                PendingUserInputOption {
+                    label: "false".to_string(),
+                    value: Some("false".to_string()),
+                },
+            ],
+            allow_custom_answer: Some(false),
+            required: Some(false),
+            ..single()
+        };
+        let mode = PendingUserInputQuestion {
+            id: "mode".to_string(),
+            options: vec![
+                PendingUserInputOption {
+                    label: r#""""#.to_string(),
+                    value: Some(String::new()),
+                },
+                PendingUserInputOption {
+                    label: "fast".to_string(),
+                    value: Some("fast".to_string()),
+                },
+            ],
+            allow_custom_answer: Some(false),
+            required: Some(false),
+            ..single()
+        };
+        assert_eq!(
+            build_pending_user_input_answers(&[extras.clone(), mode.clone()], &HashMap::new()),
+            Some(Vec::new())
+        );
+        let chosen = drafts(vec![
+            ("extras", draft_with_selected(&["false"])),
+            ("mode", draft_with_selected(&[""])),
+        ]);
+        assert_eq!(
+            build_pending_user_input_answers(&[extras.clone(), mode.clone()], &chosen),
+            Some(vec![
+                ("extras".to_string(), text_answer("false")),
+                ("mode".to_string(), text_answer("")),
+            ])
+        );
+        let blocked = drafts(vec![(
+            "extras",
+            PendingUserInputDraftAnswer {
+                attachments_blocked: Some(true),
+                ..PendingUserInputDraftAnswer::default()
+            },
+        )]);
+        assert_eq!(
+            build_pending_user_input_answers(&[extras.clone(), mode.clone()], &blocked),
+            None
+        );
+        let required = PendingUserInputQuestion {
+            required: None,
+            ..extras
+        };
+        assert_eq!(
+            build_pending_user_input_answers(&[required, mode], &HashMap::new()),
+            None
+        );
     }
 
     #[test]

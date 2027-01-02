@@ -1066,6 +1066,10 @@
   "ba7ecd149f928753": "This archive contains more than 2,048 entries.",
   "cafff24d04793cb2": "An archive path is too long to preview.",
   "bd059a3d5a8adb64": "The expanded archive exceeds the preview size or compression ratio limit.",
+  "3771480d7421e412": "This file requires a password.",
+  "00fa8cef0040eed9": "Incorrect password. Try again.",
+  "541090660afda71b": "File password",
+  "51cbb1c3dc221ce0": "Unlock",
   "38528c344a654546": "This is not a readable ZIP archive.",
   "fa4dba951ad2aa73": "Unsupported ZIP64 directory.",
   "4353267e54b426a8": "This ZIP64 directory is too large or damaged.",
@@ -14180,5 +14184,7 @@
   "19c55069e299132a": "Stuck",
   "2ae55cea9f80a984": "Show who is waiting for you",
   "9dde9bab778ed74b": "Waiting for you",
-  "70dfac8b3a92e367": "Stuck"
+  "70dfac8b3a92e367": "Stuck",
+  "15166c1be00d83be": "Unavailable",
+  "9934be8a15d616f3": [["amount"]," (partial)"]
 }

@@ -159,6 +159,36 @@ fn input_goes_out_only_with_control(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn composed_text_is_sent_once_on_commit(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler as _;
+
+    let (server, view, window) = open(cx);
+    emit_box(&server, None);
+    cx.run_until_parked();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_and_mark_text_in_range(None, "にほん", Some(0..3), window, cx);
+            assert_eq!(view.composing.as_deref(), Some("にほん"));
+            assert_eq!(view.marked_text_range(window, cx), Some(0..3));
+        });
+    })
+    .unwrap();
+    assert!(server.sent.borrow().is_empty());
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.replace_text_in_range(Some(0..3), "にほん", window, cx);
+            assert_eq!(view.composing, None);
+            assert_eq!(view.marked_text_range(window, cx), None);
+        });
+    })
+    .unwrap();
+    assert_eq!(
+        *server.sent.borrow(),
+        [json!({ "type": "text", "text": "にほん" })]
+    );
+}
+
+#[gpui_kit::test]
 fn a_closed_page_ends_its_stream(cx: &mut TestAppContext) {
     let (server, view, _) = open(cx);
     server.emit(PreviewEvent::Gone);
@@ -336,9 +366,18 @@ fn an_agents_page_is_shown_once_for_each_request() {
 type Reply<T> = Pin<Box<dyn Future<Output = Result<T, RpcError>> + Send>>;
 
 /// A connected server that draws browser pages and has the thread `thread`.
-#[derive(Default)]
 struct Served {
     calls: Arc<Mutex<Vec<(String, Value)>>>,
+    server_browser: bool,
+}
+
+impl Default for Served {
+    fn default() -> Self {
+        Self {
+            calls: Arc::default(),
+            server_browser: true,
+        }
+    }
 }
 
 impl EnvironmentTransport for Served {
@@ -346,9 +385,9 @@ impl EnvironmentTransport for Served {
         ConnectionStatus::Connected
     }
     fn server_config(&self) -> Option<Arc<Value>> {
-        Some(Arc::new(
-            json!({ "environment": { "capabilities": { "serverBrowser": true } } }),
-        ))
+        Some(Arc::new(json!({
+            "environment": { "capabilities": { "serverBrowser": self.server_browser } },
+        })))
     }
     fn shell(&self) -> Option<Arc<ShellState>> {
         let project = json!({ "id": "p1", "title": "Shop", "workspaceRoot": "/shop" });
@@ -442,6 +481,56 @@ fn the_system_browser_takes_links_by_default_and_with_the_modifier(cx: &mut Test
         app.calls.lock().unwrap()[0].1["url"],
         "https://example.com/c"
     );
+}
+
+#[gpui_kit::test]
+fn a_remote_localhost_link_never_opens_on_this_computer(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Served::default();
+    let calls = server.calls.clone();
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport("remote", Arc::new(server), None);
+    let context = cx.update(|cx| {
+        cx.set_global(Live::with_data(Arc::new(data)));
+        live::save_preferences(cx, &[("browserLinkTarget", json!("system"))]).unwrap();
+        cx.new(|cx| ThreadContext::new(&Route::parse("/remote/thread"), cx))
+    });
+    cx.update(|cx| open_link("http://localhost:5173/", Some(&context), cx));
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url(), None);
+    let calls = std::mem::take(&mut *calls.lock().unwrap());
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0, "preview.open");
+    assert_eq!(calls[0].1["url"], "http://localhost:5173/");
+    // A public link from that thread still goes to the system browser.
+    cx.update(|cx| open_link("https://example.com/a", Some(&context), cx));
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/a"));
+}
+
+#[gpui_kit::test]
+fn a_remote_localhost_link_is_not_opened_when_the_machine_cannot_browse(cx: &mut TestAppContext) {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap();
+    let server = Served {
+        calls: Arc::default(),
+        server_browser: false,
+    };
+    let calls = server.calls.clone();
+    let data = Data::new(runtime.handle(), || {});
+    data.add_transport("remote", Arc::new(server), None);
+    let context = cx.update(|cx| {
+        cx.set_global(Live::with_data(Arc::new(data)));
+        live::save_preferences(cx, &[("browserLinkTarget", json!("system"))]).unwrap();
+        cx.new(|cx| ThreadContext::new(&Route::parse("/remote/thread"), cx))
+    });
+    cx.update(|cx| open_link("http://localhost:5173/", Some(&context), cx));
+    cx.run_until_parked();
+    assert_eq!(cx.opened_url(), None);
+    assert!(calls.lock().unwrap().is_empty());
 }
 
 #[gpui_kit::test]

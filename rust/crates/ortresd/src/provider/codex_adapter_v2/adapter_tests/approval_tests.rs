@@ -784,6 +784,48 @@ async fn does_not_send_codex_a_policy_its_schema_refuses() {
     assert!(harness.seen.params_of("turn/start").is_empty());
 }
 
+// CodexAdapterV2.test.ts:5110
+#[tokio::test]
+async fn shows_completed_hook_warnings_and_feedback_as_plain_notices() {
+    let hook = |run_id: &str, entries: Value| {
+        notify(
+            "hook/completed",
+            json!({
+                "threadId": THREAD,
+                "turnId": "hook-warning-turn",
+                "run": {
+                    "id": run_id,
+                    "eventName": "userPromptSubmit",
+                    "source": "project",
+                    "status": "completed",
+                    "entries": entries,
+                },
+            }),
+        )
+    };
+    let mut entries = preamble(THREAD, "hook-warning-turn", "work");
+    entries.push(hook(
+        "prompt-hook",
+        json!([
+            { "kind": "warning", "text": "\u{1b}[33mTest hook warning\u{1b}[0m" },
+            { "kind": "feedback", "text": "Keep the change small." },
+        ]),
+    ));
+    entries.push(hook("empty-hook", json!([])));
+    entries.push(turn_completed(THREAD, "hook-warning-turn", "completed"));
+    let harness = Setup::new("hook-warning", entries).start().await;
+    harness.run_turn("hook-warning-attempt", "work").await;
+    harness.await_terminals(1).await;
+    let notices = turn_items(&harness.events(), "system_notice");
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0]["title"], "userPromptSubmit hook (project)");
+    assert_eq!(
+        notices[0]["message"],
+        "Test hook warning\nKeep the change small."
+    );
+    assert_eq!(harness.terminals()[0]["status"], "completed");
+}
+
 // CodexAdapterV2.test.ts:5078
 #[tokio::test]
 async fn correlates_a_hooks_stop_reason_with_its_own_turn_only() {

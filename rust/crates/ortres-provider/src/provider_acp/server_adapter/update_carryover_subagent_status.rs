@@ -71,6 +71,64 @@ use crate::server_elicitation_form::parse_elicitation_form;
 use crate::server_mcp_over_acp_bridge::{AcpMcpOverAcpBridge, AcpMcpOverAcpError};
 use crate::server_notification::{BackgroundWorkReport, NotificationOutcome};
 
+/// Applies the schema's `required` list to a form mapped outside `parseElicitationForm`: a single
+/// choice the schema leaves optional can be skipped, and one it requires must be answered.
+fn with_optional_choices(
+    mut form: AcpExtractedElicitationForm,
+    requested_schema: Option<&Value>,
+) -> AcpExtractedElicitationForm {
+    let schema = requested_schema.and_then(Value::as_object);
+    let properties = schema
+        .and_then(|schema| schema.get("properties"))
+        .and_then(Value::as_object);
+    let required: HashSet<String> = schema
+        .and_then(|schema| schema.get("required"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    if let Some(properties) = properties {
+        for question in &mut form.questions {
+            let Some(question) = question.as_object_mut() else {
+                continue;
+            };
+            let id = question
+                .get("id")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let is_optional_choice = question.get("required").is_none()
+                && question.get("multiSelect").and_then(Value::as_bool) != Some(true)
+                && question
+                    .get("options")
+                    .and_then(Value::as_array)
+                    .is_some_and(|options| !options.is_empty())
+                && id
+                    .as_ref()
+                    .is_some_and(|id| properties.contains_key(id) && !required.contains(id));
+            if is_optional_choice {
+                question.insert("required".to_owned(), Value::Bool(false));
+            }
+        }
+    }
+    let required_ids: Vec<String> = form
+        .questions
+        .iter()
+        .filter_map(|question| question.get("id").and_then(Value::as_str))
+        .filter(|id| required.contains(*id))
+        .map(str::to_owned)
+        .collect();
+    let original = form.respond;
+    form.respond = Box::new(move |answers: &serde_json::Map<String, Value>| {
+        if required_ids.iter().any(|id| !answers.contains_key(id)) {
+            return json!({ "action": "cancel" });
+        }
+        original(answers)
+    });
+    form
+}
+
 /// What `clientPolicyContext` reads.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AcpClientPolicyContext {
@@ -1241,7 +1299,8 @@ impl AcpSession {
         let native_form = flavor
             .extract_elicitation_form
             .as_ref()
-            .and_then(|extract| extract(&params));
+            .and_then(|extract| extract(&params))
+            .map(|form| with_optional_choices(form, Some(schema)));
         let form = match native_form {
             Some(form) => form,
             None => {
@@ -1270,12 +1329,16 @@ impl AcpSession {
         };
         let questions = form.questions;
         let request = async {
-            let ordinal = self.with_state(|state| {
+            let turn_id = self
+                .active_turn()
+                .map(|turn| lock(&turn).native_turn_id.clone());
+            let native_request_id = self.with_state(|state| {
                 let ordinal = state.next_elicitation_ordinal;
                 state.next_elicitation_ordinal += 1;
-                ordinal
+                let prefix = turn_id
+                    .unwrap_or_else(|| format!("{scope_id}:s{}", state.elicitation_session_nonce));
+                format!("{prefix}:elicitation:{ordinal}")
             });
-            let native_request_id = format!("{scope_id}:elicitation:{ordinal}");
             AcpAdapterV2UserInputRequest {
                 native_item_id: native_request_id.clone(),
                 native_request_id,
@@ -1305,7 +1368,22 @@ impl AcpSession {
             let read_text_file = Arc::clone(&file_system.read_text_file);
             target_runtime
                 .handle_read_text_file(request_handler(self, move |session, request, _| {
-                    read_text_file(request, session.client_policy_context().policy.cwd)
+                    let policy = session.client_policy_context().policy;
+                    let extra_roots =
+                        policy
+                            .workspace
+                            .as_ref()
+                            .map_or_else(Vec::new, |workspace| {
+                                workspace
+                                    .extra_roots
+                                    .iter()
+                                    .cloned()
+                                    .chain(
+                                        workspace.folders.iter().map(|folder| folder.path.clone()),
+                                    )
+                                    .collect()
+                            });
+                    read_text_file(request, policy.cwd, extra_roots)
                 }))
                 .await;
             if let Some(write_text_file) = file_system.write_text_file.clone() {
@@ -2605,17 +2683,51 @@ mod tests {
             .map(|event| event["runtimeRequest"]["id"].clone())
             .collect();
         assert_eq!(ids.len(), 3);
+        let nonce = wired
+            .test
+            .session
+            .with_state(|state| state.elicitation_session_nonce);
         let first = ids[0].as_str().unwrap();
         let base: u64 = first.rsplit(':').next().unwrap().parse().unwrap();
-        assert_eq!(first, format!("request:root:elicitation:{base}"));
+        assert_eq!(first, format!("request:root:s{nonce}:elicitation:{base}"));
         assert_eq!(
             ids[1],
-            format!("request:request:7:elicitation:{}", base + 1)
+            format!("request:request:7:s{nonce}:elicitation:{}", base + 1)
         );
         assert_eq!(
             ids[2],
-            format!("request:request:x:elicitation:{}", base + 2)
+            format!("request:request:x:s{nonce}:elicitation:{}", base + 2)
         );
+    }
+
+    #[tokio::test]
+    async fn a_reloaded_session_gets_new_elicitation_ids_and_answers_its_own_question() {
+        let schema = json!({ "type": "object", "properties": { "ok": { "type": "boolean" } } });
+        let mut first = wired(policy("full-access")).await;
+        let mut second = wired(policy("full-access")).await;
+        let old = elicit(&first, form(schema.clone())).await;
+        let old_id = first
+            .test
+            .drain()
+            .iter()
+            .find_map(|event| event["runtimeRequest"]["id"].as_str().map(str::to_owned))
+            .unwrap();
+        let new = elicit(&second, form(schema.clone())).await;
+        let new_id = second
+            .test
+            .drain()
+            .iter()
+            .find_map(|event| event["runtimeRequest"]["id"].as_str().map(str::to_owned))
+            .unwrap();
+        assert_ne!(old_id, new_id);
+        second.answer(Some(json!({ "ok": true })));
+        assert_eq!(
+            new.await.unwrap().unwrap(),
+            json!({ "action": "accept", "content": { "ok": true } })
+        );
+        assert!(!old.is_finished());
+        first.answer(None);
+        assert_eq!(old.await.unwrap().unwrap(), json!({ "action": "cancel" }));
     }
 
     fn carry(test: &TestSession, projects: bool) -> AcpSubagentRef {

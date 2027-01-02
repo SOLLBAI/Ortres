@@ -527,8 +527,14 @@ impl std::fmt::Display for AntigravitySkillLinkError {
 impl std::error::Error for AntigravitySkillLinkError {}
 
 /// `antigravityUserConfigFiles` (lines 256–260).
-pub const ANTIGRAVITY_USER_CONFIG_FILES: [&[&str]; 3] =
-    [&["AGENTS.md"], &["GEMINI.md"], &["config", "skills.json"]];
+pub const ANTIGRAVITY_USER_CONFIG_FILES: [&[&str]; 6] = [
+    &["AGENTS.md"],
+    &["GEMINI.md"],
+    &["config", "AGENTS.md"],
+    &["config", "GEMINI.md"],
+    &["config", "mcp_config.json"],
+    &["config", "skills.json"],
+];
 
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
@@ -801,6 +807,6 @@ mod tests {
         assert_eq!(quote_browser_argument("a'b"), "'a'\"'\"'b'");
         assert!(removed_environment_keys().contains("GEMINI_API_KEY"));
         assert!(removed_environment_keys().contains("CHROME_CRASHPAD_PIPE_NAME"));
-        assert_eq!(ANTIGRAVITY_USER_CONFIG_FILES.len(), 3);
+        assert_eq!(ANTIGRAVITY_USER_CONFIG_FILES.len(), 6);
     }
 }

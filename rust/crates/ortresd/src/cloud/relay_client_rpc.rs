@@ -16,7 +16,7 @@ use ortres_shared::relay_client::{
 };
 use serde_json::{Value, json};
 
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 
 pub const STATUS: &str = "cloud.getRelayClientStatus";
 pub const INSTALL: &str = "cloud.installRelayClient";
@@ -144,7 +144,7 @@ fn install(
 }
 
 fn hand_over() -> ChunkStream {
-    stream::once(async { Err(hand_back_because(HandBack::Unsupported)) }).boxed()
+    stream::once(async { Err(hand_back_because(Deferred::Unsupported)) }).boxed()
 }
 
 /// `base_dir` is `ServerConfig.baseDir`. Under a managed policy Node keeps the installs, since it
@@ -160,7 +160,7 @@ pub fn routes(
         let (scopes, base) = (held.clone(), base.clone());
         async move {
             require_scope(&scopes, STATUS_SCOPE)?;
-            let unsupported = || hand_back_because(HandBack::Unsupported);
+            let unsupported = || hand_back_because(Deferred::Unsupported);
             let base = base.ok_or_else(unsupported)?;
             let environment = node_environment().ok_or_else(unsupported)?;
             Ok(status(&client(&base), &environment).await)

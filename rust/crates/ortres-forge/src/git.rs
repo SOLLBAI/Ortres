@@ -341,7 +341,8 @@ pub struct GitOutput {
 }
 
 /// Like `run`, but keeps the exit status and stderr. `None` means Node answers:
-/// git could not start, timed out, printed too much or printed non-UTF-8 text.
+/// git could not start, timed out or printed too much. Output is decoded like
+/// Node does, with replacement characters for bytes that are not UTF-8.
 pub async fn capture(
     git: &str,
     args: &[&str],
@@ -398,7 +399,7 @@ pub async fn capture_input(
         Some(GitOutput {
             success: status.success(),
             code: status.code(),
-            stdout: String::from_utf8(out).ok()?,
+            stdout: String::from_utf8_lossy(&out).into_owned(),
             stderr: String::from_utf8_lossy(&err).into_owned(),
         })
     })
@@ -821,6 +822,30 @@ async fn collect_output(
         stderr_truncated,
         stdin_error,
     })
+}
+
+#[cfg(all(test, unix))]
+#[allow(clippy::expect_used, clippy::unwrap_used)]
+mod capture_tests {
+    use super::capture_input;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn captures_non_utf8_output_with_replacement_characters() {
+        let output = capture_input(
+            "/bin/sh",
+            &["-c", r"printf 'ok\377end'"],
+            "/",
+            &[("LC_ALL", "C")],
+            None,
+            Duration::from_secs(5),
+            1024,
+        )
+        .await
+        .expect("git printed");
+        assert!(output.success);
+        assert_eq!(output.stdout, "ok\u{FFFD}end");
+    }
 }
 
 #[cfg(all(test, unix))]

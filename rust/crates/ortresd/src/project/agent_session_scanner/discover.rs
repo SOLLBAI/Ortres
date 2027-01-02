@@ -153,6 +153,23 @@ fn home_of(source: Source, instance: &Value, host: &Host<'_>) -> Result<Option<S
             let layout = resolve_codex_home_layout(&settings, host.home);
             Ok(Some(path_resolve(&[&layout.shared_home_path])))
         }
+        Source::OpenCode => {
+            let named = variable(instance, host, "OPENCODE_DATA_DIR")?.map(js_trim);
+            if let Some(first) = named
+                .filter(|named| !named.is_empty())
+                .and_then(|named| named.split(',').next())
+                .map(js_trim)
+                .filter(|first| !first.is_empty())
+            {
+                return Ok(Some(absolute(first)));
+            }
+            let data_home = variable(instance, host, "XDG_DATA_HOME")?.map(js_trim);
+            let base = match data_home.filter(|value| !value.is_empty()) {
+                Some(value) => absolute(value),
+                None => path_join(host.home, ".local/share"),
+            };
+            Ok(Some(path_resolve(&[&path_join(&base, "opencode")])))
+        }
     }
 }
 
@@ -337,6 +354,23 @@ impl Walk {
             }
         }
     }
+
+    /// OpenCode keeps one JSON session under storage/session/<project>/<session>.json, whose
+    /// messages and text parts sit beside it keyed by session and message IDs.
+    fn opencode(&mut self) {
+        let sessions = path_join(&self.home.path, "storage/session");
+        for project in self.read_directory(&sessions) {
+            if !self.may_go_on() {
+                return;
+            }
+            let directory = path_join(&sessions, &project);
+            for entry in self.read_newest_first(&directory) {
+                if entry.ends_with(".json") && !self.add(&path_join(&directory, &entry)) {
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// `readCodexProjectRoots`: the folders of each chat's project.
@@ -388,6 +422,7 @@ fn discover(source: Source, home: &Arc<Home>, budget: usize) -> Discovered {
             Source::Claude => walk.claude(),
             Source::Codex => walk.codex(),
             Source::Pi => walk.pi(),
+            Source::OpenCode => walk.opencode(),
         }
     }
     Discovered {

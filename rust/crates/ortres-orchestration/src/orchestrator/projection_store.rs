@@ -26,7 +26,7 @@ pub(crate) type Read<T> = Result<T, ControlReadError>;
 
 /// The error for a read that some rows of the thread do not allow.
 fn unreadable(thread_id: &str) -> ControlReadError {
-    ControlReadError::read(thread_id, ReadCause::HandBack)
+    ControlReadError::read(thread_id, ReadCause::Deferred)
 }
 
 /// `shellProjectionError` names this instead of a thread.
@@ -48,6 +48,67 @@ impl ProjectionStore {
     /// Any other read of `ortres-store`.
     pub(crate) async fn read<T>(&self, statements: impl FnOnce(&Connection) -> T) -> T {
         self.sql.read(statements).await
+    }
+
+    /// `listChildrenWithActiveWork`: candidates with a running/queued run, active subagent or
+    /// pending turn item, including through their descendant threads, in one query.
+    pub(crate) async fn list_children_with_active_work(
+        &self,
+        thread_ids: &[String],
+    ) -> Read<Vec<String>> {
+        if thread_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; thread_ids.len()].join(", ");
+        self.read(|connection| {
+            let sql = format!(
+                r#"WITH RECURSIVE subtree(root_id, thread_id) AS (
+                  SELECT thread_id, thread_id
+                  FROM orchestration_v2_projection_threads
+                  WHERE thread_id IN ({placeholders})
+                  UNION ALL
+                  SELECT s.root_id, t.thread_id
+                  FROM orchestration_v2_projection_threads AS t
+                  JOIN subtree AS s
+                    ON json_extract(t.payload_json, '$.lineage.parentThreadId') = s.thread_id
+                )
+                SELECT DISTINCT s.root_id
+                FROM subtree AS s
+                WHERE EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs AS r
+                  WHERE r.thread_id = s.thread_id
+                    AND r.status IN ('preparing', 'starting', 'running', 'queued')
+                )
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_subagents AS a
+                  WHERE a.thread_id = s.thread_id
+                    AND a.status IN ('preparing', 'starting', 'running', 'queued')
+                )
+                OR EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items AS i
+                  WHERE i.thread_id = s.thread_id
+                    AND i.status IN ('pending', 'running', 'waiting')
+                    AND i.type IN ('command_execution', 'dynamic_tool', 'subagent', 'link_request')
+                )
+                ORDER BY s.root_id"#
+            );
+            let mut statement = connection
+                .prepare(&sql)
+                .map_err(|_| unreadable(thread_ids.first().map(String::as_str).unwrap_or(SHELL)))?;
+            let rows = statement
+                .query_map(rusqlite::params_from_iter(thread_ids), |row| {
+                    row.get::<_, String>(0)
+                })
+                .map_err(|_| unreadable(thread_ids.first().map(String::as_str).unwrap_or(SHELL)))?;
+            let mut active = Vec::new();
+            for row in rows {
+                active.push(row.map_err(|_| {
+                    unreadable(thread_ids.first().map(String::as_str).unwrap_or(SHELL))
+                })?);
+            }
+            Ok(active)
+        })
+        .await
     }
 
     pub(crate) async fn get_thread_records(

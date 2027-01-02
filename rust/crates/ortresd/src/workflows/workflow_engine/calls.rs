@@ -285,17 +285,27 @@ impl Core {
 
     /// A step in flight cannot be interrupted, so the agent it waits on is stopped instead.
     pub(super) async fn stop_steps(&self, run_id: &str, threads: &[RunningThread]) -> Done<()> {
+        let mut stopped = Vec::new();
         for thread in threads {
-            let stopped = self.agents.interrupt(
-                &thread.thread_id,
-                thread.environment.as_deref(),
-                thread.turn_id.as_deref(),
-            );
-            if let Err(error) = stopped.await {
-                tracing::warn!(%error, run_id, "Could not stop a workflow step's agent");
+            let result = self
+                .agents
+                .interrupt(
+                    &thread.thread_id,
+                    thread.environment.as_deref(),
+                    thread.turn_id.as_deref(),
+                )
+                .await;
+            match result {
+                Ok(_) => stopped.push(thread.name.clone()),
+                Err(error) => {
+                    tracing::warn!(%error, run_id, "Could not stop a workflow step's agent");
+                }
             }
         }
-        Ok(self.store.steps_cancelled(run_id, END_STEP).await?)
+        Ok(self
+            .store
+            .steps_cancelled(run_id, END_STEP, &stopped)
+            .await?)
     }
 
     /// A cancelled run's body is gone, so its `onEnd` runs here, outside the engine. The sweep

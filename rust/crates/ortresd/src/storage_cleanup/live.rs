@@ -7,18 +7,21 @@ use std::time::Duration;
 use futures::StreamExt as _;
 use futures::future::{BoxFuture, ready};
 use futures::stream::BoxStream;
+use ortres_orchestration::event_sink::write_effect::WriteWithEffectsInput;
 use ortres_orchestration::sql_client::SqlClient;
 use ortres_protocol::Failure;
+use ortres_provider::provider_core::server_id_allocator::{allocate, derive};
 use ortres_shared::server_settings::ServerSettings;
-use ortres_store::shell_snapshot::{get_shell_snapshot, get_thread_shell_by_value};
-use ortres_store::shell_thread_rows::ShellRowOptions;
+use ortres_store::payload_scalars::format_iso_millis;
+use ortres_store::shell_snapshot::get_thread_shell_by_value;
+use ortres_store::shell_thread_rows::get_worktree_cleanup_threads;
 use serde_json::{Value, json};
 use tokio::sync::{OnceCell, watch};
 
 use super::inputs::{Answer, CleanupLease, CleanupProject, StorageCleanupInputs};
 use super::records::clean_thread_records;
 use super::service::{CleanupConfig, StartSources, StorageCleanup};
-use super::{BranchPullRequest, CleanupError, Report};
+use super::{BranchPullRequest, CleanupError, Report, format_names};
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
 use crate::git_execute::{GitFailure, GitResult, GitRun};
 use crate::git_worktree_remove::{listed_worktree_paths, normalize_fallback_list};
@@ -96,12 +99,24 @@ pub async fn cleanup(
             path.map(str::to_owned)
                 .ok_or_else(|| failed(format!("Node gave no {key}")))
         };
+        let logs_dir = path("logsDir")?;
+        let provider_event_log_path = paths["providerEventLogPath"]
+            .as_str()
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .unwrap_or_else(|| {
+                crate::worktrees_directory::join(
+                    &crate::worktrees_directory::join(&logs_dir, "provider"),
+                    "events.log",
+                )
+            });
         let config = CleanupConfig {
             base_dir: path("baseDir")?,
             state_dir: path("stateDir")?,
             worktrees_dir: path("worktreesDir")?,
             browser_artifacts_dir: path("browserArtifactsDir")?,
-            logs_dir: path("logsDir")?,
+            logs_dir,
+            provider_event_log_path,
             home_directory: path("homeDirectory")?,
         };
         let definitions = built_in_source_control_definitions().map_err(|_| failed("Git host"))?;
@@ -218,13 +233,13 @@ pub(super) async fn node_lease(
     Ok(Box::new(Lease(lease)))
 }
 
-/// Fails with `OrtresdDefer` when the sweep and its report are Node's: the database is newer than
+/// Fails with `ServerOperationUnsupportedError` when the sweep and its report are Node's: the database is newer than
 /// this build, or there is no Git or no terminals here to check against.
 pub async fn ensure_ours(tables: &OwnedTables, caller: Caller) -> Result<(), Failure> {
     tables.ensure_owned(caller).await?;
     if GIT.get().is_none() || !crate::terminal_rpc::TERMINALS.are_here() {
-        return Err(Failure::Die(
-            json!({ "_tag": "OrtresdDefer", "reason": "gate" }),
+        return Err(Failure::Fail(
+            json!({ "_tag": "ServerOperationUnsupportedError", "reason": "gate" }),
         ));
     }
     Ok(())
@@ -259,7 +274,7 @@ impl LiveInputs {
     ) -> Result<T, CleanupError> {
         result.await.map_err(|error| match error {
             GitFailure::Error(error) => CleanupError::Git(error),
-            GitFailure::HandBack => failed("Failed to spawn Git process."),
+            GitFailure::Deferred => failed("Failed to spawn Git process."),
         })
     }
 }
@@ -312,15 +327,10 @@ impl StorageCleanupInputs for LiveInputs {
 
     fn get_shell_snapshot(&self) -> Answer<'_, Vec<Value>> {
         Box::pin(async {
-            let snapshot = self
-                .sql
-                .read(|connection| get_shell_snapshot(connection, &ShellRowOptions::default()))
-                .await;
-            let threads = snapshot.and_then(|snapshot| {
-                let list = |key: &str| snapshot[key].as_array().cloned();
-                Some([list("threads")?, list("archivedThreads")?].concat())
-            });
-            threads.ok_or_else(|| failed("Could not read the threads"))
+            self.sql
+                .read(|connection| get_worktree_cleanup_threads(connection))
+                .await
+                .ok_or_else(|| failed("Could not read the threads"))
         })
     }
 
@@ -538,5 +548,68 @@ impl StorageCleanupInputs for LiveInputs {
             ))
             .await
         })
+    }
+
+    fn note_freed<'a>(&'a self, thread: &'a Value, names: &'a [String]) -> BoxFuture<'a, ()> {
+        Box::pin(note_freed(thread, names))
+    }
+}
+
+/// The only trace in the thread of why its packages are gone: setup runs again for a recreated
+/// worktree, but not here, where it could overwrite the local files the worktree was kept for.
+async fn note_freed(thread: &Value, names: &[String]) {
+    let Some(run_id) = thread["latestRunId"].as_str() else {
+        return;
+    };
+    let Ok(threads) = running() else {
+        return;
+    };
+    let thread_id = thread["id"].as_str().unwrap_or_default();
+    let now = format_iso_millis(crate::owned_tables::now_millis());
+    let message = format!(
+        "Cleanup deleted {} to save space. Reinstall or rebuild to continue. Your local changes were kept.",
+        format_names(names)
+    );
+    let event = json!({
+        "id": allocate::event(allocate::EventInput {
+            thread_id: Some(thread_id),
+            ..allocate::EventInput::default()
+        }),
+        "type": "turn-item.updated",
+        "threadId": thread_id,
+        "runId": run_id,
+        "occurredAt": now.clone(),
+        "payload": {
+            "id": derive::run_signal_turn_item(run_id, "storage-cleanup"),
+            "threadId": thread_id,
+            "runId": run_id,
+            "nodeId": null,
+            "providerThreadId": null,
+            "providerTurnId": null,
+            "nativeItemRef": null,
+            "parentItemId": null,
+            // The event sink allocates the real position, after the run's existing items.
+            "ordinal": 0,
+            "status": "completed",
+            "title": "Worktree cleaned up",
+            "startedAt": now.clone(),
+            "completedAt": now.clone(),
+            "updatedAt": now,
+            "type": "system_notice",
+            "level": "info",
+            "message": message,
+        },
+    });
+    let written = threads
+        .runtime
+        .stores
+        .event_sink
+        .write(WriteWithEffectsInput {
+            events: vec![event],
+            ..WriteWithEffectsInput::default()
+        })
+        .await;
+    if let Err(error) = written {
+        tracing::warn!(%error, "storage cleanup could not note deleted packages in the thread");
     }
 }

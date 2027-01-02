@@ -51,14 +51,38 @@ impl Page {
     }
 
     pub(super) async fn wait_for_lifecycle(&self, name: &'static str) -> Result<(), Error> {
-        self.until(|state| {
+        if self.open_dialog().is_some() {
+            return Ok(());
+        }
+        let mut dialogs = self.dialogs();
+        let reached = self.until(|state| {
             let main = state.main_frame()?;
             reached(main, name).then_some(Ok(()))
-        })
-        .await
+        });
+        tokio::select! {
+            biased;
+            result = reached => result,
+            _ = dialogs.changed() => Ok(()),
+        }
     }
 
     pub(super) async fn navigate(
+        &self,
+        progress: &Progress,
+        url: &str,
+        wait_until: &'static str,
+    ) -> Result<(), Error> {
+        let mut dialogs = self.dialogs();
+        let navigating = self.navigate_loaded(progress, url, wait_until);
+        // A dialog blocks the load event; the navigation result reports the dialog instead.
+        tokio::select! {
+            biased;
+            result = navigating => result,
+            _ = dialogs.changed() => Ok(()),
+        }
+    }
+
+    async fn navigate_loaded(
         &self,
         progress: &Progress,
         url: &str,

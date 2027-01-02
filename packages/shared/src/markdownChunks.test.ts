@@ -203,7 +203,56 @@ describe("splitMarkdown", () => {
       "  ```",
     ].join("\n");
     expect(splitMarkdown(text).definitions).toBe(
-      "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment",
+      "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[^note]: a footnote\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment",
     );
+  });
+
+  it("shares definitions in a list, in a quote and after an underlined heading", () => {
+    const text = [
+      "[list][l] [quote][q] [heading][h]",
+      "",
+      "- item",
+      "",
+      "    [l]: /in-list",
+      "",
+      "> [q]: /in-quote",
+      "",
+      "Underlined heading",
+      "===",
+      "[h]: /after-underlined-heading",
+    ].join("\n");
+    expect(splitMarkdown(text).definitions).toBe(
+      "[l]: /in-list\n[q]: /in-quote\n[h]: /after-underlined-heading",
+    );
+  });
+
+  it("shares a definition whose address is on the next line", () => {
+    const text = ["[d][next]", "", "[next]:", "  https://example.com/next", ""].join("\n");
+    expect(splitMarkdown(text).definitions).toBe(
+      "[next]:\n  https://example.com/next",
+    );
+  });
+
+  it("shares a footnote defined in a later piece", () => {
+    const text = [
+      "Text with a note[^n].",
+      "",
+      "x".repeat(400),
+      "",
+      "[^n]: footnote text",
+      "",
+    ].join("\n");
+    const { chunks, definitions } = splitMarkdown(text, 100);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(definitions).toBe("[^n]: footnote text");
+    expect(chunks[0]!.text).not.toContain("footnote text");
+  });
+
+  it("splits a CR-only file", () => {
+    const text = ["# A", "", "a".repeat(200), "", "# B", "", "b".repeat(200)].join("\r");
+    const chunks = splitLargeMarkdown(text, 100);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks.map((chunk) => chunk.text).join("\n")).toBe(text.replace(/\r/g, "\n"));
+    expect(chunks.every((chunk) => chunk.text.length <= LARGE_MARKDOWN_CHUNK_MAX_CHARS)).toBe(true);
   });
 });

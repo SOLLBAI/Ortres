@@ -273,7 +273,6 @@ impl SettingsService {
         Self::open_with_policy(state_dir, database, None)
     }
 
-    #[allow(dead_code)]
     pub fn open_with_policy(
         state_dir: &Path,
         database: PathBuf,

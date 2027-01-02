@@ -277,20 +277,18 @@ pub async fn available_branch_name(
     } else {
         requested.to_owned()
     };
-    let numbered = (1..=100).map(|suffix| format!("{desired}-{suffix}"));
-    let free = std::iter::once(desired.clone())
-        .chain(numbered)
-        .find(|name| !blocked.contains(&name.to_lowercase()));
-    free.ok_or_else(|| {
-        let args = strings(&["branch", "-m", "--", &desired]);
-        let detail = format!("Could not find an available branch name for '{desired}'.");
-        GitFailure::Error(context_error(
-            "GitVcsDriver.renameBranch",
-            cwd,
-            &args,
-            &detail,
-        ))
-    })
+    if !blocked.contains(&desired.to_lowercase()) {
+        return Ok(desired);
+    }
+    // Recurring tasks reuse one name on every run, so there is no fixed cap on the suffix.
+    let mut suffix = 1;
+    loop {
+        let candidate = format!("{desired}-{suffix}");
+        if !blocked.contains(&candidate.to_lowercase()) {
+            return Ok(candidate);
+        }
+        suffix += 1;
+    }
 }
 
 /// `renameBranch` with `exactName`. The caller holds the repository's shared-config lock.
@@ -367,6 +365,36 @@ mod tests {
             let name = available_branch_name("git", &cwd, requested).await;
             assert_eq!(name.unwrap(), free, "{requested}");
         }
+    }
+
+    #[tokio::test]
+    async fn still_names_a_branch_after_one_hundred_earlier_runs_took_the_suffixes() {
+        let Fixture { cwd, _folders, .. } = fixture();
+        git(&cwd, &["branch", "t3/run-nightly-sync"]);
+        for suffix in 1..=100 {
+            git(&cwd, &["branch", &format!("t3/run-nightly-sync-{suffix}")]);
+        }
+        assert_eq!(
+            available_branch_name("git", &cwd, "t3/run-nightly-sync")
+                .await
+                .unwrap(),
+            "t3/run-nightly-sync-101"
+        );
+        git(&cwd, &["checkout", "-b", "t3/5d81e54a"]);
+        rename_branch_exactly(
+            "git",
+            &cwd,
+            "t3/5d81e54a",
+            &available_branch_name("git", &cwd, "t3/run-nightly-sync")
+                .await
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            git(&cwd, &["branch", "--show-current"]),
+            "t3/run-nightly-sync-101"
+        );
     }
 
     fn tracking(commit_sha: &str, remote_ref_name: &str) -> Option<RemoteTrackingCommit> {

@@ -401,6 +401,66 @@ fn omitted_list(ids: &[String], total: usize) -> String {
     }
 }
 
+fn shorten_message(
+    message: &Value,
+    remaining: i64,
+    message_cost: &impl Fn(&Value) -> i64,
+) -> Option<(Value, i64)> {
+    let chars: Vec<char> = message
+        .get("text")
+        .and_then(Value::as_str)?
+        .chars()
+        .collect();
+    if chars.len() < 2 {
+        return None;
+    }
+    let candidate = |head: usize, tail: usize| {
+        let omitted = chars.len().saturating_sub(head + tail);
+        let mut text: String = chars[..head].iter().collect();
+        text.push_str(&format!(
+            "\n\n[truncated: {omitted} characters omitted]\n\n"
+        ));
+        text.extend(chars[chars.len() - tail..].iter());
+        let mut shortened = message.clone();
+        shortened["text"] = json!(text);
+        shortened
+    };
+    let mut head = 200.min(chars.len() / 5);
+    loop {
+        let head_cost = message_cost(&candidate(head, 0));
+        if head_cost > remaining {
+            if head == 0 {
+                return None;
+            }
+            head = (head / 2).min(24);
+            continue;
+        }
+        let mut low = 0;
+        let mut high = chars.len() - head;
+        let mut best: Option<(Value, i64)> = None;
+        while low <= high {
+            let mid = low + (high - low) / 2;
+            let candidate = candidate(head, mid);
+            let cost = message_cost(&candidate);
+            if cost <= remaining {
+                best = Some((candidate, cost));
+                low = mid + 1;
+            } else if mid == 0 {
+                break;
+            } else {
+                high = mid - 1;
+            }
+        }
+        if let Some(best) = best {
+            return Some(best);
+        }
+        if head == 0 {
+            return None;
+        }
+        head = 0;
+    }
+}
+
 /// `selectHistory`.
 pub fn select_history(input: &Value) -> Value {
     let messages = input
@@ -457,7 +517,25 @@ pub fn select_history(input: &Value) -> Value {
     let mut remaining =
         budget - history_cost(&[], &context_for(messages.len(), max_omitted, &widest_ids)) as i64;
     let mut selected: HashSet<usize> = HashSet::new();
-    let try_add = |index: Option<usize>, remaining: &mut i64, selected: &mut HashSet<usize>| {
+    let mut replaced: HashMap<usize, Value> = HashMap::new();
+    let message_cost = |message: &Value| -> i64 {
+        let response_item = json!({
+            "type": "message",
+            "role": message.get("role").cloned().unwrap_or(Value::Null),
+            "content": [{
+                "type": if message.get("role").and_then(Value::as_str) == Some("user") { "input_text" } else { "output_text" },
+                "text": render_historical_message(message),
+            }],
+        });
+        (json_byte_length(&response_item) + 1)
+            .max(json_byte_length(&Value::String(render_historical_message(message))) + 4)
+            as i64
+    };
+    let try_add = |index: Option<usize>,
+                   remaining: &mut i64,
+                   selected: &mut HashSet<usize>,
+                   replaced: &mut HashMap<usize, Value>,
+                   allow_truncate: bool| {
         let Some(index) = index else { return };
         let Some(message) = messages.get(index) else {
             return;
@@ -470,40 +548,68 @@ pub fn select_history(input: &Value) -> Value {
             .and_then(Value::as_str)
             .map(|text| text.encode_utf16().count())
             .unwrap_or(0) as i64;
-        if text_len > *remaining {
+        let cost = message_cost(message);
+        if cost <= *remaining && (allow_truncate || text_len <= *remaining) {
+            selected.insert(index);
+            *remaining -= cost;
             return;
         }
-        let response_item = json!({
-            "type": "message",
-            "role": message.get("role").cloned().unwrap_or(Value::Null),
-            "content": [{
-                "type": if message.get("role").and_then(Value::as_str) == Some("user") { "input_text" } else { "output_text" },
-                "text": render_historical_message(message),
-            }],
-        });
-        let cost = (json_byte_length(&response_item) + 1)
-            .max(json_byte_length(&Value::String(render_historical_message(message))) + 4)
-            as i64;
-        if cost > *remaining {
+        if !allow_truncate {
             return;
         }
+        let kind = message.get("kind").and_then(Value::as_str).unwrap_or("");
+        if !matches!(
+            kind,
+            "user_message" | "assistant_message" | "proposed_plan" | "error"
+        ) {
+            return;
+        }
+        let Some((shortened, short_cost)) = shorten_message(message, *remaining, &message_cost)
+        else {
+            return;
+        };
         selected.insert(index);
-        *remaining -= cost;
+        replaced.insert(index, shortened);
+        *remaining -= short_cost;
     };
     let last_user = messages
         .iter()
         .rposition(|message| message.get("role").and_then(Value::as_str) == Some("user"));
-    try_add(last_user, &mut remaining, &mut selected);
+    try_add(
+        last_user,
+        &mut remaining,
+        &mut selected,
+        &mut replaced,
+        true,
+    );
     let last_assistant = messages
         .iter()
         .rposition(|message| message.get("role").and_then(Value::as_str) == Some("assistant"));
-    try_add(last_assistant, &mut remaining, &mut selected);
+    try_add(
+        last_assistant,
+        &mut remaining,
+        &mut selected,
+        &mut replaced,
+        true,
+    );
     let first_user = messages
         .iter()
         .position(|message| message.get("role").and_then(Value::as_str) == Some("user"));
-    try_add(first_user, &mut remaining, &mut selected);
+    try_add(
+        first_user,
+        &mut remaining,
+        &mut selected,
+        &mut replaced,
+        true,
+    );
     for index in (0..messages.len()).rev() {
-        try_add(Some(index), &mut remaining, &mut selected);
+        try_add(
+            Some(index),
+            &mut remaining,
+            &mut selected,
+            &mut replaced,
+            false,
+        );
     }
     let omitted_item_ids: Vec<String> = messages
         .iter()
@@ -522,7 +628,7 @@ pub fn select_history(input: &Value) -> Value {
             .iter()
             .enumerate()
             .filter(|(index, _)| selected.contains(index))
-            .map(|(_, message)| message.clone())
+            .map(|(index, message)| replaced.get(&index).unwrap_or(message).clone())
             .collect::<Vec<_>>(),
         "omittedItemIds": omitted_item_ids,
         "context": context_for(selected.len(), omitted_items, &all_omitted),
@@ -779,6 +885,30 @@ mod tests {
             text(&with(&sent, json!({"type": "assistant_message"}))),
             "Hi"
         );
+    }
+
+    #[test]
+    fn shortens_an_over_long_last_assistant_reply_with_a_marker_and_stays_in_budget() {
+        let [first, _] = messages();
+        let reply = format!("Start of plan\n{}\nEnd of plan", "x".repeat(20_000));
+        let selected = select_history(&json!({
+            "messages": [
+                first,
+                message("assistant:long", "assistant", &reply),
+            ],
+            "coverage": "thread:handoff runs 1-2",
+            "budget": 3_000,
+        }));
+        let selected_messages = selected["messages"].as_array().unwrap();
+        assert_eq!(selected_messages.len(), 2);
+        assert_eq!(selected["omittedItems"], 0);
+        let text = selected_messages[1]["text"].as_str().unwrap();
+        assert!(text.contains("truncated:"));
+        assert!(text.contains("characters omitted"));
+        assert!(text.starts_with("Start of plan"));
+        assert!(text.ends_with("End of plan"));
+        assert!(text.len() < reply.len());
+        assert!(cost_of(&selected) <= 3_000);
     }
 
     #[test]

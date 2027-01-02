@@ -42,6 +42,7 @@ use crate::screens::thread::page::{NewThread, ThreadContext, ThreadEvent};
 use crate::screens::thread::queue::stash;
 use crate::screens::thread::queue::state::Queue;
 use crate::screens::thread::requests::state::Requests;
+use crate::screens::thread::timeline::rewind::Rewinding;
 use crate::screens::thread::voice::Voice;
 
 /// `(environment id, thread id)`; both are empty for the new thread.
@@ -231,7 +232,7 @@ pub fn kept_place(window: AnyWindowHandle, cx: &App) -> Option<NewThread> {
 
 /// Holds `composer` as [`for_context`] does, for a test that made one by itself.
 #[cfg(test)]
-pub(super) fn hold(composer: &Entity<Composer>, window: &Window, cx: &mut App) {
+pub(crate) fn hold(composer: &Entity<Composer>, window: &Window, cx: &mut App) {
     let id = (
         window.window_handle().window_id(),
         composer.read(cx).key.clone(),
@@ -520,21 +521,115 @@ pub fn discard_new(environment: &str, window: &mut Window, cx: &mut App) {
 
 /// Empties what is written and not sent for a thread.
 pub fn discard(environment: &str, thread: &str, window: &mut Window, cx: &mut App) {
+    let _ = discard_with_undo(environment, thread, window, cx);
+}
+
+/// What a draft held when the sidebar discarded it, until Undo puts it back.
+pub struct DiscardedDraft {
+    environment: String,
+    thread: String,
+    text: SharedString,
+    attachments: Vec<DraftAttachment>,
+    contexts: Vec<Value>,
+    fresh_session: bool,
+    reply_to: Option<Value>,
+}
+
+impl DiscardedDraft {
+    fn key(&self) -> Key {
+        (self.environment.clone(), self.thread.clone())
+    }
+}
+
+fn composer_at(window_id: WindowId, key: &Key, cx: &App) -> Option<Entity<Composer>> {
+    let held = cx.try_global::<Composers>()?;
+    held.0.get(&(window_id, key.clone())).cloned()
+}
+
+fn has_new_content(composer: &Composer, cx: &App) -> bool {
+    composer.drafts.get(&BoxId::Thread).is_some_and(|draft| {
+        !draft.text(cx).trim().is_empty()
+            || !draft.has_no_files()
+            || !draft.contexts.is_empty()
+            || draft.fresh_session
+            || draft.reply_to.is_some()
+            || draft.sending.is_some()
+    })
+}
+
+/// Empties what is written and not sent for a thread, keeping it to put back on Undo.
+pub fn discard_with_undo(
+    environment: &str,
+    thread: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<DiscardedDraft> {
     let key = (environment.to_owned(), thread.to_owned());
-    let id = (window.window_handle().window_id(), key);
-    let held = cx.try_global::<Composers>();
-    let Some(composer) = held.and_then(|held| held.0.get(&id).cloned()) else {
-        return;
-    };
+    let id = (window.window_handle().window_id(), key.clone());
+    let composer = composer_at(id.0, &key, cx)?;
     composer.update(cx, |composer, cx| {
-        if let Some(draft) = composer.drafts.get_mut(&BoxId::Thread) {
-            draft.attachments.clear();
-            draft.contexts.clear();
-            let input = draft.input.clone();
-            input.update(cx, |input, cx| input.set_value("", window, cx));
-        }
+        let draft = composer.drafts.get_mut(&BoxId::Thread)?;
+        let discarded = DiscardedDraft {
+            environment: key.0.clone(),
+            thread: key.1.clone(),
+            text: draft.text(cx),
+            attachments: std::mem::take(&mut draft.attachments),
+            contexts: std::mem::take(&mut draft.contexts),
+            fresh_session: std::mem::take(&mut draft.fresh_session),
+            reply_to: draft.reply_to.take(),
+        };
+        draft.set_text("", window, cx);
         cx.notify();
+        Some(discarded)
+    })
+}
+
+/// Whether a discarded draft can be put back, rather than replacing a newer message.
+pub fn can_restore_discarded(
+    discarded: &DiscardedDraft,
+    window: AnyWindowHandle,
+    cx: &App,
+) -> bool {
+    let key = discarded.key();
+    composer_at(window.window_id(), &key, cx)
+        .is_some_and(|composer| !has_new_content(&composer.read(cx), cx))
+}
+
+/// Puts a discarded draft back into its box.
+pub fn apply_discarded(
+    discarded: DiscardedDraft,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<(), DiscardedDraft> {
+    let key = discarded.key();
+    let Some(composer) = composer_at(window.window_handle().window_id(), &key, cx) else {
+        return Err(discarded);
+    };
+    if has_new_content(&composer.read(cx), cx) {
+        return Err(discarded);
+    }
+    let mut pending = Some(discarded);
+    composer.update(cx, |composer, cx| {
+        let Some(discarded) = pending.take() else {
+            return;
+        };
+        if !composer.drafts.contains_key(&BoxId::Thread) {
+            pending = Some(discarded);
+            return;
+        }
+        if let Some(draft) = composer.drafts.get_mut(&BoxId::Thread) {
+            draft.attachments = discarded.attachments;
+            draft.contexts = discarded.contexts;
+            draft.fresh_session = discarded.fresh_session;
+            draft.reply_to = discarded.reply_to;
+            draft.set_text(discarded.text, window, cx);
+        }
+        composer.edited(&BoxId::Thread, window, cx);
     });
+    match pending {
+        None => Ok(()),
+        Some(discarded) => Err(discarded),
+    }
 }
 
 /// Files dropped on a thread's row, until the composer of that thread takes them.
@@ -663,6 +758,10 @@ pub struct Composer {
     pub strip: Option<Entity<BranchBar>>,
     pub banners: Banners,
     pub recalled: Option<Recalled>,
+    /// "Edit from here" under way, and what it could not do until a page has shown that.
+    pub(in crate::screens::thread) rewind: Option<Rewinding>,
+    pub(in crate::screens::thread) rewind_problem: Option<String>,
+    _rewind: Subscription,
     /// The pending debounced draft save, dropped when another edit restarts the wait.
     draft_save: Option<Task<()>>,
     _stash: Subscription,
@@ -709,6 +808,9 @@ impl Composer {
             strip: None,
             banners: Banners::default(),
             recalled: None,
+            rewind: None,
+            rewind_problem: None,
+            _rewind: cx.observe_global::<Live>(Self::follow_open_rewind),
             draft_save: None,
             _stash: stash_changes(window, cx),
             _dropped: cx.observe_global_in::<Dropped>(window, Self::take_dropped),
@@ -939,6 +1041,7 @@ impl Composer {
         self.context.upgrade().is_none()
             && self.voice.is_idle()
             && self.queue.editing.is_none()
+            && self.rewind.is_none()
             && self.drafts.values().all(|draft| draft.is_disposable(cx))
     }
 
@@ -1155,12 +1258,18 @@ impl Composer {
         }
     }
 
-    fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match command {
             "thread.stop" => self.stop(window, cx),
             "side_chat.open" => self.open_side_chat(window, cx),
             "composer.increaseEffort" => self.step_effort(true, window, cx),
             "composer.decreaseEffort" => self.step_effort(false, window, cx),
+            "composer.effort" => self.open_effort(window, cx),
             "modelPicker.toggle" if self.popup_is(&PopupKind::Models) => {
                 self.close_popup(window, cx);
             }

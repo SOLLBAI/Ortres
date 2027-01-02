@@ -110,6 +110,39 @@ impl CheckpointStore for VcsCheckpointStore {
         .boxed()
     }
 
+    fn working_tree_matches_checkpoint<'a>(
+        &'a self,
+        cwd: &'a str,
+        checkpoint_ref: &'a str,
+        exclude_paths: &'a [String],
+    ) -> BoxFuture<'a, Result<bool, Value>> {
+        async move {
+            let checkpoints = self.resolve_checkpoints(cwd).await?;
+            if !checkpoints.has_checkpoint_ref(cwd, checkpoint_ref).await? {
+                return Ok(true);
+            }
+            if let Some(head) = checkpoints.resolve_clean_head(cwd).await? {
+                return checkpoints.same_tree(cwd, checkpoint_ref, &head).await;
+            }
+            let probe = format!("{checkpoint_ref}-probe");
+            let input = CaptureInput {
+                cwd: cwd.to_owned(),
+                checkpoint_ref: probe.clone(),
+                previous_checkpoint_ref: None,
+                exclude_paths: exclude_paths.to_vec(),
+            };
+            let matched = match checkpoints.capture_checkpoint(&input).await {
+                Ok(()) => checkpoints.same_tree(cwd, checkpoint_ref, &probe).await,
+                Err(_) => Ok(false),
+            };
+            let _ = checkpoints
+                .delete_checkpoint_refs(cwd, std::slice::from_ref(&probe))
+                .await;
+            matched
+        }
+        .boxed()
+    }
+
     fn capture_checkpoint<'a>(
         &'a self,
         folder: &'a CheckpointFolder,

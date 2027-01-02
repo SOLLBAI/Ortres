@@ -61,7 +61,12 @@ export type PullRequestListFilters = typeof PullRequestListFilters.Type;
 export const PullRequestChecksState = Schema.Literals(["passing", "failing", "pending"]);
 export type PullRequestChecksState = typeof PullRequestChecksState.Type;
 
-export const PullRequestMergeability = Schema.Literals(["mergeable", "conflicting", "unknown"]);
+export const PullRequestMergeability = Schema.Literals([
+  "mergeable",
+  "conflicting",
+  "waiting-for-approval",
+  "unknown",
+]);
 export type PullRequestMergeability = typeof PullRequestMergeability.Type;
 
 /** `fast-forward` refuses unless the head contains the base, where `rebase` rewrites the branch onto it. */
@@ -357,8 +362,16 @@ export const PullRequestMergeCapabilities = Schema.Struct({
   rebase: Schema.Boolean,
   /** Optional so servers that predate it still decode; absent means not allowed. */
   "fast-forward": Schema.optional(Schema.Boolean),
+  /** Absent where the host does not report merge trains. */
+  mergeTrainsEnabled: Schema.optional(Schema.Boolean),
 });
 export type PullRequestMergeCapabilities = typeof PullRequestMergeCapabilities.Type;
+
+export const PullRequestMergeQueueEntry = Schema.Struct({
+  state: Schema.Literals(["queued", "mergeable", "locked", "unmergeable"]),
+  position: PositiveInt,
+});
+export type PullRequestMergeQueueEntry = typeof PullRequestMergeQueueEntry.Type;
 
 export const PullRequestStackMembership = Schema.Struct({
   number: PositiveInt,
@@ -590,6 +603,7 @@ export const PullRequestSummary = Schema.Struct({
   /** Absent means the read did not report auto-merge state, not that it is off. */
   autoMergeEnabled: Schema.optional(Schema.Boolean),
   autoMergeMethod: Schema.optional(PullRequestMergeMethod),
+  mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
 });
 export type PullRequestSummary = typeof PullRequestSummary.Type;
 
@@ -732,8 +746,11 @@ export const PullRequestDetail = Schema.Struct({
   /** Absent means the host does not report auto-merge state, not that it is off. */
   autoMergeEnabled: Schema.optional(Schema.Boolean),
   autoMergeMethod: Schema.optional(PullRequestMergeMethod),
+  /** The host refuses an immediate merge until every thread is resolved; auto-merge can still be armed. */
+  unresolvedThreadsBlockMerge: Schema.optional(Schema.Boolean),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
   /** Absent where the host has no merge queue or does not report one. */
+  mergeQueue: Schema.optional(PullRequestMergeQueueEntry),
   mergeQueueRemoval: Schema.optional(PullRequestMergeQueueRemoval),
   maintainerCanModify: Schema.optional(Schema.Boolean),
   /** Absent where the host has no private pull requests or names no visibility. */

@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinSet;
 
+use super::interrupt_lost_tool_calls::is_storage_unavailable;
 use super::make_failed_terminal_event::{EventSubscription, RootRun, RootRunIngestion};
 use super::run_baseline_input::{FinalRunEventsInput, WriteIfRunCurrent};
 use super::{
@@ -40,6 +41,7 @@ use crate::provider_event_ingestor::normalize::{text, with};
 use crate::user_facing_errors::user_facing_database_error_message;
 
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(30);
+const STORAGE_RETRY_LIMIT: u32 = 5;
 const RETRY_WARNING_INTERVAL_MS: i64 = 10 * 60_000;
 
 /// `makeAssistantStreamingFilter` over whole events: the filter itself knows only a message's id
@@ -356,6 +358,41 @@ impl RootRunIngestion {
         accepted
     }
 
+    /// Retries a write that can succeed once storage is available again, with doubling delays.
+    async fn retry_storage_unavailable<A, F, Fut>(
+        &self,
+        log_message: &str,
+        mut write: F,
+    ) -> Result<A, RunExecutionCause>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = Result<A, RunExecutionCause>>,
+    {
+        let mut retries_left = STORAGE_RETRY_LIMIT;
+        let mut delay = Duration::from_secs(1);
+        let mut warned = false;
+        loop {
+            match write().await {
+                Ok(value) => return Ok(value),
+                Err(cause) if retries_left > 0 && is_storage_unavailable(&cause) => {
+                    if !warned {
+                        warned = true;
+                        tracing::warn!(
+                            run_id = self.root.identity.run_id,
+                            %cause,
+                            "{}",
+                            log_message
+                        );
+                    }
+                    retries_left -= 1;
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(MAX_RETRY_DELAY);
+                }
+                Err(cause) => return Err(cause),
+            }
+        }
+    }
+
     /// Stores `delivered_event`, and returns how many events that wrote.
     async fn ingest_delivered(
         &self,
@@ -388,8 +425,9 @@ impl RootRunIngestion {
                 }));
             }
         }
-        let stored_events = (services.provider_event_ingestor)
-            .ingest_normalized(&ProviderEventIngestInput {
+        let write = || {
+            let provider_event_ingestor = Arc::clone(&services.provider_event_ingestor);
+            let ingest_input = ProviderEventIngestInput {
                 provider_session_id: input.provider_session_id.clone(),
                 provider_instance_id: field(&input.run, "providerInstanceId").to_owned(),
                 command_id: None,
@@ -397,11 +435,39 @@ impl RootRunIngestion {
                 run_id: Some(identity.run_id.clone()),
                 node_id: text(&input.root_node, "id").map(str::to_owned),
                 raw_event_id: None,
-                event: delivered_event,
-                write_if_run_current,
-                write_if_provider_thread_owner,
-            })
-            .await?;
+                event: delivered_event.clone(),
+                write_if_run_current: write_if_run_current.clone(),
+                write_if_provider_thread_owner: write_if_provider_thread_owner.clone(),
+            };
+            async move {
+                provider_event_ingestor
+                    .ingest_normalized(&ingest_input)
+                    .await
+                    .map_err(RunExecutionCause::from)
+            }
+        };
+        let (root_run_finalized, root_turn_reported_ended) = {
+            let state = self.state();
+            (
+                state.root_run_finalized,
+                state.terminal_event.is_some()
+                    || state.event_routing.root_turn_ended
+                    || state
+                        .latest_root_provider_turn
+                        .as_ref()
+                        .is_some_and(|turn| is_terminal_provider_turn_status(status(turn))),
+            )
+        };
+        let stored_events = if !root_run_finalized && !root_turn_reported_ended {
+            write().await?
+        } else {
+            let log_message = if root_run_finalized {
+                "orchestration V2 provider event write failed after its run ended"
+            } else {
+                "orchestration V2 terminal event write failed"
+            };
+            self.retry_storage_unavailable(log_message, write).await?
+        };
         if is_root_provider_thread_update && root_terminal_already_seen && stored_events.is_empty()
         {
             self.state().provider_thread_owner_lost = true;

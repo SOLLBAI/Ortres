@@ -74,13 +74,16 @@ impl Orchestrator {
         // only a message someone actually sent ends the snooze.
         let automatic_wake =
             command.get("notification").is_some() || command.get("delegatedCompletion").is_some();
-        if !projection.thread["snoozedUntil"].is_null() && !automatic_wake {
+        if is_snoozed(&projection.thread) && !automatic_wake {
             let now = self.now();
             let event = changed(
                 "thread.unsnoozed",
                 &projection.thread,
                 &now,
-                json!({"snoozedUntil": null, "snoozedAt": null, "updatedAt": now}),
+                woke_snooze(
+                    &projection.thread,
+                    json!({"snoozedUntil": null, "snoozedAt": null, "updatedAt": now}),
+                ),
             );
             projection = self.emit_and_apply(command, events, projection, event);
         }

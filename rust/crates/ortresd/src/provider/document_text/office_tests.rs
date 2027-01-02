@@ -179,6 +179,20 @@ fn a_broken_archive_never_panics() {
 }
 
 #[test]
+fn a_word_part_past_the_node_limit_keeps_the_paragraphs_before_it() {
+    let mut source = String::from("<w:document><w:body>");
+    for _ in 0..70_000 {
+        source.push_str("<w:p><w:r><w:t>lead</w:t></w:r></w:p>");
+    }
+    source.push_str("</w:body></w:document>");
+    let document = archive([("word/document.xml", source.into_bytes())]);
+    let text = extract(&document, "docx").expect("the partial document");
+    assert!(text.starts_with("lead"), "{}", &text[..text.len().min(80)]);
+    assert!(text.matches("lead").count() > 60_000);
+    assert!(text.ends_with(TRUNCATED));
+}
+
+#[test]
 fn a_document_that_repeats_much_for_nothing_stops_in_time() {
     let nested = "<b>".repeat(120) + "<script/>" + &"</b>".repeat(120);
     let source = format!(
@@ -203,6 +217,7 @@ fn notes_of_skipped_parts_end_where_the_text_does() {
         entities: None,
         skipped: Vec::new(),
         noted: 0,
+        truncated: false,
     };
     let name = "x".repeat(100_000);
     for _ in 0..1000 {

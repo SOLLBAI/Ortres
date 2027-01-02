@@ -259,6 +259,26 @@ export function collapseExpandedComposerCursor(
   return collapsedCursor;
 }
 
+export { continueComposerTrigger } from "@ortres/shared/composerTrigger";
+
+export function matchesComposerPathQuery(
+  items: ReadonlyArray<{
+    readonly label: string;
+    readonly description?: string;
+    readonly path?: string;
+  }>,
+  query: string,
+): boolean {
+  const wanted = query.trim().toLowerCase().replace(/^[@./]+/u, "");
+  if (!wanted) return true;
+  return items.some((item) => {
+    const label = item.label.toLowerCase();
+    const description = (item.description ?? "").toLowerCase();
+    const path = (item.path ?? `${description}/${label}`).toLowerCase();
+    return label.includes(wanted) || path.includes(wanted);
+  });
+}
+
 export function detectComposerTrigger(text: string, cursorInput: number): ComposerTrigger | null {
   const cursor = clampCursor(text, cursorInput);
   const tokenStart = tokenStartForCursor(text, cursor);

@@ -21,8 +21,21 @@ fn to_pull_request_state(value: Option<&str>) -> &'static str {
 
 pub fn decode_label_events_json(raw: &str) -> Result<Vec<Value>, DecodeFailure> {
     let rows = decode_unknown_list(raw)?;
+    Ok(decode_label_event_rows(&rows))
+}
+
+/// `decodeLabelEventsJson` with the count of rows on the page, for paging.
+pub fn decode_label_events_page_json(raw: &str) -> Result<Value, DecodeFailure> {
+    let rows = decode_unknown_list(raw)?;
+    Ok(json!({
+        "events": decode_label_event_rows(&rows),
+        "rawCount": rows.len(),
+    }))
+}
+
+fn decode_label_event_rows(rows: &[Value]) -> Vec<Value> {
     let mut events = Vec::new();
-    for entry in &rows {
+    for entry in rows {
         let Ok(event) = decode_label_event_entry(entry) else {
             continue;
         };
@@ -44,7 +57,7 @@ pub fn decode_label_events_json(raw: &str) -> Result<Vec<Value>, DecodeFailure> 
             "detail": detail,
         }));
     }
-    Ok(events)
+    events
 }
 
 pub fn decode_linked_merge_requests_json(

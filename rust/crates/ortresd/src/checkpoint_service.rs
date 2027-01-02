@@ -20,7 +20,7 @@ use ortres_shared::keyed_lock::{self, KeyedLock};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
-use crate::checkpoint_turn_range::{checkpoint_ref_for_scope_ordinal, scope_ref};
+use crate::checkpoint_turn_range::{checkpoint_ref_for_scope_ordinal, scope_ref, turn_start_ref};
 use crate::known_workspaces::is_within_root;
 use crate::project::project_service::blocking;
 use crate::workspace::workspace_folders::{
@@ -75,6 +75,16 @@ pub trait CheckpointStore: Send + Sync {
         cwd: &'a str,
         checkpoint_ref: &'a str,
     ) -> BoxFuture<'a, Result<bool, Value>>;
+
+    /// Whether the working tree matches the snapshot, so a turn start needs no snapshot of its own.
+    fn working_tree_matches_checkpoint<'a>(
+        &'a self,
+        _cwd: &'a str,
+        _checkpoint_ref: &'a str,
+        _exclude_paths: &'a [String],
+    ) -> BoxFuture<'a, Result<bool, Value>> {
+        Box::pin(async move { Ok(true) })
+    }
 
     fn capture_checkpoint<'a>(
         &'a self,

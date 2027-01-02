@@ -161,7 +161,7 @@ fn capabilities() -> Value {
     })
 }
 
-fn codex_provider() -> Value {
+pub(crate) fn codex_provider() -> Value {
     json!({
         "instanceId": "codex",
         "driver": "codex",
@@ -274,6 +274,12 @@ pub(crate) struct World {
 }
 
 impl World {
+    pub(crate) async fn with_providers(providers: Vec<Value>) -> Self {
+        let mut world = Self::new().await;
+        world.service.providers = Arc::new(Providers(Mutex::new(providers)));
+        world
+    }
+
     pub(crate) async fn new() -> Self {
         let clock = Arc::new(RuntimeClock(Arc::new(|| AT_MS)));
         let stores =
@@ -324,6 +330,7 @@ impl World {
             settings: host,
             hosts: Arc::clone(&runtime.stores.change_request_hosts),
             now_ms: Arc::new(|| AT_MS),
+            shell_reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         };
         Self { runtime, service }
     }
@@ -434,9 +441,11 @@ async fn resolved(world: &World, providers: &[Value], target: Value) -> Result<V
     let target = inputs::target(&target).unwrap();
     let input = ResolveTarget {
         parent_thread: &parent,
+        project_id: None,
         target: Some(&target),
         providers,
         skip_project_enablement_filter: false,
+        skip_advertised_model_check: false,
     };
     let resolved = world.service.resolve_target(input).await;
     resolved.map(|resolved| resolved.model_selection)
@@ -603,6 +612,45 @@ async fn a_thread_list_filters_pages_and_names_its_project() {
 }
 
 #[tokio::test]
+async fn a_status_filtered_list_builds_only_the_page_shells() {
+    let world = World::new().await;
+    for index in 0..15 {
+        world
+            .thread(
+                &format!("idle-{index}"),
+                &format!("Idle {index}"),
+                "full-access",
+            )
+            .await;
+    }
+    world
+        .service
+        .shell_reads
+        .store(0, std::sync::atomic::Ordering::Relaxed);
+    let input = ThreadListInput::decode(&arguments(json!({
+        "allProjects": true,
+        "statuses": ["idle"],
+        "limit": 5,
+    })))
+    .unwrap();
+    let page = world
+        .service
+        .list_threads(&scope(None), input)
+        .await
+        .unwrap();
+    assert_eq!(page["total"], 15);
+    assert_eq!(page["threads"].as_array().unwrap().len(), 5);
+    assert_eq!(page["nextCursor"], 5);
+    assert_eq!(
+        world
+            .service
+            .shell_reads
+            .load(std::sync::atomic::Ordering::Relaxed),
+        5
+    );
+}
+
+#[tokio::test]
 async fn an_id_that_names_no_thread_is_answered_with_the_one_meant() {
     let world = World::new().await;
     world.thread("mcp:abc", "Made", "full-access").await;
@@ -717,6 +765,39 @@ async fn a_send_is_checked_before_it_writes() {
         .await
         .unwrap();
     assert_eq!(again["runId"], sent["runId"]);
+}
+
+#[tokio::test]
+async fn a_send_refuses_a_different_message_under_a_used_client_request_id() {
+    let world = World::new().await;
+    world.thread("other", "Other", "full-access").await;
+    let outside = outside_client();
+    let send = |message: &str| ThreadSendInput {
+        thread_id: "other".to_owned(),
+        message: message.to_owned(),
+        client_request_id: Some("k1".to_owned()),
+        ..ThreadSendInput::default()
+    };
+    let first = world
+        .service
+        .send_to_thread(&outside, send("Message A"))
+        .await
+        .unwrap();
+    let retry = world
+        .service
+        .send_to_thread(&outside, send("Message A"))
+        .await
+        .unwrap();
+    assert_eq!(retry["runId"], first["runId"]);
+    assert_eq!(retry["messageId"], first["messageId"]);
+
+    let reused = world
+        .service
+        .send_to_thread(&outside, send("Message B"))
+        .await;
+    let (code, detail) = failed(reused);
+    assert_eq!(code, "invalid_request");
+    assert!(detail.contains("already used for a different message"));
 }
 
 #[tokio::test]

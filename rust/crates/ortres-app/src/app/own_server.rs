@@ -6,7 +6,7 @@ use gpui_kit::*;
 use ortres_client::connection::ConnectionStatus;
 use tokio::sync::Notify;
 
-use super::local_server::{LocalServer, Plan, Status};
+use super::local_server::{Exposure, LocalServer, Plan, Status};
 use super::update_offer;
 use crate::live::{self, Live, PreferencesError};
 
@@ -53,8 +53,28 @@ pub fn is_off_and_alone(cx: &App) -> bool {
             .is_none_or(|live| live.saved().is_empty() && live.environments().is_empty())
 }
 
+/// Why the app's server does not run as the user asked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// What was being changed; `None` for the choice read at start.
+    pub change: Option<Change>,
+    pub reason: SharedString,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Network,
+    ServeOn,
+    ServeOff,
+}
+
 pub struct OwnServer {
     plan: Plan,
+    /// What the running server was asked for.
+    exposure: Exposure,
+    /// What to go back to until a server runs with `exposure`.
+    pending: Option<(Option<Change>, Exposure)>,
+    refusal: Option<Refusal>,
     server: Option<LocalServer>,
     status: Status,
     /// The address and token the app is connected with.
@@ -66,13 +86,18 @@ impl Global for OwnServer {}
 
 /// What stands where the screens would be, while there is no server to show.
 pub enum Waiting {
-    Starting(SharedString),
+    Starting,
     Failed(SharedString),
 }
 
-fn launch(plan: &Plan, changed: &Arc<Notify>) -> (Option<LocalServer>, Status) {
+fn launch(
+    plan: &Plan,
+    exposure: Exposure,
+    fallback: Option<Exposure>,
+    changed: &Arc<Notify>,
+) -> (Option<LocalServer>, Status) {
     let notify = Arc::clone(changed);
-    match LocalServer::start(plan, move || notify.notify_one()) {
+    match LocalServer::start(plan, exposure, fallback, move || notify.notify_one()) {
         Ok(server) => (Some(server), Status::Starting),
         Err(error) => (None, Status::Failed(error.to_string())),
     }
@@ -86,9 +111,18 @@ pub fn start(plan: Plan, cx: &mut App) {
         return;
     }
     let changed = Arc::new(Notify::new());
-    let (server, status) = launch(&plan, &changed);
+    // Read before the server starts; without the choice it serves this computer only.
+    let exposure = Live::get(cx).map_or_else(Exposure::default, |live| {
+        Exposure::saved(live.preferences().values())
+    });
+    let local = Exposure::default();
+    let fallback = (exposure != local).then_some(local);
+    let (server, status) = launch(&plan, exposure, fallback, &changed);
     cx.set_global(OwnServer {
         plan,
+        exposure,
+        pending: fallback.map(|previous| (None, previous)),
+        refusal: None,
         server,
         status,
         session: None,
@@ -113,14 +147,29 @@ pub fn start(plan: Plan, cx: &mut App) {
 
 fn refresh(cx: &mut App) {
     cx.update_global::<OwnServer, _>(|own, cx| {
-        let Some(status) = own.server.as_ref().map(LocalServer::status) else {
+        let Some(server) = &own.server else {
             return;
         };
+        let (status, fell_back) = (server.status(), server.take_fallback());
         own.status = status;
+        if let Some(reason) = fell_back
+            && let Some((change, previous)) = own.pending.take()
+        {
+            own.exposure = previous;
+            own.refusal = Some(Refusal {
+                change,
+                reason: reason.into(),
+            });
+            // A choice read at start stays saved: what refuses it may go away.
+            if change.is_some() {
+                save(previous, cx);
+            }
+        }
         let Status::Ready { address, token } = &own.status else {
             return;
         };
         let session = Some((address.clone(), token.clone()));
+        own.pending = None;
         if own.session == session {
             return;
         }
@@ -149,21 +198,68 @@ fn renew(cx: &mut App) {
 /// `None` without a server of its own, or once it is ready.
 pub fn waiting(cx: &App) -> Option<Waiting> {
     match &cx.try_global::<OwnServer>()?.status {
-        Status::Starting => Some(Waiting::Starting(STARTING.into())),
-        Status::Progress(message) => Some(Waiting::Starting(message.clone().into())),
+        Status::Starting | Status::Progress(_) => Some(Waiting::Starting),
         Status::Failed(reason) => Some(Waiting::Failed(reason.clone().into())),
         Status::Ready { .. } => None,
     }
 }
 
+fn save(exposure: Exposure, cx: &mut App) {
+    if let Err(error) = live::save_preferences(cx, &exposure.preferences()) {
+        eprintln!("{error}");
+    }
+}
+
+/// What the app's own server was started with; `None` without a server of its own.
+pub fn exposure(cx: &App) -> Option<Exposure> {
+    Some(cx.try_global::<OwnServer>()?.exposure)
+}
+
+pub fn refusal(cx: &App) -> Option<Refusal> {
+    cx.try_global::<OwnServer>()?.refusal.clone()
+}
+
+pub fn clear_refusal(cx: &mut App) {
+    if cx.has_global::<OwnServer>() {
+        cx.update_global::<OwnServer, _>(|own, _| own.refusal = None);
+    }
+}
+
+/// Keeps the choice and starts the server again with it, which interrupts what runs. A server
+/// that does not start with it goes back to what it had, unless that lets more in.
+pub fn set_exposure(
+    exposure: Exposure,
+    change: Change,
+    cx: &mut App,
+) -> Result<(), PreferencesError> {
+    live::save_preferences(cx, &exposure.preferences())?;
+    if !cx.has_global::<OwnServer>() {
+        return Ok(());
+    }
+    cx.update_global::<OwnServer, _>(|own, _| {
+        let fallback = exposure.fallback(own.exposure);
+        own.exposure = exposure;
+        own.pending = fallback.map(|previous| (Some(change), previous));
+        own.refusal = None;
+        relaunch(own, fallback);
+    });
+    cx.refresh_windows();
+    Ok(())
+}
+
+fn relaunch(own: &mut OwnServer, fallback: Option<Exposure>) {
+    let old = own.server.take();
+    // Stopping the old keeper can take seconds; the new one waits for the data folder.
+    std::thread::spawn(move || drop(old));
+    (own.server, own.status) = launch(&own.plan, own.exposure, fallback, &own.changed);
+    own.session = None;
+}
+
 /// Starts the server once more.
 pub fn retry(cx: &mut App) {
     cx.update_global::<OwnServer, _>(|own, _| {
-        let old = own.server.take();
-        // Stopping the old keeper can take seconds; the new one waits for the data folder.
-        std::thread::spawn(move || drop(old));
-        (own.server, own.status) = launch(&own.plan, &own.changed);
-        own.session = None;
+        let fallback = own.pending.map(|(_, previous)| previous);
+        relaunch(own, fallback);
     });
 }
 
@@ -203,6 +299,9 @@ mod tests {
                     programs,
                     home: Home::new(None, &folder).unwrap(),
                 },
+                exposure: Exposure::default(),
+                pending: None,
+                refusal: None,
                 server: None,
                 status: Status::Starting,
                 session: None,
@@ -213,7 +312,7 @@ mod tests {
         cx.executor().advance_clock(Duration::from_secs(5));
         cx.run_until_parked();
         cx.update(|cx| {
-            assert!(matches!(waiting(cx), Some(Waiting::Starting(_))));
+            assert!(matches!(waiting(cx), Some(Waiting::Starting)));
             assert!(welcome::recovery(&Theme::dark(), cx).is_none());
             cx.update_global::<OwnServer, _>(|own, _| {
                 own.status = Status::Ready {

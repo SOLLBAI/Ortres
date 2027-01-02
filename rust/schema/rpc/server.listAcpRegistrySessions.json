@@ -14,7 +14,7 @@
         },
         "cursor": {
           "type": "string",
-          "maxLength": 2048
+          "maxLength": 65536
         }
       },
       "required": [
@@ -106,6 +106,10 @@
               "type": "null"
             }
           ]
+        },
+        "longNextCursor": {
+          "type": "string",
+          "maxLength": 65536
         },
         "canLoad": {
           "type": "boolean"

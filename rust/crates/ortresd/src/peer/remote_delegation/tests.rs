@@ -308,7 +308,9 @@ async fn a_task_there_inherits_the_model_and_completes_here_with_its_reply() {
     assert_eq!(launch["message"], "Review it.");
     assert_eq!(launch["modelSelection"]["model"], "m1");
     assert_eq!(launch["modelSelection"]["options"][0]["value"], "high");
-    assert_eq!(launch.get("runtimeMode"), None);
+    // The parent is full-access; the link's auto access caps the child.
+    assert_eq!(launch["runtimeMode"], "auto");
+    assert_eq!(launch["interactionMode"], "default");
     assert_eq!(
         launch["delegatedFrom"],
         json!({ "environmentId": HERE, "threadId": PARENT, "title": "Parent" })
@@ -322,6 +324,24 @@ async fn a_task_there_inherits_the_model_and_completes_here_with_its_reply() {
     assert_eq!(request["remoteChild"]["label"], "Box");
     assert_eq!(request["remoteChild"]["runId"], "r1");
     assert_eq!(threads.commands("complete")[0]["stoppedThere"], "ran-out");
+}
+
+#[tokio::test]
+async fn a_task_there_inherits_a_full_access_thread_when_the_link_allows_it() {
+    let peer = peer(usual);
+    peer.links.resolved.lock().unwrap().link.access = "full-access".to_owned();
+    let threads = Threads::new(Vec::new());
+    let running = run(&peer, &threads);
+    let task_id = delegate(&running, review(), McpTarget::default()).await;
+    assert_eq!(task_id.unwrap(), TASK);
+
+    let calls = peer.calls();
+    let (_, launch) = calls
+        .iter()
+        .find(|call| call.0 == "t3_thread_launch")
+        .unwrap();
+    assert_eq!(launch["runtimeMode"], "full-access");
+    assert_eq!(launch["interactionMode"], "default");
 }
 
 #[tokio::test]

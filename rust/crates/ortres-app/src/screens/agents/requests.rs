@@ -488,6 +488,8 @@ mod tests {
             allow_custom_answer: None,
             initial_answer: None,
             required: None,
+            min_selections: None,
+            max_selections: None,
         };
         let picked = ["a".to_owned(), "b".to_owned()];
         assert_eq!(question_answer(&question, &[], "  "), None);

@@ -13,7 +13,7 @@
 //! A request handed back after git wrote would run the write twice, so everything
 //! that sends one to Node is decided before the first write: the payload (only
 //! what `VcsCreateRefInput` / `VcsInitInput` keep as is) and the lease below. After the lease is held, only an executor that ran nothing
-//! (`GitFailure::HandBack`) hands back, and for `git init`, which rewrites nothing
+//! (`GitFailure::Deferred`) hands back, and for `git init`, which rewrites nothing
 //! when run again, one that did not start.
 //!
 //! # Locks
@@ -59,7 +59,7 @@ use crate::git_execute::GitFailure;
 use crate::git_pull_run::StatusFetchClaim;
 use crate::git_worktree_run::{ConfigLock, CreateWorktreeInput, CreateWorktreeOptions};
 use crate::list_refs::trim_ascii;
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::owned_tables::OwnedTables;
 use crate::vcs_branch::VcsState;
@@ -487,28 +487,28 @@ pub(crate) async fn share_branch_base(node: &NodeCalls, cwd: &str, branch: &str)
 }
 
 fn lease_refused() -> Failure {
-    hand_back_because(HandBack::Lease)
+    hand_back_because(Deferred::Lease)
 }
 
 fn not_given(why: NotGiven) -> Failure {
     match why {
-        NotGiven::Busy => hand_back_because(HandBack::Busy),
+        NotGiven::Busy => hand_back_because(Deferred::Busy),
         NotGiven::Refused => lease_refused(),
     }
 }
 
 fn unsupported() -> Failure {
-    hand_back_because(HandBack::Unsupported)
+    hand_back_because(Deferred::Unsupported)
 }
 
 fn gate() -> Failure {
-    hand_back_because(HandBack::Gate)
+    hand_back_because(Deferred::Gate)
 }
 
 pub(crate) fn failure(error: GitFailure) -> Failure {
     match error {
         GitFailure::Error(error) => Failure::Fail(error),
-        GitFailure::HandBack => hand_back_because(HandBack::Unsupported),
+        GitFailure::Deferred => hand_back_because(Deferred::Unsupported),
     }
 }
 
@@ -566,7 +566,7 @@ impl WasBusy {
 
     fn failure(&self, error: GitFailure) -> Failure {
         match error {
-            GitFailure::HandBack if self.0.load(Ordering::Relaxed) => not_given(NotGiven::Busy),
+            GitFailure::Deferred if self.0.load(Ordering::Relaxed) => not_given(NotGiven::Busy),
             error => failure(error),
         }
     }
@@ -645,7 +645,7 @@ pub async fn create_worktree(
     let plan = node
         .call(CREATE_WORKTREE_PLAN, payload.clone(), ACQUIRE_TIMEOUT)
         .await
-        .map_err(|_| hand_back_because(HandBack::NodeCall))?;
+        .map_err(|_| hand_back_because(Deferred::NodeCall))?;
     // Null: a task folder is made for the request.
     if plan.is_null() {
         let input = ProjectFolderWorktree::read(payload).ok_or_else(gate)?;
@@ -715,7 +715,7 @@ pub async fn remove_worktree(
             ACQUIRE_TIMEOUT,
         )
         .await
-        .map_err(|_| hand_back_because(HandBack::NodeCall))?;
+        .map_err(|_| hand_back_because(Deferred::NodeCall))?;
     match plan.get("taskFolder") {
         Some(Value::Bool(false)) => {}
         Some(Value::Bool(true)) => {
@@ -1486,7 +1486,7 @@ mod tests {
             };
             if name.ends_with(".notRepo") {
                 // Node gives no lease outside a repository, and answers itself.
-                assert_eq!(answer, Err(hand_back_because(HandBack::Lease)), "{name}");
+                assert_eq!(answer, Err(hand_back_because(Deferred::Lease)), "{name}");
                 continue;
             }
             let recorded_path = case["exit"]["ok"]["worktree"]["path"].as_str();
@@ -1501,8 +1501,8 @@ mod tests {
                 names.insert(place, (recorded.to_owned(), path.to_owned()));
             }
             let expected = match case["exit"].get("err") {
-                // Recorded on macOS. On Windows Node looks for changes itself before Git does.
-                Some(_) if cfg!(windows) && name == "worktree.remove.dirty" => {
+                // Recorded on macOS, where Node let Git look for changes before removing.
+                Some(_) if name == "worktree.remove.dirty" => {
                     let path = payload["path"].as_str().expect("path");
                     Err(json!({
                         "_tag": "GitCommandError",
@@ -1597,12 +1597,12 @@ mod tests {
         let state = state();
         assert_eq!(
             create_worktree(&state, "git", &create).await,
-            Err(hand_back_because(HandBack::NodeCall))
+            Err(hand_back_because(Deferred::NodeCall))
         );
         let remove = json!({ "cwd": cwd, "path": dir.path().join("wt").to_string_lossy() });
         assert_eq!(
             remove_worktree(&state, "git", &remove).await,
-            Err(hand_back_because(HandBack::NodeCall))
+            Err(hand_back_because(Deferred::NodeCall))
         );
 
         // Node finds a task folder, whose table is not ortresd's here.
@@ -1613,7 +1613,7 @@ mod tests {
         );
         assert_eq!(
             create_worktree(&state, "git", &create).await,
-            Err(hand_back_because(HandBack::Db))
+            Err(hand_back_because(Deferred::Db))
         );
         assert_eq!(git_output(&r1, &["branch", "--list", "tf"]), "");
         assert!(!worktrees.exists());
@@ -1634,7 +1634,7 @@ mod tests {
         let remove = json!({ "cwd": cwd, "path": path.to_string_lossy() });
         assert_eq!(
             remove_worktree(&state, "git", &remove).await,
-            Err(hand_back_because(HandBack::Db))
+            Err(hand_back_because(Deferred::Db))
         );
         assert!(path.join("a.txt").exists());
         let log = node.log.lock().unwrap().clone();
@@ -2227,10 +2227,10 @@ mod tests {
             // Not a repository: Node's lease refuses, so Node answers all but a pull.
             let not_repo = name.ends_with("notRepo") || name.ends_with("NotRepo");
             if not_repo && case["method"] != "vcs.pull" {
-                let Err(Failure::Die(defect)) = answer else {
-                    panic!("{name}: expected a hand-back");
+                let Err(Failure::Fail(error)) = answer else {
+                    panic!("{name}: expected a typed error");
                 };
-                assert_eq!(defect["_tag"], "OrtresdDefer", "{name}");
+                assert_eq!(error["_tag"], "ServerOperationUnsupportedError", "{name}");
                 continue;
             }
             let mut actual = match answer {

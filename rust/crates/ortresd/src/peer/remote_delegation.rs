@@ -24,9 +24,10 @@ use self::follow::terminal_status;
 use self::threads::DelegationThreads;
 use super::peer_forwarding::{Arguments, PeerForwarding, arguments};
 use super::peer_mcp_client::{Sleep, tokio_sleep};
+use crate::auth::pairing_grant_store::AuthMcpClientAccess;
 use crate::managed_settings::RuntimeMode;
 use crate::mcp::delegated_task_modes::{
-    resolve_interaction_mode, resolve_runtime_mode, task_prompt,
+    resolve_interaction_mode, resolve_runtime_mode, runtime_mode_rank, task_prompt,
 };
 use crate::mcp::mcp_invocation_context::{
     McpCapability, McpInvocationScope, McpThreadCaller, McpThreadInvocationScope,
@@ -383,24 +384,34 @@ impl RemoteDelegation {
         if let Some(options) = options {
             model_selection["options"] = options;
         }
-        // Modes asked for are checked against this thread. Omitted ones are left to the other
-        // side, which inherits this thread's modes capped by the link's access, so a narrower link
-        // still takes the task.
-        let (mut runtime_mode, mut interaction_mode) = (None, None);
-        if input.runtime_mode.is_some() || input.interaction_mode.is_some() {
-            let Some((runtime, interaction)) = modes_of(&parent.thread) else {
-                return Err(failure(
-                    "orchestration_error",
-                    "The calling thread has modes this server cannot read.",
-                ));
-            };
-            if input.runtime_mode.is_some() {
-                runtime_mode = Some(resolve_runtime_mode(runtime, input.runtime_mode, None)?);
-            }
-            if input.interaction_mode.is_some() {
-                let resolved = resolve_interaction_mode(interaction, input.interaction_mode)?;
-                interaction_mode = Some(resolved);
-            }
+        // Send the caller's modes rather than leaving the other side to fall back to its project
+        // defaults. The link's access caps how broad the child may be there.
+        let Some((runtime, interaction)) = modes_of(&parent.thread) else {
+            return Err(failure(
+                "orchestration_error",
+                "The calling thread has modes this server cannot read.",
+            ));
+        };
+        let mut runtime_mode = resolve_runtime_mode(runtime, input.runtime_mode, None)?;
+        let interaction_mode = resolve_interaction_mode(interaction, input.interaction_mode)?;
+        let link_access = self
+            .forwarding
+            .link(environment_id)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|link| AuthMcpClientAccess::parse(&link.access));
+        let ceiling = match link_access {
+            Some(AuthMcpClientAccess::ApprovalRequired) => Some(RuntimeMode::ApprovalRequired),
+            Some(AuthMcpClientAccess::AutoAcceptEdits) => Some(RuntimeMode::AutoAcceptEdits),
+            Some(AuthMcpClientAccess::Auto) => Some(RuntimeMode::Auto),
+            Some(AuthMcpClientAccess::FullAccess) => Some(RuntimeMode::FullAccess),
+            Some(AuthMcpClientAccess::ReadOnly) | None => None,
+        };
+        if let Some(ceiling) = ceiling
+            && runtime_mode_rank(runtime_mode) > runtime_mode_rank(ceiling)
+        {
+            runtime_mode = ceiling;
         }
         let project_id = self
             .resolve_remote_project(
@@ -414,8 +425,8 @@ impl RemoteDelegation {
             run_id,
             node_id,
             model_selection,
-            runtime_mode,
-            interaction_mode,
+            runtime_mode: Some(runtime_mode),
+            interaction_mode: Some(interaction_mode),
             project_id,
             parent,
         })

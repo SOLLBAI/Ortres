@@ -33,6 +33,31 @@ const SKILL_MENTION_SOURCE =
     .source;
 const SKILL_TOKEN_REGEX = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s)`, "gu");
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
+const SCRIPT_PUNCTUATION = /(?=[　-〿＀-￯،؛؟۔])[\p{P}\p{S}]/u;
+const MENTION_TRAILING_CHARS = ".,!?;:…’”»›";
+const MENTION_TRAILING_PUNCTUATION_REGEX = new RegExp(
+  `[${MENTION_TRAILING_CHARS}]|${SCRIPT_PUNCTUATION.source}`,
+  "u",
+);
+
+function stripTrailingMentionPunctuation(path: string): string {
+  let end = path.length;
+  const extraCloseParens = { ")": 0, "）": 0 };
+  for (const char of path) {
+    if (char === ")" || char === "）") extraCloseParens[char] += 1;
+    else if (char === "(") extraCloseParens[")"] -= 1;
+    else if (char === "（") extraCloseParens["）"] -= 1;
+  }
+  while (end > 0) {
+    const char = path[end - 1] ?? "";
+    if (char === ")" || char === "）") {
+      if (extraCloseParens[char] <= 0) break;
+      extraCloseParens[char] -= 1;
+    } else if (char === "（" || !MENTION_TRAILING_PUNCTUATION_REGEX.test(char)) break;
+    end -= 1;
+  }
+  return path.slice(0, end);
+}
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;
 const FILE_LINK_TOKEN_REGEX = new RegExp(
@@ -79,7 +104,11 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     const fullMatch = match[0];
     const prefix = match[1] ?? "";
     const quotedPath = match[2];
-    const path = quotedPath !== undefined ? quotedPath.replace(/\\(.)/g, "$1") : (match[3] ?? "");
+    const rawPath = match[3] ?? "";
+    const path =
+      quotedPath !== undefined
+        ? quotedPath.replace(/\\(.)/g, "$1")
+        : stripTrailingMentionPunctuation(rawPath);
     if (
       !path ||
       (quotedPath === undefined &&
@@ -88,7 +117,8 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
       continue;
     }
     const start = (match.index ?? 0) + prefix.length;
-    const end = start + fullMatch.length - prefix.length;
+    const trimmed = quotedPath === undefined ? rawPath.length - path.length : 0;
+    const end = start + fullMatch.length - prefix.length - trimmed;
     matches.push({
       type: "mention",
       value: path,

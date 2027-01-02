@@ -9,7 +9,7 @@ use crate::server_pull_request_provider::{
     PullRequestActor, PullRequestComment, PullRequestCommit, PullRequestReviewThread,
     PullRequestThreadComment, provider_diff_file_contents::PullRequestReviewerCandidate,
 };
-use crate::server_pull_request_utils::{to_iso_utc, trim_optional_string};
+use crate::server_pull_request_utils::{is_commit_sha, to_iso_utc, trim_optional_string};
 use ortres_shared::js_text::locale_compare;
 
 use super::{RawPage, RawUser};
@@ -78,12 +78,18 @@ struct RawCommit {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+struct RawStatusCommit {
+    hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 struct RawStatus {
     key: Option<String>,
     name: Option<String>,
     state: Option<String>,
     description: Option<String>,
     url: Option<String>,
+    commit: Option<RawStatusCommit>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -443,11 +449,20 @@ pub fn decode_statuses_json(raw: &str) -> Result<(Vec<PullRequestCheck>, Option<
         let Some(name) = name else {
             continue;
         };
+        let commit = trim_optional_string(
+            status
+                .commit
+                .as_ref()
+                .and_then(|commit| commit.hash.as_deref()),
+        )
+        .filter(|commit| is_commit_sha(commit));
         let check = PullRequestCheck {
             name,
             status: to_build_status(status.state.as_deref()),
             description: trim_optional_string(status.description.as_deref()),
             url: trim_optional_string(status.url.as_deref()),
+            // Anyone who can post a status chooses its url, but Bitbucket states the commit it is on.
+            native_id: commit,
         };
         let workflow_name = trim_optional_string(status.key.as_deref());
         entries.push((check, workflow_name, None, None));
@@ -792,6 +807,7 @@ mod tests {
             "state": "SUCCESSFUL",
             "description": "",
             "url": "https://bitbucket.org/acme/web/pipelines/results/8126",
+            "commit": { "hash": "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93" },
         })]))
         .unwrap();
 
@@ -802,6 +818,7 @@ mod tests {
                 status: "success".to_string(),
                 description: None,
                 url: Some("https://bitbucket.org/acme/web/pipelines/results/8126".to_string()),
+                native_id: Some("9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93".to_string()),
             }]
         );
         assert_eq!(next, None);

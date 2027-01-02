@@ -10,11 +10,13 @@ use ortres_client::connection::{RpcError, RpcStream};
 use ortres_client::store::{OlderSettled, Row, ShellSnapshot};
 use serde_json::{Value, json};
 
-use super::actions::{encode, has_local_changes, orphaned_worktree, worktree_name};
-use super::commands::{Op, top_of_pinned_order_key};
+use super::actions::{
+    encode, has_local_changes, may_remove_worktree, orphaned_worktree, worktree_name,
+};
+use super::commands::{Op, can_reorder, plan_reorder, top_of_pinned_order_key};
 use super::list::{self, Dot, Entry, Settings, View, build, instance_name};
 use super::menu::{Pick, ThreadMenu, thread_entries};
-use super::model::Status;
+use super::model::{Section, Status};
 use super::*;
 use crate::data::{Data, EnvironmentTransport};
 use crate::live::commands::from_local;
@@ -73,6 +75,7 @@ fn outline(snapshot: &ShellSnapshot, settings: &Settings, view: &View<'_>) -> Ve
         .iter()
         .map(|entry| match entry {
             Entry::Project { title, .. } => format!("# {title}"),
+            Entry::Group { name, count, .. } => format!("g {name} {count}"),
             Entry::Snoozed { count, .. } => format!("z {count}"),
             Entry::Older { count, .. } => format!("+ {count}"),
             Entry::Shelf { shelf, count, .. } => format!("{shelf:?} {count}"),
@@ -87,6 +90,55 @@ fn outline(snapshot: &ShellSnapshot, settings: &Settings, view: &View<'_>) -> Ve
 
 fn status(changes: Value) -> Status {
     model::row_status(&thread("t", "p", changes), None)
+}
+
+#[test]
+fn orders_grouped_threads_together_at_the_first_member() {
+    let snapshot = snapshot(
+        vec![project("p", "App", json!({}))],
+        vec![
+            thread(
+                "a",
+                "p",
+                json!({ "latestUserMessageAt": "2026-12-22T11:04:00.000Z" }),
+            ),
+            thread(
+                "b",
+                "p",
+                json!({
+                    "latestUserMessageAt": "2026-12-22T11:03:00.000Z",
+                    "group": { "id": "release", "name": "Release" },
+                }),
+            ),
+            thread(
+                "c",
+                "p",
+                json!({ "latestUserMessageAt": "2026-12-22T11:02:00.000Z" }),
+            ),
+            thread(
+                "d",
+                "p",
+                json!({
+                    "latestUserMessageAt": "2026-12-22T11:01:00.000Z",
+                    "group": { "id": "release", "name": "Release" },
+                }),
+            ),
+        ],
+    );
+    let view = View::default();
+    assert_eq!(
+        outline(&snapshot, &loaded(), &view),
+        ["# App", "  - a", "g Release 2", "  - b", "  - d", "  - c"]
+    );
+    let collapsed: HashSet<String> = ["group:release".to_owned()].into_iter().collect();
+    let view = View {
+        collapsed: Some(&collapsed),
+        ..View::default()
+    };
+    assert_eq!(
+        outline(&snapshot, &loaded(), &view),
+        ["# App", "  - a", "g Release 2", "  - c"]
+    );
 }
 
 #[test]
@@ -465,6 +517,12 @@ fn a_raised_hand_wakes_a_snoozed_thread() {
         |at: &str| json!({ "pendingRuntimeRequest": { "kind": "user_input", "createdAt": at } });
     assert!(sleeping(question("2026-12-21T00:00:00.000Z")));
     assert!(!sleeping(question("2026-12-22T01:00:00.000Z")));
+    let indefinite = thread(
+        "t",
+        "p",
+        json!({ "snoozedIndefinitely": true, "snoozedAt": "2026-12-22T00:00:00.000Z" }),
+    );
+    assert!(model::snoozed_until(&indefinite, None, NOW).is_some());
 }
 
 #[test]
@@ -485,6 +543,20 @@ fn payloads_match_the_web_commands() {
         Op::Unpin.payload("t"),
         json!({ "type": "thread.unpin", "threadId": "t" })
     );
+    assert_eq!(
+        Op::ReorderPin {
+            order_key: "m".to_owned(),
+        }
+        .payload("t"),
+        json!({ "type": "thread.pin.reorder", "threadId": "t", "orderKey": "m" })
+    );
+    assert_eq!(
+        Op::ReorderActive {
+            order_key: "m".to_owned(),
+        }
+        .payload("t"),
+        json!({ "type": "thread.active.reorder", "threadId": "t", "orderKey": "m" })
+    );
     assert_eq!(Op::Archive.payload("t")["type"], "thread.archive");
     let rename = Op::Rename {
         title: "New".to_owned(),
@@ -493,6 +565,31 @@ fn payloads_match_the_web_commands() {
         rename.payload("t"),
         json!({ "type": "thread.metadata.update", "threadId": "t", "title": "New" })
     );
+}
+
+#[test]
+fn a_drop_between_two_rows_gets_a_key_between_them() {
+    let ordered: Vec<String> = ["a", "b", "c"].map(str::to_owned).to_vec();
+    let keys = [
+        ("a".to_owned(), Some("f".to_owned())),
+        ("b".to_owned(), Some("t".to_owned())),
+        ("c".to_owned(), Some("z".to_owned())),
+    ];
+    let assignments = plan_reorder(&ordered, &keys, "c", "b");
+    assert_eq!(assignments.len(), 1);
+    assert_eq!(assignments[0].id, "c");
+    assert!(assignments[0].order_key.as_str() > "f");
+    assert!(assignments[0].order_key.as_str() < "t");
+
+    // Search shows matches in rank order; folders' Active rows and the Working shelf are time-ordered.
+    assert!(!can_reorder(Section::Pinned, true, true, false));
+    assert!(!can_reorder(Section::Active, true, true, false));
+    assert!(can_reorder(Section::Pinned, false, true, false));
+    assert!(can_reorder(Section::Pinned, false, false, false));
+    assert!(can_reorder(Section::Active, false, true, false));
+    assert!(!can_reorder(Section::Active, false, false, false));
+    assert!(!can_reorder(Section::Active, false, true, true));
+    assert!(!can_reorder(Section::Settled, false, true, false));
 }
 
 fn with_older(mut snapshot: ShellSnapshot, counts: &[(&str, u64)]) -> ShellSnapshot {
@@ -610,13 +707,17 @@ fn snooze_presets_follow_the_web_menu() {
             pair("This evening", "18:00"),
             pair("Tomorrow", "09:00"),
             pair("Next week", "Mon 09:00"),
+            pair("Until I wake it", ""),
         ]
     );
     let saved = json!({ "settings": { "snoozePresets": [
         { "kind": "after", "minutes": 90 },
         { "kind": "at", "day": "today", "time": "09:00" },
     ] } });
-    assert_eq!(menu(Some(&saved)), [pair("In 90 minutes", "13:30")]);
+    assert_eq!(
+        menu(Some(&saved)),
+        [pair("In 90 minutes", "13:30"), pair("Until I wake it", "")]
+    );
 }
 
 #[test]
@@ -662,10 +763,12 @@ fn the_thread_menu_keeps_the_web_order() {
             "Settle thread",
             "Snooze",
             "Rename thread",
+            "Open in new window",
             "Regenerate title",
             "Mark unread",
             "Filter by App",
             "Auto-settle behavior",
+            "Group",
             "Copy",
             "Project settings",
             "Archive thread",
@@ -714,6 +817,32 @@ fn a_worktree_goes_only_with_its_last_thread() {
         "fatal: '/wt/two' contains modified or untracked files, use --force to delete it"
     ));
     assert_eq!(encode("feat/a b"), "feat%2Fa%20b");
+}
+
+#[test]
+fn a_worktree_made_by_hand_is_not_offered_for_removal() {
+    let going = HashSet::from(["a".to_owned()]);
+    // The server says whether Ortres manages the worktree and who else uses it.
+    assert!(!may_remove_worktree(
+        &json!({ "threadIds": ["a"], "managed": false }),
+        "a",
+        &going
+    ));
+    assert!(!may_remove_worktree(
+        &json!({ "threadIds": ["a"] }),
+        "a",
+        &going
+    ));
+    assert!(may_remove_worktree(
+        &json!({ "threadIds": ["a"], "managed": true }),
+        "a",
+        &going
+    ));
+    assert!(!may_remove_worktree(
+        &json!({ "threadIds": ["a", "b"], "managed": true }),
+        "a",
+        &going
+    ));
 }
 
 struct Recorded {
@@ -800,6 +929,30 @@ fn picking_from_the_menu_reaches_the_server_and_can_be_taken_back(cx: &mut TestA
         .collect();
     assert_eq!(types, ["thread.settle", "thread.unsettle"]);
     assert!(calls.iter().all(|(_, it)| it["commandId"].is_string()));
+}
+
+#[gpui_kit::test]
+fn discarding_a_draft_from_the_sidebar_can_be_undone(cx: &mut TestAppContext) {
+    let (_, view, cx) = open(cx);
+    let composer = cx.update(|window, cx| {
+        let composer = crate::screens::thread::composer::recorded::composer(None, window, cx);
+        crate::screens::thread::composer::state::hold(&composer, window, cx);
+        crate::screens::thread::composer::recorded::write(&composer, "half a thought", window, cx);
+        composer
+    });
+    view.update_in(cx, |view, window, cx| {
+        view.discard_draft("", "", window, cx);
+        assert_eq!(view.undo.as_ref().unwrap().word, super::strings::DISCARDED);
+        view.take_back(window.window_handle(), cx);
+    });
+    cx.run_until_parked();
+    composer.read_with(cx, |composer, cx| {
+        let draft = composer
+            .drafts
+            .get(&crate::screens::thread::composer::state::BoxId::Thread)
+            .unwrap();
+        assert_eq!(draft.text(cx), "half a thought");
+    });
 }
 
 #[test]

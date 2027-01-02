@@ -221,6 +221,32 @@ pub struct CodexCyberAccess {
     pub default_program: Option<String>,
 }
 
+/// `codexReasoningEffort`: the selected effort, else the model catalog default, else the built-in
+/// override. A custom model has no default effort.
+pub fn codex_reasoning_effort(
+    models: &[ServerProviderModel],
+    model_selection: &ModelSelection,
+) -> Option<String> {
+    get_model_selection_string_option_value(Some(model_selection), "reasoningEffort")
+        .or_else(|| {
+            let capabilities = models
+                .iter()
+                .find(|candidate| candidate.slug == model_selection.model)?
+                .capabilities
+                .as_ref()?;
+            let descriptor = capabilities["optionDescriptors"]
+                .as_array()?
+                .iter()
+                .find(|candidate| candidate["id"] == "reasoningEffort")?;
+            (descriptor["type"] == "select")
+                .then(|| descriptor["currentValue"].as_str().map(str::to_owned))
+                .flatten()
+        })
+        .or_else(|| {
+            codex_default_reasoning_effort_override(&model_selection.model).map(str::to_owned)
+        })
+}
+
 /// `codexCyberAccess`.
 pub(super) fn codex_cyber_access(
     models: &[ServerProviderModel],
@@ -247,6 +273,8 @@ pub struct CodexTurnStartInput<'a> {
     pub codex_input: &'a [Value],
     pub runtime_policy: &'a ProviderAdapterV2RuntimePolicy,
     pub model_selection: &'a ModelSelection,
+    /// The published models, for the selected model's default reasoning effort.
+    pub models: &'a [ServerProviderModel],
     /// `hasT3Mcp`, with the tools that server offers.
     pub t3_mcp: Option<T3CodeToolAvailability>,
     /// ChatGPT token sharing does not accept service tiers.
@@ -381,8 +409,9 @@ pub fn build_codex_turn_start_params(
     }
     let model = input.model_selection.model.as_str();
     let option = |id| get_model_selection_string_option_value(Some(input.model_selection), id);
-    let effort = option("reasoningEffort")
-        .or_else(|| codex_default_reasoning_effort_override(model).map(str::to_owned));
+    // Without an explicit effort Codex falls back to config.toml, which may name one the model
+    // rejects.
+    let effort = codex_reasoning_effort(input.models, input.model_selection);
     let service_tier = if input.omit_service_tier {
         None
     } else {
@@ -577,6 +606,7 @@ pub(super) struct CodexThreadRuntimeInput<'a> {
     pub stdio_mcp_servers: &'a [String],
     pub library: &'a LibraryMcpSelection,
     pub model_selection: Option<&'a ModelSelection>,
+    pub reasoning_effort: Option<&'a str>,
     pub runtime_policy: Option<&'a ProviderAdapterV2RuntimePolicy>,
 }
 
@@ -596,6 +626,10 @@ pub(super) fn codex_thread_runtime_params(
         "features.concurrent_reasoning_summaries".to_owned(),
         json!(true),
     );
+    // A loaded thread runs at its load effort; a higher turn/start effort is ignored.
+    if let Some(effort) = input.reasoning_effort {
+        set("model_reasoning_effort".to_owned(), json!(effort));
+    }
     // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
     if let Some(thread_id) = input.thread_id {
         set(

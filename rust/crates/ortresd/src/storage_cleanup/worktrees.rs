@@ -1,7 +1,7 @@
 //! `cleanWorktrees`: which worktrees, task folders and scratch folders go, and why the others stay.
 //! Every condition is looked at again under the workspace lease, right before the removal.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -17,21 +17,27 @@ use ortres_shared::server_settings::ServerSettings;
 use serde_json::Value;
 
 use super::git_checks::{
-    branch_changed, cleanup_git, local_changes_reason, real_path, submodule_removal,
+    branch_changed, cleanup_git, exists, local_changes_reason, real_path, submodule_removal,
     worktree_admin_dir, worktree_repository,
 };
 use super::inputs::CleanupProject;
 use super::inputs::{CleanupLease, held};
 use super::leftovers::{note_leftover, remove_recursively};
-use super::measure::{InspectRepositories, measure_worktree, measure_worktree_bounded};
+use super::measure::{
+    InspectRepositories, measure_folders, measure_worktree, measure_worktree_bounded,
+    modified_millis,
+};
 use super::orphans::{OrphanRun, is_linked_worktree};
+use super::rebuildable::{
+    REBUILDABLE_MIN_BYTES, holds_cut_delete, rebuildable_folders, remove_rebuildable_folders,
+};
 use super::service::Cleanup;
 use super::{
     CleanupError, DAY_MS, LimitRecoverySettings, MergedWorktree, Outcome, ReportEntry,
-    SETTLE_SCRIPT_GRACE_MS, TEAM_SESSION_THREAD_TAG, Trigger, any_worktree_policy, inside, millis,
-    path_key, resolve, sentence, storage_cleanup_activity_at, storage_cleanup_pull_request_merged,
-    storage_cleanup_thread_idle, text, worktree_cleanup_enabled, worktree_owner,
-    worktree_settlement_chain,
+    SETTLE_SCRIPT_GRACE_MS, TEAM_SESSION_THREAD_TAG, Trigger, any_worktree_policy, format_names,
+    inside, millis, path_key, resolve, sentence, storage_cleanup_activity_at,
+    storage_cleanup_pull_request_merged, storage_cleanup_thread_idle, text,
+    worktree_cleanup_enabled, worktree_owner, worktree_settlement_chain,
 };
 use crate::git_execute::GitRun;
 use crate::project::managed_project_folders::scratch_folder_root;
@@ -96,6 +102,7 @@ struct Sweep<'a> {
     settings: &'a ServerSettings,
     limits: LimitRecoverySettings,
     now: i64,
+    trigger: Trigger,
     roots: Vec<String>,
     scratch_root: Option<String>,
     threads: &'a [Value],
@@ -135,6 +142,19 @@ struct Judged<'a> {
 struct Outcomes<'a> {
     entries: &'a mut Vec<ReportEntry>,
     result: Worktrees,
+}
+
+/// A checkout of a task folder that stays for local changes and may lose its packages.
+#[derive(Clone)]
+struct KeptCheckout {
+    path: String,
+    reason: String,
+    head: String,
+}
+
+struct Freed {
+    folders: Vec<String>,
+    bytes: u64,
 }
 
 impl Judged<'_> {
@@ -376,26 +396,29 @@ impl Cleanup {
     }
 
     /// The checks a single worktree passes before removal, for one checkout of a task folder.
+    /// The third value is the commit at which packages may be freed when local changes keep it.
     async fn inspect_checkout(
         &self,
         sweep: &Sweep<'_>,
         judged: &Judged<'_>,
         checkout: &str,
         lease: &dyn CleanupLease,
-    ) -> (Verdict, Option<u64>) {
+    ) -> (Verdict, Option<u64>, Option<String>) {
         let inputs = self.inputs.as_ref();
         let rules = &judged.rules;
         let inspected = async {
-            let mut reason = self.worktree_path_reason(sweep, checkout).await?;
-            if reason.is_none() && branch_changed(inputs, checkout, judged.branch()).await? {
-                reason = Some("repository or branch changed".to_owned());
-            }
-            if reason.is_none() {
-                reason = local_changes_reason(inputs, checkout, rules).await?;
+            let mut moved = self.worktree_path_reason(sweep, checkout).await?;
+            if moved.is_none() && branch_changed(inputs, checkout, judged.branch()).await? {
+                moved = Some("repository or branch changed".to_owned());
             }
             let verdict = |keep: Option<String>, force: bool| Verdict { keep, force };
-            if reason.is_some() {
-                return Ok((verdict(reason, false), None));
+            if moved.is_some() {
+                return Ok((verdict(moved, false), None, None));
+            }
+            if let Some(changes) = local_changes_reason(inputs, checkout, rules).await? {
+                // Read before anything else can move, so a later commit cannot pass as checked.
+                let head = inputs.resolve_commit(checkout, "HEAD").await?;
+                return Ok((verdict(Some(changes), false), None, Some(head)));
             }
             let measured = measure_worktree_bounded(
                 inputs,
@@ -406,17 +429,17 @@ impl Cleanup {
             .await;
             let bytes = measured.bytes;
             if measured.reason.is_some() {
-                return Ok((verdict(measured.reason, false), bytes));
+                return Ok((verdict(measured.reason, false), bytes, None));
             }
             // Measuring takes time, and what follows deletes ignored files under these rules.
             if (self.settings_changed(sweep, judged.project_id(), rules)).await? {
                 let reason = "settings changed since check".to_owned();
-                return Ok((verdict(Some(reason), false), bytes));
+                return Ok((verdict(Some(reason), false), bytes, None));
             }
             // Before anything is deleted: a submodule may be why this checkout stays whole.
             let submodules = submodule_removal(inputs, checkout, rules).await;
             if submodules.reason.is_some() {
-                return Ok((verdict(submodules.reason, submodules.force), bytes));
+                return Ok((verdict(submodules.reason, submodules.force), bytes, None));
             }
             if rules.worktree_keep_when == "tracked-changes" && !submodules.force {
                 held(lease)?;
@@ -427,14 +450,14 @@ impl Cleanup {
             } else {
                 None
             };
-            Ok::<_, CleanupError>((verdict(keep, submodules.force), bytes))
+            Ok::<_, CleanupError>((verdict(keep, submodules.force), bytes, None))
         };
         inspected.await.unwrap_or_else(|error| {
             let verdict = Verdict {
                 keep: Some(error.reason()),
                 force: false,
             };
-            (verdict, None)
+            (verdict, None, None)
         })
     }
 
@@ -694,6 +717,7 @@ impl Cleanup {
         workspace_root: &str,
         removal_reason: &str,
         out: &mut Outcomes<'_>,
+        freed_names: &mut Vec<String>,
     ) -> Result<(), CleanupError> {
         if let Some(blocked) =
             Box::pin(self.blocked_since_check(sweep, judged, guarded_paths, workspace_root, out))
@@ -702,6 +726,7 @@ impl Cleanup {
             judged.keep(out, &blocked);
             return Ok(());
         }
+        let kept_changed = Mutex::new(Vec::<KeptCheckout>::new());
         let lease = self.inputs.workspace_lease(&judged.worktree_path).await?;
         with_workspace_lease(&judged.worktree_path, async {
             if let Some(blocked) = Box::pin(self.blocked_since_check(
@@ -722,21 +747,26 @@ impl Cleanup {
             }
             let checkout_bytes = Mutex::new(HashMap::<String, Option<u64>>::new());
             let admin_dirs = Mutex::new(HashMap::<String, String>::new());
+            let freeable_checkouts = Mutex::new(HashMap::<String, String>::new());
             // Each checkout passes the checks a single worktree does, or it stays.
             let lease = &*lease;
             let inspect = checkout_inspection(|checkout: TaskFolderCheckout| {
-                let (checkout_bytes, admin_dirs) = (&checkout_bytes, &admin_dirs);
+                let (checkout_bytes, admin_dirs, freeable_checkouts) =
+                    (&checkout_bytes, &admin_dirs, &freeable_checkouts);
                 Box::pin(async move {
                     let path = checkout.worktree_path;
                     if let Ok(admin_dir) = worktree_admin_dir(self.inputs.as_ref(), &path).await {
                         locked(admin_dirs).insert(path.clone(), admin_dir);
                     }
-                    let (mut verdict, bytes) =
+                    let (mut verdict, bytes, freeable_at) =
                         self.inspect_checkout(sweep, judged, &path, lease).await;
                     if let Err(error) = held(lease) {
                         verdict.keep = Some(error.reason());
                     }
-                    locked(checkout_bytes).insert(path, bytes);
+                    locked(checkout_bytes).insert(path.clone(), bytes);
+                    if let Some(head) = freeable_at {
+                        locked(freeable_checkouts).insert(path, head);
+                    }
                     verdict
                 })
             });
@@ -774,8 +804,16 @@ impl Cleanup {
                     path: Some(kept.path.clone()),
                     ..judged.entry.clone()
                 };
-                out.entries
-                    .push(entry.with(Outcome::Kept, sentence(&kept.reason)));
+                if let Some(head) = locked(&freeable_checkouts).get(&kept.path).cloned() {
+                    locked(&kept_changed).push(KeptCheckout {
+                        path: kept.path.clone(),
+                        reason: kept.reason.clone(),
+                        head,
+                    });
+                } else {
+                    out.entries
+                        .push(entry.with(Outcome::Kept, sentence(&kept.reason)));
+                }
                 let admin_dir = locked(&admin_dirs).get(&kept.path).cloned();
                 if let Some(admin_dir) = admin_dir {
                     note_leftover(&self.leftovers_path(), &admin_dir, &entry).await;
@@ -793,7 +831,25 @@ impl Cleanup {
             );
             Ok(())
         })
-        .await
+        .await?;
+        // After the lease: measuring packages takes time, and a starting turn waits on it.
+        let kept_changed = locked(&kept_changed).clone();
+        for checkout in kept_changed.iter() {
+            Box::pin(self.keep_and_free(
+                sweep,
+                judged,
+                &checkout.path,
+                &checkout.reason,
+                &checkout.head,
+                guarded_paths,
+                workspace_root,
+                out,
+                false,
+                freed_names,
+            ))
+            .await;
+        }
+        Ok(())
     }
 
     /// Nothing watches an idle worktree, so its threads still record the branch it left. Recording
@@ -918,7 +974,21 @@ impl Cleanup {
                 true,
             )
             .await?;
-        let integrated = ancestor.exit_code == Some(0);
+        // A rebase or cherry-pick land rewrites SHAs; patch-equivalent commits still count.
+        let integrated = if ancestor.exit_code == Some(0) {
+            true
+        } else {
+            let range = format!("{base}...{head}");
+            let patches = self
+                .git(
+                    "StorageCleanup.integratedPatches",
+                    worktree_path,
+                    &["rev-list", "--cherry-pick", "--right-only", &range],
+                    true,
+                )
+                .await?;
+            patches.exit_code == Some(0) && js_trim(&patches.stdout).is_empty()
+        };
         if integrated && unchanged_applies {
             return Ok(Ok(Some(if remote.is_none() {
                 "no commits beyond the project branch"
@@ -1002,6 +1072,285 @@ impl Cleanup {
         Ok(Ok(None))
     }
 
+    async fn rebuildable_blocked(
+        &self,
+        sweep: &Sweep<'_>,
+        judged: &Judged<'_>,
+        checkout_path: &str,
+        guarded_paths: &[String],
+        workspace_root: &str,
+    ) -> Result<Option<String>, CleanupError> {
+        if let Some(reason) = self.worktree_path_reason(sweep, checkout_path).await? {
+            return Ok(Some(reason));
+        }
+        // A lock asks Git to leave the worktree alone, and removal honors it.
+        let admin_dir = worktree_admin_dir(self.inputs.as_ref(), checkout_path).await?;
+        if exists(&join(&admin_dir, "locked")).await? {
+            return Ok(Some("worktree is locked".to_owned()));
+        }
+        let mut entries = Vec::new();
+        let mut out = Outcomes {
+            entries: &mut entries,
+            result: Worktrees::default(),
+        };
+        if let Some(reason) = Box::pin(self.blocked_since_check(
+            sweep,
+            judged,
+            guarded_paths,
+            workspace_root,
+            &mut out,
+        ))
+        .await?
+        {
+            return Ok(Some(reason));
+        }
+        if self
+            .settings_changed(sweep, judged.project_id(), &judged.rules)
+            .await?
+        {
+            return Ok(Some("settings changed since check".to_owned()));
+        }
+        Ok(None)
+    }
+
+    async fn measure_rebuildable(
+        &self,
+        sweep: &Sweep<'_>,
+        root: &str,
+        rules: &WorktreeCleanupRules,
+        activity_at: i64,
+    ) -> Result<Freed, CleanupError> {
+        let mut chosen = Freed {
+            folders: Vec::new(),
+            bytes: 0,
+        };
+        for group in rebuildable_folders(self.inputs.as_ref(), root, rules).await? {
+            let mut parts = vec![activity_at.to_string()];
+            for folder in &group {
+                let target = folder.clone();
+                let modified = blocking(move || {
+                    fs::metadata(&target)
+                        .ok()
+                        .and_then(|metadata| modified_millis(&metadata))
+                })
+                .await;
+                parts.push(format!(
+                    "{folder}:{}",
+                    modified.map_or_else(|| "undefined".to_owned(), |value| value.to_string())
+                ));
+            }
+            let fingerprint = parts.join("\0");
+            if sweep.trigger == Trigger::Automatic
+                && self.kept_rebuildable(&group[0]).as_deref() == Some(fingerprint.as_str())
+            {
+                continue;
+            }
+            let measured = measure_folders(root, &group, self.on_read_directory()).await;
+            if measured.reason.is_some() {
+                self.remember_rebuildable(&group[0], fingerprint);
+                continue;
+            }
+            let bytes = measured.bytes.unwrap_or(0);
+            let group_clone = group.clone();
+            let has_cut =
+                blocking(move || group_clone.iter().any(|folder| holds_cut_delete(folder))).await;
+            if bytes < REBUILDABLE_MIN_BYTES && !has_cut {
+                self.remember_rebuildable(&group[0], fingerprint);
+                continue;
+            }
+            chosen.folders.extend(group);
+            chosen.bytes += bytes;
+        }
+        Ok(chosen)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn free_rebuildable(
+        &self,
+        sweep: &Sweep<'_>,
+        judged: &Judged<'_>,
+        checkout_path: &str,
+        checked_head: &str,
+        guarded_paths: &[String],
+        workspace_root: &str,
+        freed_names: &mut Vec<String>,
+    ) -> Result<Option<Freed>, CleanupError> {
+        if self
+            .rebuildable_blocked(sweep, judged, checkout_path, guarded_paths, workspace_root)
+            .await?
+            .is_some()
+        {
+            return Ok(None);
+        }
+        let root = real_path(checkout_path).await?;
+        let chosen = self
+            .measure_rebuildable(sweep, &root, &judged.rules, judged.activity_at)
+            .await?;
+        if chosen.folders.is_empty() {
+            return Ok(None);
+        }
+        let lease_path = judged.worktree_path.clone();
+        let lease = self.inputs.workspace_lease(&lease_path).await?;
+        // The walk takes time: a turn may have started, or a file may have entered Git.
+        Box::pin(with_workspace_lease::<Result<Option<Freed>, CleanupError>>(
+            &lease_path,
+            async {
+                if self
+                    .rebuildable_blocked(
+                        sweep,
+                        judged,
+                        checkout_path,
+                        guarded_paths,
+                        workspace_root,
+                    )
+                    .await?
+                    .is_some()
+                {
+                    return Ok(None);
+                }
+                if self.inputs.resolve_commit(&root, "HEAD").await? != checked_head {
+                    return Ok(None);
+                }
+                let current: HashSet<String> =
+                    rebuildable_folders(self.inputs.as_ref(), &root, &judged.rules)
+                        .await?
+                        .into_iter()
+                        .flatten()
+                        .collect();
+                if !chosen.folders.iter().all(|folder| current.contains(folder)) {
+                    return Ok(None);
+                }
+                let whole: Vec<String> = {
+                    let folders = chosen.folders.clone();
+                    blocking(move || {
+                        folders
+                            .into_iter()
+                            .filter(|folder| !holds_cut_delete(folder))
+                            .collect()
+                    })
+                    .await
+                };
+                held(&*lease)?;
+                let folders = chosen.folders.clone();
+                let removed = blocking(move || remove_rebuildable_folders(&folders)).await;
+                if removed.is_err() {
+                    // Once it starts deleting, a delete that fails still took the install.
+                    let cut = blocking(move || {
+                        whole
+                            .into_iter()
+                            .filter(|folder| holds_cut_delete(folder))
+                            .collect::<Vec<_>>()
+                    })
+                    .await;
+                    for folder in cut {
+                        let name = basename(&folder).to_owned();
+                        if !freed_names.contains(&name) {
+                            freed_names.push(name);
+                        }
+                    }
+                    return Err(CleanupError::Failed(
+                        "Could not delete installed packages and build output".to_owned(),
+                    ));
+                }
+                tracing::info!(
+                    thread_id = text(judged.candidate.thread, "id"),
+                    folders = chosen.folders.len(),
+                    "storage cleanup freed a kept worktree"
+                );
+                Ok(Some(chosen))
+            },
+        ))
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn keep_and_free(
+        &self,
+        sweep: &Sweep<'_>,
+        judged: &Judged<'_>,
+        checkout_path: &str,
+        reason: &str,
+        checked_head: &str,
+        guarded_paths: &[String],
+        workspace_root: &str,
+        out: &mut Outcomes<'_>,
+        mark_result_kept: bool,
+        freed_names: &mut Vec<String>,
+    ) {
+        let freed = Box::pin(self.free_rebuildable(
+            sweep,
+            judged,
+            checkout_path,
+            checked_head,
+            guarded_paths,
+            workspace_root,
+            freed_names,
+        ))
+        .await;
+        let kept_entry = ReportEntry {
+            path: Some(checkout_path.to_owned()),
+            ..judged.entry.clone()
+        };
+        match freed {
+            Err(error) => {
+                let reason = format!("{}. {}", sentence(reason), error.reason());
+                out.entries.push(kept_entry.with(Outcome::Failed, reason));
+                tracing::warn!(
+                    thread_id = text(judged.candidate.thread, "id"),
+                    %error,
+                    "storage cleanup could not free a kept worktree"
+                );
+            }
+            Ok(None) => {
+                if mark_result_kept {
+                    judged.keep(out, reason);
+                } else {
+                    out.entries
+                        .push(kept_entry.with(Outcome::Kept, sentence(reason)));
+                }
+            }
+            Ok(Some(chosen)) => {
+                let mut names: Vec<String> = Vec::new();
+                for folder in &chosen.folders {
+                    let name = basename(folder).to_owned();
+                    if !names.contains(&name) {
+                        names.push(name);
+                    }
+                }
+                for name in &names {
+                    if !freed_names.contains(name) {
+                        freed_names.push(name.clone());
+                    }
+                }
+                if mark_result_kept && judged.deleted() && judged.rules.worktree_on_delete {
+                    out.result.kept.push(judged.worktree_path.clone());
+                }
+                let mut entry = kept_entry.with(
+                    Outcome::Kept,
+                    format!(
+                        "{}. Deleted {} to free disk space",
+                        sentence(reason),
+                        format_names(&names)
+                    ),
+                );
+                entry.bytes_freed = (chosen.bytes > 0).then_some(chosen.bytes);
+                out.entries.push(entry);
+            }
+        }
+    }
+
+    async fn note_freed_in_thread(&self, group: &[&Value], thread: &Value, names: &[String]) {
+        if names.is_empty() {
+            return;
+        }
+        let shell = (group.iter())
+            .find(|member| member["id"] == thread["id"])
+            .copied();
+        if let Some(shell) = shell {
+            self.inputs.note_freed(shell, names).await;
+        }
+    }
+
     async fn clean_candidate(
         &self,
         sweep: &Sweep<'_>,
@@ -1016,6 +1365,7 @@ impl Cleanup {
         let deleted = judged.deleted();
         let worktree_path = judged.worktree_path.as_str();
         let worktree_paths = vec![judged.worktree_path.clone(), judged.worktree_key.clone()];
+        let mut freed_names: Vec<String> = Vec::new();
         let now = sweep.now;
         let task_folder = inputs.find_task_folder(worktree_path).await?;
         // Terminals, sessions and project folders anywhere in a task folder protect all of it.
@@ -1187,7 +1537,7 @@ impl Cleanup {
                 judged.keep(out, &not_due_reason);
                 return Ok(());
             }
-            return Box::pin(self.remove_task_folder(
+            Box::pin(self.remove_task_folder(
                 sweep,
                 judged,
                 task_folder,
@@ -1195,8 +1545,11 @@ impl Cleanup {
                 workspace_root,
                 &removal_reason,
                 out,
+                &mut freed_names,
             ))
-            .await;
+            .await?;
+            self.note_freed_in_thread(group, thread, &freed_names).await;
+            return Ok(());
         }
         if let Some(reason) = self.worktree_path_reason(sweep, worktree_path).await? {
             judged.keep(out, &reason);
@@ -1246,7 +1599,21 @@ impl Cleanup {
         }
         // A full status walks the whole checkout, so only a removable worktree pays for it.
         if let Some(changes) = local_changes_reason(inputs, worktree_path, rules).await? {
-            judged.keep(out, &changes);
+            // A worktree that stays for its local changes still gives back what can be reinstalled.
+            Box::pin(self.keep_and_free(
+                sweep,
+                judged,
+                worktree_path,
+                &changes,
+                &head,
+                &guarded_paths,
+                workspace_root,
+                out,
+                true,
+                &mut freed_names,
+            ))
+            .await;
+            self.note_freed_in_thread(group, thread, &freed_names).await;
             return Ok(());
         }
         if let Some(blocked) =
@@ -1340,6 +1707,12 @@ impl Cleanup {
             Ok(())
         })
         .await
+    }
+
+    /// Finishes removing trash folders that stopped worktree removals left under the managed roots.
+    pub(super) async fn clean_worktree_trash(&self, settings: &ServerSettings) {
+        let roots = self.managed_roots(settings).await;
+        blocking(move || crate::worktree_trash::sweep_trash(&roots)).await;
     }
 
     /// The folders cleanup may remove from. A git worktree's dev home is seeded from real data, so
@@ -1437,6 +1810,7 @@ impl Cleanup {
             settings,
             limits: LimitRecoverySettings::read(settings),
             now,
+            trigger,
             roots,
             scratch_root,
             threads: &threads,

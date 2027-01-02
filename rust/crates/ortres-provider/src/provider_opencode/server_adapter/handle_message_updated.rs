@@ -12,13 +12,17 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use super::abort_descendants::{
-    OnDrop, OpenCodeFailure, OpenCodeSession, assistant_ownership, id_of, lock, set_by_id, settle,
-    str_field,
+    OnDrop, OpenCodeFailure, OpenCodeSession, assistant_ownership, id_of, item_ordinal, lock,
+    provider_thread_id, set_by_id, settle, str_field,
 };
 use super::active_open_code_turn::{
-    OpenCodeAdmissionAction, OpenCodeAdmissionSignal, OpenCodeProtocolLogEvent,
+    ActiveOpenCodeTurn, OpenCodeAdmissionAction, OpenCodeAdmissionSignal, OpenCodeProtocolLogEvent,
     OpenCodeThreadState, OpenCodeWake, OpenCodeWakeState, advance_open_code_prompt_admission,
-    is_compaction_summary,
+    is_compaction_summary, now_iso,
+};
+use super::open_code_retry::{
+    ActiveOpenCodeRetry, explicit_reset_at, is_usage_limit_message, now_epoch_millis,
+    open_code_retry_failure, retry_attempt, with_retry_reset_at,
 };
 use super::resolve_session_owner::OpenCodeTurnTerminal;
 use super::settle_launched_subagents::OpenCodeNativeRequest;
@@ -30,9 +34,15 @@ use super::{
     OpenCodeAssistantOwnership, OpenCodeStepUsage, TerminalTurnStatus,
     accumulate_open_code_step_usage,
 };
-use crate::adapter_event::{OrchestrationV2ProviderFailureClass, ThreadDisposition};
+use crate::adapter_event::{
+    OrchestrationV2ProviderFailure, OrchestrationV2ProviderFailureClass,
+    OrchestrationV2ProviderRetry, ThreadDisposition,
+};
 use crate::provider_core::server_provider_continuation_requests::{
     ContinuationDelivery, ProviderContinuationRequest,
+};
+use crate::provider_failure::{
+    ProviderRetryTurnItemInput, RetryTurnItemStatus, make_provider_retry_turn_item,
 };
 use crate::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use crate::provider_opencode::server_open_code_runtime::OpenCodeRuntimeError;
@@ -222,6 +232,7 @@ impl OpenCodeSession {
                     .tool_names_by_call_id
                     .insert(call_id.to_owned(), tool.to_owned());
             }
+            self.settle_retry(&state, &turn);
             return self.emit_tool_part(&state, &turn, part).await;
         }
         {
@@ -666,6 +677,13 @@ impl OpenCodeSession {
                 self.update_provider_thread(&state, json!({ "status": "active" }));
                 Ok(())
             }
+            "retry" => {
+                if let Some(turn) = lock(&state.state).active_turn.clone() {
+                    self.update_provider_thread(&state, json!({ "status": "active" }));
+                    self.update_retry(&state, &turn, &properties["status"]);
+                }
+                Ok(())
+            }
             "idle" => self.handle_idle(session_id).await,
             _ => Ok(()),
         }
@@ -712,7 +730,17 @@ impl OpenCodeSession {
             None => self.threads(),
             Some(_) => state.into_iter().collect(),
         };
-        let is_usage_limit = error["name"] == "APIError" && error["data"]["statusCode"] == 429;
+        let error_name = str_field(error, "name").unwrap_or_default();
+        let status_code = error["data"]["statusCode"].as_f64();
+        let is_usage_limit = if error_name == "APIError" {
+            (status_code == Some(429.0) && !is_busy_service(error))
+                || (status_code != Some(402.0) && is_usage_limit_message(&message))
+        } else {
+            error_name == "UnknownError" && is_usage_limit_message(&message)
+        };
+        let reset_at = is_usage_limit
+            .then(|| explicit_reset_at(&message))
+            .flatten();
         let failure = make_provider_failure(&ProviderFailureInput {
             message: Some(&message),
             code: str_field(error, "name"),
@@ -721,6 +749,7 @@ impl OpenCodeSession {
             } else {
                 OrchestrationV2ProviderFailureClass::ProviderError
             }),
+            reset_at: reset_at.as_deref(),
             ..ProviderFailureInput::default()
         });
         let concerns_root =
@@ -750,6 +779,81 @@ impl OpenCodeSession {
             )
             .await;
         }
+    }
+
+    pub(super) fn emit_retry(
+        &self,
+        state: &OpenCodeThreadState,
+        turn: &ActiveOpenCodeTurn,
+        status: RetryTurnItemStatus,
+        failure: Option<&OrchestrationV2ProviderFailure>,
+    ) {
+        let retry = lock(&turn.state).retry.clone();
+        let Some(retry) = retry else {
+            return;
+        };
+        let updated_at = now_iso();
+        let provider_turn_id = turn.provider_turn_id.clone();
+        let provider_thread_id = provider_thread_id(state);
+        let item = make_provider_retry_turn_item(&ProviderRetryTurnItemInput {
+            id: None,
+            driver: &self.driver,
+            thread_id: &turn.thread_id,
+            run_id: turn.run_id.as_deref(),
+            node_id: Some(&turn.root_node_id),
+            provider_thread_id: &provider_thread_id,
+            provider_turn_id: &provider_turn_id,
+            item_ordinal: u64::try_from(item_ordinal(
+                turn,
+                &format!("terminal-failure:{provider_turn_id}"),
+            ))
+            .unwrap_or_default(),
+            failure: failure.unwrap_or(&retry.failure),
+            retry: &retry.retry,
+            status,
+            started_at: &retry.started_at,
+            updated_at: &updated_at,
+        });
+        self.events.turn_item(item);
+    }
+
+    pub(super) fn update_retry(
+        &self,
+        state: &OpenCodeThreadState,
+        turn: &ActiveOpenCodeTurn,
+        status: &Value,
+    ) {
+        let now = now_iso();
+        let (failure, retry_delay_ms) = open_code_retry_failure(status, now_epoch_millis());
+        let retry = OrchestrationV2ProviderRetry {
+            attempt: retry_attempt(status),
+            max_attempts: None,
+            retry_delay_ms: Some(retry_delay_ms),
+        };
+        {
+            let mut active = lock(&turn.state);
+            let previous = active.retry.take();
+            let started_at = previous
+                .as_ref()
+                .map(|retry| retry.started_at.clone())
+                .unwrap_or(now);
+            let failure =
+                with_retry_reset_at(&failure, previous.as_ref().map(|retry| &retry.failure));
+            active.retry = Some(ActiveOpenCodeRetry {
+                retry,
+                failure,
+                started_at,
+            });
+        }
+        self.emit_retry(state, turn, RetryTurnItemStatus::Running, None);
+    }
+
+    pub(super) fn settle_retry(&self, state: &OpenCodeThreadState, turn: &ActiveOpenCodeTurn) {
+        if lock(&turn.state).retry.is_none() {
+            return;
+        }
+        self.emit_retry(state, turn, RetryTurnItemStatus::Completed, None);
+        lock(&turn.state).retry = None;
     }
 
     fn settle_replied_request(&self, event: &Value, status: &str) {
@@ -891,6 +995,54 @@ pub fn held_prompt_ids(events: &[Value], session_id: &str) -> HashSet<String> {
         .filter_map(user_message_id)
         .map(str::to_owned)
         .collect()
+}
+
+const BUSY_SERVICE_ERRORS: [&str; 4] = [
+    "server_error",
+    "overloaded_error",
+    "server_is_overloaded",
+    "resource_exhausted",
+];
+
+/// Gateways can answer an overload or capacity refusal with HTTP 429, which OpenCode reports as an
+/// `APIError`. Its response body or message tells that apart from a spent quota.
+fn is_busy_service(error: &Value) -> bool {
+    let data = &error["data"];
+    let body = data
+        .get("responseBody")
+        .and_then(Value::as_str)
+        .or_else(|| data["response"]["body"].as_str())
+        .or_else(|| data["body"].as_str());
+    let reasons: Vec<String> = body
+        .and_then(|body| serde_json::from_str::<Value>(body).ok())
+        .map(|body| {
+            let error = &body["error"];
+            ["type", "code"]
+                .into_iter()
+                .filter_map(|key| error.get(key).and_then(Value::as_str))
+                .map(str::to_lowercase)
+                .collect()
+        })
+        .unwrap_or_default();
+    if reasons
+        .iter()
+        .any(|reason| BUSY_SERVICE_ERRORS.contains(&reason.as_str()))
+        && !reasons
+            .iter()
+            .any(|reason| reason.contains("limit") || reason.contains("quota"))
+    {
+        return true;
+    }
+    let message = data
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_lowercase();
+    (message.contains("overloaded")
+        || message.contains("resource exhausted")
+        || message.contains("resource_exhausted"))
+        && !message.contains("limit")
+        && !message.contains("quota")
 }
 
 #[cfg(test)]

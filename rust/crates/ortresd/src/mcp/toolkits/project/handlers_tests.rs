@@ -7,9 +7,14 @@ use std::sync::{Arc, Mutex};
 
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
-use ortres_orchestration::orchestrator::{CeilingRefusal, OrchestratorError};
+use ortres_orchestration::orchestrator::{
+    CeilingRefusal, OrchestratorError, OrchestratorV2DispatchResult,
+};
 use ortres_orchestration::thread_launch_service::{CheckWorktreeBaseInput, WorktreeBaseError};
-use ortres_orchestration::thread_management_service::{ProjectThread, ThreadManagementError};
+use ortres_orchestration::thread_management_service::{
+    ProjectThread, ThreadManagementError, ThreadManagementFailure, ThreadManagementWaitInput,
+    ThreadManagementWaitResult,
+};
 use ortres_orchestration::thread_message_intake::{
     ThreadLaunchFailure, ThreadLaunchResult, ThreadMessageIntakeError,
 };
@@ -25,7 +30,9 @@ use crate::agent_profiles::agent_profile_service::{
 };
 use crate::auth::pairing_grant_store::AuthMcpClientAccess;
 use crate::git_execute::{GitResult, GitRun, execute_git};
-use crate::mcp::mcp_invocation_context::{McpCapability, McpClientCaller, McpInvocationScope};
+use crate::mcp::mcp_invocation_context::{
+    McpCapability, McpClientCaller, McpInvocationScope, McpThreadCaller,
+};
 use crate::mcp::thread_access::ThreadAccessReads;
 use crate::mcp::tool_handler::ToolOutcome;
 use crate::mcp::toolkits::project::ports::{ProjectPorts, list_worktree_paths};
@@ -62,6 +69,10 @@ struct Fake {
     discarded: Mutex<Vec<String>>,
     created: Mutex<Vec<ProjectCreateInput>>,
     cloned: Mutex<Vec<(CloneInput, bool)>>,
+    caller_shell: Mutex<Option<Value>>,
+    wait_result: Mutex<Option<ThreadManagementWaitResult>>,
+    dispatched: Mutex<Vec<Value>>,
+    launch_run: bool,
 }
 
 fn model() -> Value {
@@ -100,6 +111,10 @@ impl Default for Fake {
             discarded: Mutex::default(),
             created: Mutex::default(),
             cloned: Mutex::default(),
+            caller_shell: Mutex::default(),
+            wait_result: Mutex::default(),
+            dispatched: Mutex::default(),
+            launch_run: false,
         }
     }
 }
@@ -156,18 +171,25 @@ impl ThreadAccessReads for Fake {
         thread_id: &'a str,
     ) -> BoxFuture<'a, Result<Option<Value>, OrchestratorError>> {
         // A thread exists once a launch started it.
-        let shell = self
-            .launched()
-            .into_iter()
-            .find(|launch| launch["threadId"] == thread_id)
-            .map(|launch| {
-                json!({
-                    "id": launch["threadId"],
-                    "projectId": launch["projectId"],
-                    "modelSelection": launch["modelSelection"],
-                    "deletedAt": null,
+        let caller = self
+            .caller_shell
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|shell| shell["id"].as_str() == Some(thread_id));
+        let shell = caller.or_else(|| {
+            self.launched()
+                .into_iter()
+                .find(|launch| launch["threadId"] == thread_id)
+                .map(|launch| {
+                    json!({
+                        "id": launch["threadId"],
+                        "projectId": launch["projectId"],
+                        "modelSelection": launch["modelSelection"],
+                        "deletedAt": null,
+                    })
                 })
-            });
+        });
         async move { Ok(shell) }.boxed()
     }
 
@@ -372,10 +394,45 @@ impl ProjectPorts for Fake {
                     "title": input["title"],
                     "modelSelection": input["modelSelection"],
                 },
-                "runs": [],
+                "runs": if self.launch_run {
+                    vec![json!({
+                        "id": "run:launched",
+                        "userMessageId": input["initialMessage"]["messageId"],
+                        "status": "running",
+                    })]
+                } else {
+                    Vec::new()
+                },
             }),
             resumed: false,
             sequence: None,
+        }))
+    }
+
+    fn wait_for_thread(
+        &self,
+        _input: ThreadManagementWaitInput,
+    ) -> BoxFuture<'_, Result<ThreadManagementWaitResult, ThreadManagementError>> {
+        ready(Ok(self.wait_result.lock().unwrap().clone().unwrap_or(
+            ThreadManagementWaitResult {
+                thread_id: String::new(),
+                run: None,
+                timed_out: true,
+                pending_request_ids: None,
+                result_run: None,
+            },
+        )))
+    }
+
+    fn dispatch(
+        &self,
+        command: Value,
+    ) -> BoxFuture<'_, Result<OrchestratorV2DispatchResult, ThreadManagementFailure>> {
+        self.dispatched.lock().unwrap().push(command);
+        ready(Ok(OrchestratorV2DispatchResult {
+            sequence: 0,
+            stored_events: Vec::new(),
+            replayed: false,
         }))
     }
 }
@@ -420,7 +477,7 @@ async fn call_as(
 fn answered(outcome: ToolOutcome) -> Value {
     match outcome {
         ToolOutcome::Success(value) | ToolOutcome::Failure(value) => value,
-        ToolOutcome::ToNode => panic!("the call went to Node"),
+        ToolOutcome::DeferredTool => panic!("the call went to Node"),
         ToolOutcome::Content { .. }
         | ToolOutcome::ContentError { .. }
         | ToolOutcome::ErrorText(_)
@@ -442,6 +499,102 @@ async fn launch(fake: &Arc<Fake>, access: AuthMcpClientAccess, arguments: Value)
 
 fn with_default_mode(mode: &str) -> Arc<Fake> {
     Arc::new(Fake::default().with("defaultRuntimeMode", json!(mode)))
+}
+
+#[tokio::test]
+async fn a_launch_can_wake_its_caller_once_when_its_run_ends() {
+    let fake = Arc::new(Fake {
+        caller_shell: Mutex::new(Some(json!({
+            "id": "caller",
+            "projectId": PROJECT,
+            "runtimeMode": "full-access",
+            "interactionMode": "default",
+            "modelSelection": model(),
+            "deletedAt": null,
+            "archivedAt": null,
+        }))),
+        wait_result: Mutex::new(Some(ThreadManagementWaitResult {
+            thread_id: "thread".to_owned(),
+            run: None,
+            timed_out: false,
+            pending_request_ids: None,
+            result_run: Some(json!({ "id": "run:launched", "status": "completed" })),
+        })),
+        launch_run: true,
+        ..Fake::default()
+    });
+    let mut scope = scope(AuthMcpClientAccess::FullAccess, None);
+    scope.thread = Some(McpThreadCaller {
+        thread_id: "caller".to_owned(),
+        provider_session_id: "session".to_owned(),
+        provider_instance_id: "claudeAgent".to_owned(),
+        subagent: false,
+    });
+
+    let launched = answered(
+        call_as(
+            &fake,
+            &scope,
+            Tool::ThreadLaunch,
+            json!({
+                "projectId": PROJECT,
+                "title": "Wake me",
+                "message": "go",
+                "notifyOnCompletion": true,
+            }),
+        )
+        .await,
+    );
+    assert_eq!(launched["runId"], "run:launched");
+    let thread_id = launched["threadId"].as_str().unwrap().to_owned();
+    for _ in 0..100 {
+        if !fake.dispatched.lock().unwrap().is_empty() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let dispatched = fake.dispatched.lock().unwrap().clone();
+    assert_eq!(dispatched.len(), 1);
+    let notice = &dispatched[0];
+    assert_eq!(notice["type"], "message.dispatch");
+    assert_eq!(notice["threadId"], "caller");
+    assert_eq!(
+        notice["commandId"],
+        format!("server:launch-notice:here:{thread_id}:run:launched")
+    );
+    assert_eq!(
+        notice["messageId"],
+        format!("message:launch-notice:here:{thread_id}:run:launched")
+    );
+    assert_eq!(notice["notification"]["source"]["kind"], "system");
+    assert_eq!(notice["notification"]["outcome"], "completed");
+    assert_eq!(
+        notice["notification"]["summary"],
+        "Launched thread completed"
+    );
+    assert_eq!(notice["dispatchMode"]["type"], "queue_after_active");
+    assert!(
+        notice["text"]
+            .as_str()
+            .unwrap()
+            .contains("ended: completed"),
+        "{notice}"
+    );
+
+    let quiet = answered(
+        call_as(
+            &fake,
+            &scope,
+            Tool::ThreadLaunch,
+            json!({ "projectId": PROJECT, "title": "Quiet", "message": "go" }),
+        )
+        .await,
+    );
+    assert!(quiet["threadId"].is_string());
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(fake.dispatched.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -637,7 +790,7 @@ async fn a_launch_names_an_advertised_model_and_leaves_an_unknown_one_to_nodes_s
     for (instance_id, model) in [("claudeAgent", "claude-unadvertised"), ("codex", "opus")] {
         let named = naming(instance_id, model);
         let outcome = call_as(&fake, &scope, Tool::ThreadLaunch, named).await;
-        assert!(matches!(outcome, ToolOutcome::ToNode));
+        assert!(matches!(outcome, ToolOutcome::DeferredTool));
     }
     // The scratch project is made by then, so Node cannot take over.
     let mut scratch = naming("codex", "opus");

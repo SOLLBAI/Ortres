@@ -174,7 +174,7 @@ impl PullRequestScreen {
                 .replace("{term}", detail.term().lower())
                 .into(),
             placeholder: copy::LEAVE_A_COMMENT.into(),
-            value: String::new(),
+            value: self.kept_comment(cx),
             completes: self.completes(detail),
         };
         let theme = self.theme.clone();
@@ -189,6 +189,8 @@ impl PullRequestScreen {
                     if text.update(cx, |text, cx| text.fit_lines(cx)) {
                         this.summary_list.show_last();
                     }
+                    let written = text.read(cx).value(cx);
+                    this.keep_comment(&written, cx);
                     cx.notify();
                 }
             }),
@@ -258,6 +260,7 @@ impl PullRequestScreen {
                     return;
                 }
                 this.comments.clear_comment = true;
+                this.keep_comment("", cx);
                 if then == "comment" {
                     this.load(cx);
                 } else {

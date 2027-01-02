@@ -1,6 +1,7 @@
 use super::remote_stop_owed::remote_task_event;
 use crate::orchestrator::delegated_delivery::plan::PlanDelegatedCompletionDelivery;
 use crate::orchestrator::delegated_delivery::records::delegated_completion_plan_events;
+use crate::orchestrator::helpers::delegated::cancelled_app_owned_task;
 use crate::orchestrator::message::records::picked;
 use crate::orchestrator::prelude::*;
 
@@ -56,7 +57,19 @@ impl Orchestrator {
             Some(_) => spread(remote_child, json!({"stoppedThere": true})),
         };
         let now = &self.now();
-        let updated = spread(task, json!({"remoteChild": remote_child, "updatedAt": now}));
+        // The parent already knows about its own confirmed cancel. A cancellation on the
+        // peer or a warning that the stop didn't reach it still needs to wake the parent.
+        let cancelled_here =
+            text(command, "status") == Some("cancelled") && stopped_there == Some("stopped");
+        let base = if cancelled_here {
+            cancelled_app_owned_task(task, now)
+        } else {
+            task.clone()
+        };
+        let updated = spread(
+            &base,
+            json!({"remoteChild": remote_child, "updatedAt": now}),
+        );
         if !task["result"].is_null() {
             self.emit(
                 events,

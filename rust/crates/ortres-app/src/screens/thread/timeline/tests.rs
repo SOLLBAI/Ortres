@@ -23,7 +23,7 @@ use crate::theme::Theme;
 
 fn message(index: usize) -> Value {
     let text = format!("m{index} {}", "Words that wrap. ".repeat(1 + index % 30));
-    let kind = if index % 5 == 0 {
+    let kind = if index.is_multiple_of(5) {
         "user_message"
     } else {
         "assistant_message"
@@ -90,6 +90,20 @@ fn a_growing_message_changes_only_its_own_row() {
     let projection = state.projection.as_ref().unwrap();
     let again = rows.sync(projection, ToolCallVisibility::ShowAll, None, &I18n);
     assert_eq!(again, None);
+}
+
+#[test]
+fn a_plan_opens_by_its_plan_id() {
+    let mut rows = Rows::default();
+    let state = thread(vec![json!({
+        "id": "plan-item",
+        "type": "proposed_plan",
+        "planId": "plan-1",
+        "markdown": "# Plan"
+    })]);
+    sync(&mut rows, &state);
+    let at = rows.open_to("plan-1").unwrap().expect("the plan");
+    assert!(rows.items[at].is_entry("plan-1"));
 }
 
 #[test]
@@ -298,6 +312,76 @@ fn older_turns_load_above_what_the_reader_sees(cx: &mut TestAppContext) {
         assert_eq!(view.visible_rows().end, view.rows.items.len());
         assert!(!view.is_away_from_end());
     });
+}
+
+#[gpui_kit::test]
+fn a_user_message_shows_single_tildes_and_indentation_as_typed(cx: &mut TestAppContext) {
+    let text = "Install ~/a/x, then read (~/a/guide.md).\n    Indented line";
+    let (view, window) = open(
+        thread(vec![json!({
+            "id": "u1", "type": "user_message", "status": "completed", "text": text,
+        })]),
+        cx,
+    );
+    draw(window, cx);
+    let rendered = view.update(cx, |view, cx| {
+        let row = view
+            .rows
+            .items
+            .iter()
+            .find(|row| *row.key.item == *"u1")
+            .expect("the user message")
+            .clone();
+        let source = super::texts::user_message_markdown(row.text());
+        let state = view.texts.state(&row.key, &source, cx);
+        state.read(cx).rendered_text().as_str().to_owned()
+    });
+    assert!(
+        rendered.contains("Install ~/a/x, then read (~/a/guide.md)."),
+        "{rendered}"
+    );
+    assert!(rendered.contains("    Indented line"), "{rendered}");
+}
+
+#[gpui_kit::test]
+fn a_rebuilt_member_session_keeps_the_visible_row(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(1_000..1_100), cx);
+    view.update(cx, |view, cx| {
+        view.is_watched = true;
+        view.scroll_to_row(10, cx);
+    });
+    draw(window, cx);
+
+    let refreshed = (900..1_010)
+        .chain(1_011..1_020)
+        .chain(std::iter::once(1_010))
+        .chain(1_020..1_100)
+        .map(message)
+        .collect();
+    show(&view, thread(refreshed), cx);
+    draw(window, cx);
+    view.read_with(cx, |view, _| {
+        let top = view.list.logical_scroll_top();
+        assert!(view.rows.items[top.item_ix - LEAD].is_entry("i1010"));
+    });
+}
+
+#[gpui_kit::test]
+fn a_watched_timeline_hands_subagent_links_to_its_host(cx: &mut TestAppContext) {
+    let (view, window) = open(messages(0..2), cx);
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let received = opened.clone();
+    cx.update_window(window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            view.is_watched = true;
+            view.on_subagent = Some(Rc::new(move |id, _, _| {
+                received.borrow_mut().push(id.to_owned());
+            }));
+            view.open_subagent("kilo-child", window, cx);
+        });
+    })
+    .expect("watched timeline is open");
+    assert_eq!(opened.borrow().as_slice(), ["kilo-child"]);
 }
 
 #[gpui_kit::test]

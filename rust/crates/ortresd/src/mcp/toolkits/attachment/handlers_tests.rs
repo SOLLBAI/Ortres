@@ -93,7 +93,7 @@ fn succeeded(outcome: ToolOutcome) -> Value {
     match outcome {
         ToolOutcome::Success(value) => value,
         ToolOutcome::Failure(value) => panic!("refused: {value}"),
-        ToolOutcome::ToNode => panic!("handed to Node"),
+        ToolOutcome::DeferredTool => panic!("handed to Node"),
         _ => panic!("no result"),
     }
 }
@@ -201,6 +201,49 @@ async fn attachments_are_sent_to_a_thread() {
 }
 
 #[tokio::test]
+async fn a_retry_with_the_same_client_request_id_replays_the_first_send() {
+    let fixture = Fixture::new().await;
+    let tool = "t3_thread_send_attachments";
+    let parent = || scope(Some("parent"));
+    let mut arguments = send(PENDING);
+    arguments["clientRequestId"] = json!("retry-1");
+    let first = succeeded(call(fixture.tools(), parent(), tool, arguments.clone()).await);
+    assert!(
+        first["messageId"]
+            .as_str()
+            .unwrap()
+            .starts_with("message:mcp:attachments:")
+    );
+
+    let again = succeeded(call(fixture.tools(), parent(), tool, arguments.clone()).await);
+    assert_eq!(again, first);
+    let messages = fixture
+        .world
+        .runtime
+        .threads
+        .get_thread_records(
+            "other",
+            &[ProjectionRecordField::Messages],
+            ProjectionRecordFilter::default(),
+        )
+        .await
+        .unwrap()
+        .messages;
+    assert_eq!(messages.len(), 1);
+
+    let mut different = arguments;
+    different["message"] = json!("another message");
+    assert_eq!(
+        refusal(call(fixture.tools(), parent(), tool, different).await),
+        (
+            "invalid_request".to_owned(),
+            "This clientRequestId was already used for another send. Use a new key for a new message."
+                .to_owned()
+        )
+    );
+}
+
+#[tokio::test]
 async fn what_may_not_be_sent_is_refused() {
     let fixture = Fixture::new().await;
     let tool = "t3_thread_send_attachments";
@@ -280,7 +323,7 @@ async fn a_team_document_that_only_node_reads_is_left_to_node() {
     tools.teams = Arc::new(Teams(Some(doc.to_string())));
     let tool = "t3_thread_send_attachments";
     let outcome = call(tools, scope(Some("parent")), tool, send(PENDING)).await;
-    assert!(matches!(outcome, ToolOutcome::ToNode));
+    assert!(matches!(outcome, ToolOutcome::DeferredTool));
     let mut tools = fixture.tools();
     // Not a document for Node either.
     tools.teams = Arc::new(Teams(Some("{}".to_owned())));

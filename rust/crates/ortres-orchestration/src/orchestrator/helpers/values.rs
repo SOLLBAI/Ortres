@@ -36,3 +36,24 @@ pub(crate) fn spread(row: &Value, changes: Value) -> Value {
     }
     next
 }
+
+/// Whether `thread` carries the additive indefinite-snooze marker; older clients ignore it and
+/// still see the far-future `snoozedUntil`.
+pub(crate) fn snoozed_indefinitely(thread: &Value) -> bool {
+    thread.get("snoozedIndefinitely").and_then(Value::as_bool) == Some(true)
+}
+
+/// Whether the thread has an unfinished snooze, timed or indefinite.
+pub(crate) fn is_snoozed(thread: &Value) -> bool {
+    !thread["snoozedUntil"].is_null() || snoozed_indefinitely(thread)
+}
+
+/// Clears the indefinite-snooze marker on the changes that wake a thread.
+pub(crate) fn woke_snooze(thread: &Value, mut changes: Value) -> Value {
+    if snoozed_indefinitely(thread)
+        && let Some(changes) = changes.as_object_mut()
+    {
+        changes.insert("snoozedIndefinitely".to_owned(), Value::Bool(false));
+    }
+    changes
+}

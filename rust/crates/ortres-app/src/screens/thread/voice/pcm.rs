@@ -214,6 +214,192 @@ pub fn request(options: &Value, pcm: &[u8]) -> Vec<u8> {
 /// Languages written without spaces between words.
 const SPACELESS: [&str; 7] = ["ja", "zh", "yue", "th", "lo", "km", "my"];
 
+/// Scripts whose words are not separated by spaces, so automatic language keeps them joined.
+fn spaceless_script(it: char) -> bool {
+    matches!(
+        it as u32,
+        0x0E00..=0x0E7F // Thai
+            | 0x0E80..=0x0EFF // Lao
+            | 0x1000..=0x109F | 0xAA60..=0xAA7F | 0xA9E0..=0xA9FF // Myanmar
+            | 0x1780..=0x17FF | 0x19E0..=0x19FF // Khmer
+            | 0x2E80..=0x2FFF // CJK radicals and Kangxi
+            | 0x3000..=0x30FF // CJK symbols, Hiragana, Katakana
+            | 0x3100..=0x312F | 0x31A0..=0x31BF | 0x31F0..=0x31FF // Bopomofo, Katakana extensions
+            | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF // Han
+            | 0x20000..=0x3FFFF // Han, Kana and other CJK extensions
+            | 0xFF66..=0xFF9F // halfwidth Katakana
+    )
+}
+
+fn is_currency(character: char) -> bool {
+    matches!(
+        character,
+        '$' | '¢'
+            | '£'
+            | '¤'
+            | '¥'
+            | '֏'
+            | '؋'
+            | '߾'
+            | '߿'
+            | '৳'
+            | '৻'
+            | '૱'
+            | '௹'
+            | '฿'
+            | '៛'
+            | '﷼'
+            | '＄'
+            | '￠'
+            | '￡'
+            | '￥'
+            | '￦'
+    ) || ('\u{20a0}'..='\u{20cf}').contains(&character)
+}
+
+fn is_emoji(character: char) -> bool {
+    let code = character as u32;
+    matches!(
+        code,
+        0x1f000..=0x1faff
+            | 0x2300..=0x23ff
+            | 0x2600..=0x27bf
+            | 0x2b00..=0x2bff
+            | 0x00a9
+            | 0x00ae
+            | 0x203c
+            | 0x2049
+            | 0x2122
+            | 0x2139
+            | 0x3030
+            | 0x303d
+            | 0x3297
+            | 0x3299
+            | 0xfe0f
+            | 0x200d
+            | 0x20e3
+    )
+}
+
+fn is_punctuation_start(character: char) -> bool {
+    character.is_ascii_punctuation()
+        || matches!(
+            character,
+            '…' | '“'
+                | '”'
+                | '‘'
+                | '’'
+                | '„'
+                | '«'
+                | '»'
+                | '‹'
+                | '›'
+                | '।'
+                | '॥'
+                | '،'
+                | '؛'
+                | '؟'
+                | '۔'
+        )
+}
+
+fn before_ends_a_word(
+    before: &str,
+    transcript: &str,
+    language: &str,
+    word: impl Fn(char) -> bool,
+) -> bool {
+    let Some(left) = before.chars().last() else {
+        return false;
+    };
+    if word(left) || ".!?,:;)]}'\"…।॥،؛؟۔".contains(left) {
+        return true;
+    }
+    let rest = &before[..before.len() - left.len_utf8()];
+    let non_punctuation = transcript
+        .chars()
+        .next()
+        .is_some_and(|character| !is_punctuation_start(character));
+    let symbol_ends = if is_emoji(left) {
+        true
+    } else if left == '\u{fe0f}' {
+        rest.chars().last().is_some_and(is_emoji)
+    } else if matches!(left, '°' | '℃' | '℉') {
+        true
+    } else if matches!(left, '%' | '‰' | '‱' | '٪') {
+        rest.trim_end_matches(|character: char| character.is_whitespace())
+            .chars()
+            .last()
+            .is_some_and(|character| character.is_numeric())
+    } else if is_currency(left) {
+        let preceding = if left == '$' {
+            rest.strip_suffix('\u{a0}')
+                .or_else(|| rest.strip_suffix('\u{202f}'))
+                .unwrap_or(rest)
+        } else {
+            rest.trim_end_matches(|character: char| character.is_whitespace())
+        };
+        preceding
+            .chars()
+            .last()
+            .is_some_and(|character| character.is_numeric())
+    } else {
+        false
+    };
+    if symbol_ends {
+        return non_punctuation;
+    }
+    if matches!(left, '“' | '”' | '«' | '»' | '‹' | '›' | '…') {
+        let french = language == "fr";
+        let context = if french && matches!(left, '«' | '‹') {
+            return non_punctuation;
+        } else if french && matches!(left, '»' | '›') {
+            rest.trim_end_matches(|character: char| character.is_whitespace())
+        } else if matches!(left, '»' | '›') {
+            rest.strip_suffix('\u{a0}')
+                .or_else(|| rest.strip_suffix('\u{202f}'))
+                .unwrap_or(rest)
+        } else {
+            rest
+        };
+        let closed_after_word = context.chars().last().is_some_and(|previous| {
+            !previous.is_whitespace()
+                && !matches!(
+                    previous,
+                    '“' | '‘' | '„' | '«' | '‹' | '(' | '[' | '{' | '<'
+                )
+        });
+        return closed_after_word && non_punctuation;
+    }
+    false
+}
+
+fn after_begins_a_word(after: &str, language: &str, word: impl Fn(char) -> bool) -> bool {
+    let Some(right) = after.chars().next() else {
+        return false;
+    };
+    if word(right) || "([{'\"".contains(right) {
+        return true;
+    }
+    if !matches!(right, '“' | '”' | '«' | '»' | '‹' | '›' | '„') {
+        return false;
+    }
+    let rest = &after[right.len_utf8()..];
+    let next = rest.chars().next();
+    let alphanumeric = |character: char| word(character) || character.is_numeric();
+    if next.is_some_and(alphanumeric) {
+        return true;
+    }
+    language == "fr"
+        && matches!(right, '«' | '‹')
+        && next.is_some_and(char::is_whitespace)
+        && rest
+            .trim_start_matches(|character: char| character.is_whitespace())
+            .chars()
+            .next()
+            .is_some_and(alphanumeric)
+}
+
 /// The transcript with the spaces that keep it apart from the words around the caret.
 pub fn spaced(before: &str, after: &str, transcript: &str, language: &str) -> String {
     let text = transcript.trim();
@@ -224,21 +410,60 @@ pub fn spaced(before: &str, after: &str, transcript: &str, language: &str) -> St
     let auto = language == "auto";
     let word = |it: char| {
         if auto {
-            it.is_ascii_alphanumeric()
+            it.is_alphanumeric() && !spaceless_script(it)
         } else {
             it.is_alphanumeric()
         }
     };
-    let latin =
-        |it: Option<char>| !auto || it.is_some_and(|it| it < '\u{250}' && it.is_alphanumeric());
+    let separated = |it: Option<char>| !auto || it.is_some_and(|it| word(it));
     let (left, right) = (before.chars().last(), after.chars().next());
-    let ends = left.is_some_and(|it| word(it) || ".!?,:;)]}'\"".contains(it));
-    let begins = right.is_some_and(|it| word(it) || "([{'\"".contains(it));
-    let lead = latin(text.chars().next()) && ends && right.is_none_or(char::is_whitespace);
-    let trail = latin(text.chars().last()) && begins && left.is_none_or(char::is_whitespace);
+    let ends = before_ends_a_word(before, text, language, word);
+    let begins = after_begins_a_word(after, language, word);
+    let lead = separated(text.chars().next()) && ends && right.is_none_or(char::is_whitespace);
+    let trail = separated(text.chars().last()) && begins && left.is_none_or(char::is_whitespace);
     format!(
         "{}{text}{}",
         if lead { " " } else { "" },
         if trail { " " } else { "" }
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::spaced;
+
+    #[test]
+    fn automatic_language_spaces_scripts_that_use_spaces_between_words() {
+        for (before, transcript) in [
+            ("مرحبا", "كيف حالك"),
+            ("كيف حالك؟", "أنا بخير"),
+            ("पहले", "कोड देखो"),
+            ("मैं ठीक हूँ।", "आप कैसे हैं"),
+            ("আগে", "কোড দেখো"),
+        ] {
+            let spaced = spaced(before, "", transcript, "auto");
+            let joined = format!("{before}{spaced}");
+            assert_eq!(
+                joined,
+                format!("{before} {transcript}"),
+                "{before} + {transcript}"
+            );
+        }
+    }
+
+    #[test]
+    fn automatic_language_keeps_spaceless_scripts_joined() {
+        for (before, transcript) in [
+            ("这是", "测试"),
+            ("你好", "世界"),
+            ("修正キャッシュ", "テストも"),
+            ("สวัสดี", "ครับ"),
+        ] {
+            assert_eq!(spaced(before, "", transcript, "auto"), transcript);
+            assert_eq!(
+                format!("{before}{}", spaced(before, "", transcript, "auto")),
+                format!("{before}{transcript}")
+            );
+        }
+    }
 }

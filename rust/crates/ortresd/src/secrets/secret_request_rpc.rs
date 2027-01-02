@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ortres_protocol::Failure;
 use ortres_protocol::message::error_defect;
@@ -133,6 +134,44 @@ fn secret_request_failure(error: &SecretRequestError) -> Failure {
         encoded.insert("cause".to_owned(), encoded_cause(cause));
     }
     Failure::Fail(Value::Object(encoded))
+}
+
+/// `SecretStorePastedInput`.
+#[derive(Debug, Clone)]
+pub struct StorePastedInput {
+    pub thread_id: String,
+    pub value: String,
+}
+
+pub fn read_store_pasted(payload: &Value) -> Option<StorePastedInput> {
+    let thread_id = trimmed(payload.get("threadId")?)?;
+    let value = js_trim(payload.get("value")?.as_str()?);
+    if value.is_empty() || utf16_len(value) > 4096 {
+        return None;
+    }
+    Some(StorePastedInput {
+        thread_id,
+        value: value.to_owned(),
+    })
+}
+
+/// `secrets.storePasted`: writes a pasted key to a private file under a fresh request key.
+pub fn store_pasted(requests: &SecretRequests, input: StorePastedInput) -> Result<Value, Failure> {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    let key = format!(
+        "composer-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    );
+    let file = requests
+        .save_pasted(super::secret_requests::SavePastedInput {
+            thread_id: &input.thread_id,
+            request_namespace: "composer",
+            request_key: &key,
+            value: &input.value,
+        })
+        .map_err(|error| secret_request_failure(&error))?;
+    Ok(json!({ "file": file.to_string_lossy() }))
 }
 
 /// `secrets.answerRequest`.

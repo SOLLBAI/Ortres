@@ -193,15 +193,103 @@ pub fn make_linux_process_tree_controller() -> LinuxProcessTreeController {
     LinuxProcessTreeController
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub struct MacProcessTreeController;
+
+fn parse_mac_process_line(line: &str) -> Option<AcpPosixProcessIdentity> {
+    let fields: Vec<&str> = line.split_whitespace().collect();
+    if fields.len() < 10 {
+        return None;
+    }
+    let pid = parse_safe_i64(fields[0])?;
+    let ppid = parse_safe_i64(fields[1])?;
+    let pgid = parse_safe_i64(fields[2])?;
+    let sid = parse_safe_i64(fields[3])?;
+    let state = fields[4].chars().next().map(|state| state.to_string());
+    let start_time = fields[5..10].join(" ");
+    let executable = (fields.len() > 10).then(|| fields[10..].join(" "));
+    Some(AcpPosixProcessIdentity {
+        executable,
+        pgid,
+        pid,
+        ppid,
+        sid,
+        state,
+        start_time,
+    })
+}
+
+fn mac_ps_output(args: &[&str]) -> Result<String, String> {
+    let output = Command::new("/bin/ps")
+        .args(args)
+        .env("LC_ALL", "C")
+        .env("TZ", "UTC0")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(if stderr.trim().is_empty() {
+            format!("ps exited with status {}", output.status)
+        } else {
+            stderr.trim().to_owned()
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+const MAC_PS_FIELDS: &str = "pid=,ppid=,pgid=,sess=,stat=,lstart=,comm=";
+
+impl AcpPosixProcessTreeController for MacProcessTreeController {
+    fn child_pids_of(&self, pid: i64) -> Vec<i64> {
+        self.snapshot()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|process| process.ppid == pid)
+            .map(|process| process.pid)
+            .collect()
+    }
+
+    fn children_of(&self, pid: i64) -> Vec<AcpPosixProcessIdentity> {
+        self.snapshot()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|process| process.ppid == pid)
+            .collect()
+    }
+
+    fn identity(&self, pid: i64) -> Option<AcpPosixProcessIdentity> {
+        let pid_text = pid.to_string();
+        let output = mac_ps_output(&["-p", &pid_text, "-o", MAC_PS_FIELDS]).ok()?;
+        output.lines().find_map(parse_mac_process_line)
+    }
+
+    fn snapshot(&self) -> Result<Vec<AcpPosixProcessIdentity>, String> {
+        let output = mac_ps_output(&["-x", "-o", MAC_PS_FIELDS])?;
+        Ok(output.lines().filter_map(parse_mac_process_line).collect())
+    }
+
+    fn signal_process(&self, pid: i64, signal: AcpPosixSignal) -> Result<(), String> {
+        signal_linux_process(pid, signal)
+    }
+}
+
+pub fn make_mac_process_tree_controller() -> MacProcessTreeController {
+    MacProcessTreeController
+}
+
 pub fn make_posix_process_tree_controller(
     platform: &str,
 ) -> Result<Box<dyn AcpPosixProcessTreeController>, AcpProcessGroupTerminationError> {
-    if platform == "linux" {
-        return Ok(Box::new(LinuxProcessTreeController));
+    match platform {
+        "linux" => Ok(Box::new(LinuxProcessTreeController)),
+        "darwin" => Ok(Box::new(MacProcessTreeController)),
+        _ => Err(AcpProcessGroupTerminationError::new(format!(
+            "Detached ACP descendant ownership is unsupported on {platform}"
+        ))),
     }
-    Err(AcpProcessGroupTerminationError::new(format!(
-        "Detached ACP descendant ownership is unsupported on {platform}"
-    )))
 }
 
 pub fn process_identity_key(process: &AcpPosixProcessIdentity) -> String {
@@ -328,7 +416,7 @@ fn signal_linux_process(pid: i64, signal: AcpPosixSignal) -> Result<(), String> 
     }
     let output = Command::new("/bin/sh")
         .arg("-c")
-        .arg("kill -s \"$1\" -- \"$2\"")
+        .arg("kill -s \"$1\" \"$2\"")
         .arg("ortres-acp-kill")
         // POSIX `kill -s` takes the name without "SIG", and dash accepts nothing else.
         .arg(signal.as_str().trim_start_matches("SIG"))
@@ -1648,18 +1736,37 @@ mod tests {
 
     #[test]
     fn unsupported_platform_is_refused_closed() {
-        let error = make_posix_process_tree_controller("darwin")
+        let error = make_posix_process_tree_controller("freebsd")
             .err()
-            .expect("darwin must be unsupported");
+            .expect("freebsd must be unsupported");
         assert_eq!(
             error.detail,
-            "Detached ACP descendant ownership is unsupported on darwin"
+            "Detached ACP descendant ownership is unsupported on freebsd"
         );
     }
 
     #[test]
     fn linux_controller_factory_is_supported() {
         assert!(make_posix_process_tree_controller("linux").is_ok());
+    }
+
+    #[test]
+    fn macos_controller_factory_is_supported() {
+        assert!(make_posix_process_tree_controller("darwin").is_ok());
+    }
+
+    #[test]
+    fn parses_mac_ps_line_with_spaced_start_time() {
+        let identity =
+            parse_mac_process_line("  123   1 123 123 S Thu Jan  1 00:00:00 2026 /usr/bin/sleep")
+                .unwrap();
+        assert_eq!(identity.pid, 123);
+        assert_eq!(identity.ppid, 1);
+        assert_eq!(identity.pgid, 123);
+        assert_eq!(identity.sid, 123);
+        assert_eq!(identity.state.as_deref(), Some("S"));
+        assert_eq!(identity.start_time, "Thu Jan 1 00:00:00 2026");
+        assert_eq!(identity.executable.as_deref(), Some("/usr/bin/sleep"));
     }
 
     #[cfg(target_os = "linux")]

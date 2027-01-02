@@ -30,6 +30,79 @@ fn is_word_character(character: char) -> bool {
     word.is_some_and(|word| word.is_match(character.encode_utf8(&mut [0; 4])))
 }
 
+fn is_sentence_punctuation(character: char) -> bool {
+    matches!(
+        character,
+        '.' | ','
+            | '!'
+            | '?'
+            | ';'
+            | ':'
+            | '…'
+            | '，'
+            | '。'
+            | '！'
+            | '？'
+            | '；'
+            | '：'
+            | '、'
+            | '｡'
+    )
+}
+
+fn is_sentence_end(character: char) -> bool {
+    matches!(character, '.' | '!' | '?' | '…' | '。' | '！' | '？' | '｡')
+}
+
+fn is_comma(character: char) -> bool {
+    matches!(character, ',' | '，' | '、' | '､' | '،')
+}
+
+fn is_blank(character: char) -> bool {
+    is_js_space(character) && !matches!(character, '\r' | '\n')
+}
+
+fn boundary_before(text: &[char], at: usize) -> bool {
+    at == 0 || is_js_space(text[at - 1]) || is_sentence_punctuation(text[at - 1])
+}
+
+fn boundary_after(text: &[char], end: usize) -> bool {
+    text.get(end)
+        .is_none_or(|c| is_js_space(*c) || is_sentence_punctuation(*c))
+}
+
+fn inside_protected_token(text: &[char], at: usize, end: usize) -> bool {
+    let mut left = at;
+    while left > 0 && !is_js_space(text[left - 1]) {
+        left -= 1;
+    }
+    let mut right = end;
+    while right < text.len() && !is_js_space(text[right]) {
+        right += 1;
+    }
+    if text[left..right]
+        .iter()
+        .any(|character| matches!(character, '@' | '/' | '\\'))
+    {
+        return true;
+    }
+    (left + 1..right.saturating_sub(1)).any(|index| {
+        text[index] == '.'
+            && is_word_character(text[index - 1])
+            && is_word_character(text[index + 1])
+    })
+}
+
+fn ends_with_comma(output: &str) -> bool {
+    output.chars().last().is_some_and(is_comma)
+}
+
+fn trim_trailing_blanks(output: &mut String) {
+    while output.chars().last().is_some_and(is_blank) {
+        output.pop();
+    }
+}
+
 fn folded(word: &str) -> Vec<char> {
     word.chars().map(fold).collect()
 }
@@ -60,15 +133,23 @@ impl Words {
     }
 
     /// Where the filler that starts at `at` ends, with the comma or period behind it.
-    fn end_of_filler(&self, text: &[char], at: usize) -> Option<usize> {
+    fn end_of_filler(&self, text: &[char], at: usize) -> Option<(usize, Option<char>)> {
+        if !boundary_before(text, at) {
+            return None;
+        }
         let ends = self.fillers.iter().filter_map(|filler| {
             let end = stands_at(text, at, filler).then_some(at + filler.len())?;
-            let is_whole = !text.get(end).copied().is_some_and(is_word_character);
-            is_whole.then_some(end)
+            if !boundary_after(text, end) || inside_protected_token(text, at, end) {
+                return None;
+            }
+            Some(end)
         });
         let end = ends.min()?;
-        let has_mark = matches!(text.get(end), Some(',' | '.'));
-        Some(end + usize::from(has_mark))
+        let mark = text
+            .get(end)
+            .copied()
+            .filter(|character| is_sentence_end(*character) || is_comma(*character));
+        Some((end + usize::from(mark.is_some()), mark))
     }
 }
 
@@ -119,7 +200,26 @@ pub fn remove_speech_filler_words(
         if starts_word && let Some(end) = words.end_of_cue(&characters, at) {
             output.extend(&characters[at..end]);
             at = end;
-        } else if starts_word && let Some(end) = words.end_of_filler(&characters, at) {
+        } else if let Some((end, mark)) = words.end_of_filler(&characters, at) {
+            if mark.is_some_and(is_sentence_end) {
+                trim_trailing_blanks(&mut output);
+                if ends_with_comma(&output) {
+                    output.pop();
+                    trim_trailing_blanks(&mut output);
+                }
+                if !output.is_empty() && !output.chars().last().is_some_and(is_sentence_end) {
+                    output.extend(mark);
+                }
+            } else if characters[end..]
+                .iter()
+                .all(|character| is_js_space(*character))
+            {
+                trim_trailing_blanks(&mut output);
+                if ends_with_comma(&output) {
+                    output.pop();
+                    trim_trailing_blanks(&mut output);
+                }
+            }
             at = end;
         } else {
             output.push(character);
@@ -142,8 +242,22 @@ mod tests {
             ("Um, open uh the file", "en", "open the file"),
             ("Um, open uh the file", "en-US", "open the file"),
             // A word in Portuguese and in German.
-            ("um arquivo, hmm", "pt", "um arquivo,"),
-            ("um acht, ähm. gut", "de", "um acht, gut"),
+            ("um arquivo, hmm", "pt", "um arquivo"),
+            ("um acht, ähm. gut", "de", "um acht. gut"),
+            (
+                "Write hmm@example.com or um.ai or src/uh, uh, now",
+                "en",
+                "Write hmm@example.com or um.ai or src/uh, now",
+            ),
+            ("Push it to main, uh.", "en", "Push it to main."),
+            ("Push it to main, uh", "en", "Push it to main"),
+            (
+                "Run the tests, uh. Then deploy it.",
+                "en",
+                "Run the tests. Then deploy it.",
+            ),
+            ("Done. Uh. Next one.", "en", "Done. Next one."),
+            ("Deploy, uh?", "en", "Deploy?"),
             ("euh bonjour", "fr_FR", "bonjour"),
             ("Хм, да", "auto", "да"),
             ("umbrella uh_1 hm2", "en", "umbrella uh_1 hm2"),

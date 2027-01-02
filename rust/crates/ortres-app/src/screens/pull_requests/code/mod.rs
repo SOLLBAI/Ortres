@@ -1,7 +1,7 @@
 //! The Code tab of a pull request (`PullRequestCodeTab.tsx`). The diff itself is drawn by the
 //! viewer of the thread's right panel; this reads the pages, the ticks and the comments.
 
-mod drafts;
+pub(crate) mod drafts;
 mod from_chat;
 pub(super) mod model;
 pub(super) mod sending;
@@ -373,6 +373,28 @@ impl PullRequestScreen {
             return;
         };
         if let Err(error) = drafts::store_summary(&path, &key, summary) {
+            let reason = Some(error.to_string());
+            self.toast(ToastType::Error, copy::COMMENT_NOT_KEPT, reason, cx);
+        }
+    }
+
+    /// The comment typed in the drawer before the app was closed.
+    pub(in crate::screens::pull_requests) fn kept_comment(&self, cx: &App) -> String {
+        match self.drafts_file(drafts::COMMENTS, cx) {
+            Some((path, key)) => drafts::load_summary(&path, &key),
+            None => String::new(),
+        }
+    }
+
+    pub(in crate::screens::pull_requests) fn keep_comment(
+        &mut self,
+        comment: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((path, key)) = self.drafts_file(drafts::COMMENTS, cx) else {
+            return;
+        };
+        if let Err(error) = drafts::store_summary(&path, &key, comment) {
             let reason = Some(error.to_string());
             self.toast(ToastType::Error, copy::COMMENT_NOT_KEPT, reason, cx);
         }
@@ -891,7 +913,8 @@ impl PullRequestScreen {
             .flex()
             .flex_col()
             .child(self.code_toolbar(detail, &document, cx));
-        if !has_files {
+        // The view also holds a comment whose file left the diff.
+        if !has_files && !diff.read(cx).is_writing() {
             return page
                 .child(div().flex_1().min_h_0().child(self.no_diff(detail, cx)))
                 .into_any_element();

@@ -4,6 +4,21 @@ use crate::orchestrator::delegated_delivery::records::{
     run_updated_event, task_updated_event, unobserved,
 };
 use crate::orchestrator::prelude::*;
+use crate::restart_background_note::{
+    DelegatedCompletionMessageRef, ErrorTurnItemRef, delegated_delivery_start_retry,
+};
+
+fn error_turn_item(item: &Value) -> ErrorTurnItemRef {
+    ErrorTurnItemRef {
+        id: required(item, "id").to_owned(),
+        run_id: text(item, "runId").map(str::to_owned),
+        node_id: text(item, "nodeId").map(str::to_owned),
+        status: required(item, "status").to_owned(),
+        ordinal: number(item, "ordinal"),
+        updated_at: required(item, "updatedAt").to_owned(),
+        failure_class: text(&item["failure"], "class").map(str::to_owned),
+    }
+}
 
 impl Orchestrator {
     /// `finalizeDelegatedCompletionDelivery`. Ordinary turns do not own a delegated delivery, so
@@ -71,8 +86,87 @@ impl Orchestrator {
             return Ok(());
         }
 
-        let now = self.now();
         let parent_run_id = required(parent_run, "id");
+        let retry_plan = if matches!(text(delivery_run, "status"), Some("failed" | "interrupted"))
+            && text(cohort, "disposition") == Some("open")
+            && projection.thread["archivedAt"].is_null()
+            && projection.thread["deletedAt"].is_null()
+            && !self
+                .projection_store
+                .has_run_interrupt_request(thread_id, run_id)
+                .await
+                .map_err(projection_error(thread_id))?
+        {
+            let retry_projection = self
+                .projection_store
+                .get_thread_records(
+                    thread_id,
+                    &[
+                        Field::Runs,
+                        Field::Messages,
+                        Field::ProviderTurns,
+                        Field::TurnItems,
+                    ],
+                    ProjectionRecordFilter {
+                        turn_item_types: strings(&["error"]),
+                        turn_item_run_ids: Some(vec![Some(run_id.to_owned())]),
+                        ..ProjectionRecordFilter::default()
+                    },
+                )
+                .await
+                .map_err(projection_error(thread_id))?;
+            let runs = retry_projection
+                .runs
+                .iter()
+                .map(restart_background_note_run)
+                .collect::<Result<Vec<_>, _>>()?;
+            let provider_turns: Vec<_> = retry_projection
+                .provider_turns
+                .iter()
+                .map(provider_turn_state)
+                .collect();
+            let turn_items: Vec<_> = retry_projection
+                .turn_items
+                .iter()
+                .map(error_turn_item)
+                .collect();
+            let messages: Vec<DelegatedCompletionMessageRef> = retry_projection
+                .messages
+                .iter()
+                .filter_map(|message| {
+                    let completion = &message["delegatedCompletion"];
+                    if completion.is_null() {
+                        return None;
+                    }
+                    Some(DelegatedCompletionMessageRef {
+                        id: required(message, "id").to_owned(),
+                        parent_run_id: required(completion, "parentRunId").to_owned(),
+                        task_ids: list(completion, "taskIds")
+                            .into_iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect(),
+                    })
+                })
+                .collect();
+            let delivery_task_ids: Vec<String> = list(delivery, "taskIds")
+                .into_iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect();
+            delegated_delivery_start_retry(
+                &restart_background_note_run(delivery_run)?,
+                parent_run_id,
+                &delivery_task_ids,
+                &messages,
+                &runs,
+                &provider_turns,
+                &turn_items,
+            )
+        } else {
+            None
+        };
+        let now = self.now();
         let tasks = || {
             projection.subagents.iter().filter(|task| {
                 text(task, "origin") == Some("app_owned")
@@ -90,9 +184,21 @@ impl Orchestrator {
             "delivered"
         };
         let told = list(delivery, "taskIds");
+        let mut reopened_for_retry = false;
         let mut next_states: HashMap<&str, &str> = tasks()
             .filter(|task| told.contains(&task["id"]) && state_of(task) == "claimed")
-            .map(|task| (required(task, "id"), carried))
+            .map(|task| {
+                let retry_task = retry_plan
+                    .as_ref()
+                    .is_some_and(|plan| plan.retry_task_ids.contains(required(task, "id")));
+                if retry_task {
+                    reopened_for_retry = true;
+                }
+                (
+                    required(task, "id"),
+                    if retry_task { "pending" } else { carried },
+                )
+            })
             .collect();
         let pending_task_ids: Vec<&str> = tasks()
             .filter(|task| {
@@ -141,7 +247,12 @@ impl Orchestrator {
             .await
             .map_err(projection_error(thread_id))?;
         if reserves_follow_up {
-            self.offer_delegated_completion_delivery(thread_id, parent_run_id)
+            let retry_delay_ms = if reopened_for_retry {
+                retry_plan.as_ref().map(|plan| plan.delay_ms)
+            } else {
+                None
+            };
+            self.offer_delegated_completion_delivery(thread_id, parent_run_id, retry_delay_ms)
                 .await?;
         }
         Ok(())

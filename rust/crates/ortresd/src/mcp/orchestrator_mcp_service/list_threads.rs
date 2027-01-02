@@ -88,6 +88,9 @@ impl OrchestratorMcpService {
         if thread_ids.is_empty() {
             return Ok(Vec::new());
         }
+        let _ = self
+            .shell_reads
+            .fetch_add(thread_ids.len(), std::sync::atomic::Ordering::Relaxed);
         let options = ShellRowOptions {
             location: Some(ShellLocation::Active),
             thread_ids: Some(thread_ids.clone()),
@@ -197,11 +200,38 @@ impl OrchestratorMcpService {
             .collect();
         let cursor = input.cursor.unwrap_or(0);
         let limit = input.limit.unwrap_or(DEFAULT_THREAD_LIST_LIMIT);
-        let (page, total) = if statuses.is_none() && input.snoozed.is_none() {
-            let page = self.shells_of(page_of(&candidates, cursor, limit)).await?;
-            (page, candidates.len())
+        let (page, total) = if input.snoozed.is_none() {
+            match &statuses {
+                Some(statuses) => {
+                    // Derive the listed status in one read, then build shells only for this page.
+                    let statuses_by_thread: HashMap<String, String> = self
+                        .threads
+                        .list_active_thread_statuses(project_id.as_deref())
+                        .await
+                        .map_err(|error| list_failure(&error))?
+                        .into_iter()
+                        .collect();
+                    let matching: Vec<String> = candidates
+                        .into_iter()
+                        .filter(|id| {
+                            statuses_by_thread
+                                .get(id)
+                                .is_some_and(|status| statuses.contains(status.as_str()))
+                        })
+                        .collect();
+                    let total = matching.len();
+                    (
+                        self.shells_of(page_of(&matching, cursor, limit)).await?,
+                        total,
+                    )
+                }
+                None => {
+                    let page = self.shells_of(page_of(&candidates, cursor, limit)).await?;
+                    (page, candidates.len())
+                }
+            }
         } else {
-            // Status and snooze state are derived from the shell.
+            // Snooze state is derived from the shell.
             let filtered: Vec<Value> = self
                 .shells_of(candidates)
                 .await?

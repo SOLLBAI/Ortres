@@ -25,7 +25,9 @@ use crate::forge::source_control_core::shared_definition::http_url::{
     parse_git_remote_host, unknown_remote_provider,
 };
 use crate::forge::source_control_github::server_git_hub_change_request_template::ExecuteGit;
-use crate::forge::source_control_github::server_git_hub_credentials::GitHubCredentialUnavailableError;
+use crate::forge::source_control_github::server_git_hub_credentials::{
+    GitHubCredentialUnavailableError, is_git_hub_dot_com, missing_credential_message,
+};
 use crate::forge::source_control_github::server_git_hub_graph_ql_client::{
     ExecutionResult, GitHubGraphQlClient, GitHubGraphQlError, GitHubGraphQlTarget,
     GraphQlClientError, GraphQlErrorReason, GraphQlRequest, batch_key, decode_strict,
@@ -105,8 +107,14 @@ pub(super) fn from_api_error(error: GitHubApiError, not_found: &str) -> GitHubFa
     let is_not_found = matches!(error, GitHubApiError::NotFound(_));
     let detail = match &error {
         GitHubApiError::CredentialUnavailable(
-            GitHubCredentialUnavailableError::GitHubCliMissingError { .. },
-        ) => "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI and run `gh auth login`.".to_owned(),
+            GitHubCredentialUnavailableError::GitHubCliMissingError { host },
+        ) => {
+            if is_git_hub_dot_com(host) {
+                "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI and run `gh auth login`.".to_owned()
+            } else {
+                missing_credential_message(host)
+            }
+        }
         GitHubApiError::CredentialUnavailable(_) => message,
         GitHubApiError::Authentication(_) => {
             "GitHub is not authenticated. Run `gh auth login` (or set GH_TOKEN) and retry."

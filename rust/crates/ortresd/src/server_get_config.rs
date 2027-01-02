@@ -16,6 +16,7 @@ use tokio::sync::OnceCell;
 use crate::agent_sessions::SettingsSource;
 use crate::listen::Listen;
 use crate::methods::{hand_back, require_scope};
+use crate::policy::managed_policy;
 use crate::project::node_projects::{NodeProjectFolders, Sources};
 use crate::server_config_parts::{
     DISCOVERY_TIMEOUT, ServerInputs, ServerParts, make_parts, read_interfaces,
@@ -201,14 +202,19 @@ pub async fn load(
         "secretProviderSettings": true,
         "secretReferences": true,
         "secretRequestReferences": true,
+        "pastedSecretFiles": true,
         "featureFlags": {
             "secretProviders": flags.0.secret_providers,
             "tanstackSource": flags.0.tanstack_source,
         },
         "newProjectsRoot": projects,
         "settings": settings,
+        "hostLoad": crate::resource_monitor::host_load::current_value(),
         "serverTime": format_iso_millis(Timestamp::now().as_millisecond()),
     });
+    if let Some(summary) = managed_policy::in_force().and_then(|policy| policy.summary.as_ref()) {
+        config["managedPolicy"] = summary.clone();
+    }
     if let Some(root) = scratch {
         config["scratchWorkspaceRoot"] = json!(root);
     }

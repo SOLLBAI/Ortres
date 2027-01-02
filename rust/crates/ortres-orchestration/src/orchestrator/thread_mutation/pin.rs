@@ -14,8 +14,11 @@ impl Orchestrator {
         let now = self.now();
         let already_pinned = !thread["pinnedAt"].is_null();
         let settled = text(thread, "settledOverride") == Some("settled");
-        let snoozed = !thread["snoozedUntil"].is_null();
-        let mut updated = spread(thread, json!({"snoozedUntil": null, "snoozedAt": null}));
+        let snoozed = is_snoozed(thread);
+        let mut updated = spread(
+            thread,
+            woke_snooze(thread, json!({"snoozedUntil": null, "snoozedAt": null})),
+        );
         if !already_pinned {
             updated["pinnedAt"] = json!(now);
             if let Some(order_key) = command.get("orderKey") {

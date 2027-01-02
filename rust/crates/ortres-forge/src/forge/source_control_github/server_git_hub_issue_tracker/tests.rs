@@ -60,6 +60,7 @@ fn detail_response() -> Value {
               "body": "Repro attached.",
               "createdAt": "2026-07-02T00:00:00Z",
               "url": "https://github.com/acme/web/issues/42#issuecomment-1",
+              "isMinimized": false,
               "reactionGroups": [
                 {
                   "content": "THUMBS_UP",
@@ -75,9 +76,19 @@ fn detail_response() -> Value {
                 {
                   "content": "EYES",
                   "viewerHasReacted": false,
-                  "reactors": { "totalCount": 0, "nodes": [] }
+                  "reactors": { "totalCount": 0, "nodes": []                   }
                 }
               ]
+            },
+            {
+              "__typename": "IssueComment",
+              "id": "IC_2",
+              "author": { "__typename": "User", "login": "spammer", "avatarUrl": "https://avatars/spammer" },
+              "body": "Buy followers.",
+              "createdAt": "2026-07-02T01:00:00Z",
+              "url": "https://github.com/acme/web/issues/42#issuecomment-2",
+              "isMinimized": true,
+              "reactionGroups": []
             }
           ]
         },
@@ -406,6 +417,7 @@ async fn writes_an_issue_lifecycle_without_mutating_pull_requests_or_foreign_com
             body: body.map(Into::into),
             labels: labels.map(names),
             assignees: assignees.map(names),
+            held_assignees: None,
         }
     };
     let state = |key: &str, state: &str| IssueSetStateQuery {
@@ -833,6 +845,15 @@ async fn maps_a_detail_read_to_the_neutral_issue_shape() {
         })
     );
     assert_eq!(issue.comments_cursor.as_deref(), Some("Y3Vyc29y"));
+    // A comment a maintainer hid on GitHub does not reach readers or agents.
+    assert_eq!(
+        issue
+            .comments
+            .iter()
+            .map(|comment| comment.id.as_str())
+            .collect::<Vec<_>>(),
+        ["IC_1"]
+    );
     // The viewer is left out of `actors` and shown as "You"; an empty group is dropped.
     assert_eq!(
         json!(issue.comments[0].reactions),

@@ -29,10 +29,27 @@ pub enum Pick {
     SnoozeCustom,
     Wake,
     Rename,
+    OpenInNewWindow,
+    SetGroup {
+        id: String,
+        name: String,
+    },
+    LeaveGroup,
+    NewGroup,
+    RenameGroup {
+        id: String,
+        name: String,
+    },
+    RemoveGroup {
+        id: String,
+    },
     RegenerateTitle,
     MarkUnread,
     FilterByProject,
     TurnIntoProject,
+    MoveToProject {
+        project_id: String,
+    },
     AutoSettle(bool),
     CopyPath,
     CopyBranch,
@@ -115,7 +132,11 @@ pub struct ThreadMenu {
     pub running: bool,
     pub has_completed_run: bool,
     pub can_turn_into_project: bool,
+    /// Projects the thread can move to, as (id, title).
+    pub move_targets: Vec<(String, String)>,
     pub presets: Vec<Preset>,
+    pub group: Option<(String, String)>,
+    pub groups: Vec<(String, String)>,
 }
 
 pub(super) fn snooze_entries(presets: &[Preset]) -> Vec<Entry> {
@@ -123,7 +144,7 @@ pub(super) fn snooze_entries(presets: &[Preset]) -> Vec<Entry> {
         .iter()
         .map(|preset| Entry {
             label: preset.label.clone(),
-            detail: Some(preset.when.clone()),
+            detail: (!preset.when.is_empty()).then(|| preset.when.clone()),
             pick: Some(Pick::Snooze {
                 until_ms: preset.until_ms,
             }),
@@ -179,6 +200,14 @@ pub fn thread_entries(state: &ThreadMenu) -> Vec<Entry> {
             .disabled(denied || !state.can_rename)
             .after_separator(),
     );
+    entries.push(
+        Entry::new(
+            strings::OPEN_IN_NEW_WINDOW,
+            IconName::SquareArrowOutUpRight,
+            Pick::OpenInNewWindow,
+        )
+        .disabled(denied),
+    );
     if state.config_loaded {
         let label = if state.regenerating {
             strings::REGENERATING
@@ -219,6 +248,23 @@ pub fn thread_entries(state: &ThreadMenu) -> Vec<Entry> {
             .disabled(denied || state.running),
         );
     }
+    if !state.move_targets.is_empty() {
+        let choices = state
+            .move_targets
+            .iter()
+            .map(|(project_id, title)| Entry {
+                label: title.clone(),
+                pick: Some(Pick::MoveToProject {
+                    project_id: project_id.clone(),
+                }),
+                ..Entry::default()
+            })
+            .collect();
+        entries.push(
+            Entry::parent(strings::MOVE_TO_PROJECT, IconName::FolderTree, choices)
+                .disabled(denied || state.running),
+        );
+    }
     if let Some(enabled) = state.auto_settle {
         let choice = |label: &str, value: bool| Entry {
             label: label.to_owned(),
@@ -238,6 +284,55 @@ pub fn thread_entries(state: &ThreadMenu) -> Vec<Entry> {
             .disabled(denied),
         );
     }
+    let mut group_choices: Vec<Entry> = state
+        .groups
+        .iter()
+        .map(|(id, name)| Entry {
+            label: name.clone(),
+            pick: Some(Pick::SetGroup {
+                id: id.clone(),
+                name: name.clone(),
+            }),
+            checked: Some(
+                state
+                    .group
+                    .as_ref()
+                    .is_some_and(|(current, _)| current == id),
+            ),
+            ..Entry::default()
+        })
+        .collect();
+    group_choices.push(
+        Entry::new(strings::NEW_GROUP, IconName::FolderPlus, Pick::NewGroup).after_separator(),
+    );
+    if let Some((id, name)) = &state.group {
+        group_choices.push(Entry::new(
+            strings::LEAVE_GROUP,
+            IconName::Folder,
+            Pick::LeaveGroup,
+        ));
+        group_choices.push(Entry::new(
+            strings::RENAME_GROUP,
+            IconName::Pencil,
+            Pick::RenameGroup {
+                id: id.clone(),
+                name: name.clone(),
+            },
+        ));
+        group_choices.push(
+            Entry::new(
+                strings::REMOVE_GROUP,
+                IconName::Trash,
+                Pick::RemoveGroup { id: id.clone() },
+            )
+            .destructive(),
+        );
+    }
+    entries.push(
+        Entry::parent(strings::GROUP, IconName::Folder, group_choices)
+            .disabled(denied)
+            .after_separator(),
+    );
     let mut copies = vec![Entry::new(
         strings::COPY_PATH,
         IconName::Folder,

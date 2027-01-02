@@ -667,6 +667,29 @@ async fn detects_an_unstaged_rename_without_touching_a_split_index() {
 }
 
 #[tokio::test]
+async fn keeps_the_other_untracked_files_when_one_disappears_before_add() {
+    let repo = Repo::new();
+    repo.write("README.md", "# tracked change\n");
+    repo.write("kept.txt", "kept\n");
+    let reader = Reader {
+        git: "git",
+        root: repo.path().to_str().unwrap(),
+        diff_args: Vec::new(),
+        path_args: Vec::new(),
+        patch_limit: PATCH_MAX_BYTES,
+    };
+    let index = reader
+        .temp_index(None, &["gone.txt".to_owned(), "kept.txt".to_owned()])
+        .await
+        .expect("adds what still exists");
+    assert!(index.path.ends_with("index"));
+
+    let preview = repo.preview(json!({ "metadataOnly": true })).await;
+    let patch = diff(&preview, "working-tree");
+    assert_has(patch, &["+# tracked change", "b/kept.txt"]);
+}
+
+#[tokio::test]
 async fn keeps_tracked_changes_when_untracked_files_are_too_many() {
     let repo = Repo::new();
     repo.write("README.md", "# tracked change\n");

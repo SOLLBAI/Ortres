@@ -207,6 +207,11 @@ fn the_first_action_follows_the_state_of_the_pull_request() {
         ..recorded_detail()
     };
     assert_eq!(conflicting.primary(failing, true), Some(Primary::Resolve));
+    let waiting = Detail {
+        mergeability: "waiting-for-approval".to_owned(),
+        ..recorded_detail()
+    };
+    assert_eq!(waiting.primary(Some(ChecksState::Passing), true), None);
     assert_eq!(detail.read_only().primary(failing, true), None);
 }
 

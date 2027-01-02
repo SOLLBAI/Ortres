@@ -179,6 +179,27 @@ async fn a_client_gets_the_snapshot_and_then_every_changed_row() {
     let last = world.head().await;
     let live = live_until(&mut items, last).await;
     assert_eq!(rows(&live), [("thread.removed", "a")]);
+    assert!(live[0].get("deleted").is_none());
+}
+
+#[tokio::test]
+async fn a_deleted_thread_row_says_it_was_deleted() {
+    let world = World::new().await;
+    world.dispatch(create("a", json!({}))).await;
+    let repositories = Repositories::new();
+    let mut items = world.follow(&repositories, json!({}));
+    opening(&mut items).await;
+
+    world.dispatch(on("a", "thread.delete", json!({}))).await;
+    world.work().await;
+    let last = world.head().await;
+    let live = live_until(&mut items, last).await;
+    let removed = live
+        .iter()
+        .find(|item| item["kind"] == "thread.removed")
+        .expect("thread.removed");
+    assert_eq!(removed["threadId"], "a");
+    assert_eq!(removed["deleted"], json!(true));
 }
 
 #[tokio::test]

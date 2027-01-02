@@ -83,11 +83,14 @@ fn is_output(event: &Value) -> bool {
     event["type"] == "output"
 }
 
+pub type BehindCallback = Arc<dyn Fn(bool) + Send + Sync>;
+
 struct Shared {
     pending: Mutex<Pending>,
     ready: Notify,
     max_queued: usize,
     runtime: Handle,
+    on_behind: Option<BehindCallback>,
 }
 
 impl Shared {
@@ -111,6 +114,9 @@ impl Shared {
         let first = pending.events.front().map_or(0, |(_, size)| *size);
         if pending.queued - first > self.max_queued {
             pending.overflowed = true;
+            if let Some(on_behind) = &self.on_behind {
+                on_behind(true);
+            }
             if let Some(subscription) = pending.release() {
                 self.runtime.spawn(async move { drop(subscription) });
             }
@@ -158,6 +164,9 @@ struct Puller {
 
 impl Drop for Puller {
     fn drop(&mut self) {
+        if let Some(on_behind) = &self.shared.on_behind {
+            on_behind(false);
+        }
         let subscription = self.shared.pending().release();
         drop(subscription);
     }
@@ -192,6 +201,9 @@ impl Puller {
             match self.next() {
                 Next::Batch(batch) => return Some(Ok(batch)),
                 Next::Overflowed => {
+                    if let Some(on_behind) = &self.shared.on_behind {
+                        on_behind(false);
+                    }
                     let resync = self.resync.as_ref()?;
                     if let Err(failure) = self.shared.listen(resync).await {
                         return Some(Err(failure));
@@ -213,12 +225,22 @@ pub fn terminal_output_stream(
     resync: Option<Subscribe>,
     max_queued: usize,
 ) -> ChunkStream {
+    terminal_output_stream_with_behind(subscribe, resync, max_queued, None)
+}
+
+pub fn terminal_output_stream_with_behind(
+    subscribe: Subscribe,
+    resync: Option<Subscribe>,
+    max_queued: usize,
+    on_behind: Option<BehindCallback>,
+) -> ChunkStream {
     let puller = Puller {
         shared: Arc::new(Shared {
             pending: Mutex::default(),
             ready: Notify::new(),
             max_queued,
             runtime: Handle::current(),
+            on_behind,
         }),
         subscribe: Some(subscribe),
         resync,

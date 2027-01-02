@@ -94,7 +94,7 @@ struct Answer {
 pub fn call_result(outcome: ToolOutcome) -> Option<Value> {
     let text = |value: &Value| Some(json!([{ "type": "text", "text": stringify(value).ok()? }]));
     let result = match outcome {
-        ToolOutcome::ToNode => return None,
+        ToolOutcome::DeferredTool => return None,
         ToolOutcome::Success(value) => text(&value).map(
             |content| json!({ "content": content, "structuredContent": value, "isError": false }),
         ),

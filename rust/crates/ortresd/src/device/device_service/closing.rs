@@ -89,6 +89,13 @@ impl MakeWithHosts {
             session["threadId"] == input["threadId"] && wanted("hostId") && wanted("deviceId")
         };
         let closing: Vec<Value> = sessions.iter().filter(is_closing).cloned().collect();
+        if shuts_down && closing.is_empty() {
+            return Err(DeviceError::operation(
+                "session lookup (no matching session in this thread, so no shutdown was attempted)",
+                "command_failed",
+                json!({ "hostId": input["hostId"], "deviceId": input["deviceId"] }),
+            ));
+        }
         let same_device = |left: &Value, right: &Value| {
             left["hostId"] == right["hostId"] && left["deviceId"] == right["deviceId"]
         };

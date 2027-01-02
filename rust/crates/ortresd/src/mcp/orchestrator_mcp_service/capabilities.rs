@@ -235,7 +235,7 @@ impl OrchestratorMcpService {
                 .await;
                 // Only Node can list what an unscanned folder adds.
                 let scanned: Option<Vec<Vec<Value>>> = scanned.into_iter().collect();
-                let scanned = scanned.ok_or(OrchestratorMcpError::ToNode)?;
+                let scanned = scanned.ok_or(OrchestratorMcpError::DeferredTool)?;
                 providers = self.providers.get_providers().await;
                 // What the threads know of the providers can still be from before the scan.
                 for (instance, answer) in scans.iter().zip(scanned) {
@@ -379,6 +379,10 @@ impl OrchestratorMcpService {
             json!(limits.interaction_mode.as_str()),
         );
         result.insert("providers".to_owned(), Value::Array(listed));
+        result.insert(
+            "hostLoad".to_owned(),
+            crate::resource_monitor::host_load::capabilities_value(),
+        );
         result.insert(
             "features".to_owned(),
             json!({

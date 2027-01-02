@@ -379,17 +379,24 @@ fn sent_in<'a>(calls: impl Iterator<Item = (&'static str, &'a Item)>) -> Vec<Sen
         .filter(|(tool, _)| *tool == "team_send")
         .filter_map(|(_, item)| {
             let input = &item.input;
-            let tasks = input["tasks"].as_array().into_iter().flatten();
+            let tasks: Vec<_> = input["tasks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|entry| {
+                    let to = without_at(entry["to"].as_str()?).to_owned();
+                    Some((card_number(&entry["card"])?, to))
+                })
+                .filter(|(_, to)| !to.is_empty())
+                .collect();
+            let message = js_trim(input["message"].as_str()?);
+            if message.is_empty() && tasks.is_empty() {
+                return None;
+            }
             Some(Send {
-                message: text(&input["message"])?,
+                message: message.to_owned(),
                 reply: text(&input["reply"]),
-                tasks: tasks
-                    .filter_map(|entry| {
-                        let to = without_at(entry["to"].as_str()?).to_owned();
-                        Some((card_number(&entry["card"])?, to))
-                    })
-                    .filter(|(_, to)| !to.is_empty())
-                    .collect(),
+                tasks,
                 worktree: input["worktree"].as_bool(),
                 ask: asked(&input["ask"]),
             })
@@ -565,6 +572,24 @@ mod tests {
             sends(&view(json!([call("two", Value::Null)])), "two").len(),
             1
         );
+    }
+
+    #[test]
+    fn a_send_of_board_cards_can_have_no_chat_text() {
+        let mut cards = call("two", Value::Null);
+        cards["input"] = json!({
+            "message": " ",
+            "tasks": [{ "card": 3, "to": "Leo" }],
+        });
+        let blank = {
+            let mut call = cards.clone();
+            call["input"]["tasks"] = json!([]);
+            call
+        };
+        let sends = sends(&view(json!([cards, blank])), "two");
+        assert_eq!(sends.len(), 1);
+        assert!(sends[0].message.is_empty());
+        assert_eq!(sends[0].tasks, [(3, "Leo".into())]);
     }
 
     #[test]

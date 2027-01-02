@@ -57,6 +57,12 @@ async fn answer(provider: Arc<BitbucketPullRequestProvider>, call: ProviderCall)
         M::GetChangeRequestChecks => {
             call.answer(provider.get_change_request_checks(at, number).await?)
         }
+        M::GetCheckLogs => {
+            let checks: Vec<crate::server_pull_request_provider::ProviderCheckReference> =
+                call.required("checks")?;
+            let tail_lines: usize = call.required("tailLines")?;
+            call.answer(provider.get_check_logs(at, &checks, tail_lines).await?)
+        }
         M::GetChangeRequestActivity => {
             call.answer(provider.get_change_request_activity(at, number).await?)
         }
@@ -80,6 +86,11 @@ async fn write(provider: &BitbucketPullRequestProvider, call: &ProviderCall) -> 
     use ProviderMethod as M;
     let (at, number, body) = (&call.repository(), call.number(), call.text("body"));
     let written = match call.method {
+        M::RerunChecks => {
+            let checks: Vec<crate::server_pull_request_provider::ProviderCheckReference> =
+                call.required("checks")?;
+            return call.answer(provider.rerun_checks(at, &checks).await?);
+        }
         M::RunAction => {
             let (action, method) = (call.required("action")?, call.given("mergeMethod")?);
             return call.answer(provider.run_action(at, number, action, method).await?);
@@ -160,8 +171,6 @@ impl PullRequestProviderApi for BitbucketApi {
                 | M::GetFilesViewed
                 | M::GetFileStats
                 | M::SetFilesViewed
-                | M::GetCheckLogs
-                | M::RerunChecks
                 | M::ListLabelCandidates
                 | M::SetLabels
                 | M::ListRepositoryLabels

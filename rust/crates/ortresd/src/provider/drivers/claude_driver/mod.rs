@@ -55,9 +55,11 @@ use tokio::time::Instant;
 
 use super::claude_home::{
     ClaudeSettings, HostEnvironment, ProviderInstanceEnvironmentVariable,
-    make_claude_continuation_group_key, merge_claude_process_environment, resolve_claude_home_path,
+    make_claude_continuation_group_key, make_claude_environment, merge_claude_process_environment,
+    resolve_claude_home_path,
 };
 use crate::claude_model_options::bundled_claude_model_catalog;
+use crate::provider::claude_adapter_v2::settings::ClaudeSettingsReader;
 use crate::provider::claude_code_model_routes::{
     ClaudeCodeModelRoutes, ClaudeModelSettingsReadError, ResolveSettingsOptions, ResolvedSettings,
     make_claude_code_model_routes, resolve_claude_model_settings_key,
@@ -546,6 +548,13 @@ pub async fn create_claude_provider_instance(
         binary_path: expand_home_path(&input.config.binary_path, &home),
         ..input.config.clone()
     };
+    let settings_reader = Arc::new(ClaudeSettingsReader::from_driver(
+        effective_config.clone(),
+        make_claude_environment(&effective_config.home(), &process_env),
+        &env.host_environment,
+        home.clone(),
+        Arc::clone(&env.resolve_settings),
+    ));
     let environment_map: HashMap<String, String> = process_env.iter().cloned().collect();
     let maintenance = Arc::new((env.maintenance)(
         effective_config.binary_path.clone(),
@@ -724,16 +733,19 @@ pub async fn create_claude_provider_instance(
         let routes = Arc::clone(&routes);
         let names = Arc::clone(&scoped_limit_names);
         let config_dir = config_dir.clone();
+        let settings_reader = Arc::clone(&settings_reader);
         Arc::new(move || {
             let (env, settings) = (env.clone(), settings.clone());
             let (process_env, cache) = (process_env.clone(), Arc::clone(&cache));
             let (routes, names) = (Arc::clone(&routes), Arc::clone(&names));
             let config_dir = config_dir.clone();
+            let settings_reader = Arc::clone(&settings_reader);
             async move {
                 // Disabled and failed version checks never reach the probe.
                 let _settle = SettleOnDrop(&routes);
                 (env.refresh_model_catalog)();
                 let catalog = resolve_claude_model_catalog((env.current_model_catalog)().as_ref());
+                let auto_disabled = settings_reader.auto_disabled(None).await;
                 let resolve_capabilities = {
                     let cache = Arc::clone(&cache);
                     async move { cache.get().await.map(Some) }.boxed()
@@ -765,6 +777,7 @@ pub async fn create_claude_provider_instance(
                             }
                             .boxed()
                         })),
+                        auto_disabled,
                     },
                 )
                 .await;
@@ -922,13 +935,16 @@ pub async fn create_claude_provider_instance(
         let env = env.clone();
         let settings = effective_config.provider();
         let process_env = process_env.clone();
+        let settings_reader = Arc::clone(&settings_reader);
         move |cwd: &str| {
             let (snapshot, env) = (Arc::clone(&snapshot), env.clone());
             let (settings, process_env) = (settings.clone(), process_env.clone());
+            let settings_reader = Arc::clone(&settings_reader);
             let cwd = cwd.to_owned();
             async move {
                 let machine = snapshot_json(&snapshot).await;
                 let machine = machine.as_object().cloned().unwrap_or_default();
+                let auto_disabled = settings_reader.auto_disabled(Some(cwd.as_str())).await;
                 let connect = Arc::clone(&env.connect_probe);
                 let workspace = probe_claude_workspace_snapshot(
                     &env.probe_host,
@@ -936,6 +952,7 @@ pub async fn create_claude_provider_instance(
                     &machine,
                     &cwd,
                     &process_env,
+                    auto_disabled,
                     move |launch, spawn_via| connect(launch, spawn_via),
                 )
                 .await;

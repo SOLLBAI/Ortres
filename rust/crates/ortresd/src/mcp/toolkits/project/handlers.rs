@@ -46,7 +46,7 @@ pub(super) type Answer = Result<Value, Stop>;
 fn outcome(answer: Answer) -> ToolOutcome {
     match answer {
         Ok(success) => ToolOutcome::Success(success),
-        Err(Stop::Node) => ToolOutcome::ToNode,
+        Err(Stop::Node) => ToolOutcome::DeferredTool,
         Err(Stop::Failed(failure)) => failure.into(),
     }
 }
@@ -96,6 +96,7 @@ impl Tool {
                 "attachments",
                 "outputSchema",
                 "clientRequestId",
+                "notifyOnCompletion",
                 "delegatedFrom",
                 "workflowRun",
             ],
@@ -141,10 +142,10 @@ impl Tool {
 
 async fn run(call: ToolCall, tool: Tool) -> ToolOutcome {
     if !call.takes_only(tool.declared()) {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     }
     let Some(threads) = call.host.threads() else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let settings = NodeServerSettings(Arc::clone(&call.host.node));
     let ports: Ports = Arc::new(LivePorts { threads, settings });

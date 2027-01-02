@@ -24,9 +24,11 @@ use crate::provider_options::{
 };
 
 pub const DRIVER_KIND: &str = "acpRegistry";
-/// Cache only successful authenticated probes so sign-in changes remain visible.
 pub const PROBE_SUCCESS_TTL_MS: u64 = 15 * 60 * 1_000;
 pub const PROBE_PROVISIONAL_TTL_MS: u64 = 30 * 1_000;
+/// A failed or signed-out probe is reused for this long instead of starting the agent again on
+/// every health check; a manual refresh or settings change clears the cache and probes again.
+pub const PROBE_FAILURE_TTL_MS: u64 = 5 * 60 * 1_000;
 
 /// A `ServerProvider`.
 pub type Provider = Map<String, Value>;

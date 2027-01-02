@@ -14,8 +14,10 @@ use ortres_store::control_reads::{
 use ortres_store::older_settled;
 use ortres_store::pull_request_thread_snapshot::get_pull_request_snapshot;
 use ortres_store::run_checks;
-use ortres_store::shell_snapshot::{get_agent_awareness_snapshot, read_shell_snapshot};
-use ortres_store::shell_thread_rows::ShellRowOptions;
+use ortres_store::shell_snapshot::{
+    get_agent_awareness_snapshot, read_listed_statuses, read_shell_snapshot,
+};
+use ortres_store::shell_thread_rows::{ShellLocation, ShellRowOptions};
 use ortres_store::thread_history_page::{
     HistoryWorkMode, ThreadHistoryPageRead, ThreadHistoryPageRequest, get_thread_history_page,
 };
@@ -258,7 +260,7 @@ impl OrchestratorV2 {
                     Err(ControlReadError::thread_not_found(&id))
                 }
                 ThreadHistoryPageRead::ReadError(id) => Err(unreadable(&id, ReadCause::Rejected)),
-                ThreadHistoryPageRead::HandBack => Err(unreadable(thread_id, ReadCause::HandBack)),
+                ThreadHistoryPageRead::Deferred => Err(unreadable(thread_id, ReadCause::Deferred)),
             });
         page.map_err(projection_error(thread_id))
     }
@@ -281,7 +283,7 @@ impl OrchestratorV2 {
                     Err(ControlReadError::thread_not_found(&id))
                 }
                 TimelinePageRead::ReadError(id) => Err(unreadable(&id, ReadCause::Rejected)),
-                TimelinePageRead::HandBack => Err(unreadable(thread_id, ReadCause::HandBack)),
+                TimelinePageRead::Deferred => Err(unreadable(thread_id, ReadCause::Deferred)),
             });
         page.map_err(projection_error(thread_id))
     }
@@ -321,7 +323,7 @@ impl OrchestratorV2 {
             .projection_store
             .read(|connection| run_checks::transcript_byte_floor(connection, thread_id, limit))
             .await
-            .ok_or_else(|| unreadable(thread_id, ReadCause::HandBack))
+            .ok_or_else(|| unreadable(thread_id, ReadCause::Deferred))
             .map_err(projection_error(thread_id))
     }
 
@@ -348,6 +350,26 @@ impl OrchestratorV2 {
         records.map_err(projection_error(thread_id))
     }
 
+    /// Which of these threads, or their descendants, have running or queued work, in one query.
+    pub async fn list_children_with_active_work(
+        &self,
+        thread_ids: &[String],
+    ) -> Result<Vec<String>, OrchestratorError> {
+        if thread_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let store = &self.orchestrator.projection_store;
+        store
+            .list_children_with_active_work(thread_ids)
+            .await
+            .map_err(projection_error(
+                thread_ids
+                    .first()
+                    .map(String::as_str)
+                    .unwrap_or("thread:shell"),
+            ))
+    }
+
     /// `listAppOwnedChildThreadIds`.
     pub async fn list_app_owned_child_thread_ids(
         &self,
@@ -372,7 +394,7 @@ impl OrchestratorV2 {
                     Err(ControlReadError::thread_not_found(&id))
                 }
                 ThreadProjectionRead::ReadError(id) => Err(unreadable(&id, ReadCause::Rejected)),
-                ThreadProjectionRead::HandBack => Err(unreadable(thread_id, ReadCause::HandBack)),
+                ThreadProjectionRead::Deferred => Err(unreadable(thread_id, ReadCause::Deferred)),
             });
         projection.map_err(projection_error(thread_id))
     }
@@ -422,8 +444,8 @@ impl OrchestratorV2 {
                 ThreadSnapshotWindowRead::ReadError(id) => {
                     Err(unreadable(&id, ReadCause::Rejected))
                 }
-                ThreadSnapshotWindowRead::HandBack => {
-                    Err(unreadable(thread_id, ReadCause::HandBack))
+                ThreadSnapshotWindowRead::Deferred => {
+                    Err(unreadable(thread_id, ReadCause::Deferred))
                 }
             });
         snapshot.map_err(projection_error(thread_id))
@@ -481,6 +503,20 @@ impl OrchestratorV2 {
         project_id: Option<&str>,
     ) -> Result<Vec<ActiveThread>, OrchestratorError> {
         self.shell_rows(|connection| active_threads::list(connection, project_id))
+            .await
+    }
+
+    /// `listedThreadStatus` of every active thread, without building their shells.
+    pub async fn list_active_thread_statuses(
+        &self,
+        project_id: Option<&str>,
+    ) -> Result<Vec<(String, String)>, OrchestratorError> {
+        let options = ShellRowOptions {
+            location: Some(ShellLocation::Active),
+            project_id: project_id.map(str::to_owned),
+            ..ShellRowOptions::default()
+        };
+        self.shell_rows(|connection| read_listed_statuses(connection, &options))
             .await
     }
 
@@ -616,7 +652,7 @@ fn shell_read<T>(read: Read<T>) -> Result<T, OrchestratorError> {
 
 /// A read of `ortres-store` that answers `None` for rows Node would reject.
 fn shell_answer<T>(answer: Option<T>) -> Result<T, OrchestratorError> {
-    shell_read(answer.ok_or_else(|| unreadable(SHELL, ReadCause::HandBack)))
+    shell_read(answer.ok_or_else(|| unreadable(SHELL, ReadCause::Deferred)))
 }
 
 fn stream_error(cause: EventSinkStreamError) -> OrchestratorError {

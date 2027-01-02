@@ -525,6 +525,7 @@ async fn check(
             resolve_reset_credits: Some(Box::new(|version| {
                 ready(Some(json!({ "availableCount": 1, "version": version }))).boxed()
             })),
+            auto_disabled: false,
         },
     )
     .await
@@ -758,6 +759,7 @@ async fn workspace_snapshot_keeps_the_machine_fields() {
         machine,
         &home,
         &[],
+        false,
         full_script().connect(),
     )
     .await;
@@ -769,6 +771,7 @@ async fn workspace_snapshot_keeps_the_machine_fields() {
         machine,
         &home,
         &[],
+        false,
         full_script().connect(),
     )
     .await;
@@ -786,6 +789,7 @@ async fn workspace_snapshot_keeps_the_machine_fields() {
         machine,
         &home,
         &[],
+        false,
         script.connect(),
     )
     .await;
@@ -800,12 +804,86 @@ async fn workspace_snapshot_keeps_the_machine_fields() {
         machine,
         &gone,
         &[],
+        false,
         script.connect(),
     )
     .await;
     assert_eq!(snapshot["slashCommandsPending"], false);
     assert_eq!(snapshot["slashCommands"].as_array().unwrap().len(), 1);
     assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn workspace_snapshot_leaves_auto_out_when_the_project_settings_disable_it() {
+    let (_directory, home) = home();
+    let machine = json!({
+        "status": "ready",
+        "supportedRuntimeModes": ["approval-required", "auto-accept-edits", "auto", "full-access"],
+    });
+    let machine = machine.as_object().unwrap();
+    let host = host(never(), &home);
+    let snapshot = probe_claude_workspace_snapshot(
+        &host,
+        &settings(&home),
+        machine,
+        &home,
+        &[],
+        true,
+        full_script().connect(),
+    )
+    .await;
+    assert_eq!(
+        snapshot["supportedRuntimeModes"],
+        json!(["approval-required", "auto-accept-edits", "full-access"])
+    );
+    let snapshot = probe_claude_workspace_snapshot(
+        &host,
+        &settings(&home),
+        machine,
+        &home,
+        &[],
+        false,
+        full_script().connect(),
+    )
+    .await;
+    assert_eq!(
+        snapshot["supportedRuntimeModes"],
+        machine["supportedRuntimeModes"]
+    );
+}
+
+async fn status_with_auto_disabled(
+    settings: &ClaudeProviderSettings,
+    home: &str,
+    auto_disabled: bool,
+) -> Map<String, Value> {
+    check_claude_provider_status(
+        &host(never(), home),
+        &installed(),
+        ClaudeStatusCheck {
+            settings,
+            resolve_capabilities: Some(ready(Ok(Some(ClaudeCapabilitiesProbe::default()))).boxed()),
+            environment: &[],
+            cwd: Some(home),
+            model_catalog: &catalog(),
+            scoped_limit_names: None,
+            resolve_reset_credits: None,
+            auto_disabled,
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn supported_runtime_modes_leave_auto_out_only_when_claude_settings_disable_it() {
+    let (_directory, home) = home();
+    let allowed = status_with_auto_disabled(&settings(&home), &home, false).await;
+    assert_eq!(allowed.get("supportedRuntimeModes"), None);
+    let disabled = status_with_auto_disabled(&settings(&home), &home, true).await;
+    assert_eq!(
+        disabled["supportedRuntimeModes"],
+        json!(["approval-required", "auto-accept-edits", "full-access"])
+    );
 }
 
 const NOT_SIGNED_IN: &str =
@@ -831,6 +909,7 @@ async fn status_of(
             model_catalog,
             scoped_limit_names: None,
             resolve_reset_credits: None,
+            auto_disabled: false,
         },
     )
     .await
@@ -1023,6 +1102,7 @@ async fn a_status_check_does_not_let_a_lazy_mise_shim_install_claude() {
             model_catalog: &catalog(),
             scoped_limit_names: None,
             resolve_reset_credits: None,
+            auto_disabled: false,
         },
     )
     .await;

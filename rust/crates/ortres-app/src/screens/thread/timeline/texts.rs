@@ -11,6 +11,77 @@ use super::rows::RowKey;
 /// Texts off screen are dropped beyond this many.
 const MOST_HELD: usize = 200;
 
+/// What a person typed, as Markdown that shows it as typed: only `~~` strikes through, and the
+/// leading whitespace of each line stays.
+pub(super) fn user_message_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    let mut in_fence = false;
+    for (index, line) in text.split('\n').enumerate() {
+        if index > 0 {
+            out.push('\n');
+        }
+        let trimmed = line.trim_start_matches([' ', '\t']);
+        let fence = trimmed.starts_with("```") || trimmed.starts_with("~~~");
+        if fence {
+            in_fence = !in_fence;
+            out.push_str(line);
+            continue;
+        }
+        if in_fence {
+            out.push_str(line);
+            continue;
+        }
+        let prefix_len = line.len() - trimmed.len();
+        let (prefix, rest) = line.split_at(prefix_len);
+        for character in prefix.chars() {
+            match character {
+                ' ' => out.push_str("&#32;"),
+                '\t' => out.push_str("&#9;"),
+                _ => out.push(character),
+            }
+        }
+        escape_single_tildes(rest, &mut out);
+    }
+    out
+}
+
+fn escape_single_tildes(text: &str, out: &mut String) {
+    let bytes = text.as_bytes();
+    let mut index = 0;
+    let mut in_code = false;
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if byte == b'`' {
+            let start = index;
+            while index < bytes.len() && bytes[index] == b'`' {
+                index += 1;
+            }
+            in_code = !in_code;
+            out.push_str(&text[start..index]);
+            continue;
+        }
+        if byte == b'~' && !in_code {
+            let start = index;
+            while index < bytes.len() && bytes[index] == b'~' {
+                index += 1;
+            }
+            match index - start {
+                1 => out.push_str("\\~"),
+                2 => out.push_str("~~"),
+                run => {
+                    for _ in 0..run {
+                        out.push_str("\\~");
+                    }
+                }
+            }
+            continue;
+        }
+        let character = text[index..].chars().next().unwrap_or('\u{FFFD}');
+        out.push(character);
+        index += character.len_utf8();
+    }
+}
+
 struct Held {
     text: String,
     state: Entity<TextViewState>,

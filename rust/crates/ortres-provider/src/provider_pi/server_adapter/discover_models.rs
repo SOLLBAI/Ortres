@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::convert::Infallible;
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures::future::BoxFuture;
 use serde_json::{Value, json};
@@ -513,10 +514,23 @@ impl PiSession {
     }
 
     async fn set_thinking_level(self: &Arc<Self>, level: String) -> Result<(), PiFailure> {
-        self.request(json!({ "type": "set_thinking_level", "level": level }))
+        self.model_request(json!({ "type": "set_thinking_level", "level": level }))
             .await?;
         self.state().applied_thinking = Some(level);
         Ok(())
+    }
+
+    /// Model and thinking changes wait on extension hooks, which can take as long as session hooks.
+    /// A slow hook reports the wait so the run's starting label names it.
+    async fn model_request(self: &Arc<Self>, record: Value) -> Result<Value, PiFailure> {
+        let mut request = Box::pin(self.request_within(record, self.services.timeouts.session));
+        if let Ok(result) = tokio::time::timeout(Duration::from_secs(10), &mut request).await {
+            return result;
+        }
+        self.report_startup_phase(Some("hooks"));
+        let result = request.as_mut().await;
+        self.report_startup_phase(None);
+        result
     }
 
     /// `set_model`. Pi resets thinking to the target model's configured default with it.
@@ -528,7 +542,7 @@ impl PiSession {
         session_model: &str,
     ) -> Result<(), PiFailure> {
         let request = json!({ "type": "set_model", "provider": provider, "modelId": model_id });
-        let model = self.request(request).await?;
+        let model = self.model_request(request).await?;
         let context_window = self.remember_model_context_window(&model);
         {
             let mut state = self.state();

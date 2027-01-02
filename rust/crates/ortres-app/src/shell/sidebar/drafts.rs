@@ -7,7 +7,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use super::{SidebarView, strings};
-use crate::screens::thread::composer::state::{self, NewDraft};
+use crate::screens::thread::composer::state::NewDraft;
 use crate::shell::navigate;
 use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 
@@ -66,10 +66,9 @@ impl SidebarView {
                             .tooltip(strings::DISCARD_DRAFT)
                             .variant(ButtonVariant::GhostMuted)
                             .size(ButtonSize::IconXs)
-                            .on_click(cx.listener(move |_, _, window, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                state::discard_new(&environment, window, cx);
-                                cx.notify();
+                                this.discard_draft(&environment, "", window, cx);
                             })),
                     ),
             );

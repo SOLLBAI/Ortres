@@ -2,6 +2,7 @@
 
 use futures::FutureExt;
 use ortres_provider::provider_acp::server_adapter::node_status::AcpDeferred;
+use ortres_provider::provider_core::server_provider_adapter::ProviderAdapterV2;
 use pretty_assertions::assert_eq;
 
 use super::super::*;
@@ -178,6 +179,83 @@ async fn confines_file_requests_to_the_workspace_of_the_turn_in_progress() {
             .await
             .is_err(),
         "the previous workspace is no longer readable"
+    );
+}
+
+#[tokio::test]
+async fn reads_relative_paths_dotdot_names_and_added_workspace_folders() {
+    let env = Env::new();
+    let agent = Agent::new(Script::default());
+    let adapter = env.adapter(&agent).await;
+    let workspace = tempfile::tempdir().expect("a workspace");
+    let added = tempfile::tempdir().expect("an added folder");
+    std::fs::create_dir_all(workspace.path().join("src")).expect("a folder");
+    write(&workspace.path().join("src").join("inside.ts"), "inside");
+    write(&workspace.path().join("..notes.txt"), "dotdot");
+    let added_file = added.path().join("note.txt");
+    write(&added_file, "from added");
+    let workspace_policy = json!({
+        "runtimeMode": "full-access",
+        "interactionMode": "default",
+        "cwd": text(workspace.path()),
+        "workspace": {
+            "folders": [
+                { "name": "primary", "path": text(workspace.path()), "isGitRepository": false },
+                { "name": "added", "path": text(added.path()), "isGitRepository": false },
+            ],
+            "extraRoots": [text(added.path())],
+        },
+    });
+    let runtime = soon(adapter.open_session(open_input(
+        "thread-added-folders",
+        selection(&[]),
+        workspace_policy.clone(),
+    )))
+    .await
+    .expect("the session opens");
+    let mut session = Session::of(
+        runtime,
+        "thread-added-folders",
+        &text(workspace.path()),
+        workspace_policy.clone(),
+    )
+    .await;
+    let mut turn = session.turn(1, "check files", false);
+    turn["runtimePolicy"] = workspace_policy;
+    session.start_input(turn).await;
+    session.through_terminal().await;
+
+    assert_eq!(
+        read(&agent, &added_file)
+            .await
+            .expect("an added folder read")["content"],
+        "from added"
+    );
+    let relative = Path::new("src").join("inside.ts");
+    assert_eq!(
+        read(&agent, &relative).await.expect("a relative read")["content"],
+        "inside"
+    );
+    assert_eq!(
+        read(&agent, &workspace.path().join("..notes.txt"))
+            .await
+            .expect("a ..notes read")["content"],
+        "dotdot"
+    );
+
+    let mut turn = session.turn(2, "check files again", true);
+    turn["runtimePolicy"] = policy(&text(workspace.path()));
+    session.start_input(turn).await;
+    session.through_terminal().await;
+    assert!(
+        read(&agent, &added_file).await.is_err(),
+        "a removed folder is no longer readable"
+    );
+    assert_eq!(
+        read(&agent, &workspace.path().join("src").join("inside.ts"))
+            .await
+            .expect("the workspace stays readable")["content"],
+        "inside"
     );
 }
 

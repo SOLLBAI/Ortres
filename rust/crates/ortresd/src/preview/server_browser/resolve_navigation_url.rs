@@ -234,6 +234,7 @@ impl Inner {
         let frames_in_flight = Arc::new(FrameDelivery {
             pending: Mutex::new(None),
             delivering: watch::Sender::new(false),
+            stopping: AtomicBool::new(false),
         });
         self.record_screencast(tab, encoder, &opened, &frames_in_flight);
         opened
@@ -279,6 +280,9 @@ impl Inner {
                 inner.detach(async move {
                     let _ = acking.send("Page.screencastFrameAck", ack).await;
                 });
+                if frames.stopping.load(Ordering::Relaxed) {
+                    return;
+                }
                 let css_width = tab.viewport_size().map_or_else(
                     || {
                         frame
@@ -374,9 +378,16 @@ impl Inner {
                 ));
             };
             let saved = self.save_recording(tab, &recording).await;
-            let _ = recording.encoder.close(false).await;
-            tab.state().recording = None;
-            saved.map(Some)
+            let saved = match saved {
+                Ok(artifact) => {
+                    let _ = recording.encoder.close(false).await;
+                    tab.state().recording = None;
+                    Ok(Some(artifact))
+                }
+                // Keep the recording active so a failed save or stop can be tried again.
+                Err(error) => Err(error),
+            };
+            saved
         })
         .await
     }
@@ -387,23 +398,59 @@ impl Inner {
         recording: &Recording,
     ) -> Result<Value, SharedError> {
         let encoder = &recording.encoder;
-        let _ = recording
-            .session
-            .send("Page.stopScreencast", json!({}))
-            .await;
-        let _ = recording
+        recording
             .frames_in_flight
-            .delivering
-            .subscribe()
-            .wait_for(|delivering| !delivering)
+            .stopping
+            .store(true, Ordering::Relaxed);
+        // Bound every stop step: a screencast that never answers must not hold the tab.
+        let mut partial = false;
+        let stopped = self
+            .within(
+                recording.session.send("Page.stopScreencast", json!({})),
+                RECORDING_DOWNLOAD_TIMEOUT_MS,
+            )
             .await;
-        let _ = recording.session.detach().await;
+        let screencast_stopped = matches!(stopped, Some(Ok(_)));
+        if !screencast_stopped {
+            partial = true;
+            tracing::warn!(
+                tab_id = tab.tab_id.as_str(),
+                "preview recording screencast stop timed out"
+            );
+        }
+        let frames_settled = self
+            .within(
+                async {
+                    let mut delivering = recording.frames_in_flight.delivering.subscribe();
+                    let _ = delivering.wait_for(|delivering| !delivering).await;
+                },
+                RECORDING_DOWNLOAD_TIMEOUT_MS,
+            )
+            .await;
+        if frames_settled.is_none() {
+            partial = true;
+            tracing::warn!(
+                tab_id = tab.tab_id.as_str(),
+                "preview recording frames did not settle"
+            );
+        }
+        let detached = self
+            .within(recording.session.detach(), RECORDING_DOWNLOAD_TIMEOUT_MS)
+            .await;
+        if detached.is_none() {
+            partial = true;
+            tracing::warn!(
+                tab_id = tab.tab_id.as_str(),
+                "preview recording screencast detach timed out"
+            );
+        }
         // A screencast can miss the last paint when the page goes idle.
         let readable = {
             let state = tab.state();
             !state.closing && state.dialog.is_none()
         };
-        if readable
+        if screencast_stopped
+            && readable
             && let Some(final_frame) = self
                 .page_operations
                 .capture_final_recording_frame(Arc::clone(&tab.cdp), RECORDING_SCREENCAST_QUALITY)
@@ -416,10 +463,21 @@ impl Inner {
                 )
                 .await;
         }
-        let stopped = encoder
-            .evaluate(RECORDER_STOP, None)
+        let stopped = match self
+            .within(
+                encoder.evaluate(RECORDER_STOP, None),
+                RECORDING_DOWNLOAD_TIMEOUT_MS,
+            )
             .await
-            .map_err(page_error)?;
+        {
+            Some(result) => result.map_err(page_error)?,
+            None => {
+                return Err(operation_error(
+                    "PreviewAutomationExecutionError",
+                    "Stopping the recording encoder timed out; the recording was kept so you can try again.",
+                ));
+            }
+        };
         let count = stopped.get("count").and_then(Value::as_u64).unwrap_or(0);
         let bytes = stopped.get("bytes").and_then(Value::as_u64).unwrap_or(0);
         // Checked before the transfer so an oversized video never lands in this process.
@@ -468,7 +526,7 @@ impl Inner {
             let file = path.clone();
             blocking(move || std::fs::write(file, data)).await?;
         }
-        Ok(json!({
+        let mut artifact = json!({
             "id": pending_id,
             "tabId": tab.tab_id,
             "path": path,
@@ -476,7 +534,14 @@ impl Inner {
             "sizeBytes": bytes,
             "createdAt": self.now_iso(),
             "uploadedAttachmentId": pending_id,
-        }))
+        });
+        if partial {
+            artifact["incomplete"] = json!(true);
+            artifact["warning"] = json!(
+                "The end of the recording may be missing because stopping its screencast did not finish."
+            );
+        }
+        Ok(artifact)
     }
 
     async fn export_recording(

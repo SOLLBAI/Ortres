@@ -574,7 +574,10 @@ impl Render for Designer {
             .when(!narrow, |this| {
                 this.rounded(theme.sizes.radius_2xl)
                     .border_1()
-                    .border_color(theme.colors.foreground.opacity(0.25))
+                    .border_color(crate::ui::dialog::miniwindow_border(
+                        theme.colors.foreground,
+                        theme.appearance == crate::theme::Appearance::Dark,
+                    ))
                     .shadow_lg()
             })
             .child(header)
@@ -598,7 +601,16 @@ impl Render for Designer {
             .flex()
             .items_center()
             .justify_center()
-            .bg(theme.dialog_backdrop())
+            .child(crate::ui::dialog::fade_backdrop(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(crate::ui::dialog::miniwindow_shade(
+                        theme.colors.background,
+                        theme.appearance == crate::theme::Appearance::Dark,
+                    )),
+                "workflow-window-shade-in",
+            ))
             .child(panel);
         let view = cx.weak_entity();
         kit::modal(backdrop, &self.focus, window, move |window, cx| {

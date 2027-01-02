@@ -98,23 +98,28 @@ pub(super) fn offers(detail: &Detail, primary: Option<Primary>, single: bool) ->
     let open = detail.is_open();
     let armed = open && detail.auto_merge_enabled == Some(true);
     let methods = detail.merge_methods().len();
-    let mergeable = open && !detail.is_draft && !detail.conflicting() && methods > 0;
+    let mergeable = open
+        && !detail.is_draft
+        && !detail.conflicting()
+        && detail.mergeability != "waiting-for-approval"
+        && methods > 0;
     let auto_primary = matches!(
         primary,
         Some(Primary::EnableAutoMerge | Primary::AutoMergeArmed)
     );
+    let immediate_mergeable = single && detail.unresolved_threads_block_merge != Some(true);
     Offers {
         draft_toggle: open
             && detail.can(if detail.is_draft { "ready" } else { "draft" })
             && !(detail.is_draft && primary == Some(Primary::Ready)),
-        merge_now: single && mergeable && auto_primary && detail.can("merge"),
+        merge_now: immediate_mergeable && mergeable && auto_primary && detail.can("merge"),
         enable_auto_merge: single
             && mergeable
             && !armed
             && primary != Some(Primary::EnableAutoMerge)
             && detail.can("enable-auto-merge"),
         disable_auto_merge: armed && detail.can("disable-auto-merge"),
-        merge_methods: mergeable && methods > 1 && detail.can("merge"),
+        merge_methods: immediate_mergeable && mergeable && methods > 1 && detail.can("merge"),
         delete_branch: detail.can_delete_branch(),
     }
 }
@@ -261,7 +266,7 @@ impl PullRequestScreen {
     }
 
     /// Why this one cannot be merged on its own right now.
-    fn merge_blocked(&self, detail: &Detail) -> Option<&'static str> {
+    fn stack_blocked(&self, detail: &Detail) -> Option<&'static str> {
         if !self.stack_actions(detail) {
             return None;
         }
@@ -271,6 +276,15 @@ impl PullRequestScreen {
             Some(copy::CHECKING_STACK)
         } else {
             None
+        }
+    }
+
+    /// Why an immediate merge is blocked; auto-merge may still be armed.
+    fn merge_blocked(&self, detail: &Detail) -> Option<&'static str> {
+        if detail.unresolved_threads_block_merge == Some(true) {
+            Some(copy::RESOLVE_THREADS)
+        } else {
+            self.stack_blocked(detail)
         }
     }
 
@@ -333,6 +347,27 @@ impl PullRequestScreen {
                     .into_any_element(),
             ),
             Some(Primary::Merge) => {
+                if let Some(reason) = self.merge_blocked(detail) {
+                    parts.push(
+                        hinted(
+                            "pull-request-merge-blocked",
+                            reason.to_owned(),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .text_xs()
+                                .text_color(colors.warning_foreground)
+                                .child(icon(
+                                    AssetIcon::TriangleAlert,
+                                    14.,
+                                    colors.warning_foreground,
+                                ))
+                                .child(reason),
+                        )
+                        .into_any_element(),
+                    );
+                }
                 let label = copy::merge_method(&self.merge_method(detail));
                 parts.push(self.merge_button(detail, "merge", label, cx));
             }
@@ -362,7 +397,11 @@ impl PullRequestScreen {
         label: &'static str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let blocked = self.merge_blocked(detail);
+        let blocked = if action == "merge" {
+            self.merge_blocked(detail)
+        } else {
+            self.stack_blocked(detail)
+        };
         let shown = if self.actions.pending == Some(action) {
             pending_label(action)
         } else if self.is_armed(action) {
@@ -451,7 +490,7 @@ impl PullRequestScreen {
             offers: offers(
                 detail,
                 self.primary(detail),
-                self.merge_blocked(detail).is_none() && !self.owned_by_stack(detail),
+                self.stack_blocked(detail).is_none() && !self.owned_by_stack(detail),
             ),
             method: self.merge_method(detail),
             methods: detail

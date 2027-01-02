@@ -105,6 +105,8 @@ pub struct PullRequestCheck {
     pub status: String,
     pub description: Option<String>,
     pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -118,6 +120,8 @@ pub struct PullRequestMergeCapabilities {
     pub rebase: bool,
     #[serde(rename = "fast-forward", skip_serializing_if = "Option::is_none")]
     pub fast_forward: Option<bool>,
+    #[serde(rename = "mergeTrainsEnabled", skip_serializing_if = "Option::is_none")]
+    pub merge_trains_enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -138,6 +142,13 @@ pub struct PullRequestViewerPermissions {
     pub edit_change_request: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub maintainer_edits: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestMergeQueueEntry {
+    pub state: String,
+    pub position: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -334,6 +345,9 @@ pub struct ProviderChangeRequestSummary {
     pub auto_merge_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_merge_method: Option<String>,
+    /// Set while the pull request waits in the host's merge queue; it also counts as auto-merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_queue: Option<PullRequestMergeQueueEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -457,12 +471,15 @@ pub struct ProviderBatchedChangeRequestPage {
     pub unresolved: Option<Vec<String>>,
 }
 
-/// A check as the change request's checks name it; the host finds its log or run from the URL.
+/// A check as the change request's checks name it, with its host-specific identity when available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProviderCheckReference {
     pub name: String,
     pub url: Option<String>,
+    /// Opaque provider identity obtained from the host, not from the caller or the display URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -595,6 +612,11 @@ pub struct ProviderChangeRequestDetail {
     pub auto_merge_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_merge_method: Option<String>,
+    /// Set while the pull request waits in the host's merge queue; it also counts as auto-merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_queue: Option<PullRequestMergeQueueEntry>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unresolved_threads_block_merge: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_approvals_required: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

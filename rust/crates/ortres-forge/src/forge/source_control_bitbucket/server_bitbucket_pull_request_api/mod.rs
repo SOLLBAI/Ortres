@@ -18,6 +18,9 @@ use serde_json::Value;
 use crate::forge::source_control_bitbucket::server_bitbucket_api::BitbucketApiError;
 use crate::forge::source_control_bitbucket::server_bitbucket_api::origin_of::BitbucketRequestContext;
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_json::BitbucketPullRequest;
+use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_json::decode_pipeline_json::{
+    BitbucketPipeline, BitbucketPipelineStep,
+};
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_json::decode_pull_request_json::BitbucketDiffStat;
 use crate::forge::source_control_github::server_git_hub_credentials::BoxFuture;
 use crate::server_pull_request_checks::PullRequestCheck;
@@ -105,6 +108,12 @@ pub fn is_repository_permission_unavailable_error(error: &BitbucketPullRequestAp
         )
     )
 }
+
+/// A pipeline step's log may hold the whole step output, so it reads up to this much.
+pub const CHECK_LOG_MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const PIPELINE_STEPS_PAGE_SIZE: usize = 100;
+/// A pipeline keeps one log per step; these many failed ones fit a reply.
+pub const MAX_STEP_LOGS: usize = 3;
 
 /// Requests above this size return an empty page without an error.
 pub const MAX_PAGE_SIZE: usize = 50;
@@ -242,6 +251,37 @@ pub struct SetCommentResolutionInput {
     pub resolved: bool,
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct PipelineInput {
+    pub repository: String,
+    pub build_number: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PipelineUuidInput {
+    pub repository: String,
+    pub pipeline_uuid: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PipelineStepLogInput {
+    pub repository: String,
+    pub pipeline_uuid: String,
+    pub step_uuid: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct PipelineRerunInput {
+    pub repository: String,
+    pub body: Value,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BitbucketStepLog {
+    pub body: String,
+    pub truncated: bool,
+}
+
 pub type Answer<'a, T> = BoxFuture<'a, Result<T, BitbucketPullRequestApiError>>;
 
 /// `BitbucketPullRequestApi`.
@@ -308,6 +348,30 @@ pub trait BitbucketPullRequestApi: Send + Sync {
         context: &'a BitbucketRequestContext,
         input: PullRequestInput,
     ) -> Answer<'a, Vec<PullRequestCheck>>;
+
+    fn get_pipeline<'a>(
+        &'a self,
+        context: &'a BitbucketRequestContext,
+        input: PipelineInput,
+    ) -> Answer<'a, BitbucketPipeline>;
+
+    fn list_pipeline_steps<'a>(
+        &'a self,
+        context: &'a BitbucketRequestContext,
+        input: PipelineUuidInput,
+    ) -> Answer<'a, Vec<BitbucketPipelineStep>>;
+
+    fn read_pipeline_step_log<'a>(
+        &'a self,
+        context: &'a BitbucketRequestContext,
+        input: PipelineStepLogInput,
+    ) -> Answer<'a, BitbucketStepLog>;
+
+    fn rerun_pipeline<'a>(
+        &'a self,
+        context: &'a BitbucketRequestContext,
+        input: PipelineRerunInput,
+    ) -> Answer<'a, ()>;
 
     fn list_reviewer_candidates<'a>(
         &'a self,

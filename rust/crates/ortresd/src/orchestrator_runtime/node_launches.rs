@@ -55,8 +55,7 @@ impl NodeLaunches {
             setup_scripts: ports.setup_scripts,
             provider_registry: Arc::new(LaunchedProviders(providers)),
             server_settings: Arc::new(NodeServerSettings(node)),
-            // Node keeps the threads under a policy (OrtresdOrchestration.ts).
-            max_runtime_mode: None,
+            max_runtime_mode: crate::policy::managed_policy::dispatch_ceiling(),
             text_generation: ports.text_generation,
             receipts: Arc::new(stores.sql.clone()),
             ids: Arc::new(IdAllocatorV2::default()),

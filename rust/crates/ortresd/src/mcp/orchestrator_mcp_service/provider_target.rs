@@ -27,10 +27,14 @@ pub struct McpTarget {
 #[derive(Debug, Clone, Copy)]
 pub struct ResolveTarget<'a> {
     pub parent_thread: &'a Value,
+    pub project_id: Option<&'a str>,
     pub target: Option<&'a McpTarget>,
     pub providers: &'a [Value],
     /// Receipt replays start no work, so current settings do not count.
     pub skip_project_enablement_filter: bool,
+    /// The model can leave the catalog after its command was accepted. Only for a retry that starts
+    /// no run.
+    pub skip_advertised_model_check: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -502,7 +506,7 @@ impl OrchestratorMcpService {
     }
 
     /// `resolveTargetRechecking`: looks at the instance once more before refusing. With
-    /// `may_hand_to_node`, a refusal that only a workspace scan could overturn is `ToNode`.
+    /// `may_hand_to_node`, a refusal that only a workspace scan could overturn is `DeferredTool`.
     pub async fn resolve_target_rechecking(
         &self,
         input: ResolveTarget<'_>,
@@ -539,7 +543,7 @@ impl OrchestratorMcpService {
         if let Some(cwd) = cwd {
             match self.scan_workspace(instance_id, cwd).await {
                 Some(scanned) => providers = scanned,
-                None if may_hand_to_node => return Err(OrchestratorMcpError::ToNode),
+                None if may_hand_to_node => return Err(OrchestratorMcpError::DeferredTool),
                 None => {}
             }
         }
@@ -593,7 +597,9 @@ impl OrchestratorMcpService {
             for candidate in &ordered {
                 let id = text_of(candidate, "instanceId");
                 let enabled = input.skip_project_enablement_filter || {
-                    let project_id = text_of(input.parent_thread, "projectId");
+                    let project_id = input
+                        .project_id
+                        .unwrap_or_else(|| text_of(input.parent_thread, "projectId"));
                     let enabled = self
                         .threads
                         .is_provider_instance_enabled_for_project(project_id, id);
@@ -672,7 +678,7 @@ impl OrchestratorMcpService {
                 format!("Provider {instance_id} has no model available for inheritance."),
             ));
         };
-        if requested_model.is_some() {
+        if requested_model.is_some() && !input.skip_advertised_model_check {
             require_advertised_model(provider, model)?;
         }
         let advertised = advertised_model(provider, model);

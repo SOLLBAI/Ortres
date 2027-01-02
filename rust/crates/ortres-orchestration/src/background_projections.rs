@@ -8,6 +8,8 @@ use ortres_store::limit_recovery::{get_limit_recovery_candidates, get_limit_reco
 use ortres_store::settlement_candidates::{
     get_settlement_candidates, get_threads_with_pull_requests,
 };
+use ortres_store::shell_snapshot::get_shell_snapshot;
+use ortres_store::shell_thread_rows::ShellRowOptions;
 use ortres_store::thread_records::records::{ThreadRecords, get_thread_records};
 use ortres_store::thread_records::{ProjectionRecordField, ProjectionRecordFilter};
 use serde_json::Value;
@@ -115,6 +117,18 @@ impl SettlementProjections for SqlClient {
                 Err(ControlReadError::ThreadNotFound(_)) => Ok(None),
                 Err(error) => Err(boxed(error)),
             }
+        })
+    }
+
+    fn get_shell_snapshot<'a>(&'a self, options: &'a ShellRowOptions) -> Read<'a, Value> {
+        Box::pin(async move {
+            self.read(|connection| get_shell_snapshot(connection, options))
+                .await
+                .ok_or_else(|| {
+                    Arc::new(std::io::Error::other(
+                        "The shell snapshot could not be read.",
+                    )) as BoxError
+                })
         })
     }
 }

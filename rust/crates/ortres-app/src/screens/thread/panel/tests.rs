@@ -21,6 +21,8 @@ pub struct Recorded {
     answer: fn(&str, &Value) -> Result<Value, RpcError>,
     /// Only the test of a new thread has one: with it, more of the page asks the server.
     config: Option<Value>,
+    /// Set to lose the connection.
+    pub down: std::sync::atomic::AtomicBool,
 }
 
 impl Recorded {
@@ -33,7 +35,12 @@ impl Recorded {
 
 impl EnvironmentTransport for Recorded {
     fn status(&self) -> ortres_client::connection::ConnectionStatus {
-        ortres_client::connection::ConnectionStatus::Connected
+        use ortres_client::connection::ConnectionStatus;
+        if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            ConnectionStatus::Disconnected
+        } else {
+            ConnectionStatus::Connected
+        }
     }
     fn server_config(&self) -> Option<Arc<Value>> {
         self.config.clone().map(Arc::new)
@@ -52,7 +59,11 @@ impl EnvironmentTransport for Recorded {
         }))
     }
     fn call(&self, method: String, payload: Value) -> Reply<Value> {
-        let answer = (self.answer)(&method, &payload);
+        let answer = if self.down.load(std::sync::atomic::Ordering::SeqCst) {
+            Err(RpcError::Disconnected)
+        } else {
+            (self.answer)(&method, &payload)
+        };
         self.calls.lock().unwrap().push((method, payload));
         Box::pin(async { answer })
     }
@@ -89,6 +100,7 @@ fn open_panel_at(
         .unwrap();
     let server = Arc::new(Recorded {
         calls: Mutex::new(Vec::new()),
+        down: Default::default(),
         answer,
         config: route
             .starts_with("/new")
@@ -174,6 +186,53 @@ fn tabs_open_from_other_parts_and_from_the_keyboard(cx: &mut TestAppContext) {
     assert!(opened.open_tabs(cx).is_empty() || cfg!(target_os = "macos"));
 }
 
+fn two_files(method: &str, payload: &Value) -> Result<Value, RpcError> {
+    Ok(match method {
+        "projects.listEntries" => json!({"entries": [
+            {"path": "README.md", "kind": "file"},
+            {"path": "Cargo.toml", "kind": "file"}], "truncated": false}),
+        "projects.readFile" | "projects.writeFile" => {
+            json!({"relativePath": payload["relativePath"], "contents": "text", "byteLength": 4,
+                "truncated": false})
+        }
+        _ => json!({}),
+    })
+}
+
+#[gpui_kit::test]
+fn dragging_one_of_two_selected_files_carries_both_mentions(cx: &mut TestAppContext) {
+    let opened = open_panel(None, two_files, cx);
+    opened.show(PanelTab::Files, cx);
+    let explorer = opened
+        .panel
+        .read_with(cx, |panel, _| panel.files.clone().unwrap())
+        .downcast::<files::FileExplorer>()
+        .unwrap();
+    explorer.update(cx, |explorer, cx| {
+        explorer.select_with(0, false, false, cx);
+        explorer.select_with(1, false, true, cx);
+        assert_eq!(
+            files::dragged_mentions(&explorer.dragged_paths(1)),
+            "[README.md](README.md) [Cargo.toml](Cargo.toml)"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn dragging_a_row_outside_the_selection_carries_only_that_row(cx: &mut TestAppContext) {
+    let opened = open_panel(None, two_files, cx);
+    opened.show(PanelTab::Files, cx);
+    let explorer = opened
+        .panel
+        .read_with(cx, |panel, _| panel.files.clone().unwrap())
+        .downcast::<files::FileExplorer>()
+        .unwrap();
+    explorer.update(cx, |explorer, cx| {
+        explorer.select_with(0, false, false, cx);
+        assert_eq!(explorer.dragged_paths(1), ["Cargo.toml"]);
+    });
+}
+
 #[gpui_kit::test]
 fn what_a_new_thread_opened_stays_with_the_thread_made_of_it(cx: &mut TestAppContext) {
     let draft = open_panel_at("/new?project=p", None, files, cx);
@@ -201,6 +260,30 @@ fn what_a_new_thread_opened_stays_with_the_thread_made_of_it(cx: &mut TestAppCon
     });
     let sent = sent.root(cx).unwrap();
     assert_eq!(sent.read_with(cx, |panel, _| panel.tabs().to_vec()), opened);
+}
+
+#[gpui_kit::test]
+fn the_maximize_shortcut_opens_a_closed_panel_full_size_and_restores_its_width(
+    cx: &mut TestAppContext,
+) {
+    let opened = open_panel(None, files, cx);
+    let shortcut = if cfg!(target_os = "macos") {
+        "cmd-alt-e"
+    } else {
+        "ctrl-alt-e"
+    };
+    let width = opened.panel.read_with(cx, |panel, _| panel.tabs.width);
+    assert!(!opened.panel.read_with(cx, |panel, _| panel.is_open()));
+    opened.press(shortcut, cx);
+    assert!(
+        opened
+            .panel
+            .read_with(cx, |panel, _| { panel.is_open() && panel.tabs.maximized })
+    );
+    opened.press(shortcut, cx);
+    assert!(opened.panel.read_with(cx, |panel, _| {
+        panel.is_open() && !panel.tabs.maximized && panel.tabs.width == width
+    }));
 }
 
 #[gpui_kit::test]
@@ -287,6 +370,137 @@ fn a_comment_on_a_line_goes_to_the_message_box(cx: &mut TestAppContext) {
         assert!(sent[0].contains("sectionId=\"branch\""), "{}", sent[0]);
         assert!(sent[0].contains("\nWhy?\n"), "{}", sent[0]);
     }
+}
+
+#[gpui_kit::test]
+fn selecting_diff_rows_copies_code_without_markers(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let patch = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,3 +1,4 @@\n one\n-two\n+two changed\n+three\n four\n";
+    let document = Arc::new(diff::patch::Document::read(vec![
+        diff::patch::tests::section(patch),
+    ]));
+    let options = diff::view::DiffOptions {
+        split: false,
+        wrap: true,
+        hide_tests: false,
+        collapsed: false,
+    };
+    let window = cx.add_window(|_, cx| diff::view::DiffView::new(options, cx));
+    let view = window.root(cx).unwrap();
+    view.update(cx, |view, cx| view.set_document(document, cx));
+    let draw = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    draw(cx);
+    let bounds = |row, cx: &TestAppContext| {
+        view.read_with(cx, |view, _| {
+            view.row_bounds(row).expect("the row is drawn")
+        })
+    };
+    let first = bounds(1, cx);
+    let last = bounds(4, cx);
+    let from = first.center();
+    let to = last.center();
+    let mut at = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    at.simulate_mouse_down(
+        from,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    at.simulate_mouse_move(
+        to,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    at.simulate_mouse_up(
+        to,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    draw(cx);
+    let copy = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+    cx.simulate_keystrokes(window.into(), copy);
+    let selected = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(selected.as_deref(), Some("one\ntwo\ntwo changed\nthree"));
+}
+
+#[gpui_kit::test]
+fn selecting_diff_rows_keeps_them_after_scrolling_away(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let added: String = (0..200).map(|line| format!("+line {line}\n")).collect();
+    let patch =
+        format!("diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -0,0 +1,200 @@\n{added}");
+    let document = Arc::new(diff::patch::Document::read(vec![
+        diff::patch::tests::section(&patch),
+    ]));
+    let options = diff::view::DiffOptions {
+        split: false,
+        wrap: true,
+        hide_tests: false,
+        collapsed: false,
+    };
+    let window = cx.add_window(|_, cx| diff::view::DiffView::new(options, cx));
+    let view = window.root(cx).unwrap();
+    view.update(cx, |view, cx| view.set_document(document, cx));
+    let draw = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, window, cx| window.render_frame(cx))
+            .unwrap();
+    };
+    draw(cx);
+    let bounds = |row, cx: &TestAppContext| {
+        view.read_with(cx, |view, _| {
+            view.row_bounds(row).expect("the row is drawn")
+        })
+    };
+    let first = bounds(1, cx);
+    let last = bounds(3, cx);
+    let from = first.center();
+    let to = last.center();
+    let mut at = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    at.simulate_mouse_down(
+        from,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    at.simulate_mouse_move(
+        to,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    at.simulate_mouse_up(
+        to,
+        gpui_kit::MouseButton::Left,
+        gpui_kit::Modifiers::default(),
+    );
+    view.update(cx, |view, cx| view.scroll_to_row(150, cx));
+    draw(cx);
+    assert!(
+        view.read_with(cx, |view, _| view.row_bounds(1).is_none()),
+        "the selected rows scrolled away"
+    );
+    let copy = if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    };
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+    cx.simulate_keystrokes(window.into(), copy);
+    let selected = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(selected.as_deref(), Some("line 0\nline 1\nline 2"));
 }
 
 #[gpui_kit::test]

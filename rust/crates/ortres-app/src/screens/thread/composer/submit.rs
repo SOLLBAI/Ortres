@@ -121,6 +121,10 @@ impl Composer {
         let side_reason = self
             .context()
             .and_then(|context| gate(context.read(cx), can_operate, cx).reason);
+        // The web blocks sending while the thread is rewound.
+        if self.is_rewinding() {
+            return;
+        }
         let draft = self.draft(&BoxId::Thread, window, cx);
         if draft.is_blank(cx) {
             return;

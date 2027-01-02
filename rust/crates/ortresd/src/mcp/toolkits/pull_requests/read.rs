@@ -183,7 +183,7 @@ fn conversation_page(
 
 /// `checksSummary`.
 fn checks_summary(checks: &[Value]) -> Value {
-    let (mut passed, mut pending, mut incomplete) = (0, 0, false);
+    let (mut passed, mut skipped, mut neutral, mut pending, mut incomplete) = (0, 0, 0, 0, false);
     let mut failed = Vec::new();
     for check in checks {
         if check["placeholder"] == true {
@@ -193,10 +193,19 @@ fn checks_summary(checks: &[Value]) -> Value {
         match check["status"].as_str() {
             Some("failure" | "cancelled") => failed.push(check["name"].clone()),
             Some("pending" | "action-required") => pending += 1,
-            _ => passed += 1,
+            Some("skipped") => skipped += 1,
+            Some("neutral") => neutral += 1,
+            Some("success") => passed += 1,
+            _ => {}
         }
     }
     let mut summary = json!({ "passed": passed, "pending": pending, "failed": failed });
+    if skipped > 0 {
+        summary["skipped"] = json!(skipped);
+    }
+    if neutral > 0 {
+        summary["neutral"] = json!(neutral);
+    }
     if incomplete {
         summary["incomplete"] = json!(true);
     }
@@ -301,6 +310,9 @@ pub async fn read_sections(
     put("mergeability", detail["mergeability"].clone());
     put("behindBy", detail["behindBy"].clone());
     put("autoMergeEnabled", detail["autoMergeEnabled"].clone());
+    if !detail["mergeQueue"].is_null() {
+        put("mergeQueue", detail["mergeQueue"].clone());
+    }
     put("checks", checks_summary(items(&detail, "checks")));
     let unresolved = items(&activity, "reviewThreads")
         .iter()

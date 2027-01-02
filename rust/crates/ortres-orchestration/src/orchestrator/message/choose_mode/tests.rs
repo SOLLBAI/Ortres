@@ -57,3 +57,57 @@ async fn a_steer_follow_up_of_the_run_it_waits_for_keeps_the_threads_selection()
         assert_eq!(chosen_model(&world, &plain).await, claude());
     }
 }
+
+#[tokio::test]
+async fn a_new_message_queues_behind_held_messages_on_an_idle_thread() {
+    let world = World::new().await;
+    world.dispatch(&create("a", json!({}))).await.unwrap();
+    world.dispatch(&message("a", "1", json!({}))).await.unwrap();
+    world.dispatch(&queue("a", "2", json!({}))).await.unwrap();
+    world.dispatch(&queue("a", "3", json!({}))).await.unwrap();
+    let first = world.run("a", 1).await;
+    let second = world.run("a", 2).await;
+    let third = world.run("a", 3).await;
+    let event = |run: &Value, fields: Value| {
+        let payload = spread(run, fields);
+        json!({
+            "type": "run.updated",
+            "threadId": "a",
+            "runId": run["id"],
+            "providerInstanceId": run["providerInstanceId"],
+            "payload": payload,
+        })
+    };
+    world
+        .write_unsettled(vec![
+            event(
+                &first,
+                json!({"status": "interrupted", "completedAt": "2026-01-01T00:00:01.000Z"}),
+            ),
+            event(&second, json!({"queueHeld": true, "queuePosition": 1})),
+            event(&third, json!({"queueHeld": true, "queuePosition": 2})),
+        ])
+        .await;
+
+    let orchestrator = &world.orchestrator.orchestrator;
+    let projection = orchestrator
+        .read_command_projection("a", None)
+        .await
+        .unwrap();
+    let (mut events, mut effects) = (Events::new(), Effects::new());
+    let chosen = orchestrator
+        .choose_message_mode(
+            &message("a", "4", json!({})),
+            projection,
+            &mut events,
+            &mut effects,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        chosen.queue_behind_run.as_ref().unwrap()["id"],
+        second["id"]
+    );
+    assert_eq!(chosen.held_runs_to_release.len(), 2);
+}

@@ -19,7 +19,7 @@
 //! `ortres-types` yet, so the fields this part reads/returns are modelled
 //! locally with the same JSON field names.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -518,6 +518,35 @@ pub fn is_delivered_provider_turn(turn: &ProviderTurnState) -> bool {
     !turn.prompt_dropped
 }
 
+/// `ThreadPullRequestWatch` (fields this part reads).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PullRequestWatch {
+    #[serde(rename = "stoppedAt", default)]
+    pub stopped_at: Option<String>,
+}
+
+/// `ThreadPullRequestSnapshot` (fields this part reads).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PullRequestSnapshot {
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+/// `ThreadPullRequestLink` (fields this part reads).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PullRequestLink {
+    pub number: i64,
+    pub url: String,
+    #[serde(default)]
+    pub source: Option<String>,
+    #[serde(default)]
+    pub snapshot: Option<PullRequestSnapshot>,
+    #[serde(default)]
+    pub watch: Option<Value>,
+    #[serde(rename = "endedWatch", default)]
+    pub ended_watch: Option<PullRequestWatch>,
+}
+
 /// Input to `pendingStoppedDelegatedTasks`.
 pub struct PendingStoppedDelegatedTasksInput<'a> {
     pub provider_thread_id: Option<&'a str>,
@@ -526,6 +555,33 @@ pub struct PendingStoppedDelegatedTasksInput<'a> {
     pub attempts: &'a [Attempt],
     pub subagents: &'a [Subagent],
     pub compaction_message_ids: &'a HashSet<String>,
+}
+
+/// The latest request start a completed non-compaction turn told on this provider thread.
+fn last_completed_turn_request_ms(
+    provider_thread_id: Option<&str>,
+    runs: &[Run],
+    provider_turns: &[ProviderTurnState],
+    attempts: &[Attempt],
+    compaction_message_ids: &HashSet<String>,
+) -> u64 {
+    let completed_attempt_ids: HashSet<Option<&str>> = provider_turns
+        .iter()
+        .filter(|turn| turn.status == "completed")
+        .map(|turn| turn.run_attempt_id.as_deref())
+        .collect();
+    runs.iter()
+        .filter(|run| {
+            run.provider_thread_id.as_deref() == provider_thread_id
+                && !compaction_message_ids.contains(&run.user_message_id)
+                && attempts.iter().any(|attempt| {
+                    attempt.run_id == run.id
+                        && completed_attempt_ids.contains(&Some(attempt.id.as_str()))
+                })
+        })
+        .map(|run| epoch_millis(&run.requested_at))
+        .max()
+        .unwrap_or(0)
 }
 
 /// Delegated tasks a Stop on this provider thread interrupted, until a turn requested after they
@@ -549,25 +605,13 @@ pub fn pending_stopped_delegated_tasks(
     if stopped_run_ids.is_empty() {
         return Vec::new();
     }
-    let completed_attempt_ids: HashSet<Option<&str>> = input
-        .provider_turns
-        .iter()
-        .filter(|turn| turn.status == "completed")
-        .map(|turn| turn.run_attempt_id.as_deref())
-        .collect();
-    let told_run_requests: Vec<u64> = input
-        .runs
-        .iter()
-        .filter(|run| {
-            run.provider_thread_id.as_deref() == input.provider_thread_id
-                && !input.compaction_message_ids.contains(&run.user_message_id)
-                && input.attempts.iter().any(|attempt| {
-                    attempt.run_id == run.id
-                        && completed_attempt_ids.contains(&Some(attempt.id.as_str()))
-                })
-        })
-        .map(|run| epoch_millis(&run.requested_at))
-        .collect();
+    let told_request = last_completed_turn_request_ms(
+        input.provider_thread_id,
+        input.runs,
+        input.provider_turns,
+        input.attempts,
+        input.compaction_message_ids,
+    );
     input
         .subagents
         .iter()
@@ -584,12 +628,99 @@ pub fn pending_stopped_delegated_tasks(
                     .as_ref()
                     .is_some_and(|d| d.state == "disposed")
                 && task.completed_at.is_some()
-                && !told_run_requests.iter().any(|&requested| {
-                    requested > epoch_millis(task.completed_at.as_deref().unwrap_or(""))
-                })
+                && told_request <= epoch_millis(task.completed_at.as_deref().unwrap_or(""))
         })
         .cloned()
         .collect()
+}
+
+/// Input to `pendingStoppedPullRequestWatches`.
+pub struct PendingStoppedPullRequestWatchesInput<'a> {
+    pub provider_thread_id: Option<&'a str>,
+    pub runs: &'a [Run],
+    pub provider_turns: &'a [ProviderTurnState],
+    pub attempts: &'a [Attempt],
+    pub pull_requests: &'a [PullRequestLink],
+    pub compaction_message_ids: &'a HashSet<String>,
+}
+
+/// Pull request watches a Stop on this provider thread ended, until a turn requested after Stop
+/// completes. A fresh context starts a new provider thread, so it never inherits the note.
+pub fn pending_stopped_pull_request_watches(
+    input: &PendingStoppedPullRequestWatchesInput<'_>,
+) -> Vec<PullRequestLink> {
+    let candidates: Vec<PullRequestLink> = input
+        .pull_requests
+        .iter()
+        .filter(|link| {
+            link.watch.is_none()
+                && link.source.as_deref() != Some("stack-dismissed")
+                && link
+                    .snapshot
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.state.as_deref())
+                    .is_none_or(|state| !matches!(state, "merged" | "closed"))
+                && link
+                    .ended_watch
+                    .as_ref()
+                    .and_then(|watch| watch.stopped_at.as_deref())
+                    .is_some()
+        })
+        .cloned()
+        .collect();
+    if candidates.is_empty() {
+        return Vec::new();
+    }
+    let earliest_request = input
+        .runs
+        .iter()
+        .filter(|run| {
+            run.provider_thread_id.as_deref() == input.provider_thread_id
+                && run.status != "rolled_back"
+        })
+        .map(|run| epoch_millis(&run.requested_at))
+        .min();
+    let Some(earliest_request) = earliest_request else {
+        return Vec::new();
+    };
+    let told_request = last_completed_turn_request_ms(
+        input.provider_thread_id,
+        input.runs,
+        input.provider_turns,
+        input.attempts,
+        input.compaction_message_ids,
+    );
+    candidates
+        .into_iter()
+        .filter(|link| {
+            let Some(stopped_at) = link
+                .ended_watch
+                .as_ref()
+                .and_then(|watch| watch.stopped_at.as_deref())
+            else {
+                return false;
+            };
+            let Some(stopped_at) = parse_iso_millis(stopped_at) else {
+                return false;
+            };
+            earliest_request <= stopped_at && told_request <= stopped_at
+        })
+        .collect()
+}
+
+pub fn stopped_pull_request_watches_note(links: &[PullRequestLink]) -> String {
+    let omitted = links.len().saturating_sub(MAX_NOTE_ENTRIES);
+    let mut lines = vec![
+        "Note: Stop on this thread also stopped watching these pull requests. Ortres will not wake you on their changes unless you call watch_pull_request again:"
+            .to_string(),
+    ];
+    for link in links.iter().take(MAX_NOTE_ENTRIES) {
+        lines.push(format!("- #{} ({})", link.number, link.url));
+    }
+    if omitted > 0 {
+        lines.push(format!("- and {omitted} more"));
+    }
+    lines.join("\n")
 }
 
 fn epoch_millis(iso: &str) -> u64 {
@@ -1038,6 +1169,111 @@ pub fn continuation_start_retry_delay_ms(
         .copied()
 }
 
+pub const DELEGATED_DELIVERY_START_RETRY_DELAYS_MS: [u64; 2] = [5_000, 30_000];
+
+/// `DelegatedDeliveryStartRetryPlan`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DelegatedDeliveryStartRetryPlan {
+    pub retry_task_ids: HashSet<String>,
+    pub delay_ms: u64,
+}
+
+/// `delegatedDeliveryFailedBeforePrompt`: failed before the provider accepted the prompt, or
+/// interrupted after it explicitly reported the prompt dropped.
+pub fn delegated_delivery_failed_before_prompt(
+    run: &Run,
+    provider_turns: &[ProviderTurnState],
+) -> bool {
+    if run.status == "failed" {
+        return !provider_turns.iter().any(|turn| {
+            turn.run_attempt_id == run.active_attempt_id && is_delivered_provider_turn(turn)
+        });
+    }
+    run.status == "interrupted"
+        && provider_turns
+            .iter()
+            .any(|turn| turn.run_attempt_id == run.active_attempt_id && turn.prompt_dropped)
+}
+
+/// A message's delegated completion cohort fields, as `delegatedDeliveryStartRetry` reads them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DelegatedCompletionMessageRef {
+    pub id: String,
+    pub parent_run_id: String,
+    pub task_ids: Vec<String>,
+}
+
+/// Backoff and remaining retryable tasks for a delegated completion wake that failed before its
+/// prompt landed.
+pub fn delegated_delivery_start_retry(
+    delivery_run: &Run,
+    parent_run_id: &str,
+    delivery_task_ids: &[String],
+    messages: &[DelegatedCompletionMessageRef],
+    runs: &[Run],
+    provider_turns: &[ProviderTurnState],
+    turn_items: &[ErrorTurnItemRef],
+) -> Option<DelegatedDeliveryStartRetryPlan> {
+    if !delegated_delivery_failed_before_prompt(delivery_run, provider_turns) {
+        return None;
+    }
+    // These fail the same way however often they start.
+    let failure_class = latest_root_provider_failure(delivery_run, turn_items)
+        .and_then(|item| item.failure_class.as_deref());
+    if matches!(
+        failure_class,
+        Some("usage_limit" | "permission_error" | "validation_error")
+    ) {
+        return None;
+    }
+    let message_task_ids: HashMap<&str, HashSet<&str>> = messages
+        .iter()
+        .filter(|message| message.parent_run_id == parent_run_id)
+        .map(|message| {
+            (
+                message.id.as_str(),
+                message.task_ids.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect();
+    let mut failed_starts_by_task: HashMap<&str, usize> = HashMap::new();
+    for candidate in runs {
+        if candidate.ordinal > delivery_run.ordinal
+            || !delegated_delivery_failed_before_prompt(candidate, provider_turns)
+        {
+            continue;
+        }
+        let Some(task_ids) = message_task_ids.get(candidate.user_message_id.as_str()) else {
+            continue;
+        };
+        for task_id in task_ids {
+            *failed_starts_by_task.entry(task_id).or_default() += 1;
+        }
+    }
+    let mut retry_task_ids = HashSet::new();
+    let mut delay_ms = 0;
+    for task_id in delivery_task_ids {
+        let failed_starts = failed_starts_by_task
+            .get(task_id.as_str())
+            .copied()
+            .unwrap_or(0);
+        let Some(&task_delay) = failed_starts
+            .checked_sub(1)
+            .and_then(|index| DELEGATED_DELIVERY_START_RETRY_DELAYS_MS.get(index))
+        else {
+            continue;
+        };
+        retry_task_ids.insert(task_id.clone());
+        if task_delay > delay_ms {
+            delay_ms = task_delay;
+        }
+    }
+    (!retry_task_ids.is_empty()).then_some(DelegatedDeliveryStartRetryPlan {
+        retry_task_ids,
+        delay_ms,
+    })
+}
+
 /// `isRestartContinuationSource` (TS line 428).
 pub fn is_restart_continuation_source(
     source: &RestartNoteSource,
@@ -1304,7 +1540,7 @@ pub fn merge_restart_cancelled_background_work(current: &[Work], added: &[Work])
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
 
     fn work(kind: WorkKind, label: &str) -> Work {
         Work {
@@ -2035,6 +2271,205 @@ mod tests {
         );
     }
 
+    #[test]
+    fn computes_per_task_bounded_backoff_for_delegated_completion_wakes_that_fail_before_prompt() {
+        let parent = part2_run(1, "provider-thread:claude");
+        let task_a = "node:delegated-task:a".to_string();
+        let task_b = "node:delegated-task:b".to_string();
+        let task_c = "node:delegated-task:c".to_string();
+        let delivery_run = |ordinal: i64, status: &str| {
+            let mut run = part2_run(ordinal, "provider-thread:claude");
+            run.status = status.to_string();
+            run.root_node_id = None;
+            run
+        };
+        let delivery_message =
+            |ordinal: i64, generation: i64, task_ids: &[&str]| DelegatedCompletionMessageRef {
+                id: format!("message:{ordinal}"),
+                parent_run_id: parent.id.clone(),
+                task_ids: task_ids.iter().map(|id| (*id).to_owned()).collect(),
+            };
+        let error_item = |run: &Run, failure_class: &str| ErrorTurnItemRef {
+            id: format!("item:err:{}", run.id),
+            run_id: Some(run.id.clone()),
+            node_id: None,
+            status: "failed".to_string(),
+            ordinal: 1,
+            updated_at: "1970-01-01T00:00:01.000Z".to_string(),
+            failure_class: Some(failure_class.to_string()),
+        };
+        let task = |id: &str| id.to_owned();
+
+        let attempt1 = delivery_run(2, "failed");
+        let attempt2 = delivery_run(3, "failed");
+        let attempt3 = delivery_run(4, "failed");
+        let a = task(&task_a);
+        let messages = [
+            delivery_message(2, 1, &[&task_a]),
+            delivery_message(3, 2, &[&task_a]),
+            delivery_message(4, 3, &[&task_a]),
+        ];
+
+        assert!(delegated_delivery_failed_before_prompt(&attempt1, &[]));
+        assert_eq!(
+            delegated_delivery_start_retry(
+                &attempt1,
+                &parent.id,
+                std::slice::from_ref(&a),
+                &messages,
+                &[parent.clone(), attempt1.clone()],
+                &[],
+                &[error_item(&attempt1, "provider_error")],
+            ),
+            Some(DelegatedDeliveryStartRetryPlan {
+                retry_task_ids: HashSet::from([a.clone()]),
+                delay_ms: 5_000,
+            })
+        );
+        let dropped_turn = |run: &Run| ProviderTurnState {
+            run_attempt_id: run.active_attempt_id.clone(),
+            provider_thread_id: None,
+            status: "failed".to_string(),
+            prompt_dropped: true,
+        };
+        assert_eq!(
+            delegated_delivery_start_retry(
+                &attempt2,
+                &parent.id,
+                std::slice::from_ref(&a),
+                &messages,
+                &[parent.clone(), attempt1.clone(), attempt2.clone()],
+                &[dropped_turn(&attempt2)],
+                &[error_item(&attempt2, "provider_error")],
+            ),
+            Some(DelegatedDeliveryStartRetryPlan {
+                retry_task_ids: HashSet::from([a.clone()]),
+                delay_ms: 30_000,
+            })
+        );
+        assert_eq!(
+            delegated_delivery_start_retry(
+                &attempt3,
+                &parent.id,
+                std::slice::from_ref(&a),
+                &messages,
+                &[
+                    parent.clone(),
+                    attempt1.clone(),
+                    attempt2.clone(),
+                    attempt3.clone()
+                ],
+                &[],
+                &[error_item(&attempt3, "provider_error")],
+            ),
+            None
+        );
+
+        let interrupted_run = delivery_run(2, "interrupted");
+        assert!(!delegated_delivery_failed_before_prompt(
+            &interrupted_run,
+            &[]
+        ));
+        assert!(!delegated_delivery_failed_before_prompt(
+            &interrupted_run,
+            &[ProviderTurnState {
+                run_attempt_id: interrupted_run.active_attempt_id.clone(),
+                provider_thread_id: None,
+                status: "interrupted".to_string(),
+                prompt_dropped: false,
+            }]
+        ));
+        assert!(delegated_delivery_failed_before_prompt(
+            &interrupted_run,
+            &[dropped_turn(&interrupted_run)]
+        ));
+        let delivered_turn = |run: &Run| ProviderTurnState {
+            run_attempt_id: run.active_attempt_id.clone(),
+            provider_thread_id: None,
+            status: "failed".to_string(),
+            prompt_dropped: false,
+        };
+        assert!(!delegated_delivery_failed_before_prompt(
+            &attempt1,
+            &[delivered_turn(&attempt1)]
+        ));
+        assert_eq!(
+            delegated_delivery_start_retry(
+                &attempt1,
+                &parent.id,
+                std::slice::from_ref(&a),
+                &messages,
+                &[parent.clone(), attempt1.clone()],
+                &[delivered_turn(&attempt1)],
+                &[],
+            ),
+            None
+        );
+        for failure_class in ["usage_limit", "permission_error", "validation_error"] {
+            assert_eq!(
+                delegated_delivery_start_retry(
+                    &attempt1,
+                    &parent.id,
+                    std::slice::from_ref(&a),
+                    &messages,
+                    &[parent.clone(), attempt1.clone()],
+                    &[],
+                    &[error_item(&attempt1, failure_class)],
+                ),
+                None
+            );
+        }
+
+        let shared = delivery_run(4, "failed");
+        let b = task(&task_b);
+        assert_eq!(
+            delegated_delivery_start_retry(
+                &shared,
+                &parent.id,
+                &[a.clone(), b.clone()],
+                &[
+                    delivery_message(2, 1, &[&task_a]),
+                    delivery_message(3, 2, &[&task_a]),
+                    delivery_message(4, 3, &[&task_a, &task_b]),
+                ],
+                &[
+                    parent.clone(),
+                    attempt1.clone(),
+                    attempt2.clone(),
+                    shared.clone()
+                ],
+                &[],
+                &[error_item(&shared, "provider_error")],
+            ),
+            Some(DelegatedDeliveryStartRetryPlan {
+                retry_task_ids: HashSet::from([b]),
+                delay_ms: 5_000,
+            })
+        );
+
+        let mixed1 = delivery_run(5, "failed");
+        let mixed2 = delivery_run(6, "failed");
+        let c = task(&task_c);
+        assert_eq!(
+            delegated_delivery_start_retry(
+                &mixed2,
+                &parent.id,
+                &[task(&task_b), c.clone()],
+                &[
+                    delivery_message(5, 4, &[&task_c]),
+                    delivery_message(6, 5, &[&task_b, &task_c]),
+                ],
+                &[parent, mixed1, mixed2.clone()],
+                &[],
+                &[error_item(&mixed2, "provider_error")],
+            ),
+            Some(DelegatedDeliveryStartRetryPlan {
+                retry_task_ids: HashSet::from([task(&task_b), c]),
+                delay_ms: 30_000,
+            })
+        );
+    }
+
     /// `null === null`: a turn without an attempt is one of a run without one.
     #[test]
     fn a_turn_without_an_attempt_belongs_to_a_run_without_one() {
@@ -2061,5 +2496,108 @@ mod tests {
         };
         assert!(settled(turn("completed")));
         assert!(!settled(turn("cancelled")));
+    }
+    #[test]
+    fn tells_the_next_turn_about_stopped_pull_request_watches_once() {
+        let at = |minute: u32| format!("2026-10-03T10:0{minute}:00.000Z");
+        let link = |number: i64, extra: Value| -> PullRequestLink {
+            let mut value = json!({
+                "number": number,
+                "url": format!("https://github.com/acme/app/pull/{number}"),
+                "source": "created",
+                "snapshot": null,
+                "endedWatch": { "stoppedAt": at(1) },
+            });
+            if let (Some(map), Some(extra)) = (value.as_object_mut(), extra.as_object()) {
+                for (key, item) in extra {
+                    map.insert(key.clone(), item.clone());
+                }
+            }
+            serde_json::from_value(value).unwrap()
+        };
+        let stopped = link(147, json!({}));
+        let pull_requests = vec![
+            stopped.clone(),
+            link(148, json!({"endedWatch": {}})),
+            link(
+                149,
+                json!({"watch": {}, "endedWatch": { "stoppedAt": at(1) }}),
+            ),
+            link(
+                150,
+                json!({"snapshot": {"state": "merged"}, "endedWatch": { "stoppedAt": at(1) }}),
+            ),
+            link(
+                151,
+                json!({"source": "stack-dismissed", "endedWatch": { "stoppedAt": at(1) }}),
+            ),
+        ];
+        let initial = Run {
+            id: "run:1".to_string(),
+            provider_thread_id: Some("provider-thread:claude".to_string()),
+            user_message_id: "message:1".to_string(),
+            active_attempt_id: Some("attempt:1".to_string()),
+            status: "completed".to_string(),
+            requested_at: at(0),
+            delegated_completion: None,
+            restart_cancelled_background_work: None,
+            ordinal: 0,
+            completed_at: None,
+            started_at: None,
+            queue_held: false,
+            restart_continuation_of_run_id: None,
+            delegated_task_id: None,
+            root_node_id: None,
+        };
+        let pending = |runs: &[Run], thread: &str| -> Vec<PullRequestLink> {
+            let turns: Vec<ProviderTurnState> = runs
+                .iter()
+                .map(|run| ProviderTurnState {
+                    run_attempt_id: run.active_attempt_id.clone(),
+                    provider_thread_id: run.provider_thread_id.clone(),
+                    status: "completed".to_string(),
+                    prompt_dropped: false,
+                })
+                .collect();
+            let attempts: Vec<Attempt> = runs
+                .iter()
+                .map(|run| Attempt {
+                    id: run.active_attempt_id.clone().unwrap_or_default(),
+                    run_id: run.id.clone(),
+                })
+                .collect();
+            pending_stopped_pull_request_watches(&PendingStoppedPullRequestWatchesInput {
+                provider_thread_id: Some(thread),
+                runs,
+                provider_turns: &turns,
+                attempts: &attempts,
+                pull_requests: &pull_requests,
+                compaction_message_ids: &HashSet::new(),
+            })
+        };
+        assert_eq!(
+            pending(std::slice::from_ref(&initial), "provider-thread:claude"),
+            vec![stopped.clone()]
+        );
+        assert_eq!(
+            pending(std::slice::from_ref(&initial), "provider-thread:codex"),
+            Vec::new()
+        );
+        let note = stopped_pull_request_watches_note(&[stopped.clone(), link(152, json!({}))]);
+        assert_eq!(
+            note.split('\n').nth(1),
+            Some("- #147 (https://github.com/acme/app/pull/147)")
+        );
+        let later = Run {
+            id: "run:2".to_string(),
+            user_message_id: "message:2".to_string(),
+            active_attempt_id: Some("attempt:2".to_string()),
+            requested_at: at(2),
+            ..initial.clone()
+        };
+        assert_eq!(
+            pending(&[initial, later], "provider-thread:claude"),
+            Vec::new()
+        );
     }
 }

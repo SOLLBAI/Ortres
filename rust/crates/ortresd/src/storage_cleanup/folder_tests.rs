@@ -283,7 +283,7 @@ impl StorageCleanupInputs for RealRemoval {
             .await
             .map_err(|failure| match failure {
                 GitFailure::Error(error) => CleanupError::Git(error),
-                GitFailure::HandBack => CleanupError::Failed("git did not run".to_owned()),
+                GitFailure::Deferred => CleanupError::Failed("git did not run".to_owned()),
             })
         })
     }
@@ -712,6 +712,24 @@ async fn keeps_nested_submodule_files_protected_by_the_current_keep_rule() {
     assert_eq!(read(&env), "local secret\n");
 
     fs::remove_file(&env).unwrap();
+    // A paused rebase in a submodule keeps its autostash only there; status is clean meanwhile.
+    f.set_policy(json!({ "worktreeKeepWhen": "uncommitted-changes" }));
+    write(&tracked, "autostashed\n");
+    let pause = [
+        "-c",
+        "sequence.editor=echo break >",
+        "rebase",
+        "--autostash",
+        "-i",
+        "HEAD",
+    ];
+    git(child, &pause).await;
+    assert_eq!(stdout(child, &["status", "--porcelain"]).await, "");
+    kept_for(f, "git operation in progress").await;
+    git(child, &["rebase", "--abort"]).await;
+    assert_eq!(read(&tracked), "autostashed\n");
+    write(&tracked, "original\n");
+
     git(&s.submodule, &["submodule", "deinit", "child"]).await;
     write(&env, "secret after deinit\n");
     let outcome = outcome_of_worktree(f).await;
@@ -1593,4 +1611,87 @@ async fn matches_a_provider_session_at_the_worktree_root_with_host_casing_rules(
     f.open_session("session-1", "thread-1", &f.worktree.to_uppercase())
         .await;
     assert_casing_row(&swept(&f).await, "Provider session is still open");
+}
+
+fn big_folder(root: &str, relative: &str) {
+    let folder = format!("{root}/{relative}");
+    fs::create_dir_all(&folder).unwrap();
+    let block = vec![0u8; 1024 * 1024];
+    for part in 0..52 {
+        fs::write(format!("{folder}/part-{part}.bin"), &block).unwrap();
+    }
+}
+
+#[tokio::test]
+async fn frees_installed_packages_in_a_kept_worktree_and_keeps_local_changes() {
+    let f = fixture().await;
+    let worktree = f.worktree.clone();
+    fs::write(
+        format!("{worktree}/.gitignore"),
+        ".env\ndist/\nnode_modules/\ntarget/\n",
+    )
+    .unwrap();
+    fs::write(format!("{worktree}/tracked.txt"), "edited\n").unwrap();
+    fs::write(format!("{worktree}/.env"), "SECRET=1\n").unwrap();
+    fs::create_dir_all(format!("{worktree}/dist")).unwrap();
+    fs::write(format!("{worktree}/dist/app.js"), "built\n").unwrap();
+    big_folder(&worktree, "node_modules");
+    fs::create_dir_all(format!("{worktree}/target")).unwrap();
+    fs::write(
+        format!("{worktree}/target/CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+    big_folder(&worktree, "target");
+
+    let report = swept(&f).await;
+    let entry = found(&report, &worktree);
+    assert_eq!(
+        said(entry),
+        (
+            Outcome::Kept,
+            "Has uncommitted changes (2 files). Deleted node_modules and target to free disk space"
+        )
+    );
+    let freed = entry.bytes_freed.expect("freed bytes");
+    assert!(freed >= 100 * 1024 * 1024, "{freed}");
+    assert_eq!(report.bytes_freed, freed);
+    assert!(!Path::new(&format!("{worktree}/node_modules")).exists());
+    assert!(!Path::new(&format!("{worktree}/target")).exists());
+    assert_eq!(read(&format!("{worktree}/tracked.txt")), "edited\n");
+    assert_eq!(read(&format!("{worktree}/.env")), "SECRET=1\n");
+    assert_eq!(read(&format!("{worktree}/dist/app.js")), "built\n");
+}
+
+#[tokio::test]
+async fn leaves_a_worktree_with_an_open_terminal_alone() {
+    let f = fixture().await;
+    let worktree = f.worktree.clone();
+    fs::write(format!("{worktree}/tracked.txt"), "edited\n").unwrap();
+    fs::create_dir_all(format!("{worktree}/node_modules")).unwrap();
+    fs::write(format!("{worktree}/node_modules/app.js"), "package\n").unwrap();
+    f.terminal(&worktree, None);
+
+    let report = swept(&f).await;
+    let entry = found(&report, &worktree);
+    assert_eq!(said(entry), (Outcome::Kept, "Open terminal"));
+    assert!(Path::new(&format!("{worktree}/node_modules/app.js")).exists());
+}
+
+#[tokio::test]
+async fn leaves_a_worktree_whose_thread_is_running_alone() {
+    let f = fixture().await;
+    let worktree = f.worktree.clone();
+    f.update_thread(json!({ "status": "running", "activeRunId": "run-1" }));
+    fs::write(format!("{worktree}/tracked.txt"), "edited\n").unwrap();
+    fs::create_dir_all(format!("{worktree}/node_modules")).unwrap();
+    fs::write(format!("{worktree}/node_modules/app.js"), "package\n").unwrap();
+
+    let report = swept(&f).await;
+    let entry = found(&report, &worktree);
+    assert_eq!(
+        said(entry),
+        (Outcome::Kept, "Thread is running or has pending work")
+    );
+    assert!(Path::new(&format!("{worktree}/node_modules/app.js")).exists());
 }

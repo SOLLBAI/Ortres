@@ -437,7 +437,15 @@ mod tests {
         let omitted = handoff["history"]["omittedItemIds"]
             .as_array()
             .expect("omitted");
-        assert!(omitted.contains(&json!("turn-item:long-single-token")));
+        assert_eq!(omitted, &Vec::<Value>::new());
+        let kept = handoff["history"]["messages"].as_array().expect("messages");
+        let retained = kept
+            .iter()
+            .find(|message| message["itemId"] == json!("turn-item:long-single-token"))
+            .expect("retained newest import");
+        let retained_text = retained["text"].as_str().expect("text");
+        assert!(retained_text.contains("truncated:"));
+        assert!(retained_text.ends_with("LATEST_SINGLE_TOKEN"));
         assert!(utf16_length(summary(&handoff)) <= 32_000);
         assert!(summary(&handoff).contains("User:\n... "));
         assert!(summary(&handoff).contains("LATEST_SINGLE_TOKEN"));

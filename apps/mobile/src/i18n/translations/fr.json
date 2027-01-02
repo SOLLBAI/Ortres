@@ -2782,6 +2782,7 @@
   "0a5031567a04178b": "Votre revue est demandée",
   "f4be944ea960d671": "Revue",
   "9466f10320362861": "Revue requise",
+  "90c7d27c15d7d4b9": "À examiner",
   "3c14296e2858142d": "Ouvertes",
   "8dc8f90b3388ee3b": "Fermées",
   "9797f6711102caea": "Fusionnées",
@@ -5586,5 +5587,7 @@
   "856812e7e1fc445e": "Appels d’outils dans la discussion",
   "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
   "a340a02fdce7dbbb": "L’application se connecte directement à l’adresse saisie. Les adresses du réseau local et de Tailscale n’utilisent pas les serveurs de T3 Tools.",
-  "988aa861f1b7241d": "En savoir plus"
+  "988aa861f1b7241d": "En savoir plus",
+  "15166c1be00d83be": "Indisponible",
+  "9934be8a15d616f3": [["amount"]," (partiel)"]
 }

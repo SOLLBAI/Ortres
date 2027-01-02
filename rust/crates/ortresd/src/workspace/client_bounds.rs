@@ -17,7 +17,7 @@ use crate::db::Store;
 use crate::known_workspaces::{
     KnownWorkspaces, KnownWorkspacesDeps, ProjectShell, WorktreeSettingsLike, is_within_root,
 };
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::projects_write_file::WriteFailure;
 use crate::proxy::AppState;
 use crate::vcs_branch::VcsState;
@@ -130,6 +130,7 @@ impl ClientBounds {
         match failure {
             WriteFailure::OutsideWorkspace => write_error(payload, OUTSIDE, None),
             WriteFailure::ResolvesOutsideWorkspace => write_error(payload, RESOLVES_OUTSIDE, None),
+            WriteFailure::Stale => write_error(payload, "stale_file", None),
             WriteFailure::Operation(name) => write_error(payload, "operation_failed", Some(name)),
         }
     }
@@ -150,7 +151,7 @@ impl ClientBounds {
 
     async fn ask(&self, tag: &str) -> Result<Value, Failure> {
         let answer = self.vcs.node().call(tag, json!({}), TIMEOUT).await;
-        answer.map_err(|_| hand_back_because(HandBack::NodeCall))
+        answer.map_err(|_| hand_back_because(Deferred::NodeCall))
     }
 
     async fn known_workspaces(&self) -> Result<KnownWorkspaces, Failure> {

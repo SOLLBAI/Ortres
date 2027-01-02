@@ -192,6 +192,7 @@ mod cloud {
     pub mod boot_service;
     pub mod cli_credential;
     pub mod cloud_link;
+    pub mod cloud_mint_keys;
     #[path = "config.rs"]
     pub mod config;
     pub mod connect_credentials;
@@ -614,6 +615,8 @@ mod resource_attribution;
 mod resource_monitor {
     #[path = "desktop_host_channel/mod.rs"]
     pub mod desktop_host_channel;
+    #[path = "host_load.rs"]
+    pub mod host_load;
     #[path = "host_resources.rs"]
     pub mod host_resources;
     pub mod model;
@@ -840,6 +843,7 @@ mod workspace_document;
 mod workspace_paths;
 mod worktree_checkout_cache;
 mod worktree_thread_ids;
+mod worktree_trash;
 mod worktrees_directory;
 
 use anyhow::bail;

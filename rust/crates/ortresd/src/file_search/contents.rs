@@ -292,7 +292,8 @@ async fn run_git_grep(git: &str, cwd: &str, args: Vec<String>) -> Option<GrepRun
 }
 
 fn git_grep_args(input: &ContentInput, regex_mode: bool, only_matching: bool) -> Vec<String> {
-    let per_file = MAX_MATCHES_PER_FILE.to_string();
+    // One past the cap shows that a file has more matches than are shown.
+    let per_file = (MAX_MATCHES_PER_FILE + 1).to_string();
     let mut args = vec![
         "-c",
         "core.quotePath=false",
@@ -438,6 +439,8 @@ fn map_git_matches(
     let mut decider = IgnoreFileDecider::new(cwd);
     let mut matches = Vec::new();
     let mut ranges_cut_off = false;
+    let mut matches_per_file: HashMap<String, usize> = HashMap::new();
+    let mut file_capped = false;
     for [path, line_number, raw_line] in parse_records::<3>(&result.stdout, result.truncated) {
         if is_excluded_by_ignore_files(&mut decider, path) {
             continue;
@@ -465,6 +468,12 @@ fn map_git_matches(
         if input.whole_word && ranges.is_empty() {
             continue;
         }
+        let file_matches = matches_per_file.get(path).copied().unwrap_or(0);
+        if file_matches >= MAX_MATCHES_PER_FILE {
+            file_capped = true;
+            continue;
+        }
+        matches_per_file.insert(path.to_string(), file_matches + 1);
         matches.push(ContentMatch {
             path: path.to_string(),
             line_number: line_number.parse().ok()?,
@@ -475,7 +484,8 @@ fn map_git_matches(
             break;
         }
     }
-    let truncated = matches.len() > input.limit || result.truncated || ranges_cut_off;
+    let truncated =
+        matches.len() > input.limit || file_capped || result.truncated || ranges_cut_off;
     matches.truncate(input.limit);
     Some(Contents {
         matches,
@@ -769,14 +779,113 @@ fn fff_grep(picker: &SharedFilePicker, call: &GrepCall<'_>) -> Option<GrepPage> 
     })
 }
 
+/// fff's grep filter grammar. A glob needs a wildcard plus a `/` or a lettered `{a,b}`, so
+/// `api/users` is text but `(?i)api/users` is a glob. A word starting with `\` is always text.
+fn is_grep_glob(word: &str) -> bool {
+    let braces = word
+        .find('{')
+        .and_then(|start| {
+            word[start + 1..]
+                .rfind('}')
+                .map(|end| &word[start + 1..start + 1 + end])
+        })
+        .unwrap_or("");
+    let wildcard = word.contains(['*', '?', '[', '{']);
+    wildcard
+        && (word.contains('/')
+            || (braces.contains(',') && braces.chars().any(|c| c.is_ascii_alphabetic())))
+}
+
+fn is_grep_filter_word(word: &str) -> bool {
+    if word.starts_with('\\') {
+        return false;
+    }
+    if word.starts_with('*') {
+        let rest = &word[1..];
+        let extension = rest.starts_with('.')
+            && rest[1..]
+                .chars()
+                .all(|c| !matches!(c, '*' | '?' | '[' | '{'));
+        return extension || is_grep_glob(word);
+    }
+    if let Some(inner) = word.strip_prefix('!') {
+        return is_grep_filter_word(inner)
+            || (inner.chars().count() >= 3 && inner.chars().any(char::is_alphanumeric));
+    }
+    if word.starts_with('/') {
+        return word.chars().any(|c| c != '/');
+    }
+    word.ends_with('/') || word.starts_with("type:") || is_grep_glob(word)
+}
+
+fn word_ranges(query: &str) -> Vec<(usize, &str)> {
+    let mut words = Vec::new();
+    let mut start: Option<usize> = None;
+    for (index, character) in query.char_indices() {
+        if character.is_whitespace() {
+            if let Some(start) = start.take() {
+                words.push((start, &query[start..index]));
+            }
+        } else if start.is_none() {
+            start = Some(index);
+        }
+    }
+    if let Some(start) = start {
+        words.push((start, &query[start..]));
+    }
+    words
+}
+
+/// fff greps a lone `src/` or `/src` folder word as text.
+fn is_lone_path_search_word(word: &str, word_count: usize) -> bool {
+    word_count == 1
+        && ((word.starts_with('/') && word.len() > 1 && !word.ends_with('/'))
+            || (!word.starts_with(['*', '!']) && word.len() > 1 && word.ends_with('/')))
+}
+
+/// Adds the case flag to the first word fff reads as the pattern, keeping leading file filters and
+/// lone folder words intact so fff still parses them as filters.
+fn case_insensitive_regex_query(query: &str) -> String {
+    let words = word_ranges(query);
+    let Some((index, search_word)) = words.iter().find(|(_, word)| {
+        is_lone_path_search_word(word, words.len()) || !is_grep_filter_word(word)
+    }) else {
+        return query.to_string();
+    };
+    let first = search_word.chars().next().unwrap_or_default();
+    let flag = if is_grep_filter_word(&format!("(?i){first}")) {
+        r"\x00{0}(?i)"
+    } else {
+        "(?i)"
+    };
+    format!("{}{flag}{}", &query[..*index], &query[*index..])
+}
+
+fn fold_plain_query(query: &str) -> String {
+    let words = word_ranges(query);
+    let mut folded = String::with_capacity(query.len());
+    let mut cursor = 0;
+    for (index, word) in &words {
+        folded.push_str(&query[cursor..*index]);
+        if is_grep_filter_word(word) {
+            folded.push_str(word);
+        } else {
+            folded.push_str(&word.to_lowercase());
+        }
+        cursor = index + word.len();
+    }
+    folded.push_str(&query[cursor..]);
+    folded
+}
+
 /// `buildContentSearchQuery`: the query fff searches and whether it is a regex.
 fn content_query(input: &ContentInput, use_regex: bool) -> (String, bool) {
     if input.case_sensitive {
         (input.query.clone(), use_regex)
     } else if use_regex {
-        (format!("(?i){}", input.query), true)
+        (case_insensitive_regex_query(&input.query), true)
     } else {
-        (input.query.to_lowercase(), false)
+        (fold_plain_query(&input.query), false)
     }
 }
 
@@ -814,6 +923,8 @@ fn page_through(
         input.limit
     };
     let mut matches = Vec::new();
+    let mut matches_per_file: HashMap<String, usize> = HashMap::new();
+    let mut file_capped = false;
     let mut file_offset = 0;
     let mut regex_fallback_error = None;
     loop {
@@ -822,7 +933,7 @@ fn page_through(
             query: &query,
             regex: regex_mode,
             smart_case: !input.case_sensitive && !regex_mode,
-            max_matches_per_file: MAX_MATCHES_PER_FILE.min(page_limit),
+            max_matches_per_file: MAX_MATCHES_PER_FILE.min(page_limit) + 1,
             page_limit,
             file_offset,
             time_budget_ms: u64::try_from(remaining.as_micros().div_ceil(1000))
@@ -855,8 +966,15 @@ fn page_through(
             if input.whole_word && ranges.is_empty() {
                 continue;
             }
+            let path = to_posix(&item.path);
+            let file_matches = matches_per_file.get(&path).copied().unwrap_or(0);
+            if file_matches >= MAX_MATCHES_PER_FILE {
+                file_capped = true;
+                continue;
+            }
+            matches_per_file.insert(path.clone(), file_matches + 1);
             matches.push(ContentMatch {
-                path: to_posix(&item.path),
+                path,
                 line_number: item.line_number,
                 line_content: line,
                 ranges,
@@ -885,7 +1003,7 @@ fn page_through(
             return None;
         }
     }
-    let truncated = matches.len() > input.limit || file_offset != 0;
+    let truncated = matches.len() > input.limit || file_capped || file_offset != 0;
     matches.truncate(input.limit);
     Some(Contents {
         matches,

@@ -15,7 +15,7 @@ use super::store::TaskFolderStore;
 use super::{AddRepository, ProjectFolderWorktree, TaskFolderService, TaskFolderServiceDeps};
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
 use crate::layout_command_approvals::TaskFolderError;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::owned_tables::{Caller, OwnedTables, now_iso};
 use crate::project::project_service::ServerSettingsService;
 use crate::server_git_workflow::ServerGitWorkflow;
@@ -77,7 +77,7 @@ fn unless_nodes(asked: Result<bool, TaskFolderError>) -> Result<(), Failure> {
     match asked {
         _ if ortres_fs::collation::alone() => Ok(()),
         Ok(false) => Ok(()),
-        Ok(true) | Err(_) => Err(hand_back_because(HandBack::Unsupported)),
+        Ok(true) | Err(_) => Err(hand_back_because(Deferred::Unsupported)),
     }
 }
 
@@ -101,7 +101,7 @@ impl LiveTaskFolders {
             vcs: Arc::clone(vcs),
             tables: Arc::clone(tables),
             git: git.to_owned(),
-            sql: sql.ok_or_else(|| hand_back_because(HandBack::Db))?,
+            sql: sql.ok_or_else(|| hand_back_because(Deferred::Db))?,
         })
     }
 
@@ -110,13 +110,13 @@ impl LiveTaskFolders {
         let answer = node.call(TASK_FOLDER_CONTEXT, json!({}), CONTEXT_TIMEOUT);
         let answer = answer.await.ok();
         let context = answer.and_then(|answer| Context::read(&answer));
-        context.ok_or_else(|| hand_back_because(HandBack::NodeCall))
+        context.ok_or_else(|| hand_back_because(Deferred::NodeCall))
     }
 
     /// One per request is enough: what holds the runs of a layout command apart is the process's.
     fn service(&self, context: Context) -> Result<Arc<TaskFolderService>, Failure> {
         let definitions = built_in_source_control_definitions()
-            .map_err(|_| hand_back_because(HandBack::Unsupported))?;
+            .map_err(|_| hand_back_because(Deferred::Unsupported))?;
         let server_settings: Arc<dyn ServerSettingsService> =
             Arc::new(ContextSettings(context.settings));
         let host = HostGit::new(self.git.clone(), Arc::new(definitions))

@@ -125,6 +125,14 @@ fn question(value: &Value) -> ThreadQuestion {
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             required: flag(value, "required"),
+            min_selections: value
+                .get("minSelections")
+                .and_then(Value::as_u64)
+                .and_then(|count| u32::try_from(count).ok()),
+            max_selections: value
+                .get("maxSelections")
+                .and_then(Value::as_u64)
+                .and_then(|count| u32::try_from(count).ok()),
         },
     }
 }
@@ -241,11 +249,12 @@ pub struct QuestionProgress {
     pub answered: usize,
     pub is_last: bool,
     pub is_complete: bool,
+    pub can_advance: bool,
 }
 
 impl QuestionProgress {
     pub fn can_advance(&self) -> bool {
-        self.resolved.is_some()
+        self.can_advance
     }
 
     /// Whether the button under the question does something.
@@ -293,6 +302,9 @@ pub fn question_progress(
             .count(),
         is_last: index >= last,
         is_complete: build_pending_user_input_answers(&plain(questions), drafts).is_some(),
+        can_advance: active.is_some_and(|question| {
+            build_pending_user_input_answers(std::slice::from_ref(question), drafts).is_some()
+        }),
     }
 }
 

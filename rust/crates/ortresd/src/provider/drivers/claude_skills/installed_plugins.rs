@@ -21,6 +21,12 @@ struct PluginManifest {
     default_enabled: Option<Value>,
 }
 
+struct MarketplaceEntry {
+    name: String,
+    source: Value,
+    skills: Option<Vec<String>>,
+}
+
 struct InstalledPlugin {
     scope: String,
     install_path: String,
@@ -102,6 +108,31 @@ fn decode_synced_plugin(row: &Value) -> Option<SyncedPlugin> {
     })
 }
 
+fn decode_marketplace_entry(candidate: &Value) -> Option<MarketplaceEntry> {
+    let object = candidate.as_object()?;
+    let skills = match object.get("skills") {
+        None => None,
+        Some(Value::String(skill)) => Some(vec![skill.clone()]),
+        Some(Value::Array(skills)) => Some(
+            skills
+                .iter()
+                .map(|skill| skill.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        Some(_) => return None,
+    };
+    Some(MarketplaceEntry {
+        name: object.get("name")?.as_str()?.to_string(),
+        source: object.get("source").cloned().unwrap_or(Value::Null),
+        skills,
+    })
+}
+
+fn decode_marketplace_plugins(json: &str) -> Option<Vec<Value>> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    value.as_object()?.get("plugins")?.as_array().cloned()
+}
+
 /// `ACCOUNT_UUID_PATTERN`.
 fn is_account_uuid(value: &str) -> bool {
     let groups: Vec<&str> = value.split('-').collect();
@@ -167,35 +198,14 @@ fn read_plugin_manifest(plugin_path: &str) -> Option<PluginManifest> {
     decode_plugin_manifest(&std::fs::read_to_string(manifest).ok()?)
 }
 
-fn plugin_skill_roots(
-    install_path: &str,
-    scope: ClaudeSkillScope,
-    prefix: &str,
-    manifest: Option<&PluginManifest>,
-) -> Vec<ClaudeSkillRoot> {
-    let root = |directory: String| ClaudeSkillRoot {
-        directory,
-        scope,
-        prefix: Some(prefix.to_string()),
-    };
-    let mut roots = Vec::new();
-    let default_directory = Path::new(install_path).join("skills");
-    let has_default_directory = default_directory.exists();
-    if has_default_directory {
-        roots.push(root(path_string(&default_directory)));
-    }
-    let declared = manifest.and_then(|manifest| manifest.skills.as_ref());
-    if declared.is_none()
-        && !has_default_directory
-        && Path::new(install_path).join("SKILL.md").exists()
-    {
-        roots.push(root(install_path.to_string()));
-    }
-
+/// Declared skill folders that exist inside the install, through symlinks too, as the native
+/// loader requires.
+fn contained_skill_directories(install_path: &str, declared: &[String]) -> Vec<String> {
     let canonical_install_path = real_path(Path::new(install_path));
-    for relative in declared.into_iter().flatten() {
+    let install = resolve_path(Path::new(install_path));
+    let mut directories = Vec::new();
+    for relative in declared {
         let directory = resolve(install_path, relative);
-        let install = resolve_path(Path::new(install_path));
         let (true, Some(canonical_install_path)) = (
             is_inside_directory(&install, &directory),
             &canonical_install_path,
@@ -206,10 +216,99 @@ fn plugin_skill_roots(
         if real_path(&directory)
             .is_some_and(|canonical| is_inside_directory(canonical_install_path, &canonical))
         {
-            roots.push(root(path_string(&directory)));
+            directories.push(path_string(&directory));
         }
     }
+    directories
+}
+
+fn plugin_skill_roots(
+    install_path: &str,
+    scope: ClaudeSkillScope,
+    prefix: &str,
+    manifest: Option<&PluginManifest>,
+    entry_skills: Option<&[String]>,
+) -> Vec<ClaudeSkillRoot> {
+    let root = |directory: String| ClaudeSkillRoot {
+        directory,
+        scope,
+        prefix: Some(prefix.to_string()),
+    };
+    let default_directory = Path::new(install_path).join("skills");
+    let default_directory_string = path_string(&default_directory);
+    // A root-sourced marketplace entry's skills list replaces the plugin's skills; `./` means
+    // `skills/`.
+    if let Some(entry_skills) = entry_skills {
+        let directories = contained_skill_directories(install_path, entry_skills);
+        if !directories.is_empty() {
+            return directories
+                .into_iter()
+                .map(|directory| {
+                    if directory == install_path {
+                        root(default_directory_string.clone())
+                    } else {
+                        root(directory)
+                    }
+                })
+                .collect();
+        }
+    }
+    let mut roots = Vec::new();
+    let has_default_directory = default_directory.exists();
+    if has_default_directory {
+        roots.push(root(default_directory_string));
+    }
+    let declared = manifest.and_then(|manifest| manifest.skills.as_ref());
+    if declared.is_none()
+        && !has_default_directory
+        && Path::new(install_path).join("SKILL.md").exists()
+    {
+        roots.push(root(install_path.to_string()));
+    }
+    let declared_skills = declared.map_or(&[][..], Vec::as_slice);
+    for directory in contained_skill_directories(install_path, declared_skills) {
+        roots.push(root(directory));
+    }
     roots
+}
+
+/// Claude applies an entry's skills list only when the entry's source is the marketplace root.
+fn read_root_entry_skills(
+    marketplace: &str,
+    plugin: &str,
+    known_marketplaces: &Value,
+    marketplace_entries: &mut HashMap<String, Vec<Value>>,
+) -> Option<Vec<String>> {
+    if !marketplace_entries.contains_key(marketplace) {
+        let entries = known_marketplaces
+            .as_object()
+            .and_then(|known| known.get(marketplace))
+            .and_then(|entry| entry.as_object())
+            .and_then(|entry| entry.get("installLocation"))
+            .and_then(non_empty)
+            .and_then(|location| {
+                let manifest = Path::new(&location)
+                    .join(".claude-plugin")
+                    .join("marketplace.json");
+                let json = std::fs::read_to_string(manifest).ok()?;
+                decode_marketplace_plugins(&json)
+            })
+            .unwrap_or_default();
+        marketplace_entries.insert(marketplace.to_string(), entries);
+    }
+    let entries = marketplace_entries.get(marketplace)?;
+    let entry = entries
+        .iter()
+        .filter_map(decode_marketplace_entry)
+        .find(|entry| entry.name == plugin)?;
+    let source = entry.source.as_str()?;
+    if !source
+        .split(['\\', '/'])
+        .all(|segment| segment.is_empty() || segment == ".")
+    {
+        return None;
+    }
+    entry.skills
 }
 
 /// The `<org>_<account>` folder Claude syncs the signed-in account's claude.ai plugins into.
@@ -348,6 +447,7 @@ pub(super) fn discover_inline_plugin_skill_roots(
                 ClaudeSkillScope::User,
                 &prefix,
                 manifest.as_ref(),
+                None,
             ));
         }
     }
@@ -410,6 +510,12 @@ pub(super) fn discover_plugin_skill_roots_with(
     let repository_root = workspace
         .as_ref()
         .and_then(|workspace| find_root(&path_string(workspace)));
+    let known_marketplaces = std::fs::read_to_string(plugins_path.join("known_marketplaces.json"))
+        .ok()
+        .and_then(|json| serde_json::from_str::<Value>(&json).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| Value::Object(Map::new()));
+    let mut marketplace_entries: HashMap<String, Vec<Value>> = HashMap::new();
 
     for (key, entries) in installed.unwrap_or_default() {
         if enabled_plugins.get(&key) != Some(&true) {
@@ -462,11 +568,23 @@ pub(super) fn discover_plugin_skill_roots_with(
         if existing.is_some() {
             claimed_plugin_names.insert(plugin_name_key(&prefix));
         }
+        let entry_skills =
+            key.rfind('@')
+                .filter(|separator| *separator > 0)
+                .and_then(|separator| {
+                    read_root_entry_skills(
+                        &key[separator + 1..],
+                        &key[..separator],
+                        &known_marketplaces,
+                        &mut marketplace_entries,
+                    )
+                });
         roots.extend(plugin_skill_roots(
             &install_path,
             scope,
             &prefix,
             manifest.as_ref(),
+            entry_skills.as_deref(),
         ));
     }
     let Some(synced_bucket) = synced_bucket else {
@@ -523,6 +641,7 @@ pub(super) fn discover_plugin_skill_roots_with(
             ClaudeSkillScope::User,
             &prefix,
             manifest.as_ref(),
+            None,
         ));
     }
     roots

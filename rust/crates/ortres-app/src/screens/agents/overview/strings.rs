@@ -6,7 +6,6 @@ pub const AGENT_DETAILS: &str = "Agent Details";
 pub const BACK_TO_TEAM: &str = "Back to team";
 pub const CLOSE_OVERVIEW: &str = "Close overview";
 pub const TEAM_DELETED: &str = "This team was deleted. Undo to restore it.";
-pub const CHANGE_AVATAR: &str = "Change team avatar";
 pub const RENAME_TEAM: &str = "Rename team";
 pub const ADD_AGENT: &str = "Add agent";
 pub const WORKFLOW: &str = "Workflow";
@@ -34,11 +33,6 @@ pub const COMMANDS_HINT: &str = "What members can do without asking";
 pub const PLANS: &str = "Plans";
 pub const PLANS_HINT: &str = "When the manager checks with you";
 pub const DELETE_TEAM: &str = "Delete team";
-
-pub const BACK_TO_MEMBERS: &str = "Back to members";
-pub const CREATE_NEW: &str = "Create new agent";
-pub const CANCEL: &str = "Cancel";
-pub const ADD_AGENTS: &str = "Add {count} agents";
 
 pub const SPECIALIST: &str = "Specialist agent";
 pub const DETAILS_AND_SETTINGS: &str = "Details and settings";
@@ -75,3 +69,5 @@ pub const MESSAGE: &str = "Message {name}";
 pub const CHANGE_PROJECT: &str = "Change project";
 pub const SEND: &str = "Send";
 pub const NOT_STARTED: &str = "Could not start the session";
+
+pub const OPEN_PARENT: &str = "Open parent";

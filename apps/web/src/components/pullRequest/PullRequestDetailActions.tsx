@@ -415,6 +415,8 @@ export function PullRequestPrimaryAction({
             {statePresentation.label}
           </span>
         </Badge>
+      ) : mergeBlockedReason !== null ? (
+        <span className="text-xs text-muted-foreground">{mergeBlockedReason}</span>
       ) : null}
     </>
   );

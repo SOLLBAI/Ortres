@@ -17,7 +17,7 @@ use crate::guest_share_service::{
     GuestShareCreateError, GuestShareCreateResult, ShareHost, create_share, guest_share_signer,
     sign_invite,
 };
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::node_calls::NodeCalls;
 use crate::node_dispatch::dispatch;
 use crate::project::project_service::blocking;
@@ -97,11 +97,11 @@ impl crate::guest_share_rpc::GuestShares for NodeShares {
 /// Everything that can send the request to Node is asked before the command is written.
 pub async fn create(sources: Sources, thread_id: String) -> Result<Value, Failure> {
     let settings = (sources.read_settings)();
-    let settings = settings.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+    let settings = settings.ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
     let secrets = ServerSecretStore::open(&sources.secrets_dir);
-    let secrets = secrets.map_err(|_| hand_back_because(HandBack::Unsupported))?;
+    let secrets = secrets.map_err(|_| hand_back_because(Deferred::Unsupported))?;
     let hostname = dispatch(&sources.node, "connectHostname", json!({})).await;
-    let hostname = hostname.map_err(|_| hand_back_because(HandBack::NodeCall))?;
+    let hostname = hostname.map_err(|_| hand_back_because(Deferred::NodeCall))?;
     let shares = NodeShares {
         sharing: settings["guestSharingEnabled"] == true,
         hostname: hostname.as_str().map(str::to_owned),

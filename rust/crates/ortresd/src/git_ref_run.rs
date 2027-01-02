@@ -82,7 +82,7 @@ mod tests {
         );
         match error {
             GitFailure::Error(value) => value,
-            GitFailure::HandBack => Value::Null,
+            GitFailure::Deferred => Value::Null,
         }
     }
 

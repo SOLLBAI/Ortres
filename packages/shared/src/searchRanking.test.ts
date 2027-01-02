@@ -2,9 +2,17 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   insertRankedSearchResult,
+  normalizeSearchQuery,
   scoreQueryMatch,
   scoreSubsequenceMatch,
 } from "./searchRanking.ts";
+
+describe("normalizeSearchQuery", () => {
+  it("folds accents so plain queries match accented names", () => {
+    expect(normalizeSearchQuery("  ÉCOLE Noël  ")).toBe("ecole noel");
+    expect(normalizeSearchQuery("e\u0301")).toBe("e");
+  });
+});
 
 describe("scoreQueryMatch", () => {
   it("treats boundary matches as stronger than generic contains matches", () => {

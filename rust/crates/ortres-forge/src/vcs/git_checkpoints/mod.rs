@@ -59,6 +59,17 @@ pub struct GitCheckpoints {
 }
 
 impl GitCheckpoints {
+    /// Whether two refs or commits have the same tree.
+    pub async fn same_tree(&self, cwd: &str, left: &str, right: &str) -> Result<bool, Value> {
+        let left = format!("{left}^{{commit}}");
+        let right = format!("{right}^{{commit}}");
+        let args = ["diff", "--quiet", left.as_str(), right.as_str(), "--"];
+        let mut run = run::Run::new(CAPTURE_OPERATION, cwd, &args);
+        run.allow_non_zero_exit = true;
+        let output = self.execute(run).await?;
+        Ok(output.exit_code == 0)
+    }
+
     /// `git` is the executable (`VcsState::git()`).
     pub fn new(git: &str) -> Self {
         Self {

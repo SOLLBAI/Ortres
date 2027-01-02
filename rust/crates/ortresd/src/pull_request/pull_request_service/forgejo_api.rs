@@ -87,6 +87,12 @@ async fn answer(provider: Arc<ForgejoPullRequestProvider>, call: ProviderCall) -
             let (state, checks) = provider.get_change_request_checks(at, number).await?;
             call.answer(json!({ "state": state, "checks": checks }))
         }
+        M::GetCheckLogs => {
+            let checks: Vec<crate::server_pull_request_provider::ProviderCheckReference> =
+                call.required("checks")?;
+            let tail_lines: usize = call.required("tailLines")?;
+            call.answer(provider.get_check_logs(at, &checks, tail_lines).await?)
+        }
         M::GetChangeRequestActivity => {
             call.answer(provider.get_change_request_activity(at, number).await?)
         }
@@ -136,6 +142,11 @@ async fn write(provider: &ForgejoPullRequestProvider, call: &ProviderCall) -> An
     let (at, number, body) = (&call.repository(), number_of(call), call.text("body"));
     let head = call.optional_text("expectedHeadSha");
     let written = match call.method {
+        M::RerunChecks => {
+            let checks: Vec<crate::server_pull_request_provider::ProviderCheckReference> =
+                call.required("checks")?;
+            return call.answer(provider.rerun_checks(at, &checks).await?);
+        }
         M::RunAction => {
             let (action, method) = (call.required("action")?, call.given("mergeMethod")?);
             let update = call.given("updateMethod")?;
@@ -218,8 +229,6 @@ impl PullRequestProviderApi for ForgejoApi {
                 | M::GetFilesViewed
                 | M::GetFileStats
                 | M::SetFilesViewed
-                | M::GetCheckLogs
-                | M::RerunChecks
                 | M::SearchRepositoryReferences
         )
     }

@@ -161,6 +161,7 @@ impl AsyncWrite for BrokenPipe {
 fn exit_error() -> CodexAppServerError {
     CodexAppServerError::ProcessExited {
         code: Some(1),
+        signal: None,
         pid: Some(123),
         stderr: None,
     }

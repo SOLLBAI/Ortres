@@ -382,6 +382,10 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::agents_new,
     },
     ScreenShot {
+        id: "agents-new-picture",
+        build: crate::screens::agents_new,
+    },
+    ScreenShot {
         id: "agents-new-skills",
         build: crate::screens::agents_new_skills,
     },
@@ -430,8 +434,8 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::agents_add_member,
     },
     ScreenShot {
-        id: "agents-edit-team",
-        build: crate::screens::agents_edit_team,
+        id: "agents-rename-team",
+        build: crate::screens::agents_rename_team,
     },
     ScreenShot {
         id: "agents-member",
@@ -631,6 +635,7 @@ pub fn find(id: &str) -> Option<&'static ScreenShot> {
 /// What is done in the window before its picture, as lines of the GPUI Kit driver.
 pub fn steps(id: &str) -> &'static [&'static str] {
     match id {
+        "agents-new-picture" => &["click id:avatar-face"],
         "agents-commands" => &["click label:\"Message the team\"", "type /"],
         "agents-project-menu" => &["click id:chat-project"],
         "agents-working-open" => &["click id:chat-working-more"],

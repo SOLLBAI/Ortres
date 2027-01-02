@@ -139,6 +139,21 @@ pub fn form_questions(form: &Value) -> Result<Vec<Value>, String> {
             })
             .collect();
         let multi_select = kind == "multiselect";
+        let natural = |key: &str| -> Option<u64> {
+            field[key]
+                .as_f64()
+                .filter(|value| value.is_finite() && *value >= 0.0)
+                .map(|value| value.floor() as u64)
+        };
+        let min_selections = if multi_select {
+            natural("minItems").unwrap_or(0)
+        } else {
+            0
+        };
+        let max_selections = multi_select
+            .then(|| natural("maxItems"))
+            .flatten()
+            .filter(|max| *max > 0);
         let mut question = json!({
             "id": field["key"],
             "header": header,
@@ -147,10 +162,14 @@ pub fn form_questions(form: &Value) -> Result<Vec<Value>, String> {
             "multiSelect": multi_select,
             "allowCustomAnswer": field["custom"] == true || options.is_empty(),
         });
-        if field["required"] == true
-            || (multi_select && field["minItems"].as_f64().is_some_and(|it| it > 0.0))
-        {
+        if field["required"] == true || min_selections > 0 {
             question["required"] = json!(true);
+        }
+        if min_selections > 1 {
+            question["minSelections"] = json!(min_selections);
+        }
+        if let Some(max) = max_selections {
+            question["maxSelections"] = json!(max);
         }
         questions.push(question);
     }
@@ -319,6 +338,36 @@ mod tests {
             Value::Object(form_answer(&form, &answers)),
             json!({ "one": "a, b", "many": ["c"], "none": [] })
         );
+    }
+
+    #[test]
+    fn carries_selection_bounds_for_multiselect_questions() {
+        let questions = form_questions(&json!({ "fields": [
+            {
+                "key": "pair",
+                "type": "multiselect",
+                "title": "Pick a pair",
+                "minItems": 2,
+                "maxItems": 3,
+                "options": [
+                    { "value": "red", "label": "Red" },
+                    { "value": "blue", "label": "Blue" },
+                ],
+            },
+            {
+                "key": "one",
+                "type": "string",
+                "title": "One",
+                "minItems": 2,
+                "maxItems": 3,
+            },
+        ] }))
+        .unwrap();
+        assert_eq!(questions[0]["required"], true);
+        assert_eq!(questions[0]["minSelections"], 2);
+        assert_eq!(questions[0]["maxSelections"], 3);
+        assert_eq!(questions[1].get("minSelections"), None);
+        assert_eq!(questions[1].get("maxSelections"), None);
     }
 
     #[test]

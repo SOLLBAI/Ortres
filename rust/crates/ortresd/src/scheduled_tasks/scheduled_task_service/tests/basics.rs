@@ -53,6 +53,83 @@ async fn resets_a_run_that_a_restart_cut() {
     );
 }
 
+#[tokio::test]
+async fn runs_an_interrupted_scheduled_slot_once_after_restart() {
+    let world = World::new();
+    let service = world.service().await;
+    let task = service.upsert(input(json!({}))).await.unwrap();
+    let fire_key = format!("{}:{START}:scheduled", task.id);
+    world
+        .execute(&format!(
+            "UPDATE scheduled_tasks SET last_run_status = 'running', \
+             last_run_at = '2026-12-28T12:00:00.000Z', last_run_fire_key = '{fire_key}'"
+        ))
+        .await;
+    drop(service);
+
+    world.adjust(HOUR);
+    let service = world.service().await;
+    service.settle().await;
+
+    let launches = world.launches();
+    assert_eq!(launches.len(), 1);
+    assert_eq!(launches[0].command_id, format!("scheduled-task:{fire_key}"));
+    assert_eq!(
+        launches[0]
+            .initial_message
+            .as_ref()
+            .and_then(|message| message.message_id.clone()),
+        Some(format!("scheduled-task-message:{fire_key}"))
+    );
+    let listed = service.list().await.unwrap().tasks.remove(0);
+    assert_eq!(listed.last_run_status, RunStatus::Succeeded);
+    assert_eq!(listed.run_count, 1);
+}
+
+#[tokio::test]
+async fn does_not_send_an_interrupted_scheduled_slot_twice() {
+    let world = World::new();
+    let service = world.service().await;
+    let task = service
+        .upsert(input(json!({ "threadId": "thread-bound" })))
+        .await
+        .unwrap();
+    let fire_key = format!("{}:{START}:scheduled", task.id);
+    let message_id = format!("scheduled-task-message:{fire_key}");
+    world
+        .threads
+        .records
+        .lock()
+        .unwrap()
+        .messages
+        .push(json!({ "id": message_id, "threadId": "thread-bound" }));
+    world
+        .execute(&format!(
+            "UPDATE scheduled_tasks SET last_run_status = 'running', \
+             last_run_at = '2026-12-28T12:00:00.000Z', last_run_fire_key = '{fire_key}'"
+        ))
+        .await;
+    drop(service);
+
+    world.adjust(HOUR);
+    let service = world.service().await;
+    service.settle().await;
+
+    assert!(world.launches().is_empty());
+    assert!(world.sends().is_empty());
+    let task = service.list().await.unwrap().tasks.remove(0);
+    assert_eq!(task.last_run_status, RunStatus::Failed);
+    assert_eq!(
+        task.last_run_error.as_deref(),
+        Some("Run was interrupted by a server restart.")
+    );
+    assert_eq!(task.run_count, 1);
+    assert_eq!(
+        task.next_run_at.as_deref(),
+        Some("2026-12-28T14:00:00.000Z")
+    );
+}
+
 /// Holds the launch so that a second caller arrives while the task runs.
 #[tokio::test]
 async fn refuses_a_second_run_of_a_task_that_is_running() {

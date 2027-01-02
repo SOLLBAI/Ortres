@@ -27,7 +27,8 @@ export interface WrappedTerminalLinkLine {
   segments: ReadonlyArray<WrappedTerminalLinkLineSegment>;
 }
 
-const URL_PATTERN = /https?:\/\/[^\s"'`<>]+/giu;
+const URL_PATTERN =
+  /https?:\/\/[^\s"'`<>|\u2018-\u201F\u2026\u3000-\u303F\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65]+/giu;
 // The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
 // Bare paths start only at a segment boundary: hover detection runs this on
@@ -39,6 +40,8 @@ const FILE_PATH_PATTERN =
 const QUOTED_FILE_PATH_PATTERN =
   /(["'`])(?<path>(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*?|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\1(?<position>(?::\d+){0,2})/gu;
 const TRAILING_PUNCTUATION_PATTERN = /[.,;!?]+$/;
+// The `, line 12` that a Python traceback puts after a quoted file name.
+const LINE_AFTER_QUOTE_PATTERN = /^", line (\d+)\b/u;
 // Paths also drop a trailing colon: compilers end `file:line:col:` with one.
 const TRAILING_PATH_PUNCTUATION_PATTERN = /[.,;:!?]+$/;
 // A question mark is legal in filenames; only exclude query-bearing request targets.
@@ -50,6 +53,26 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 // Nor is the tail of an SCP-style Git remote such as `git@github.com:acme/widgets.git`. Only a
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
+
+function trimTrailingEmphasis(value: string, before: string): string {
+  let end = value.length;
+  const budget = (mark: string) => {
+    let count = 0;
+    for (let index = before.length - 1; index >= 0 && before[index] === mark; index -= 1) {
+      count += 1;
+    }
+    return count;
+  };
+  const budgets: Record<string, number> = { "*": budget("*"), _: budget("_") };
+  while (end > 0) {
+    const mark = value.charAt(end - 1);
+    const remaining = budgets[mark];
+    if ((mark !== "*" && mark !== "_") || remaining === undefined || remaining === 0) break;
+    budgets[mark] = remaining - 1;
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
 
 function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
   const output = value.replace(
@@ -94,16 +117,26 @@ function collectMatches(
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
     if (start < 0 || raw.length === 0) continue;
 
-    const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind) : raw;
+    const candidateValue =
+      kind === "url" && quotedPath === undefined
+        ? trimTrailingEmphasis(raw, line.slice(0, start))
+        : raw;
+    const trimmed =
+      quotedPath === undefined ? trimClosingDelimiters(candidateValue, kind) : raw;
     if (trimmed.length === 0) continue;
     if (kind === "path" && isTerminalUrl(trimmed)) continue;
+    const lineAfterQuote =
+      quotedPath !== undefined && !/:\d+(?:-\d+)?$/u.test(trimmed)
+        ? LINE_AFTER_QUOTE_PATTERN.exec(line.slice(start + trimmed.length))?.[1]
+        : undefined;
+    const text = lineAfterQuote === undefined ? trimmed : `${trimmed}:${lineAfterQuote}`;
 
     const candidate: TerminalLinkMatch = {
       kind,
       text:
         kind === "path" && /^:\s+(?:error|warning) TS\d+:/u.test(line.slice(start + trimmed.length))
-          ? trimmed.replace(/\((\d+),(\d+)\)$/, ":$1:$2")
-          : trimmed,
+          ? text.replace(/\((\d+),(\d+)\)$/, ":$1:$2")
+          : text,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
       end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),

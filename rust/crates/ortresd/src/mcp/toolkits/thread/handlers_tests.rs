@@ -96,7 +96,7 @@ fn succeeded(outcome: ToolOutcome) -> Value {
     match outcome {
         ToolOutcome::Success(value) => value,
         ToolOutcome::Failure(value) => panic!("refused: {value}"),
-        ToolOutcome::ToNode => panic!("handed to Node"),
+        ToolOutcome::DeferredTool => panic!("handed to Node"),
         _ => panic!("no result"),
     }
 }
@@ -113,7 +113,7 @@ fn refusal(outcome: ToolOutcome) -> (String, String) {
 }
 
 fn hands_back(outcome: ToolOutcome) -> bool {
-    matches!(outcome, ToolOutcome::ToNode)
+    matches!(outcome, ToolOutcome::DeferredTool)
 }
 
 fn read_only_client() -> McpInvocationScope {
@@ -216,6 +216,21 @@ async fn organize_settles_the_own_thread_later_and_refuses_what_it_may_not() {
         message.starts_with("Thread \"other\" runs in full-access/default"),
         "{message}"
     );
+}
+
+#[tokio::test]
+async fn organize_archives_the_own_thread_later_and_other_threads_now() {
+    let world = world().await;
+    let own = json!({ "action": "archive" });
+    assert_eq!(
+        succeeded(call(&world, "t3_thread_organize", own).await),
+        json!({ "archivesWhenTurnEnds": true })
+    );
+    let other = json!({ "threadId": "other", "action": "archive" });
+    let archived = succeeded(call(&world, "t3_thread_organize", other).await);
+    assert!(archived["sequence"].is_i64(), "{archived}");
+    let shell = world.runtime.threads.get_thread_shell("other").await;
+    assert!(shell.unwrap().unwrap()["archivedAt"].is_string());
 }
 
 #[tokio::test]

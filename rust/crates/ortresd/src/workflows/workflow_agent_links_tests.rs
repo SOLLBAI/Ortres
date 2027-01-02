@@ -405,6 +405,8 @@ async fn waits_in_pieces_rides_out_a_dropped_route_and_returns_the_output_and_re
             detail: String::new(),
             reply: "Done, pushed.".to_owned(),
             output: Some(json!({ "branch": "fix/1" })),
+            usage_limited: None,
+            reset_at: None,
         }
     );
     let waits = there
@@ -440,6 +442,8 @@ async fn a_turn_someone_stopped_there_is_stopped_and_a_refused_link_fails_at_onc
             detail: "interrupted".to_owned(),
             reply: String::new(),
             output: None,
+            usage_limited: None,
+            reset_at: None,
         }
     );
     // Stopping names the step's turn, so a person's turn on that thread keeps going.
@@ -465,6 +469,68 @@ async fn a_turn_someone_stopped_there_is_stopped_and_a_refused_link_fails_at_onc
     assert!(error.reason.contains("link revoked"));
     assert_eq!(revoked.calls().len(), 1);
     assert!(revoked.waits().is_empty());
+}
+
+#[tokio::test]
+async fn a_turn_that_failed_there_reports_the_turns_error_not_only_its_status() {
+    let failure = json!({
+        "type": "error",
+        "runId": "turn-1",
+        "itemId": "item-error",
+        "text": "Codex exited with code 1: connection reset",
+        "textTruncated": false,
+    });
+    let there = peer(vec![
+        ("t3_thread_wait", vec![waited(false)]),
+        (
+            "t3_thread_read",
+            vec![read(
+                &[("turn-1", "failed")],
+                json!([item("turn-1", "earlier", None), failure]),
+            )],
+        ),
+    ]);
+    let result = there
+        .links
+        .result(&turn(), "env-b", None)
+        .await
+        .expect("result");
+    assert_eq!(result.ending, "failed");
+    assert_eq!(
+        result.detail,
+        "failed: Codex exited with code 1: connection reset"
+    );
+    let reads: Vec<Call> = there
+        .calls()
+        .into_iter()
+        .filter(|call| call.tool == "t3_thread_read")
+        .collect();
+    assert_eq!(reads.len(), 1);
+    assert_eq!(reads[0].arguments.get("view"), Some(&json!("activity")));
+    assert_eq!(reads[0].arguments.get("limit"), Some(&json!(10)));
+
+    let no_text = peer(vec![
+        ("t3_thread_wait", vec![waited(false)]),
+        (
+            "t3_thread_read",
+            vec![read(
+                &[("turn-1", "failed")],
+                json!([{
+                    "type": "error",
+                    "runId": "turn-1",
+                    "itemId": "item-error",
+                    "text": null,
+                    "textTruncated": false,
+                }]),
+            )],
+        ),
+    ]);
+    let result = no_text
+        .links
+        .result(&turn(), "env-b", None)
+        .await
+        .expect("result");
+    assert_eq!(result.detail, "failed");
 }
 
 #[tokio::test]
@@ -533,6 +599,8 @@ async fn a_thread_that_stays_quiet_gives_the_turn_back_without_a_result() {
             detail: String::new(),
             reply: String::new(),
             output: None,
+            usage_limited: None,
+            reset_at: None,
         }
     );
 }

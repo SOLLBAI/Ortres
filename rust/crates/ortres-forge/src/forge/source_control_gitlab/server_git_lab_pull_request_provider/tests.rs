@@ -60,6 +60,7 @@ struct Glab {
     calls: Mutex<Vec<ExecuteInput>>,
     failures: Mutex<Vec<(Matcher, Failure)>>,
     answers: Mutex<Vec<(Matcher, Value)>>,
+    raw_answers: Mutex<Vec<(Matcher, String)>>,
     detail: Mutex<Value>,
     can_merge: AtomicBool,
     clock: AtomicI64,
@@ -81,6 +82,10 @@ impl Glab {
         self.answers.lock().unwrap().push((matcher, value));
     }
 
+    fn answer_raw(&self, matcher: Matcher, value: String) {
+        self.raw_answers.lock().unwrap().push((matcher, value));
+    }
+
     fn set_detail(&self, fields: Value) {
         *self.detail.lock().unwrap() = fields;
     }
@@ -96,6 +101,11 @@ impl Glab {
         for (matcher, value) in self.answers.lock().unwrap().iter() {
             if matcher(&path, &query) {
                 return Ok(value.to_string());
+            }
+        }
+        for (matcher, value) in self.raw_answers.lock().unwrap().iter() {
+            if matcher(&path, &query) {
+                return Ok(value.clone());
             }
         }
         let value = if path == "graphql" {
@@ -185,6 +195,66 @@ fn refs(revision: &str) -> Value {
         "start_sha": format!("start{revision}"),
         "head_sha": format!("head{revision}"),
     })
+}
+
+#[tokio::test]
+async fn queues_merge_requests_in_a_merge_train_project_and_reports_the_car() {
+    let glab = Glab::new();
+    glab.set_detail(json!({
+        "state": "opened",
+        "auto_merge_enabled": true,
+        "target_branch": "main",
+    }));
+    glab.answer(
+        |path, _| path == CAPABILITIES,
+        json!({
+            "merge_method": "merge",
+            "squash_option": "default_off",
+            "merge_trains_enabled": true,
+        }),
+    );
+    glab.answer(
+        |path, _| path.starts_with("projects/acme%2Fweb/merge_trains/main?"),
+        json!([{ "merge_request": { "iid": 7 }, "status": "idle" }]),
+    );
+    let provider = glab.provider();
+
+    let detail = provider
+        .get_change_request_json(&reference(), 7)
+        .await
+        .unwrap();
+    assert_eq!(
+        detail["mergeQueue"],
+        json!({ "state": "queued", "position": 1 })
+    );
+    assert_eq!(detail["autoMergeEnabled"], json!(true));
+    assert!(
+        detail["mergeCapabilities"]
+            .get("mergeTrainsEnabled")
+            .is_none()
+    );
+
+    let summary = provider
+        .run_action_json(&reference(), 7, PullRequestAction::Merge, None, false, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        summary["mergeQueue"],
+        json!({ "state": "queued", "position": 1 })
+    );
+    let merge = glab
+        .calls()
+        .into_iter()
+        .find(|call| {
+            call.args.first().map(String::as_str) == Some("mr")
+                && call.args.get(1).map(String::as_str) == Some("merge")
+        })
+        .unwrap();
+    assert!(
+        merge.args.iter().any(|arg| arg == "--auto-merge=true"),
+        "{:?}",
+        merge.args
+    );
 }
 
 fn reference() -> ProviderRepositoryRef {
@@ -577,6 +647,57 @@ async fn answers_viewer_permissions_from_the_host() {
     let revoked = provider.get_viewer_permissions(&reference(), 7).await;
     assert!(granted.unwrap().actions.contains(&"merge".to_string()));
     assert!(!revoked.unwrap().actions.contains(&"merge".to_string()));
+}
+
+#[tokio::test]
+async fn reads_gitlab_job_log_tails_and_retries_jobs() {
+    let glab = Glab::new();
+    glab.answer_raw(
+        |path, _| path == "projects/42/jobs/11/trace",
+        "line1\nline2\n".to_owned(),
+    );
+    glab.answer(|path, _| path == "projects/42/jobs/11/retry", json!({}));
+    let provider = glab.provider();
+    let check = ProviderCheckReference {
+        name: "test / unit".to_owned(),
+        url: Some("https://gitlab.example.test/acme/web/-/jobs/11".to_owned()),
+        native_id: Some("42/11".to_owned()),
+    };
+    let not_a_job = ProviderCheckReference {
+        name: "test / aggregate".to_owned(),
+        url: None,
+        native_id: None,
+    };
+
+    let logs = provider
+        .get_check_logs(&reference(), &[check.clone(), not_a_job.clone()], 1)
+        .await
+        .unwrap();
+    assert_eq!(logs[0].log.as_deref(), Some("line2"));
+    assert_eq!(logs[0].detail, None);
+    assert_eq!(logs[1].log, None);
+    assert_eq!(
+        logs[1].detail.as_deref(),
+        Some("This check is not a GitLab job.")
+    );
+
+    let reruns = provider
+        .rerun_checks(&reference(), &[check, not_a_job])
+        .await
+        .unwrap();
+    assert!(reruns[0].rerun);
+    assert_eq!(reruns[0].detail, None);
+    assert!(!reruns[1].rerun);
+    assert_eq!(
+        reruns[1].detail.as_deref(),
+        Some("This check is not a GitLab job.")
+    );
+    assert!(glab.calls().iter().any(|call| {
+        call.args
+            .iter()
+            .any(|arg| arg.as_str() == "projects/42/jobs/11/retry")
+            && call.args.iter().any(|arg| arg.as_str() == "POST")
+    }));
 }
 
 // GitLabPullRequestProvider.test.ts:479

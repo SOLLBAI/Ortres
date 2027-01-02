@@ -1,8 +1,9 @@
 //! Port of `packages/source-control-forgejo/src/server/ForgejoIssueTracker.ts`, lines 1-475.
 //!
 //! Forgejo's issue tracker over `ForgejoCli.api`, which resolves the server and login from the
-//! checkout's remote. Forgejo pages by number and announces a next page in a `Link` header the
-//! CLI surfaces on stderr, so every cursor here is the next page number.
+//! checkout's remote. Issues are read 50 at a time and announced in a `Link` header the CLI
+//! surfaces on stderr, so a list cursor keeps the page and the issues already handed out on it.
+//! Comments are not paged by the server; their cursor names the oldest comment already shown.
 #![allow(dead_code)]
 
 use std::future::Future;
@@ -16,6 +17,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::forge::source_control_core::server_pull_request_utils::parse_js_iso_timestamp;
 use crate::forge::source_control_forgejo::server_forgejo_cli::{
     ForgejoApiInput, ForgejoCliError, ForgejoRepositoryInput,
 };
@@ -58,11 +60,19 @@ pub const CAPABILITIES: IssueCapabilities = IssueCapabilities {
 
 /// Forgejo's own ceiling on a page, which a self-hosted server may lower.
 pub(super) const PAGE_SIZE: usize = 50;
+/// Keeps the cursor below one host page's worth of keys, and far inside the 4096-char wire cap.
+const MAX_CURSOR_KEYS: usize = PAGE_SIZE - 1;
 /// How many pages of a listing with no cursor of its own are read before giving up on the rest.
 pub(super) const MAX_PAGES: u32 = 10;
 
 static LINK_HEADER: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"(?imR)^link:\s*(.*)$").ok());
+static ISSUES_CURSOR: LazyLock<Option<Regex>> = LazyLock::new(|| {
+    Regex::new(
+        r"^([1-9][0-9]{0,6})(?::([0-9]{1,9})(?::([1-9][0-9]{0,14}(?:,[1-9][0-9]{0,14})*))?)?$",
+    )
+    .ok()
+});
 
 /// `INVOLVEMENT_PARAM`, with the viewer it compares against.
 fn involvement_param(involvement: &IssueInvolvementFilter) -> Option<(&'static str, &str)> {
@@ -140,6 +150,88 @@ fn parse_page(cursor: Option<&str>) -> Option<u32> {
     (is_number(cursor) && cursor.len() <= 7)
         .then(|| cursor.parse().ok())
         .flatten()
+}
+
+/// The oldest comment a page showed; the next page is the comments strictly before it in the
+/// server's order (creation time, then id), deleted or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CommentKey {
+    at: i64,
+    id: i64,
+}
+
+pub(super) fn parse_comments_cursor(cursor: &str) -> Option<CommentKey> {
+    let (at, id) = cursor.split_once('.')?;
+    let valid_at = at == "0"
+        || at
+            .strip_prefix('-')
+            .unwrap_or(at)
+            .chars()
+            .next()
+            .is_some_and(|first| ('1'..='9').contains(&first));
+    let digits = |value: &str| {
+        value.len() <= 16 && value.chars().all(|character| character.is_ascii_digit())
+    };
+    if !valid_at || !digits(at.trim_start_matches('-')) {
+        return None;
+    }
+    if !digits(id) || id.starts_with('0') {
+        return None;
+    }
+    let at = at.parse::<i64>().ok()?;
+    let id = id.parse::<i64>().ok()?;
+    Some(CommentKey { at, id })
+}
+
+pub(super) fn comment_key(comment: &ForgejoComment) -> CommentKey {
+    let at = parse_js_iso_timestamp(&comment.created_at)
+        .map(|timestamp| timestamp.as_millisecond())
+        .unwrap_or(0);
+    CommentKey { at, id: comment.id }
+}
+
+fn is_before(a: CommentKey, b: CommentKey) -> bool {
+    a.at < b.at || (a.at == b.at && a.id < b.id)
+}
+
+/// `page:rows-before-it` may end with issue keys already returned on this page. A bare page is legacy.
+struct IssuesCursor {
+    page: u32,
+    seen: u64,
+    emitted_keys: Vec<String>,
+}
+
+fn parse_issues_cursor(cursor: Option<&str>) -> Option<IssuesCursor> {
+    let Some(cursor) = cursor else {
+        return Some(IssuesCursor {
+            page: 1,
+            seen: 0,
+            emitted_keys: Vec::new(),
+        });
+    };
+    let captures = ISSUES_CURSOR.as_ref()?.captures(cursor)?;
+    let page: u32 = captures.get(1)?.as_str().parse().ok()?;
+    let seen = match captures.get(2) {
+        Some(seen) => seen.as_str().parse::<u64>().ok()?,
+        None => u64::from(page.checked_sub(1)?).checked_mul(PAGE_SIZE as u64)?,
+    };
+    let mut emitted_keys: Vec<String> = Vec::new();
+    if let Some(keys) = captures.get(3) {
+        for key in keys.as_str().split(',') {
+            if emitted_keys.iter().any(|emitted| emitted.as_str() == key) {
+                return None;
+            }
+            emitted_keys.push(key.to_string());
+        }
+        if emitted_keys.len() > MAX_CURSOR_KEYS {
+            return None;
+        }
+    }
+    Some(IssuesCursor {
+        page,
+        seen,
+        emitted_keys,
+    })
 }
 
 fn reason_for(error: &ForgejoCliError) -> IssueTrackerErrorReason {
@@ -448,23 +540,49 @@ impl ForgejoIssueTracker {
         Ok(ids.into_iter().map(|(_, id)| id).collect())
     }
 
-    /// `/comments` takes no page and answers with every comment, so the pages are cut here.
+    /// `/comments` takes no page and answers with every comment, oldest first, so the pages are cut
+    /// here from the newest backwards.
     pub(super) async fn comments_page(
         &self,
         target: &IssueScopeTarget,
         operation: &str,
         path: &str,
-        page: u32,
+        before: Option<CommentKey>,
         viewer: &str,
     ) -> Result<IssueCommentsPage, IssueTrackerError> {
         let rows: Vec<ForgejoComment> = self
             .read_array(target, operation, format!("{path}/comments"))
             .await?;
-        let end = (page as usize).saturating_mul(PAGE_SIZE);
-        let pending: Vec<_> = rows
+        let boundary = before.and_then(|before| rows.iter().position(|row| row.id == before.id));
+        // The server's order is stored seconds, then id. `created_at` carries a minute-precision
+        // offset that can misorder historical rows, so it is compared only once the boundary
+        // comment has been deleted.
+        let earlier: Vec<&ForgejoComment> = match before {
+            None => rows.iter().collect(),
+            Some(before) => match boundary {
+                Some(boundary) => rows[..boundary].iter().collect(),
+                None => rows
+                    .iter()
+                    .filter(|row| is_before(comment_key(row), before))
+                    .collect(),
+            },
+        };
+        let selected: Vec<&ForgejoComment> = earlier
             .iter()
-            .skip(end.saturating_sub(PAGE_SIZE))
+            .rev()
             .take(PAGE_SIZE)
+            .rev()
+            .copied()
+            .collect();
+        let next_cursor = selected
+            .first()
+            .filter(|_| earlier.len() > selected.len())
+            .map(|oldest| {
+                let key = comment_key(oldest);
+                format!("{}.{}", key.at, key.id)
+            });
+        let pending: Vec<_> = selected
+            .iter()
             .map(|comment| async move {
                 let reactions_path = format!(
                     "{}/issues/comments/{}/reactions",
@@ -484,7 +602,7 @@ impl ForgejoIssueTracker {
             .await?;
         Ok(IssueCommentsPage {
             comments,
-            next_cursor: (rows.len() > end).then(|| (page + 1).to_string()),
+            next_cursor,
         })
     }
 
@@ -568,7 +686,7 @@ impl ForgejoIssueTracker {
         &self,
         input: &IssueListQuery,
     ) -> Result<TrackerIssuePage, IssueTrackerError> {
-        let Some(page) = parse_page(input.cursor.as_deref()) else {
+        let Some(cursor) = parse_issues_cursor(input.cursor.as_deref()) else {
             return Err(refused(
                 "listIssues",
                 "The cursor was not one Forgejo handed out.",
@@ -616,18 +734,19 @@ impl ForgejoIssueTracker {
             search_params(&params)
         );
         let result: Page<ForgejoIssue> = self
-            .read_page(&input.target, "listIssues", &path, page)
+            .read_page(&input.target, "listIssues", &path, cursor.page)
             .await?;
-        let items = result
+        let matches: Vec<_> = result
             .rows
             .iter()
             .filter(|issue| issue.pull_request.is_none())
             .map(forgejo_issue)
             // Forgejo documents `labels` as matching any of them; every one is what was asked.
             .filter(|issue| {
-                labels
-                    .iter()
-                    .all(|label| issue.labels.iter().any(|carried| carried.name == *label))
+                !cursor.emitted_keys.iter().any(|key| key == &issue.key)
+                    && labels
+                        .iter()
+                        .all(|label| issue.labels.iter().any(|carried| carried.name == *label))
                     && also_assigned_to.as_ref().is_none_or(|viewer| {
                         issue
                             .assignees
@@ -636,9 +755,35 @@ impl ForgejoIssueTracker {
                     })
             })
             .collect();
+        let limit = (input.limit.max(1) as usize).min(PAGE_SIZE);
+        if matches.len() > limit {
+            let items: Vec<_> = matches.into_iter().take(limit).collect();
+            let mut emitted_keys = cursor.emitted_keys;
+            for issue in &items {
+                if !emitted_keys.iter().any(|key| key == &issue.key) {
+                    emitted_keys.push(issue.key.clone());
+                }
+            }
+            if emitted_keys.len() > MAX_CURSOR_KEYS {
+                let excess = emitted_keys.len() - MAX_CURSOR_KEYS;
+                emitted_keys.drain(..excess);
+            }
+            return Ok(TrackerIssuePage {
+                items,
+                next_cursor: Some(format!(
+                    "{}:{}:{}",
+                    cursor.page,
+                    cursor.seen,
+                    emitted_keys.join(",")
+                )),
+            });
+        }
+        let next_cursor = result
+            .next_cursor
+            .map(|next| format!("{next}:{}", cursor.seen + result.rows.len() as u64));
         Ok(TrackerIssuePage {
-            items,
-            next_cursor: result.next_cursor,
+            items: matches,
+            next_cursor,
         })
     }
 
@@ -663,7 +808,7 @@ impl ForgejoIssueTracker {
             self.read_array::<ForgejoReaction>(&target, "getIssue", format!("{path}/reactions")),
         )?;
         let (conversation, links) = tokio::try_join!(
-            self.comments_page(&target, "getIssue", &path, 1, &viewer),
+            self.comments_page(&target, "getIssue", &path, None, &viewer),
             self.linked_pull_requests(&target, &timeline),
         )?;
         Ok(TrackerIssueDetail {
@@ -924,6 +1069,392 @@ mod tests {
         );
         assert_eq!(page.items.len(), 1);
         assert_eq!(page.items[0].key, "42");
-        assert_eq!(page.next_cursor.as_deref(), Some("3"));
+        assert_eq!(page.next_cursor.as_deref(), Some("3:52"));
+    }
+
+    #[tokio::test]
+    async fn honours_the_limit_and_continues_inside_each_host_page() {
+        let paths: Arc<Mutex<Vec<String>>> = Arc::default();
+        let recorded = paths.clone();
+        let api = ForgejoIssueTracker::make(Arc::new(move |input| {
+            recorded.lock().unwrap().push(input.path.clone());
+            let page = if input.path.ends_with("page=2") { 2 } else { 1 };
+            let numbers: Vec<i64> = if page == 1 {
+                (6..=55).rev().collect()
+            } else {
+                (1..=5).rev().collect()
+            };
+            let rows: Vec<Value> = numbers
+                .into_iter()
+                .map(|number| {
+                    let mut row = issue();
+                    row["number"] = json!(number);
+                    row
+                })
+                .collect();
+            let stdout = json!(rows).to_string();
+            let stderr = if page == 1 {
+                "link: <https://forgejo.test:3000/api/v1/repos/acme/web/issues?page=2>; rel=\"next\"\n"
+            } else {
+                "link: <https://forgejo.test:3000/api/v1/repos/acme/web/issues?page=1>; rel=\"prev\"\n"
+            };
+            Box::pin(async move {
+                Ok(SourceControlProcessOutput {
+                    exit_code: json!(0),
+                    stdout,
+                    stderr: stderr.to_owned(),
+                    stdout_truncated: false,
+                    stderr_truncated: false,
+                    stdout_invalid_utf8: None,
+                    stderr_invalid_utf8: None,
+                })
+            })
+        }));
+        let base = IssueListQuery {
+            target: scope(),
+            involvement: IssueInvolvementFilter::All,
+            state: IssueListState::Open,
+            limit: 5,
+            query: None,
+            labels: None,
+            assignee: None,
+            sort: IssueListSort::Updated,
+            cursor: None,
+            refresh: None,
+        };
+        let mut cursor = None;
+        let mut seen: Vec<String> = Vec::new();
+        let mut sizes: Vec<usize> = Vec::new();
+        loop {
+            let page = api
+                .list_issues(&IssueListQuery {
+                    cursor: cursor.clone(),
+                    ..base.clone()
+                })
+                .await
+                .unwrap();
+            sizes.push(page.items.len());
+            seen.extend(page.items.iter().map(|item| item.key.clone()));
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        let expected: Vec<String> = (1..=55).rev().map(|number| number.to_string()).collect();
+        assert_eq!(seen, expected);
+        assert_eq!(sizes, vec![5; 11]);
+        let paths = paths.lock().unwrap();
+        assert_eq!(
+            paths.iter().filter(|path| path.ends_with("page=1")).count(),
+            10
+        );
+        assert_eq!(
+            paths.iter().filter(|path| path.ends_with("page=2")).count(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn resumes_after_a_returned_issue_closes_without_skipping_the_next() {
+        let open: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(vec![42, 41, 40, 39]));
+        let rows = open.clone();
+        let api = tracker(move |input| {
+            if input.path.ends_with("page=2") {
+                return json!([]);
+            }
+            let numbers = rows.lock().unwrap().clone();
+            json!(
+                numbers
+                    .into_iter()
+                    .map(|number| {
+                        let mut row = issue();
+                        row["number"] = json!(number);
+                        row
+                    })
+                    .collect::<Vec<_>>()
+            )
+        });
+        let base = IssueListQuery {
+            target: scope(),
+            involvement: IssueInvolvementFilter::All,
+            state: IssueListState::Open,
+            limit: 2,
+            query: None,
+            labels: None,
+            assignee: None,
+            sort: IssueListSort::Updated,
+            cursor: None,
+            refresh: None,
+        };
+        let first = api.list_issues(&base).await.unwrap();
+        let keys = |page: &TrackerIssuePage| {
+            page.items
+                .iter()
+                .map(|item| item.key.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(keys(&first), ["42", "41"]);
+        let cursor = first.next_cursor.unwrap();
+        open.lock().unwrap().retain(|number| *number != 42);
+        let second = api
+            .list_issues(&IssueListQuery {
+                limit: 10,
+                cursor: Some(cursor),
+                ..base.clone()
+            })
+            .await
+            .unwrap();
+        assert_eq!(keys(&second), ["40", "39"]);
+        let third = api
+            .list_issues(&IssueListQuery {
+                limit: 10,
+                cursor: second.next_cursor,
+                ..base.clone()
+            })
+            .await
+            .unwrap();
+        assert!(third.items.is_empty());
+        assert_eq!(third.next_cursor, None);
+    }
+
+    #[tokio::test]
+    async fn keeps_deduplicating_a_returned_issue_across_close_and_reopen() {
+        let open: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(vec![42, 41, 40]));
+        let rows = open.clone();
+        let api = tracker(move |input| {
+            if input.path.ends_with("page=2") {
+                return json!([]);
+            }
+            let numbers = rows.lock().unwrap().clone();
+            json!(
+                numbers
+                    .into_iter()
+                    .map(|number| {
+                        let mut row = issue();
+                        row["number"] = json!(number);
+                        row
+                    })
+                    .collect::<Vec<_>>()
+            )
+        });
+        let base = IssueListQuery {
+            target: scope(),
+            involvement: IssueInvolvementFilter::All,
+            state: IssueListState::Open,
+            limit: 1,
+            query: None,
+            labels: None,
+            assignee: None,
+            sort: IssueListSort::Updated,
+            cursor: None,
+            refresh: None,
+        };
+        let keys = |page: &TrackerIssuePage| {
+            page.items
+                .iter()
+                .map(|item| item.key.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut seen = Vec::new();
+        let first = api.list_issues(&base).await.unwrap();
+        seen.extend(keys(&first));
+        assert_eq!(first.next_cursor.as_deref(), Some("1:0:42"));
+
+        open.lock().unwrap().retain(|number| *number != 42);
+        let second = api
+            .list_issues(&IssueListQuery {
+                cursor: first.next_cursor,
+                ..base.clone()
+            })
+            .await
+            .unwrap();
+        seen.extend(keys(&second));
+        assert_eq!(second.next_cursor.as_deref(), Some("1:0:42,41"));
+
+        open.lock().unwrap().insert(0, 42);
+        let third = api
+            .list_issues(&IssueListQuery {
+                cursor: second.next_cursor,
+                ..base.clone()
+            })
+            .await
+            .unwrap();
+        seen.extend(keys(&third));
+        let fourth = api
+            .list_issues(&IssueListQuery {
+                cursor: third.next_cursor,
+                ..base.clone()
+            })
+            .await
+            .unwrap();
+        seen.extend(keys(&fourth));
+
+        assert_eq!(seen, ["42", "41", "40"]);
+        assert!(fourth.items.is_empty());
+        assert_eq!(fourth.next_cursor, None);
+    }
+
+    #[tokio::test]
+    async fn host_pagination_can_repeat_and_miss_rows_updated_across_the_boundary() {
+        let ordered: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new((1..=100).rev().collect()));
+        let rows = ordered.clone();
+        let api = ForgejoIssueTracker::make(Arc::new(move |input| {
+            let page = if input.path.ends_with("page=2") { 2 } else { 1 };
+            let start = (page as usize - 1) * PAGE_SIZE;
+            let numbers: Vec<i64> = rows
+                .lock()
+                .unwrap()
+                .iter()
+                .skip(start)
+                .take(PAGE_SIZE)
+                .copied()
+                .collect();
+            let stdout = json!(
+                numbers
+                    .into_iter()
+                    .map(|number| {
+                        let mut row = issue();
+                        row["number"] = json!(number);
+                        row
+                    })
+                    .collect::<Vec<_>>()
+            )
+            .to_string();
+            let stderr = if page == 1 {
+                "link: <https://forgejo.test:3000/api/v1/repos/acme/web/issues?page=2>; rel=\"next\"\n"
+            } else {
+                "link: <https://forgejo.test:3000/api/v1/repos/acme/web/issues?page=1>; rel=\"prev\"\n"
+            };
+            Box::pin(async move {
+                Ok(SourceControlProcessOutput {
+                    exit_code: json!(0),
+                    stdout,
+                    stderr: stderr.to_owned(),
+                    stdout_truncated: false,
+                    stderr_truncated: false,
+                    stdout_invalid_utf8: None,
+                    stderr_invalid_utf8: None,
+                })
+            })
+        }));
+        let base = IssueListQuery {
+            target: scope(),
+            involvement: IssueInvolvementFilter::All,
+            state: IssueListState::Open,
+            limit: PAGE_SIZE as u32,
+            query: None,
+            labels: None,
+            assignee: None,
+            sort: IssueListSort::Updated,
+            cursor: None,
+            refresh: None,
+        };
+        let first = api.list_issues(&base).await.unwrap();
+        assert_eq!(first.items.len(), PAGE_SIZE);
+        assert_eq!(
+            first.items.first().map(|item| item.key.as_str()),
+            Some("100")
+        );
+        assert_eq!(first.items.last().map(|item| item.key.as_str()), Some("51"));
+        assert_eq!(first.next_cursor.as_deref(), Some("2:50"));
+
+        // Updating #50 moves it onto the already-read first page and pushes #51 onto page two.
+        ordered.lock().unwrap().retain(|number| *number != 50);
+        ordered.lock().unwrap().insert(0, 50);
+        let second = api
+            .list_issues(&IssueListQuery {
+                cursor: first.next_cursor,
+                ..base.clone()
+            })
+            .await
+            .unwrap();
+        let keys: Vec<_> = second.items.iter().map(|item| item.key.as_str()).collect();
+        assert_eq!(second.items.len(), PAGE_SIZE);
+        assert_eq!(keys.first(), Some(&"51"));
+        assert_eq!(keys.last(), Some(&"1"));
+        assert!(!first.items.iter().any(|item| item.key == "50"));
+        assert!(!second.items.iter().any(|item| item.key == "50"));
+        assert_eq!(second.next_cursor, None);
+    }
+
+    #[tokio::test]
+    async fn keeps_the_largest_issue_key_cursor_inside_the_wire_budget() {
+        const WIRE_CURSOR_LIMIT: usize = 4_096;
+        let numbers: Vec<i64> = (0..PAGE_SIZE as i64)
+            .map(|offset| 999_999_999_999_999 - offset)
+            .collect();
+        let page_numbers = numbers.clone();
+        let api = tracker(move |input| {
+            if input.path.ends_with("page=2") {
+                return json!([]);
+            }
+            json!(
+                page_numbers
+                    .iter()
+                    .map(|number| {
+                        let mut row = issue();
+                        row["number"] = json!(number);
+                        row
+                    })
+                    .collect::<Vec<_>>()
+            )
+        });
+        let base = IssueListQuery {
+            target: scope(),
+            involvement: IssueInvolvementFilter::All,
+            state: IssueListState::Open,
+            limit: 1,
+            query: None,
+            labels: None,
+            assignee: None,
+            sort: IssueListSort::Updated,
+            cursor: None,
+            refresh: None,
+        };
+        let mut cursor = None;
+        let mut keys = Vec::new();
+        let mut longest = 0;
+        loop {
+            let page = api
+                .list_issues(&IssueListQuery {
+                    cursor,
+                    ..base.clone()
+                })
+                .await
+                .unwrap();
+            keys.extend(page.items.into_iter().map(|item| item.key));
+            let Some(next) = page.next_cursor else {
+                break;
+            };
+            assert!(next.len() <= WIRE_CURSOR_LIMIT);
+            longest = longest.max(next.len());
+            cursor = Some(next);
+        }
+        assert_eq!(keys.len(), PAGE_SIZE);
+        assert_eq!(keys.first().map(String::as_str), Some("999999999999999"));
+        assert_eq!(keys.last().map(String::as_str), Some("999999999999950"));
+        assert!(longest <= WIRE_CURSOR_LIMIT);
+    }
+
+    #[test]
+    fn accepts_legacy_page_cursors_and_rejects_duplicate_or_oversized_key_lists() {
+        let bare = parse_issues_cursor(Some("2")).unwrap();
+        assert_eq!((bare.page, bare.seen), (2, 50));
+        assert!(bare.emitted_keys.is_empty());
+        let seen_only = parse_issues_cursor(Some("2:17")).unwrap();
+        assert_eq!((seen_only.page, seen_only.seen), (2, 17));
+        assert!(seen_only.emitted_keys.is_empty());
+        let with_keys = parse_issues_cursor(Some("2:17:42,41")).unwrap();
+        assert_eq!((with_keys.page, with_keys.seen), (2, 17));
+        assert_eq!(with_keys.emitted_keys, ["42", "41"]);
+        assert!(parse_issues_cursor(Some("2:17:42,42")).is_none());
+        let too_many = format!(
+            "1:0:{}",
+            (1..=PAGE_SIZE)
+                .map(|key| key.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        assert!(parse_issues_cursor(Some(&too_many)).is_none());
     }
 }

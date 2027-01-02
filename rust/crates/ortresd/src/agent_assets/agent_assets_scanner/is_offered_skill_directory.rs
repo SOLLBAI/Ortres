@@ -21,7 +21,7 @@ use super::marketplace_mcp_scope::{
     forget_marketplace_mcp_installation, forget_marketplace_skill_installation,
 };
 use super::{
-    AgentAssetsProjectRoot, AgentAssetsResult, AgentAssetsScanInput, MCP_FILE_NAME,
+    AgentAssetsProjectRoot, AgentAssetsResult, AgentAssetsScanInput, MCP_FILE_NAME, MCP_GROUPS,
     data_directory_of, harness_config, harness_mcp_files, harness_skill_directories,
     parse_json_or_jsonc, path_to_string, project_skill_directories, read_file_or_null,
     scan_agent_assets,
@@ -531,6 +531,299 @@ impl AgentAssetsScanner {
         self.sync_skills().await;
         Ok(self.scan(requested_roots).await)
     }
+
+    /// Adds or edits an MCP server of this environment (`None`) or one project (`Some(path)`).
+    pub async fn upsert_mcp_server(
+        &self,
+        name: &str,
+        project_root: Option<&str>,
+        definition: &Value,
+        enabled: bool,
+        requested_roots: &[AgentAssetsProjectRoot],
+    ) -> Result<AgentAssetsResult, AgentAssetsError> {
+        let entry = normalize_mcp_server(definition)
+            .ok_or_else(|| error("The MCP server needs a command or URL."))?;
+        self.edit_mcp_servers_file(project_root, |servers| {
+            servers.insert(name.to_owned(), with_mcp_disabled(entry, !enabled));
+            true
+        })
+        .await?;
+        Ok(self.scan(requested_roots).await)
+    }
+
+    /// Adds servers from the agents' own config files, or the given definitions, when absent.
+    pub async fn import_mcp_servers(
+        &self,
+        project_root: Option<&str>,
+        definitions: Vec<(String, Value)>,
+        requested_roots: &[AgentAssetsProjectRoot],
+    ) -> Result<AgentAssetsResult, AgentAssetsError> {
+        let definitions = if definitions.is_empty() {
+            harness_mcp_definitions(&self.home_directory).await
+        } else {
+            definitions
+        };
+        let normalized: Vec<(String, Value)> = definitions
+            .into_iter()
+            .filter_map(|(name, definition)| {
+                normalize_mcp_server(&definition).map(|entry| (name, entry))
+            })
+            .collect();
+        if normalized.is_empty() {
+            return Err(error(
+                "No MCP servers were found in your agents' config files.",
+            ));
+        }
+        self.edit_mcp_servers_file(project_root, |servers| {
+            for (name, entry) in normalized {
+                if !servers.contains_key(&name) {
+                    servers.insert(name, entry);
+                }
+            }
+            true
+        })
+        .await?;
+        Ok(self.scan(requested_roots).await)
+    }
+
+    /// Removes an MCP server from this environment or one project.
+    pub async fn remove_owned_mcp_server(
+        &self,
+        name: &str,
+        project_root: Option<&str>,
+        requested_roots: &[AgentAssetsProjectRoot],
+    ) -> Result<AgentAssetsResult, AgentAssetsError> {
+        if project_root.is_none() {
+            return self.remove_mcp_server(name, requested_roots).await;
+        }
+        let existed = self
+            .edit_mcp_servers_file(project_root, |servers| servers.shift_remove(name).is_some())
+            .await?;
+        if !existed {
+            return Err(error(format!(
+                "No MCP server named {name} is in this project."
+            )));
+        }
+        Ok(self.scan(requested_roots).await)
+    }
+
+    /// Rewrites the `mcpServers` map of the library or a project's `.mcp.json`.
+    async fn edit_mcp_servers_file(
+        &self,
+        project_root: Option<&str>,
+        edit: impl FnOnce(&mut Map<String, Value>) -> bool,
+    ) -> Result<(), AgentAssetsError> {
+        let path = match project_root {
+            Some(root) => {
+                let known = self
+                    .project_store
+                    .list_shells()
+                    .await
+                    .into_iter()
+                    .any(|project| {
+                        normalize_project_path_for_comparison(&project.path)
+                            == normalize_project_path_for_comparison(root)
+                    });
+                if !known {
+                    return Err(error(format!(
+                        "The project {root} is not known to this environment."
+                    )));
+                }
+                Path::new(root).join(".mcp.json")
+            }
+            None => Path::new(&self.library_directory()).join(MCP_FILE_NAME),
+        };
+        let mut config = match tokio::fs::read_to_string(&path).await {
+            Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+                Ok(Value::Object(object)) => object,
+                _ => {
+                    let name = path_to_string(&path);
+                    return Err(error(format!(
+                        "{name} is unreadable and will not be overwritten."
+                    )));
+                }
+            },
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Map::new(),
+            Err(cause) => {
+                return Err(error(format!(
+                    "{} cannot be read: {cause}",
+                    path_to_string(&path)
+                )));
+            }
+        };
+        let servers = config
+            .entry("mcpServers".to_owned())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !servers.is_object() {
+            *servers = Value::Object(Map::new());
+        }
+        let Some(servers) = servers.as_object_mut() else {
+            return Ok(());
+        };
+        let changed = edit(servers);
+        if !changed {
+            return Ok(());
+        }
+        self.check_turn()?;
+        if let Some(parent) = path.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|cause| error(cause.to_string()))?;
+        }
+        let written = format!("{}\n", Value::Object(config));
+        tokio::fs::write(&path, written)
+            .await
+            .map_err(|cause| error(cause.to_string()))
+    }
+}
+
+fn with_mcp_disabled(mut entry: Value, disabled: bool) -> Value {
+    if let Some(entry) = entry.as_object_mut() {
+        entry.insert("disabled".to_owned(), Value::Bool(disabled));
+    }
+    entry
+}
+
+/// A server definition as `mcp.json` keeps it, accepted from form rows or agent configs.
+fn normalize_mcp_server(definition: &Value) -> Option<Value> {
+    let transport = definition.get("transport").unwrap_or(definition);
+    let strings = |value: Option<&Value>| -> Option<Vec<String>> {
+        match value {
+            None | Some(Value::Null) => Some(Vec::new()),
+            Some(Value::Array(items)) => items
+                .iter()
+                .map(|item| item.as_str().map(str::to_owned))
+                .collect(),
+            Some(_) => None,
+        }
+    };
+    let pairs = |value: Option<&Value>| -> Option<Map<String, Value>> {
+        match value {
+            None | Some(Value::Null) => Some(Map::new()),
+            Some(Value::Object(entries)) => entries
+                .iter()
+                .map(|(key, value)| {
+                    if key.is_empty() || key.trim().is_empty() || !Value::is_string(value) {
+                        return None;
+                    }
+                    Some((key.clone(), value.clone()))
+                })
+                .collect(),
+            Some(Value::Array(items)) => {
+                let mut map = Map::new();
+                for item in items {
+                    let key = item.get("name").or_else(|| item.get("key"))?.as_str()?;
+                    let value = item
+                        .get("value")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default();
+                    if key.trim().is_empty() {
+                        return None;
+                    }
+                    map.insert(key.to_owned(), Value::String(value.to_owned()));
+                }
+                Some(map)
+            }
+            Some(_) => None,
+        }
+    };
+    let kind = transport.get("type").and_then(Value::as_str).unwrap_or(
+        if transport.get("url").is_some() {
+            "http"
+        } else {
+            "stdio"
+        },
+    );
+    match kind {
+        "http" | "http-sse" => {
+            let url = transport.get("url")?.as_str()?.trim();
+            if url.is_empty() {
+                return None;
+            }
+            let mut entry = Map::new();
+            entry.insert("type".to_owned(), Value::String("http".to_owned()));
+            entry.insert("url".to_owned(), Value::String(url.to_owned()));
+            let headers = pairs(transport.get("headers"))?;
+            if !headers.is_empty() {
+                entry.insert("headers".to_owned(), Value::Object(headers));
+            }
+            if let Some(disabled) = transport.get("disabled").and_then(Value::as_bool) {
+                entry.insert("disabled".to_owned(), Value::Bool(disabled));
+            }
+            Some(Value::Object(entry))
+        }
+        "stdio" => {
+            let (command, extra_args) = match transport.get("command")? {
+                Value::String(command) => (command.trim().to_owned(), Vec::new()),
+                Value::Array(items) => {
+                    let mut values = items
+                        .iter()
+                        .map(|item| item.as_str().map(str::to_owned))
+                        .collect::<Option<Vec<_>>>()?;
+                    if values.is_empty() {
+                        return None;
+                    }
+                    let command = values.remove(0);
+                    (command.trim().to_owned(), values)
+                }
+                _ => return None,
+            };
+            if command.is_empty() {
+                return None;
+            }
+            let mut args = strings(transport.get("args"))?;
+            args.extend(extra_args);
+            let mut entry = Map::new();
+            entry.insert("command".to_owned(), Value::String(command));
+            if !args.is_empty() {
+                entry.insert(
+                    "args".to_owned(),
+                    Value::Array(args.into_iter().map(Value::String).collect()),
+                );
+            }
+            let env = pairs(transport.get("env"))?;
+            if !env.is_empty() {
+                entry.insert("env".to_owned(), Value::Object(env));
+            }
+            if let Some(disabled) = transport.get("disabled").and_then(Value::as_bool) {
+                entry.insert("disabled".to_owned(), Value::Bool(disabled));
+            }
+            Some(Value::Object(entry))
+        }
+        _ => None,
+    }
+}
+
+/// Servers the agents load from their own config files.
+async fn harness_mcp_definitions(home: &str) -> Vec<(String, Value)> {
+    let mut found = Vec::new();
+    for (harness, path) in harness_mcp_files(home) {
+        let Some(text) = read_file_or_null(&path).await else {
+            continue;
+        };
+        let parsed = if harness == "Codex" {
+            harness_config::codex_servers(&text)
+        } else {
+            parse_json_or_jsonc(&text).unwrap_or(Value::Null)
+        };
+        let Some(root) = parsed.as_object() else {
+            continue;
+        };
+        for group in MCP_GROUPS {
+            let Some(servers) = root.get(group).and_then(Value::as_object) else {
+                continue;
+            };
+            for (name, definition) in servers {
+                if name.trim().is_empty() || normalize_mcp_server(definition).is_none() {
+                    continue;
+                }
+                if !found.iter().any(|(existing, _)| existing == name) {
+                    found.push((name.clone(), definition.clone()));
+                }
+            }
+        }
+    }
+    found
 }
 
 #[cfg(test)]
@@ -746,6 +1039,105 @@ mod tests {
         )
         .await;
         assert_eq!(names, vec!["share"]);
+    }
+
+    #[tokio::test]
+    async fn creates_edits_imports_and_project_scopes_mcp_servers() {
+        let roots = roots();
+        let scanner = roots.scanner(&[&roots.project()]).await;
+        let requested = vec![project_root(&roots.project(), "Project 1")];
+        scanner
+            .upsert_mcp_server(
+                "private",
+                None,
+                &serde_json::json!({
+                    "type": "stdio",
+                    "command": "node",
+                    "args": ["server.js"],
+                    "env": [{ "name": "TOKEN", "value": "x" }],
+                }),
+                true,
+                &requested,
+            )
+            .await
+            .unwrap();
+        let library = read_json(&roots.library().join("mcp.json"));
+        assert_eq!(library["mcpServers"]["private"]["command"], "node");
+        assert_eq!(
+            library["mcpServers"]["private"]["args"],
+            serde_json::json!(["server.js"])
+        );
+        assert_eq!(library["mcpServers"]["private"]["env"]["TOKEN"], "x");
+
+        scanner
+            .upsert_mcp_server(
+                "private",
+                None,
+                &serde_json::json!({ "type": "http", "url": "https://mcp.example/http", "headers": { "Authorization": "Bearer y" } }),
+                false,
+                &requested,
+            )
+            .await
+            .unwrap();
+        let library = read_json(&roots.library().join("mcp.json"));
+        assert_eq!(
+            library["mcpServers"]["private"]["url"],
+            "https://mcp.example/http"
+        );
+        assert_eq!(library["mcpServers"]["private"]["disabled"], true);
+
+        scanner
+            .upsert_mcp_server(
+                "local",
+                Some(&roots.project()),
+                &serde_json::json!({ "type": "stdio", "command": "local-mcp" }),
+                true,
+                &requested,
+            )
+            .await
+            .unwrap();
+        let project = read_json(&roots.project.join(".mcp.json"));
+        assert_eq!(project["mcpServers"]["local"]["command"], "local-mcp");
+        let scanned = scanner.scan(&requested).await;
+        assert!(
+            scanned
+                .mcp_servers
+                .iter()
+                .any(|server| server.name == "local")
+        );
+        let elsewhere = scanner.scan(&[]).await;
+        assert!(
+            !elsewhere
+                .mcp_servers
+                .iter()
+                .any(|server| server.name == "local")
+        );
+
+        write_file(
+            &roots.home.join(".claude.json"),
+            r#"{"mcpServers":{"imported":{"command":"import-mcp","args":["a","b"]}}}"#,
+        );
+        scanner
+            .import_mcp_servers(None, Vec::new(), &requested)
+            .await
+            .unwrap();
+        let library = read_json(&roots.library().join("mcp.json"));
+        assert_eq!(library["mcpServers"]["imported"]["command"], "import-mcp");
+        assert_eq!(
+            library["mcpServers"]["imported"]["args"],
+            serde_json::json!(["a", "b"])
+        );
+
+        scanner
+            .remove_owned_mcp_server("local", Some(&roots.project()), &requested)
+            .await
+            .unwrap();
+        assert!(
+            !read_json(&roots.project.join(".mcp.json"))["mcpServers"]
+                .as_object()
+                .unwrap()
+                .contains_key("local")
+        );
     }
 
     #[tokio::test]

@@ -28,13 +28,40 @@ fn keep_last<T>(items: &mut Vec<T>, most: usize) {
     }
 }
 
-/// `retainWorkspaceState`
+/// Like [`keep_last`], but what `stays` names is never dropped, even when that leaves more.
+fn keep_last_unless<T>(items: &mut Vec<T>, most: usize, stays: impl Fn(&T) -> bool) {
+    let mut over = items.len().saturating_sub(most);
+    items.retain(|item| {
+        let goes = over > 0 && !stays(item);
+        over -= usize::from(goes);
+        !goes
+    });
+}
+
+/// The finished tasks that waiting ones name by id. Without them those would wait forever.
+fn awaited_ids(tasks: &[Task]) -> HashSet<String> {
+    tasks
+        .iter()
+        .filter(|task| task.is_open())
+        .filter_map(|task| task.queue.as_ref()?.after_ids.clone())
+        .flatten()
+        .collect()
+}
+
+/// `retainWorkspaceState`, except that open work stays however old it is.
 pub fn retain(state: &mut State) {
     for log in state.messages.values_mut() {
         keep_last(log, MESSAGE_RETENTION);
     }
-    keep_last(&mut state.tasks, TASK_RETENTION);
-    keep_last(&mut state.group_requests, REQUEST_RETENTION);
+    if state.tasks.len() > TASK_RETENTION {
+        let awaited = awaited_ids(&state.tasks);
+        keep_last_unless(&mut state.tasks, TASK_RETENTION, |task| {
+            task.is_open() || awaited.contains(&task.id)
+        });
+    }
+    keep_last_unless(&mut state.group_requests, REQUEST_RETENTION, |request| {
+        request.is_running()
+    });
     keep_last(&mut state.events, EVENT_RETENTION);
 }
 
@@ -112,14 +139,7 @@ pub fn fit_save_json(state: &State, confirmed: &LogMarks, most: usize) -> Option
             request.text = shrink(&request.text);
         }
     }
-    // A waiting task names the finished tasks it waits for by id; those stay, or it waits forever.
-    let needed: HashSet<String> = state
-        .tasks
-        .iter()
-        .filter(|task| task.is_open())
-        .filter_map(|task| task.queue.as_ref()?.after_ids.clone())
-        .flatten()
-        .collect();
+    let needed = awaited_ids(&state.tasks);
     let may_go = |task: &Task| !task.is_open() && !needed.contains(&task.id);
     let mut json = save_json(&shrunk, confirmed)?;
     while utf16_len(&json) > most {
@@ -143,5 +163,86 @@ fn shrink(text: &str) -> String {
         format!("{}…", head(text, SHRUNK_TEXT_LENGTH))
     } else {
         text.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::state::{Queue, Request};
+    use super::*;
+
+    fn task(id: impl Into<String>, status: &str) -> Task {
+        Task {
+            id: id.into(),
+            status: status.into(),
+            ..Task::default()
+        }
+    }
+
+    fn finished(count: usize) -> impl Iterator<Item = Task> {
+        (0..count).map(|index| task(format!("done-{index}"), "completed"))
+    }
+
+    fn kept(tasks: Vec<Task>) -> State {
+        let mut state = State {
+            tasks,
+            ..State::default()
+        };
+        retain(&mut state);
+        state
+    }
+
+    fn ids(state: &State) -> Vec<&str> {
+        state.tasks.iter().map(|task| task.id.as_str()).collect()
+    }
+
+    #[test]
+    fn open_tasks_outlive_newer_finished_ones() {
+        let mut tasks = vec![task("waiting", "queued"), task("working", "running")];
+        tasks.extend(finished(TASK_RETENTION));
+        let state = kept(tasks);
+        assert_eq!(state.tasks.len(), TASK_RETENTION);
+        assert_eq!(ids(&state)[..3], ["waiting", "working", "done-2"]);
+    }
+
+    #[test]
+    fn a_finished_task_stays_while_a_waiting_one_depends_on_it() {
+        let mut waiting = task("waiting", "queued");
+        waiting.queue = Some(Queue {
+            after_ids: Some(vec!["first".into()]),
+            ..Queue::default()
+        });
+        let mut tasks = vec![task("first", "completed"), waiting];
+        tasks.extend(finished(TASK_RETENTION));
+        let state = kept(tasks);
+        assert_eq!(ids(&state)[..3], ["first", "waiting", "done-2"]);
+    }
+
+    #[test]
+    fn more_open_tasks_than_the_limit_all_stay() {
+        let waiting = |index| task(format!("waiting-{index}"), "queued");
+        let state = kept((0..TASK_RETENTION + 5).map(waiting).collect());
+        assert_eq!(state.tasks.len(), TASK_RETENTION + 5);
+    }
+
+    #[test]
+    fn a_running_request_outlives_newer_ended_ones() {
+        let request = |id: String, status: &str| Request {
+            id,
+            status: status.into(),
+            ..Request::default()
+        };
+        let mut group_requests = vec![request("running".into(), "running")];
+        group_requests.extend(
+            (0..REQUEST_RETENTION).map(|index| request(format!("ended-{index}"), "completed")),
+        );
+        let mut state = State {
+            group_requests,
+            ..State::default()
+        };
+        retain(&mut state);
+        assert_eq!(state.group_requests.len(), REQUEST_RETENTION);
+        assert_eq!(state.group_requests[0].id, "running");
+        assert_eq!(state.group_requests[1].id, "ended-1");
     }
 }

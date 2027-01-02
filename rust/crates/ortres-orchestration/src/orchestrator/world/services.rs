@@ -376,6 +376,7 @@ impl CheckpointRestoreSafety for WorldRestoreSafety {
         worktree_path: Option<&'a str>,
         _scope_cwd: &'a str,
         _repository_worktree_paths: &'a [String],
+        _managed_worktree: bool,
     ) -> BoxFuture<'a, Result<bool, WriteCause>> {
         let isolated = worktree_path.is_some() && !self.shared.load(Ordering::SeqCst);
         Box::pin(async move { Ok(isolated) })

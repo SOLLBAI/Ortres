@@ -137,7 +137,7 @@ const LAYOUT: &str = r#"{ "worktreeLayout": { "create": "true" } }"#;
 async fn a_database_node_owns_hands_back_and_writes_nothing() {
     let product = Product::new(HEAD - 1).await;
     let opened = product.open().await.map(drop);
-    assert_eq!(opened, Err(hand_back_because(HandBack::Db)));
+    assert_eq!(opened, Err(hand_back_because(Deferred::Db)));
     product.untouched();
 }
 
@@ -146,7 +146,7 @@ async fn no_context_from_node_hands_back_and_writes_nothing() {
     let product = Product::new(HEAD).await;
     *product.context.lock().unwrap() = None;
     let live = product.open().await.unwrap();
-    let refused = hand_back_because(HandBack::NodeCall);
+    let refused = hand_back_because(Deferred::NodeCall);
     let created = live.create(&product.input(), PERMITTED).await;
     assert_eq!(created, Err(refused.clone()));
     let removal = product.removal(&product.world.path("single"));
@@ -162,7 +162,7 @@ async fn a_project_with_a_layout_is_left_to_node() {
     write(&product.world.path("shop/t3.json"), LAYOUT);
     let live = product.open().await.unwrap();
     let created = live.create(&product.input(), PERMITTED).await;
-    assert_eq!(created, Err(hand_back_because(HandBack::Unsupported)));
+    assert_eq!(created, Err(hand_back_because(Deferred::Unsupported)));
     product.untouched();
 }
 
@@ -205,7 +205,7 @@ async fn adds_to_a_task_folder_and_leaves_one_with_a_layout_to_node() {
 
     let project_file = product.world.path("shop/t3.json");
     write(&project_file, LAYOUT);
-    let refused = hand_back_because(HandBack::Unsupported);
+    let refused = hand_back_because(Deferred::Unsupported);
     assert_eq!(live.add(addition()).await, Err(refused.clone()));
     let removed = live.remove(&product.removal(&path), PERMITTED).await;
     assert_eq!(removed, Err(refused));

@@ -24,7 +24,9 @@ fn waits_for_this_server_on_every_platform() {
     assert_eq!(mac.command, "sh");
     assert_eq!(mac.args[2], "42");
     let linux = on("linux", false);
-    assert_eq!(linux.command, "systemd-inhibit");
+    assert_eq!(linux.command, "sh");
+    assert!(linux.args[1].contains("--no-ask-password"));
+    assert_eq!(linux.args[2], "sh");
     assert_eq!(linux.args.last().unwrap(), "42");
     let windows = on("win32", false);
     assert_eq!(windows.command, "powershell");
@@ -75,6 +77,20 @@ async fn one_hold_lasts_through_a_short_gap() {
     // It ends once nobody is left to want it.
     tokio::join!(hold_while_wanted(wants, hold), telling);
     assert_eq!(counts(), (2, 0));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refused_lock_is_not_requested_again_until_work_stops_and_starts() {
+    let attempts = AtomicUsize::new(0);
+    let hold = || {
+        attempts.fetch_add(1, Ordering::Relaxed);
+        std::future::ready(Err::<Infallible, _>(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "sleep inhibitor denied: Failed to inhibit: Access denied",
+        )))
+    };
+    keep_holding_with(hold).await;
+    assert_eq!(attempts.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]

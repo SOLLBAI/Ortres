@@ -293,6 +293,16 @@ mod tests {
     }
 
     #[test]
+    fn finds_accented_names_from_plain_queries() {
+        let accented = m("opencode", "Café", "Modèle Édition");
+        assert_eq!(
+            score_model_picker_search(&accented, "modele edition"),
+            Some(-1000)
+        );
+        assert_eq!(score_model_picker_search(&accented, "cafe"), Some(20));
+    }
+
+    #[test]
     fn ranks_the_model_catalog_like_the_picker() {
         let models = catalog();
         assert_eq!(models.len(), 39);

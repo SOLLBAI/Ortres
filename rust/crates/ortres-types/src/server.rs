@@ -17535,6 +17535,13 @@ pub enum ServerGetUsageSummarySuccessBucketsItem {
         )]
         hour_start: ::std::option::Option<::std::option::Option<::std::string::String>>,
         model: ::std::string::String,
+        #[serde(
+            rename = "pricedCachedInputTokens",
+            default,
+            deserialize_with = "crate::deserialize_some",
+            skip_serializing_if = "::std::option::Option::is_none"
+        )]
+        priced_cached_input_tokens: ::std::option::Option<::std::option::Option<i64>>,
         provider: ServerGetUsageSummarySuccessBucketsItemVariant0Provider,
         records: i64,
         sessions: i64,
@@ -20199,8 +20206,8 @@ impl ::std::convert::From<ServerListAcpRegistrySessionsPayloadCursor> for ::std:
 impl ::std::convert::TryFrom<&str> for ServerListAcpRegistrySessionsPayloadCursor {
     type Error = self::error::ConversionError;
     fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-        if value.chars().count() > 2048usize {
-            return Err("longer than 2048 characters".into());
+        if value.chars().count() > 65536usize {
+            return Err("longer than 65536 characters".into());
         }
         Ok(Self(value.to_string()))
     }
@@ -20234,6 +20241,13 @@ pub struct ServerListAcpRegistrySessionsSuccess {
     #[serde(rename = "canResume")]
     pub can_resume: bool,
     #[serde(
+        rename = "longNextCursor",
+        default,
+        deserialize_with = "crate::deserialize_some",
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub long_next_cursor: ::std::option::Option<ServerListAcpRegistrySessionsSuccessLongNextCursor>,
+    #[serde(
         rename = "nextCursor",
         deserialize_with = "::std::option::Option::deserialize"
     )]
@@ -20241,6 +20255,53 @@ pub struct ServerListAcpRegistrySessionsSuccess {
     pub sessions: ::std::vec::Vec<ServerListAcpRegistrySessionsSuccessSessionsItem>,
     #[serde(flatten)]
     pub extra: ::serde_json::Map<::std::string::String, ::serde_json::Value>,
+}
+///`ServerListAcpRegistrySessionsSuccessLongNextCursor`
+#[derive(::serde::Serialize, Clone, Debug)]
+#[serde(transparent)]
+pub struct ServerListAcpRegistrySessionsSuccessLongNextCursor(::std::string::String);
+impl ::std::ops::Deref for ServerListAcpRegistrySessionsSuccessLongNextCursor {
+    type Target = ::std::string::String;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+impl ::std::convert::From<ServerListAcpRegistrySessionsSuccessLongNextCursor>
+    for ::std::string::String
+{
+    fn from(value: ServerListAcpRegistrySessionsSuccessLongNextCursor) -> Self {
+        value.0
+    }
+}
+impl ::std::convert::TryFrom<&str> for ServerListAcpRegistrySessionsSuccessLongNextCursor {
+    type Error = self::error::ConversionError;
+    fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+        if value.chars().count() > 65536usize {
+            return Err("longer than 65536 characters".into());
+        }
+        Ok(Self(value.to_string()))
+    }
+}
+impl ::std::convert::TryFrom<::std::string::String>
+    for ServerListAcpRegistrySessionsSuccessLongNextCursor
+{
+    type Error = self::error::ConversionError;
+    fn try_from(
+        value: ::std::string::String,
+    ) -> ::std::result::Result<Self, self::error::ConversionError> {
+        ::std::convert::TryFrom::try_from(value.as_str())
+    }
+}
+impl<'de> ::serde::Deserialize<'de> for ServerListAcpRegistrySessionsSuccessLongNextCursor {
+    fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+    where
+        D: ::serde::Deserializer<'de>,
+    {
+        ::std::convert::TryFrom::try_from(::std::string::String::deserialize(deserializer)?)
+            .map_err(|e: self::error::ConversionError| {
+                <D::Error as ::serde::de::Error>::custom(e.to_string())
+            })
+    }
 }
 ///`ServerListAcpRegistrySessionsSuccessNextCursor`
 #[derive(::serde::Serialize, Clone, Debug)]

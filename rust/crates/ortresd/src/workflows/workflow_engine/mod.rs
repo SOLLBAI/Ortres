@@ -33,12 +33,13 @@ use ortres_orchestration::run_output::rejection_text;
 use ortres_orchestration::sql_client::{Clock, SqlClient};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use tokio::sync::{Semaphore, TryAcquireError, watch};
 
 use crate::milestones::milestone_hub::MilestoneHub;
 use crate::pull_request::pull_request_service::pull_request_merge_event::Sleep;
 use crate::source_control::thread_pull_requests::{ThreadPullRequests, thread_pull_requests};
 use crate::workflows::step_services::{
-    EngineLink, EngineLinkCurrent, KeyValues, layer_engine_link, layer_key_values,
+    EngineLink, EngineLinkCurrent, KeyValues, PoolTicket, layer_engine_link, layer_key_values,
 };
 use crate::workflows::workflow::ask_kinds::{DefinitionServices, RunHandler, engine_tag};
 use crate::workflows::workflow::{Cause, text};
@@ -236,6 +237,12 @@ struct Core {
     /// Said once per engine.
     turned_down: Mutex<HashSet<String>>,
     no_checks_since: Mutex<HashMap<String, i64>>,
+    /// Scheduled triggers whose next time cannot be written, warned about once.
+    unrepresentable_schedules: Mutex<HashSet<String>>,
+    /// Semaphores of each definition's named pools, by `engineTag:pool`.
+    pools: HashMap<String, Arc<Semaphore>>,
+    /// Runs whose body was cancelled, watched by steps waiting for a pool slot.
+    cancelled_runs: Mutex<HashMap<String, watch::Sender<bool>>>,
 }
 
 impl std::ops::Deref for Core {
@@ -256,6 +263,59 @@ fn execution_id(tag: &str, key: &str) -> String {
 }
 
 impl Core {
+    fn cancellation_watch(&self, run_id: &str) -> watch::Receiver<bool> {
+        lock(&self.cancelled_runs)
+            .entry(run_id.to_owned())
+            .or_insert_with(|| watch::channel(false).0)
+            .subscribe()
+    }
+
+    pub(super) fn mark_cancelled(&self, run_id: &str) {
+        lock(&self.cancelled_runs)
+            .entry(run_id.to_owned())
+            .or_insert_with(|| watch::channel(false).0)
+            .send_replace(true);
+    }
+
+    /// Takes a slot in one of the run's workflow pools, marking the run as waiting for a slot
+    /// while none is free. A cancelled wait leaves nothing taken.
+    pub(super) async fn acquire_pool(
+        self: &Arc<Self>,
+        tag: &str,
+        run_id: &str,
+        pool: &str,
+    ) -> Result<PoolTicket, Cause> {
+        let Some(semaphore) = self.pools.get(&format!("{tag}:{pool}")).cloned() else {
+            return Err(Cause::die(format!(
+                "A step names pool \"{pool}\", but workflow {tag} does not declare it."
+            )));
+        };
+        let cancelled = self.cancellation_watch(run_id);
+        if *cancelled.borrow() {
+            return Err(Cause::die(DOWN));
+        }
+        let permit = match semaphore.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(TryAcquireError::NoPermits) => {
+                let detail = format!("Waiting for a slot in pool \"{pool}\"");
+                let _ = self
+                    .store
+                    .run_status(run_id, "waiting", Some(&detail))
+                    .await;
+                let mut cancelled = cancelled;
+                let permit = tokio::select! {
+                    biased;
+                    acquired = semaphore.acquire_owned() => acquired.map_err(|_| Cause::die(DOWN))?,
+                    _ = cancelled.wait_for(|cancelled| *cancelled) => return Err(Cause::die(DOWN)),
+                };
+                let _ = self.store.run_resumed(run_id).await;
+                permit
+            }
+            Err(TryAcquireError::Closed) => return Err(Cause::die(DOWN)),
+        };
+        Ok(Box::new(permit) as PoolTicket)
+    }
+
     fn latest(&self, name: &str) -> Option<usize> {
         (self.latest.iter().copied()).find(|&at| self.registered[at].name == name)
     }
@@ -414,11 +474,28 @@ fn link_of(core: &Weak<Core>) -> EngineLinkCurrent {
             let (run_id, wait): (String, String) = (run_id, wait);
             Ok(core.watch_turn(&run_id, &wait).await?)
         }),
+        pool: {
+            let weak = Weak::clone(core);
+            Arc::new(move |tag: String, run_id: String, pool: String| {
+                let weak = Weak::clone(&weak);
+                async move {
+                    let Some(core) = weak.upgrade().filter(|core| !core.scope.is_closed()) else {
+                        return Err(Cause::die(DOWN));
+                    };
+                    core.acquire_pool(&tag, &run_id, &pool).await
+                }
+                .boxed()
+            })
+        },
     }
 }
 
 /// `make`. Everything that can fail comes before anything is left running.
-async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<Core>> {
+async fn make(
+    options: EngineOptions,
+    registered: Vec<Registered>,
+    before_ids: Option<Vec<String>>,
+) -> Done<Arc<Core>> {
     let EngineOptions {
         sql,
         clock,
@@ -449,7 +526,13 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
         let tag = engine_tag(&one.name, one.version);
         handlers.insert(tag, one.definition.layer(services.clone()));
     }
-    // A schedule taken out and put back is new again: its first run is one interval away.
+    let mut pools = HashMap::new();
+    for one in registered {
+        let tag = engine_tag(&one.name, one.version);
+        for (pool, slots) in one.definition.pools() {
+            pools.insert(format!("{tag}:{pool}"), Arc::new(Semaphore::new(slots)));
+        }
+    }
     let kept: Vec<String> = latest
         .iter()
         .flat_map(|&at| {
@@ -460,7 +543,24 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
                 .filter_map(|trigger| Some(format!("{}/{}", one.name, trigger.id()?)))
         })
         .collect();
-    store.triggers_keep(&kept).await?;
+    // A schedule taken out and put back is new again: its first run is one interval away. While a
+    // file is missing, a saved trigger may be its own, so only what ran before is known to be out.
+    match before_ids {
+        None => store.triggers_keep(&kept).await?,
+        Some(before) if !before.is_empty() => {
+            let current: HashSet<&String> = kept.iter().collect();
+            let out: HashSet<String> = before
+                .into_iter()
+                .filter(|id| !current.contains(id))
+                .collect();
+            if !out.is_empty() {
+                let saved = store.trigger_ids().await?;
+                let keep: Vec<String> = saved.into_iter().filter(|id| !out.contains(id)).collect();
+                store.triggers_keep(&keep).await?;
+            }
+        }
+        Some(_) => {}
+    }
     let mut hooks = Vec::new();
     for &at in latest {
         let one = &registered[at];
@@ -510,6 +610,9 @@ async fn make(options: EngineOptions, registered: Vec<Registered>) -> Done<Arc<C
         looked_at: Mutex::default(),
         turned_down: Mutex::default(),
         no_checks_since: Mutex::default(),
+        unrepresentable_schedules: Mutex::default(),
+        pools,
+        cancelled_runs: Mutex::default(),
     });
     for run_id in strays {
         core.store
@@ -565,8 +668,25 @@ impl<D: Definition + EngineDefinition> Engine<D> for WorkflowEngine {
     fn build(
         &self,
         definitions: Vec<D>,
+        before: Option<Vec<D>>,
     ) -> BoxFuture<'static, Result<Arc<dyn RunningEngine>, String>> {
         let options = self.options.clone();
+        let before_ids = before.map(|definitions| {
+            let mut latest: HashMap<String, (f64, Vec<String>)> = HashMap::new();
+            for definition in definitions {
+                let name = definition.name().to_owned();
+                let version = definition.version();
+                if latest.get(&name).is_none_or(|(known, _)| version > *known) {
+                    let ids = (definition.triggers().into_iter())
+                        .filter_map(|trigger| trigger.id().map(|id| format!("{name}/{id}")))
+                        .collect();
+                    latest.insert(name, (version, ids));
+                }
+            }
+            (latest.into_values())
+                .flat_map(|(_, ids)| ids)
+                .collect::<Vec<_>>()
+        });
         let definitions = definitions
             .into_iter()
             .map(|definition| Registered {
@@ -576,7 +696,7 @@ impl<D: Definition + EngineDefinition> Engine<D> for WorkflowEngine {
             })
             .collect();
         async move {
-            let core = make(options, definitions)
+            let core = make(options, definitions, before_ids)
                 .await
                 .map_err(|fault| text(&Cause::die(fault.message())))?;
             Ok(Arc::new(Built { core }) as Arc<dyn RunningEngine>)

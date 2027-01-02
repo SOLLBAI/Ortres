@@ -36,7 +36,6 @@ const RECORDED_HEADERS: [&str; 5] = [
 const LIMIT: Duration = Duration::from_secs(10);
 /// For what must not happen.
 const QUIET: Duration = Duration::from_millis(300);
-const WITHOUT_NODE: &str = "This server runs without Node and cannot answer this request yet.";
 
 /// The route as `handle` runs it, with a router of its own.
 struct Door {
@@ -349,6 +348,14 @@ fn died(id: &str, defect: &Value) -> Value {
     })
 }
 
+fn typed_failure(id: &str, error: &Value) -> Value {
+    json!({
+        "_tag": "Exit",
+        "requestId": id,
+        "exit": { "_tag": "Failure", "cause": [{ "_tag": "Fail", "error": error }] },
+    })
+}
+
 #[tokio::test]
 async fn admits_and_refuses_whom_node_does() {
     let routes = server().await.routes;
@@ -511,18 +518,18 @@ async fn fails_at_once_where_node_would_have_answered() {
     let host = Host::open().await;
     let client = host.client(None, None).await;
     let mut socket = host.socket(&client, "").await;
-    let without_node = error_defect("Error", WITHOUT_NODE);
+    let unsupported = json!({ "_tag": "ServerOperationUnsupportedError" });
 
-    // A method that hands back, before its first answer or after it.
+    // A method that refuses an input, before its first answer or after it.
     socket.text(&request("1", "server.getSettings")).await;
-    assert_eq!(socket.message().await, died("1", &without_node));
+    assert_eq!(socket.message().await, typed_failure("1", &unsupported));
     socket.text(&request("2", "subscribeServerLifecycle")).await;
     let chunk = json!({ "_tag": "Chunk", "requestId": "2", "values": [1] });
     assert_eq!(socket.message().await, chunk);
     socket
         .text(&json!({ "_tag": "Ack", "requestId": "2" }))
         .await;
-    assert_eq!(socket.message().await, died("2", &without_node));
+    assert_eq!(socket.message().await, typed_failure("2", &unsupported));
 
     // A payload the port does not take, and a method with no port.
     socket.text(&request("3", "projects.readFile")).await;

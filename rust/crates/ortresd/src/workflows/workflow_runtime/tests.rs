@@ -102,6 +102,7 @@ fn flow(name: &str, version: i64, says: Option<String>) -> Option<Flow> {
         payload: ANY_JSON.clone(),
         returns: ANY_JSON.clone(),
         resume_after: Some(Vec::new()),
+        pools: None,
         triggers: Vec::new(),
         asks: None,
         on_end: None,
@@ -296,6 +297,8 @@ struct Engines {
     runs: watch::Sender<Vec<Run>>,
     /// What each engine that came up was built to run.
     builds: Mutex<Vec<Vec<String>>>,
+    /// The `before` definitions each engine was built with, by name.
+    before_builds: Mutex<Vec<Option<Vec<String>>>>,
     /// One flag for each of those, set when it is closed.
     closed: Mutex<Vec<Arc<watch::Sender<bool>>>>,
     /// How many waits found their run not there yet.
@@ -316,6 +319,10 @@ impl Engines {
         self.builds.lock().unwrap().clone()
     }
 
+    fn before_builds(&self) -> Vec<Option<Vec<String>>> {
+        self.before_builds.lock().unwrap().clone()
+    }
+
     fn closed(&self) -> Vec<bool> {
         (self.closed.lock().unwrap().iter())
             .map(|closed| *closed.borrow())
@@ -329,9 +336,20 @@ impl Engine<Def> for FakeEngine {
     fn build(
         &self,
         definitions: Vec<Def>,
+        before: Option<Vec<Def>>,
     ) -> BoxFuture<'static, Result<Arc<dyn RunningEngine>, String>> {
         let engines = Arc::clone(&self.0);
         async move {
+            engines
+                .before_builds
+                .lock()
+                .unwrap()
+                .push(before.map(|definitions| {
+                    definitions
+                        .into_iter()
+                        .map(|definition| definition.name)
+                        .collect()
+                }));
             let held = engines.hold.lock().unwrap().take();
             if let Some(hold) = held {
                 hold.pass().await;
@@ -735,6 +753,7 @@ fn setup() -> (tempfile::TempDir, Parts) {
         engines: Arc::new(Engines {
             runs: watch::Sender::new(Vec::new()),
             builds: Mutex::default(),
+            before_builds: Mutex::default(),
             closed: Mutex::default(),
             waiting: watch::Sender::new(0),
             hold: Mutex::default(),
@@ -817,6 +836,26 @@ fn taken() -> WorkflowDefinitionChangeResult {
         changed: true,
         problems: Vec::new(),
     }
+}
+
+#[tokio::test]
+async fn a_file_with_a_load_error_at_startup_keeps_triggers_until_it_is_deleted() {
+    let (_home, parts) = setup();
+    parts.write("broken.ts", "syntax-error 1\n");
+    let runtime = parts.runtime().await;
+    // The file did not load at startup, so the engine keeps every saved trigger.
+    assert_eq!(parts.engines.before_builds(), [Some(vec![])]);
+    std::fs::remove_file(parts.at("broken.ts")).unwrap();
+    parts.tell_of_a_change();
+    within(async {
+        while parts.engines.before_builds().len() < 2 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    // Once every file loads, triggers of removed workflows are deleted again.
+    assert_eq!(parts.engines.before_builds()[1], None);
+    runtime.close().await;
 }
 
 #[tokio::test]
@@ -1037,6 +1076,8 @@ async fn a_reload_does_not_wait_for_an_agent_that_is_still_at_work_and_its_step_
         detail: String::new(),
         reply: "all done".to_owned(),
         output: None,
+        usage_limited: None,
+        reset_at: None,
     })));
     within(runtime.sweep()).await.unwrap();
     let done = within(waiter).await.unwrap();

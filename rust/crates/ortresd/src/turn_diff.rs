@@ -30,8 +30,10 @@ use crate::checkpoint_diff::{
     PatchBudget, ScopeCheckpoint, batch_file_paths, diff_args, parse_turn_start,
     repository_diff_range, turn_diff_result, turn_start_args,
 };
-use crate::checkpoint_turn_range::{TurnRange, TurnRangeError, error_json, select_turn_range};
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::checkpoint_turn_range::{
+    TurnRange, TurnRangeError, error_json, select_turn_range, turn_start_ref,
+};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 use crate::turn_diff_repositories::{RepositoryScope, nested_scope_paths, repository_diffs};
 
 /// `CHECKPOINT_DIFF_MAX_OUTPUT_BYTES`.
@@ -112,7 +114,7 @@ impl Request {
     /// The failure of a diff that is not read here, whose cause is Git's own in Node.
     pub fn unread(&self) -> Failure {
         if !alone() {
-            return hand_back_because(HandBack::Unsupported);
+            return hand_back_because(Deferred::Unsupported);
         }
         let unread = TurnRangeError::ThreadNotFound;
         let mut error = error_json(&unread, &self.thread_id, self.full_thread);
@@ -264,6 +266,20 @@ async fn run(
     ))
 }
 
+/// Whether `rev` names a commit in this folder.
+async fn ref_exists(git: &str, cwd: &str, rev: &str) -> bool {
+    let args = [
+        "rev-parse".to_owned(),
+        "--verify".to_owned(),
+        "--quiet".to_owned(),
+        format!("{rev}^{{commit}}"),
+    ];
+    matches!(
+        run(git, cwd, &args, DEFAULT_MAX_OUTPUT_BYTES).await,
+        Some((0, _, _))
+    )
+}
+
 /// `resolveTurnStart`.
 pub(crate) async fn resolve_turn_start(
     git: &str,
@@ -329,11 +345,37 @@ pub(crate) async fn patch(
 
 /// The answer for `request`: `Ok` result, `Err` typed error, `None` for Node.
 pub async fn answer(git: &str, request: &Request, plan: Plan) -> Option<Result<Value, Value>> {
-    let plan = match plan {
+    let mut plan = match plan {
         Plan::Answer(value) => return Some(Ok(value)),
         Plan::Error(error) => return Some(Err(error)),
         Plan::Diff(plan) => plan,
     };
+    // A single turn diffs from the checkout it started from, when a between-turns change made
+    // that differ from the previous turn's checkpoint.
+    if request.from_turn_count > 0 && request.to_turn_count == request.from_turn_count + 1 {
+        if let Some((from, to)) = plan.refs.take() {
+            let start = turn_start_ref(&to);
+            let chosen = if ref_exists(git, &plan.cwd, &start).await {
+                start
+            } else {
+                from
+            };
+            plan.refs = Some((chosen, to));
+        }
+        if let Some(repositories) = &mut plan.repositories {
+            for scope in &mut repositories.scopes {
+                if let Some((from, to)) = scope.range.take() {
+                    let start = turn_start_ref(&to);
+                    let chosen = if ref_exists(git, &scope.cwd, &start).await {
+                        start
+                    } else {
+                        from
+                    };
+                    scope.range = Some((chosen, to));
+                }
+            }
+        }
+    }
     let nested = match &plan.repositories {
         Some(repositories) => Some(nested_scope_paths(&repositories.nested_scopes)?),
         None => None,

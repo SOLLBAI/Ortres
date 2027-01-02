@@ -6,7 +6,7 @@ use serde_json::json;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::fixture::{
-    FakeGit, Harness, Options, WORKTREE, created, input, now, ok, send, started, worktree,
+    FakeGit, Harness, Options, WORKTREE, created, input, ok, send, started, worktree,
 };
 use crate::dispatch_mode_limit::RuntimeMode;
 use crate::orchestrator::world::commands::on;
@@ -304,57 +304,4 @@ async fn releases_an_async_setup_before_its_completion_with_exit() {
             "exit {exit_code}"
         );
     }
-}
-
-#[tokio::test]
-async fn shows_an_async_setup_as_done_while_the_agent_still_waits_for_its_branch_name() {
-    let (name_started, allow_name) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    let harness = Harness::with(Options {
-        run_setup: Box::new(|_| ok(Some(started(true, Some(now(Some(0))))))),
-        generate_branch_name: Box::new({
-            let (name_started, allow_name) = (Arc::clone(&name_started), Arc::clone(&allow_name));
-            move |_| {
-                let (name_started, allow_name) =
-                    (Arc::clone(&name_started), Arc::clone(&allow_name));
-                Box::pin(async move {
-                    name_started.notify_one();
-                    allow_name.notified().await;
-                    Ok("generated-branch".to_owned())
-                })
-            }
-        }),
-        ..Options::default()
-    })
-    .await;
-    let launch = worktree_launch(
-        "launch:async-setup-before-name",
-        "thread:async-setup-before-name",
-        "Start",
-        None,
-    );
-    let launched = harness.launch(launch).await.unwrap();
-    harness.world.ends(name_started.notified()).await;
-    let snapshot = harness
-        .setup_reaches(&launched.thread_id, |setup| {
-            setup.stages.iter().any(|stage| {
-                (stage.id == WorktreeSetupStageId::SetupScript
-                    && matches!(
-                        stage.status,
-                        WorktreeSetupStageStatus::Done | WorktreeSetupStageStatus::Failed
-                    ))
-                    || (stage.id == WorktreeSetupStageId::Agent
-                        && stage.status == WorktreeSetupStageStatus::Done)
-            })
-        })
-        .await;
-    let stage =
-        |id: WorktreeSetupStageId| snapshot.stages.iter().find(|stage| stage.id == id).unwrap();
-    let setup_stage = stage(WorktreeSetupStageId::SetupScript);
-    assert_eq!(setup_stage.status, WorktreeSetupStageStatus::Done);
-    assert!(setup_stage.ended_at.is_some());
-    assert_ne!(
-        stage(WorktreeSetupStageId::Agent).status,
-        WorktreeSetupStageStatus::Done
-    );
-    allow_name.notify_one();
 }

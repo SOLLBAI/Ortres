@@ -26,6 +26,22 @@ async fn user(web: &TestWeb) -> Result<SourceControlProcessOutput, ForgejoCliErr
         .await
 }
 
+#[test]
+fn timeout_errors_name_their_duration_and_only_timeouts_get_the_reason() {
+    let timed_out = api_timeout_error("/repo", API_REQUEST_TIMEOUT_MS);
+    assert_eq!(timed_out.reason.as_deref(), Some("timeout"));
+    assert_eq!(
+        timed_out.detail,
+        "Forgejo API request timed out after 30000ms."
+    );
+    let timed = api_request_error("/repo", "operation timed out".to_owned());
+    assert_eq!(timed.reason.as_deref(), Some("timeout"));
+    assert_eq!(timed.detail, "Forgejo API request timed out after 30000ms.");
+    let failed = api_request_error("/repo", "connection refused".to_owned());
+    assert_eq!(failed.reason, None);
+    assert_eq!(failed.detail, "Forgejo API request failed.");
+}
+
 #[tokio::test]
 async fn follows_no_redirect_out_of_the_api() {
     let elsewhere = serve(|_| reply(200, &[], "{}")).await;

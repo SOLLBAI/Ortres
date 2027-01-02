@@ -196,6 +196,45 @@ impl Host {
 }
 
 #[tokio::test]
+async fn listing_sessions_issues_one_ownership_query() {
+    use ortres_provider::provider_acp_registry::server_probe::management_timeout::AcpRegistrySession;
+    use ortres_store::migrations::{RunMigrationsOptions, run_migration_module, run_migrations};
+
+    let connection = Connection::open_in_memory().unwrap();
+    run_migrations(
+        &connection,
+        RunMigrationsOptions::default(),
+        &run_migration_module,
+        &mut |_| {},
+    )
+    .unwrap();
+    let sessions = (0..8)
+        .map(|index| AcpRegistrySession {
+            session_id: format!("session-{index}"),
+            cwd: "/work".to_owned(),
+            additional_directories: Vec::new(),
+            title: None,
+            updated_at: None,
+            imported_thread_id: None,
+        })
+        .collect();
+    let listed = AcpRegistryListSessionsResult {
+        sessions,
+        next_cursor: None,
+        can_load: true,
+        can_resume: true,
+        can_delete: true,
+    };
+    let before = OWNERSHIP_QUERIES.load(std::sync::atomic::Ordering::SeqCst);
+    let answer = with_imported_threads(&connection, "acpRegistry", "acp", listed).unwrap();
+    assert_eq!(
+        OWNERSHIP_QUERIES.load(std::sync::atomic::Ordering::SeqCst) - before,
+        1
+    );
+    assert_eq!(answer["sessions"].as_array().unwrap().len(), 8);
+}
+
+#[tokio::test]
 async fn answers_every_recorded_case_like_node() {
     let Some(node) = node_program() else {
         eprintln!("SKIPPED: this needs node");
@@ -378,9 +417,13 @@ fn takes_only_what_node_decodes_to_itself() {
     let too_long = changed(&disable, "providerId", json!("a".repeat(257)));
     assert!(!taken(DISABLE_PROVIDER, &too_long));
     assert!(taken(LIST_SESSIONS, &changed(&list, "cursor", json!(""))));
-    for cursor in [json!(null), json!(1), json!("a".repeat(2_049))] {
+    for cursor in [json!(null), json!(1), json!("a".repeat(65_537))] {
         assert!(!taken(LIST_SESSIONS, &changed(&list, "cursor", cursor)));
     }
+    assert!(taken(
+        LIST_SESSIONS,
+        &changed(&list, "cursor", json!("a".repeat(4_000)))
+    ));
     for id in [json!(" s"), json!(""), json!("a".repeat(1_025))] {
         assert!(!taken(DELETE_SESSION, &changed(&delete, "sessionId", id)));
     }

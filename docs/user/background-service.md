@@ -12,6 +12,10 @@ again, or open its menu and choose **Quit**. To have closing the window quit
 Ortres instead, turn off **Settings → General → Keep running in the
 background**. On macOS, closing the window already leaves the app in the Dock.
 
+On Linux the icon needs a system tray that shows StatusNotifierItem icons. KDE
+Plasma has one; GNOME needs an extension such as AppIndicator. Without a tray,
+closing the window quits Ortres, and it asks first if agents are running.
+
 ## Manage the service
 
 Install the `t3` CLI first ([Install Ortres](./install.md#command-line)), then

@@ -69,8 +69,12 @@ impl Orchestrator {
             return Ok(());
         };
         // A prior attempt may have committed the next generation before offering its wake.
-        self.offer_delegated_completion_delivery(thread_id, required(delivery, "parentRunId"))
-            .await?;
+        self.offer_delegated_completion_delivery(
+            thread_id,
+            required(delivery, "parentRunId"),
+            None,
+        )
+        .await?;
         self.finalize_delegated_completion_delivery(thread_id, completed_run_id)
             .await
     }

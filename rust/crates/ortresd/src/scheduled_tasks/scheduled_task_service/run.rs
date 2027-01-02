@@ -3,6 +3,7 @@
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use futures::FutureExt;
 use ortres_orchestration::orchestrator::{dispatch_mode_limit, with_dispatch_mode_limit};
@@ -26,6 +27,9 @@ use crate::scheduled_tasks::schedule::{DateTime, ScheduledTaskSchedule, is_misse
 
 const RUN_OUTCOME_WAIT_MS: u64 = 24 * 60 * 60 * 1_000;
 const HELD_OCCURRENCE_ERROR: &str = "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
+/// How long a launch or send may take before the run is recorded as failed.
+const DISPATCH_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+const DISPATCH_TIMEOUT_ERROR: &str = "The scheduled run timed out while starting.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Trigger {
@@ -111,7 +115,7 @@ impl Drop for Reservation {
 }
 
 /// The pause before a record that found the database busy is written again.
-const WRITE_AGAIN: std::time::Duration = std::time::Duration::from_secs(1);
+const WRITE_AGAIN: Duration = Duration::from_secs(1);
 
 /// Whether another connection held the database past the busy timeout.
 fn is_busy(cause: &rusqlite::Error) -> bool {
@@ -206,6 +210,7 @@ impl Inner {
         &self,
         task: &ScheduledTask,
         started_at: &str,
+        fire_key: &str,
     ) -> Result<bool, ScheduledTaskError> {
         let claimed = self.services.sql.run(|connection| {
             connection.execute(
@@ -213,6 +218,7 @@ impl Inner {
         SET updated_at = ?1,
             last_run_at = ?1,
             last_run_webhook_delivery_id = NULL,
+            last_run_fire_key = ?6,
             last_run_status = 'running',
             last_run_error = NULL
         WHERE task_id = ?2
@@ -225,7 +231,8 @@ impl Inner {
                     task.id,
                     task.created_at,
                     task.next_run_at,
-                    task.last_run_at
+                    task.last_run_at,
+                    fire_key
                 ],
             )
         });
@@ -242,6 +249,7 @@ impl Inner {
         id: &str,
         started_at: &str,
         webhook_delivery_id: Option<&str>,
+        fire_key: &str,
     ) -> Result<(), ScheduledTaskError> {
         let marked = self
             .services
@@ -252,10 +260,11 @@ impl Inner {
         SET updated_at = ?1,
             last_run_at = ?1,
             last_run_webhook_delivery_id = ?2,
+            last_run_fire_key = ?3,
             last_run_status = 'running',
             last_run_error = NULL
-        WHERE task_id = ?3",
-                    params![started_at, webhook_delivery_id, id],
+        WHERE task_id = ?4",
+                    params![started_at, webhook_delivery_id, fire_key, id],
                 )
             })
             .await
@@ -295,6 +304,7 @@ impl Inner {
                         "UPDATE scheduled_tasks
           SET last_run_status = 'failed',
               last_run_error = ?1,
+              last_run_fire_key = NULL,
               next_run_at = ?2,
               updated_at = ?3,
               run_count = run_count + CASE WHEN EXISTS (
@@ -717,6 +727,7 @@ impl Inner {
                 next_run_at = ?2,
                 last_run_status = ?3,
                 last_run_error = ?4,
+                last_run_fire_key = NULL,
                 run_count = run_count + 1
             WHERE task_id = ?5
               AND last_run_status = 'running'
@@ -755,6 +766,7 @@ impl Inner {
         trigger: Trigger,
         webhook: Option<&WebhookRun>,
         started_at: i64,
+        forced_fire_key: Option<String>,
     ) -> Result<RunResult, RunError> {
         let started_iso = format_iso(started_at).unwrap_or_default();
         // Re-read stale poll snapshots so deleted, paused or postponed tasks cannot fire.
@@ -834,19 +846,31 @@ impl Inner {
             }
         }
 
+        let fire_key = forced_fire_key.unwrap_or_else(|| match webhook {
+            None => format!("{}:{}:{}", active.id, started_at, trigger.as_str()),
+            Some(webhook) => format!("{}:webhook:{}", active.id, webhook.delivery_id),
+        });
         match webhook {
             None if trigger == Trigger::Scheduled => {
-                if !self.claim_due_run(&active, &started_iso).await? {
+                if !self.claim_due_run(&active, &started_iso, &fire_key).await? {
                     return Ok(RunResult::untouched(active));
                 }
             }
-            None => self.mark_running(&active.id, &started_iso, None).await?,
+            None => {
+                self.mark_running(&active.id, &started_iso, None, &fire_key)
+                    .await?
+            }
             Some(webhook) => {
                 let sql = &self.services.sql;
                 sql.with_transaction(async {
-                    self.mark_running(&active.id, &started_iso, Some(&webhook.delivery_id))
-                        .await
-                        .map_err(Recording::Decode)?;
+                    self.mark_running(
+                        &active.id,
+                        &started_iso,
+                        Some(&webhook.delivery_id),
+                        &fire_key,
+                    )
+                    .await
+                    .map_err(Recording::Decode)?;
                     // Recovery must tell this delivery from other windows waiting on the task.
                     sql.run(|connection| {
                         connection.execute(
@@ -870,18 +894,17 @@ impl Inner {
         }
         self.notify_changed();
 
-        let fire_key = match webhook {
-            None => format!("{}:{started_at}:{}", active.id, trigger.as_str()),
-            Some(webhook) => format!("{}:webhook:{}", active.id, webhook.delivery_id),
-        };
         let command_id = format!("scheduled-task:{fire_key}");
         let message_id = format!("scheduled-task-message:{fire_key}");
         let prompt = webhook.map_or(active.prompt.as_str(), |webhook| &webhook.prompt);
-        // A panic too must reach the record.
-        let result = AssertUnwindSafe(self.dispatch(&active, &command_id, &message_id, prompt))
-            .catch_unwind()
-            .await
-            .unwrap_or_else(|panic| Err(panic_message(panic.as_ref())));
+        // A panic too must reach the record, and a dispatch that never returns must still fail
+        // the run instead of holding its reservation and the due tick.
+        let dispatch = AssertUnwindSafe(self.dispatch(&active, &command_id, &message_id, prompt))
+            .catch_unwind();
+        let result = match tokio::time::timeout(DISPATCH_TIMEOUT, dispatch).await {
+            Ok(result) => result.unwrap_or_else(|panic| Err(panic_message(panic.as_ref()))),
+            Err(_) => Err(DISPATCH_TIMEOUT_ERROR.to_owned()),
+        };
 
         if let Some(webhook) = webhook
             && result.is_ok()
@@ -930,6 +953,7 @@ impl Inner {
         task: ScheduledTask,
         trigger: Trigger,
         webhook: Option<WebhookRun>,
+        fire_key: Option<String>,
     ) -> Result<RunResult, RunError> {
         // Read before reserving: nothing between the reservation and its release may fail.
         let started_at = self.now();
@@ -945,7 +969,7 @@ impl Inner {
             inner: Arc::clone(&self),
             task_id: task.id.clone(),
         };
-        let run = self.run_reserved(&task, trigger, webhook.as_ref(), started_at);
+        let run = self.run_reserved(&task, trigger, webhook.as_ref(), started_at, fire_key);
         let outcome = AssertUnwindSafe(run)
             .catch_unwind()
             .await
@@ -974,6 +998,7 @@ impl Inner {
         task: ScheduledTask,
         trigger: Trigger,
         webhook: Option<WebhookRun>,
+        fire_key: Option<String>,
     ) -> Result<RunResult, RunError> {
         let stopped = || ScheduledTaskError::new("Could not run schedule task.").task(&task.id);
         let Some(scope) = self.scope.upgrade() else {
@@ -985,7 +1010,7 @@ impl Inner {
         let limit = dispatch_mode_limit();
         scope.spawn_critical(async move {
             // A task does not inherit the caller's limit, which the dispatch must be held to.
-            let run = inner.run_owned(task, trigger, webhook);
+            let run = inner.run_owned(task, trigger, webhook, fire_key);
             let result = match limit {
                 Some(limit) => with_dispatch_mode_limit(limit, run).await,
                 None => run.await,
@@ -1126,24 +1151,36 @@ impl Inner {
             let Some(due) = task.next_run_at.as_deref().and_then(date_parse) else {
                 continue;
             };
-            let task_id = task.id.clone();
-            let ran = if is_missed_fixed_time_run(&task.schedule, DateTime(due), DateTime(now)) {
-                self.reschedule_missed_run(
-                    &task,
-                    now,
-                    "missed",
-                    Some("Missed a scheduled run because the server was not running at that time."),
-                )
-                .await
-                .map_err(RunError::from)
-            } else {
-                self.run_task(task, Trigger::Scheduled, None)
-                    .await
-                    .map(|_| ())
+            let Some(scope) = self.scope.upgrade() else {
+                return Ok(());
             };
-            if let Err(cause) = ran {
-                tracing::warn!(%task_id, ?cause, "Scheduled task run failed");
-            }
+            let task_id = task.id.clone();
+            let missed = is_missed_fixed_time_run(&task.schedule, DateTime(due), DateTime(now));
+            let inner = Arc::clone(self);
+            // Each due task runs on its own; a slow or hung dispatch must not hold back the rest.
+            scope.spawn(async move {
+                let ran = if missed {
+                    inner
+                        .reschedule_missed_run(
+                            &task,
+                            now,
+                            "missed",
+                            Some(
+                                "Missed a scheduled run because the server was not running at that time.",
+                            ),
+                        )
+                        .await
+                        .map_err(RunError::from)
+                } else {
+                    inner
+                        .run_task(task, Trigger::Scheduled, None, None)
+                        .await
+                        .map(|_| ())
+                };
+                if let Err(cause) = ran {
+                    tracing::warn!(%task_id, ?cause, "Scheduled task run failed");
+                }
+            });
         }
         Ok(())
     }
@@ -1166,7 +1203,7 @@ impl Inner {
             )
             .task(id));
         }
-        match self.run_task(task, Trigger::Manual, None).await {
+        match self.run_task(task, Trigger::Manual, None, None).await {
             Ok(result) => Ok(RunNowResult {
                 task: result.task,
                 thread_id: result.thread_id,
@@ -1180,8 +1217,36 @@ impl Inner {
         }
     }
 
+    async fn recovered_message_exists(&self, task: &ScheduledTask, fire_key: &str) -> bool {
+        let message_id = format!("scheduled-task-message:{fire_key}");
+        let filter = ProjectionRecordFilter {
+            message_ids: Some(vec![message_id.clone()]),
+            ..ProjectionRecordFilter::default()
+        };
+        let thread_id = task.thread_id.as_deref().unwrap_or_default();
+        match self
+            .services
+            .threads
+            .get_thread_records(thread_id, &[ProjectionRecordField::Messages], filter)
+            .await
+        {
+            Ok(records) => records
+                .messages
+                .iter()
+                .any(|message| message["id"] == message_id.as_str()),
+            Err(cause) => {
+                tracing::warn!(
+                    task_id = %task.id,
+                    %cause,
+                    "Could not check whether an interrupted schedule task message was dispatched"
+                );
+                false
+            }
+        }
+    }
+
     /// Resets the runs a restart cut, which the due filter would otherwise skip forever.
-    pub(super) async fn recover_interrupted_runs(&self) {
+    pub(super) async fn recover_interrupted_runs(self: &Arc<Self>) {
         let recovered: Result<(), String> = async {
             let sql = &self.services.sql;
             let rows = sql
@@ -1206,14 +1271,107 @@ impl Inner {
                         None
                     }
                 };
+                let task_id = row.text("task_id");
+                let command_ids: Vec<String> = match task_id {
+                    None => Vec::new(),
+                    Some(task_id) => match row.text("last_run_webhook_delivery_id") {
+                        Some(delivery) => {
+                            vec![format!("scheduled-task:{task_id}:webhook:{delivery}")]
+                        }
+                        None => row
+                            .text("last_run_at")
+                            .and_then(date_parse)
+                            .map(|started_at| {
+                                ["scheduled", "manual"]
+                                    .into_iter()
+                                    .map(|trigger| {
+                                        format!("scheduled-task:{task_id}:{started_at}:{trigger}")
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    },
+                };
+                let fire_key = row.text("last_run_fire_key").map(str::to_owned);
+                let rerun = match (&task, &fire_key) {
+                    (Some(task), Some(fire_key)) if fire_key.ends_with(":scheduled") => {
+                        !self.recovered_message_exists(task, fire_key).await
+                    }
+                    _ => false,
+                };
+                if rerun {
+                    let (Some(task), Some(fire_key)) = (task, fire_key) else {
+                        continue;
+                    };
+                    let reset = sql
+                        .run(|connection| {
+                            connection.execute(
+                                "UPDATE scheduled_tasks
+                SET last_run_status = 'failed',
+                    last_run_error = 'Run was interrupted by a server restart.',
+                    last_run_fire_key = NULL,
+                    updated_at = ?1
+                WHERE task_id IS ?2 AND last_run_status = 'running'",
+                                params![now_iso, row.text("task_id")],
+                            )
+                        })
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    if reset > 0 {
+                        self.notify_changed();
+                        if let Err(cause) = self
+                            .run_task(task, Trigger::Scheduled, None, Some(fire_key))
+                            .await
+                        {
+                            tracing::warn!(
+                                task_id = row.task_id(),
+                                ?cause,
+                                "Could not re-run an interrupted schedule task"
+                            );
+                        }
+                    }
+                    continue;
+                }
                 let next = task
                     .as_ref()
                     .map(|task| self.next_run_after_run(task, task.last_run_at.as_deref(), now));
                 sql.run(|connection| {
+                    if let Some(task_id) = task_id
+                        && !command_ids.is_empty()
+                    {
+                        let placeholders = vec!["?"; command_ids.len()].join(", ");
+                        let sql = format!(
+                            "UPDATE scheduled_tasks
+                SET thread_id = (
+                  SELECT thread.thread_id
+                  FROM orchestration_command_receipts AS receipt
+                  JOIN orchestration_v2_projection_threads AS thread
+                    ON thread.thread_id = receipt.aggregate_id
+                  WHERE receipt.command_id IN ({placeholders})
+                    AND receipt.status = 'accepted'
+                    AND receipt.command_type = 'thread.create'
+                    AND thread.project_id = scheduled_tasks.project_id
+                    AND thread.deleted_at IS NULL
+                  LIMIT 1
+                )
+                WHERE task_id IS ?
+                  AND last_run_status = 'running'
+                  AND thread_id IS NULL
+                  AND thread_mode != 'new_thread'
+                  AND enabled = 1
+                  AND updated_at = last_run_at"
+                        );
+                        let params = command_ids
+                            .iter()
+                            .map(String::as_str)
+                            .chain(std::iter::once(task_id));
+                        connection.execute(&sql, rusqlite::params_from_iter(params))?;
+                    }
                     connection.execute(
                         "UPDATE scheduled_tasks
                 SET last_run_status = 'failed',
                     last_run_error = 'Run was interrupted by a server restart.',
+                    last_run_fire_key = NULL,
                     next_run_at = CASE WHEN ?1 = 1 THEN ?2 ELSE next_run_at END,
                     updated_at = ?3,
                     run_count = run_count + CASE WHEN EXISTS (
@@ -1227,7 +1385,7 @@ impl Inner {
                             next.clone().flatten(),
                             now_iso,
                             // NULL stays NULL, for `IS` to match it.
-                            row.text("task_id")
+                            task_id
                         ],
                     )
                 })

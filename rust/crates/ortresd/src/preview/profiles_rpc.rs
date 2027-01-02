@@ -11,7 +11,7 @@ use ortres_protocol::{Failure, Router};
 use serde_json::{Value, json};
 
 use super::reported_profiles::{ProfileReporter, ProfileStore, decode_report};
-use crate::methods::{HandBack, hand_back_because, is_untrimmed, require_scope};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed, require_scope};
 use crate::node_calls::NodeCalls;
 
 const REPORT: &str = "preview.reportProfiles";
@@ -43,7 +43,7 @@ pub fn held() -> Option<Arc<ProfileStore>> {
 }
 
 fn store() -> Result<Arc<ProfileStore>, Failure> {
-    held().ok_or_else(|| hand_back_because(HandBack::Gate))
+    held().ok_or_else(|| hand_back_because(Deferred::Gate))
 }
 
 pub fn handles(tag: &str) -> bool {
@@ -78,7 +78,7 @@ fn report(reporter: &ProfileReporter, payload: &Value) -> futures::future::BoxFu
 
 /// Asks who has the browser. Deleting twice is deleting once, so an unanswered call goes to Node.
 async fn clear(node: &NodeCalls, payload: &Value) -> Result<Value, Failure> {
-    let profile_id = profile_id(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let profile_id = profile_id(payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
     let asked = json!({ "profileId": profile_id });
     match node.call(CLEAR_IN_NODE, asked, CLEAR_TIMEOUT).await {
         Ok(answer) => match answer.get("error") {
@@ -87,7 +87,7 @@ async fn clear(node: &NodeCalls, payload: &Value) -> Result<Value, Failure> {
         },
         Err(error) => {
             tracing::warn!(?error, "Node did not clear the browser profile");
-            Err(hand_back_because(HandBack::NodeCall))
+            Err(hand_back_because(Deferred::NodeCall))
         }
     }
 }

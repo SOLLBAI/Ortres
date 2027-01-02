@@ -5,20 +5,21 @@ use ortres_shared::claude_compaction::COMPACTION_SUGGESTION_MIN_TOKENS;
 use ortres_shared::date_parse::date_parse;
 use ortres_shared::js_text::js_trim;
 use ortres_store::thread_records::records::ThreadRecords;
-use serde_json::Value;
+use serde_json::{Value, json};
 
-use crate::orchestrator::helpers::{find, text};
-use crate::orchestrator::stop::has_pending_background_work;
+use crate::orchestrator::helpers::{find, pending_background_turn_items, text};
 
 /// Start this long before the cache expires: enough for the session to resume and send the
 /// compaction while the cache is still warm.
 const LEAD_MS: i64 = 2 * 60_000;
+const CLAUDE_SESSION_CRON_TASK_PREFIX: &str = "claude-session-cron:";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct IdleCompactionWindow {
     pub(super) run_id: String,
     pub(super) start_ms: i64,
     pub(super) end_ms: i64,
+    pub(super) has_native_background_work: bool,
 }
 
 /// The run with the highest ordinal. A removed or steered queued message leaves a cancelled run
@@ -74,9 +75,11 @@ pub(super) fn idle_compaction_window(
             && transfer["targetThreadId"] == thread["id"]
             && is_pending(transfer)
     });
+    // Delegated children report later as their own message, so they never count as native work.
+    let pending_background_work = pending_native_background_work(records);
     if records.runtime_requests.iter().any(is_pending)
         || has_merge_back
-        || awaits_background_work(records, latest_run)
+        || pending_background_work.iter().any(blocks_idle_compaction)
     {
         return None;
     }
@@ -117,20 +120,50 @@ pub(super) fn idle_compaction_window(
         run_id: text(latest_run, "id")?.to_owned(),
         start_ms: end_ms - LEAD_MS,
         end_ms,
+        has_native_background_work: !pending_background_work.is_empty(),
     })
 }
 
-/// Background work reports into the next turn; compaction would swallow it. A delegated child's
-/// result arrives later as its own message, so it does not count.
-fn awaits_background_work(records: &ThreadRecords, latest_run: &Value) -> bool {
-    let is_delegated = |item: &Value| item["type"] == "subagent" && item["origin"] == "app_owned";
-    let items = records.turn_items.iter();
-    let without_delegated = ThreadRecords {
-        thread: records.thread.clone(),
-        runs: records.runs.clone(),
-        provider_threads: records.provider_threads.clone(),
-        turn_items: items.filter(|item| !is_delegated(item)).cloned().collect(),
-        ..ThreadRecords::default()
-    };
-    has_pending_background_work(&without_delegated, Some(latest_run))
+/// ScheduleWakeup and session crons live only in the Claude process without blocking process
+/// replacement. An owed subagent wake is a background_task too; owed command and monitor wakes
+/// keep their kind, so the service asks the live session before compacting.
+fn blocks_idle_compaction(task: &Value) -> bool {
+    let kind = text(task, "kind").unwrap_or("background_task");
+    kind == "background_task"
+        || (kind == "command"
+            && text(task, "taskId")
+                .is_some_and(|id| id.starts_with(CLAUDE_SESSION_CRON_TASK_PREFIX)))
+}
+
+/// Native background work a Claude session is running. A delegated child's result arrives later as
+/// its own message, so it does not count.
+fn pending_native_background_work(records: &ThreadRecords) -> Vec<Value> {
+    let active_id = text(&records.thread, "activeProviderThreadId");
+    let mut tasks = Vec::new();
+    for thread in &records.provider_threads {
+        if active_id.is_some_and(|id| text(thread, "id") != Some(id)) {
+            continue;
+        }
+        if let Some(pending) = thread["pendingBackgroundTasks"].as_array() {
+            tasks.extend(pending.iter().cloned());
+        }
+    }
+    for item in pending_background_turn_items(&records.turn_items, &records.runs) {
+        if item["type"] == "subagent" && item["origin"] == "app_owned" {
+            continue;
+        }
+        let kind = match item["type"].as_str() {
+            Some("command_execution") => {
+                if item["input"]["monitor"].as_bool() == Some(true) {
+                    "monitor"
+                } else {
+                    "command"
+                }
+            }
+            Some("subagent") => "subagent",
+            _ => "background_task",
+        };
+        tasks.push(json!({ "kind": kind }));
+    }
+    tasks
 }

@@ -288,10 +288,24 @@ pub(crate) fn provider_log_path(directory: &str, prefix: &str, thread_segment: &
     } else if ends_with_path_separator(directory) {
         format!("{directory}{file_name}")
     } else {
-        let separator = if cfg!(windows) { '\\' } else { '/' };
-        format!("{directory}{separator}{file_name}")
+        format!("{directory}{}{file_name}", std::path::MAIN_SEPARATOR)
     };
     normalize_node_path(&joined)
+}
+
+/// `providerThreadLogPath`: the log file one thread writes in `provider_event_log_path`'s folder.
+pub(crate) fn provider_thread_log_path(provider_event_log_path: &str, thread_id: &str) -> String {
+    let directory = crate::worktrees_directory::dirname(provider_event_log_path);
+    let directory = if directory == "." {
+        String::new()
+    } else {
+        directory
+    };
+    provider_log_path(
+        &directory,
+        &provider_log_prefix(provider_event_log_path),
+        &resolve_thread_segment(Some(thread_id)),
+    )
 }
 
 pub fn should_persist_provider_event(stream: EventNdjsonStream, event: &Value) -> bool {

@@ -218,11 +218,24 @@ fn progress_lines() -> PinnedRuntimeProgressCallback {
     let shown = Mutex::new(String::new());
     Arc::new(move |progress| {
         let text = match progress {
-            PinnedRuntimeProgress::Download { received, total } => {
+            PinnedRuntimeProgress::Download {
+                received,
+                total,
+                bytes_per_second,
+            } => {
                 let total = total.filter(|total| is_terminal && *total > 0);
+                let speed = bytes_per_second
+                    .filter(|speed| *speed > 0)
+                    .map(|speed| format!(" ({speed} B/s)"))
+                    .unwrap_or_default();
                 total.map_or_else(
-                    || "Downloading...".to_owned(),
-                    |total| format!("Downloading... {}%", (received * 100 / total).min(100)),
+                    || format!("Downloading...{speed}"),
+                    |total| {
+                        format!(
+                            "Downloading... {}%{speed}",
+                            (received * 100 / total).min(100)
+                        )
+                    },
                 )
             }
             PinnedRuntimeProgress::Verify => "Verifying the download...".to_owned(),

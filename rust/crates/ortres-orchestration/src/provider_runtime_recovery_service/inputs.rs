@@ -64,7 +64,7 @@ impl RecoveryProjections for SqlClient {
                 get_recovery_thread_ids(connection, kind, include.as_deref(), exclude.as_deref())
             });
             ids.await
-                .ok_or_else(|| ControlReadError::read(SHELL, ReadCause::HandBack).into())
+                .ok_or_else(|| ControlReadError::read(SHELL, ReadCause::Deferred).into())
         })
     }
 

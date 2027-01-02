@@ -33,6 +33,7 @@ pub(crate) struct Agents {
     /// What every turn ends with, once there is something.
     pub(crate) answer: watch::Sender<Option<Result<AgentResult, WorkflowAgentError>>>,
     pub(crate) interrupted: Mutex<Vec<String>>,
+    pub(crate) interrupt_failures: AtomicUsize,
 }
 
 impl WorkflowAgents for Agents {
@@ -82,6 +83,18 @@ impl WorkflowAgents for Agents {
         _environment: Option<&'a str>,
         _turn_id: Option<&'a str>,
     ) -> BoxFuture<'a, Result<String, WorkflowAgentError>> {
+        if self
+            .interrupt_failures
+            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |left| {
+                (left > 0).then(|| left - 1)
+            })
+            .is_ok()
+        {
+            return std::future::ready(Err(WorkflowAgentError {
+                reason: "the link is down".to_owned(),
+            }))
+            .boxed();
+        }
         self.interrupted.lock().unwrap().push(thread_id.to_owned());
         std::future::ready(Ok("stopped".to_owned())).boxed()
     }
@@ -117,6 +130,7 @@ impl Rig {
             agents: Arc::new(Agents {
                 answer: watch::Sender::new(None),
                 interrupted: Mutex::default(),
+                interrupt_failures: AtomicUsize::new(0),
             }),
         }
     }
@@ -225,6 +239,7 @@ where
         payload: ANY_JSON.clone(),
         returns: ANY_JSON.clone(),
         resume_after: Some(Vec::new()),
+        pools: None,
         triggers: Vec::new(),
         asks: None,
         on_end: None,
@@ -237,6 +252,7 @@ fn returning() -> StepOptions<Value> {
     StepOptions {
         returns: ANY_JSON.clone(),
         retry: None,
+        pool: None,
     }
 }
 
@@ -533,6 +549,138 @@ async fn of_two_answers_at_once_the_first_wins() {
 }
 
 #[tokio::test]
+async fn pooled_steps_of_two_runs_take_turns_in_a_pool_of_one() {
+    let rig = Rig::new();
+    let tries = Arc::new(AtomicUsize::new(0));
+    let open = gate(false);
+    let (flow_tries, flow_gate) = (Arc::clone(&tries), Arc::clone(&open));
+    let options = WorkflowOptions {
+        version: 1,
+        payload: ANY_JSON.clone(),
+        returns: ANY_JSON.clone(),
+        resume_after: Some(Vec::new()),
+        pools: Some(json!({ "one": 1 })),
+        triggers: Vec::new(),
+        asks: None,
+        on_end: None,
+    };
+    let body = Arc::new(move |_: Value, run: RunContext| {
+        let (tries, open) = (Arc::clone(&flow_tries), Arc::clone(&flow_gate));
+        async move {
+            let code: StepCode<Value> = Arc::new(move |_: InStep| {
+                let first = tries.fetch_add(1, Ordering::SeqCst) == 0;
+                let mut open = open.subscribe();
+                async move {
+                    if first {
+                        let _ = open.wait_for(|open| *open).await;
+                    }
+                    Ok::<Value, Cause>(json!("done"))
+                }
+                .boxed()
+            });
+            step(
+                &run,
+                "work",
+                StepOptions {
+                    returns: ANY_JSON.clone(),
+                    retry: None,
+                    pool: Some("one".to_owned()),
+                },
+                code,
+            )
+            .await
+        }
+    });
+    let pooled: Def = Arc::new(workflow("pooled", options, body).unwrap());
+    let (_engine, service) = rig.build(vec![pooled]).await;
+    let first = started(&service, "pooled", "first").await;
+    spin().await;
+    assert_eq!(count(&tries), 1);
+    let second = started(&service, "pooled", "second").await;
+    let waiting = reached(&service, &second, "waiting").await;
+    assert!(
+        waiting["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("pool \"one\""),
+        "{waiting}"
+    );
+    spin().await;
+    assert_eq!(count(&tries), 1);
+
+    open.send_replace(true);
+    reached(&service, &first, "completed").await;
+    reached(&service, &second, "completed").await;
+    assert_eq!(count(&tries), 2);
+}
+
+#[tokio::test]
+async fn cancelling_a_step_waiting_for_a_pool_slot_leaves_the_queue() {
+    let rig = Rig::new();
+    let tries = Arc::new(AtomicUsize::new(0));
+    let open = gate(false);
+    let (flow_tries, flow_gate) = (Arc::clone(&tries), Arc::clone(&open));
+    let options = WorkflowOptions {
+        version: 1,
+        payload: ANY_JSON.clone(),
+        returns: ANY_JSON.clone(),
+        resume_after: Some(Vec::new()),
+        pools: Some(json!({ "one": 1 })),
+        triggers: Vec::new(),
+        asks: None,
+        on_end: None,
+    };
+    let body = Arc::new(move |_: Value, run: RunContext| {
+        let (tries, open) = (Arc::clone(&flow_tries), Arc::clone(&flow_gate));
+        async move {
+            let code: StepCode<Value> = Arc::new(move |_: InStep| {
+                let first = tries.fetch_add(1, Ordering::SeqCst) == 0;
+                let mut open = open.subscribe();
+                async move {
+                    if first {
+                        let _ = open.wait_for(|open| *open).await;
+                    }
+                    Ok::<Value, Cause>(json!("done"))
+                }
+                .boxed()
+            });
+            step(
+                &run,
+                "work",
+                StepOptions {
+                    returns: ANY_JSON.clone(),
+                    retry: None,
+                    pool: Some("one".to_owned()),
+                },
+                code,
+            )
+            .await
+        }
+    });
+    let pooled: Def = Arc::new(workflow("pooled", options, body).unwrap());
+    let (_engine, service) = rig.build(vec![pooled]).await;
+    let first = started(&service, "pooled", "first").await;
+    spin().await;
+    let second = started(&service, "pooled", "second").await;
+    reached(&service, &second, "waiting").await;
+    spin().await;
+    assert_eq!(count(&tries), 1);
+
+    service.cancel(&second, Some("no")).await.unwrap();
+    reached(&service, &second, "cancelled").await;
+    // Cancelling the waiter takes nothing from the holder and leaves no waiter in the queue.
+    let third = started(&service, "pooled", "third").await;
+    reached(&service, &third, "waiting").await;
+    spin().await;
+    assert_eq!(count(&tries), 1);
+
+    open.send_replace(true);
+    reached(&service, &first, "completed").await;
+    reached(&service, &third, "completed").await;
+    assert_eq!(count(&tries), 2);
+}
+
+#[tokio::test]
 async fn a_signal_sent_before_the_wait_opens_is_delivered() {
     let rig = Rig::new();
     let tries = counter();
@@ -599,6 +747,46 @@ async fn cancel_stops_the_agent_and_the_child_and_cleans_up_after_the_step() {
     open.send_replace(true);
     cancelling.await.unwrap().unwrap();
     assert_eq!(*ends.lock().unwrap(), [EndOutcome::Cancelled]);
+}
+
+#[tokio::test]
+async fn a_failed_stop_is_retried_by_a_later_sweep() {
+    let rig = Rig::new();
+    rig.agents.interrupt_failures.store(1, Ordering::SeqCst);
+    let open = gate(false);
+    let (step_store, step_open) = (rig.fixture.store.clone(), Arc::clone(&open));
+    let flow: Def = Arc::new(definition("w", move |run: RunContext| {
+        let (store, run_id) = (step_store.clone(), run.run_id.clone());
+        let open = Arc::clone(&step_open);
+        let code: StepCode<Value> = Arc::new(move |_: InStep| {
+            let (store, run_id, open) = (store.clone(), run_id.clone(), Arc::clone(&open));
+            async move {
+                store
+                    .step_thread(&run_id, "work", "thread-1", None, "turn-1")
+                    .await?;
+                let _ = open.wait_for(|open| *open).await;
+                Ok::<Value, Cause>(json!("done"))
+            }
+            .boxed()
+        });
+        async move { step(&run, "work", returning(), code).await }
+    }));
+    let (_engine, service) = rig.build(vec![flow]).await;
+    let id = started(&service, "w", "k").await;
+    spin().await;
+
+    service.cancel(&id, Some("no")).await.unwrap();
+    let detail = service.get(&id).await.unwrap();
+    assert_eq!(detail["run"]["status"], json!("cancelled"));
+    assert_eq!(detail["steps"][0]["status"], json!("running"));
+    assert!(rig.agents.interrupted.lock().unwrap().is_empty());
+
+    service.sweep().await.unwrap();
+    spin().await;
+    assert_eq!(*rig.agents.interrupted.lock().unwrap(), ["thread-1"]);
+    let detail = service.get(&id).await.unwrap();
+    assert_eq!(detail["steps"][0]["status"], json!("failed"));
+    assert_eq!(detail["steps"][0]["detail"], json!("cancelled"));
 }
 
 #[tokio::test]
@@ -706,6 +894,8 @@ fn replied(reply: &str) -> AgentResult {
         detail: String::new(),
         reply: reply.to_owned(),
         output: None,
+        usage_limited: None,
+        reset_at: None,
     }
 }
 
@@ -724,6 +914,33 @@ async fn an_agents_turn_that_ends_after_a_rebuild_wakes_the_run() {
     spin().await;
     let answer = Some(Ok(replied("all done")));
     rig.agents.answer.send_replace(answer);
+    let run = reached(&service, &id, "completed").await;
+    assert_eq!(run["result"]["result"]["reply"], json!("all done"));
+}
+
+#[tokio::test]
+async fn a_usage_limited_turn_waits_for_the_reset_and_then_completes() {
+    let rig = Rig::new();
+    let (_engine, service) = rig.build(vec![turn(None)]).await;
+    let id = started(&service, "w", "k").await;
+    reached(&service, &id, "waiting").await;
+    rig.agents.answer.send_replace(Some(Ok(AgentResult {
+        ending: "failed".to_owned(),
+        detail: "failed".to_owned(),
+        reply: String::new(),
+        output: None,
+        usage_limited: Some(true),
+        reset_at: Some("1970-01-01T00:01:00.000Z".to_owned()),
+    })));
+    spin().await;
+    assert_eq!(
+        rig.fixture.store.run(&id).await.unwrap().unwrap().status,
+        "waiting"
+    );
+    rig.agents
+        .answer
+        .send_replace(Some(Ok(replied("all done"))));
+    rig.advance(Duration::from_secs(60));
     let run = reached(&service, &id, "completed").await;
     assert_eq!(run["result"]["result"]["reply"], json!("all done"));
 }
@@ -825,6 +1042,34 @@ async fn a_schedule_starts_one_run_when_it_is_due() {
     service.sweep().await.unwrap();
     spin().await;
     assert_eq!(service.list(None).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn an_unrepresentable_schedule_does_not_stop_a_paused_run_resuming() {
+    let rig = Rig::new();
+    let tries = counter();
+    let mut paused = one_step("paused", failing(&tries, 1));
+    paused.resume_after = vec![Duration::from_secs(300)];
+    let mut oversized = definition("oversized", |_: RunContext| async {
+        Ok::<Value, Cause>(Value::Null)
+    });
+    oversized.triggers = vec![Trigger::Schedule {
+        trigger: ScheduleTrigger {
+            kind: "schedule".to_owned(),
+            id: format!("every:{}", i64::MAX),
+            schedule: ScheduledTaskSchedule::Interval { every_ms: i64::MAX },
+        },
+        fires: None,
+    }];
+    let (_engine, service) = rig.build(vec![Arc::new(oversized), Arc::new(paused)]).await;
+    let id = started(&service, "paused", "k").await;
+    reached(&service, &id, "paused").await;
+    spin().await;
+
+    rig.advance(Duration::from_secs(300));
+    service.sweep().await.unwrap();
+    reached(&service, &id, "completed").await;
+    assert_eq!(count(&tries), 2);
 }
 
 #[tokio::test]

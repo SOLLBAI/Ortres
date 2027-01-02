@@ -492,6 +492,7 @@ pub struct ThreadLaunchParams {
     pub attachments: Option<Vec<McpAttachmentInput>>,
     pub output_schema: Option<Map<String, Value>>,
     pub client_request_id: Option<String>,
+    pub notify_on_completion: Option<bool>,
     pub delegated_from: Option<DelegatedFrom>,
     pub workflow_run: Option<WorkflowOrigin>,
 }
@@ -528,6 +529,7 @@ pub fn thread_launch_params(value: &Value) -> Decoded<ThreadLaunchParams> {
             "clientRequestId",
             trimmed_max(CLIENT_REQUEST_ID_MAX_LENGTH),
         )?,
+        notify_on_completion: optional(map, "notifyOnCompletion", Value::as_bool)?,
         delegated_from: optional(map, "delegatedFrom", delegated_from)?,
         workflow_run: optional(map, "workflowRun", workflow_origin)?,
     })

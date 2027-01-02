@@ -559,7 +559,11 @@ impl Subscriber {
                         }),
                     }
                 }
-                ShellEvent::Thread { id, sequence } => {
+                ShellEvent::Thread {
+                    id,
+                    sequence,
+                    deleted,
+                } => {
                     let shell = match &mut batch {
                         Some(shells) => shells.remove(&id),
                         None => {
@@ -574,12 +578,18 @@ impl Subscriber {
                             "location": "active",
                             "thread": shell,
                         }),
-                        None => json!({
-                            "kind": "thread.removed",
-                            "sequence": sequence,
-                            "location": "active",
-                            "threadId": id,
-                        }),
+                        None => {
+                            let mut removed = json!({
+                                "kind": "thread.removed",
+                                "sequence": sequence,
+                                "location": "active",
+                                "threadId": id,
+                            });
+                            if deleted {
+                                removed["deleted"] = json!(true);
+                            }
+                            removed
+                        }
                     }
                 }
             });

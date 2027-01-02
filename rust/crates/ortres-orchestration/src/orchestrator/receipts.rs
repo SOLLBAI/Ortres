@@ -48,6 +48,30 @@ fn claims_a_delivery(stored: &Value) -> bool {
         && text(&event["payload"]["completionDelivery"], "state") == Some("claimed")
 }
 
+/// A user send released held queued runs and queued itself behind them.
+fn releases_held_queue(stored_events: &[Value]) -> bool {
+    let mut released = false;
+    let mut queued_send = false;
+    for stored in stored_events {
+        let event = &stored["event"];
+        let payload = &event["payload"];
+        match text(event, "type") {
+            Some("run.updated")
+                if payload["status"] == "queued" && payload["queueHeld"] == false =>
+            {
+                released = true;
+            }
+            Some("run.created")
+                if payload["status"] == "queued" && payload["queueHeld"] != true =>
+            {
+                queued_send = true;
+            }
+            _ => {}
+        }
+    }
+    released && queued_send
+}
+
 impl Orchestrator {
     async fn command_receipt(&self, command: &Value) -> Dispatched<Option<CommandReceiptV2>> {
         let command_id = command_id(command);
@@ -322,6 +346,12 @@ impl Orchestrator {
         {
             self.start_resumed_queue(command, kind != "thread.runtime-mode.set")
                 .await?;
+        }
+        if kind == "message.dispatch"
+            && command.get("steerFollowUpOfRunId").is_none()
+            && releases_held_queue(stored_events)
+        {
+            self.start_resumed_queue(command, true).await?;
         }
         // A steer restart that settled a wake can reserve the next one for its siblings.
         let reserves = matches!(kind, "message.dispatch" | "queued-message.promote-to-steer")

@@ -238,6 +238,7 @@ struct Chosen {
 pub struct LocalSetup {
     theme: Theme,
     search: Search,
+    search_failures: Vec<Value>,
     address: Entity<InputState>,
     address_error: Option<String>,
     picked: Option<(String, String)>,
@@ -260,6 +261,7 @@ impl LocalSetup {
         let mut setup = Self {
             theme,
             search: Search::Searching,
+            search_failures: Vec::new(),
             address,
             address_error: None,
             picked: None,
@@ -273,6 +275,7 @@ impl LocalSetup {
 
     fn run_search(&mut self, address: Option<String>, cx: &mut Context<Self>) {
         self.search = Search::Searching;
+        self.search_failures.clear();
         let input = address
             .as_ref()
             .map_or_else(|| json!({}), |url| json!({ "baseUrl": url }));
@@ -284,6 +287,8 @@ impl LocalSetup {
                 this.search = match result {
                     Ok(value) => {
                         let servers = value["servers"].as_array().cloned().unwrap_or_default();
+                        this.search_failures =
+                            value["failures"].as_array().cloned().unwrap_or_default();
                         let typed = servers.iter().find(|server| {
                             address.as_deref() == server["baseUrl"].as_str()
                                 && server["status"] == "ready"
@@ -558,10 +563,24 @@ impl LocalSetup {
             }
             Search::Done(servers, ports) if servers.is_empty() => {
                 let place = if *ports { "." } else { " at the usual ports." };
-                return column.child(self.muted(format!(
+                let mut words = column.child(self.muted(format!(
                     "No model server answered on {machine}{place} Start one, or enter its \
                      address below."
                 )));
+                for failure in &self.search_failures {
+                    let line = format!(
+                        "{}: {}",
+                        failure["baseUrl"].as_str().unwrap_or_default(),
+                        failure["reason"].as_str().unwrap_or("did not answer")
+                    );
+                    words = words.child(
+                        div()
+                            .text_xs()
+                            .text_color(self.theme.colors.error)
+                            .child(line),
+                    );
+                }
+                return words;
             }
             Search::Done(servers, _) => servers,
         };
@@ -631,6 +650,19 @@ impl LocalSetup {
                 }
             }
             column = column.child(card);
+        }
+        for failure in &self.search_failures {
+            let line = format!(
+                "{}: {}",
+                failure["baseUrl"].as_str().unwrap_or_default(),
+                failure["reason"].as_str().unwrap_or("did not answer")
+            );
+            column = column.child(
+                div()
+                    .text_xs()
+                    .text_color(self.theme.colors.error)
+                    .child(line),
+            );
         }
         column
     }

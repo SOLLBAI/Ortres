@@ -121,6 +121,102 @@ async fn saves_a_large_recording_as_a_binary_download_and_removes_its_staged_fil
 }
 
 #[tokio::test]
+async fn keeps_a_recording_when_stopping_the_encoder_fails_so_it_can_be_stopped_again() {
+    in_time(async {
+        let (harness, tab_id) = Harness::ready().await;
+        harness.start_recording(&tab_id).await;
+        let encoder = Arc::clone(&harness.world.state().encoders[0]);
+        let failed = Arc::new(AtomicBool::new(false));
+        let fail_once = Arc::clone(&failed);
+        encoder.on_call(move |method, arguments| {
+            let script = arguments["script"].as_str().unwrap_or_default();
+            (method == "evaluate"
+                && script.contains(".stop(")
+                && !fail_once.swap(true, Ordering::Relaxed))
+            .then(|| async move { Err("Stopping the encoder failed".to_owned()) }.boxed())
+        });
+        let first = harness.stop_recording(&tab_id).err().await;
+        assert!(first.message.contains("Stopping the encoder failed"));
+
+        let artifact = harness.stop_recording(&tab_id).ok().await;
+        let path = artifact["path"].as_str().expect("a path");
+        assert_eq!(
+            std::fs::read_to_string(path).expect("the recording"),
+            "frame"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn keeps_a_recording_when_saving_its_frames_fails_so_it_can_be_stopped_again() {
+    in_time(async {
+        let (harness, tab_id) = Harness::ready().await;
+        harness.start_recording(&tab_id).await;
+        let encoder = Arc::clone(&harness.world.state().encoders[0]);
+        let failed = Arc::new(AtomicBool::new(false));
+        let fail_once = Arc::clone(&failed);
+        encoder.on_call(move |method, arguments| {
+            let script = arguments["script"].as_str().unwrap_or_default();
+            (method == "evaluate"
+                && script.contains(".chunk(")
+                && !fail_once.swap(true, Ordering::Relaxed))
+            .then(|| async move { Err("Reading the recording chunks failed".to_owned()) }.boxed())
+        });
+        let first = harness.stop_recording(&tab_id).err().await;
+        assert!(
+            first
+                .message
+                .contains("Reading the recording chunks failed")
+        );
+
+        let artifact = harness.stop_recording(&tab_id).ok().await;
+        let path = artifact["path"].as_str().expect("a path");
+        assert_eq!(
+            std::fs::read_to_string(path).expect("the recording"),
+            "frame"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_screencast_that_never_stops_does_not_block_the_tab() {
+    in_time(async {
+        let (harness, tab_id) = Harness::ready().await;
+        harness.start_recording(&tab_id).await;
+        let session = recording_session(&harness.world.context(0));
+        let waiting = Deferred::new();
+        session.on_send(move |method, _| {
+            (method == "Page.stopScreencast").then(|| {
+                let waiting = Arc::clone(&waiting);
+                async move {
+                    waiting.wait().await;
+                    Ok(Value::Null)
+                }
+                .boxed()
+            })
+        });
+        let stopping = harness.stop_recording(&tab_id).fork();
+        harness.clock.sleeping(5_000.0).await;
+        harness.clock.advance(5_000.0);
+        let artifact = stopping.await.expect("the call finishes").expect("saved");
+        assert_eq!(artifact["incomplete"], true);
+        assert!(
+            artifact["warning"]
+                .as_str()
+                .is_some_and(|warning| warning.contains("end of the recording may be missing"))
+        );
+        let path = artifact["path"].as_str().expect("a path");
+        assert_eq!(
+            std::fs::read_to_string(path).expect("the recording keeps its frames"),
+            "frame"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn saves_the_last_page_state_when_stopping_a_recording() {
     for (refresh_fails, expected) in [(false, "final frame"), (true, "frame")] {
         in_time(async {

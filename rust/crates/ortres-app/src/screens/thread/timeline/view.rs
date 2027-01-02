@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::base::text::MarkdownExtensions;
+use gpui_kit::base::text::{TextViewSelection, TextViewState};
 use gpui_kit::*;
 use ortres_client::delayed_status::{
     DelayedStatusInput, DelayedStatusState, delayed_status_deadline, shown_delayed_status,
@@ -17,14 +18,15 @@ use ortres_client::store::{
 };
 use ortres_client::thread_commands::uuid_v4;
 use ortres_client::timeline::ToolCallVisibility;
+use ortres_shared::assistant_citations::AssistantCitation;
 use serde_json::{Value, json};
 
 use super::clock::{Clock, now_ms};
 use super::draw::{attached, text};
 use super::failure::Recoveries;
 use super::images::Images;
-use super::rewind::{Restore, Rewinding, Targets};
-use super::rows::{Edit, RowKind, Rows, TimelineRow};
+use super::rewind::{Restore, Targets};
+use super::rows::{Edit, RowKey, RowKind, Rows, TimelineRow};
 use super::texts::Texts;
 use super::tools::detail::{Fetch, Fetched};
 use super::tools::light;
@@ -81,6 +83,7 @@ pub struct TimelineView {
     pub(super) width: Pixels,
     pub(super) is_narrow: bool,
     pub(super) is_watched: bool,
+    pub(super) on_subagent: Option<super::OpenSubagent>,
     pub(super) shown: Arc<ThreadState>,
     visibility: ToolCallVisibility,
     workspace: Option<String>,
@@ -110,7 +113,8 @@ pub struct TimelineView {
     pub(super) hold: Option<(HistoryReach, HistoryHold)>,
     pub(super) forking: Option<String>,
     pub(super) targets: Targets,
-    pub(super) rewinding: Option<Rewinding>,
+    /// A copy of [`Composer::is_rewinding`].
+    pub(super) rewinding: bool,
     pub(super) restore: Restore,
     pub(super) recoveries: Recoveries,
     pub(super) problem: Option<String>,
@@ -129,6 +133,46 @@ pub struct TimelineView {
     pub(super) pressed: Option<(String, Point<Pixels>)>,
     /// The step that was just opened and not drawn yet.
     just_opened: Option<String>,
+    /// The selection that the Quote action would cite.
+    pub(super) quote: Option<QuoteSelection>,
+}
+
+/// What a quotable response text names.
+pub(super) struct QuoteTarget {
+    pub message_id: String,
+    pub item_id: Arc<str>,
+    /// The response text that citation offsets count through.
+    pub base: Arc<str>,
+    /// Where the rendered text starts in `base`, in bytes.
+    pub offset: usize,
+}
+
+impl QuoteTarget {
+    /// The target of a row that can be quoted, when it has an id to open again.
+    pub(super) fn of(row: &TimelineRow, base: Arc<str>, offset: usize) -> Option<Self> {
+        let message_id = match &row.kind {
+            RowKind::Assistant { .. } => row.item.str("messageId")?,
+            RowKind::Plan => row.item.str("planId").unwrap_or(row.item.id()),
+            _ => return None,
+        };
+        if message_id.is_empty() {
+            return None;
+        }
+        Some(Self {
+            message_id: message_id.to_owned(),
+            item_id: Arc::clone(&row.key.item),
+            base,
+            offset,
+        })
+    }
+}
+
+/// The selected text and where to offer to quote it.
+pub(super) struct QuoteSelection {
+    pub position: Point<Pixels>,
+    pub citation: AssistantCitation,
+    pub state: Entity<TextViewState>,
+    pub key: RowKey,
 }
 
 fn setting<'a>(cx: &'a App, key: &str) -> &'a str {
@@ -202,6 +246,7 @@ impl TimelineView {
             width: px(0.),
             is_narrow: false,
             is_watched: false,
+            on_subagent: None,
             shown: Arc::default(),
             visibility: ToolCallVisibility::default(),
             workspace: None,
@@ -228,7 +273,7 @@ impl TimelineView {
             forking: None,
             problem: None,
             targets: Targets::default(),
-            rewinding: None,
+            rewinding: false,
             restore: Restore::Nothing,
             recoveries: Recoveries::default(),
             composer: None,
@@ -241,6 +286,7 @@ impl TimelineView {
             light: None,
             pressed: None,
             just_opened: None,
+            quote: None,
         };
         view.read_links(None, cx);
         view
@@ -256,9 +302,18 @@ impl TimelineView {
 
     /// The composer changes with each typed letter; the rows care about little of it.
     fn follow_composer(&mut self, cx: &mut Context<Self>) {
-        let Some(composer) = &self.composer else {
+        let Some(composer) = self.composer.clone() else {
             return;
         };
+        if composer.read(cx).rewind_problem.is_some() {
+            self.problem = composer.update(cx, |composer, _| composer.rewind_problem.take());
+            cx.notify();
+        }
+        let rewinding = composer.read(cx).is_rewinding();
+        if rewinding != self.rewinding {
+            self.rewinding = rewinding;
+            cx.notify();
+        }
         let shown = composer.read(cx).approvals_shown(cx);
         if shown == self.approvals {
             return;
@@ -339,7 +394,12 @@ impl TimelineView {
         if self.targets.follow(&self.shown) {
             cx.notify();
         }
-        self.follow_rewind(cx);
+        if self.rewinding
+            && let Some(composer) = self.composer.clone()
+        {
+            let state = Arc::clone(&self.shown);
+            composer.update(cx, |composer, cx| composer.follow_rewind(&state, cx));
+        }
         self.follow_timer(cx);
         if self.revealing.is_some() {
             self.try_reveal(cx);
@@ -394,6 +454,11 @@ impl TimelineView {
         let Some(projection) = &state.projection else {
             return;
         };
+        let top = self.list.logical_scroll_top();
+        let anchor = (!self.list.is_following_tail())
+            .then(|| self.rows.items.get(top.item_ix.saturating_sub(LEAD)))
+            .flatten()
+            .map(|row| row.key.clone());
         self.rows.follow_threads(self.threads.as_ref());
         let workspace = self.workspace.as_deref();
         let edits = self
@@ -420,6 +485,25 @@ impl TimelineView {
                         .splice(range.start + LEAD..range.end + LEAD, count);
                 }
                 Edit::Change(at) => self.list.remeasure_items(at + LEAD..at + LEAD + 1),
+            }
+        }
+        if let Some(anchor) = anchor {
+            let current = self.list.logical_scroll_top().item_ix.checked_sub(LEAD);
+            if current
+                .and_then(|at| self.rows.items.get(at))
+                .map(|row| &row.key)
+                != Some(&anchor)
+                && let Some(at) = self.rows.items.iter().position(|row| row.key == anchor)
+            {
+                // A history page can replace the first visible work group while adding rows above it.
+                self.list.scroll_to(ListOffset {
+                    item_ix: at + LEAD,
+                    offset_in_item: if top.item_ix < LEAD {
+                        px(0.)
+                    } else {
+                        top.offset_in_item
+                    },
+                });
             }
         }
         self.follow_minimap();
@@ -715,6 +799,14 @@ impl TimelineView {
         self.revealing = None;
     }
 
+    pub(super) fn open_subagent(&mut self, id: &str, window: &mut Window, cx: &mut App) {
+        if let Some(open) = &self.on_subagent {
+            open(id, window, cx);
+        } else {
+            self.open_thread(None, id, cx);
+        }
+    }
+
     pub(super) fn open_thread(&mut self, environment: Option<&str>, id: &str, cx: &mut App) {
         let own = self.context.as_ref().map(|context| context.read(cx));
         let own = own.and_then(|context| context.environment_id());
@@ -767,6 +859,97 @@ impl TimelineView {
         if let Some(record) = record {
             composer.update(cx, |composer, cx| composer.reply(record, window, cx));
         }
+    }
+
+    /// Keeps the selection that the floating Quote action cites.
+    pub(super) fn selection_changed(
+        &mut self,
+        key: &RowKey,
+        target: &QuoteTarget,
+        state: &Entity<TextViewState>,
+        selection: Option<&TextViewSelection>,
+        cx: &mut Context<Self>,
+    ) {
+        let clear = |this: &mut Self, cx: &mut Context<Self>| {
+            if this.quote.as_ref().is_some_and(|quote| quote.key == *key) {
+                this.quote = None;
+                cx.notify();
+            }
+        };
+        let Some(selection) = selection else {
+            clear(self, cx);
+            return;
+        };
+        let Some(range) = selection.source_range.clone() else {
+            clear(self, cx);
+            return;
+        };
+        let start = target.offset.saturating_add(range.start);
+        let end = target.offset.saturating_add(range.end);
+        let base = target.base.as_ref();
+        let (Some(prefix), Some(prefix_end)) = (base.get(..start), base.get(..end)) else {
+            clear(self, cx);
+            return;
+        };
+        let Some(environment_id) = self
+            .context
+            .as_ref()
+            .and_then(|context| context.read(cx).environment_id().map(str::to_owned))
+        else {
+            clear(self, cx);
+            return;
+        };
+        let Some(thread_id) = self
+            .context
+            .as_ref()
+            .and_then(|context| context.read(cx).thread_id().map(str::to_owned))
+        else {
+            clear(self, cx);
+            return;
+        };
+        let citation = reply::citation_for_selection(
+            &reply::Response {
+                environment_id: &environment_id,
+                thread_id: &thread_id,
+                message_id: &target.message_id,
+                item_id: &target.item_id,
+                text: base,
+            },
+            prefix.encode_utf16().count(),
+            prefix_end.encode_utf16().count(),
+            &selection.text,
+        );
+        let Some(citation) = citation else {
+            clear(self, cx);
+            return;
+        };
+        let position = selection.position.unwrap_or_else(|| {
+            let bounds = state.read(cx).bounds();
+            bounds.origin + point(px(8.), px(8.))
+        });
+        self.quote = Some(QuoteSelection {
+            position,
+            citation,
+            state: state.clone(),
+            key: key.clone(),
+        });
+        cx.notify();
+    }
+
+    /// Puts the selected response text in the message being written.
+    pub(super) fn quote_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(selection) = self.quote.take() else {
+            return;
+        };
+        selection
+            .state
+            .update(cx, |state, cx| state.clear_selection(cx));
+        if let Some(composer) = &self.composer {
+            composer.update(cx, |composer, cx| {
+                composer.quote_citation(selection.citation, window, cx);
+            });
+        }
+        cx.notify();
     }
 
     pub(super) fn open_page(&mut self, page: &Page, cx: &mut Context<Self>) {

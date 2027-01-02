@@ -3,7 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { requestConfirmDialog, resetConfirmDialogForTests } from "~/confirmDialog";
-import { act, render } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
 import { ConfirmDialogHost } from "../ConfirmDialogHost";
 import { Button } from "./button";
 import {
@@ -104,5 +104,63 @@ describe("dialog initial focus", () => {
     });
 
     await expect.element(page.getByRole("dialog")).toHaveFocus();
+  });
+
+  it("closes on Back without leaving the route", async () => {
+    type TestWatcher = {
+      onclose: (() => void) | null;
+      destroyed: boolean;
+      destroy: () => void;
+    };
+    const watchers: TestWatcher[] = [];
+    class TestCloseWatcher {
+      onclose: (() => void) | null = null;
+      destroyed = false;
+      constructor() {
+        watchers.push(this);
+      }
+      destroy() {
+        this.destroyed = true;
+      }
+    }
+    using _watcher = stubGlobal("CloseWatcher", TestCloseWatcher);
+    await using screen = await render(
+      <Dialog defaultOpen>
+        <DialogPopup>
+          <DialogTitle>Confirm</DialogTitle>
+          <DialogClose>Cancel</DialogClose>
+        </DialogPopup>
+      </Dialog>,
+      { router: "/threads/1" },
+    );
+    await expect.element(page.getByRole("dialog", { name: "Confirm" })).toBeVisible();
+    const watcher = watchers.at(-1);
+    expect(watcher).toBeDefined();
+    const historyLength = window.history.length;
+    await act(() => watcher!.onclose?.());
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(watcher!.destroyed).toBe(true);
+    expect(screen.router!.state.location.pathname).toBe("/threads/1");
+    expect(window.history.length).toBe(historyLength);
+  });
+
+  it("closes on Back through a history entry when CloseWatcher is missing", async () => {
+    using _watcher = stubGlobal("CloseWatcher", undefined);
+    await using screen = await render(
+      <Dialog defaultOpen>
+        <DialogPopup>
+          <DialogTitle>Confirm</DialogTitle>
+          <DialogClose>Cancel</DialogClose>
+        </DialogPopup>
+      </Dialog>,
+      { router: "/threads/1" },
+    );
+    await expect.element(page.getByRole("dialog", { name: "Confirm" })).toBeVisible();
+    await act(() => window.history.back());
+    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.router!.state.location.pathname).toBe("/threads/1");
+    expect(
+      (window.history.state as Record<string, unknown> | null)?.__ortresBackLayer,
+    ).toBeUndefined();
   });
 });

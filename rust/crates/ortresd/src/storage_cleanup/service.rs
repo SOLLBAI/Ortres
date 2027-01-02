@@ -1,6 +1,8 @@
 //! One sweep at a time, its report, and what asks for the next one.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -17,15 +19,18 @@ use tokio::sync::{oneshot, watch};
 use tokio::task::AbortHandle;
 
 use super::checkpoint_scratch::clean_checkpoint_scratch;
-use super::files::{Removed, clean_files};
+use super::files::{ProviderLogFiles, Removed, clean_files};
 use super::inputs::StorageCleanupInputs;
 use super::leftovers::{leftovers_path, retry_leftovers};
 use super::measure::OnReadDirectory;
-use super::records::clean_checkpoint_refs;
+use super::records::{clean_checkpoint_refs, expire_old_tool_outputs};
 use super::{
     CleanupError, Counts, Kind, Outcome, REPORT_ENTRY_LIMIT, Report, ReportEntry, Trigger,
     any_worktree_policy, inside, path_key, same_project_worktree_policies,
 };
+use crate::project::project_service::blocking;
+use crate::provider::event_ndjson_logger::provider_thread_log_path;
+use crate::worktrees_directory::{basename, dirname, join};
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60 * 60);
 
@@ -40,8 +45,89 @@ pub struct CleanupConfig {
     pub worktrees_dir: String,
     pub browser_artifacts_dir: String,
     pub logs_dir: String,
+    /// `providerEventLogPath`; empty falls back to `logs/provider/events.log`.
+    pub provider_event_log_path: String,
     /// `HostProcess.HomeDirectory`.
     pub home_directory: String,
+}
+
+impl CleanupConfig {
+    pub(super) fn provider_log_path(&self) -> String {
+        if !self.provider_event_log_path.is_empty() {
+            return self.provider_event_log_path.clone();
+        }
+        join(&join(&self.logs_dir, "provider"), "events.log")
+    }
+}
+
+async fn thread_log_rows(sql: &SqlClient) -> Result<Vec<(String, bool)>, CleanupError> {
+    sql.read(|connection| -> rusqlite::Result<Vec<(String, bool)>> {
+        let mut statement = connection.prepare(
+            "SELECT thread_id, deleted_at IS NOT NULL FROM orchestration_v2_projection_threads",
+        )?;
+        statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect()
+    })
+    .await
+    .map_err(|error| CleanupError::Failed(error.to_string()))
+}
+
+async fn remove_log_files(path: &str) -> io::Result<()> {
+    let target = path.to_owned();
+    blocking(move || -> io::Result<()> {
+        match fs::remove_file(&target) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let directory = dirname(&target);
+        let prefix = format!("{}.", basename(&target));
+        if let Ok(entries) = fs::read_dir(&directory) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if let Some(rest) = name.strip_prefix(&prefix)
+                    && !rest.is_empty()
+                    && rest.chars().all(|character| character.is_ascii_digit())
+                {
+                    let _ = fs::remove_file(entry.path());
+                }
+            }
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Deleting a thread removes its provider event logs once the deleted-thread sweep runs.
+async fn remove_deleted_thread_logs(
+    sql: &SqlClient,
+    provider_event_log_path: &str,
+) -> Result<(), CleanupError> {
+    let rows = thread_log_rows(sql).await?;
+    let live: HashSet<String> = rows
+        .iter()
+        .filter(|(_, deleted)| !deleted)
+        .map(|(thread_id, _)| {
+            path_key(&provider_thread_log_path(
+                provider_event_log_path,
+                thread_id,
+            ))
+        })
+        .collect();
+    for (thread_id, deleted) in rows {
+        if !deleted {
+            continue;
+        }
+        let log = provider_thread_log_path(provider_event_log_path, &thread_id);
+        if live.contains(&path_key(&log)) {
+            continue;
+        }
+        if let Err(error) = remove_log_files(&log).await {
+            tracing::warn!(%error, thread_id, "could not remove deleted thread provider log");
+        }
+    }
+    Ok(())
 }
 
 /// A terminal as far as it protects a folder.
@@ -73,6 +159,9 @@ pub struct Cleanup {
     terminals: Mutex<HashMap<(String, String), LiveTerminal>>,
     /// Oldest measurement first.
     orphan_sizes: Mutex<Vec<(String, Option<u64>)>>,
+    /// Folders that had to stay, so the hourly sweep does not walk them again until the thread is
+    /// used. A manual run always looks.
+    kept_rebuildable: Mutex<HashMap<String, String>>,
     waiting: Mutex<Waiting>,
     on_read_directory: Mutex<Option<OnReadDirectory>>,
 }
@@ -80,6 +169,14 @@ pub struct Cleanup {
 impl Cleanup {
     pub(super) fn now(&self) -> i64 {
         (self.clock)()
+    }
+
+    pub(super) fn kept_rebuildable(&self, folder: &str) -> Option<String> {
+        locked(&self.kept_rebuildable).get(folder).cloned()
+    }
+
+    pub(super) fn remember_rebuildable(&self, folder: &str, fingerprint: String) {
+        locked(&self.kept_rebuildable).insert(folder.to_owned(), fingerprint);
     }
 
     pub(super) fn orphan_sizes(&self) -> MutexGuard<'_, Vec<(String, Option<u64>)>> {
@@ -151,6 +248,25 @@ impl Cleanup {
         if days.is_none() {
             return;
         }
+        let provider_logs = if kind == Kind::Logs {
+            match thread_log_rows(&self.sql).await {
+                Ok(threads) => Some(ProviderLogFiles::new(
+                    &self.config.provider_log_path(),
+                    &threads,
+                )),
+                Err(error) => {
+                    entries.push(ReportEntry {
+                        kind,
+                        outcome: Outcome::Failed,
+                        reason: error.reason(),
+                        ..ReportEntry::worktree(None)
+                    });
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let mut removed = Removed::default();
         let cleaned = clean_files(
             self.inputs.as_ref(),
@@ -158,6 +274,7 @@ impl Cleanup {
             days,
             now,
             kind == Kind::Logs,
+            provider_logs.as_ref(),
             &mut removed,
             self.on_read_directory(),
         )
@@ -196,6 +313,7 @@ impl Cleanup {
         if let Err(error) = Box::pin(clean_checkpoint_scratch(inputs, now)).await {
             tracing::warn!(%error, "checkpoint scratch cleanup failed");
         }
+        self.clean_worktree_trash(&settings).await;
         let leftovers = self.leftovers_path();
         if let Err(error) = Box::pin(retry_leftovers(inputs, &leftovers, &mut entries)).await {
             let reason = format!(
@@ -224,8 +342,16 @@ impl Cleanup {
         if let Err(error) = inputs.clean_thread_records().await {
             tracing::warn!(%error, "deleted thread content purge failed");
         }
+        if let Err(error) = Box::pin(expire_old_tool_outputs(&self.sql, inputs, now)).await {
+            tracing::warn!(%error, "old tool output cleanup failed");
+        }
         for kind in [Kind::BrowserArtifacts, Kind::Logs] {
             Box::pin(self.clean_file_category(&settings, kind, now, &mut entries)).await;
+        }
+        if let Err(error) =
+            remove_deleted_thread_logs(&self.sql, &self.config.provider_log_path()).await
+        {
+            tracing::warn!(%error, "deleted thread provider log cleanup failed");
         }
         let mut counts = Counts::default();
         let mut bytes_freed = 0;
@@ -235,13 +361,18 @@ impl Cleanup {
                 Outcome::Kept => counts.kept += 1,
                 Outcome::Failed => counts.failed += 1,
             }
-            if entry.outcome != Outcome::Kept {
-                bytes_freed += entry.bytes.unwrap_or(0);
-            }
+            bytes_freed += entry
+                .bytes_freed
+                .unwrap_or(if entry.outcome == Outcome::Kept {
+                    0
+                } else {
+                    entry.bytes.unwrap_or(0)
+                });
         }
         entries.sort_by_key(|entry| match entry.outcome {
             Outcome::Failed => 0,
             Outcome::Removed => 1,
+            Outcome::Kept if entry.bytes_freed.is_some() => 1,
             Outcome::Kept if entry.kind == Kind::Worktree && entry.thread_id.is_none() => 2,
             Outcome::Kept => 3,
         });
@@ -317,6 +448,7 @@ impl StorageCleanup {
             clock,
             terminals: Mutex::default(),
             orphan_sizes: Mutex::default(),
+            kept_rebuildable: Mutex::default(),
             waiting: Mutex::new(Waiting {
                 deleted_worktree_waits: true,
                 kept_deleted_worktrees: Vec::new(),

@@ -9,7 +9,7 @@ use ortres_protocol::Failure;
 use ortres_protocol::message::error_defect;
 use serde_json::{Value, json};
 
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::node_calls::{NodeCallError, NodeCalls};
 
 pub const TAG: &str = "orchestrationDispatch";
@@ -97,7 +97,7 @@ pub async fn ready(node: &NodeCalls) -> Result<(), Failure> {
         .await;
     match answer {
         Ok(answer) if answer.get("ok").is_some() => Ok(()),
-        _ => Err(hand_back_because(HandBack::NodeCall)),
+        _ => Err(hand_back_because(Deferred::NodeCall)),
     }
 }
 

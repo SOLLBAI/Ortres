@@ -125,7 +125,7 @@ pub enum ToolOutcome {
     #[allow(dead_code)]
     Defect,
     /// Node answers this call. Only before the tool's first write.
-    ToNode,
+    DeferredTool,
 }
 
 impl From<OrchestratorMcpFailure> for ToolOutcome {

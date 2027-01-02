@@ -110,7 +110,10 @@ impl Place {
 
 pub enum Content {
     /// The whole file, which can be edited.
-    Text(String),
+    Text {
+        text: String,
+        hash: Option<String>,
+    },
     /// Too long to edit here.
     Long(Arc<Lines>),
     Table {
@@ -129,6 +132,7 @@ pub enum Content {
 struct Text {
     contents: String,
     truncated: bool,
+    content_hash: Option<String>,
 }
 
 /// `None` stands for a file that is no text.
@@ -138,6 +142,7 @@ async fn read_text(data: &Data, place: &Place) -> Result<Option<Text>, String> {
         Ok(reply) => Ok(Some(Text {
             contents: reply["contents"].as_str().unwrap_or_default().to_owned(),
             truncated: reply["truncated"].as_bool().unwrap_or(false),
+            content_hash: reply["contentHash"].as_str().map(str::to_owned),
         })),
         Err(error) => match read_failure(&error) {
             Some("binary_file") => Ok(None),
@@ -146,7 +151,7 @@ async fn read_text(data: &Data, place: &Place) -> Result<Option<Text>, String> {
     }
 }
 
-fn read_failure(error: &DataError) -> Option<&str> {
+pub(crate) fn read_failure(error: &DataError) -> Option<&str> {
     let DataError::Rpc {
         error: RpcError::Fail(value),
         ..
@@ -230,6 +235,7 @@ pub async fn read(data: Arc<Data>, place: Place) -> Result<Content, String> {
         let bytes = read_bytes(&data, &place).await.ok().map(Arc::new);
         return Ok(Content::Outside(Media::Unknown, bytes));
     };
+    let hash = text.content_hash;
     let contents = if text.truncated {
         // The server cuts a long text; the whole of it comes as a file.
         let bytes = read_bytes(&data, &place).await?;
@@ -237,7 +243,11 @@ pub async fn read(data: Arc<Data>, place: Place) -> Result<Content, String> {
     } else {
         text.contents
     };
-    Ok(show(kind, contents, text.truncated))
+    let mut content = show(kind, contents, text.truncated);
+    if let Content::Text { hash: slot, .. } = &mut content {
+        *slot = hash;
+    }
+    Ok(content)
 }
 
 /// Turns the text of a file into its view. Slow for a large file: never call it while drawing.
@@ -259,7 +269,10 @@ fn text(contents: String, long: bool) -> Content {
     if long {
         Content::Long(Arc::new(Lines::new(contents)))
     } else {
-        Content::Text(contents)
+        Content::Text {
+            text: contents,
+            hash: None,
+        }
     }
 }
 
@@ -294,7 +307,7 @@ mod tests {
     fn a_broken_notebook_is_shown_as_text() {
         assert!(matches!(
             show(Kind::Notebook, "{".into(), false),
-            Content::Text(_)
+            Content::Text { .. }
         ));
     }
 

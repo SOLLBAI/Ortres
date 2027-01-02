@@ -656,6 +656,40 @@ async fn stops_reading_a_pull_request_on_a_host_it_cannot_browse_each_sweep() {
 }
 
 #[tokio::test]
+async fn reads_a_relinked_pull_request_again_on_a_settled_thread() {
+    let old = synced_link(7, json!({ "state": "open", "title": "Old title" }));
+    let thread = settled(&make_thread("settled", vec![old]));
+    let harness = Harness::started(Options {
+        summary: answers(|input| {
+            Ok(make_summary(
+                input,
+                json!({ "state": "closed", "closedAt": NOW }),
+            ))
+        }),
+        ..with(vec![thread.clone()])
+    })
+    .await;
+    assert_eq!(harness.world.reads_of(7), 0);
+
+    harness.world.publish(json!({
+        "type": "thread.pull-request-synced",
+        "id": "relink-event",
+        "threadId": "settled",
+        "occurredAt": NOW,
+        "payload": thread,
+    }));
+    harness.next_sweep().await;
+
+    assert_eq!(harness.world.reads_of(7), 1);
+    harness.world.apply_recorded_syncs();
+    let threads = harness.world.threads.lock().unwrap().clone();
+    let stored = &threads[0];
+    assert_eq!(stored["pullRequests"][0]["snapshot"]["state"], "closed");
+    assert_eq!(stored["settledOverride"], "settled");
+    assert_eq!(stored["settledAt"], "2026-08-21T00:00:00.000Z");
+}
+
+#[tokio::test]
 async fn holds_missing_links_through_sibling_and_link_updates_but_honors_a_reader_refresh() {
     let harness = Harness::started(Options {
         summary: answers(|input| {

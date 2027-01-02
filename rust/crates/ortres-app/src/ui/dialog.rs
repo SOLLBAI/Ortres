@@ -1,4 +1,5 @@
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui_kit::component::dialog as library;
 use gpui_kit::component::{ActiveTheme as _, FocusTrapElement as _, IconName, WindowExt as _};
@@ -10,6 +11,26 @@ use crate::theme::dialog_backdrop;
 
 type OpenChange = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 type Action = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+pub(crate) fn miniwindow_shade(background: Hsla, dark: bool) -> Hsla {
+    background.opacity(if dark { 0.72 } else { 0.65 })
+}
+
+pub(crate) fn miniwindow_border(foreground: Hsla, dark: bool) -> Hsla {
+    foreground.opacity(if dark { 0.34 } else { 0.23 })
+}
+
+/// Only the shade fades in. The form and its pointer and keyboard targets are ready immediately.
+pub(crate) fn fade_backdrop<E: IntoElement + Styled + 'static>(
+    backdrop: E,
+    id: impl Into<ElementId>,
+) -> impl IntoElement {
+    backdrop.with_animation(
+        id,
+        Animation::new(Duration::from_millis(140)).with_easing(|t| t * (2. - t)),
+        |shade, opacity| shade.opacity(opacity),
+    )
+}
 
 /// Opens a dialog of the component library with content of its own. Enter never closes it: a
 /// one-line field reports Enter and passes the key on, and without `on_ok` the library takes it for
@@ -222,16 +243,8 @@ impl RenderOnce for Dialog {
             .bg(theme.popover)
             .text_color(theme.popover_foreground)
             .border_1()
-            .border_color(theme.border)
-            .when(
-                matches!(
-                    self.variant,
-                    DialogVariant::Framed
-                        | DialogVariant::WorkWindow
-                        | DialogVariant::WorkWindowLarge
-                ),
-                |this| this.border_color(theme.foreground.opacity(0.25)),
-            );
+            .border_color(miniwindow_border(theme.foreground, theme.is_dark()))
+            .shadow_lg();
         if self.title.is_some() || self.description.is_some() {
             let mut header = div()
                 .flex()
@@ -295,6 +308,8 @@ impl RenderOnce for Dialog {
             );
         }
         let backdrop_id = format!("{}-backdrop", self.id);
+        let shade = miniwindow_shade(theme.background, theme.is_dark());
+        let animation_id = SharedString::from(format!("{}-shade-in", self.id));
         let _ = window;
         div()
             .id(ElementId::Name(backdrop_id.into()))
@@ -308,7 +323,10 @@ impl RenderOnce for Dialog {
             .items_center()
             .justify_center()
             .p_4()
-            .bg(dialog_backdrop(theme.background, theme.is_dark()))
+            .child(fade_backdrop(
+                div().absolute().inset_0().bg(shade),
+                animation_id,
+            ))
             .child(popup)
             .into_any_element()
     }

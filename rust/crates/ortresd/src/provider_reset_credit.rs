@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::methods::{HandBack, hand_back_because, setup_failure};
+use crate::methods::{Deferred, hand_back_because, setup_failure};
 use crate::node_calls::NodeCalls;
 use crate::owned_tables::{now_iso, now_millis};
 use crate::provider::claude_reset_credits::{
@@ -65,6 +65,8 @@ enum Claim {
         home_path: String,
         launch_args: String,
         environment: HashMap<String, String>,
+        #[serde(default)]
+        credit_id: Option<String>,
     },
 }
 
@@ -107,7 +109,11 @@ impl Claim {
                 grant_id,
                 ..
             } => (account_key.clone(), grant_id.clone()),
-            Claim::Codex { account_key, .. } => (account_key.clone(), String::new()),
+            Claim::Codex {
+                account_key,
+                credit_id,
+                ..
+            } => (account_key.clone(), credit_id.clone().unwrap_or_default()),
         }
     }
 }
@@ -237,6 +243,7 @@ impl ResetCredits {
                 home_path,
                 launch_args,
                 environment,
+                credit_id,
             } => {
                 let launch = CodexAppServerLaunch {
                     binary_path: binary_path.clone(),
@@ -244,10 +251,11 @@ impl ResetCredits {
                     launch_args: launch_args.clone(),
                     environment: environment.clone(),
                 };
+                let credit_id = credit_id.clone();
                 self.coordinator
                     .redeem(
                         account_key,
-                        |key| consume_reset_credit(&self.codex, &launch, key),
+                        |key| consume_reset_credit(&self.codex, &launch, key, credit_id.clone()),
                         None,
                     )
                     .await
@@ -298,7 +306,7 @@ impl ResetCredits {
 
     /// Hands back only while nothing has been sent.
     async fn answer(self: Arc<Self>, payload: &Value) -> Result<Value, Failure> {
-        let unsupported = || hand_back_because(HandBack::Unsupported);
+        let unsupported = || hand_back_because(Deferred::Unsupported);
         let (instance_id, credit_id) = read_input(payload).ok_or_else(unsupported)?;
         let mut request = json!({ "instanceId": instance_id });
         if let Some(credit_id) = credit_id {
@@ -330,7 +338,7 @@ async fn outlive(
 /// Answers a client, whose scope the caller has checked.
 pub async fn consume_here(payload: &Value) -> Result<Value, Failure> {
     let host = HOST.get().cloned();
-    let host = host.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+    let host = host.ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
     host.answer(payload).await
 }
 

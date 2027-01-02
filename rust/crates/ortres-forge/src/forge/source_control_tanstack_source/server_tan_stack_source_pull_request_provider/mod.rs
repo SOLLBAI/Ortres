@@ -727,6 +727,7 @@ impl TanStackSourcePullRequestProvider {
             stack: None,
             head_sha: summary.head_sha,
             auto_merge_enabled: Some(summary.auto_merge_enabled),
+            merge_queue: None,
             auto_merge_method: summary.auto_merge_method,
         })
     }
@@ -843,12 +844,15 @@ impl TanStackSourcePullRequestProvider {
                 squash: may_merge,
                 rebase: false,
                 fast_forward: None,
+                merge_trains_enabled: None,
             },
             viewer_permissions: permissions,
             base_comparison: Some(base_comparison.to_owned()),
             behind_by: None,
             auto_merge_enabled: Some(summary.auto_merge_enabled),
+            merge_queue: None,
             auto_merge_method: summary.auto_merge_method,
+            unresolved_threads_block_merge: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,
         })

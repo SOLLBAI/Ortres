@@ -92,6 +92,7 @@ fn answer(folder: &Folder, host: &MetadataHost, payload: &Value) -> Result<Value
             contents,
             byte_length,
             truncated,
+            ..
         } => Ok(json!({
             "relativePath": relative_path,
             "contents": contents,

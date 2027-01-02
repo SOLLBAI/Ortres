@@ -1,7 +1,7 @@
 //! What the chat reads in a message: mentions, cards, hand-offs and who it is for
 //! (`teamChatMentions.ts`, `workspaceChat.ts`, `groupChat.ts`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
 use ortres_shared::branch_names::fold_latin_diacritics;
@@ -36,7 +36,7 @@ pub fn shown_text(stored: &str) -> &str {
 
 /// `isGroupVisibleMessage`: work stays in the session; the group sees the request and its answer.
 fn is_visible(message: &Value) -> bool {
-    if some_text(message, "visibility") == Some("session") {
+    if some_text(message, "visibility") == Some("session") && assignments(message).is_empty() {
         return false;
     }
     let request = some_text(message, "requestId");
@@ -46,10 +46,22 @@ fn is_visible(message: &Value) -> bool {
         || request == some_text(message, "id")
 }
 
+pub(super) fn assignments(message: &Value) -> &[Value] {
+    message["teamSendAssignments"]
+        .as_array()
+        .map_or(&[], Vec::as_slice)
+}
+
 /// The messages the chat shows, a manager's answer after the hand-offs it made in it.
 ///
 /// Each comes with its place in the log.
 pub fn shown_messages<'a>(messages: &[&'a Value]) -> Vec<(usize, &'a Value)> {
+    let grouped: HashSet<_> = messages
+        .iter()
+        .filter(|message| is_visible(message))
+        .flat_map(|message| assignments(message))
+        .filter_map(|assignment| some_text(assignment, "taskId"))
+        .collect();
     let mut shown: Vec<(usize, &Value)> = messages
         .iter()
         .copied()
@@ -58,7 +70,11 @@ pub fn shown_messages<'a>(messages: &[&'a Value]) -> Vec<(usize, &'a Value)> {
         .filter(|(_, message)| {
             text(message, "role") != "agent"
                 || text(message, "kind") == "task"
-                || !without_task_blocks(shown_text(text(message, "text"))).is_empty()
+                || !some_text(message, "handoffTaskId").is_some_and(|id| grouped.contains(id))
+                    && (!assignments(message).is_empty()
+                        || !without_task_blocks(shown_text(text(message, "text")))
+                            .trim()
+                            .is_empty())
         })
         .collect();
     let mut index = 0;
@@ -403,6 +419,30 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn grouped_sends_replace_only_their_own_handoffs() {
+        let messages = [
+            serde_json::json!({"id": "send", "role": "agent", "text": "",
+                "visibility": "session", "teamSendAssignments": [{"taskId": "task-one"}]}),
+            serde_json::json!({"id": "opening", "role": "agent", "text": "@Leo card #1",
+                "handoffTaskId": "task-one"}),
+            serde_json::json!({"id": "legacy", "role": "agent", "text": "@Leo card #2"}),
+            serde_json::json!({"id": "task-card", "role": "agent", "kind": "task",
+                "handoffTaskId": "task-one", "text": "Existing task card"}),
+        ];
+        let shown_ids = |messages: &[Value]| {
+            shown_messages(&messages.iter().collect::<Vec<_>>())
+                .into_iter()
+                .map(|(_, message)| text(message, "id").to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(shown_ids(&messages), ["send", "legacy", "task-card"]);
+        assert_eq!(
+            shown_ids(&messages[1..]),
+            ["opening", "legacy", "task-card"]
+        );
+    }
 
     fn team() -> [Value; 3] {
         [

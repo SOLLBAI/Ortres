@@ -4,6 +4,7 @@
 mod active_reorder;
 mod archive;
 mod auto_settle_set;
+mod group_set;
 mod interaction_mode_set;
 mod issue_link;
 mod issue_unlink;
@@ -29,6 +30,7 @@ mod unarchive;
 mod unpin;
 mod unsettle;
 mod unsnooze;
+mod workspace_move;
 
 use super::prelude::*;
 
@@ -78,12 +80,20 @@ impl Orchestrator {
                     .await
             }
             "thread.tag.set" => self.thread_tag_set(command, thread, events, effects).await,
+            "thread.group.set" => {
+                self.thread_group_set(command, thread, events, effects)
+                    .await
+            }
             "thread.mark-unread" => {
                 self.thread_mark_unread(command, thread, events, effects)
                     .await
             }
             "thread.metadata.update" => {
                 self.thread_metadata_update(command, thread, events, effects)
+                    .await
+            }
+            "thread.workspace.move" => {
+                self.thread_workspace_move(command, thread, events, effects)
                     .await
             }
             "thread.pull-request.link" => {

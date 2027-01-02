@@ -357,7 +357,7 @@ async fn run_post_checkout(
     };
     let hook = execute_git(git, &run).await.map_err(|error| match error {
         GitFailure::Error(error) => error,
-        GitFailure::HandBack => failed("Failed to spawn Git process."),
+        GitFailure::Deferred => failed("Failed to spawn Git process."),
     })?;
     if hook.exit_code == Some(0) {
         return Ok(());

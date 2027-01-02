@@ -49,7 +49,8 @@ fn port_of(text: &str) -> Option<u16> {
     (port > 0).then_some(port)
 }
 
-/// `allowsPreviewTunnel`; no managed policy applies without Node. Off where it cannot be told, as
+/// `allowsPreviewTunnel`; a policy that limits the tunnel keeps the server from
+/// starting. Off where it cannot be told, as
 /// the tunnel leads into this machine.
 async fn is_on(node: &NodeCalls) -> bool {
     let settings = node.call("orchestrationSettings", json!({}), SETTINGS_TIMEOUT);

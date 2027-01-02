@@ -35,18 +35,24 @@ const ARCHIVE_MIME_TYPES: [&str; 8] = [
     "application/x-compressed-tar",
 ];
 
-const OFFICE_MIME_TYPES: [(&str, &str); 9] = [
+const OFFICE_MIME_TYPES: [(&str, &str); 12] = [
     (
         "docx",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ),
+    ("docm", "application/vnd.ms-word.document.macroenabled.12"),
     (
         "xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ),
+    ("xlsm", "application/vnd.ms-excel.sheet.macroenabled.12"),
     (
         "pptx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    ),
+    (
+        "pptm",
+        "application/vnd.ms-powerpoint.presentation.macroenabled.12",
     ),
     ("odt", "application/vnd.oasis.opendocument.text"),
     ("ods", "application/vnd.oasis.opendocument.spreadsheet"),
@@ -258,8 +264,11 @@ mod tests {
     fn recognizes_office_assets_at_literal_paths() {
         for (name, kind) in [
             ("quarterly-report.DOCX", "docx"),
+            ("macro-report.docm", "docm"),
             ("finance#q4/operating-plan.xlsx", "xlsx"),
+            ("budget-macro.xlsm", "xlsm"),
             ("slides?review/quarterly-review.pptx", "pptx"),
+            ("deck-macro.pptm", "pptm"),
             ("notes.odt", "odt"),
             ("budget.ods", "ods"),
             ("deck.odp", "odp"),
@@ -292,7 +301,6 @@ mod tests {
             "report.docx#notes.txt",
             "report.xlsx?download=1",
             "slides%2Epptx",
-            "report.docm",
             "guide.epub?download=1",
             "analysis.ipynb#notes.txt",
             "report.odt.ts",

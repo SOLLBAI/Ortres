@@ -47,6 +47,29 @@ pub fn rail_header(
     hint: impl Into<SharedString>,
     theme: &Theme,
 ) -> Div {
+    let hint = rail_hint(hint, theme).into_any_element();
+    rail_header_over(icon, above, title, Some(hint), theme)
+}
+
+/// The line under the title of the rail.
+pub fn rail_hint(hint: impl Into<SharedString>, theme: &Theme) -> Div {
+    div()
+        .text_size(theme.typography.text_3xs)
+        .line_height(relative(1.625))
+        .text_color(theme.colors.muted_foreground)
+        .line_clamp(2)
+        .text_ellipsis()
+        .child(hint.into())
+}
+
+/// [`rail_header`] with an element of the page's own under the title.
+pub fn rail_header_over(
+    icon: AnyElement,
+    above: Option<&'static str>,
+    title: impl Into<SharedString>,
+    under: Option<AnyElement>,
+    theme: &Theme,
+) -> Div {
     let small = || {
         div()
             .text_size(theme.typography.text_3xs)
@@ -75,14 +98,7 @@ pub fn rail_header(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(title.into()),
                 )
-                .child(
-                    small()
-                        .mt(px(2.))
-                        .line_height(relative(1.625))
-                        .line_clamp(2)
-                        .text_ellipsis()
-                        .child(hint.into()),
-                ),
+                .children(under.map(|under| div().mt(px(2.)).child(under))),
         )
 }
 
@@ -164,18 +180,32 @@ pub fn header(
 
 /// The scrolling middle of the window, with its content at the width of a form.
 pub fn body(id: &'static str, content: impl IntoElement, window: &Window) -> Stateful<Div> {
+    form_body(
+        id,
+        content,
+        if is_narrow(window) { px(16.) } else { px(24.) },
+        px(672.),
+    )
+}
+
+pub(in crate::screens::agents) fn form_body(
+    id: &'static str,
+    content: impl IntoElement,
+    padding: Pixels,
+    width: Pixels,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .p(if is_narrow(window) { px(16.) } else { px(24.) })
+        .p(padding)
         .child(
             div()
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(div().w_full().max_w(px(672.)).min_w_0().child(content)),
+                .child(div().w_full().max_w(width).min_w_0().child(content)),
         )
 }
 

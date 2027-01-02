@@ -545,6 +545,8 @@ pub struct PiThreadState {
 pub struct PiThreadFields {
     pub provider_thread: Value,
     pub active_turn: Option<Arc<ActivePiTurn>>,
+    /// The turn Pi last settled; extension output after it still belongs to the session.
+    pub settled_turn: Option<Arc<ActivePiTurn>>,
     /// Files an extension moved this thread off (ctx.newSession); queued turns may still name them.
     pub superseded_session_files: HashSet<String>,
 }
@@ -555,6 +557,7 @@ impl PiThreadState {
             fields: Mutex::new(PiThreadFields {
                 provider_thread,
                 active_turn: None,
+                settled_turn: None,
                 superseded_session_files: HashSet::new(),
             }),
         })
@@ -583,6 +586,15 @@ impl PiThreadState {
     /// `state.activeTurn`.
     pub fn active_turn(&self) -> Option<Arc<ActivePiTurn>> {
         self.fields().active_turn.clone()
+    }
+
+    /// `state.activeTurn ?? state.settledTurn`: where extension output belongs.
+    pub fn extension_output_turn(&self) -> Option<Arc<ActivePiTurn>> {
+        let fields = self.fields();
+        fields
+            .active_turn
+            .clone()
+            .or_else(|| fields.settled_turn.clone())
     }
 
     /// `state.activeTurn === turn`.

@@ -205,6 +205,40 @@ async fn leaves_a_steer_alone_while_its_run_can_still_read_it() {
     assert_eq!(requeued(&world, &unread, captures).await.len(), 1);
 }
 
+#[tokio::test]
+async fn a_stop_tells_the_sending_agent_its_unread_steer_was_dropped() {
+    let world = working().await;
+    world.dispatch(&create("sender", json!({}))).await.unwrap();
+    let active = world.run("a", 1).await;
+    let sent = json!({
+        "createdBy": "agent",
+        "creationSource": "mcp",
+        "senderThreadId": "sender",
+    });
+    let steer = steers(&world, "steer", 1, sent, "steer").await;
+    world.stop_requested("a", &active).await;
+    world.end("a", "active", "interrupted").await;
+
+    let dropped = world.row("a", "turnItems", &steer["id"]).await;
+    assert_eq!(dropped["status"], "cancelled");
+    let projection = world.projection("sender").await;
+    let messages = list(&projection, "messages");
+    let notices: Vec<&Value> = messages
+        .iter()
+        .filter(|message| message["notification"]["summary"] == "Steer delivery not confirmed")
+        .collect();
+    assert_eq!(notices.len(), 1, "{messages:?}");
+    let notice = notices[0];
+    assert_eq!(notice["createdBy"], "agent");
+    assert_eq!(notice["creationSource"], "server");
+    assert!(
+        text(notice, "text")
+            .unwrap()
+            .contains("Your steer to thread a may not have been delivered")
+    );
+    assert!(text(notice, "text").unwrap().contains("Text of steer"));
+}
+
 /// It would otherwise run although the user stopped the thread.
 #[tokio::test]
 async fn a_stop_drops_an_unread_steer_and_says_so() {

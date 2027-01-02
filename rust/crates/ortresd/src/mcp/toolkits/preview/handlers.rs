@@ -123,7 +123,7 @@ impl From<PreviewAutomationError> for Refused {
 /// Why a call has no result.
 #[derive(Debug)]
 pub(super) enum Stop {
-    ToNode,
+    DeferredTool,
     Refused(Refused),
     /// Logged where it happened.
     Defect,
@@ -196,7 +196,7 @@ struct Preview<'a> {
 
 async fn run(call: ToolCall, tool: Tool) -> ToolOutcome {
     let Some(running) = call.host.threads() else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let broker = rpc::broker();
     let preview = Preview {
@@ -212,7 +212,7 @@ impl Preview<'_> {
     async fn answer(&self, tool: Tool, arguments: &Map<String, Value>) -> ToolOutcome {
         match self.call(tool, arguments).await {
             Ok(outcome) => outcome,
-            Err(Stop::ToNode) => ToolOutcome::ToNode,
+            Err(Stop::DeferredTool) => ToolOutcome::DeferredTool,
             Err(Stop::Defect) => ToolOutcome::Defect,
             Err(Stop::Refused(refused)) if matches!(tool, Tool::Snapshot) => {
                 snapshot::failure(&refused)
@@ -223,7 +223,7 @@ impl Preview<'_> {
 
     async fn call(&self, tool: Tool, arguments: &Map<String, Value>) -> Result<ToolOutcome, Stop> {
         // Node words the refusal of other arguments, or the server that runs without it.
-        let mut request = input::decode(tool, arguments).ok_or(Stop::ToNode)?;
+        let mut request = input::decode(tool, arguments).ok_or(Stop::DeferredTool)?;
         let scope = admit(tool.access(), self.scope, self.threads).await?;
         let then_target = request.then_target.take();
         let (result, icon) = self.invoke(scope, request).await?;

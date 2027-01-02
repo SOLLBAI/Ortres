@@ -44,30 +44,70 @@ pub struct CodexUsageHistoryRequest {
 }
 
 const QUERY: &str = "
-      SELECT json_extract(attempt.payload_json, '$.nativeThreadId') AS native_thread_id,
-        json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') AS native_turn_id,
-        (
-          SELECT json_extract(event.payload_json, '$.modelSelection')
-          FROM orchestration_events AS event
+      WITH matched AS MATERIALIZED (
+        SELECT
+          attempt.thread_id AS thread_id,
+          attempt.run_id AS run_id,
+          attempt.attempt_id AS attempt_id,
+          json_extract(attempt.payload_json, '$.nativeThreadId') AS native_thread_id,
+          json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') AS native_turn_id
+        FROM orchestration_v2_projection_provider_turns AS turn
+        LEFT JOIN orchestration_v2_projection_run_attempts AS attempt
+          ON attempt.attempt_id = turn.run_attempt_id
+          AND attempt.thread_id = turn.thread_id
+          AND attempt.provider_thread_id = turn.provider_thread_id
+        WHERE json_extract(turn.payload_json, '$.nativeTurnRef.driver') = 'codex'
+          AND json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') IN (
+            SELECT value FROM json_each(?1)
+          )
+      ),
+      matched_streams AS MATERIALIZED (
+        SELECT DISTINCT thread_id
+        FROM matched
+        WHERE thread_id IS NOT NULL
+      ),
+      first_running_selections AS MATERIALIZED (
+        SELECT
+          thread_id,
+          run_id,
+          attempt_id,
+          selection_json
+        FROM (
+          SELECT
+            event.stream_id AS thread_id,
+            json_extract(event.payload_json, '$.id') AS run_id,
+            json_extract(event.payload_json, '$.activeAttemptId') AS attempt_id,
+            json_extract(event.payload_json, '$.modelSelection') AS selection_json,
+            ROW_NUMBER() OVER (
+              PARTITION BY
+                event.stream_id,
+                json_extract(event.payload_json, '$.id'),
+                json_extract(event.payload_json, '$.activeAttemptId')
+              ORDER BY event.sequence ASC
+            ) AS rn
+          FROM matched_streams
+          -- Force matched_streams outer so SQLite seeks each matched thread stream via its index.
+          CROSS JOIN orchestration_events AS event
           WHERE event.aggregate_kind = 'thread'
+            AND event.stream_id = matched_streams.thread_id
             AND event.application_event_version = 2
-            AND event.stream_id = attempt.thread_id
             AND event.event_type = 'run.updated'
-            AND json_extract(event.payload_json, '$.id') = attempt.run_id
-            AND json_extract(event.payload_json, '$.activeAttemptId') = attempt.attempt_id
             AND json_extract(event.payload_json, '$.status') = 'running'
-          ORDER BY event.sequence
-          LIMIT 1
-        ) AS selection_json
-      FROM orchestration_v2_projection_provider_turns AS turn
-      LEFT JOIN orchestration_v2_projection_run_attempts AS attempt
-        ON attempt.attempt_id = turn.run_attempt_id
-        AND attempt.thread_id = turn.thread_id
-        AND attempt.provider_thread_id = turn.provider_thread_id
-      WHERE json_extract(turn.payload_json, '$.nativeTurnRef.driver') = 'codex'
-        AND json_extract(turn.payload_json, '$.nativeTurnRef.nativeId') IN (
-          SELECT value FROM json_each(?1)
+            AND json_extract(event.payload_json, '$.activeAttemptId') IN (
+              SELECT attempt_id FROM matched WHERE attempt_id IS NOT NULL
+            )
         )
+        WHERE rn = 1
+      )
+      SELECT
+        matched.native_thread_id,
+        matched.native_turn_id,
+        first_running_selections.selection_json
+      FROM matched
+      LEFT JOIN first_running_selections
+        ON first_running_selections.thread_id = matched.thread_id
+        AND first_running_selections.run_id = matched.run_id
+        AND first_running_selections.attempt_id = matched.attempt_id
     ";
 
 struct Row {
@@ -329,6 +369,11 @@ mod tests {
         run_attempt_id TEXT,
         payload_json TEXT NOT NULL
       );
+      CREATE INDEX idx_orch_events_stream_sequence
+        ON orchestration_events(aggregate_kind, stream_id, sequence);
+      CREATE INDEX idx_orchestration_events_agent_stream_sequence
+        ON orchestration_events(stream_id, sequence)
+        WHERE application_event_version = 2 AND aggregate_kind = 'thread';
     ";
 
     fn data_connection() -> Connection {
@@ -829,5 +874,57 @@ mod tests {
             );
         }
         assert_eq!(resolved.len(), 10);
+    }
+
+    #[test]
+    fn resolves_a_thread_with_many_turns_without_a_correlated_subquery() {
+        let connection = data_connection();
+        const TURNS: usize = 500;
+        let fast = selection(
+            "codex",
+            "m",
+            Some(json!([{ "id": "serviceTier", "value": "fast" }])),
+        );
+        for index in 0..TURNS {
+            let turn = format!("t-many-{index}");
+            let attempt = format!("att-many-{index}");
+            let run = format!("run-many-{index}");
+            add_attempt(
+                &connection,
+                &attempt,
+                "th-many",
+                "pt-many",
+                &run,
+                json!("s-many"),
+            );
+            add_turn(&connection, "th-many", "pt-many", &attempt, "codex", &turn);
+            add_event(
+                &connection,
+                "th-many",
+                &run,
+                &attempt,
+                "running",
+                Some(fast.clone()),
+            );
+        }
+        let params = encode_turn_ids(&["t-many-0".to_owned()]).unwrap();
+        let plan: Vec<String> = connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {QUERY}"))
+            .unwrap()
+            .query_map([params], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let plan = plan.join("\n");
+        assert!(!plan.contains("CORRELATED SCALAR SUBQUERY"), "{plan}");
+
+        let requests: Vec<CodexUsageHistoryRequest> = (0..TURNS)
+            .map(|index| request("s-many", &format!("t-many-{index}"), "m"))
+            .collect();
+        let resolved = make(connection).resolve(&requests).unwrap();
+        assert_eq!(resolved.len(), TURNS);
+        for request in &requests {
+            assert_eq!(resolved.get(request), Some(&UsageSpeed::Fast));
+        }
     }
 }

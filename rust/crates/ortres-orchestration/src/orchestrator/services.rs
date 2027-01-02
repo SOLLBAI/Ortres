@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use super::ids::OrchestratorIds;
 use crate::checkpoint_restore_safety::{self, RestoreSafetyStores};
+use crate::checkpoint_rollback_service::service::IsManagedWorktreePath;
 use crate::context_handoff_service::ContextHandoffServiceV2;
 use crate::event_sink::sql_context::SqlEventSink;
 use crate::event_sink::write_effect::WriteCause;
@@ -71,6 +72,7 @@ pub trait CheckpointRestoreSafety: Send + Sync {
         worktree_path: Option<&'a str>,
         scope_cwd: &'a str,
         repository_worktree_paths: &'a [String],
+        managed_worktree: bool,
     ) -> BoxFuture<'a, Result<bool, WriteCause>>;
 }
 
@@ -85,6 +87,7 @@ where
         worktree_path: Option<&'a str>,
         scope_cwd: &'a str,
         repository_worktree_paths: &'a [String],
+        managed_worktree: bool,
     ) -> BoxFuture<'a, Result<bool, WriteCause>> {
         Box::pin(async move {
             checkpoint_restore_safety::is_checkpoint_restore_isolated(
@@ -92,6 +95,7 @@ where
                 worktree_path,
                 scope_cwd,
                 repository_worktree_paths,
+                managed_worktree,
                 self,
             )
             .await
@@ -121,6 +125,8 @@ pub struct OrchestratorServices {
     /// `serverSettings.managedPolicy`, which is fixed for the server's life.
     pub managed_policy: Option<ManagedRuntimeCeiling>,
     pub task_folder_store: Arc<dyn TaskFolders>,
+    /// Whether a path is one T3 allocates under its worktrees directory.
+    pub is_managed_worktree_path: IsManagedWorktreePath,
     pub continuation_requests: ProviderContinuationRequests,
     pub output_schemas: Arc<dyn OutputSchemas>,
     pub change_request_hosts: Arc<dyn ChangeRequestHosts + Send + Sync>,

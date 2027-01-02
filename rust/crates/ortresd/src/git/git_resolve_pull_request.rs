@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::forge::source_control_core::server_source_control_rate_limit::interactively;
 use crate::list_refs::trim_ascii;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::nested_defect::defect;
 use crate::server_source_control_provider::{
     ChangeRequest, GetChangeRequestInput, SourceControlProviderError,
@@ -53,7 +53,7 @@ pub async fn unresolved_repository(vcs: &VcsDriverRegistry, cwd: &str) -> Result
         {
             Err(Failure::Fail(error_defect(error.tag(), &error.message())))
         }
-        Err(_) => Err(hand_back_because(HandBack::NoGit)),
+        Err(_) => Err(hand_back_because(Deferred::NoGit)),
     }
 }
 
@@ -80,7 +80,7 @@ pub(crate) fn to_resolved_pull_request(pull_request: &ChangeRequest) -> Value {
 pub(crate) fn provider_failure(error: SourceControlProviderError) -> Failure {
     let cause = error.cause.clone().map(Value::String);
     let Ok(mut told) = serde_json::to_value(&error) else {
-        return hand_back_because(HandBack::Unsupported);
+        return hand_back_because(Deferred::Unsupported);
     };
     told["_tag"] = json!(error.tag());
     if let Some(cause) = cause {

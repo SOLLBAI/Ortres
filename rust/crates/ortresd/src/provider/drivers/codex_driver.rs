@@ -466,10 +466,14 @@ pub async fn consume_reset_credit(
     services: &CodexProviderServices,
     launch: &CodexAppServerLaunch,
     idempotency_key: String,
+    credit_id: Option<String>,
 ) -> Result<ProviderConsumeResetCreditOutcome, String> {
     let consume = async {
         let (session, _) = with_codex_app_server_client(services, launch, &current_dir()).await?;
-        let payload = json!({ "idempotencyKey": idempotency_key });
+        let mut payload = json!({ "idempotencyKey": idempotency_key });
+        if let Some(credit_id) = credit_id {
+            payload["creditId"] = json!(credit_id);
+        }
         let response = session
             .client
             .request("account/rateLimitResetCredit/consume", Some(&payload))
@@ -740,8 +744,8 @@ pub async fn create_codex_instance(
     let reset_credit = ResetCredit {
         claim: {
             let (launch, account_key) = (Arc::clone(&launch), account_key.clone());
-            Arc::new(move |_| {
-                let claim = json!({
+            Arc::new(move |credit_id| {
+                let mut claim = json!({
                     "driver": DRIVER_KIND,
                     "accountKey": account_key,
                     "binaryPath": launch.binary_path,
@@ -749,6 +753,9 @@ pub async fn create_codex_instance(
                     "launchArgs": launch.launch_args,
                     "environment": launch.environment,
                 });
+                if let Some(credit_id) = credit_id.filter(|id| !id.trim().is_empty()) {
+                    claim["creditId"] = json!(credit_id.trim());
+                }
                 std::future::ready(claim).boxed()
             })
         },
@@ -776,7 +783,7 @@ pub async fn create_codex_instance(
         let (confirm, codex) = (Arc::clone(&reset_credit.confirm), env.codex.clone());
         let coordinator = Arc::clone(&env.reset_credits);
         let failure = failure.clone();
-        move |_: Option<String>| {
+        move |credit_id: Option<String>| {
             let (confirm, codex) = (Arc::clone(&confirm), codex.clone());
             let (coordinator, launch) = (Arc::clone(&coordinator), Arc::clone(&launch));
             let (failure, account_key) = (failure.clone(), account_key.clone());
@@ -784,7 +791,7 @@ pub async fn create_codex_instance(
                 let outcome = coordinator
                     .redeem(
                         &account_key,
-                        |key| consume_reset_credit(&codex, &launch, key),
+                        |key| consume_reset_credit(&codex, &launch, key, credit_id.clone()),
                         None,
                     )
                     .await

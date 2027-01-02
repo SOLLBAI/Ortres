@@ -35,6 +35,7 @@ use crate::mcp::mcp_invocation_context::{
 use crate::peer::peer_client_pairing::{
     IssueClientPairingError, LinkPairing, PeerClientPairingIssuer, PeerLinkClientPairingRequest,
 };
+use crate::policy::managed_policy;
 use crate::request_url::request_url;
 
 const RESOURCE: &str = "/.well-known/oauth-protected-resource";
@@ -176,6 +177,8 @@ struct ApprovalDetails<'a> {
     csrf_token: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     one_click_access: Option<Vec<AuthMcpClientAccess>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runtime_mode_ceiling: Option<Value>,
 }
 
 fn refused(status: StatusCode, body: &impl Serialize) -> Box<Reply> {
@@ -585,6 +588,8 @@ impl AuthRoutes {
                 offered.retain(|access| approver.may_grant(*access));
                 offered
             }),
+            runtime_mode_ceiling: managed_policy::in_force()
+                .and_then(|policy| managed_policy::approval_ceiling(policy)),
         };
         Ok(Reply::json(StatusCode::OK, &details))
     }
@@ -630,7 +635,7 @@ impl AuthRoutes {
         let issuer = PeerClientPairingIssuer {
             auth: self.auth.clone(),
             enabled: Arc::new(move || std::future::ready(is_enabled).boxed()),
-            max_runtime_mode: None,
+            max_runtime_mode: crate::policy::managed_policy::ceiling(),
         };
         let issued = issuer.issue(&caller, request).await;
         let issued = issued.map_err(|error| match error {

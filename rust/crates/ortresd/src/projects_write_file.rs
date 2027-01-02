@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use ortres_fs::metadata::{is_within_root, namespaced_path};
-use ortres_fs::read_file::{is_plain_root, node_realpath, root_length, separator};
+use ortres_fs::read_file::{content_hash, is_plain_root, node_realpath, root_length, separator};
 use serde_json::{Value, json};
 
 use crate::methods::is_untrimmed;
@@ -31,6 +31,7 @@ pub fn is_valid_input(payload: &Value) -> bool {
         && text("relativePath")
             .is_some_and(|path| !path.is_empty() && path.encode_utf16().count() <= PATH_MAX_LENGTH)
         && text("contents").is_some()
+        && payload.get("expectedHash").is_none_or(Value::is_string)
 }
 
 /// NTFS reaches `.git` through trailing dots and spaces, stream suffixes and `GIT~1`.
@@ -211,6 +212,7 @@ pub struct Written {
 pub enum WriteFailure {
     OutsideWorkspace,
     ResolvesOutsideWorkspace,
+    Stale,
     Operation(&'static str),
 }
 
@@ -252,6 +254,18 @@ pub fn write(payload: &Value) -> Result<Written, WriteFailure> {
         _ => return Err(failed("write-file")),
     };
     let created = existing.is_none();
+    if let Some(expected) = payload.get("expectedHash").and_then(Value::as_str) {
+        let current = (!created)
+            .then(|| std::fs::read_to_string(&file_path).ok())
+            .flatten()
+            .map(|text| {
+                let text = text.strip_prefix(UTF8_BOM).unwrap_or(&text);
+                content_hash(text)
+            });
+        if current.as_deref() != Some(expected) {
+            return Err(WriteFailure::Stale);
+        }
+    }
     // `readFile` decodes the BOM away, so an editor save would otherwise drop it from the file.
     let keeps_bom = !created && !contents.starts_with(UTF8_BOM) && starts_with_utf8_bom(&file_path);
     let mut bytes = Vec::with_capacity(contents.len() + UTF8_BOM.len());
@@ -358,6 +372,7 @@ mod tests {
             let failure = |failure| match failure {
                 WriteFailure::OutsideWorkspace => "workspace_path_outside_root",
                 WriteFailure::ResolvesOutsideWorkspace => "resolved_path_outside_root",
+                WriteFailure::Stale => "stale_file",
                 WriteFailure::Operation(_) => "operation_failed",
             };
             let expected = expected.ok_or(case["exit"]["err"]["failure"].as_str().unwrap_or(""));
@@ -548,6 +563,21 @@ mod tests {
             node.answer(id, ortres_protocol::Exit::Success(Value::Null));
         };
         tokio::join!(refresh_entries(&node, "/work"), answered);
+    }
+
+    #[test]
+    fn refuses_a_write_when_the_file_changed_since_it_was_read() {
+        let (_dir, root) = workspace(&[("a.txt", "old\n")]);
+        let stale = json!({
+            "cwd": root, "relativePath": "a.txt", "contents": "mine\n",
+            "expectedHash": "not-the-current-hash"
+        });
+        assert_eq!(super::write(&stale), Err(WriteFailure::Stale));
+        let fresh = json!({
+            "cwd": root, "relativePath": "a.txt", "contents": "mine\n",
+            "expectedHash": content_hash("old\n")
+        });
+        assert!(super::write(&fresh).is_ok());
     }
 
     #[test]

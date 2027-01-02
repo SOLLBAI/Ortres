@@ -493,8 +493,12 @@ fn write_text(document: &[u8], extension: &str, out: &mut Output) -> Result<(), 
         entities: entities.as_ref(),
         skipped: Vec::new(),
         noted: 0,
+        truncated: false,
     };
     write(&mut package, out)?;
+    if package.truncated {
+        return Err(Stop::Truncated);
+    }
     package.skipped.iter().try_for_each(|part| out.push(part))
 }
 

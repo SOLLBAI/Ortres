@@ -25,9 +25,12 @@ use super::{GitLabDiffCommitError, GitLabDiffCursorError, GitLabDiffFileContents
 use crate::forge::source_control_gitlab::server_git_lab_cli::git_lab_cli::{
     ExecuteInput, encode_uri_component,
 };
+use crate::forge::source_control_gitlab::server_git_lab_cli::{
+    GitLabCliError, VcsError, is_vcs_process_exit_error,
+};
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json::GitLabMergeRequestDetail;
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json::git_lab_merge_request_list_batch::{
-    decode_label_name_json, decode_merge_request_detail_json,
+    decode_label_name_json, decode_merge_blocker_json, decode_merge_request_detail_json,
     decode_project_merge_capabilities_json,
 };
 use crate::forge::source_control_gitlab::server_git_lab_merge_request_json::git_lab_revert_target::{
@@ -115,6 +118,7 @@ pub struct ActionInput<'a> {
     pub target: MergeRequestInput<'a>,
     pub action: PullRequestAction,
     pub merge_method: Option<PullRequestMergeMethod>,
+    pub merge_trains_enabled: bool,
     pub expected_head_sha: Option<&'a str>,
     pub remove_agent_credits_on_merge: bool,
 }
@@ -749,8 +753,131 @@ impl GitLabPullRequestCli {
             .await
     }
 
+    /// GitLab answers a merge its rules block with a bare 405, so the merge request says which
+    /// rule blocked it.
+    async fn explain_merge_refusal(
+        &self,
+        target: MergeRequestInput<'_>,
+        error: GitLabPullRequestCliError,
+    ) -> GitLabPullRequestCliError {
+        let exited = match &error {
+            GitLabPullRequestCliError::Cli(GitLabCliError::Command(command)) => command
+                .context
+                .cause
+                .as_deref()
+                .and_then(|cause| serde_json::from_str::<VcsError>(cause).ok())
+                .is_some_and(|cause| is_vcs_process_exit_error(&cause)),
+            _ => false,
+        };
+        // Without an exit, such as after a timeout, GitLab may not have refused anything.
+        if !exited {
+            return error;
+        }
+        let blocker = self
+            .api(ApiInput {
+                cwd: target.cwd,
+                host: target.host,
+                path: format!(
+                    "projects/{}/merge_requests/{}",
+                    project_path(target.repository),
+                    target.number
+                ),
+                ..Default::default()
+            })
+            .await
+            .ok()
+            .and_then(|result| {
+                decode_merge_blocker_json(js_trim(&result.stdout))
+                    .ok()
+                    .flatten()
+            });
+        match blocker {
+            Some(reason) => GitLabMutationRefusedError {
+                cwd: target.cwd.to_string(),
+                operation: "runMergeRequestAction".to_string(),
+                reasons: vec![reason],
+            }
+            .into(),
+            None => error,
+        }
+    }
+
     /// Returns the merge request GitLab answers a `disable-auto-merge` with, when it reads; the
     /// TypeScript returns it without its line and file counts.
+    /// The car this merge request occupies in the active merge train for its target branch.
+    pub async fn get_merge_train_entry(
+        &self,
+        input: MergeRequestInput<'_>,
+        target_branch: &str,
+    ) -> Result<Option<Value>, GitLabPullRequestCliError> {
+        let base_path = format!(
+            "projects/{}/merge_trains/{}",
+            project_path(input.repository),
+            encode_uri_component(target_branch)
+        );
+        let mut offset = 0usize;
+        for page in 1..=super::git_lab_unknown_label_error::CONVERSATION_PAGES {
+            let params = query(&[
+                ("scope", "active".to_owned()),
+                ("sort", "asc".to_owned()),
+                ("per_page", MAX_PAGE_SIZE.to_string()),
+                ("page", page.to_string()),
+            ]);
+            let result = self
+                .api(ApiInput {
+                    cwd: input.cwd,
+                    host: input.host,
+                    path: format!("{base_path}?{params}"),
+                    ..Default::default()
+                })
+                .await?;
+            let cars: Vec<Value> = serde_json::from_str(js_trim(&result.stdout))
+                .map_err(|_| read_error(input.cwd, "getMergeTrainEntry", "invalid JSON"))?;
+            let raw_count = cars.len();
+            for (index, car) in cars.iter().enumerate() {
+                if car["merge_request"]["iid"].as_i64() != Some(input.number) {
+                    continue;
+                }
+                let status = car["status"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .trim()
+                    .to_ascii_lowercase();
+                if status == "merged" || status == "skip_merged" {
+                    return Ok(None);
+                }
+                let state = if status == "merging" {
+                    Some("locked")
+                } else if status == "idle" || status == "stale" {
+                    Some("queued")
+                } else if status == "fresh" {
+                    let pipeline = car["pipeline"]["status"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .trim()
+                        .to_ascii_lowercase();
+                    if pipeline == "success" {
+                        Some("mergeable")
+                    } else if matches!(pipeline.as_str(), "failed" | "canceled" | "canceling") {
+                        Some("unmergeable")
+                    } else {
+                        Some("queued")
+                    }
+                } else {
+                    None
+                };
+                return Ok(
+                    state.map(|state| json!({ "state": state, "position": offset + index + 1 }))
+                );
+            }
+            if raw_count < MAX_PAGE_SIZE {
+                return Ok(None);
+            }
+            offset += raw_count;
+        }
+        Ok(None)
+    }
+
     pub async fn run_merge_request_action(
         &self,
         input: ActionInput<'_>,
@@ -806,13 +933,16 @@ impl GitLabPullRequestCli {
                 ..Default::default()
             })
         };
-        let mut args: Vec<String> = action_args(input.action, input.merge_method)
-            .ok_or_else(|| {
-                refused("GitLab merge request action approve-workflows is unsupported".to_string())
-            })?
-            .into_iter()
-            .map(str::to_string)
-            .collect();
+        let mut args: Vec<String> =
+            action_args(input.action, input.merge_method, input.merge_trains_enabled)
+                .ok_or_else(|| {
+                    refused(
+                        "GitLab merge request action approve-workflows is unsupported".to_string(),
+                    )
+                })?
+                .into_iter()
+                .map(str::to_string)
+                .collect();
         if matches!(
             input.action,
             PullRequestAction::Merge | PullRequestAction::EnableAutoMerge
@@ -841,7 +971,12 @@ impl GitLabPullRequestCli {
                     .await?;
             }
         }
-        execute_mr(args).await?;
+        if let Err(error) = execute_mr(args).await {
+            if input.action == PullRequestAction::Merge {
+                return Err(self.explain_merge_refusal(target, error).await);
+            }
+            return Err(error);
+        }
         Ok(None)
     }
 

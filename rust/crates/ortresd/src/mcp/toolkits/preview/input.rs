@@ -283,9 +283,14 @@ fn act(arguments: &Map<String, Value>) -> Option<(Operation, Map<String, Value>)
     if !only(arguments, ACT) {
         return None;
     }
+    let action = arguments.get("action")?.as_str()?;
+    // The flat schema offers modifiers to every action; decoding would silently drop them.
+    if action != "press" && arguments.contains_key("modifiers") {
+        return None;
+    }
     let targets = count(arguments, &["selector", "locator"]);
     let has = |name: &str| arguments.contains_key(name);
-    let (operation, fields, valid) = match arguments.get("action")?.as_str()? {
+    let (operation, fields, valid) = match action {
         "click" => (Operation::Click, CLICK, has_one_pointer_target(arguments)),
         "hover" => (Operation::Hover, HOVER, has_one_pointer_target(arguments)),
         "type" => (Operation::Type, TYPE, has("text") && targets <= 1),
@@ -414,6 +419,9 @@ const NOT_BOTH: &str = "Provide at most one of selector or locator.";
 
 /// Why the filters of `previewAutomation.ts` refuse fields that each fit their own schema.
 fn mismatch(kind: &str, input: &Map<String, Value>) -> Option<String> {
+    if kind != "press" && input.contains_key("modifiers") && !kind.starts_with("preview_") {
+        return Some(format!("{kind} does not take modifiers; only press does."));
+    }
     let targets = count(input, &["selector", "locator"]);
     let wrong = match kind {
         "preview_open" => (input.contains_key("tabId")
@@ -554,6 +562,27 @@ mod tests {
         ] {
             assert!(decoded(Tool::Act, &taken).is_some(), "{taken}");
         }
+    }
+
+    #[test]
+    fn modifiers_are_refused_on_actions_other_than_press() {
+        let click = json!({
+            "action": "click", "locator": "a", "modifiers": ["Control"],
+        });
+        assert!(decoded(Tool::Act, &click).is_none());
+        let said = match refusal("preview_act", click.as_object().unwrap()) {
+            Some(Refusal::Action(said) | Refusal::Arguments(said)) => said,
+            None => panic!("modifiers on click is taken"),
+        };
+        assert_eq!(said, "click does not take modifiers; only press does.");
+        assert!(decoded(Tool::Act, &json!({ "action": "click", "locator": "a" })).is_some());
+        assert!(
+            decoded(
+                Tool::Act,
+                &json!({ "action": "press", "key": "a", "modifiers": ["Control"] })
+            )
+            .is_some()
+        );
     }
 
     #[test]

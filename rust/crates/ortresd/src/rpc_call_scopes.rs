@@ -63,6 +63,7 @@ const COMMAND_TYPES: &[&str] = &[
     "thread.created.record",
     "thread.delete",
     "thread.fork",
+    "thread.group.set",
     "thread.guest-message.dismiss",
     "thread.guest-share.close",
     "thread.interaction-mode.set",

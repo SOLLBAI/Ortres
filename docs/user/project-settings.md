@@ -198,6 +198,8 @@ resolve in one order: a project override, then the environment setting, then `t3
 built-in default. Leave a setting on **Inherit** to let the next tier decide.
 Browser access changes apply when an agent session next starts.
 
+A project folder that sits inside another repository without being tracked by it cannot start a worktree; Ortres names the parent repository's root instead of checking out the whole parent tree. Add the repository root as the project, or run `git init` in the folder and create an initial commit.
+
 New worktrees initialize git submodules recursively. If that step is slow because the repository
 declares many nested submodules, set **Submodules** in **Settings → Worktrees** under Advanced (with the project
 selected to override it there) to **Top level only** to stop at the ones the repository declares
@@ -262,6 +264,15 @@ ignored files to be deleted. Branches and thread history stay; starting another 
 Merge cleanup requires a merged pull request whose commits are included in the remote default
 branch. A squash or rebase merge on GitHub also counts when the pull request targeted the default
 branch and the worktree is still at the pull request's last commit.
+
+When a worktree is due but stays for its local changes, cleanup still deletes what can be
+reinstalled or rebuilt: Git-ignored `node_modules` folders, and Git-ignored folders that the tool
+that made them tagged as a cache with `CACHEDIR.TAG` (such as Cargo's `target`). Every other file
+stays, including `.env`. With **Any local files**, only `node_modules` goes. An ignore rule must
+name the folder itself: a rule for its contents, such as `node_modules/*`, does not count. Folders
+that contain a Git repository stay, and so do installs that would free under 50 MB, such as pnpm
+packages that share disk space with the pnpm store. The thread shows a notice. Your setup script
+does not run again, so reinstall before you continue.
 
 Enable **Delete worktrees with deleted threads** to remove safe worktrees after their last
 thread is deleted, including archived threads and worktrees left by earlier deletions. The

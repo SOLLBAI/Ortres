@@ -5,10 +5,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::IconName;
+use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::{ACCESS_READ, Access, client_name, copy};
+use crate::app::local_server::{Exposure, magic_dns_name};
+use crate::app::own_server;
 use crate::data::{ACCESS_WRITE, Data, DataError};
 use crate::live::commands::{Question, ask, now_ms, reason};
 use crate::live::{self, Live};
@@ -21,7 +24,14 @@ use crate::ui::{
     SettingsPageContainer, SettingsRow, SettingsSection,
 };
 
+#[path = "network.rs"]
+mod network;
+#[cfg(test)]
+pub(super) use network::{port_of, remote_denial};
+
 const TIMEOUT: Duration = Duration::from_secs(30);
+const LOOKS: u32 = 5;
+const LOOK_AGAIN: Duration = Duration::from_secs(3);
 
 /// One request to a route of the server. The answer keeps a failure's text, never a body.
 async fn post(
@@ -43,6 +53,14 @@ enum Open {
     },
     /// The value of the pairing link with this id.
     Show(String),
+    /// Whether to let other devices in, before the restart that does it.
+    Network(bool),
+    /// The HTTPS port to set Tailscale Serve up with; the subscription redraws as it is typed.
+    ServeOn {
+        input: Entity<InputState>,
+        _typed: Subscription,
+    },
+    ServeOff,
 }
 
 pub struct AccessScreen {
@@ -55,6 +73,15 @@ pub struct AccessScreen {
     codes: HashMap<String, String>,
     open: Option<Open>,
     copied: bool,
+    /// The address list is open.
+    expanded: bool,
+    /// The server's `directEndpoints`, asked again for this page.
+    direct: Option<Value>,
+    /// The name Tailscale gives this machine.
+    dns_name: Option<String>,
+    /// The server the two above were asked of.
+    looked: Option<(String, Exposure)>,
+    looking: Option<Task<()>>,
     form: Form,
     notice: Option<Notice>,
     _live: Subscription,
@@ -70,14 +97,21 @@ impl AccessScreen {
             codes: HashMap::new(),
             open: None,
             copied: false,
+            expanded: false,
+            direct: None,
+            dns_name: None,
+            looked: None,
+            looking: None,
             form: Form::default(),
             notice: None,
             _live: cx.observe_global::<Live>(|this, cx| {
                 this.follow(cx);
+                this.look(cx);
                 cx.notify();
             }),
         };
         screen.follow(cx);
+        screen.look(cx);
         screen
     }
 
@@ -118,6 +152,65 @@ impl AccessScreen {
             },
         );
         self.stream.start(stream, cx);
+    }
+
+    /// Asks how other devices reach this machine, once for each server the app starts.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let seen = ready_config(cx)
+            .and(own_server::exposure(cx))
+            .zip(Live::get(cx).and_then(Live::web_base_url))
+            .map(|(exposure, address)| (address.to_owned(), exposure));
+        if seen == self.looked {
+            return;
+        }
+        self.looked.clone_from(&seen);
+        self.direct = None;
+        self.looking = None;
+        let Some((_, exposure)) = seen else {
+            return;
+        };
+        // Looking for Tailscale can make the system ask for access, so only for a server that
+        // others are to reach.
+        if !exposure.network && !exposure.serve {
+            self.dns_name = None;
+            return;
+        }
+        self.looking = Some(cx.spawn(async move |this, cx| {
+            let name = cx.background_executor().spawn(async { magic_dns_name() });
+            let name = name.await;
+            let named = this.update(cx, |this, cx| {
+                this.dns_name = name;
+                cx.notify();
+            });
+            if named.is_err() {
+                return;
+            }
+            // Serve is set up after the server is ready, so its address takes a moment.
+            for _ in 0..LOOKS {
+                let asked = this.update(cx, |_, cx| {
+                    live::call(cx, "server.getConfig", json!({}), |this, answer, cx| {
+                        if let Ok(config) = answer {
+                            this.direct = Some(config["directEndpoints"].clone());
+                            cx.notify();
+                        }
+                    });
+                });
+                if asked.is_err() || !exposure.serve {
+                    return;
+                }
+                cx.background_executor().timer(LOOK_AGAIN).await;
+                let served = this.update(cx, |this, cx| {
+                    this.reach(cx).is_some_and(|reach| {
+                        reach.endpoints.iter().any(|it| {
+                            it.kind == super::endpoints::Kind::TailscaleHttps && it.available
+                        })
+                    })
+                });
+                if served.unwrap_or(true) {
+                    return;
+                }
+            }
+        }));
     }
 
     fn can_write(&self, cx: &App) -> bool {
@@ -193,7 +286,7 @@ impl AccessScreen {
         }
     }
 
-    fn this_machine(&self, cx: &App) -> SettingsSection {
+    fn this_machine(&self, cx: &mut Context<Self>) -> SettingsSection {
         let machine = self.machine(cx);
         let title = text(&machine, "label").unwrap_or(copy::THIS_MACHINE);
         let address = Live::get(cx).and_then(Live::web_base_url);
@@ -202,9 +295,10 @@ impl AccessScreen {
             .into_iter()
             .flatten()
             .collect();
-        SettingsSection::new("access-machine", title.to_owned()).child(
+        let section = SettingsSection::new("access-machine", title.to_owned()).child(
             SettingsRow::new("access-version", copy::VERSION).description(version.join(" · ")),
-        )
+        );
+        self.exposure_rows(section, cx)
     }
 
     fn create(&mut self, cx: &mut Context<Self>) {
@@ -296,8 +390,14 @@ impl AccessScreen {
 
     /// The address to send for a link made here; none when only this computer could open it.
     fn link_of(&self, id: &str, cx: &App) -> Option<String> {
-        let address = Live::get(cx).and_then(Live::web_base_url)?;
         let code = self.codes.get(id)?;
+        if let Some(reach) = self.reach(cx)
+            && (reach.exposure.network || reach.exposure.serve)
+        {
+            let address = reach.default?.url;
+            return (!super::is_loopback(&address)).then(|| super::pairing_url(&address, code));
+        }
+        let address = Live::get(cx).and_then(Live::web_base_url)?;
         (!super::is_loopback(address)).then(|| super::pairing_url(address, code))
     }
 
@@ -514,6 +614,12 @@ impl AccessScreen {
             }))
     }
 
+    /// Closes the question or the dialog without doing what it asks.
+    pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.open = None;
+        cx.notify();
+    }
+
     fn dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Dialog> {
         let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
             if !*open {
@@ -526,15 +632,81 @@ impl AccessScreen {
                 .label(label)
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Sm)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.open = None;
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss(cx)))
         };
         let mut body = div().px_6().pb_4().flex().flex_col().gap_3().text_sm();
         let mut footer = div().flex().justify_end().gap_2();
         let (title, description) = match &self.open {
             None => return None,
+            Some(Open::ServeOn { input, .. }) => {
+                let input = input.clone();
+                let port = network::port_of(&input.read(cx).value());
+                let url = self.dns_name.as_deref().zip(port);
+                let url = url.map_or_else(
+                    || copy::PENDING_ENDPOINT.to_owned(),
+                    |(name, port)| super::endpoints::https_url(name, port),
+                );
+                body = body.child(copy::INTERRUPTS).child(copy::HTTPS_PORT).child(
+                    InputField::new("access-serve-port", input)
+                        .size(InputSize::Sm)
+                        .aria_label(copy::HTTPS_PORT),
+                );
+                if port.is_none() {
+                    body = body.child(div().text_xs().child(copy::INVALID_PORT));
+                }
+                body = body.child(copy::HTTPS_ENDPOINT).child(url);
+                let confirm = Button::new("access-dialog-serve")
+                    .label(copy::ENABLE)
+                    .size(ButtonSize::Sm)
+                    .disabled(port.is_none())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_up_serve(cx)));
+                footer = footer.child(dismiss(copy::CANCEL, cx)).child(confirm);
+                (
+                    copy::SET_UP_SERVE_TITLE,
+                    Some(copy::SET_UP_SERVE_DESCRIPTION),
+                )
+            }
+            Some(Open::ServeOff) => {
+                body = body.child(copy::INTERRUPTS);
+                let confirm = Button::new("access-dialog-serve-off")
+                    .label(copy::RESTART_AND_DISABLE)
+                    .variant(ButtonVariant::Destructive)
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.disable_serve(cx)));
+                footer = footer.child(dismiss(copy::CANCEL, cx)).child(confirm);
+                (
+                    copy::DISABLE_SERVE_TITLE,
+                    Some(copy::DISABLE_SERVE_DESCRIPTION),
+                )
+            }
+            Some(Open::Network(on)) => {
+                let on = *on;
+                let (title, description, confirm, variant) = if on {
+                    (
+                        copy::ENABLE_NETWORK_TITLE,
+                        copy::ENABLE_NETWORK_DESCRIPTION,
+                        copy::RESTART_AND_ENABLE,
+                        ButtonVariant::Default,
+                    )
+                } else {
+                    (
+                        copy::DISABLE_NETWORK_TITLE,
+                        copy::DISABLE_NETWORK_DESCRIPTION,
+                        copy::RESTART_AND_DISABLE,
+                        ButtonVariant::Default,
+                    )
+                };
+                body = body.child(copy::INTERRUPTS);
+                let confirm = Button::new("access-dialog-restart")
+                    .label(confirm)
+                    .variant(variant)
+                    .size(ButtonSize::Sm)
+                    .on_click(
+                        cx.listener(move |this, _: &ClickEvent, _, cx| this.choose_network(on, cx)),
+                    );
+                footer = footer.child(dismiss(copy::CANCEL, cx)).child(confirm);
+                (title, Some(description))
+            }
             Some(Open::Create {
                 read_only,
                 creating,
@@ -636,6 +808,12 @@ impl Render for AccessScreen {
                 this.notice = None;
                 cx.notify();
             })));
+        }
+        if let Some(refused) = Self::refused(cx) {
+            page = page.child(refused.alert(|_, _, cx| {
+                own_server::clear_refusal(cx);
+                cx.refresh_windows();
+            }));
         }
         let state = ServerState::read(cx);
         if let Some(blocked) = state.notice().filter(|_| self.recorded.is_none()) {

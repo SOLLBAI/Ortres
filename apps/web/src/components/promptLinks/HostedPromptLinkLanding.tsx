@@ -87,7 +87,7 @@ function summarize(
         repository
           ? resolve(
               msg("Repository {repository}", {
-                repository: `${repository.owner}/${repository.name}`,
+                repository: `${repository.host}/${repository.path}`,
               }),
             )
           : resolve(msg("No project")),

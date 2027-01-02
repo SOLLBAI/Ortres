@@ -58,6 +58,10 @@ export const AgentResult = Schema.Struct({
   reply: Schema.String,
   /** What the agent submitted against the output schema, when it did. */
   output: Schema.optional(Schema.Json),
+  /** The turn failed because the provider usage limit was reached. */
+  usageLimited: Schema.optional(Schema.Boolean),
+  /** When the provider says the limit resets. */
+  resetAt: Schema.optional(Schema.String),
 });
 export type AgentResult = typeof AgentResult.Type;
 

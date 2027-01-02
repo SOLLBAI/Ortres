@@ -69,6 +69,15 @@ fn the_menu_offers_what_the_state_allows() {
     );
     // In a stack the layers merge together.
     assert!(!offers(&detail, None, false).merge_now);
+    // Unresolved threads block an immediate merge, but auto-merge can still be armed.
+    let blocked = Detail {
+        unresolved_threads_block_merge: Some(true),
+        ..recorded_detail()
+    };
+    let blocked_offers = offers(&blocked, Some(Primary::Merge), true);
+    assert!(!blocked_offers.merge_now);
+    assert!(!blocked_offers.merge_methods);
+    assert!(blocked_offers.enable_auto_merge);
     let merged = Detail {
         state: "merged".to_owned(),
         ..recorded_detail()

@@ -672,6 +672,25 @@ fn says_where_a_credential_comes_from_when_there_is_none() {
         },
     );
     let failure = super::super::git_hub_failure::from_api_error(missing, "unused");
+    let enterprise = super::super::git_hub_failure::from_api_error(
+        crate::forge::source_control_github::server_git_hub_request_policy::GitHubApiError::CredentialUnavailable(
+            crate::forge::source_control_github::server_git_hub_credentials::GitHubCredentialUnavailableError::GitHubCliMissingError {
+                host: "github.example.com".to_owned(),
+            },
+        ),
+        "unused",
+    );
+    assert!(
+        enterprise
+            .detail
+            .contains("GH_ENTERPRISE_TOKEN and GH_HOST")
+    );
+    assert!(
+        enterprise
+            .detail
+            .contains("gh auth login --hostname github.example.com")
+    );
+    assert!(!enterprise.detail.contains("set GH_TOKEN"));
     assert_eq!(
         failure.detail,
         "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI and run `gh auth login`."

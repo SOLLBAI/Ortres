@@ -1,6 +1,6 @@
 //! `make`: the runtime over one folder of definition files.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -100,6 +100,8 @@ struct Inner<D> {
     retrying: AtomicBool,
     closed: AtomicBool,
     tasks: Mutex<Vec<AbortHandle>>,
+    /// Files that could not be read when last listed, and the directory if it could not be at start.
+    unread: Mutex<HashSet<String>>,
 }
 
 impl<D> Drop for Inner<D> {
@@ -157,6 +159,17 @@ fn refusal(problems: Vec<WorkflowDefinitionProblem>) -> WorkflowDefinitionChange
 }
 
 impl<D: Definition> Inner<D> {
+    /// A file not taken in once since the server started has its definitions missing, not removed.
+    fn lacks_file(&self, files: &OrderedMap<Vec<D>>) -> bool {
+        let unread = lock(&self.unread);
+        let shown = lock(&self.shown);
+        unread
+            .iter()
+            .chain(shown.broken.keys())
+            .chain(shown.held.keys())
+            .any(|name| !files.has(name))
+    }
+
     fn report(&self) {
         let problems: Vec<String> = {
             let shown = lock(&self.shown);
@@ -217,16 +230,22 @@ impl<D: Definition> Inner<D> {
         &self,
         folder: &mut Folder<D>,
         definitions: Vec<D>,
+        before: Option<Vec<D>>,
     ) -> Result<Arc<dyn WorkflowsService>, String> {
         folder.imported = true;
-        let engine = self.options.engine.build(definitions).await?;
+        let engine = self.options.engine.build(definitions, before).await?;
         let service = engine.service();
         folder.engine = Some(engine);
         Ok(service)
     }
 
     /// Replace the engine. The answer is why the new one did not start.
-    async fn boot(&self, folder: &mut Folder<D>, definitions: Vec<D>) -> Option<String> {
+    async fn boot(
+        &self,
+        folder: &mut Folder<D>,
+        definitions: Vec<D>,
+        before: Option<Vec<D>>,
+    ) -> Option<String> {
         self.ready.send_replace(None);
         let _settle = Settle(&self.ready);
         let previous = std::mem::take(&mut folder.running);
@@ -237,7 +256,7 @@ impl<D: Definition> Inner<D> {
             self.ready.send_replace(Some(Arc::new(disabled())));
             return None;
         }
-        let cause = match self.build(folder, definitions.clone()).await {
+        let cause = match self.build(folder, definitions.clone(), before).await {
             Ok(service) => {
                 if !definitions.is_empty() {
                     let workflows: Vec<String> = (definitions.iter())
@@ -255,8 +274,9 @@ impl<D: Definition> Inner<D> {
             }
             Err(cause) => cause,
         };
-        // What ran before comes back, so definitions that cannot start take nothing down.
-        match self.build(folder, previous.clone()).await {
+        // What ran before comes back, so definitions that cannot start take nothing down. Nor does
+        // it clear a trigger, as the ones that did not start may define it.
+        match self.build(folder, previous.clone(), Some(Vec::new())).await {
             Ok(service) => {
                 folder.running = previous;
                 self.ready.send_replace(Some(service));
@@ -345,6 +365,9 @@ impl<D: Definition> Inner<D> {
     async fn reload(self: &Arc<Self>, folder: &mut Folder<D>) -> bool {
         let Ok(listed) = self.entries().await else {
             eprintln!("The workflows folder could not be read; its workflows stay as they are");
+            if self.ready.borrow().is_none() {
+                lock(&self.unread).insert(self.directory.to_string_lossy().into_owned());
+            }
             self.retry_later();
             return false;
         };
@@ -381,8 +404,10 @@ impl<D: Definition> Inner<D> {
         for name in &present {
             let file = self.directory.join(name);
             let Ok(source) = self.options.files.read_file_string(&file).await else {
+                lock(&self.unread).insert(name.clone());
                 continue;
             };
+            lock(&self.unread).remove(name);
             if folder.seen.get(name) == Some(&source) {
                 continue;
             }
@@ -403,13 +428,17 @@ impl<D: Definition> Inner<D> {
                 }
             }
         }
+        let unread_names: Vec<String> = lock(&self.unread).iter().cloned().collect();
         let mut removed: Vec<String> = (folder.seen.keys())
+            .chain(unread_names.iter())
             .filter(|known| !present.contains(known))
             .cloned()
             .collect();
         removed.sort();
+        removed.dedup();
         for name in removed {
             folder.seen.remove(&name);
+            lock(&self.unread).remove(&name);
             folder.pending.set(&name, None);
             lock(&self.shown).broken.delete(&name);
             changed = true;
@@ -504,7 +533,12 @@ impl<D: Definition> Inner<D> {
         let definitions = (gathered(&next).into_iter())
             .flat_map(|(_, definitions)| definitions)
             .collect();
-        let failed = self.boot(folder, definitions).await;
+        let before = if self.lacks_file(&next) {
+            Some((good.values()).flatten().cloned().collect())
+        } else {
+            None
+        };
+        let failed = self.boot(folder, definitions, before).await;
         folder.unstarted = failed.is_some();
         if let Some(message) = failed {
             standing.push(WorkflowDefinitionProblem::new(message));
@@ -729,6 +763,7 @@ pub async fn make<D: Definition>(options: RuntimeOptions<D>) -> Runtime<D> {
         retrying: AtomicBool::new(false),
         closed: AtomicBool::new(false),
         tasks: Mutex::new(Vec::new()),
+        unread: Mutex::new(HashSet::new()),
         options,
         directory,
         single,
@@ -739,7 +774,8 @@ pub async fn make<D: Definition>(options: RuntimeOptions<D>) -> Runtime<D> {
         .locked((), |inner, mut folder| {
             async move {
                 if inner.ready.borrow().is_none() {
-                    inner.boot(&mut folder, Vec::new()).await;
+                    let before = inner.lacks_file(&lock(&inner.shown).good).then(Vec::new);
+                    inner.boot(&mut folder, Vec::new(), before).await;
                 }
             }
             .boxed()

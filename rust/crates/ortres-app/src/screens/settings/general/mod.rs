@@ -112,6 +112,8 @@ pub struct GeneralModel {
     pub desktop: bool,
     /// The tray icon is there to reopen or quit by; macOS has no such choice.
     pub tray: bool,
+    /// Linux without a system tray: the choice is shown, off and out of reach.
+    pub no_tray: bool,
 }
 
 impl GeneralModel {
@@ -145,6 +147,10 @@ impl GeneralModel {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             tray: value.get("tray").and_then(Value::as_bool).unwrap_or(false),
+            no_tray: value
+                .get("noTray")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         }
     }
 
@@ -153,8 +159,12 @@ impl GeneralModel {
         let settings = Live::get(cx)
             .map(|live| live.preferences().values().clone())
             .unwrap_or_default();
-        let tray = crate::app::tray::is_shown(cx) && !cfg!(target_os = "macos");
-        Self::from_fixture(&json!({ "settings": settings, "desktop": true, "tray": tray }))
+        let shown = crate::app::tray::is_shown(cx);
+        let tray = shown && !cfg!(target_os = "macos");
+        let no_tray = !shown && cfg!(target_os = "linux");
+        Self::from_fixture(
+            &json!({ "settings": settings, "desktop": true, "tray": tray, "noTray": no_tray }),
+        )
     }
 
     pub fn recorded() -> Self {
@@ -593,6 +603,17 @@ impl Render for GeneralScreen {
                 copy::KEEP_RUNNING,
                 copy::KEEP_RUNNING_DESCRIPTION,
                 None,
+                cx,
+            ));
+        } else if self.model.no_tray {
+            let key = "keepRunningInBackground";
+            let control = self.switch(key, copy::KEEP_RUNNING, cx);
+            confirmations = confirmations.child(self.row(
+                key,
+                copy::KEEP_RUNNING,
+                copy::KEEP_RUNNING_NO_TRAY,
+                None,
+                control.checked(false).disabled(true),
                 cx,
             ));
         }

@@ -211,15 +211,15 @@ async fn hands_to_node_what_it_cannot_decode_before_anything_is_checked() {
     ] {
         let arguments = arguments.as_object().unwrap();
         let answered = t3_worktree_handoff(&handoff.tools(), &here, arguments).await;
-        assert_eq!(answered, Err(WorktreeToolError::ToNode));
+        assert_eq!(answered, Err(WorktreeToolError::DeferredTool));
     }
     let extra = json!({ "branch": "topic" });
     let answered = t3_worktree_status(&handoff.tools(), &here, extra.as_object().unwrap()).await;
-    assert_eq!(answered, Err(WorktreeToolError::ToNode));
+    assert_eq!(answered, Err(WorktreeToolError::DeferredTool));
     let elsewhere = json!({ "environmentId": "linked" });
     let elsewhere = elsewhere.as_object().unwrap();
     let answered = t3_worktree_list(&handoff.tools(), &here, elsewhere).await;
-    assert_eq!(answered, Err(WorktreeToolError::ToNode));
+    assert_eq!(answered, Err(WorktreeToolError::DeferredTool));
     let refused = t3_worktree_list(&handoff.tools(), &scope(&[]), &Map::new()).await;
     let ToolOutcome::Failure(refused) = outcome(refused) else {
         panic!("expected a declared failure");

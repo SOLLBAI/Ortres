@@ -412,13 +412,20 @@ fn raised_hand(thread: &Row, subagent: Option<SubagentRequest>) -> bool {
 
 /// `effectiveSnoozed`: the wake time while the thread still sleeps.
 pub fn snoozed_until(thread: &Row, subagent: Option<SubagentRequest>, now_ms: i64) -> Option<i64> {
-    let wake = time(thread.str("snoozedUntil"))?;
+    let wake = wake_time(thread)?;
     (wake > now_ms && !raised_hand(thread, subagent)).then_some(wake)
+}
+
+fn wake_time(thread: &Row) -> Option<i64> {
+    if thread.get("snoozedIndefinitely").and_then(Value::as_bool) == Some(true) {
+        return Some(super::snooze::INDEFINITE_UNTIL_MS);
+    }
+    time(thread.str("snoozedUntil"))
 }
 
 /// `threadWokeAt`.
 fn woke_at(thread: &Row, subagent: Option<SubagentRequest>, now_ms: i64) -> Option<i64> {
-    let wake = time(thread.str("snoozedUntil"))?;
+    let wake = wake_time(thread)?;
     if !raised_hand(thread, subagent) {
         return (wake <= now_ms).then_some(wake);
     }

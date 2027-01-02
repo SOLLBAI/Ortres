@@ -175,6 +175,52 @@ async fn repeats(cases: &Value) {
 }
 
 #[test]
+fn answers_a_single_choice_question_by_option_name() {
+    let question = json!({
+        "id": "color",
+        "question": "Which color?",
+        "options": [
+            { "label": "Blue", "value": "blue" },
+            { "label": "Green", "value": "green" },
+        ],
+        "multiSelect": false,
+        "allowCustomAnswer": false,
+    });
+    assert_eq!(question_answer(&question, "Blue").unwrap(), json!("blue"));
+    assert_eq!(
+        question_answer(&question, " green ").unwrap(),
+        json!("green")
+    );
+    assert!(question_answer(&question, "Purple").is_err());
+}
+
+#[test]
+fn names_several_options_in_a_multi_select_question() {
+    let question = json!({
+        "id": "changes",
+        "question": "Which changes?",
+        "options": [
+            { "label": "Tests", "value": "tests" },
+            { "label": "Docs", "value": "docs" },
+        ],
+        "multiSelect": true,
+        "allowCustomAnswer": false,
+    });
+    assert_eq!(
+        question_answer(&question, "Tests, Docs").unwrap(),
+        json!(["tests", "docs"])
+    );
+    assert_eq!(
+        question_answer(&question, "Tests Docs").unwrap(),
+        json!(["tests", "docs"])
+    );
+    assert_eq!(
+        question_answer(&question, "Tests and Docs").unwrap(),
+        json!(["tests", "docs"])
+    );
+}
+
+#[test]
 fn reads_and_refuses_command_lines_as_node_does() {
     refuses_as_node_does(&golden()["parsed"]);
 }

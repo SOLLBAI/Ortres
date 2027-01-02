@@ -68,6 +68,29 @@ describe("load balancing shared project machines", () => {
     ).toBeNull();
   });
 
+  it("weighs free memory by amount rather than share", () => {
+    const large = {
+      environmentId: "large",
+      resources: {
+        ...resources,
+        availableMemoryBytes: 60_000_000_000,
+        totalMemoryBytes: 256_000_000_000,
+      },
+      weight: 1,
+    };
+    const small = {
+      environmentId: "small",
+      resources: {
+        ...resources,
+        availableMemoryBytes: 12_000_000_000,
+        totalMemoryBytes: 16_000_000_000,
+      },
+      weight: 1,
+    };
+    expect(chooseLoadBalancedEnvironment([small, large], now)).toBe("large");
+    expect(chooseLoadBalancedEnvironment([large, small], now)).toBe("large");
+  });
+
   it("uses client receipt time when host clocks differ", () => {
     const candidate = {
       environmentId: "different-clock",

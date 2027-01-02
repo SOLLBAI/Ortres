@@ -18,6 +18,60 @@ fn input(query: &str) -> ContentInput {
     }
 }
 
+#[test]
+fn keeps_leading_file_filters_when_folding_case() {
+    let mut case_insensitive = input("");
+    case_insensitive.case_sensitive = false;
+    for (query, expected) in [
+        ("src/ hello", "src/ (?i)hello"),
+        ("!other/ hello", "!other/ (?i)hello"),
+        ("*.js hel+o", "*.js (?i)hel+o"),
+        ("Api/uSERS", "(?i)Api/uSERS"),
+        ("src/ api/users", "src/ (?i)api/users"),
+        ("/api/", r"\x00{0}(?i)/api/"),
+    ] {
+        case_insensitive.query = query.to_owned();
+        assert_eq!(
+            content_query(&case_insensitive, true),
+            (expected.to_owned(), true)
+        );
+    }
+    case_insensitive.query = "Src/ HELLO".to_owned();
+    assert_eq!(
+        content_query(&case_insensitive, false),
+        ("Src/ hello".to_owned(), false)
+    );
+}
+
+#[tokio::test]
+async fn applies_a_case_insensitive_regex_under_a_leading_glob() {
+    let dir = workspace(&[
+        ("src/app.ts", "HELLO\n"),
+        ("src/api.ts", "fetch('/API/Users')\n"),
+        ("other/app.js", "HELLO\n"),
+        ("other/app.ts", "HELLO\n"),
+    ]);
+    let search_query = |query: &str| {
+        let mut request = input(query);
+        request.case_sensitive = false;
+        request.use_regex = true;
+        search_in(&dir, request)
+    };
+    let paths = |contents: Contents| {
+        let mut paths: Vec<String> = contents
+            .matches
+            .into_iter()
+            .map(|found| found.path)
+            .collect();
+        paths.sort();
+        paths
+    };
+    assert_eq!(paths(search_query("src/ hello").await), ["src/app.ts"]);
+    assert_eq!(paths(search_query("!other/ hello").await), ["src/app.ts"]);
+    assert_eq!(paths(search_query("*.js hel+o").await), ["other/app.js"]);
+    assert_eq!(paths(search_query("Api/uSERS").await), ["src/api.ts"]);
+}
+
 fn workspace(files: &[(&str, &str)]) -> TempDir {
     let dir = tempfile::tempdir().unwrap();
     for (name, contents) in files {
@@ -447,6 +501,42 @@ async fn caps_matches_per_file() {
             .count()
     };
     assert_eq!((count("src/dense.ts"), count("src/other.ts")), (100, 1));
+    assert!(result.truncated);
+}
+
+#[tokio::test]
+async fn reports_a_file_past_the_per_file_cap_as_truncated_in_both_backends() {
+    let dir = workspace(&[
+        ("dense.ts", &"overcap\n".repeat(150)),
+        ("exact.ts", &"exactcap\n".repeat(100)),
+        ("other.ts", "overcap\nexactcap\n"),
+    ]);
+    git_init(dir.path());
+    let limit = |query: &str| ContentInput {
+        limit: 500,
+        ..input(query)
+    };
+    let check = |contents: &Contents, query: &str, total: usize, truncated: bool| {
+        assert_eq!(contents.matches.len(), total, "{query}");
+        assert_eq!(contents.truncated, truncated, "{query}");
+        if query == "overcap" {
+            let dense = contents
+                .matches
+                .iter()
+                .filter(|found| found.path == "dense.ts")
+                .count();
+            assert_eq!(dense, 100);
+        }
+    };
+    let git_over = search_in(&dir, limit("overcap")).await;
+    check(&git_over, "overcap", 101, true);
+    let git_exact = search_in(&dir, limit("exactcap")).await;
+    check(&git_exact, "exactcap", 101, false);
+
+    let fff_over = fff_only(&dir, &limit("overcap")).await;
+    check(&fff_over, "overcap", 101, true);
+    let fff_exact = fff_only(&dir, &limit("exactcap")).await;
+    check(&fff_exact, "exactcap", 101, false);
 }
 
 #[tokio::test]

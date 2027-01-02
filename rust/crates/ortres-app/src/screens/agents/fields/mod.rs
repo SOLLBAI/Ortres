@@ -14,7 +14,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
-use self::avatar::{AvatarPicker, Picked};
+use self::avatar::{AvatarPicker, Look, Picked};
 use self::controls::{Block, Choice, Group, Line, Several, as_model_picker, caption, field, note};
 use self::strings as s;
 use super::kit::pressable;
@@ -220,6 +220,12 @@ impl AgentFields {
             picker.follow(&name, &color, value.as_deref());
         });
         self.avatar.clone().into_any_element()
+    }
+
+    /// The avatar as one large picture that opens its choices when it is pressed.
+    pub fn face(&mut self, unnamed: &str, cx: &mut Context<Self>) -> AnyElement {
+        self.avatar.update(cx, |picker, _| picker.look(Look::Face));
+        self.avatar(unnamed, cx)
     }
 
     pub fn colors(

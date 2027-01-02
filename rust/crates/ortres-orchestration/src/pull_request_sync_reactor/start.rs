@@ -199,11 +199,13 @@ impl Reactor {
         match text(event, "type").unwrap_or_default() {
             "thread.pull-request-link-updated" => {
                 let links = std::slice::from_ref(payload);
-                self.request_unsynced_links(thread_id, links).await;
+                self.request_links(thread_id, links, false).await;
             }
             "thread.pull-request-synced" => {
+                // A relink of an existing link emits the thread unchanged; read its links again
+                // even when they already have snapshots.
                 let links = visible_thread_pull_requests(list(payload, "pullRequests"));
-                self.request_unsynced_links(thread_id, &links).await;
+                self.request_links(thread_id, &links, true).await;
             }
             // An agent can merge or close its pull request from a shell with its host's CLI, which
             // sends no merge notification. Read the thread's unmerged links fresh once that command
@@ -276,10 +278,12 @@ impl Reactor {
 
     /// A thread's sibling syncs and relinks must not re-read a pull request its project's host
     /// could not find; the slow cadence and explicit refreshes still do.
-    async fn request_unsynced_links(&self, thread_id: &str, links: &[Value]) {
+    async fn request_links(&self, thread_id: &str, links: &[Value], include_synced: bool) {
         let requested = async {
-            let mut unsynced: Vec<&Value> = links.iter().collect();
-            unsynced.retain(|link| link["snapshot"].is_null());
+            let mut unsynced: Vec<&Value> = links
+                .iter()
+                .filter(|link| include_synced || link["snapshot"].is_null())
+                .collect();
             if unsynced.is_empty() {
                 return Ok(());
             }

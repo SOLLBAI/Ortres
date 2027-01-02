@@ -295,6 +295,52 @@ fn a_list_without_the_word_searches_everything() {
 }
 
 #[gpui_kit::test]
+fn copies_the_highlighted_thread_link_or_the_open_thread(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::dark(), cx);
+    });
+    let (palette, cx) =
+        cx.add_window_view(|window, cx| Palette::recorded(Theme::dark(), "", window, cx));
+    palette.update_in(cx, |palette, window, cx| {
+        palette
+            .input
+            .update(cx, |input, cx| input.focus(window, cx));
+    });
+    cx.run_until_parked();
+
+    cx.simulate_keystrokes("mod+shift+c");
+    assert_eq!(
+        cx.update(|cx| cx.read_from_clipboard())
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("https://app.t3.codes/threads/local/t-composer")
+    );
+
+    palette.update_in(cx, |palette, window, cx| {
+        palette
+            .input
+            .update(cx, |input, cx| input.set_value("reconnect", window, cx));
+    });
+    cx.run_until_parked();
+    palette.read_with(cx, |palette, _| {
+        assert_eq!(
+            palette
+                .item(palette.highlighted)
+                .map(|item| item.value.as_str()),
+            Some("thread:t-ssh")
+        );
+    });
+    cx.simulate_keystrokes("mod+shift+c");
+    assert_eq!(
+        cx.update(|cx| cx.read_from_clipboard())
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("https://app.t3.codes/threads/local/t-ssh")
+    );
+}
+
+#[gpui_kit::test]
 fn moves_with_the_keyboard_and_opens_the_next_page(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_kit::init(cx);

@@ -169,9 +169,16 @@ impl Settings {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThreadGroup {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThreadRow {
     pub id: String,
     pub title: String,
+    pub group: Option<ThreadGroup>,
     /// `null` until the provider list is known.
     pub provider: Option<String>,
     pub driver: Option<String>,
@@ -251,6 +258,15 @@ pub enum Entry {
         icon: ProjectIcon,
         /// Threads a closed project does not show.
         hidden: usize,
+        dot: Option<Dot>,
+    },
+    Group {
+        id: String,
+        name: String,
+        /// The first thread of the group, which a menu action is sent through.
+        thread_id: String,
+        collapsed: bool,
+        count: usize,
         dot: Option<Dot>,
     },
     Snoozed {
@@ -524,6 +540,15 @@ impl Builder<'_> {
                 .str("title")
                 .unwrap_or_default()
                 .replace(['\n', '\r'], " "),
+            group: thread
+                .get("group")
+                .filter(|group| !group.is_null())
+                .and_then(|group| {
+                    Some(ThreadGroup {
+                        id: field(group, "id")?.to_owned(),
+                        name: field(group, "name")?.to_owned(),
+                    })
+                }),
             provider: instance
                 .and_then(|id| self.providers.get(id).cloned())
                 .or_else(|| session_provider.map(str::to_owned)),
@@ -574,6 +599,67 @@ fn folder_dot(rows: &[ThreadRow]) -> Option<Dot> {
     } else {
         None
     }
+}
+
+/// Brings each group's threads together under a heading at the first member's place.
+fn group_entries(entries: Vec<Entry>, collapsed: Option<&HashSet<String>>) -> Vec<Entry> {
+    let mut order = Vec::new();
+    let mut names: HashMap<String, String> = HashMap::new();
+    let mut first: HashMap<String, usize> = HashMap::new();
+    let mut members: HashMap<String, Vec<Entry>> = HashMap::new();
+    let mut member_rows: HashMap<String, Vec<ThreadRow>> = HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let Entry::Thread { row, .. } = entry else {
+            continue;
+        };
+        let Some(group) = &row.group else {
+            continue;
+        };
+        if !first.contains_key(&group.id) {
+            order.push(group.id.clone());
+            names.insert(group.id.clone(), group.name.clone());
+            first.insert(group.id.clone(), index);
+        }
+        members
+            .entry(group.id.clone())
+            .or_default()
+            .push(entry.clone());
+        member_rows
+            .entry(group.id.clone())
+            .or_default()
+            .push(row.clone());
+    }
+    if order.is_empty() {
+        return entries;
+    }
+    let mut grouped = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.into_iter().enumerate() {
+        if let Entry::Thread { row, .. } = &entry
+            && let Some(group) = &row.group
+        {
+            if first.get(&group.id) == Some(&index) {
+                let key = format!("group:{}", group.id);
+                let closed = collapsed.is_some_and(|collapsed| collapsed.contains(&key));
+                let rows = member_rows.remove(&group.id).unwrap_or_default();
+                let count = rows.len();
+                let thread_id = rows.first().map(|row| row.id.clone()).unwrap_or_default();
+                grouped.push(Entry::Group {
+                    id: group.id.clone(),
+                    name: names.get(&group.id).cloned().unwrap_or_default(),
+                    thread_id,
+                    collapsed: closed,
+                    count,
+                    dot: folder_dot(&rows),
+                });
+                if !closed {
+                    grouped.extend(members.remove(&group.id).unwrap_or_default());
+                }
+            }
+            continue;
+        }
+        grouped.push(entry);
+    }
+    grouped
 }
 
 pub fn build(
@@ -706,7 +792,7 @@ pub fn build(
             older_projects,
         });
         return List {
-            entries,
+            entries: group_entries(entries, view.collapsed),
             projects,
             next_wake_ms,
             older_key,
@@ -818,7 +904,7 @@ pub fn build(
         );
     }
     List {
-        entries,
+        entries: group_entries(entries, view.collapsed),
         projects,
         next_wake_ms,
         older_key,

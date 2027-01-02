@@ -117,6 +117,8 @@ pub struct FakeOrchestrator {
     pub shell: Option<Value>,
     pub snapshot: Box<Snapshot>,
     pub active_threads: Vec<ActiveThread>,
+    /// Thread ids passed to `get_thread_records`, in order.
+    pub records_read: Mutex<Vec<String>>,
 }
 
 impl Default for FakeOrchestrator {
@@ -133,6 +135,7 @@ impl Default for FakeOrchestrator {
             shell: None,
             snapshot: Box::new(|_| panic!("getThreadSnapshot is not mocked")),
             active_threads: Vec::new(),
+            records_read: Mutex::default(),
         }
     }
 }
@@ -190,6 +193,7 @@ impl ThreadManagementOrchestrator for FakeOrchestrator {
         _fields: &'a [ProjectionRecordField],
         filter: ProjectionRecordFilter,
     ) -> BoxFuture<'a, Reply<ThreadRecords>> {
+        self.records_read.lock().unwrap().push(thread_id.to_owned());
         let has = |wanted: &Option<Vec<String>>, value: Option<&str>| {
             wanted
                 .as_ref()
@@ -208,6 +212,43 @@ impl ThreadManagementOrchestrator for FakeOrchestrator {
             thread_id: thread_id.to_owned(),
             cause: None,
         }))
+    }
+
+    fn list_children_with_active_work<'a>(
+        &'a self,
+        thread_ids: &'a [String],
+    ) -> BoxFuture<'a, Reply<Vec<String>>> {
+        fn active_branch(
+            threads: &HashMap<String, ThreadRecords>,
+            thread_id: &str,
+            seen: &mut std::collections::HashSet<String>,
+        ) -> bool {
+            if !seen.insert(thread_id.to_owned()) {
+                return false;
+            }
+            let Some(records) = threads.get(thread_id) else {
+                return false;
+            };
+            if super::super::delegated_tasks::records_have_active_work(records) {
+                return true;
+            }
+            records
+                .subagents
+                .iter()
+                .filter_map(|task| text(task, "childThreadId"))
+                .any(|child| active_branch(threads, child, seen))
+        }
+        let active = {
+            let threads = self.threads.lock().unwrap();
+            thread_ids
+                .iter()
+                .filter(|thread_id| {
+                    active_branch(&threads, thread_id, &mut std::collections::HashSet::new())
+                })
+                .cloned()
+                .collect()
+        };
+        now(Ok(active))
     }
 
     fn get_thread_event_sequence<'a>(&'a self, _thread_id: &'a str) -> BoxFuture<'a, Reply<f64>> {

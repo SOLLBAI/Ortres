@@ -542,10 +542,10 @@ async fn run(tool: &'static str, call: ToolCall) -> ToolOutcome {
         call.host.services.source_control.clone(),
         call.host.services.pull_requests.clone(),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     if source_control.require_settings().is_err() {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     }
     let toolkit = PullRequestToolkit {
         scope: Arc::clone(&call.scope),
@@ -647,7 +647,7 @@ fn worded(refusal: Refusal, fixed: &str) -> Stop {
 
 fn target_stop(error: TargetError) -> Stop {
     match error {
-        TargetError::Undecodable => Stop::ToNode,
+        TargetError::Undecodable => Stop::DeferredTool,
         error => refused(error.message()),
     }
 }
@@ -655,7 +655,7 @@ fn target_stop(error: TargetError) -> Stop {
 /// Node must not be asked to run again what already wrote.
 fn after_write(stop: Stop) -> Stop {
     match stop {
-        Stop::ToNode => refused(PARTLY_DONE),
+        Stop::DeferredTool => refused(PARTLY_DONE),
         other => other,
     }
 }
@@ -666,13 +666,13 @@ where
 {
     pub(super) async fn answer(self, tool: &str, arguments: &Map<String, Value>) -> ToolOutcome {
         let Some(input) = decode(tool, &self.scope, arguments) else {
-            return ToolOutcome::ToNode;
+            return ToolOutcome::DeferredTool;
         };
         let reads = input.only_reads();
         let work = async move {
             match Box::pin(self.handle(input)).await {
                 Ok(value) => ToolOutcome::Success(value),
-                Err(Stop::ToNode) => ToolOutcome::ToNode,
+                Err(Stop::DeferredTool) => ToolOutcome::DeferredTool,
                 Err(Stop::Error(message)) => ToolOutcome::ErrorText(message),
                 Err(Stop::Defect) => ToolOutcome::Defect,
             }
@@ -809,7 +809,7 @@ where
         // Nothing is written yet, so Node can word a read that failed.
         let shell = self.threads.get_thread_shell(thread_id).await;
         match shell
-            .map_err(|_| Stop::ToNode)?
+            .map_err(|_| Stop::DeferredTool)?
             .filter(|shell| shell["deletedAt"].is_null())
         {
             Some(shell) => Ok(shell),
@@ -926,9 +926,9 @@ where
         let own_checkout = thread["worktreePath"].as_str();
         input.cwd = own_checkout
             .or(project["workspaceRoot"].as_str())
-            .ok_or(Stop::ToNode)?
+            .ok_or(Stop::DeferredTool)?
             .to_owned();
-        let opens = self.opens.as_ref().ok_or(Stop::ToNode)?;
+        let opens = self.opens.as_ref().ok_or(Stop::DeferredTool)?;
         let opened = opens.open(&input).await?;
         let pull_request = opened.pull_request;
         if input.draft && !(pull_request.created && opened.creates_drafts) {
@@ -1199,20 +1199,27 @@ where
         preferred: Option<&'p Value>,
     ) -> Option<&'p Value> {
         let matches = |project: &&Value| {
-            let Ok(identity) = identity_of(Some(project)) else {
-                return false;
-            };
+            let own = identity_of(Some(project)).ok().flatten();
+            let tracked: Vec<_> = serde_json::from_value(
+                project
+                    .get("trackedRepositories")
+                    .cloned()
+                    .unwrap_or(Value::Null),
+            )
+            .unwrap_or_default();
             let reference = PullRequestRef {
                 project_id: text_of(project, "id").to_owned(),
                 host: Some(host.to_owned()),
                 repository: repository.to_owned(),
                 number: 1,
             };
-            let own = pull_request_sync_key(&self.definitions, &reference, identity.as_ref());
-            own.is_some_and(|own| {
-                own_pull_request_repositories(&self.definitions, identity.as_ref())
-                    .iter()
-                    .any(|it| own.host == it.host && own.repository == it.repository)
+            own.into_iter().chain(tracked).any(|identity| {
+                let own = pull_request_sync_key(&self.definitions, &reference, Some(&identity));
+                own.is_some_and(|own| {
+                    own_pull_request_repositories(&self.definitions, Some(&identity))
+                        .iter()
+                        .any(|it| own.host == it.host && own.repository == it.repository)
+                })
             })
         };
         preferred
@@ -1249,7 +1256,7 @@ where
                 };
                 let target = match self.resolve(&input, url_project) {
                     Ok(target) => Ok(target),
-                    Err(TargetError::Undecodable) => return Err(Stop::ToNode),
+                    Err(TargetError::Undecodable) => return Err(Stop::DeferredTool),
                     Err(error) => Err(error.message()),
                 };
                 let project = target.as_ref().ok().and_then(|target| {
@@ -1411,7 +1418,7 @@ where
                 (number, repository)
             }
             (None, Some(linked)) => (
-                linked["number"].as_u64().ok_or(Stop::ToNode)?,
+                linked["number"].as_u64().ok_or(Stop::DeferredTool)?,
                 linked["repository"].as_str().map(str::to_owned),
             ),
             (None, None) => return Err(refused(BRANCH_HAS_NONE)),
@@ -1482,6 +1489,11 @@ where
             input["cursors"] = decode_list_cursors(&cursor)?;
         }
         let input = with(&json!({}), input);
+        let query = input
+            .get("query")
+            .and_then(Value::as_str)
+            .map(|query| query.trim().to_lowercase())
+            .filter(|query| !query.is_empty());
         let listed = self.pull_requests.call("pullRequests.list", input).await?;
         let entries = listed["entries"].as_array().map(Vec::as_slice);
         let entries = entries.unwrap_or_default();
@@ -1489,6 +1501,36 @@ where
         if let (true, Some(failure)) = (entries.is_empty(), failure) {
             return Err(refused(text_of(failure, "message")));
         }
+        let unsearched_hosts: Vec<String> = listed["providers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|provider| {
+                provider.get("searchesOnHost").and_then(Value::as_bool) == Some(false)
+            })
+            .filter_map(|provider| provider["host"].as_str().map(str::to_owned))
+            .collect();
+        let entries: Vec<&Value> = entries
+            .iter()
+            .filter(|entry| {
+                let Some(query) = query.as_deref() else {
+                    return true;
+                };
+                let host = entry["host"].as_str().unwrap_or_default();
+                if !unsearched_hosts.iter().any(|unsearched| unsearched == host) {
+                    return true;
+                }
+                let title = entry["title"].as_str().unwrap_or_default().to_lowercase();
+                let number = entry["number"].to_string().to_lowercase();
+                let author = entry["author"]["login"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_lowercase();
+                title.contains(query)
+                    || author.contains(query)
+                    || number.contains(query.trim_start_matches('#'))
+            })
+            .collect();
         let pull_requests: Vec<Value> = entries
             .iter()
             .map(|entry| {
@@ -1511,11 +1553,23 @@ where
             .as_object()
             .filter(|cursors| !cursors.is_empty())
             .map(|_| super::read::encode_cursor(&listed["nextCursors"]));
-        Ok(json!({
+        let mut result = json!({
             "pullRequests": pull_requests,
             "truncated": listed["truncated"],
             "nextCursor": next,
-        }))
+        });
+        if query.is_some() && !unsearched_hosts.is_empty() {
+            let more = listed["truncated"] == true || next.is_some();
+            let hosts = unsearched_hosts.join(", ");
+            result["note"] = json!(if more {
+                format!(
+                    "query was only checked on the PRs in this page for {hosts}, which cannot search PRs. More PRs may match: follow nextCursor."
+                )
+            } else {
+                format!("query was checked in this process for {hosts}, which cannot search PRs.")
+            });
+        }
+        Ok(result)
     }
 
     /// A login or org/team, matched to the host's own reviewer id.
@@ -1599,7 +1653,7 @@ where
                 decode_payload("pullRequests.reviewerCandidates", &input).is_some()
             });
         if !held {
-            return Err(Stop::ToNode);
+            return Err(Stop::DeferredTool);
         }
         let mut wrote = false;
         for (method, input) in writes {
@@ -1676,7 +1730,7 @@ where
             .chain(&resolution)
             .all(|(method, input)| decode_payload(method, input).is_some());
         if !held {
-            return Err(Stop::ToNode);
+            return Err(Stop::DeferredTool);
         }
         if let Some((method, input)) = reply {
             self.pull_requests.call(method, input).await?;
@@ -1870,7 +1924,7 @@ where
             .call("pullRequests.summary", fresh)
             .await
             .map_err(|refusal| match Stop::from(refusal) {
-                Stop::ToNode => refused(MERGE_SENT),
+                Stop::DeferredTool => refused(MERGE_SENT),
                 other => other,
             })?;
         let mut result = located.identity();

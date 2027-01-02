@@ -889,6 +889,42 @@ async fn ends_the_turn_with() {
             Some(("usage_limit", "You've hit your usage limit")),
         ),
         TurnEndCase::new(
+            "the weekly usage limit Cursor reports with its pricing code",
+            vec![],
+            error(json!({
+                "message": "Weekly usage limit reached. It resets in 5 days.",
+                "code": "USAGE_PRICING_REQUIRED",
+            })),
+            Some((
+                "usage_limit",
+                "Weekly usage limit reached. It resets in 5 days.",
+            )),
+        ),
+        TurnEndCase::new(
+            "a model outside the plan that shares the weekly limit's code",
+            vec![],
+            error(json!({
+                "message": "Claude Opus 5.5 is not included in your weekly usage",
+                "code": "USAGE_PRICING_REQUIRED",
+            })),
+            Some((
+                "provider_error",
+                "Claude Opus 5.5 is not included in your weekly usage",
+            )),
+        ),
+        TurnEndCase::new(
+            "a capacity refusal Cursor reports as exhausted capacity",
+            vec![],
+            error(json!({
+                "message": "Unable to reach the model provider.",
+                "code": "RESOURCE_EXHAUSTED",
+            })),
+            Some((
+                "provider_error",
+                "The model provider is rate-limiting or temporarily out of capacity. Please try again in a moment.",
+            )),
+        ),
+        TurnEndCase::new(
             "the error Cursor's run ended with",
             vec![],
             failed(blocked),
@@ -910,8 +946,8 @@ async fn ends_the_turn_with() {
                 )
             }),
             Some((
-                "usage_limit",
-                "Cursor Agent SDK run.wait failed: Too many requests (resource_exhausted, HTTP 429)",
+                "provider_error",
+                "The model provider is rate-limiting or temporarily out of capacity. Please try again in a moment.",
             )),
         ),
         TurnEndCase::new(
@@ -2272,6 +2308,54 @@ async fn fills_a_cursor_task_child_from_its_saved_steps_where_live_updates_fell_
             ("Saved answer.", "completed"),
         ])
     );
+}
+
+#[tokio::test]
+async fn keeps_saved_cursor_task_steps_without_call_ids_as_separate_child_items() {
+    let saved_read = |path: &str| json!({ "type": "read", "args": { "path": path } });
+    let (events, child_thread_id) = run_cursor_task_turn(
+        vec![],
+        json!([
+            { "toolCall": { "readToolCall": {
+                "args": { "path": "one.json" },
+                "result": { "success": {} },
+            } } },
+            { "toolCall": { "readToolCall": {
+                "args": { "path": "two.json" },
+                "result": { "success": {} },
+            } } },
+            { "type": "toolCall", "message": saved_read("three.json") },
+            { "type": "toolCall", "message": saved_read("four.json") },
+            read_step("1", "five.json"),
+        ]),
+    )
+    .await;
+    let mut item_ids_by_title = BTreeMap::new();
+    for event in of_type(&events, "turn_item.updated") {
+        let item = &event["turnItem"];
+        if item["threadId"] != child_thread_id || item["type"] != "dynamic_tool" {
+            continue;
+        }
+        item_ids_by_title.insert(
+            item["title"].as_str().unwrap_or_default().to_owned(),
+            item["id"].as_str().unwrap_or_default().to_owned(),
+        );
+    }
+    assert_eq!(
+        item_ids_by_title
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [
+            "Read five.json",
+            "Read four.json",
+            "Read one.json",
+            "Read three.json",
+            "Read two.json",
+        ]
+    );
+    let unique: std::collections::HashSet<&String> = item_ids_by_title.values().collect();
+    assert_eq!(unique.len(), 5);
 }
 
 // adapter.test.ts:2445

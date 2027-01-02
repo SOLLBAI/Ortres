@@ -824,6 +824,7 @@ fn job(id: u64, run: u64) -> ProviderCheckReference {
         url: Some(format!(
             "https://github.com/octo/repo/actions/runs/{run}/job/{id}"
         )),
+        native_id: None,
     }
 }
 
@@ -831,6 +832,7 @@ fn check(name: &str, url: &str) -> ProviderCheckReference {
     ProviderCheckReference {
         name: name.to_string(),
         url: Some(url.to_string()),
+        native_id: None,
     }
 }
 

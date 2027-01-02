@@ -48,6 +48,8 @@ pub struct CommentNode {
     pub body: Option<String>,
     pub created_at: String,
     pub url: Option<String>,
+    #[serde(default)]
+    pub is_minimized: bool,
     pub reaction_groups: Option<Vec<ReactionGroup>>,
 }
 
@@ -478,6 +480,10 @@ pub fn to_comments(raw: Option<&Comments>, viewer: Option<&str>) -> Vec<IssueCom
         .iter()
         .flatten()
         .filter_map(|comment| {
+            // Hidden comments are left out; a maintainer marked them spam, off-topic or outdated.
+            if comment.is_minimized {
+                return None;
+            }
             Some(IssueComment {
                 id: trimmed(Some(&comment.id))?,
                 author: to_actor(comment.author.as_ref()),

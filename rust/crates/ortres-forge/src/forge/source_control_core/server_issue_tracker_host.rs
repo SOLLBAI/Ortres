@@ -584,6 +584,7 @@ mod tests {
                     body: None,
                     labels: None,
                     assignees: None,
+                    held_assignees: None,
                 })
                 .is_none()
         );

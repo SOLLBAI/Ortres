@@ -120,11 +120,23 @@ struct Rename {
     _input: Subscription,
 }
 
+struct RenameGroup {
+    id: String,
+    thread_ids: Vec<String>,
+    input: Entity<InputState>,
+    _input: Subscription,
+}
+
 /// The changes the footer still offers to take back.
 struct Undo {
     word: &'static str,
-    steps: Vec<(String, commands::Op)>,
+    steps: Vec<UndoStep>,
     _expiry: Task<()>,
+}
+
+enum UndoStep {
+    Thread { id: String, op: commands::Op },
+    Draft(composer::state::DiscardedDraft),
 }
 
 pub struct SidebarView {
@@ -160,6 +172,7 @@ pub struct SidebarView {
     /// The search result that Enter opens.
     highlighted: usize,
     rename: Option<Rename>,
+    rename_group: Option<RenameGroup>,
     selected: Vec<String>,
     /// Where a Shift+click starts from.
     anchor: Option<String>,
@@ -217,6 +230,7 @@ impl SidebarView {
             search,
             highlighted: 0,
             rename: None,
+            rename_group: None,
             selected: Vec::new(),
             anchor: None,
             older: older::Older::default(),
@@ -561,6 +575,25 @@ impl SidebarView {
         self.sources.config_of(id).or(self.config.as_deref())
     }
 
+    /// Whether a visited thread is still in this window's active shell rows.
+    pub(super) fn has_recent_thread(&self, environment_id: &str, thread_id: &str) -> bool {
+        self.thread(thread_id).is_some_and(|thread| {
+            thread.str("archivedAt").is_none()
+                && self
+                    .sources
+                    .environment_of(thread_id)
+                    .is_none_or(|owner| owner == environment_id)
+        })
+    }
+
+    pub(super) fn recent_thread_label(&self, thread_id: &str) -> String {
+        self.thread(thread_id)
+            .and_then(|thread| thread.str("title"))
+            .filter(|title| !title.is_empty())
+            .unwrap_or(thread_id)
+            .to_owned()
+    }
+
     /// Which thread the page beside the sidebar shows.
     pub fn set_open_thread(&mut self, thread_id: Option<&str>, cx: &mut Context<Self>) {
         if self.open_thread.as_deref() != thread_id {
@@ -875,11 +908,22 @@ impl SidebarView {
 
     fn render_undo(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let undo = self.undo.as_ref()?;
-        let text = match undo.steps.len() {
-            1 => strings::UNDO_ONE.replace("{action}", undo.word),
-            count => strings::UNDO_MANY
-                .replace("{action}", undo.word)
-                .replace("{count}", &count.to_string()),
+        let drafts = undo
+            .steps
+            .iter()
+            .all(|step| matches!(step, UndoStep::Draft(_)));
+        let text = if drafts {
+            match undo.steps.len() {
+                1 => strings::UNDO_DRAFT_ONE.to_owned(),
+                count => strings::UNDO_DRAFT_MANY.replace("{count}", &count.to_string()),
+            }
+        } else {
+            match undo.steps.len() {
+                1 => strings::UNDO_ONE.replace("{action}", undo.word),
+                count => strings::UNDO_MANY
+                    .replace("{action}", undo.word)
+                    .replace("{count}", &count.to_string()),
+            }
         };
         Some(
             h_flex()

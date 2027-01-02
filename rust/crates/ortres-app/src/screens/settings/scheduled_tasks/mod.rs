@@ -56,7 +56,7 @@ pub fn schedule_label(schedule: &Value, twelve_hour: bool) -> String {
         }
         Some("interval") => {
             let every = schedule["everyMs"].as_u64().unwrap_or_default();
-            if every % 60_000 == 0 {
+            if every.is_multiple_of(60_000) {
                 format!("Every {} min", every / 60_000)
             } else {
                 format!("Every {} sec", (every + 500) / 1000)

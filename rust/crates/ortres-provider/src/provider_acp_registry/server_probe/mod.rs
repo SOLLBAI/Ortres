@@ -486,6 +486,7 @@ pub fn normalize_acp_registry_commands(commands: &[Value]) -> AcpRegistryAvailab
 
 pub mod acp_registry_probe_result;
 pub mod management_timeout;
+pub mod session_pages;
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {

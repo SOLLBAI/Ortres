@@ -161,7 +161,20 @@ impl Session {
                     Ok(Message::Text(text)) => Some(text.as_str().to_owned()),
                     _ => None,
                 })
-            });
+            })
+            .then(|frame| async move {
+                if ortres_protocol::frame::is_compressed_frame(&frame) {
+                    tokio::task::spawn_blocking(move || {
+                        ortres_protocol::frame::decompress_frame(&frame)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                } else {
+                    Some(frame)
+                }
+            })
+            .filter_map(|frame| std::future::ready(frame));
         let (rpc, run) = RpcClient::new(incoming, outgoing);
         let (socket_closed, socket_closed_rx) = watch::channel(None);
         let socket_task = tokio::spawn(async move {
@@ -341,6 +354,7 @@ struct ConfigStream {
 fn merge_config_event(current: &Value, event: &mut Value) -> Option<Value> {
     let fields: &[&str] = match event.get("type").and_then(Value::as_str)? {
         "settingsUpdated" => &["settings"],
+        "hostLoadUpdated" => &["hostLoad"],
         // Servers without inference servers omit the field; what the snapshot said stays.
         "providerStatuses" => &["providers", "inferenceServers"],
         "keybindingsUpdated" => &["keybindings", "issues"],

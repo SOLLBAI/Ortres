@@ -50,6 +50,8 @@ pub(super) struct Known {
     last_captures: HashMap<String, LastCapture>,
     /// By scope id.
     repositories: HashMap<String, RepositoryState>,
+    /// Turns whose start ref holds their checkout: `(scope_id, run ordinal)`.
+    start_refs: HashSet<(String, i64)>,
 }
 
 impl Known {
@@ -241,6 +243,66 @@ impl Service {
         }
     }
 
+    /// Records the checkout a turn started from when it differs from the previous checkpoint, so
+    /// edits made between turns stay out of this turn's diff. An unchanged folder gets no snapshot.
+    async fn capture_turn_start_baseline(
+        &self,
+        scope: &Value,
+        ordinal: i64,
+        exclude_paths: &[String],
+        clean_head: Option<&str>,
+    ) -> Result<(), Value> {
+        if ordinal <= 0 {
+            return Ok(());
+        }
+        let (id, cwd) = (text(&scope["id"]), text(&scope["cwd"]));
+        let store = &self.deps.store;
+        if self.known().timeouts_in(cwd) >= 2 {
+            return Ok(());
+        }
+        let previous_ref = checkpoint_ref_for_scope_ordinal(id, ordinal);
+        if store
+            .working_tree_matches_checkpoint(cwd, &previous_ref, exclude_paths)
+            .await?
+        {
+            return Ok(());
+        }
+        let turn_ordinal = ordinal + 1;
+        let start_ref = turn_start_ref(&checkpoint_ref_for_scope_ordinal(id, turn_ordinal));
+        if store.has_checkpoint_ref(cwd, &start_ref).await? {
+            self.known()
+                .start_refs
+                .insert((id.to_owned(), turn_ordinal));
+            return Ok(());
+        }
+        let captured = if let Some(head) = clean_head {
+            let input = CaptureHeadInput {
+                cwd: cwd.to_owned(),
+                checkpoint_ref: start_ref,
+                head: head.to_owned(),
+                seen_at: None,
+            };
+            store.capture_head_checkpoint(&input).await
+        } else {
+            let folder = CheckpointFolder {
+                cwd: cwd.to_owned(),
+                checkpoint_ref: start_ref,
+                exclude_paths: exclude_paths.to_vec(),
+            };
+            self.capture_workspace_checkpoint(folder, None, true).await
+        };
+        match captured {
+            Err(error) if is_unsupported(&error) => Ok(()),
+            captured => {
+                captured.map(drop)?;
+                self.known()
+                    .start_refs
+                    .insert((id.to_owned(), turn_ordinal));
+                Ok(())
+            }
+        }
+    }
+
     async fn capture_scope_baseline(
         &self,
         scope: &Value,
@@ -253,10 +315,13 @@ impl Service {
             if !store.is_git_repository(cwd).await? {
                 return Ok(());
             }
+            let clean_head = store.resolve_clean_head(cwd).await?;
+            self.capture_turn_start_baseline(scope, ordinal, &exclude_paths, clean_head.as_deref())
+                .await?;
             // A clean folder only needs its HEAD noted. Snapshotting it from that commit happens
             // lazily when a baseline is materialized, so a wave of threads in one folder does not
             // each run a full worktree capture under this lock.
-            if let Some(clean_head) = store.resolve_clean_head(cwd).await? {
+            if let Some(clean_head) = clean_head {
                 self.note_repository_state(id, ordinal, Some(clean_head));
                 return Ok(());
             }
@@ -306,9 +371,13 @@ impl Service {
         let note = async {
             // Usually the state its last run ended with, so most turns start without asking Git.
             if self.repository_state(id, ordinal).is_some() {
+                self.capture_turn_start_baseline(scope, ordinal, &exclude_paths, None)
+                    .await?;
                 return Ok(());
             }
             let clean_head = store.resolve_clean_head(cwd).await?;
+            self.capture_turn_start_baseline(scope, ordinal, &exclude_paths, clean_head.as_deref())
+                .await?;
             if clean_head.is_none() {
                 let folder = CheckpointFolder {
                     cwd: cwd.to_owned(),
@@ -576,7 +645,14 @@ impl Service {
     async fn changed_files(&self, input: &CaptureInput) -> Option<Vec<Value>> {
         let id = text(&input.scope["id"]);
         let store = &self.deps.store;
-        let range = checkpoint_range(input);
+        let mut range = checkpoint_range(input);
+        if self
+            .known()
+            .start_refs
+            .contains(&(id.to_owned(), input.ordinal_within_scope))
+        {
+            range.from = turn_start_ref(&range.to);
+        }
         match store.has_checkpoint_ref(&range.cwd, &range.from).await {
             Ok(true) => {}
             Ok(false) => return Some(Vec::new()),

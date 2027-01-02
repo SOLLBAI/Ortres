@@ -142,6 +142,7 @@ async fn restores_the_app_context_once_the_compacting_turn_has_ended() {
         codex_input: &[json!({ "type": "text", "text": PROMPT })],
         runtime_policy: &runtime_policy(),
         model_selection: &model_selection(),
+        models: &[],
         t3_mcp: Some(T3CodeToolAvailability {
             browser: true,
             device: false,

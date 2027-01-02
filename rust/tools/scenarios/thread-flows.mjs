@@ -566,7 +566,7 @@ export const threadFlows = [
     const found = await flow.client.request("orchestration.getWorktreeThreadIds", { worktreePath });
     expectEqual(
       unwrapExit(found, "orchestration.getWorktreeThreadIds"),
-      { threadIds: [thread.id] },
+      { threadIds: [thread.id], managed: false },
       "The threads of the worktree",
     );
     record("the threads of the worktree", found);

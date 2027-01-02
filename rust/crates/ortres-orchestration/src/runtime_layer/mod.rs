@@ -368,7 +368,7 @@ pub async fn layer(
         git: host.rollback_git,
         task_folders: host.rollback_task_folders,
         workspace: host.rollback_workspace,
-        is_managed_worktree_path: host.is_managed_worktree_path,
+        is_managed_worktree_path: Arc::clone(&host.is_managed_worktree_path),
         thread_commands: Arc::clone(thread_commands),
         allocate_event: Arc::new(|thread_id| {
             Ok(allocate::event(EventInput {
@@ -394,6 +394,7 @@ pub async fn layer(
             server_settings: Arc::clone(&host.server_settings),
             managed_policy: host.managed_policy,
             task_folder_store: host.task_folders,
+            is_managed_worktree_path: host.is_managed_worktree_path,
             continuation_requests: host.continuation_requests,
             output_schemas: Arc::clone(&host.output_schemas),
             change_request_hosts: Arc::clone(change_request_hosts),

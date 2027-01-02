@@ -61,6 +61,14 @@ pub use provider_target::{
     McpTarget, ResolveTarget, ResolvedTarget, require_advertised_model, validate_model_options,
     with_workspace_models,
 };
+
+/// `OrchestratorMcpTarget`, including providers that send it as JSON text.
+pub(crate) fn target_argument(value: &Value) -> Option<McpTarget> {
+    match value {
+        Value::String(text) => inputs::target(&serde_json::from_str(text).ok()?),
+        value => inputs::target(value),
+    }
+}
 pub use read_thread::{AcknowledgeTaskRead, ThreadReadInput};
 pub use request_secret::{RequestSecretInput, request_secret};
 pub use scheduled_tasks::summary as scheduled_task_summary;
@@ -74,7 +82,7 @@ pub enum OrchestratorMcpError {
     /// What `Effect.orDie` or a throw ends with. For the log, not for the agent.
     Defect(String),
     /// Only Node can answer this call. Returned only before the first write.
-    ToNode,
+    DeferredTool,
 }
 
 impl From<OrchestratorMcpFailure> for OrchestratorMcpError {
@@ -192,6 +200,8 @@ pub struct OrchestratorMcpService {
     pub settings: Arc<dyn RunExecutionServerSettings>,
     pub hosts: Arc<dyn ChangeRequestHosts + Send + Sync>,
     pub now_ms: Arc<dyn Fn() -> i64 + Send + Sync>,
+    /// Shells requested by list lookups; a page must not read every thread.
+    pub(crate) shell_reads: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 /// What `loadCaller` answers. A client from outside has no `parent`.
@@ -308,6 +318,7 @@ impl OrchestratorMcpService {
             settings: Arc::new(NodeServerSettings(node)),
             hosts: Arc::clone(&running.runtime.stores.change_request_hosts),
             now_ms: Arc::new(crate::owned_tables::now_millis),
+            shell_reads: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 

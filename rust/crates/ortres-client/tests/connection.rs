@@ -11,7 +11,9 @@ use ortres_client::supervisor::reducer::{ConnectionWakeup, NetworkStatus};
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use support::{Changes, ENVIRONMENT, FakeServer, TOKEN, connect, descriptor, recording, within};
+use tokio::net::TcpListener;
 
 const TICKET: &str = "/api/auth/websocket-ticket/rpc";
 
@@ -434,6 +436,55 @@ async fn a_standby_route_is_used_until_the_first_one_answers_again() {
         .until(|| connection.status() == ConnectionStatus::Connected)
         .await;
     assert_eq!(connection.address(), first.address);
+}
+
+#[tokio::test]
+async fn connects_over_an_answering_route_without_waiting_for_a_silent_one() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let silent_address = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            held.push(stream);
+        }
+    });
+    let mut answering = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = with_standby(&silent_address, &answering.address, &changes);
+    let _socket = tokio::time::timeout(Duration::from_secs(2), async {
+        let mut socket = answering.socket().await;
+        socket.configure(json!({})).await;
+        changes
+            .until(|| connection.status() == ConnectionStatus::Connected)
+            .await;
+        socket
+    })
+    .await
+    .expect("waited for the silent route's timeout");
+    assert_eq!(connection.address(), answering.address);
+}
+
+#[tokio::test]
+async fn keeps_a_preferred_route_that_answers_within_its_head_start() {
+    let mut first = FakeServer::start_delayed(|request| {
+        (request.path() == DESCRIPTOR).then(|| (200, descriptor(), Duration::from_millis(120)))
+    })
+    .await;
+    let second = FakeServer::start(|_| None).await;
+    let changes = Changes::new();
+    let connection = with_standby(&first.address, &second.address, &changes);
+    let _socket = tokio::time::timeout(Duration::from_secs(2), async {
+        let mut socket = first.socket().await;
+        socket.configure(json!({})).await;
+        changes
+            .until(|| connection.status() == ConnectionStatus::Connected)
+            .await;
+        socket
+    })
+    .await
+    .expect("preferred route answered within its head start");
+    assert_eq!(connection.address(), first.address);
+    assert!(second.requests(TICKET).is_empty());
 }
 
 #[tokio::test]

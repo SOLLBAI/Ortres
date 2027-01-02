@@ -61,7 +61,6 @@ describe("resolveAddressBarInput", () => {
   it.each([
     ["localhost:3000/?next=https://example.com", "http://localhost:3000/?next=https://example.com"],
     ["127.0.0.1:3000/#https://example.com", "http://127.0.0.1:3000/#https://example.com"],
-    ["example.com/https://example.org", "https://example.com/https://example.org"],
   ])("opens the outer address when it contains another URL: %s", (input, expected) => {
     expect(resolveAddressBarInput(input)).toBe(expected);
   });
@@ -76,6 +75,11 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("example.com:8080")).toBe("https://example.com:8080/");
     expect(resolveAddressBarInput("[::1]:3000")).toBe("http://[::1]:3000/");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
+    expect(resolveAddressBarInput("app.localhost:3000/my page")).toBe(
+      "http://app.localhost:3000/my%20page",
+    );
+    expect(resolveAddressBarInput("http:/host")).toBe("http://host/");
+    expect(resolveAddressBarInput("10.0.1")).toBe("https://10.0.0.1/");
   });
 
   it("searches for text that is not an address", () => {
@@ -94,6 +98,20 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("note: buy milk")).toBe(
       "https://duckduckgo.com/?q=note%3A%20buy%20milk",
+    );
+    expect(resolveAddressBarInput("3.14")).toBe("https://duckduckgo.com/?q=3.14");
+    expect(resolveAddressBarInput("lodash@4.17.21")).toBe(
+      "https://duckduckgo.com/?q=lodash%404.17.21",
+    );
+    expect(resolveAddressBarInput("a@example.com")).toBe(
+      "https://duckduckgo.com/?q=a%40example.com",
+    );
+    expect(resolveAddressBarInput("std::vector")).toBe(
+      "https://duckduckgo.com/?q=std%3A%3Avector",
+    );
+    expect(resolveAddressBarInput("0.0.0.1")).toBe("https://duckduckgo.com/?q=0.0.0.1");
+    expect(resolveAddressBarInput("example.com/https://example.org")).toBe(
+      "https://duckduckgo.com/?q=example.com%2Fhttps%3A%2F%2Fexample.org",
     );
   });
 

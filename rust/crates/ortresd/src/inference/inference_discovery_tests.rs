@@ -162,7 +162,15 @@ async fn finds_a_server_that_moved_to_an_unlisted_port_without_sending_the_saved
         &LINUX,
     )
     .await;
-    assert_eq!(discovered.result, found_glm("http://localhost:8030/v1"));
+    assert_eq!(
+        discovered.result["servers"],
+        found_glm("http://localhost:8030/v1")["servers"]
+    );
+    assert_eq!(discovered.result["searchedListeningPorts"], true);
+    assert_eq!(
+        discovered.result["failures"],
+        json!([{ "baseUrl": "http://localhost:8888/v1", "reason": "connection refused" }])
+    );
     let seen = discovered.seen;
     assert!(seen.iter().all(|seen| !seen.url.contains(":22/")));
     assert!(
@@ -293,6 +301,54 @@ async fn reports_a_server_that_wants_a_key_and_marks_one_already_registered() {
 }
 
 // Not in the TypeScript tests: a host that never answers, and a body past the cap.
+#[tokio::test]
+async fn reports_configured_and_typed_addresses_that_refuse_or_time_out() {
+    let built = build(
+        [
+            ("http://localhost:8888/v1/models", json!("unreachable")),
+            ("http://localhost:9999/v1/models", json!("hang")),
+            ("http://localhost:9997/v1/models", json!("hang")),
+        ],
+        json!({
+            "rtx": { "baseUrl": "http://localhost:8888/v1", "enabled": true },
+            "slow": { "baseUrl": "http://localhost:9999/v1", "enabled": true },
+        }),
+        &LINUX,
+    );
+    let input = InferenceDiscoveryInput {
+        host: None,
+        base_url: Some("http://localhost:9997/v1".to_owned()),
+    };
+    let (result, ()) = futures::join!(
+        built.discovery.discover(&input),
+        built.clock.adjust(Duration::from_secs(10)),
+    );
+    let failures = result["failures"].as_array().unwrap();
+    let reasons: Vec<(&str, &str)> = failures
+        .iter()
+        .map(|failure| {
+            (
+                failure["baseUrl"].as_str().unwrap(),
+                failure["reason"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            ("http://localhost:8888/v1", "connection refused"),
+            ("http://localhost:9997/v1", "timed out"),
+            ("http://localhost:9999/v1", "timed out"),
+        ]
+    );
+    // Listeners found by listing ports are not configured addresses and stay unreported.
+    assert!(failures.iter().all(|failure| {
+        failure["baseUrl"]
+            .as_str()
+            .is_some_and(|url| !url.contains(":8030/"))
+    }));
+}
+
 #[tokio::test]
 async fn gives_up_on_a_silent_host_and_on_an_endless_body() {
     let huge = " ".repeat(MAX_BODY_BYTES + 1);

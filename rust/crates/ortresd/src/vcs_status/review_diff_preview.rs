@@ -593,7 +593,7 @@ impl Reader<'_> {
                 {
                     Ok(Some(base)) => (base.base_ref, base.comparison_ref),
                     Ok(None) | Err(Stop::Failed) => return Some(head()),
-                    Err(Stop::HandBack) => return None,
+                    Err(Stop::Deferred) => return None,
                 }
             }
         };
@@ -792,7 +792,7 @@ impl Reader<'_> {
         let listed = match listed {
             Ok(listed) => listed,
             Err(GitFailure::Error(_)) => return Some(Untracked::Unavailable),
-            Err(GitFailure::HandBack) => return None,
+            Err(GitFailure::Deferred) => return None,
         };
         // ls-files lists a nested repository with a trailing slash; its diff path has none.
         let paths: Vec<&str> = listed
@@ -845,7 +845,9 @@ impl Reader<'_> {
                 omitted,
             });
         }
-        let index = self.temp_index(index_path, &to_add).await?;
+        let Some(index) = self.temp_index(index_path, &to_add).await else {
+            return Some(Untracked::Unavailable);
+        };
         Some(Untracked::Ready {
             index: Some(index),
             omitted,
@@ -938,6 +940,29 @@ impl Reader<'_> {
             run.env = index_env(Some(&index));
             self.exec(run).await.ok()?;
         }
+        if !self.add_to_index(&index, to_add).await {
+            let root = self.root.to_string();
+            let paths = to_add.to_vec();
+            let existing: Vec<String> = tokio::task::spawn_blocking(move || {
+                let root = Path::new(&root);
+                paths
+                    .into_iter()
+                    .filter(|path| root.join(path).symlink_metadata().is_ok())
+                    .collect()
+            })
+            .await
+            .ok()?;
+            if existing.is_empty() {
+                return Some(index);
+            }
+            if existing.len() == to_add.len() || !self.add_to_index(&index, &existing).await {
+                return None;
+            }
+        }
+        Some(index)
+    }
+
+    async fn add_to_index(&self, index: &TempIndex, to_add: &[String]) -> bool {
         let mut args = strings(&TEMP_INDEX_CONFIG);
         args.extend(strings(&[
             // Avoid redundant tracked-entry pathspec matching in this disposable index.
@@ -956,10 +981,9 @@ impl Reader<'_> {
             "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.addUntracked",
             args,
         );
-        run.env = index_env(Some(&index));
+        run.env = index_env(Some(index));
         run.stdin = Some(format!("{}\0", to_add.join("\0")));
-        self.exec(run).await.ok()?;
-        Some(index)
+        self.exec(run).await.is_ok()
     }
 
     /// `resolveReviewCommit`: the lowercase sha and its first parent, or the empty tree.

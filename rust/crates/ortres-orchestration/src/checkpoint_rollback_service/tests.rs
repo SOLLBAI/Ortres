@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use pretty_assertions::assert_eq;
+use serde_json::json;
 
 use super::*;
 use crate::checkpoint_restore_safety::{
@@ -41,7 +42,9 @@ fn text(path: &Path) -> String {
 
 struct Steps {
     context: RollbackContext,
-    other_thread: ThreadShell,
+    threads: Vec<ThreadShell>,
+    archived_threads: Vec<ThreadShell>,
+    managed_worktree: bool,
     sessions: Vec<ProviderSession>,
     workspace_root: String,
     other_file: PathBuf,
@@ -53,8 +56,8 @@ impl RestoreSafetyStores for Steps {
 
     async fn get_shell_snapshot(&self) -> io::Result<ShellSnapshot> {
         Ok(ShellSnapshot {
-            threads: vec![self.other_thread.clone()],
-            archived_threads: Vec::new(),
+            threads: self.threads.clone(),
+            archived_threads: self.archived_threads.clone(),
         })
     }
 
@@ -94,6 +97,14 @@ impl RollbackSteps for Steps {
 
     async fn find_task_folder(&self, _: &str) -> io::Result<Option<RollbackTaskFolder>> {
         Ok(None)
+    }
+
+    async fn is_managed_restore_worktree(
+        &self,
+        _: &str,
+        _: Option<&RollbackTaskFolder>,
+    ) -> io::Result<bool> {
+        Ok(self.managed_worktree)
     }
 
     async fn rollback_target(
@@ -156,6 +167,7 @@ async fn preserves_overlapping_workspace_files(owner: &str) {
     let other_file = nested.join("other-thread.txt");
     std::fs::write(&other_file, "other thread's uncommitted work").unwrap();
     let shared_provider = owner == "shared-provider";
+    let managed = owner == "managed-archived";
     let steps = Steps {
         context: RollbackContext {
             thread: RollbackThread {
@@ -184,16 +196,31 @@ async fn preserves_overlapping_workspace_files(owner: &str) {
             runs_to_rollback: vec!["later-run".to_owned()],
             ..RollbackContext::default()
         },
-        other_thread: ThreadShell {
-            id: "restore-other".to_owned(),
-            project_id: "restore-project".to_owned(),
-            worktree_path: Some(text(match owner {
-                "ancestor" | "conversation" => &parent.0,
-                "nested" => &nested,
-                _ => &sibling,
-            })),
-            ..ThreadShell::default()
+        threads: if managed {
+            Vec::new()
+        } else {
+            vec![ThreadShell {
+                id: "restore-other".to_owned(),
+                project_id: "restore-project".to_owned(),
+                worktree_path: Some(text(match owner {
+                    "ancestor" | "conversation" => &parent.0,
+                    "nested" => &nested,
+                    _ => &sibling,
+                })),
+                ..ThreadShell::default()
+            }]
         },
+        archived_threads: if managed {
+            vec![ThreadShell {
+                id: "archived-home".to_owned(),
+                project_id: "restore-project".to_owned(),
+                worktree_path: None,
+                ..ThreadShell::default()
+            }]
+        } else {
+            Vec::new()
+        },
+        managed_worktree: managed,
         sessions: if owner == "provider" || shared_provider {
             vec![ProviderSession {
                 cwd: text(if shared_provider { &cwd } else { &nested }),
@@ -218,7 +245,14 @@ async fn preserves_overlapping_workspace_files(owner: &str) {
     };
     let result = execute(&input, &steps).await;
     let calls = steps.calls.lock().unwrap().clone();
-    if ["sibling", "shared-provider", "conversation"].contains(&owner) {
+    if [
+        "sibling",
+        "shared-provider",
+        "conversation",
+        "managed-archived",
+    ]
+    .contains(&owner)
+    {
         result.unwrap();
         let expected: &[&str] = if restore_files {
             &["provider", "files"]
@@ -267,4 +301,30 @@ async fn preserves_overlapping_workspace_files_owner_shared_provider() {
 #[tokio::test]
 async fn preserves_overlapping_workspace_files_owner_conversation() {
     preserves_overlapping_workspace_files("conversation").await;
+}
+
+#[tokio::test]
+async fn preserves_overlapping_workspace_files_owner_managed_archived() {
+    preserves_overlapping_workspace_files("managed-archived").await;
+}
+
+#[test]
+fn a_task_folders_project_checkout_uses_its_root() {
+    let folder = json!({
+        "root": "/worktrees/feature",
+        "projectPath": "/worktrees/feature/ctx",
+    });
+    let project_path = "/worktrees/feature/ctx";
+    assert_eq!(
+        managed_restore_root(project_path, Some(&folder)),
+        "/worktrees/feature"
+    );
+    assert_eq!(
+        managed_restore_root("/worktrees/other", Some(&folder)),
+        "/worktrees/other"
+    );
+    assert_eq!(
+        managed_restore_root("/worktrees/other", None),
+        "/worktrees/other"
+    );
 }

@@ -57,6 +57,12 @@ pub struct Queued {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IssueLink {
+    pub number: u64,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Card {
     pub task_id: String,
     pub number: Option<u64>,
@@ -64,9 +70,9 @@ pub struct Card {
     pub place: Option<usize>,
     pub part_of: Option<String>,
     pub sub_cards: usize,
-    /// The issue the title names, shown first.
-    pub issue: Option<String>,
+    pub issue: Option<IssueLink>,
     pub title: String,
+    pub description: String,
     pub tone: Tone,
     /// What the dot means, for a screen reader.
     pub status: &'static str,
@@ -104,7 +110,40 @@ pub struct Board {
     pub free: HashSet<String>,
 }
 
-/// `splitIssueNumber`: a title's `#123`, and the title without it.
+fn github_issue(text: &str) -> Option<IssueLink> {
+    text.split(|c: char| c.is_whitespace() || "<>()[]\"'".contains(c))
+        .filter(|word| word.starts_with("https://"))
+        .find_map(|word| {
+            let url = ortres_shared::url::parse_url(word.trim_end_matches(['.', ',', ';']), None)?;
+            if url.scheme() != "https"
+                || url.host_str() != Some("github.com")
+                || !url.username().is_empty()
+                || url.password().is_some()
+                || url.port().is_some()
+            {
+                return None;
+            }
+            let path = url.path().trim_end_matches('/');
+            let mut parts = path.strip_prefix('/')?.split('/');
+            let (owner, repo, section, number) =
+                (parts.next()?, parts.next()?, parts.next()?, parts.next()?);
+            if owner.is_empty()
+                || repo.is_empty()
+                || section != "issues"
+                || parts.next().is_some()
+                || !number.bytes().all(|byte| byte.is_ascii_digit())
+            {
+                return None;
+            }
+            let number = number.parse().ok().filter(|number| *number > 0)?;
+            Some(IssueLink {
+                number,
+                url: url.into(),
+            })
+        })
+}
+
+/// A GitHub issue reference written alongside its title.
 pub fn split_issue(title: &str) -> (Option<String>, String) {
     for (at, _) in title.match_indices('#') {
         let before = title[..at].chars().next_back();
@@ -318,8 +357,36 @@ impl<'a> Reader<'a> {
         let waiting = is_waiting_in_queue(task);
         let returned = flag(task, "returned");
         let owner = agent(self.doc, text(task, "agentId")).filter(|_| !waiting && !returned);
-        let (issue, title) =
-            split_issue(card.map_or_else(|| text(task, "title"), |card| card.title));
+        let description = text(task, "title").trim();
+        let canonical = card.map_or(description, |card| card.title);
+        let issue = some_text(task, "issueUrl")
+            .and_then(github_issue)
+            .or_else(|| github_issue(canonical))
+            .or_else(|| github_issue(description));
+        let headline = canonical
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or_default();
+        let title = if let Some(link) = &issue {
+            let headline = headline
+                .strip_prefix('[')
+                .and_then(|label| label.split_once("]("))
+                .filter(|(_, target)| github_issue(target).as_ref() == Some(link))
+                .map_or_else(
+                    || headline.replace(&link.url, "").trim().to_owned(),
+                    |(label, _)| label.to_owned(),
+                );
+            let (number, title) = split_issue(&headline);
+            if number.as_deref() == Some(format!("#{}", link.number).as_str()) {
+                title
+            } else if headline.is_empty() {
+                format!("#{}", link.number)
+            } else {
+                headline
+            }
+        } else {
+            headline.to_owned()
+        };
         let queue = task.get("queue").filter(|_| waiting);
         let urgent = queue.is_some_and(|queue| flag(queue, "urgent"));
         let result = text(task, "result").trim();
@@ -353,6 +420,12 @@ impl<'a> Reader<'a> {
             sub_cards: card.map_or(0, |card| card.children.len()),
             issue,
             title,
+            description: if description.is_empty() {
+                canonical
+            } else {
+                description
+            }
+            .to_owned(),
             tone,
             status: label,
             status_word,

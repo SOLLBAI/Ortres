@@ -271,6 +271,52 @@ fn of_run(recorded: &[Value]) -> Vec<Value> {
 }
 
 #[tokio::test]
+async fn keeps_edits_made_between_turns_out_of_the_next_turns_diff() {
+    let world = World::new().await;
+    world.init_repository("");
+
+    let first = world.turn(1, || world.write("README.md", "# turn one\n"));
+    assert_eq!(of_run(&first.await), [json!(["root", ["README.md"]])]);
+    assert!(
+        world.diff(Some(0), 1).await["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+# turn one")
+    );
+
+    // Another thread edits the checkout after turn 1 ends.
+    world.write("README.md", "# another thread\n");
+    let second = world.turn(2, || {});
+    second.await;
+    assert_eq!(world.diff(Some(1), 2).await["diff"], "");
+    let refs = |world: &World| {
+        git(
+            &world.root,
+            &[
+                "for-each-ref",
+                "refs/t3/orchestration-v2/checkpoints",
+                "--format=%(refname)",
+            ],
+        )
+    };
+    assert!(refs(&world).contains("ordinal/2-start"));
+    // Turn 1 still shows its own change, and revert still has its checkpoint.
+    assert!(
+        world.diff(Some(0), 1).await["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+# turn one")
+    );
+    assert!(refs(&world).contains("ordinal/1"));
+
+    // Leaving the folder as it was creates no turn-start snapshot.
+    let third = world.turn(3, || {});
+    third.await;
+    assert!(!refs(&world).contains("ordinal/3-start"));
+    assert_eq!(world.diff(Some(2), 3).await["diff"], "");
+}
+
+#[tokio::test]
 async fn checkpoints_the_repositories_a_folder_that_is_not_a_repository_holds() {
     let world = World::new().await;
     for name in ["api", "web", "docs"] {

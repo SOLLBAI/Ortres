@@ -107,6 +107,12 @@ on its own; to share a folder like that one, list it in `~/.gemini/config/skills
 (or a project's `.agents/skills.json`), and Ortres shows the skills it declares,
 honoring `inherits`, `include_only`, and `exclude`.
 
+Global rules come from `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md`,
+`~/.gemini/config/AGENTS.md`, `~/.gemini/config/GEMINI.md`, and files in
+`~/.gemini/config/rules`. Global MCP servers in `~/.gemini/config/mcp_config.json`
+are available in Antigravity threads; Ortres keeps the session's own MCP entry out of
+that user file.
+
 Antigravity receives images and audio directly, and reads PDFs and text files as
 documents. Other attachments, including videos, are passed as a saved file path for
 the agent to inspect with its tools.

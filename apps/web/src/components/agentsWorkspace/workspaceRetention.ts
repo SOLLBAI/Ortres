@@ -11,6 +11,29 @@ export const EVENT_RETENTION = 200;
 /** Only this many latest messages per conversation leave the browser; the server keeps older. */
 export const SAVED_MESSAGE_PAGE = 200;
 
+const settledTask = (task: AgentsWorkspaceState["tasks"][number]) =>
+  task.status !== "queued" && task.status !== "running";
+
+/** The finished tasks that waiting ones name by id. Without them those would wait forever. */
+const awaitedIds = (tasks: AgentsWorkspaceState["tasks"]) =>
+  new Set(tasks.flatMap((task) => (settledTask(task) ? [] : (task.queue?.afterIds ?? []))));
+
+/** The latest `most` items. What `stays` names is never dropped, even when that leaves more. */
+function keepLastUnless<T>(
+  items: ReadonlyArray<T>,
+  most: number,
+  stays: (item: T) => boolean,
+): ReadonlyArray<T> {
+  let over = items.length - most;
+  if (over <= 0) return items;
+  const kept = items.filter((item) => {
+    if (over === 0 || stays(item)) return true;
+    over -= 1;
+    return false;
+  });
+  return kept.length === items.length ? items : kept;
+}
+
 export function retainWorkspaceState(state: AgentsWorkspaceState): AgentsWorkspaceState {
   let changed = false;
   const messages: Record<
@@ -25,11 +48,19 @@ export function retainWorkspaceState(state: AgentsWorkspaceState): AgentsWorkspa
       messages[conversationId] = list;
     }
   }
-  const tasks =
-    state.tasks.length > TASK_RETENTION ? state.tasks.slice(-TASK_RETENTION) : state.tasks;
+  // Open work stays however old it is: a dropped card was work nobody would ever do.
+  const awaited = state.tasks.length > TASK_RETENTION ? awaitedIds(state.tasks) : null;
+  const tasks = keepLastUnless(
+    state.tasks,
+    TASK_RETENTION,
+    (task) => !settledTask(task) || awaited?.has(task.id) === true,
+  );
   const requests = state.groupRequests ?? [];
-  const groupRequests =
-    requests.length > REQUEST_RETENTION ? requests.slice(-REQUEST_RETENTION) : requests;
+  const groupRequests = keepLastUnless(
+    requests,
+    REQUEST_RETENTION,
+    (request) => request.status === "running",
+  );
   const events =
     state.events.length > EVENT_RETENTION ? state.events.slice(-EVENT_RETENTION) : state.events;
   if (tasks !== state.tasks || groupRequests !== requests || events !== state.events) {
@@ -76,9 +107,6 @@ export const SHRUNK_TEXT_LENGTH = 1_000;
 const shrink = (text: string) =>
   text.length > SHRUNK_TEXT_LENGTH ? `${text.slice(0, SHRUNK_TEXT_LENGTH)}…` : text;
 
-const settledTask = (task: AgentsWorkspaceState["tasks"][number]) =>
-  task.status !== "queued" && task.status !== "running";
-
 /**
  * workspaceSaveJson under `maxLength`, or as close as it gets: settled work's long text is cut,
  * then the oldest settled tasks are left out. Unsettled work, members and chat stay whole, and
@@ -104,10 +132,7 @@ export function fitWorkspaceSaveJson(
   };
   let json = workspaceSaveJson(shrunk, confirmed);
   let tasks = shrunk.tasks;
-  // A waiting task names the finished tasks it waits for by id; those stay, or it waits forever.
-  const neededIds = new Set(
-    state.tasks.flatMap((task) => (settledTask(task) ? [] : (task.queue?.afterIds ?? []))),
-  );
+  const neededIds = awaitedIds(state.tasks);
   while (json.length > maxLength) {
     const settled = tasks.filter((task) => settledTask(task) && !neededIds.has(task.id));
     if (settled.length === 0) break;

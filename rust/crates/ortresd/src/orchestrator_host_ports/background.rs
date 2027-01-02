@@ -225,7 +225,7 @@ impl WorktreeBranchSyncInputs for SharedWorktrees {
                 GitFailure::Error(error) => {
                     WriteCause::from(error["detail"].as_str().unwrap_or("Git failed."))
                 }
-                GitFailure::HandBack => WriteCause::from("Git could not be started."),
+                GitFailure::Deferred => WriteCause::from("Git could not be started."),
             })
         })
     }

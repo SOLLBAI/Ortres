@@ -60,20 +60,74 @@ fn log(opened: &Opened, cx: &mut VisualTestContext) -> Vec<Value> {
 }
 
 #[gpui_kit::test]
-fn the_way_to_the_first_message_hides_no_message(cx: &mut TestAppContext) {
+fn the_chat_jump_buttons_stack_beside_the_messages(cx: &mut TestAppContext) {
     let (opened, cx) = open(|_| {}, cx);
     cx.simulate_resize(size(px(600.), px(320.)));
+    opened.chat.update(cx, |chat, cx| {
+        chat.rows.state.scroll_to(ListOffset {
+            item_ix: 1,
+            offset_in_item: px(0.),
+        });
+        cx.notify();
+    });
     for _ in 0..3 {
         opened.chat.update(cx, |_, cx| cx.notify());
         cx.update(|window, cx| window.render_frame(cx));
     }
-    let end = opened.chat.read_with(cx, |chat, _| {
-        let list = &chat.rows.state;
-        assert!(list.max_offset_for_scrollbar().y > px(0.));
-        list.viewport_bounds().bottom()
+    let viewport = opened.chat.read_with(cx, |chat, _| {
+        assert!(chat.rows.state.max_offset_for_scrollbar().y > px(0.));
+        chat.rows.state.viewport_bounds()
     });
-    let button = cx.update(|window, _| window.find("chat-first").bounds());
-    assert!(button.top() >= end, "{button:?} {end:?}");
+    let (up, down) = cx.update(|window, _| {
+        (
+            window.find("chat-first").bounds(),
+            window.find("chat-latest").bounds(),
+        )
+    });
+    assert_eq!(up.right(), down.right());
+    assert!(up.bottom() < down.top());
+    assert!(up.left() >= viewport.right());
+    assert!(down.left() >= viewport.right());
+}
+
+#[gpui_kit::test]
+fn a_team_reply_opens_its_workflow_in_design_and_can_show_its_code(cx: &mut TestAppContext) {
+    let (opened, cx) = open(
+        |doc| {
+            doc["messages"]["team-shop"] = json!([{
+                "id": "proposed-workflow",
+                "role": "agent",
+                "senderId": "mia",
+                "at": "2027-01-01T10:00:00.000Z",
+                "text": "Proposed workflow:\n\n```mermaid\nflowchart LR\n  mia[Maker] -->|delegates| leo[Reviewer]\n  %% prompt leo: Check results before reporting.\n```",
+            }]);
+        },
+        cx,
+    );
+    let before = opened
+        .workspace
+        .read_with(cx, |workspace, _| workspace.doc().clone());
+    cx.run_until_parked();
+    cx.update(|window, cx| window.render_frame(cx));
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let _ = window.find("workflow-node-mia").bounds();
+        let _ = window.find("workflow-node-leo").bounds();
+        window.click("team-workflow-display-1", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let _ = window.find("team-workflow-code").bounds();
+        window.click("team-workflow-display-0", cx);
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let _ = window.find("workflow-canvas").bounds();
+    });
+    opened
+        .workspace
+        .read_with(cx, |workspace, _| assert_eq!(workspace.doc(), &before));
 }
 
 #[gpui_kit::test]

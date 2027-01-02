@@ -15,6 +15,9 @@ use serde_json::Value;
 use super::draft::DraftAttachment;
 use super::state::{BoxId, Composer};
 use crate::screens::thread::attachments::intake::image_format;
+use ortres_shared::composer_context_legacy::upgrade_legacy_context_message::format_composer_context_reference;
+use ortres_shared::composer_prompt_history::rewindable_composer_prompt;
+use ortres_shared::js_text::js_trim;
 
 /// The recalled message the box still shows.
 pub struct Recalled(HistoryPosition);
@@ -69,6 +72,86 @@ fn entry(message: &Row) -> HistoryEntry<Value> {
     }
 }
 
+/// `rewindComposerMessage`: the prompt and every record a rewound message carried.
+fn rewind_entry(message: &Row) -> (HistoryEntry<Value>, Option<Value>) {
+    let all: Vec<Value> = message
+        .get("context")
+        .and_then(|context| context.get("records")?.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let text = message.str("text").unwrap_or_default();
+    let mut prompt = rewindable_composer_prompt(text);
+    let response = all
+        .iter()
+        .find(|record| {
+            record["kind"] == "response"
+                && collect_composer_context_references(&prompt)
+                    .iter()
+                    .any(|reference| {
+                        Some(reference.context_id.as_str()) == record["contextId"].as_str()
+                    })
+        })
+        .cloned();
+    if let Some(reply) = &response {
+        let id = reply["contextId"].as_str().unwrap_or_default();
+        for reference in collect_composer_context_references(&prompt)
+            .into_iter()
+            .rev()
+        {
+            if reference.context_id != id {
+                continue;
+            }
+            let start = if reference.range.start > 0
+                && prompt.as_bytes().get(reference.range.start - 1) == Some(&b' ')
+            {
+                reference.range.start - 1
+            } else {
+                reference.range.start
+            };
+            let end = if prompt.as_bytes().get(reference.range.end) == Some(&b' ') {
+                reference.range.end + 1
+            } else {
+                reference.range.end
+            };
+            prompt.replace_range(start..end, "");
+        }
+    }
+    let records: Vec<Value> = all
+        .into_iter()
+        .filter(|record| record["kind"] != "response")
+        .collect();
+    let mut referenced: Vec<String> = collect_composer_context_references(&prompt)
+        .into_iter()
+        .map(|reference| reference.context_id)
+        .collect();
+    for record in &records {
+        let kind = record["kind"].as_str().unwrap_or_default();
+        if matches!(kind, "image" | "file") {
+            continue;
+        }
+        let Some(id) = record["contextId"].as_str() else {
+            continue;
+        };
+        if referenced.iter().any(|held| held == id) {
+            continue;
+        }
+        if !prompt.is_empty() && !prompt.ends_with(char::is_whitespace) {
+            prompt.push(' ');
+        }
+        prompt.push_str(&format_composer_context_reference(record));
+        prompt.push(' ');
+        referenced.push(id.to_owned());
+    }
+    (
+        HistoryEntry {
+            id: message.str("messageId").unwrap_or_default().to_owned(),
+            prompt: js_trim(&prompt).to_owned(),
+            records,
+        },
+        response,
+    )
+}
+
 fn entries(projection: &ThreadProjection) -> Vec<HistoryEntry<Value>> {
     let mut entries = Vec::new();
     for row in projection.visible_turn_items.iter() {
@@ -88,7 +171,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let restored = entry(message);
+        let (restored, reply) = rewind_entry(message);
         let mut number = self.next_attachment;
         let files: Vec<DraftAttachment> = files
             .into_iter()
@@ -119,14 +202,18 @@ impl Composer {
             format!("{held}\n\n{}", restored.prompt)
         };
         for record in restored.records {
-            if !draft.contexts.contains(&record) {
-                draft.contexts.push(record);
-            }
+            draft.add_context(record);
+        }
+        if draft.reply_to.is_none() {
+            draft.reply_to = reply;
         }
         draft.attachments.extend(files);
         draft.set_text(text, window, cx);
         self.edited(&BoxId::Thread, window, cx);
-        self.focus(window, cx);
+        // Without a page there is no box to type in, and the keys stay where they are.
+        if self.context().is_some() {
+            self.focus(window, cx);
+        }
     }
 
     /// Whether an arrow may leave the text for the history.

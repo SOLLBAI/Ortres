@@ -1,5 +1,5 @@
 //! A worktree starts on a temporary branch. Its real name is written from the first message while
-//! the workspace is prepared, and the branch is renamed before the agent starts.
+//! the workspace is prepared, and the branch is renamed before the setup script and agent start.
 
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex};
@@ -144,8 +144,8 @@ impl ThreadLaunch {
         })
     }
 
-    /// Starts to write the name. The agent waits for this LLM call; starting it early overlaps it
-    /// with fetch, checkout and setup.
+    /// Starts to write the name. The setup script and agent wait for this LLM call; starting it
+    /// early overlaps it with fetch and checkout.
     pub(super) fn fork_branch_name(
         self: &Arc<Self>,
         project_id: &str,

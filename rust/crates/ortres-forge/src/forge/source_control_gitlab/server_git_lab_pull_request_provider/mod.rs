@@ -36,9 +36,10 @@ use crate::forge::source_control_gitlab::server_git_lab_pull_request_cli::stages
 };
 use crate::forge::source_control_core::server_merge_message::remove_agent_credits;
 use crate::server_pull_request_provider::provider_diff_file_contents::{
-    ProviderDiffFileContents, ProviderFileRevisions, ProviderFileStat, ProviderFileStats,
-    ProviderFilterOptionPage, ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities,
-    PullRequestChecks, PullRequestEditCapabilities, PullRequestInvolvement, PullRequestLabelCandidateList,
+    ProviderCheckLog, ProviderCheckReference, ProviderCheckRerun, ProviderDiffFileContents,
+    ProviderFileRevisions, ProviderFileStat, ProviderFileStats, ProviderFilterOptionPage,
+    ProviderRepositoryRef, PullRequestAction, PullRequestCapabilities, PullRequestChecks,
+    PullRequestEditCapabilities, PullRequestInvolvement, PullRequestLabelCandidateList,
     PullRequestListFilters, PullRequestMergeMethod, PullRequestPreview,
     PullRequestReferenceCandidate, PullRequestReferenceSigil, PullRequestReviewCapabilities,
     PullRequestReviewCommentDraft, PullRequestReviewVerdict, PullRequestReviewerCandidateList,
@@ -152,9 +153,8 @@ pub fn capabilities() -> PullRequestCapabilities {
 /// `UNAVAILABLE_REQUIREMENT`.
 pub fn unavailable_requirement() -> UnavailableRequirement {
     UnavailableRequirement {
-        missing: "GitLab CLI (`glab`) is required to browse change requests on this host. Install it from https://gitlab.com/gitlab-org/cli and reload.".to_owned(),
-        unauthenticated: "GitLab CLI is not authenticated. Run `glab auth login` and retry."
-            .to_owned(),
+        missing: Some("GitLab CLI (`glab`) is required to browse change requests on this host. Install it from https://gitlab.com/gitlab-org/cli and reload.".to_owned()),
+        unauthenticated: Some("GitLab CLI is not authenticated. Run `glab auth login` and retry.".to_owned()),
     }
 }
 
@@ -485,6 +485,42 @@ impl GitLabPullRequestProvider {
             })
     }
 
+    /// Adds the merge train car of an armed merge request on a project that has merge trains on.
+    async fn with_merge_train(
+        &self,
+        reference: Reference<'_>,
+        mut detail: Value,
+        merge_trains_enabled: Option<bool>,
+    ) -> Value {
+        if detail["state"] != "open" || detail["autoMergeEnabled"] != json!(true) {
+            return detail;
+        }
+        let enabled = match merge_trains_enabled {
+            Some(enabled) => enabled,
+            None => self
+                .project_capabilities(reference)
+                .await
+                .ok()
+                .and_then(|capabilities| capabilities["mergeTrainsEnabled"].as_bool())
+                .unwrap_or(false),
+        };
+        if !enabled {
+            return detail;
+        }
+        let Some(branch) = detail["baseBranch"].as_str().map(str::to_owned) else {
+            return detail;
+        };
+        if let Ok(Some(entry)) = self
+            .cli
+            .get_merge_train_entry(reference.input(), &branch)
+            .await
+        {
+            detail["mergeQueue"] = entry;
+            detail["autoMergeEnabled"] = json!(true);
+        }
+        detail
+    }
+
     /// REST omits line counts; the CLI recovers optional stats failures per batch.
     async fn merge_request_with_stats(
         &self,
@@ -636,6 +672,29 @@ impl GitLabPullRequestProvider {
         )
     }
 
+    pub async fn get_check_logs(
+        &self,
+        input: &ProviderRepositoryRef,
+        checks: &[ProviderCheckReference],
+        tail_lines: usize,
+    ) -> Outcome<Vec<ProviderCheckLog>> {
+        self.cli
+            .read_check_logs(&input.cwd, Some(input.host.as_str()), checks, tail_lines)
+            .await
+            .map_err(fail("getCheckLogs"))
+    }
+
+    pub async fn rerun_checks(
+        &self,
+        input: &ProviderRepositoryRef,
+        checks: &[ProviderCheckReference],
+    ) -> Outcome<Vec<ProviderCheckRerun>> {
+        self.cli
+            .rerun_checks(&input.cwd, Some(input.host.as_str()), checks)
+            .await
+            .map_err(fail("rerunChecks"))
+    }
+
     /// Merge settings only affect the detail panel's actions. The preview's `projectId` and
     /// `repository` are the service's to fill in.
     pub async fn get_change_request_preview(
@@ -710,7 +769,15 @@ impl GitLabPullRequestProvider {
         )
         .map_err(fail(OPERATION))?;
         let mut detail = contract::<Value>(OPERATION, &merge_request)?;
-        detail["mergeCapabilities"] = merge_capabilities;
+        let merge_trains_enabled = merge_capabilities["mergeTrainsEnabled"].as_bool();
+        let mut capabilities = merge_capabilities;
+        if let Some(fields) = capabilities.as_object_mut() {
+            fields.remove("mergeTrainsEnabled");
+        }
+        detail["mergeCapabilities"] = capabilities;
+        detail = self
+            .with_merge_train(reference, detail, merge_trains_enabled)
+            .await;
         detail["viewerPermissions"] = json!(git_lab_viewer_permissions((&merge_request).into()));
         // Missing divergence counts mean unknown, not up to date.
         detail["baseComparison"] = json!(match merge_request.diverged_commits {
@@ -1136,24 +1203,53 @@ impl GitLabPullRequestProvider {
     ) -> Outcome<Value> {
         const OPERATION: &str = "runAction";
         let reference = Reference::of(input, number);
+        let merge_trains_enabled = if action == PullRequestAction::Merge {
+            let key = json!([reference.cwd, reference.repository, reference.host]).to_string();
+            self.project_merge_capabilities.invalidate(&key);
+            self.project_capabilities(reference)
+                .await
+                .ok()
+                .and_then(|capabilities| capabilities["mergeTrainsEnabled"].as_bool())
+                .unwrap_or(false)
+        } else {
+            false
+        };
         let write = self.cli.run_merge_request_action(ActionInput {
             target: reference.input(),
             action,
             merge_method,
+            merge_trains_enabled,
             expected_head_sha,
             remove_agent_credits_on_merge,
         });
-        let Some(detail) = self.writing(OPERATION, reference, write).await? else {
-            return Ok(Value::Null);
-        };
-        let mut summary = contract::<Value>(OPERATION, &detail)?;
-        // GitLab leaves the counts out of this reply, so the decoder's zeros are guesses.
-        if let Some(fields) = summary.as_object_mut() {
-            for guess in ["additions", "deletions", "changedFiles"] {
-                fields.remove(guess);
+        let summary = self.writing(OPERATION, reference, write).await?;
+        if let Some(detail) = summary {
+            let mut summary = contract::<Value>(OPERATION, &detail)?;
+            // GitLab leaves the counts out of this reply, so the decoder's zeros are guesses.
+            if let Some(fields) = summary.as_object_mut() {
+                for guess in ["additions", "deletions", "changedFiles"] {
+                    fields.remove(guess);
+                }
             }
+            return Ok(summary);
         }
-        Ok(summary)
+        if action == PullRequestAction::Merge
+            && merge_trains_enabled
+            && let Ok(detail) = self
+                .cli
+                .get_merge_request_detail(reference.input(), false, false)
+                .await
+        {
+            let mut summary = contract::<Value>(OPERATION, &detail)?;
+            summary = self.with_merge_train(reference, summary, Some(true)).await;
+            if let Some(fields) = summary.as_object_mut() {
+                for guess in ["additions", "deletions", "changedFiles"] {
+                    fields.remove(guess);
+                }
+            }
+            return Ok(summary);
+        }
+        Ok(Value::Null)
     }
 
     pub async fn update_change_request(

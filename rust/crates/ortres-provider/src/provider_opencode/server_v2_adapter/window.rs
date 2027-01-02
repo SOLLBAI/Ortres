@@ -8,7 +8,9 @@ use std::time::Duration;
 use serde::Deserialize as _;
 use serde_json::{Value, json};
 
-use super::claude_usage_limit::{claude_usage_limit, deliver, is_usage_limit};
+use super::claude_usage_limit::{
+    claude_usage_limit, deliver, is_usage_limit, usage_limit_reset_at,
+};
 use super::replaying::{ToolResult, ordinal_of};
 use super::wake::{
     FORM_GONE, PERMISSION_GONE, form_questions, native_ref, session_grant_label, string_field,
@@ -456,9 +458,8 @@ impl OpenCode2Session {
     fn start_call(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, tool_id: &str) {
         let native_id = format!("{}{tool_id}", turn.scope);
         let call = Arc::new(SubagentCall {
-            tool_id: tool_id.to_owned(),
             ordinal: ordinal_of(turn, &native_id),
-            native_id,
+            native_id: native_id.clone(),
             state: Arc::clone(state),
             turn: Arc::clone(turn),
             started_at: now_iso(),
@@ -477,7 +478,7 @@ impl OpenCode2Session {
             }),
         });
         turn.fields().used_subagents = true;
-        state.fields().calls.insert(tool_id, Arc::clone(&call));
+        state.fields().calls.insert(native_id, Arc::clone(&call));
         self.emit_subagent(&call);
     }
 
@@ -511,7 +512,7 @@ impl OpenCode2Session {
             "session.tool.input.started" => self.on_tool_started(state, turn, data),
             "session.tool.called" => self.on_tool_called(state, turn, data),
             "session.tool.progress" => {
-                let call = call_of(state, data);
+                let call = call_of(state, turn, data);
                 let child_id = string_field(data.get("metadata"), "sessionID");
                 if let (Some(call), Some(child_id)) = (call, child_id) {
                     self.attach_child(&call, child_id).await;
@@ -586,7 +587,12 @@ impl OpenCode2Session {
         self.emit_text(state, turn, &block, kind, update, completed, None);
     }
 
-    fn on_tool_started(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, data: &Value) {
+    pub(super) fn on_tool_started(
+        &self,
+        state: &Arc<ThreadState>,
+        turn: &Arc<ActiveTurn>,
+        data: &Value,
+    ) {
         let (id, name) = (text_at(data, "id"), text_at(data, "name"));
         turn.fields().closing_text = None;
         match name.as_str() {
@@ -604,9 +610,14 @@ impl OpenCode2Session {
         }
     }
 
-    fn on_tool_called(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, data: &Value) {
+    pub(super) fn on_tool_called(
+        &self,
+        state: &Arc<ThreadState>,
+        turn: &Arc<ActiveTurn>,
+        data: &Value,
+    ) {
         let id = text_at(data, "id");
-        if let Some(call) = call_of(state, data) {
+        if let Some(call) = call_of(state, turn, data) {
             let input = data.get("input");
             let field = |key: &str| string_field(input, key).map(str::to_owned);
             {
@@ -628,7 +639,7 @@ impl OpenCode2Session {
         self.emit_tool(state, turn, &id, WorkStatus::Running, None);
     }
 
-    async fn on_tool_success(
+    pub(super) async fn on_tool_success(
         self: &Arc<Self>,
         state: &Arc<ThreadState>,
         turn: &Arc<ActiveTurn>,
@@ -636,7 +647,7 @@ impl OpenCode2Session {
     ) {
         let id = text_at(data, "id");
         let metadata = data.get("metadata");
-        if let Some(call) = call_of(state, data) {
+        if let Some(call) = call_of(state, turn, data) {
             if let Some(child_id) = string_field(metadata, "sessionID") {
                 self.attach_child(&call, child_id).await;
             }
@@ -749,7 +760,7 @@ impl OpenCode2Session {
         self.sync_roster_ancestors(state);
     }
 
-    fn on_tool_failed(
+    pub(super) fn on_tool_failed(
         self: &Arc<Self>,
         state: &Arc<ThreadState>,
         turn: &Arc<ActiveTurn>,
@@ -757,7 +768,7 @@ impl OpenCode2Session {
     ) {
         let aborted = data["error"]["type"] == "aborted";
         let message = text_at(&data["error"], "message");
-        if let Some(call) = call_of(state, data) {
+        if let Some(call) = call_of(state, turn, data) {
             let status = if aborted {
                 CallStatus::Interrupted
             } else {
@@ -795,8 +806,9 @@ impl OpenCode2Session {
 }
 
 /// `state.calls.get(event.data.id)`.
-fn call_of(state: &ThreadState, data: &Value) -> Option<Arc<SubagentCall>> {
-    state.fields().calls.get(data["id"].as_str()?).cloned()
+fn call_of(state: &ThreadState, turn: &ActiveTurn, data: &Value) -> Option<Arc<SubagentCall>> {
+    let key = format!("{}{}", turn.scope, data["id"].as_str()?);
+    state.fields().calls.get(&key).cloned()
 }
 
 /// How a turn whose execution succeeded ends.
@@ -808,7 +820,7 @@ pub(super) fn success_of(turn: &ActiveTurn) -> TurnTerminal {
     }
 }
 
-fn native_failure(error: &Value) -> TurnTerminal {
+pub(super) fn native_failure(error: &Value) -> TurnTerminal {
     let message = error["message"].as_str();
     let readable = readable_provider_error_message(
         message,
@@ -820,7 +832,9 @@ fn native_failure(error: &Value) -> TurnTerminal {
     } else {
         OrchestrationV2ProviderFailureClass::ProviderError
     };
-    let reset_at = claude_usage_limit(message).flatten();
+    let reset_at = claude_usage_limit(message)
+        .flatten()
+        .or_else(|| usage_limit_reset_at(error["response"]["body"].as_str()));
     TurnTerminal::Failed(make_provider_failure(&ProviderFailureInput {
         message: readable.as_deref(),
         code: error["type"].as_str(),

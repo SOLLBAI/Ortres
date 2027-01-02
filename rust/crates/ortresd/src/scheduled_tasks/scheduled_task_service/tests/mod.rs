@@ -2,7 +2,7 @@
 
 #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -36,6 +36,8 @@ pub(super) struct FakeThreads {
     pub launch_results: Mutex<VecDeque<Result<String, String>>>,
     /// While set, every launch waits for a permit of it.
     pub launch_gate: Mutex<Option<Arc<Semaphore>>>,
+    /// Launch titles that never answer.
+    pub hung_launches: Mutex<HashSet<String>>,
     pub sends: Mutex<Vec<ThreadManagementSendInput>>,
     pub send_results: Mutex<VecDeque<Result<(), SendFailure>>>,
     /// Threads with a shell of their own; `null` is a missing thread. Others are live threads of
@@ -77,6 +79,9 @@ impl ScheduledTaskThreads for FakeThreads {
             let gate = self.launch_gate.lock().unwrap().clone();
             if let Some(gate) = gate {
                 gate.acquire().await.unwrap().forget();
+            }
+            if self.hung_launches.lock().unwrap().contains(&input.title) {
+                futures::future::pending::<()>().await;
             }
             self.launch_results
                 .lock()

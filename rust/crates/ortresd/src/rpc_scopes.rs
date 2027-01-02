@@ -200,6 +200,7 @@ pub const RPC_REQUIRED_SCOPES: &[(&str, &str)] = &[
     ("scheduledTasks.subscribe", "orchestration:read"),
     ("scheduledTasks.upsert", "orchestration:operate"),
     ("secrets.answerRequest", "orchestration:operate"),
+    ("secrets.storePasted", "orchestration:operate"),
     ("server.acceptAcpRegistryUrlAuth", "providers:manage"),
     ("server.checkInferenceModelImages", "settings:write"),
     ("server.checkSecretSource", "settings:write"),

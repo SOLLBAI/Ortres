@@ -1,5 +1,5 @@
 //! A file path in the output, as the web app finds one (`terminal-links.ts`): what an editor
-//! opens, with its line and column. Paths in quotes that hold spaces are not found.
+//! opens, with its line and column, including quoted paths with spaces and Python tracebacks.
 
 use ortres_shared::file_links::split_file_path_position;
 
@@ -33,22 +33,129 @@ pub fn path_at(screen: &Screen, at: At, cwd: &str) -> Option<String> {
     Some(resolve(&path_around(&line, clicked)?, cwd))
 }
 
-fn path_around(line: &[char], at: usize) -> Option<String> {
-    let ends = |c: char| c.is_whitespace() || "\"'<>`|=".contains(c);
-    if line.get(at).is_none_or(|c| ends(*c)) {
+fn is_quote(c: char) -> bool {
+    matches!(c, '"' | '\'' | '`')
+}
+
+fn is_number(it: &str) -> bool {
+    !it.is_empty() && it.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// The path inside the quotes around `at`, with a position that follows the closing quote:
+/// `":line:col"` or Python's `", line N` / Gradle's `' line: N`.
+fn quoted_path_around(line: &[char], at: usize) -> Option<String> {
+    let mut index = 0;
+    while index < line.len() {
+        let quote = line[index];
+        if !is_quote(quote) {
+            index += 1;
+            continue;
+        }
+        let Some(offset) = line[index + 1..].iter().position(|c| *c == quote) else {
+            break;
+        };
+        let close = index + 1 + offset;
+        if at >= index && at <= close {
+            let content: String = line[index + 1..close].iter().collect();
+            if content.is_empty() || content.contains("://") {
+                return None;
+            }
+            let after: String = line[close + 1..].iter().collect();
+            let has_position = content
+                .rsplit_once(':')
+                .is_some_and(|(_, line)| is_number(line));
+            let position = if has_position {
+                String::new()
+            } else if let Some(position) = quoted_position_after(&after) {
+                format!(":{position}")
+            } else {
+                String::new()
+            };
+            return Some(format!("{content}{position}"));
+        }
+        index = close + 1;
+    }
+    None
+}
+
+fn quoted_position_after(after: &str) -> Option<String> {
+    let after = after.trim_start();
+    if let Some(rest) = after.strip_prefix(',') {
+        let rest = rest.trim_start();
+        if let Some(rest) = rest.strip_prefix("line") {
+            let digits = rest.trim_start();
+            let end = digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
+            if end > 0 {
+                return Some(digits[..end].to_owned());
+            }
+        }
         return None;
     }
-    let start = line[..at]
-        .iter()
-        .rposition(|c| ends(*c))
-        .map_or(0, |i| i + 1);
-    let end = line[at..]
-        .iter()
-        .position(|c| ends(*c))
-        .map_or(line.len(), |i| at + i);
-    let token: String = line[start..end].iter().collect();
+    if after.starts_with('\'') {
+        let rest = after[1..].trim_start();
+        if let Some(rest) = rest.strip_prefix("line") {
+            let rest = rest.trim_start().trim_start_matches(':').trim_start();
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            if end > 0 {
+                return Some(rest[..end].to_owned());
+            }
+        }
+        return None;
+    }
+    if let Some(rest) = after.strip_prefix(':') {
+        let first_end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
+        if first_end == 0 {
+            return None;
+        }
+        let mut position = rest[..first_end].to_owned();
+        let rest = &rest[first_end..];
+        if let Some(rest) = rest.strip_prefix(':') {
+            let second_end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
+            if second_end > 0 {
+                position.push(':');
+                position.push_str(&rest[..second_end]);
+            }
+        }
+        return Some(position);
+    }
+    None
+}
+
+fn path_around(line: &[char], at: usize) -> Option<String> {
+    let quoted = quoted_path_around(line, at);
+    if quoted.is_none() {
+        let ends = |c: char| c.is_whitespace() || "\"'<>`|=".contains(c);
+        if line.get(at).is_none_or(|c| ends(*c)) {
+            return None;
+        }
+    }
+    let token = if let Some(quoted) = quoted {
+        quoted
+    } else {
+        let ends = |c: char| c.is_whitespace() || "\"'<>`|=".contains(c);
+        let start = line[..at]
+            .iter()
+            .rposition(|c| ends(*c))
+            .map_or(0, |i| i + 1);
+        let end = line[at..]
+            .iter()
+            .position(|c| ends(*c))
+            .map_or(line.len(), |i| at + i);
+        line[start..end].iter().collect()
+    };
     // An address is opened as one, and the end of it is no path.
     if token.contains("://") {
+        return None;
+    }
+    if is_request_route(line, start, &token) {
         return None;
     }
     let mut text = token.trim_start_matches(['(', '[', '{', ',', ':']);
@@ -64,7 +171,6 @@ fn path_around(line: &[char], at: usize) -> Option<String> {
     let typescript = text.strip_suffix(')').and_then(|text| {
         let (path, position) = text.rsplit_once('(')?;
         let (row, col) = position.split_once(',')?;
-        let is_number = |it: &str| !it.is_empty() && it.bytes().all(|b| b.is_ascii_digit());
         (is_number(row) && is_number(col)).then(|| format!("{path}:{row}:{col}"))
     });
     let text = typescript.unwrap_or_else(|| text.to_owned());
@@ -95,6 +201,45 @@ fn is_drive(path: &str) -> bool {
         && bytes[0].is_ascii_alphabetic()
         && bytes[1] == b':'
         && matches!(bytes[2], b'/' | b'\\')
+}
+
+/// `REQUEST_ROUTE_PATTERN`: `GET /api/users?id=1` logs an address, not a file.
+fn is_request_route(line: &[char], token_start: usize, token: &str) -> bool {
+    if !token.contains('?') || !token.contains('/') {
+        return false;
+    }
+    let before = &line[..token_start];
+    let mut end = before.len();
+    while end > 0
+        && (before[end - 1].is_whitespace()
+            || matches!(before[end - 1], '"' | '\'' | '`' | '(' | '[' | '{' | '<'))
+    {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0
+        && !before[start - 1].is_whitespace()
+        && !matches!(
+            before[start - 1],
+            '"' | '\'' | '`' | '(' | '[' | '{' | '<' | ')' | ']' | '}' | '>' | '|' | '='
+        )
+    {
+        start -= 1;
+    }
+    let word: String = before[start..end].iter().collect();
+    matches!(
+        word.as_str(),
+        "GET"
+            | "HEAD"
+            | "POST"
+            | "PUT"
+            | "PATCH"
+            | "DELETE"
+            | "OPTIONS"
+            | "CONNECT"
+            | "TRACE"
+            | "proxying"
+    )
 }
 
 /// `resolvePathLinkTarget`
@@ -160,6 +305,57 @@ mod tests {
             ),
             ("see ~/notes.md.", "notes", "/Users/a/notes.md"),
             ("main.rs:9", "main", "/Users/a/shop/main.rs:9"),
+            (
+                "  File \"/Users/a/shop/my project/app.py\", line 12, in <module>",
+                "app.py",
+                "/Users/a/shop/my project/app.py:12",
+            ),
+            (
+                "  File \"my project/app.py\", line 42",
+                "app.py",
+                "/Users/a/shop/my project/app.py:42",
+            ),
+            (
+                "  File \"src/app.py:5\", line 12",
+                "app.py",
+                "/Users/a/shop/src/app.py:5",
+            ),
+            (
+                "see \"src/my project/app.py\":17:3 for details",
+                "app.py",
+                "/Users/a/shop/src/my project/app.py:17:3",
+            ),
+        ] {
+            assert_eq!(found(line, clicked).as_deref(), Some(path), "{line}");
+        }
+    }
+
+    #[test]
+    fn request_routes_with_a_query_are_not_file_paths() {
+        for (line, clicked) in [
+            ("GET /api/users?id=1 200", "users"),
+            ("POST /api/items?x=1", "items"),
+            ("proxying /api/users?id=1", "api"),
+            ("GET \"/api/users?id=1\"", "users"),
+        ] {
+            assert_eq!(found(line, clicked), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_file_path_after_a_request_route_is_still_found() {
+        for (line, clicked, path) in [
+            (
+                "GET /api/users?id=1 src/main.rs:3",
+                "main",
+                "/Users/a/shop/src/main.rs:3",
+            ),
+            ("POST /api/items?x=1 /tmp/a.js:1:2", "tmp", "/tmp/a.js:1:2"),
+            (
+                "GET /api/users?id=1 200 main.rs:9",
+                "main",
+                "/Users/a/shop/main.rs:9",
+            ),
         ] {
             assert_eq!(found(line, clicked).as_deref(), Some(path), "{line}");
         }

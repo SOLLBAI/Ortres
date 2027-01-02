@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::text::TextView;
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,6 +15,7 @@ use super::super::kit::{self, AvatarSize, pressable};
 use super::super::strings::with;
 use super::super::workspace::document::{self as document, flag, some_text, text};
 use super::super::workspace::{Conversation, PageEvent, Workspace, rules, workflow};
+use super::mermaid::WorkflowBlock;
 use super::words::{self, CARD_LINK, MEMBER_LINK};
 use super::{Chat, Line, strings as s};
 use crate::live::{self, Live};
@@ -23,7 +25,7 @@ use crate::screens::thread::timeline::clock::Clock;
 use crate::shell::navigate;
 use crate::theme::Theme;
 use crate::ui::markdown::links::MarkdownLinkKind;
-use crate::ui::markdown::{MarkdownOptions, markdown_view};
+use crate::ui::markdown::{MarkdownOptions, chat_markdown, markdown_extensions};
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, InputField, InputSize};
 
 fn time_of(message: &Value) -> String {
@@ -84,13 +86,18 @@ impl Chat {
             self.rows.state.clone(),
             cx.processor(|this, index: usize, _, cx| this.row(index, cx)),
         );
-        pane.child(rows.w_full().flex_1().min_h(crate::ui::LEAST_LIST_HEIGHT))
-            .children(self.jumps(theme, cx))
+        pane.flex_row()
+            .child(
+                rows.flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .min_h(crate::ui::LEAST_LIST_HEIGHT),
+            )
+            .children(self.jumps(cx))
     }
 
-    /// To the first message, and back to the latest with a count of the new ones. They have a line
-    /// of their own below the messages, as they would hide the buttons of a message under them.
-    fn jumps(&self, theme: &Theme, cx: &Context<Self>) -> Option<Div> {
+    /// Keep the jumps beside the message viewport so they cannot cover a message's actions.
+    fn jumps(&self, cx: &Context<Self>) -> Option<Div> {
         let state = &self.rows.state;
         let at_top = state.logical_scroll_top().item_ix == 0
             && state.logical_scroll_top().offset_in_item <= px(0.);
@@ -133,18 +140,19 @@ impl Chat {
                 .on_click(latest)
                 .into_any_element(),
         });
-        let line = div()
-            .flex_none()
-            .h(px(36.))
-            .px_4()
-            .flex()
-            .items_center()
-            .justify_end()
-            .gap(px(6.))
-            .text_color(theme.colors.foreground)
-            .children(up)
-            .children(down);
-        Some(line)
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .items_end()
+                .justify_end()
+                .pr_4()
+                .pb_1()
+                .gap(px(6.))
+                .children(up)
+                .children(down),
+        )
     }
 
     fn row(&self, index: usize, cx: &mut Context<Self>) -> AnyElement {
@@ -487,12 +495,24 @@ impl Chat {
             None => face,
         };
         let stored = words::shown_text(text(message, "text"));
+        let assignments = words::assignments(message);
+        let compact_bubble = assignments.is_empty()
+            && matches!(self.conversation, Conversation::Team(_))
+            && !stored.trim().contains('\n');
         let cards = self
             .cards
             .iter()
             .map(|(number, (stage, _))| (*number, *stage))
             .collect();
-        let source = words::linked(&words::without_task_blocks(stored), &members, &cards);
+        let words = if assignments.is_empty() {
+            words::without_task_blocks(stored)
+        } else {
+            stored.to_owned()
+        };
+        let source = words::linked(&words, &members, &cards);
+        let has_message = !source.trim().is_empty();
+        let assignments = (!assignments.is_empty())
+            .then(|| self.assignment_rows(assignments, has_message, theme, cx));
         let follow = self.workspace.downgrade();
         let options = MarkdownOptions {
             cwd: workspace.project().map(|project| project.root.clone()),
@@ -547,6 +567,15 @@ impl Chat {
                         .join(" "),
                 )
         });
+        let markdown_id = SharedString::from(format!("chat-text-{id}"));
+        let extensions = markdown_extensions(options.clone());
+        let extensions = match &self.conversation {
+            Conversation::Team(_) => extensions.plugin(WorkflowBlock {
+                message: markdown_id.clone(),
+            }),
+            Conversation::Agent(_) => extensions,
+        };
+        let markdown = chat_markdown(TextView::markdown(markdown_id, source), extensions, options);
         let is_applied = flag(message, "workflowApplied");
         let can_apply = !is_applied
             && workspace.can_edit()
@@ -585,6 +614,7 @@ impl Chat {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .when(compact_bubble, |column| column.flex().flex_col())
                     .child(
                         div()
                             .flex()
@@ -615,6 +645,10 @@ impl Chat {
                         div()
                             .mt(px(2.))
                             .min_w_0()
+                            .when(assignments.is_some(), |bubble| bubble.max_w(px(660.)))
+                            .when(compact_bubble, |bubble| {
+                                bubble.self_start().max_w_full().flex().flex_col()
+                            })
                             .rounded(theme.sizes.radius_2xl)
                             .rounded_tl(theme.sizes.radius_sm)
                             .border_1()
@@ -626,11 +660,8 @@ impl Chat {
                             .text_sm()
                             .line_height(px(22.75))
                             .text_color(theme.colors.foreground.opacity(0.9))
-                            .child(markdown_view(
-                                SharedString::from(format!("chat-text-{id}")),
-                                source,
-                                options,
-                            )),
+                            .children(has_message.then_some(markdown))
+                            .children(assignments),
                     )
                     .children(self.question(message, theme, cx))
                     .child(under(time_of(message), theme).pl_1())
@@ -638,6 +669,76 @@ impl Chat {
                     .children(apply),
             )
             .into_any_element()
+    }
+
+    fn assignment_rows(
+        &self,
+        assignments: &[Value],
+        has_message: bool,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let colors = &theme.colors;
+        div()
+            .when(has_message, |section| {
+                section
+                    .mt_2()
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .pt_2()
+            })
+            .child(
+                div()
+                    .mb_1()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.muted_foreground)
+                    .child(s::ASSIGNMENTS),
+            )
+            .children(assignments.iter().map(|assignment| {
+                let task_id = text(assignment, "taskId");
+                let name = text(assignment, "name");
+                let card = assignment["card"].as_u64();
+                let board = card.and_then(|number| self.cards.get(&number));
+                let title = some_text(assignment, "title")
+                    .or_else(|| board.map(|(_, title)| title.as_str()))
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or(s::NO_ASSIGNMENT_DESCRIPTION);
+                let card_link = card.map(|number| {
+                    pressable(
+                        SharedString::from(format!("team-send-card-{task_id}")),
+                        theme,
+                    )
+                    .aria_label(format!("Open card #{number}"))
+                    .text_color(colors.info_foreground)
+                    .rounded(theme.sizes.radius_sm)
+                    .hover(|style| style.underline())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.emit(PageEvent::OpenTaskCard(number), cx);
+                    }))
+                    .child(format!("card #{number}"))
+                });
+                div()
+                    .py_1()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(format!("@{name}")),
+                            )
+                            .children(card_link)
+                            .children(board.map(|(stage, _)| {
+                                div().text_color(colors.muted_foreground).child(*stage)
+                            })),
+                    )
+                    .child(div().child(title.to_owned()))
+            }))
     }
 
     /// What the manager asks the user, with the answers it suggests; what came of it after that.

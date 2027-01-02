@@ -153,7 +153,7 @@ pub fn handler(tool: &str) -> Option<ToolHandler> {
 fn answer(call: ToolCall, tool: &'static str) -> BoxFuture<'static, ToolOutcome> {
     async move {
         let Some(running) = call.host.threads() else {
-            return ToolOutcome::ToNode;
+            return ToolOutcome::DeferredTool;
         };
         let services = ThreadTools {
             threads: Arc::clone(&running.runtime.threads),
@@ -176,12 +176,12 @@ pub(crate) async fn run(
     arguments: Map<String, Value>,
 ) -> ToolOutcome {
     let Some(input) = decode(tool, &Arguments(&arguments)) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     if let Some(environment_id) = arguments.get("environmentId")
         && environment_id.as_str() != Some(scope.environment_id.as_str())
     {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     }
     let reads = input.reads();
     let work = async move {
@@ -514,7 +514,7 @@ pub(crate) enum Stop {
     Failure(Value),
     /// Logged where it happened.
     Defect,
-    ToNode,
+    DeferredTool,
 }
 
 impl From<OrchestratorMcpFailure> for Stop {
@@ -528,7 +528,7 @@ impl From<Stop> for ToolOutcome {
         match stop {
             Stop::Failure(failure) => Self::Failure(failure),
             Stop::Defect => Self::Defect,
-            Stop::ToNode => Self::ToNode,
+            Stop::DeferredTool => Self::DeferredTool,
         }
     }
 }
@@ -610,7 +610,7 @@ async fn handle(services: &ThreadTools, scope: &McpInvocationScope, input: Input
         .limited(write_or_read(services, scope, own_thread, &input))
         .await;
     outcome.map_err(|error| match error {
-        Stop::ToNode => Stop::ToNode,
+        Stop::DeferredTool => Stop::DeferredTool,
         error => checked.escalation_denied().map_or(error, Into::into),
     })
 }
@@ -861,6 +861,8 @@ fn questions(stored: &Value) -> Vec<Value> {
                     "allowCustomAnswer",
                     "initialAnswer",
                     "required",
+                    "minSelections",
+                    "maxSelections",
                 ],
             );
             if let Some(options) = encoded.get_mut("options").and_then(Value::as_array_mut) {
@@ -928,7 +930,7 @@ async fn run_scheduled_task(
     scope: &McpInvocationScope,
     task_id: &str,
 ) -> Answer {
-    let scheduler = services.scheduler.as_ref().ok_or(Stop::ToNode)?;
+    let scheduler = services.scheduler.as_ref().ok_or(Stop::DeferredTool)?;
     let tasks = scheduler.list().await.ok_or_else(unavailable)?;
     if !tasks.iter().any(|task| task["id"] == task_id) {
         return Err(refused(
@@ -963,7 +965,7 @@ async fn search(
     let project_id = project_id
         .or_else(|| caller.shell.as_ref()?.get("projectId")?.as_str())
         .map(str::to_owned);
-    let store = services.store.clone().ok_or(Stop::ToNode)?;
+    let store = services.store.clone().ok_or(Stop::DeferredTool)?;
     let query = query.to_owned();
     let found = tokio::task::spawn_blocking(move || {
         let database = store.open_separate()?;
@@ -978,13 +980,13 @@ async fn search(
     })
     .await;
     let found = match found {
-        Ok(found) => found.ok_or(Stop::ToNode)?,
+        Ok(found) => found.ok_or(Stop::DeferredTool)?,
         Err(error) => {
             tracing::error!(%error, "the thread search did not end");
             return Err(Stop::Defect);
         }
     };
-    let matches = found["matches"].as_array().ok_or(Stop::ToNode)?;
+    let matches = found["matches"].as_array().ok_or(Stop::DeferredTool)?;
     let mut linked = Vec::with_capacity(matches.len());
     for found in matches {
         let thread_id = text_of(found, "threadId");
@@ -1025,6 +1027,20 @@ async fn organize(
         };
         let settled = threads.settle_thread(&input).await;
         return Ok(settled.map_err(|error| failed(&error))?.to_value());
+    }
+    if action == "archive"
+        && caller
+            .shell
+            .as_ref()
+            .is_some_and(|shell| text_of(shell, "id") == thread_id)
+    {
+        let input = SettleThreadInput {
+            thread_id,
+            command_id,
+            by_own_agent: true,
+        };
+        let archived = threads.archive_thread(&input).await;
+        return Ok(archived.map_err(|error| failed(&error))?.to_value());
     }
     let kind = match action {
         "mark_unread" => "thread.mark-unread".to_owned(),

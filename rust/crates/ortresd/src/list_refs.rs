@@ -72,7 +72,8 @@ pub async fn answer(git: &str, payload: &Value) -> Option<Result<Value, Unsortab
         BIG_OUTPUT,
     )
     .await?
-    .and_then(|stdout| branch_name_from_head_ref(&stdout));
+    .and_then(|stdout| branch_name_from_head_ref(&stdout))
+    .filter(|name| !name.contains('\u{FFFD}'));
     let unlisted_exists = match &current_branch {
         Some(name) if !snapshot.local.iter().any(|r| &r.name == name) => {
             let full = format!("refs/heads/{name}");
@@ -491,6 +492,9 @@ pub fn parse_snapshot(
             continue;
         }
         if let Some(name) = full.strip_prefix("refs/heads/") {
+            if name.contains('\u{FFFD}') {
+                continue;
+            }
             let worktree_path = worktrees
                 .and_then(|paths| paths.iter().find(|(branch, _)| branch == name))
                 .map(|(_, path)| path.clone());
@@ -499,7 +503,8 @@ pub fn parse_snapshot(
                     name: name.to_string(),
                     is_remote: false,
                     remote_name: None,
-                    upstream_ref: (!upstream.is_empty()).then(|| upstream.to_string()),
+                    upstream_ref: (!upstream.is_empty() && !upstream.contains('\u{FFFD}'))
+                        .then(|| upstream.to_string()),
                     current: false,
                     is_default: default_branch.as_deref() == Some(name),
                     worktree_path,
@@ -511,6 +516,9 @@ pub fn parse_snapshot(
         let Some(name) = full.strip_prefix("refs/remotes/") else {
             continue;
         };
+        if name.contains('\u{FFFD}') {
+            continue;
+        }
         let parsed = parse_remote_ref(name, remotes_by_length);
         remote.push((
             Ref {
@@ -628,6 +636,27 @@ pub fn assemble(
         all.retain(|r| r.name.to_lowercase().contains(&needle));
     }
     Some(all)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn branch_list_skips_lossy_names_and_keeps_the_rest() {
+        let stdout = "refs/heads/main\t3\t\t\t\nrefs/heads/bad-\u{FFFD}\t1\t\t\t\n";
+        let snapshot = parse_snapshot(stdout, Some("main".to_owned()), "origin", &[], None)
+            .expect("collator")
+            .expect("sortable");
+        assert_eq!(
+            snapshot
+                .local
+                .iter()
+                .map(|r| r.name.as_str())
+                .collect::<Vec<_>>(),
+            ["main"]
+        );
+    }
 }
 
 /// `deriveLocalBranchNameFromRemoteRef` without a remote name.

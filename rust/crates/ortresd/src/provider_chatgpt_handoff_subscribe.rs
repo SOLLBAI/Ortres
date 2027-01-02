@@ -9,7 +9,7 @@ use ortres_protocol::Failure;
 use ortres_protocol::server::ChunkStream;
 use serde_json::{Value, json};
 
-use crate::methods::{HandBack, hand_back_because, is_untrimmed, setup_failure};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed, setup_failure};
 use crate::provider::codex_chat_gpt_auth::address::{decode_reconnect_profile, is_client_id};
 use crate::provider::codex_chat_gpt_auth::{
     ChatGptAuthClient, ChatGptReconnectProfile, SIGN_IN_TEXT_MAX_LENGTH,
@@ -101,14 +101,14 @@ pub fn live_client(extra_certificates: Option<&OsStr>) -> Option<ChatGptAuthClie
         .then(ChatGptAuthClient::live)
 }
 
-fn hand_over(reason: HandBack) -> ChunkStream {
+fn hand_over(reason: Deferred) -> ChunkStream {
     stream::once(async move { Err(hand_back_because(reason)) }).boxed()
 }
 
 pub fn subscribe(payload: &Value) -> ChunkStream {
     match live_client(None) {
         Some(client) => answer(payload, None, client),
-        None => hand_over(HandBack::Unsupported),
+        None => hand_over(Deferred::Unsupported),
     }
 }
 
@@ -118,7 +118,7 @@ fn answer(
     client: ChatGptAuthClient,
 ) -> ChunkStream {
     let Some(input) = decode_input(payload) else {
-        return hand_over(HandBack::Gate);
+        return hand_over(Deferred::Gate);
     };
     subscribe_chat_gpt_handoff(input, OWNER.to_owned(), endpoints, client)
         .map(|state| match state {

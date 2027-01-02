@@ -28,7 +28,7 @@ pub async fn create_branch_at(
     let resolved = match execute_git(git, &resolve_run).await {
         Ok(result) => result,
         Err(GitFailure::Error(error)) => return Err(GitFailure::Error(error)),
-        Err(GitFailure::HandBack) => {
+        Err(GitFailure::Deferred) => {
             return Err(GitFailure::Error(context_error(
                 &resolve_operation,
                 cwd,
@@ -159,7 +159,7 @@ mod tests {
     fn failure_value(result: Result<(), GitFailure>) -> Value {
         match result.expect_err("expected GitFailure") {
             GitFailure::Error(value) => value,
-            GitFailure::HandBack => Value::Null,
+            GitFailure::Deferred => Value::Null,
         }
     }
 

@@ -43,7 +43,7 @@ use ortres_shared::js_text::js_trim;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::vcs_write::Held;
 
@@ -185,7 +185,7 @@ impl AcpRegistryCatalog {
         let host = self
             .host(node, &index)
             .await
-            .ok_or_else(|| hand_back_because(HandBack::NodeCall))?;
+            .ok_or_else(|| hand_back_because(Deferred::NodeCall))?;
         let input = AcpRegistrySearchInput {
             query: js_trim(payload["query"].as_str().unwrap_or_default()).to_owned(),
             limit: payload["limit"]
@@ -204,7 +204,7 @@ impl AcpRegistryCatalog {
             &std::collections::HashMap::new(),
         )
         .await;
-        serde_json::to_value(result).map_err(|_| hand_back_because(HandBack::Unsupported))
+        serde_json::to_value(result).map_err(|_| hand_back_because(Deferred::Unsupported))
     }
 
     /// What only Node knows of this host. Node also adopts an index it has not read yet.
@@ -304,7 +304,7 @@ impl AcpRegistryCatalog {
         let agent_id = payload["agentId"].as_str().unwrap_or_default().to_owned();
         // The id becomes a path below.
         if !is_bounded_agent_id(&agent_id) {
-            return Err(hand_back_because(HandBack::Gate));
+            return Err(hand_back_because(Deferred::Gate));
         }
         let agent_root = self.tools_dir.join(&agent_id);
         let node = node.clone();
@@ -330,11 +330,11 @@ impl AcpRegistryCatalog {
                 Ok(Err(failed)) => Err(prepare::failure(&install::install_failed(format!(
                     "{failed} ACP Registry agent {agent_id}."
                 )))),
-                Err(_) => Err(hand_back_because(HandBack::Io)),
+                Err(_) => Err(hand_back_because(Deferred::Io)),
             }
         })
         .await
-        .unwrap_or_else(|_| Err(hand_back_because(HandBack::Io)))
+        .unwrap_or_else(|_| Err(hand_back_because(Deferred::Io)))
     }
 }
 

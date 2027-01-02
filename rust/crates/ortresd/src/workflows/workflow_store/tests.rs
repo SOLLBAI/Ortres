@@ -53,7 +53,7 @@ pub(crate) struct Fixture {
 impl Fixture {
     pub(crate) fn new() -> Self {
         let connection = Connection::open_in_memory().unwrap();
-        for id in [133, 136, 137, 138] {
+        for id in [133, 136, 137, 138, 145] {
             run_migration_module(id, &connection).unwrap();
         }
         let now = Arc::new(AtomicI64::new(0));
@@ -239,6 +239,87 @@ async fn a_key_is_taken_by_the_first_run_started_under_it_whatever_its_version()
     assert!(store.run("r2").await.unwrap().is_none());
     let taken = store.run_by_key("fix", "k").await.unwrap().unwrap();
     assert_eq!(taken.run_id, "r1");
+}
+
+#[tokio::test]
+async fn pages_of_runs_list_every_run_once() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    for index in 0..5 {
+        let run_id = format!("r{index}");
+        store
+            .run_started(&run(&run_id, "intake", &format!("hook:{index}")))
+            .await
+            .unwrap();
+    }
+    let of_intake = RunsWhere {
+        workflow: Some("intake".to_owned()),
+        ..RunsWhere::default()
+    };
+    let all: Vec<String> = ids(&store.runs_where(&of_intake).await.unwrap());
+    assert_eq!(all.len(), 5);
+    let mut paged = Vec::new();
+    let mut before: Option<String> = None;
+    loop {
+        let page = store
+            .runs_where(&RunsWhere {
+                workflow: Some("intake".to_owned()),
+                before: before.clone(),
+                limit: Some(2),
+                ..RunsWhere::default()
+            })
+            .await
+            .unwrap();
+        let page_ids: Vec<String> = page.iter().map(|run| run.run_id.clone()).collect();
+        paged.extend(page_ids.iter().cloned());
+        if page.len() < 2 {
+            break;
+        }
+        before = page_ids.last().cloned();
+    }
+    assert_eq!(paged, all);
+}
+
+#[tokio::test]
+async fn a_waiting_run_older_than_500_newer_runs_is_still_listed() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    store
+        .run_started(&run("waiting-old", "gate", "old"))
+        .await
+        .unwrap();
+    fixture
+        .sql
+        .run(|connection| {
+            connection
+                .execute(
+                    "UPDATE workflow_runs SET status = 'waiting' WHERE run_id = 'waiting-old'",
+                    [],
+                )
+                .map(|_| ())
+        })
+        .await;
+    fixture.adjust(1);
+    for index in 0..501 {
+        let run_id = format!("new-{index}");
+        store
+            .run_started(&run(&run_id, "gate", &run_id))
+            .await
+            .unwrap();
+        store
+            .run_ended(&run_id, "completed", None, &Value::Null)
+            .await
+            .unwrap();
+    }
+    let listed = ids(&store.runs(None).await.unwrap());
+    assert!(
+        listed.contains(&"waiting-old".to_owned()),
+        "{}",
+        listed.len()
+    );
+    assert!(listed.len() <= 501);
+    let waiting = ids(&store.runs(Some("waiting")).await.unwrap());
+    assert_eq!(waiting, ["waiting-old"]);
 }
 
 #[tokio::test]
@@ -837,6 +918,36 @@ async fn keeps_each_workflows_latest_skipped_runs_and_deletes_older_ones_with_th
 }
 
 #[tokio::test]
+async fn pruning_keeps_the_keys_of_runs_opened_items_started() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    let keys = [
+        "trigger:intake/[\"issues\",\"app\",[],\"\"]:https://tracker.example/issues/1",
+        "trigger:intake/[\"pullRequests\",\"app\",[],\"\"]:https://forge.example/pull/1",
+        "trigger:intake/every:60000:1970-01-01T00:01:00.000Z",
+        "hook:intake/push:first",
+    ];
+    for (index, key) in keys.iter().enumerate() {
+        let run_id = format!("r{index}");
+        store
+            .run_started(&run(&run_id, "intake", key))
+            .await
+            .unwrap();
+        end_skipped(store, &run_id).await;
+        store.engine_pruned(&run_id).await.unwrap();
+    }
+    assert_eq!(store.prune_skipped(0, 100).await.unwrap(), 4);
+    assert!(ids(&store.runs(None).await.unwrap()).is_empty());
+    for (index, key) in keys.iter().enumerate() {
+        assert_eq!(
+            store.opened_run_seen("intake", key).await.unwrap(),
+            index < 2,
+            "{key}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn prunes_past_the_kept_number_when_runs_share_a_start_time_and_tells_watchers_once() {
     let Fixture { store, .. } = Fixture::new();
     // A webhook burst: every run starts in the same instant.
@@ -1058,6 +1169,45 @@ async fn run_tags_replace_what_the_run_had_and_filter_lists_with_the_kind_of_an_
     assert!(store.runs_where(&kind).await.unwrap().is_empty());
     let all = store.runs_where(&RunsWhere::default()).await.unwrap();
     assert_eq!(ids(&all), ["r2", "r1"]);
+}
+
+#[tokio::test]
+async fn a_list_by_tag_keeps_real_runs_apart_from_more_than_500_newer_skipped_ones() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    store
+        .run_started(&run("kept", "sorter", "kept"))
+        .await
+        .unwrap();
+    store.run_tags("kept", &["pr".to_owned()]).await.unwrap();
+    fixture
+        .sql
+        .run(|connection| {
+            connection
+                .execute_batch(
+                    "
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+          INSERT INTO workflow_runs (
+            run_id, workflow, version, engine_tag, idempotency_key, title, status, pauses,
+            started_at, updated_at, ended_at, held, tags_json
+          )
+          SELECT 'skip-' || i, workflow, version, engine_tag, 'skip-' || i, title, 'skipped', 0,
+            '2999-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z',
+            '2999-01-01T00:00:00.000Z', 0, tags_json
+          FROM n, workflow_runs WHERE run_id = 'kept'
+        ",
+                )
+                .unwrap();
+        })
+        .await;
+    let tagged = RunsWhere {
+        tag: Some("pr".to_owned()),
+        ..RunsWhere::default()
+    };
+    let listed = store.runs_where(&tagged).await.unwrap();
+    assert_eq!(listed.len(), 501);
+    assert_eq!(ids(&listed).last().map(String::as_str), Some("kept"));
+    assert!(ids(&store.runs(None).await.unwrap()).contains(&"kept".to_owned()));
 }
 
 #[tokio::test]
@@ -1287,7 +1437,7 @@ async fn finds_what_a_sweep_has_to_finish() {
         run_ids(store.cancels_cut_short("onEnd").await.unwrap()),
         ["parent"]
     );
-    store.steps_cancelled("parent", "onEnd").await.unwrap();
+    store.steps_cancelled("parent", "onEnd", &[]).await.unwrap();
     let steps = store.steps("parent").await.unwrap();
     assert_eq!(
         (steps[0].status.as_str(), steps[0].detail.as_deref()),
@@ -1442,7 +1592,7 @@ async fn every_call_can_move_between_threads() {
     movable(&store.references("r1"));
     movable(&store.run_unpaused("r1", None));
     movable(&store.run_unheld("r1"));
-    movable(&store.steps_cancelled("r1", "onEnd"));
+    movable(&store.steps_cancelled("r1", "onEnd", &[]));
     movable(&store.step_thread("r1", "go", "thread-1", None, "turn-1"));
     movable(&store.mark("r1", "told"));
     movable(&store.engine_pruned("r1"));

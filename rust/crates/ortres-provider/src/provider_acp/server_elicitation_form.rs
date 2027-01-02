@@ -88,6 +88,12 @@ pub struct OrchestrationV2UserInputQuestion {
     pub allow_custom_answer: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub multi_select: Option<bool>,
+    /// The fewest options a non-empty multi-select answer may check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_selections: Option<u32>,
+    /// The most options a multi-select answer may check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_selections: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub required: Option<bool>,
 }
@@ -522,6 +528,16 @@ pub fn parse_elicitation_form(
             Field::MultiChoice { .. } => Some(true),
             _ => None,
         };
+        let min_selections = match field {
+            Field::MultiChoice { min_items, .. } if *min_items > 1 => Some(*min_items as u32),
+            _ => None,
+        };
+        let max_selections = match field {
+            Field::MultiChoice {
+                values, max_items, ..
+            } if *max_items < values.len() => Some(*max_items as u32),
+            _ => None,
+        };
 
         let required_field = match field {
             Field::MultiChoice { min_items, .. } => {
@@ -531,7 +547,7 @@ pub fn parse_elicitation_form(
                     None
                 }
             }
-            Field::Text if !required.contains(&id) => Some(false),
+            _ if !required.contains(&id) => Some(false),
             _ => None,
         };
 
@@ -542,6 +558,8 @@ pub fn parse_elicitation_form(
             options,
             allow_custom_answer,
             multi_select,
+            min_selections,
+            max_selections,
             required: required_field,
         });
     }
@@ -811,6 +829,33 @@ mod tests {
     }
 
     #[test]
+    fn multi_select_limits_reach_clients_and_reject_out_of_range_answers() {
+        let items = json!({ "type": "string", "enum": ["a", "b", "c"] });
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "targets": {
+                    "type": "array", "minItems": 2, "maxItems": 2, "items": items
+                }
+            },
+            "required": ["targets"],
+        });
+        let form = parse_elicitation_form(&schema, "Choose", false).unwrap();
+        let question = &form.questions[0];
+        assert_eq!(question.min_selections, Some(2));
+        assert_eq!(question.max_selections, Some(2));
+        assert_eq!(form.content(&answers(json!({ "targets": ["a"] }))), None);
+        assert_eq!(
+            form.content(&answers(json!({ "targets": ["a", "b", "c"] }))),
+            None
+        );
+        assert_eq!(
+            form.content(&answers(json!({ "targets": ["a", "b"] }))),
+            Some(answers(json!({ "targets": ["a", "b"] })))
+        );
+    }
+
+    #[test]
     fn allow_other_takes_typed_text_for_a_choice() {
         let schema = json!({ "properties": { "color": { "type": "string", "enum": ["red"] } } });
         let given = answers(json!({ "color": "teal" }));
@@ -828,6 +873,51 @@ mod tests {
             assert!(form.questions.is_empty());
             assert_eq!(form.content(&Map::new()), Some(Map::new()));
         }
+    }
+
+    #[test]
+    fn marks_optional_choices_numbers_and_booleans_optional_and_omits_blank_answers() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "limit": { "type": "integer" },
+                "ratio": { "type": "number" },
+                "retries": { "type": "integer" },
+                "threshold": { "type": "number" },
+                "color": { "type": "string", "enum": ["red", "blue"] },
+                "confirm": { "type": "boolean" },
+            },
+            "required": ["retries", "threshold"],
+        });
+        let form = parse_elicitation_form(&schema, "Configure limits", false).unwrap();
+        let required: Vec<_> = form
+            .questions
+            .iter()
+            .map(|question| (question.id.as_str(), question.required))
+            .collect();
+        assert_eq!(
+            required,
+            [
+                ("limit", Some(false)),
+                ("ratio", Some(false)),
+                ("retries", None),
+                ("threshold", None),
+                ("color", Some(false)),
+                ("confirm", Some(false)),
+            ]
+        );
+        assert_eq!(
+            form.content(&answers(
+                json!({ "limit": "", "ratio": "", "retries": "3", "threshold": "0.5" })
+            )),
+            Some(answers(json!({ "retries": 3, "threshold": 0.5 })))
+        );
+        assert_eq!(
+            form.content(&answers(
+                json!({ "limit": "", "ratio": "", "retries": "", "threshold": "0.5" })
+            )),
+            None
+        );
     }
 
     #[test]

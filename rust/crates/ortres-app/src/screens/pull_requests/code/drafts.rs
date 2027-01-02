@@ -11,6 +11,8 @@ use super::model::{PendingComment, Progress};
 
 pub const FILE: &str = "pull-request-review-drafts.json";
 pub const SUMMARIES: &str = "pull-request-review-summaries.json";
+/// A plain comment typed on a pull request or issue, by its page key.
+pub const COMMENTS: &str = "pull-request-comments.json";
 
 /// `pullRequestReviewKey`
 pub fn key(project: &str, host: Option<&str>, repository: &str, number: u64) -> String {

@@ -332,6 +332,8 @@ pub struct RawProjectMergeSettings {
     pub merge_method: Option<Option<String>>,
     #[serde(default)]
     pub squash_option: Option<Option<String>>,
+    #[serde(default)]
+    pub merge_trains_enabled: Option<Option<bool>>,
 }
 
 /// `PullRequestActor` contract fields this part produces (`login`, `name`, `avatarUrl`).
@@ -399,6 +401,9 @@ pub struct GitLabMergeRequestDetail {
     pub reviewers: Vec<GitLabActor>,
     pub checks: Vec<Value>,
     pub viewer_can_merge: bool,
+    /// GitLab refuses an immediate merge until every thread is resolved; auto-merge can still arm.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unresolved_threads_block_merge: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewer_can_delete_branch: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -495,6 +500,31 @@ pub fn to_mergeability(
         Some("can_be_merged") => "mergeable",
         Some("cannot_be_merged") => "conflicting",
         _ => "unknown",
+    }
+}
+
+/// `MERGE_BLOCKERS`: why GitLab's detailed merge status refuses a merge, in its words.
+pub fn merge_blocker(detailed_merge_status: Option<&str>) -> Option<&'static str> {
+    let status = detailed_merge_status?.trim().to_lowercase();
+    match status.as_str() {
+        "blocked_status" => Some("a blocked status must be cleared first"),
+        "ci_must_pass" => Some("the pipeline must succeed first"),
+        "ci_still_running" => Some("the pipeline is still running"),
+        "discussions_not_resolved" => Some("all threads must be resolved first"),
+        "draft_status" => Some("this merge request is a draft"),
+        "jira_association_missing" => Some("a Jira issue must be linked first"),
+        "merge_request_blocked" => Some("another merge request blocks this one"),
+        "merge_time" => Some("this merge request cannot be merged yet"),
+        "not_approved" => Some("this merge request needs approval first"),
+        "not_open" => Some("this merge request is not open"),
+        "need_rebase" => Some("this merge request must be rebased first"),
+        "requested_changes" => Some("a reviewer requested changes"),
+        "security_policy_violations" => Some("a security policy blocks this merge"),
+        "status_checks_must_pass" => Some("required status checks must pass first"),
+        "title_regex" => Some("the title does not match the required pattern"),
+        "unknown" | "unchecked" => Some("GitLab has not finished checking mergeability yet"),
+        "user_terms_not_accepted" => Some("the terms must be accepted before merging"),
+        _ => None,
     }
 }
 

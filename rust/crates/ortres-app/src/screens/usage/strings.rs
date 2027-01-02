@@ -65,6 +65,7 @@ pub const CACHED_INPUT: &str = "Cached input";
 pub const UNCACHED_INPUT: &str = "Uncached input";
 pub const OUTPUT: &str = "Output";
 pub const CACHE_SAVINGS: &str = "Cache savings";
+pub const CACHE_SAVINGS_PARTIAL: &str = "{amount} (partial)";
 pub const TOKENS_BY_TYPE: &str = "Tokens by type";
 pub const COST_BY_TYPE: &str = "Cost by type";
 pub const COST_BY_SPEED: &str = "Cost by speed";

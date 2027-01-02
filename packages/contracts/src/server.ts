@@ -611,6 +611,31 @@ export const ServerFeatureFlags = Schema.Struct({
 });
 export type ServerFeatureFlags = typeof ServerFeatureFlags.Type;
 
+export const HostLoadLevel = Schema.Literals(["ok", "elevated", "severe", "unknown"]);
+export type HostLoadLevel = typeof HostLoadLevel.Type;
+
+export const HostLoadAgent = Schema.Struct({
+  label: TrimmedNonEmptyString,
+  detail: TrimmedNonEmptyString,
+});
+export type HostLoadAgent = typeof HostLoadAgent.Type;
+
+export const HostLoadWarning = Schema.Struct({
+  kind: Schema.Literals(["memory", "disk", "cpu"]),
+  level: Schema.Literals(["elevated", "severe"]),
+  message: TrimmedNonEmptyString,
+  agents: Schema.Array(HostLoadAgent),
+});
+export type HostLoadWarning = typeof HostLoadWarning.Type;
+
+export const HostLoadSnapshot = Schema.Struct({
+  memory: HostLoadLevel,
+  disk: HostLoadLevel,
+  cpu: HostLoadLevel,
+  warning: Schema.NullOr(HostLoadWarning),
+});
+export type HostLoadSnapshot = typeof HostLoadSnapshot.Type;
+
 export const ServerConfig = Schema.Struct({
   environment: ExecutionEnvironmentDescriptor,
   auth: ServerAuthDescriptor,
@@ -667,6 +692,8 @@ export const ServerConfig = Schema.Struct({
   secretReferences: Schema.optionalKey(Schema.Boolean),
   /** A secret request card may be answered with a secret provider reference. */
   secretRequestReferences: Schema.optionalKey(Schema.Boolean),
+  /** `secrets.storePasted` keeps a key pasted into the composer out of chat. */
+  pastedSecretFiles: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
@@ -675,6 +702,7 @@ export const ServerConfig = Schema.Struct({
    * answering. Clients do not cache it, since it describes the host at connect.
    */
   lastEventLoopStall: Schema.optionalKey(ServerEventLoopStall),
+  hostLoad: Schema.optionalKey(HostLoadSnapshot),
   transportSecurity: Schema.optionalKey(TransportSecurity),
   /**
    * The host's clock when it built the config, so clients can count live
@@ -813,6 +841,19 @@ export const ServerConfigStreamEnvironmentThemesUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamEnvironmentThemesUpdatedEvent =
   typeof ServerConfigStreamEnvironmentThemesUpdatedEvent.Type;
 
+export const ServerConfigHostLoadUpdatedPayload = Schema.Struct({
+  hostLoad: HostLoadSnapshot,
+});
+export type ServerConfigHostLoadUpdatedPayload = typeof ServerConfigHostLoadUpdatedPayload.Type;
+
+export const ServerConfigStreamHostLoadUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("hostLoadUpdated"),
+  payload: ServerConfigHostLoadUpdatedPayload,
+});
+export type ServerConfigStreamHostLoadUpdatedEvent =
+  typeof ServerConfigStreamHostLoadUpdatedEvent.Type;
+
 export const ServerConfigUsageLimitSourcesUpdatedPayload = Schema.Struct({
   sources: UsageLimitSourceSnapshots,
 });
@@ -834,6 +875,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamProviderStatusDeltasEvent,
   ServerConfigStreamSettingsUpdatedEvent,
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
+  ServerConfigStreamHostLoadUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
 ]);
 export type ServerConfigStreamEvent = typeof ServerConfigStreamEvent.Type;

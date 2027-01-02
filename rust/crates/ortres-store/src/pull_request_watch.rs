@@ -76,6 +76,17 @@ pub fn normalize_watch(value: &Value) -> Option<Value> {
     // 9. remarkIds list required
     let remark_ids = list_value(obj.get("remarkIds")?)?;
 
+    // 9b. reportedPreMergeFailures optional { remarkId, digest } of trimmed non-empty strings
+    let reported_pre_merge_failures = match obj.get("reportedPreMergeFailures") {
+        None => None,
+        Some(value) => {
+            let entry = value.as_object()?;
+            let remark_id = trimmed_non_empty(entry.get("remarkId")?)?;
+            let digest = trimmed_non_empty(entry.get("digest")?)?;
+            Some((remark_id, digest))
+        }
+    };
+
     // 10. conflicting boolean required
     let conflicting = match obj.get("conflicting") {
         Some(Value::Bool(b)) => *b,
@@ -185,6 +196,12 @@ pub fn normalize_watch(value: &Value) -> Option<Value> {
         "remarkIds".to_owned(),
         Value::Array(remark_ids.into_iter().map(Value::String).collect()),
     );
+    if let Some((remark_id, digest)) = reported_pre_merge_failures {
+        out.insert(
+            "reportedPreMergeFailures".to_owned(),
+            serde_json::json!({ "remarkId": remark_id, "digest": digest }),
+        );
+    }
     out.insert("conflicting".to_owned(), Value::Bool(conflicting));
     if let Some(b) = rebase_required {
         out.insert("rebaseRequired".to_owned(), Value::Bool(b));

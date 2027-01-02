@@ -1,4 +1,5 @@
 use crate::checkpoint_restore_safety::SHARED_WORKSPACE_RESTORE_MESSAGE;
+use crate::checkpoint_rollback_service::managed_restore_root;
 use crate::command_policy::ensure_queued_messages::ensure_rollback;
 use crate::orchestrator::prelude::*;
 
@@ -84,6 +85,13 @@ impl Orchestrator {
             let worktree_paths: Vec<String> = repositories
                 .map(|repository| required(repository, "worktreePath").to_owned())
                 .collect();
+            let managed_worktree = match text(thread, "worktreePath") {
+                Some(worktree_path) => {
+                    let root = managed_restore_root(worktree_path, task_folder.as_ref());
+                    (self.services.is_managed_worktree_path)(root).await
+                }
+                None => false,
+            };
             let is_isolated = self
                 .services
                 .checkpoint_restore_safety
@@ -92,6 +100,7 @@ impl Orchestrator {
                     text(thread, "worktreePath"),
                     required(scope, "cwd"),
                     &worktree_paths,
+                    managed_worktree,
                 )
                 .await
                 .map_err(map_dispatch_error(command))?;

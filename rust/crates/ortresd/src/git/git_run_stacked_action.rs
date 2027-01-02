@@ -20,7 +20,9 @@ use ortres_fs::read_file::is_plain_root;
 use ortres_protocol::{Failure, Router};
 use ortres_provider::acp_content::{utf16_len, utf16_prefix};
 use ortres_provider::node_child_process::{ChildCommand, chunks, spawn_child};
-use ortres_shared::branch_names::{resolve_auto_feature_branch_name, sanitize_feature_branch_name};
+use ortres_shared::branch_names::{
+    resolve_auto_feature_branch_name, sanitize_branch_fragment, sanitize_feature_branch_name,
+};
 use ortres_shared::js_text::{js_trim, js_trim_end};
 use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt as _;
@@ -37,7 +39,7 @@ use crate::git_stacked_pull_request::{Asker, HeadOf, OpenedPullRequest, PullRequ
 use crate::git_stacked_push::{Details, Pushed, StackedGit};
 use crate::git_switch_ref_run::create_and_switch_ref_locked;
 use crate::git_without_node::refusals::BUSY;
-use crate::methods::{HandBack, hand_back_because, is_untrimmed, require_scope};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed, require_scope};
 use crate::project::project_clone_git::environment;
 use crate::server_source_control_provider::SourceControlProviderError;
 use crate::source_control::server_source_control_host::git::{
@@ -71,6 +73,8 @@ const MAX_MESSAGE_LENGTH: usize = 10_000;
 const MAX_PROGRESS_LENGTH: usize = 500;
 /// `TOAST_DESCRIPTION_MAX`.
 const MAX_TOAST_LENGTH: usize = 72;
+const COMMIT_INDEX_SYNC_FAILED_DESCRIPTION: &str =
+    "Git could not update its index after the commit. Check git status before your next commit.";
 /// How often the hooks Git reports are read while it prints nothing.
 const HOOK_POLL: Duration = Duration::from_millis(100);
 const DIFF_CACHED: [&str; 6] = [
@@ -130,6 +134,19 @@ struct Message {
     body: String,
 }
 
+fn trim_blank_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let start = lines
+        .iter()
+        .position(|line| !line.trim().is_empty())
+        .unwrap_or(lines.len());
+    let end = lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(start, |index| index + 1);
+    lines[start..end].join("\n")
+}
+
 impl Message {
     /// `parseCustomCommitMessage`.
     fn read(text: &str) -> Self {
@@ -137,12 +154,19 @@ impl Message {
         let (subject, body) = text.split_once('\n').unwrap_or((&text, ""));
         Self {
             subject: js_trim(subject).to_owned(),
-            body: js_trim(body).to_owned(),
+            body: trim_blank_lines(body),
         }
     }
 }
 
 /// A `GitRunStackedActionInput`.
+/// A branch named from a commit subject treats slashes as text, not as a namespace. Cleaning the
+/// fragment first also turns look-alikes such as the full-width slash into a plain one.
+fn feature_branch_name_from_subject(subject: &str) -> String {
+    let fragment = sanitize_branch_fragment(subject).replace('/', "-");
+    sanitize_feature_branch_name(&fragment)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ActionInput {
     action_id: String,
@@ -236,12 +260,12 @@ pub fn mount(
     router.stream(GIT_RUN_STACKED_ACTION, move |payload, _| {
         let started = require_scope(&scopes, "source-control:write").and_then(|()| {
             let input = ActionInput::read(&payload);
-            let input = input.ok_or_else(|| hand_back_because(HandBack::Gate))?;
+            let input = input.ok_or_else(|| hand_back_because(Deferred::Gate))?;
             if input.reads_the_thread() {
                 require_scope(&scopes, "orchestration:read")?;
             }
             let git = (*git).clone();
-            let git = git.ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+            let git = git.ok_or_else(|| hand_back_because(Deferred::NoGit))?;
             Ok(stream(services.clone(), vcs.clone(), git, input))
         });
         started.unwrap_or_else(|failure| stream::once(async { Err(failure) }).boxed())
@@ -286,7 +310,7 @@ async fn run(
         if input.kind == Kind::Commit {
             return Ok(None);
         }
-        let services = services.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+        let services = services.ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
         Published::plan(&services, vcs, &git, input.kind, &input.cwd)
             .await
             .map(Some)
@@ -458,7 +482,7 @@ impl StepError {
     pub fn of_git(failure: GitFailure, operation: &str, cwd: &str) -> Self {
         Self::from(match failure {
             GitFailure::Error(error) => error,
-            GitFailure::HandBack => spawn_failed(operation, cwd, &[]),
+            GitFailure::Deferred => spawn_failed(operation, cwd, &[]),
         })
     }
 }
@@ -566,6 +590,8 @@ struct Committed(Option<NewCommit>);
 struct NewCommit {
     sha: String,
     subject: String,
+    /// Git recorded the commit, but the real index still holds the pre-commit selection.
+    index_sync_failed: bool,
 }
 
 impl Outcome {
@@ -675,6 +701,16 @@ impl Action {
         let toast = match &published {
             None => self.toast_of_commit(&outcome),
             Some(published) => self.publish(published, &mut outcome).await?,
+        };
+        let toast = if outcome
+            .new_commit()
+            .is_some_and(|commit| commit.index_sync_failed)
+        {
+            let mut toast = toast;
+            toast["description"] = json!(COMMIT_INDEX_SYNC_FAILED_DESCRIPTION);
+            toast
+        } else {
+            toast
         };
         let skipped = json!({ "status": "skipped_not_requested" });
         let commit = match &outcome.commit {
@@ -798,8 +834,8 @@ impl Action {
             .filter(|name| !name.is_empty())
             .collect();
         let preferred = suggestion.branch.clone();
-        let preferred =
-            preferred.unwrap_or_else(|| sanitize_feature_branch_name(&suggestion.message.subject));
+        let preferred = preferred
+            .unwrap_or_else(|| feature_branch_name_from_subject(&suggestion.message.subject));
         let name = resolve_auto_feature_branch_name(&existing, &preferred);
         self.progress.still_wanted()?;
         // Not cut off when the caller leaves: a checkout killed midway is a half-written tree.
@@ -808,7 +844,7 @@ impl Action {
         self.vcs.status_caches().forget_refs(cwd);
         made.map_err(|failure| match failure {
             GitFailure::Error(error) => Stop::from(error),
-            GitFailure::HandBack => Stop::from(context_error(CREATE_REF, cwd, &[], LOCK_REFUSED)),
+            GitFailure::Deferred => Stop::from(context_error(CREATE_REF, cwd, &[], LOCK_REFUSED)),
         })?;
         Ok((name, suggestion))
     }
@@ -835,10 +871,11 @@ impl Action {
             return Ok(None);
         };
         self.progress.phase("commit", "Committing...");
-        let sha = self.commit(&message, is_unverified).await?;
-        Ok(sha.map(|sha| NewCommit {
+        let committed = self.commit(&message, is_unverified).await?;
+        Ok(committed.map(|(sha, index_sync_failed)| NewCommit {
             sha,
             subject: message.subject,
+            index_sync_failed,
         }))
     }
 
@@ -981,7 +1018,7 @@ impl Action {
         &mut self,
         message: &Message,
         is_unverified: bool,
-    ) -> Result<Option<String>, Stop> {
+    ) -> Result<Option<(String, bool)>, Stop> {
         let git = self.commit_git();
         let quiet = [&DIFF_CACHED[..], &["--quiet"]].concat();
         if is_unverified {
@@ -993,16 +1030,34 @@ impl Action {
                 return Ok(None);
             }
         }
-        let only_selected = git.stage(None).await?;
+        let selection = git.stage(None).await?;
         const STAGED: &str = "GitVcsDriver.commit.stagedChanges";
-        let has_changes = if only_selected {
-            // Conflicts kept in the index always show, so only the selected paths count.
-            let args = [&DIFF_CACHED[..], &["--no-renames", "--name-only", "-z"]].concat();
+        let has_changes = if let Some(selection) = &selection {
+            let mut args = strings(&[
+                "commit",
+                "--dry-run",
+                "--short",
+                "--untracked-files=no",
+                "--only",
+            ]);
+            args.extend(selection.args.iter().cloned());
             let mut staged = git.command(STAGED, &args);
-            staged.max_output = MAX_OUTPUT;
-            let staged = git.run(staged).await?.stdout;
-            (staged.split('\0'))
-                .any(|file| !file.is_empty() && git.file_paths.iter().any(|path| path == file))
+            staged.stdin.clone_from(&selection.stdin);
+            staged.allow_non_zero_exit = true;
+            staged.append_truncation_marker = true;
+            let checked = git.run(staged).await?;
+            match checked.exit_code {
+                Some(0) => true,
+                Some(1) => false,
+                _ => {
+                    return Err(Stop::from(context_error(
+                        STAGED,
+                        &self.input.cwd,
+                        &args,
+                        "Failed to check staged changes.",
+                    )));
+                }
+            }
         } else {
             let mut staged = git.command(STAGED, &quiet);
             staged.allow_non_zero_exit = true;
@@ -1011,21 +1066,26 @@ impl Action {
         if !has_changes && !git.is_merging("GitVcsDriver.commit.mergeHead").await? {
             return Ok(None);
         }
-        let only = match only_selected {
-            true => Some(git.pathspecs().await?),
-            false => None,
-        };
-        self.run_commit(message, only.as_ref()).await?;
+        self.run_commit(message, selection.as_ref()).await?;
         let git = self.commit_git();
-        if let Some(only) = only {
-            // --only runs hooks on an index of its own, so a hook's `git add` never reaches the
-            // real one.
+        // --only runs hooks on an index of its own, so a hook's `git add` never reaches the real
+        // one. The commit is already recorded, so a failed sync is reported, not raised.
+        let index_sync_failed = if let Some(only) = &selection {
             let args = ["reset", "--quiet", "HEAD"];
             let mut reset = git.command("GitVcsDriver.commit.syncSelectedIndex", &args);
-            reset.args.extend(only.args);
-            reset.stdin = only.stdin;
-            git.run(reset).await?;
-        }
+            reset.args.extend(only.args.iter().cloned());
+            reset.stdin.clone_from(&only.stdin);
+            match git.run(reset).await {
+                Ok(_) => false,
+                Err(Stop::Cancelled) => return Err(Stop::Cancelled),
+                Err(Stop::Failed(_)) => {
+                    tracing::warn!("committed, but could not sync the selected paths in the index");
+                    true
+                }
+            }
+        } else {
+            false
+        };
         let args = ["rev-parse", "HEAD"];
         let head = git.command("GitVcsDriver.commit.revParseHead", &args);
         let head = js_trim(&git.run(head).await?.stdout).to_owned();
@@ -1037,7 +1097,7 @@ impl Action {
                 "durationMs": null,
             }));
         }
-        Ok(Some(head))
+        Ok(Some((head, index_sync_failed)))
     }
 
     /// `git commit`, telling what it and its hooks print and when a hook starts and ends.
@@ -1048,10 +1108,27 @@ impl Action {
     ) -> Result<(), Stop> {
         self.progress.still_wanted()?;
         let cwd = self.input.cwd.clone();
-        let mut args = strings(&["commit", "-m", &message.subject]);
-        let body = js_trim(&message.body);
+        let body = trim_blank_lines(&message.body);
+        let git_for_config = self.commit_git();
+        let prefix = git_for_config
+            .config("core.commentChar")
+            .await?
+            .filter(|prefix| !prefix.eq_ignore_ascii_case("auto"))
+            .unwrap_or_else(|| "#".to_owned());
+        let strips_message_line = git_for_config.config("commit.cleanup").await?.as_deref()
+            == Some("strip")
+            && message
+                .subject
+                .split('\n')
+                .chain(body.split('\n'))
+                .any(|line| line.starts_with(&prefix));
+        let mut args = strings(&["commit"]);
+        if strips_message_line {
+            args.push("--cleanup=whitespace".to_owned());
+        }
+        args.extend(strings(&["-m", &message.subject]));
         if !body.is_empty() {
-            args.extend(strings(&["-m", body]));
+            args.extend(strings(&["-m", &body]));
         }
         if let Some(only) = only {
             args.push("--only".to_owned());

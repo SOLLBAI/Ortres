@@ -88,13 +88,34 @@ fn scan_number(text: &str, start: usize) -> Option<usize> {
     Some(end)
 }
 
+fn sha_followed_ok(text: &str, byte_index: usize) -> bool {
+    let Some(next) = char_at(text, byte_index) else {
+        return true;
+    };
+    if is_word(next) || matches!(next, '/' | '\\' | '@' | '-') {
+        return false;
+    }
+    if next == '.' {
+        let mut dots = 0;
+        let mut cursor = byte_index;
+        while dots < 3 && char_at(text, cursor) == Some('.') {
+            dots += 1;
+            cursor += 1;
+        }
+        if char_at(text, cursor).is_some_and(is_word) {
+            return false;
+        }
+    }
+    true
+}
+
 fn scan_sha(text: &str, start: usize) -> Option<usize> {
     let mut end = start;
     while char_at(text, end).is_some_and(is_hex) {
         end += char_at(text, end).map_or(0, char::len_utf8);
     }
     let length = end - start;
-    if (7..=40).contains(&length) && boundary_after_is_not_word(text, end) {
+    if (7..=40).contains(&length) && sha_followed_ok(text, end) {
         Some(end)
     } else {
         None
@@ -294,7 +315,9 @@ fn scan_at(
         }
     }
     // Bare commit SHA.
-    if let Some(sha_end) = scan_sha(text, start) {
+    if previous_char(text, start) != Some('#')
+        && let Some(sha_end) = scan_sha(text, start)
+    {
         let sha = &text[start..sha_end];
         if sha
             .chars()
@@ -316,6 +339,17 @@ fn scan_at(
         let mention = &text[start + 1..mention_end];
         let matched = &text[start..mention_end];
         if mention.eq_ignore_ascii_case("all") {
+            return Some((mention_end, None));
+        }
+        // Bot emails like `renovate[bot]@users.noreply.github.com` are not mentions.
+        if text
+            .get(start.saturating_sub(5)..start)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("[bot]"))
+        {
+            return Some((mention_end, None));
+        }
+        // `@sveltejs/kit@3.7.0` is a package with its version, not a group.
+        if mention.contains('/') && char_at(text, mention_end) == Some('@') {
             return Some((mention_end, None));
         }
         let url = format!("{}/{mention}", repository.origin);
@@ -436,7 +470,7 @@ mod tests {
     #[test]
     fn links_issues_merge_requests_cross_project_commits_and_mentions() {
         let result = linked(
-            "Closes #123 and !45, see api!9, other/group/lib#2; @julius.dev @team/mobile abc1234 api@abcdef1 GL-7 [issue:8] [issue:api/9] [issue:other/lib/3]",
+            "Closes #123 and !45, see api!9, other/group/lib#2; @julius.dev @team/mobile abc1234 api@abcdef1 deadbeef@cafebabe GL-7 [issue:8] [issue:api/9] [issue:other/lib/3]",
         );
         assert_eq!(
             result,
@@ -471,6 +505,11 @@ mod tests {
                 row(
                     "api@abcdef1",
                     "https://gitlab.com/team/apps/api/-/commit/abcdef1",
+                    "commit"
+                ),
+                row(
+                    "deadbeef@cafebab",
+                    "https://gitlab.com/team/apps/deadbeef/-/commit/cafebabe",
                     "commit"
                 ),
                 row(
@@ -511,12 +550,41 @@ mod tests {
     }
 
     #[test]
-    fn leaves_urls_escapes_emails_words_numbers_and_all_alone() {
+    fn leaves_urls_escapes_emails_packages_words_numbers_colours_and_ids_alone() {
         assert_eq!(
             linked(
-                "https://gitlab.com/a/b/-/issues/1#note_2 user@example.com \\!12 1234567 issue#x a!1b @all gl-4 XGL-5"
+                r"https://gitlab.com/a/b/-/issues/1#note_2 user@example.com deadbeef@example.com renovate[bot]@users.noreply.github.com @sveltejs/kit@3.7.0 \!12 1234567 issue#x a!1b @all gl-4 XGL-5 #1a2b3c4d #000000cc #ff00aa80 #deadbeef 550e8400-e29b-41d4-a716-446655440000 deadbeef.png deadbeef.1 abcdef01/index.ts abcdef01\index.ts deadbeef-rc1 api@deadbeef.png api@deadbeef-rc1 deadbeef@deadbeef-rc1 deadbeef..cafebabe deadbeef...cafebabe deadbeef..HEAD"
             ),
             Vec::new()
+        );
+    }
+
+    #[test]
+    fn links_commits_followed_by_sentence_punctuation() {
+        assert_eq!(
+            linked("Fixed in abcdef1. (see abcdef2). Fixed in abcdef3... api@abcdef7."),
+            vec![
+                row(
+                    "abcdef1",
+                    "https://gitlab.com/team/apps/web/-/commit/abcdef1",
+                    "commit"
+                ),
+                row(
+                    "abcdef2",
+                    "https://gitlab.com/team/apps/web/-/commit/abcdef2",
+                    "commit"
+                ),
+                row(
+                    "abcdef3",
+                    "https://gitlab.com/team/apps/web/-/commit/abcdef3",
+                    "commit"
+                ),
+                row(
+                    "api@abcdef7",
+                    "https://gitlab.com/team/apps/api/-/commit/abcdef7",
+                    "commit"
+                ),
+            ]
         );
     }
 

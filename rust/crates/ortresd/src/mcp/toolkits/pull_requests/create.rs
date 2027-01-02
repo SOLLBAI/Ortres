@@ -50,7 +50,7 @@ pub(super) struct Opened {
     pub creates_drafts: bool,
 }
 
-/// `GitManager.createPullRequest` up to its draft step. `Stop::ToNode` only before the first write.
+/// `GitManager.createPullRequest` up to its draft step. `Stop::DeferredTool` only before the first write.
 pub(super) trait OpensPullRequests: Send + Sync {
     fn open<'a>(&'a self, input: &'a NewPullRequest) -> BoxFuture<'a, Result<Opened, Stop>>;
 }
@@ -75,7 +75,7 @@ impl From<ServerServices> for ServerPullRequests {
 impl OpensPullRequests for ServerPullRequests {
     fn open<'a>(&'a self, input: &'a NewPullRequest) -> BoxFuture<'a, Result<Opened, Stop>> {
         async move {
-            let (opening, details) = self.prepare(input).await.ok_or(Stop::ToNode)?;
+            let (opening, details) = self.prepare(input).await.ok_or(Stop::DeferredTool)?;
             let opened = if input.private {
                 opening.open_private(&details).await
             } else {

@@ -729,6 +729,7 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::task::{Context, Poll};
+    use std::time::Duration;
 
     use futures::stream::{BoxStream, Stream};
     use sha2::{Digest, Sha256};
@@ -1074,7 +1075,8 @@ mod tests {
             recorded.last(),
             Some(PinnedRuntimeProgress::Download {
                 received: 4,
-                total: None
+                total: None,
+                ..
             })
         ));
     }
@@ -1120,6 +1122,142 @@ mod tests {
             assert!(is_pinned_runtime_install_error(&error));
             assert!(!validated.load(Ordering::SeqCst));
         }
+    }
+
+    #[tokio::test]
+    async fn reconnects_and_resumes_a_download_that_trickles_below_the_speed_floor() {
+        let dir = tempdir().unwrap();
+        let base_dir = dir.path().to_string_lossy().into_owned();
+        let recorded = Arc::new(Mutex::new(Vec::<(String, Option<String>)>::new()));
+        let checksums = valid_checksums();
+        let archive_name = archive_name();
+        let http_client = PinnedRuntimeHttpClient::new({
+            let recorded = Arc::clone(&recorded);
+            move |url, range| {
+                recorded.lock().unwrap().push((url.clone(), range.clone()));
+                let response =
+                    if url_path(&url).ends_with(&format!("/{CLI_RELEASE_CHECKSUMS_FILE}")) {
+                        Ok(bytes_response(200, checksums.clone().into_bytes()))
+                    } else if range.is_none() {
+                        let trickle = futures::stream::unfold(
+                            (ARCHIVE_BYTES.to_vec(), 0usize),
+                            |(body, index)| async move {
+                                if index >= body.len() {
+                                    return None;
+                                }
+                                tokio::time::sleep(Duration::from_millis(20)).await;
+                                Some((
+                                    Ok::<_, PinnedRuntimeHttpError>(vec![body[index]]),
+                                    (body, index + 1),
+                                ))
+                            },
+                        );
+                        Ok(PinnedRuntimeHttpResponse::from_stream(
+                            200,
+                            HashMap::new(),
+                            futures::StreamExt::boxed(trickle),
+                        ))
+                    } else {
+                        let start: usize = range
+                            .as_deref()
+                            .unwrap_or_default()
+                            .trim_start_matches("bytes=")
+                            .trim_end_matches('-')
+                            .parse()
+                            .unwrap();
+                        let mut headers = HashMap::new();
+                        headers.insert(
+                            "Content-Range".to_string(),
+                            format!(
+                                "bytes {start}-{}/{total}",
+                                ARCHIVE_BYTES.len() - 1,
+                                total = ARCHIVE_BYTES.len()
+                            ),
+                        );
+                        Ok(PinnedRuntimeHttpResponse::from_bytes(
+                            206,
+                            headers,
+                            ARCHIVE_BYTES[start..].to_vec(),
+                        ))
+                    };
+                Box::pin(async move { response })
+            }
+        });
+        let progress = Arc::new(Mutex::new(Vec::new()));
+        let on_progress: PinnedRuntimeProgressCallback = {
+            let progress = Arc::clone(&progress);
+            Arc::new(move |event| progress.lock().unwrap().push(event))
+        };
+        let mut input = install_input(
+            &base_dir,
+            valid_checksums(),
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(Mutex::new(Vec::new())),
+            ok_validate(),
+        );
+        input.http_client = http_client;
+        input.on_progress = Some(on_progress);
+        input.retry_delay_ms = Some(1);
+        input.stall_timeout_ms = Some(500);
+        install_pinned_runtime(input).await.unwrap();
+
+        let archive_requests: Vec<_> = recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(url, _)| url_path(url).ends_with(&format!("/{archive_name}")))
+            .cloned()
+            .collect();
+        assert_eq!(archive_requests.len(), 2, "{archive_requests:?}");
+        assert!(archive_requests[0].1.is_none());
+        let resumed = archive_requests[1].1.as_deref().unwrap();
+        assert!(resumed.starts_with("bytes="), "{resumed}");
+        assert!(progress.lock().unwrap().iter().any(|event| matches!(
+            event,
+            PinnedRuntimeProgress::Download {
+                bytes_per_second: Some(_),
+                ..
+            }
+        )));
+    }
+
+    #[tokio::test]
+    async fn leaves_a_normal_download_alone() {
+        let dir = tempdir().unwrap();
+        let base_dir = dir.path().to_string_lossy().into_owned();
+        let recorded = Arc::new(Mutex::new(Vec::<(String, Option<String>)>::new()));
+        let checksums = valid_checksums();
+        let archive_name = archive_name();
+        let http_client = PinnedRuntimeHttpClient::new({
+            let recorded = Arc::clone(&recorded);
+            move |url, range| {
+                recorded.lock().unwrap().push((url.clone(), range.clone()));
+                let response =
+                    if url_path(&url).ends_with(&format!("/{CLI_RELEASE_CHECKSUMS_FILE}")) {
+                        Ok(bytes_response(200, checksums.clone().into_bytes()))
+                    } else {
+                        Ok(bytes_response(200, ARCHIVE_BYTES.to_vec()))
+                    };
+                Box::pin(async move { response })
+            }
+        });
+        let mut input = install_input(
+            &base_dir,
+            valid_checksums(),
+            Arc::new(Mutex::new(Vec::new())),
+            Arc::new(Mutex::new(Vec::new())),
+            ok_validate(),
+        );
+        input.http_client = http_client;
+        input.stall_timeout_ms = Some(500);
+        install_pinned_runtime(input).await.unwrap();
+        let archive_requests = recorded
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(url, _)| url_path(url).ends_with(&format!("/{archive_name}")))
+            .count();
+        assert_eq!(archive_requests, 1);
     }
 
     #[tokio::test]

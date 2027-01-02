@@ -17,7 +17,7 @@ use crate::auth_utils::base64_url_encode;
 use crate::device::device_host::{DeviceHostReady, DeviceOpenContext};
 use crate::device::ssh_device_host::SshDeviceHostConfig;
 use crate::device_eas_account::is_optional_host_id;
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 use crate::node_calls::ChunkStream;
 
 pub const DEVICE_CONFIGURE: &str = "device.configure";
@@ -239,7 +239,7 @@ async fn open_context(
     let read = move || db.read(|connection| thread_workspace_root(connection, &thread_id));
     let read = tokio::task::spawn_blocking(read).await;
     let workspace_root = read.ok().flatten();
-    let workspace_root = workspace_root.ok_or_else(|| hand_back_because(HandBack::Db))?;
+    let workspace_root = workspace_root.ok_or_else(|| hand_back_because(Deferred::Db))?;
     Ok(DeviceOpenContext { workspace_root })
 }
 
@@ -287,7 +287,7 @@ pub async fn answer(
     db: Arc<crate::db::Store>,
 ) -> Result<Value, Failure> {
     let service = DEVICES.get().and_then(|devices| devices.current());
-    let service = service.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+    let service = service.ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
     answer_with(&service, tag, payload, db).await
 }
 
@@ -323,7 +323,7 @@ fn failed_stream(failure: Failure) -> ChunkStream {
 pub fn subscribe() -> ChunkStream {
     match DEVICES.get().and_then(|devices| devices.current()) {
         Some(service) => states(&service),
-        None => failed_stream(hand_back_because(HandBack::Unsupported)),
+        None => failed_stream(hand_back_because(Deferred::Unsupported)),
     }
 }
 

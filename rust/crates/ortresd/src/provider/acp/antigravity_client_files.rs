@@ -145,8 +145,10 @@ fn relative_path(root: &Path, candidate: &Path) -> PathBuf {
 
 fn is_inside_root(root: &str, candidate: &str) -> bool {
     let relative = relative_path(Path::new(root), Path::new(candidate));
-    let text = relative.to_string_lossy();
-    text.is_empty() || (!text.starts_with("..") && !relative.is_absolute())
+    !relative.is_absolute()
+        && relative
+            .components()
+            .all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
 }
 
 fn canonical_or_none(path: &Path) -> Option<PathBuf> {
@@ -175,7 +177,15 @@ pub fn resolve_client_file_path(
     allowed_roots: &[String],
     request_path: &str,
 ) -> Result<String, Value> {
-    let resolved = normalize_lexical(Path::new(request_path));
+    let request = Path::new(request_path);
+    let resolved = if request.is_absolute() {
+        normalize_lexical(request)
+    } else {
+        let Some(cwd) = allowed_roots.first() else {
+            return Err(outside_error(request_path));
+        };
+        normalize_lexical(&Path::new(cwd).join(request))
+    };
     let outside = || outside_error(request_path);
     let mut candidate = resolved.clone();
     let mut missing_suffix: Vec<String> = Vec::new();
@@ -353,6 +363,54 @@ mod tests {
             "/workspace/project/../outside.rs"
         ));
         assert!(!is_inside_root("/a", "/b"));
+        assert!(is_inside_root(
+            "/workspace/project",
+            "/workspace/project/..notes"
+        ));
+        assert!(!is_inside_root(
+            "/workspace/project",
+            "/workspace/project/../notes"
+        ));
+        assert!(!is_inside_root("/workspace/project", "/workspace"));
+        assert!(!is_inside_root(
+            "/workspace/project",
+            "/workspace/project-upstream/file"
+        ));
+    }
+
+    #[test]
+    fn resolves_relative_paths_against_the_workspace_and_reads_added_folders() {
+        let dir = tempdir().unwrap();
+        let root = roots(&dir);
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        let inside = dir.path().join("src").join("inside.txt");
+        std::fs::write(&inside, "inside").unwrap();
+        let relative = Path::new("src").join("inside.txt");
+        assert_eq!(
+            resolve_client_file_path(&root, &relative.to_string_lossy()).unwrap(),
+            inside.to_string_lossy()
+        );
+        let dotdot = dir.path().join("..notes.txt");
+        std::fs::write(&dotdot, "dotdot").unwrap();
+        assert_eq!(
+            resolve_client_file_path(&root, "..notes.txt").unwrap(),
+            dotdot.to_string_lossy()
+        );
+        let error = resolve_client_file_path(&root, "../escape.txt").unwrap_err();
+        assert_eq!(error["code"], json!(-32602));
+
+        let added = tempdir().unwrap();
+        let added_file = added.path().join("note.txt");
+        std::fs::write(&added_file, "from added").unwrap();
+        let allowed = vec![root[0].clone(), added.path().to_string_lossy().into_owned()];
+        assert_eq!(
+            resolve_client_file_path(&allowed, &added_file.to_string_lossy()).unwrap(),
+            added_file.to_string_lossy()
+        );
+        assert_eq!(
+            read_antigravity_client_text_file(&allowed, &request(&added_file)).unwrap(),
+            json!({ "content": "from added" })
+        );
     }
 
     #[test]

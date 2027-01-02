@@ -438,8 +438,18 @@ impl PanelView {
                     self.show(tab, window, cx);
                 }
             }
-            Some("rightPanel.toggleMaximized") if self.tabs.open => {
-                self.edit(|tabs| tabs.maximized = !tabs.maximized, cx);
+            Some("rightPanel.toggleMaximized") => {
+                let maximize = !self.tabs.open || !self.tabs.maximized;
+                self.edit(
+                    |tabs| {
+                        tabs.open = true;
+                        tabs.maximized = maximize;
+                    },
+                    cx,
+                );
+                if maximize {
+                    window.focus(&self.focus, cx);
+                }
             }
             Some("view.reopenClosed") => self.reopen(window, cx),
             Some("editor.openFavorite") => {

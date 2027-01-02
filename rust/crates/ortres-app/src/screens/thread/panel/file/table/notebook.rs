@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ortres_client::command_output::terminal_output_plain_text;
+use ortres_client::command_output::normalize_terminal_output;
 use ortres_shared::relay_jwt::base64url_decode;
 use serde_json::Value;
 
@@ -86,6 +86,8 @@ fn image(data: &Value) -> Option<Arc<Image>> {
 }
 
 fn output(value: &Value) -> Option<Output> {
+    // Saved streams and tracebacks carry terminal control codes; normalize them like live output.
+    let normalized = |text: &str| normalize_terminal_output(text, LONGEST_TEXT).0;
     if value["output_type"] == "error" {
         let traceback = value["traceback"].as_array().map(|lines| {
             let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
@@ -97,13 +99,13 @@ fn output(value: &Value) -> Option<Output> {
                 let part = |key: &str| value[key].as_str().unwrap_or_default();
                 format!("{}: {}", part("ename"), part("evalue"))
             });
-        return Some(Output::Error(shown(&terminal_output_plain_text(&text))));
+        return Some(Output::Error(shown(&normalized(&text))));
     }
     if let Some(image) = image(&value["data"]) {
         return Some(Output::Image(image));
     }
     let text = joined(&value["text"]).or_else(|| joined(&value["data"]["text/plain"]))?;
-    Some(Output::Text(shown(&terminal_output_plain_text(&text))))
+    Some(Output::Text(shown(&normalized(&text))))
 }
 
 impl Notebook {
@@ -345,6 +347,34 @@ mod tests {
         assert_eq!(
             notebook.cells[2].outputs,
             [Output::Error("ZeroDivisionError: division by zero".into())]
+        );
+    }
+
+    #[test]
+    fn saved_output_keeps_only_the_final_text_without_terminal_codes() {
+        let notebook = json!({
+            "nbformat": 4,
+            "cells": [{
+                "cell_type": "code",
+                "source": "x",
+                "outputs": [
+                    { "output_type": "stream", "name": "stdout", "text": "10%\r20%\r100%\n" },
+                    { "output_type": "stream", "name": "stdout", "text": "junk\r\u{1b}[2Kfinal\n" },
+                    { "output_type": "stream", "name": "stdout", "text": "abc\u{8}\u{8}XY\n" },
+                    { "output_type": "stream", "name": "stdout",
+                      "text": "\u{1b}]0;title\u{7}\u{1b}[0mred\u{1b}[0m\n" }
+                ]
+            }]
+        });
+        let notebook = Notebook::read(&notebook.to_string()).unwrap();
+        assert_eq!(
+            notebook.cells[0].outputs,
+            [
+                Output::Text("100%".into()),
+                Output::Text("final".into()),
+                Output::Text("aXY".into()),
+                Output::Text("red".into()),
+            ]
         );
     }
 

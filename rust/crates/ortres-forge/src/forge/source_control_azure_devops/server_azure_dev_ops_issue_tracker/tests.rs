@@ -177,6 +177,16 @@ fn answer(args: &[String]) -> Result<Value, Value> {
     })
 }
 
+#[test]
+fn reads_a_null_is_container_as_a_person() {
+    let member: Member = serde_json::from_value(json!({
+        "identity": { "uniqueName": "theo@acme.test", "isContainer": null }
+    }))
+    .unwrap();
+    assert_eq!(member.identity.is_container, None);
+    assert!(!member.identity.is_container.unwrap_or(false));
+}
+
 fn web_app() -> ProjectScope {
     parse_scope("dev.azure.com", "acme/Web App").unwrap()
 }
@@ -609,6 +619,7 @@ fn update_of(
         body: body.map(str::to_owned),
         labels: labels.map(owned),
         assignees: assignees.map(owned),
+        held_assignees: None,
     }
 }
 

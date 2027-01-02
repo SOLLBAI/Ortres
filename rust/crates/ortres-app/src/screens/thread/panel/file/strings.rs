@@ -21,6 +21,8 @@ pub const READ_ONLY: &str =
     "Read-only connection. Unsaved edits are kept until write access returns.";
 pub const FAILED: &str = "Unable to load file preview.";
 pub const SAVE_FAILED: &str = "Could not save file";
+pub const CONFLICT: &str = "The file changed on disk; your edits were kept.";
+pub const KEEP_MINE: &str = "Overwrite with my edits";
 pub const RETRY: &str = "Try again";
 
 pub const NOT_A_FILE: &str = "The path is a directory or special file, not a regular file.";
@@ -31,3 +33,6 @@ pub const UNREADABLE: &str =
     "The file could not be accessed or read. It may be missing or inaccessible.";
 pub const LINES: &str = "{count} lines · {size}";
 pub const DELETE_COMMENT: &str = "Delete comment";
+pub const FIND_IN_FILE: &str = "Find in file";
+pub const PREVIOUS_MATCH: &str = "Previous match";
+pub const NEXT_MATCH: &str = "Next match";

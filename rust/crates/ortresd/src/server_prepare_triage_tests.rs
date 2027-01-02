@@ -205,14 +205,14 @@ async fn hands_back_without_git_or_an_answer_from_node() {
     let node = Arc::<NodeCalls>::default();
     let payload = json!({ "client": {} });
     let deferred = |reason: &str| {
-        Err(Failure::Die(
-            json!({ "_tag": "OrtresdDefer", "reason": reason }),
+        Err(Failure::Fail(
+            json!({ "_tag": "ServerOperationUnsupportedError", "reason": reason }),
         ))
     };
     let no_git = handler(&node, None, &payload).await;
-    assert_eq!(no_git, deferred(HandBack::NoGit.code()));
+    assert_eq!(no_git, deferred(Deferred::NoGit.code()));
     let not_connected = handler(&node, Some("git"), &payload).await;
-    assert_eq!(not_connected, deferred(HandBack::NodeCall.code()));
+    assert_eq!(not_connected, deferred(Deferred::NodeCall.code()));
 }
 
 #[tokio::test]

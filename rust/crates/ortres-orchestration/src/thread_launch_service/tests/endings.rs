@@ -154,22 +154,28 @@ async fn a_launch_whose_caller_went_away_goes_on_and_is_not_repeated() {
 #[tokio::test]
 async fn a_cancel_during_the_rename_deletes_the_branch_under_its_new_name() {
     let (renaming, allow_rename) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
-    let git = FakeGit {
-        rename_branch: Box::new({
-            let (renaming, allow_rename) = (Arc::clone(&renaming), Arc::clone(&allow_rename));
-            move |input| {
+    let harness = Harness::with(Options {
+        git: FakeGit {
+            rename_branch: Box::new({
                 let (renaming, allow_rename) = (Arc::clone(&renaming), Arc::clone(&allow_rename));
-                Box::pin(async move {
-                    renaming.notify_one();
-                    allow_rename.notified().await;
-                    Ok(input.new_branch)
-                })
-            }
-        }),
-        ..FakeGit::default()
-    };
-    let harness = launched_into_setup(git, None).await;
+                move |input| {
+                    let (renaming, allow_rename) =
+                        (Arc::clone(&renaming), Arc::clone(&allow_rename));
+                    Box::pin(async move {
+                        renaming.notify_one();
+                        allow_rename.notified().await;
+                        Ok(input.new_branch)
+                    })
+                }
+            }),
+            ..FakeGit::default()
+        },
+        ..Options::default()
+    })
+    .await;
+    harness.launch(worktree_launch(None)).await.unwrap();
     harness.world.ends(renaming.notified()).await;
+    assert!(harness.calls.setups.lock().unwrap().is_empty());
     let cancelled = async {
         harness.turns().await;
         // Git still renames, so the clean-up has to wait for the name.

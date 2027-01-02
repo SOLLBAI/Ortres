@@ -49,7 +49,16 @@ thiserror = "2.0"
 [target.'cfg(windows)'.dependencies]
 ortres-winfd = { path = "../ortres-winfd" }
 
-# The tray icon. Linux would need GTK for it.
+# The tray icon on Linux, where the app speaks D-Bus itself; `tray-icon` would need GTK.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "=6.11.1", default-features = false, features = [
+  "default-rt",
+  "proxy",
+  "service",
+  "tokio",
+] }
+
+# The tray icon of the other systems.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.28", default-features = false }
 

@@ -3,10 +3,13 @@
 use std::path::Path;
 
 use gpui_kit::assets::IconName;
+use gpui_kit::base::Selectable;
+use gpui_kit::component::Icon;
+use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::super::kit::{AvatarSize, avatar, pressable, stored_color};
+use super::super::kit::{AvatarSize, avatar, hint, pressable, stored_color};
 use super::super::strings as page;
 use super::super::workspace::form::ROLE_COLORS;
 use super::strings as s;
@@ -28,6 +31,20 @@ pub struct AvatarPicker {
     color: String,
     value: Option<String>,
     failed: bool,
+    look: Look,
+    open: bool,
+}
+
+/// How the choices of a picture are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    /// The ready-made icons and the buttons beside the picture.
+    #[default]
+    Row,
+    /// A large picture that opens its choices in a menu.
+    Face,
+    /// The picture of a team, which has no ready-made icons: a press asks for a file.
+    Team,
 }
 
 impl EventEmitter<Picked> for AvatarPicker {}
@@ -39,7 +56,13 @@ impl AvatarPicker {
             color: String::new(),
             value: None,
             failed: false,
+            look: Look::default(),
+            open: false,
         }
+    }
+
+    pub fn look(&mut self, look: Look) {
+        self.look = look;
     }
 
     pub fn follow(&mut self, name: &str, color: &str, value: Option<&str>) {
@@ -50,12 +73,15 @@ impl AvatarPicker {
 
     fn pick(&mut self, value: Option<String>, cx: &mut Context<Self>) {
         self.failed = false;
+        self.open = false;
         self.value.clone_from(&value);
         cx.emit(Picked(value));
         cx.notify();
     }
 
     fn upload(&mut self, cx: &mut Context<Self>) {
+        self.open = false;
+        cx.notify();
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -84,35 +110,128 @@ impl AvatarPicker {
         })
         .detach();
     }
-}
 
-impl Render for AvatarPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = Theme::installed(cx).clone();
-        let hover = theme.colors.accent;
-        let emojis = EMOJIS.map(|emoji| {
-            let picked = self.value.as_deref() == Some(emoji);
-            pressable(SharedString::from(format!("avatar-{emoji}")), &theme)
-                .aria_label(page::with(s::USE_EMOJI, "emoji", emoji))
-                .aria_selected(picked)
-                .size(px(28.))
+    fn face(&self, theme: &Theme, cx: &Context<Self>) -> Div {
+        let (this, menu) = (cx.weak_entity(), theme.clone());
+        let value = self.value.clone();
+        let trigger = Face {
+            name: self.name.clone(),
+            color: self.color.clone(),
+            value: self.value.clone(),
+            open: self.open,
+        };
+        let popover = Popover::new("avatar-menu")
+            .open(self.open)
+            .on_open_change(cx.listener(|this, open: &bool, _, cx| {
+                this.open = *open;
+                cx.notify();
+            }))
+            .trigger(trigger)
+            .content(move |_, _, _| {
+                let (upload, clear) = (this.clone(), this.clone());
+                div()
+                    .w(px(200.))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(
+                        Button::new("avatar-upload")
+                            .label(s::UPLOAD_IMAGE)
+                            .icon(IconName::ImagePlus)
+                            .variant(ButtonVariant::Outline)
+                            .size(ButtonSize::Sm)
+                            .on_click(move |_, _, cx| {
+                                let _ = upload.update(cx, |this, cx| this.upload(cx));
+                            }),
+                    )
+                    .child(super::controls::note(s::PICK_ICON, &menu))
+                    .child(emojis(value.as_deref(), &this, &menu))
+                    .when(value.is_some(), |this| {
+                        this.child(
+                            Button::new("avatar-clear")
+                                .label(s::REMOVE_PICTURE)
+                                .icon(IconName::X)
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Sm)
+                                .on_click(move |_, _, cx| {
+                                    let _ = clear.update(cx, |this, cx| this.pick(None, cx));
+                                }),
+                        )
+                    })
+            });
+        div().flex().child(popover)
+    }
+
+    fn team(&self, theme: &Theme, cx: &Context<Self>) -> Div {
+        const GROUP: &str = "team-picture";
+        let corner = if self.value.is_some() {
+            px(28.)
+        } else {
+            theme.sizes.radius_lg
+        };
+        let shade = black().opacity(0.6);
+        let ring = theme.colors.ring;
+        let part = |id: &'static str, label: &'static str, icon: IconName| {
+            pressable(id, theme)
+                .aria_label(label)
+                .tooltip(hint(label))
+                .flex_1()
+                .h_full()
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
-                .rounded_full()
-                .text_base()
-                .border_color(if picked {
-                    theme.colors.primary.opacity(0.6)
-                } else {
-                    theme.colors.border
-                })
-                .when(picked, |this| this.bg(theme.colors.primary.opacity(0.05)))
-                .hover(move |style| style.bg(hover))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.pick(Some(emoji.to_owned()), cx);
-                }))
-                .child(emoji)
+                .gap(px(2.))
+                .rounded(corner)
+                .text_size(theme.typography.text_3xs)
+                .line_height(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(white().opacity(0.7))
+                .opacity(0.)
+                .group_hover(GROUP, |style| style.opacity(1.))
+                .hover(|style| style.text_color(white()))
+                .focus_visible(move |style| style.opacity(1.).bg(shade).border_color(ring))
+                .child(Icon::new(icon).size_4())
+        };
+        let change = part("team-picture-change", s::CHANGE_PICTURE, IconName::Camera)
+            .when(self.value.is_none(), |this| this.child(s::UPLOAD))
+            .on_click(cx.listener(|this, _, _, cx| this.upload(cx)));
+        let remove = self.value.is_some().then(|| {
+            part("team-picture-remove", s::REMOVE_PICTURE, IconName::X)
+                .on_click(cx.listener(|this, _, _, cx| this.pick(None, cx)))
         });
+        div()
+            .group(GROUP)
+            .relative()
+            .flex_none()
+            .child(avatar(
+                &self.name,
+                &self.color,
+                self.value.as_deref(),
+                AvatarSize::Xl,
+                true,
+                theme,
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(corner)
+                    .bg(shade)
+                    .opacity(0.)
+                    .group_hover(GROUP, |style| style.opacity(1.)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .child(change)
+                    .children(remove),
+            )
+    }
+
+    fn row(&self, theme: &Theme, cx: &Context<Self>) -> Div {
         div()
             .flex()
             .flex_col()
@@ -128,9 +247,9 @@ impl Render for AvatarPicker {
                         self.value.as_deref(),
                         AvatarSize::Lg,
                         false,
-                        &theme,
+                        theme,
                     ))
-                    .child(div().flex().flex_wrap().gap_1().children(emojis)),
+                    .child(emojis(self.value.as_deref(), &cx.weak_entity(), theme)),
             )
             .child(
                 div()
@@ -155,6 +274,130 @@ impl Render for AvatarPicker {
                         )
                     }),
             )
+    }
+}
+
+/// The ready-made icons, each one a press away.
+fn emojis(value: Option<&str>, picker: &WeakEntity<AvatarPicker>, theme: &Theme) -> Div {
+    let hover = theme.colors.accent;
+    let emojis = EMOJIS.map(|emoji| {
+        let picked = value == Some(emoji);
+        let picker = picker.clone();
+        pressable(SharedString::from(format!("avatar-{emoji}")), theme)
+            .aria_label(page::with(s::USE_EMOJI, "emoji", emoji))
+            .aria_selected(picked)
+            .size(px(28.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .text_base()
+            .border_color(if picked {
+                theme.colors.primary.opacity(0.6)
+            } else {
+                theme.colors.border
+            })
+            .when(picked, |this| this.bg(theme.colors.primary.opacity(0.05)))
+            .hover(move |style| style.bg(hover))
+            .on_click(move |_, _, cx| {
+                let _ = picker.update(cx, |this, cx| this.pick(Some(emoji.to_owned()), cx));
+            })
+            .child(emoji)
+    });
+    div().flex().flex_wrap().gap_1().children(emojis)
+}
+
+/// The large picture with a camera on its corner. The pointer over it says what a press does.
+#[derive(IntoElement)]
+struct Face {
+    name: String,
+    color: String,
+    value: Option<String>,
+    open: bool,
+}
+
+impl Selectable for Face {
+    fn selected(mut self, selected: bool) -> Self {
+        self.open = selected;
+        self
+    }
+
+    fn is_selected(&self) -> bool {
+        self.open
+    }
+}
+
+impl RenderOnce for Face {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        const GROUP: &str = "avatar-face";
+        let theme = Theme::installed(cx);
+        pressable("avatar-face", theme)
+            .aria_label(s::CHANGE_PICTURE)
+            .group(GROUP)
+            .relative()
+            .flex_none()
+            .rounded_full()
+            .child(avatar(
+                &self.name,
+                &self.color,
+                self.value.as_deref(),
+                AvatarSize::Xxl,
+                false,
+                theme,
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(2.))
+                    .rounded_full()
+                    .bg(black().opacity(0.6))
+                    .text_size(theme.typography.text_3xs)
+                    .line_height(px(14.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(white())
+                    .opacity(if self.open { 1. } else { 0. })
+                    .group_hover(GROUP, |style| style.opacity(1.))
+                    .child(Icon::new(IconName::Camera).size_4())
+                    .child(s::UPLOAD),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom(px(-2.))
+                    .right(px(-2.))
+                    .size_6()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .border_2()
+                    .border_color(theme.colors.background)
+                    .bg(theme.colors.muted)
+                    .text_color(theme.colors.foreground)
+                    .child(Icon::new(IconName::Camera).size_3()),
+            )
+    }
+}
+
+impl Render for AvatarPicker {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = Theme::installed(cx).clone();
+        let choices = match self.look {
+            Look::Row => self.row(&theme, cx),
+            Look::Face => self.face(&theme, cx),
+            Look::Team => self.team(&theme, cx),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .when(self.look == Look::Team, Styled::items_center)
+            .child(choices)
             .when(self.failed, |this| {
                 this.child(super::controls::problem(s::IMAGE_UNREADABLE, &theme))
             })

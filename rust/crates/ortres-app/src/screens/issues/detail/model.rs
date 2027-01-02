@@ -2,13 +2,13 @@
 //! (`issuePresentation.ts`).
 
 use ortres_client::issue_selection::{
-    IssueAssigneeCandidate, IssueLabelCandidate, issue_assignee_held, issue_assignees_after_picks,
-    issue_labels_after_picks,
+    IssueAssigneeCandidate, IssueLabelCandidate, issue_assignee_held, issue_assignee_write,
+    issue_assignees_after_picks, issue_label_write, issue_labels_after_picks,
 };
 use ortres_client::pull_request_selection::{SelectionDraft, SelectionEntry};
 use ortres_shared::date_parse::date_parse;
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::strings as copy;
 use crate::screens::issues::model::State;
@@ -228,6 +228,41 @@ impl Detail {
     pub fn assignees_after(&self, draft: &SelectionDraft<Candidate>) -> Option<Vec<String>> {
         let draft = picks(draft, |it| person(&it.key, &it.name));
         issue_assignees_after_picks(&self.logins(), &draft)
+    }
+
+    /// The replacement labels older servers read, beside the changes new servers apply to the
+    /// labels the tracker holds at the write.
+    pub fn labels_update(&self, draft: &SelectionDraft<Candidate>) -> Option<Value> {
+        let names: Vec<_> = self.labels.iter().map(|it| it.name.clone()).collect();
+        let draft = picks(draft, |it| IssueLabelCandidate {
+            name: it.name.clone(),
+            color: it.color.clone(),
+            description: it.hint.clone(),
+        });
+        let write = issue_label_write(&names, &draft)?;
+        Some(json!({
+            "labels": write.values,
+            "labelChanges": { "add": write.add, "remove": write.remove },
+        }))
+    }
+
+    pub fn assignees_update(&self, draft: &SelectionDraft<Candidate>) -> Option<Value> {
+        let draft = picks(draft, |it| person(&it.key, &it.name));
+        let write = issue_assignee_write(&self.logins(), &draft)?;
+        let add: Vec<_> = write
+            .add
+            .iter()
+            .map(|person| {
+                json!({
+                    "id": person.id.clone(),
+                    "login": person.login.clone(),
+                })
+            })
+            .collect();
+        Some(json!({
+            "assignees": write.values,
+            "assigneeChanges": { "add": add, "remove": write.remove },
+        }))
     }
 }
 

@@ -129,9 +129,10 @@ pub fn capabilities() -> PullRequestCapabilities {
 
 /// `UNAVAILABLE_REQUIREMENT`.
 pub fn unavailable_requirement() -> UnavailableRequirement {
+    // What works differs per host, so the error's own detail says it.
     UnavailableRequirement {
-        missing: "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI (https://cli.github.com/) and run `gh auth login`.".to_string(),
-        unauthenticated: "GitHub has no working credential for this host. Run `gh auth login`, or check the account and hosts in Settings → Source control & issues.".to_string(),
+        missing: None,
+        unauthenticated: None,
     }
 }
 
@@ -317,6 +318,7 @@ fn check(name: &str, status: &str, description: &str, url: Option<String>) -> Pu
         status: status.to_string(),
         description: Some(description.to_string()),
         url,
+        native_id: None,
         required: None,
         placeholder: None,
     }
@@ -705,6 +707,7 @@ impl GitHubPullRequestProvider {
                 status: check.status.clone(),
                 description: check.description.clone(),
                 url: check.url.clone(),
+                native_id: None,
                 required: check.required,
                 placeholder: None,
             })
@@ -941,8 +944,9 @@ impl GitHubPullRequestProvider {
             rebase_required: None,
             stack: summary.stack.flatten(),
             head_sha: None,
-            auto_merge_enabled: None,
-            auto_merge_method: None,
+            auto_merge_enabled: summary.auto_merge_enabled,
+            auto_merge_method: summary.auto_merge_method,
+            merge_queue: summary.merge_queue,
         })
     }
 
@@ -1144,6 +1148,8 @@ impl GitHubPullRequestProvider {
             behind_by,
             auto_merge_enabled: core.detail.auto_merge_enabled,
             auto_merge_method: core.detail.auto_merge_method,
+            unresolved_threads_block_merge: None,
+            merge_queue: core.detail.merge_queue,
             workflow_approvals_required: read.workflow_approvals_required,
             merge_queue_removal: core.merge_queue_removal,
         })

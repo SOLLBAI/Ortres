@@ -657,6 +657,7 @@ pub trait ServerBrowserPageOperations: Send + Sync {
     ) -> BoxFuture<'static, OperationResult>;
     fn evaluate(
         &self,
+        page: Arc<dyn BrowserPage>,
         cdp: Arc<dyn BrowserCdpSession>,
         input: Value,
         timeout_ms: u64,

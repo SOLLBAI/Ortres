@@ -1,7 +1,6 @@
 //! `stageCommitChanges` and `prepareCommitContext` of `GitVcsDriverCore.ts`: what a commit takes,
 //! staged in the checkout's index or in one of its own, so that a look leaves nothing behind.
 
-use std::collections::HashSet;
 use std::fs::{File, FileTimes};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -77,31 +76,62 @@ pub fn supports_pathspec_from_file(version: &str) -> bool {
     }
 }
 
-/// The index of the line of `file` that `git diff --check` reports a conflict marker on.
-fn marker_line(report: &str, file: &str) -> Option<usize> {
-    let rest = report.strip_prefix(file)?.strip_prefix(':')?;
-    let number = rest.strip_suffix(": leftover conflict marker")?;
-    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
+/// The width of a conflict marker from a `conflict-marker-size` attribute, read as Git reads it:
+/// `atoi` clamped to a `long`, cut to an `int`, and 7 unless positive.
+fn conflict_marker_size(attribute: &str) -> usize {
+    let bytes = attribute.as_bytes();
+    let mut end = usize::from(
+        bytes
+            .first()
+            .is_some_and(|byte| *byte == b'+' || *byte == b'-'),
+    );
+    let digits = end;
+    while bytes.get(end).is_some_and(|byte| byte.is_ascii_digit()) {
+        end += 1;
     }
-    number.parse::<usize>().ok()?.checked_sub(1)
+    if end == digits {
+        return 7;
+    }
+    attribute[..end]
+        .parse::<i64>()
+        .ok()
+        .map(|long| long as i32)
+        .filter(|size| *size > 0)
+        .map_or(7, |size| size as usize)
 }
 
-/// Whether both ends of a conflict are among the reported lines. Git also reports a lone
-/// `=======`, which is valid content such as a heading underline.
-fn is_conflicted(diff: &str, markers: &HashSet<usize>) -> bool {
-    let hunk = diff.split('\n').position(|line| line.starts_with("@@"));
-    let lines = (diff.split('\n'))
-        .skip(hunk.map_or(0, |index| index + 1))
-        .filter_map(|line| line.strip_prefix('+'));
+/// Whether both ends of a conflict were added to "ours". Git also reports a lone `=======`,
+/// which is valid content such as a heading underline. `--output-indicator-new=~` marks added
+/// lines; records end at LF alone, and a bare CR closes the marker run as Git takes it.
+fn is_conflicted(diff: &str, marker_size: usize) -> bool {
     let (mut opened, mut closed) = (false, false);
-    for (index, line) in lines.enumerate() {
-        if markers.contains(&index) {
-            opened |= line.starts_with('<');
-            closed |= line.starts_with('>');
+    for line in diff.split_inclusive('\n') {
+        let Some(rest) = line.strip_prefix('~') else {
+            continue;
+        };
+        let marker = match rest.as_bytes().first() {
+            Some(&b'<') => b'<',
+            Some(&b'>') => b'>',
+            _ => continue,
+        };
+        let run = rest.bytes().take_while(|byte| *byte == marker).count();
+        let ends = matches!(
+            rest.as_bytes().get(run).copied(),
+            Some(b' ' | b'\t' | b'\r' | b'\n')
+        );
+        if run != marker_size || !ends {
+            continue;
+        }
+        if marker == b'<' {
+            opened = true;
+        } else {
+            closed = true;
+        }
+        if opened && closed {
+            return true;
         }
     }
-    opened && closed
+    false
 }
 
 /// `privateObjectDirectoryEnv`: new objects go to `private`, and the repository's are still read.
@@ -148,13 +178,22 @@ impl CommitGit<'_> {
         GitRun::new(operation, self.cwd, strings(args))
     }
 
+    pub async fn config(&self, key: &str) -> Result<Option<String>, Stop> {
+        let mut run = self.command("GitVcsDriver.commit.config", &["config", "--get", key]);
+        run.allow_non_zero_exit = true;
+        let result = self.run(run).await?;
+        Ok((result.exit_code == Some(0))
+            .then(|| result.stdout.trim().to_owned())
+            .filter(|value| !value.is_empty()))
+    }
+
     /// Runs Git unless the caller left. A run that began is not cut off.
     pub async fn run(&self, run: GitRun<'_>) -> Result<GitResult, Stop> {
         self.progress.still_wanted()?;
         execute_git(self.git, &run).await.map_err(|error| {
             Stop::from(match error {
                 GitFailure::Error(error) => error,
-                GitFailure::HandBack => context_error(
+                GitFailure::Deferred => context_error(
                     run.operation,
                     self.cwd,
                     &run.args,
@@ -170,6 +209,33 @@ impl CommitGit<'_> {
 
     fn refused(&self, operation: &str, detail: &str) -> Stop {
         Stop::from(plain_error(operation, "git commit", self.cwd, detail))
+    }
+
+    /// A patch that only feeds a model: try `--minimal` briefly, then the faster default algorithm.
+    async fn context_patch(
+        &self,
+        operation: &str,
+        tail: &[&str],
+        env: &[(String, String)],
+        max_output: usize,
+    ) -> Result<GitResult, Stop> {
+        let run_patch = |algorithm: &str, timeout: Option<std::time::Duration>| {
+            let mut run = GitRun::new(operation, self.cwd, context_patch_args(algorithm, tail));
+            run.env = env.to_vec();
+            run.max_output = max_output;
+            run.append_truncation_marker = true;
+            if let Some(timeout) = timeout {
+                run.timeout = Some(timeout);
+            }
+            run
+        };
+        let minimal = run_patch("--minimal", Some(std::time::Duration::from_millis(2_000)));
+        match self.run(minimal).await {
+            Err(stop @ Stop::Failed(_)) if is_git_timeout(&stop) => {
+                self.run(run_patch("--diff-algorithm=myers", None)).await
+            }
+            result => result,
+        }
     }
 
     fn not_prepared(&self) -> Stop {
@@ -244,9 +310,8 @@ impl CommitGit<'_> {
     }
 
     /// Stages what the commit takes, in the index `scratch` names or in the checkout's own.
-    /// `true`: files outside the selection stay conflicted in the index, so only the selected
-    /// paths may be committed.
-    pub async fn stage(&self, scratch: Option<&Env>) -> Result<bool, Stop> {
+    /// `Some`: the selected paths and how Git takes them, for `--only` and the index sync.
+    pub async fn stage(&self, scratch: Option<&Env>) -> Result<Option<Pathspecs>, Stop> {
         let config: &[&str] = if scratch.is_some() {
             &SCRATCH_CONFIG
         } else {
@@ -259,9 +324,9 @@ impl CommitGit<'_> {
             let mut run = self.command("GitVcsDriver.commit.addAll", &args);
             run.env = env;
             self.run(run).await?;
-            return Ok(false);
+            return Ok(None);
         }
-        let mut keeps_conflicts = false;
+        let selection = self.pathspecs().await?;
         if scratch.is_some() {
             let mut head = self.command(
                 "GitVcsDriver.prepareCommitContext.head",
@@ -283,27 +348,20 @@ impl CommitGit<'_> {
                 );
                 return Err(self.refused(COMMIT, &detail));
             }
-            let listed = ["diff", "--cached", "--name-only", "--diff-filter=U", "-z"];
-            let args = [&WHOLE_REPOSITORY[..], &listed].concat();
-            let mut run = self.command("GitVcsDriver.commit.unmergedPaths", &args);
-            run.max_output = MAX_OUTPUT;
-            let unmerged = self.run(run).await?.stdout;
-            // Reset drops every conflict stage, so the index stays while other files have one.
-            keeps_conflicts = (unmerged.split('\0'))
-                .any(|file| !file.is_empty() && !self.file_paths.iter().any(|path| path == file));
-            if !keeps_conflicts {
-                self.read("GitVcsDriver.commit.reset", &["reset", "--quiet"])
-                    .await?;
-            }
+            // Only the selection is reset: other staged files and conflicts stay as they were.
+            // Reset first so a deletion already staged still matches `add -A`.
+            let mut reset = self.command("GitVcsDriver.commit.reset", &["reset", "--quiet"]);
+            reset.args.extend(selection.args.iter().cloned());
+            reset.stdin.clone_from(&selection.stdin);
+            self.run(reset).await?;
         }
-        let pathspecs = self.pathspecs().await?;
         let args = [config, &["add", "-A"]].concat();
         let mut run = self.command("GitVcsDriver.commit.addSelected", &args);
-        run.args.extend(pathspecs.args);
-        run.stdin = pathspecs.stdin;
+        run.args.extend(selection.args.iter().cloned());
+        run.stdin.clone_from(&selection.stdin);
         run.env = env;
         self.run(run).await?;
-        Ok(keeps_conflicts)
+        Ok(Some(selection))
     }
 
     /// `add -A` marks unmerged paths resolved, so this refuses while one has conflict markers.
@@ -320,42 +378,39 @@ impl CommitGit<'_> {
             return Ok(());
         }
         const OPERATION: &str = "GitVcsDriver.commit.conflictMarkers";
-        let args = [
-            &WHOLE_REPOSITORY[..],
-            &["diff", "--check", "--no-color", "--"],
-        ]
-        .concat();
-        let mut run = self.command(OPERATION, &args);
-        run.args
-            .extend(unmerged.iter().map(|file| format!(":(top,literal){file}")));
-        run.env.clone_from(env);
-        run.allow_non_zero_exit = true;
-        run.max_output = MAX_OUTPUT;
-        run.append_truncation_marker = true;
-        let check = self.run(run).await?.stdout;
+        // check-attr reads paths from its own directory; unmerged paths start at the root.
+        let toplevel = self
+            .read(OPERATION, &["rev-parse", "--show-toplevel"])
+            .await?;
+        let root = toplevel.strip_suffix('\n').unwrap_or(&toplevel);
+        let mut check_attr = GitRun::new(
+            OPERATION,
+            root,
+            strings(&["check-attr", "-z", "--stdin", "conflict-marker-size"]),
+        );
+        check_attr.env.clone_from(env);
+        let mut input = unmerged.join("\0");
+        input.push('\0');
+        check_attr.stdin = Some(input);
+        check_attr.max_output = usize::MAX;
+        let attributes = self.run(check_attr).await?.stdout;
+        let attributes: Vec<&str> = attributes.split('\0').collect();
         let mut conflicted = Vec::new();
-        let mut empty_tree: Option<String> = None;
-        for file in unmerged {
-            let markers: HashSet<usize> = (check.split('\n'))
-                .filter_map(|report| marker_line(report, file))
-                .collect();
-            if markers.is_empty() {
-                continue;
-            }
-            if empty_tree.is_none() {
-                empty_tree = Some(self.empty_tree().await?);
-            }
-            let tree = empty_tree.as_deref().unwrap_or_default();
-            // --check numbers lines after clean filters; a diff from the empty tree prints that
-            // view. It is read in full so large resolved files can still be committed.
+        for (index, file) in unmerged.iter().enumerate() {
+            // Git merges text under -diff, yet diff --check skips whatever it calls binary. Read the
+            // lines added to "ours" as text, after working-tree-encoding and clean filters. Marker
+            // lines "ours" already holds are content.
             let path = format!(":(top,literal){file}");
             let shown = [
                 "diff",
+                "--ours",
+                "--text",
                 "--no-color",
                 "--no-ext-diff",
                 "--no-textconv",
-                "--text",
-                tree,
+                "--submodule=short",
+                "--unified=0",
+                "--output-indicator-new=~",
                 "--",
                 &path,
             ];
@@ -370,8 +425,9 @@ impl CommitGit<'_> {
                     self.refused(OPERATION, &detail)
                 }
             })?;
-            if is_conflicted(&diff.stdout, &markers) {
-                conflicted.push(file);
+            let attribute = attributes.get(index * 3 + 2).copied().unwrap_or_default();
+            if is_conflicted(&diff.stdout, conflict_marker_size(attribute)) {
+                conflicted.push(*file);
             }
         }
         if conflicted.is_empty() {
@@ -382,15 +438,6 @@ impl CommitGit<'_> {
             conflicted.join(", ")
         );
         Err(self.refused(COMMIT, &detail))
-    }
-
-    /// `readEmptyTreeHash`, over an empty stdin: Git for Windows finds no `NUL` in a subfolder.
-    async fn empty_tree(&self) -> Result<String, Stop> {
-        let args = ["hash-object", "-t", "tree", "--stdin"];
-        let mut run = self.command("GitVcsDriver.review.emptyTree", &args);
-        run.stdin = Some(String::new());
-        let hash = self.run(run).await?.stdout;
-        Ok(js_trim(&hash).to_owned())
     }
 
     /// Whether a merge is under way: like git commit, one resolved to HEAD's tree still records
@@ -460,7 +507,7 @@ impl CommitGit<'_> {
         let mut run = self.command(operation, &args);
         run.env.clone_from(&env);
         self.run(run).await?;
-        self.stage(Some(&env)).await?;
+        let _ = self.stage(Some(&env)).await?;
 
         // cwd can be a subdirectory; diff.relative would hide changes outside it.
         let args = [
@@ -482,22 +529,8 @@ impl CommitGit<'_> {
         }
         let mut patch = String::new();
         if with_patch {
-            let shown = [
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                "--cached",
-                "--patch",
-                "--minimal",
-            ];
-            let args = [&WHOLE_REPOSITORY[..], &shown].concat();
             let operation = "GitVcsDriver.prepareCommitContext.stagedPatch";
-            let mut run = self.command(operation, &args);
-            run.env = env;
-            run.max_output = MAX_PATCH;
-            run.append_truncation_marker = true;
-            let shown = self.run(run).await?;
+            let shown = self.context_patch(operation, &[], &env, MAX_PATCH).await?;
             patch = shown.stdout;
             if shown.stdout_truncated {
                 patch.push_str(TRUNCATED);
@@ -505,6 +538,30 @@ impl CommitGit<'_> {
         }
         Ok(Some(CommitContext { summary, patch }))
     }
+}
+
+fn context_patch_args(algorithm: &str, tail: &[&str]) -> Vec<String> {
+    let mut args = strings(&WHOLE_REPOSITORY);
+    for arg in [
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--cached",
+        "--patch",
+        algorithm,
+    ] {
+        args.push(arg.to_owned());
+    }
+    args.extend(tail.iter().map(|arg| (*arg).to_owned()));
+    args
+}
+
+fn is_git_timeout(stop: &Stop) -> bool {
+    matches!(
+        stop,
+        Stop::Failed(error) if error.error["detail"].as_str() == Some("Git command timed out.")
+    )
 }
 
 #[cfg(test)]
