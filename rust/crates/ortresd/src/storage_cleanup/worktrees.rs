@@ -974,7 +974,21 @@ impl Cleanup {
                 true,
             )
             .await?;
-        let integrated = ancestor.exit_code == Some(0);
+        // A rebase or cherry-pick land rewrites SHAs; patch-equivalent commits still count.
+        let integrated = if ancestor.exit_code == Some(0) {
+            true
+        } else {
+            let range = format!("{base}...{head}");
+            let patches = self
+                .git(
+                    "StorageCleanup.integratedPatches",
+                    worktree_path,
+                    &["rev-list", "--cherry-pick", "--right-only", &range],
+                    true,
+                )
+                .await?;
+            patches.exit_code == Some(0) && js_trim(&patches.stdout).is_empty()
+        };
         if integrated && unchanged_applies {
             return Ok(Ok(Some(if remote.is_none() {
                 "no commits beyond the project branch"
