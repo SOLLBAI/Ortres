@@ -21,11 +21,12 @@ use ortres_store::payload_scalars::format_iso_millis;
 use serde_json::{Map, Value, json};
 use sha2::{Digest as _, Sha256};
 
+use super::cloud_mint_keys::{CLOUD_MINT_KEY_MANIFEST, MintKeySet};
 use super::config::{
     CLOUD_LINKED_USER_ID, CLOUD_MINT_PUBLIC_KEY, RELAY_ISSUER_SECRET, RELAY_URL_SECRET,
 };
 use super::environment_keys::{self, EnvironmentSigningKey, bytes_to_string};
-use super::relay_proof::{Expected, RelayProof, import_relay_public_key, verify_relay_proof};
+use super::relay_proof::{Expected, RelayProof};
 use crate::auth::environment_auth::{
     CreatePairingLinkError, EnvironmentAuth, ServerAuthErrorCause, ServerAuthInternalError,
 };
@@ -184,6 +185,14 @@ struct Spent {
     now_ms: i64,
 }
 
+fn keys_unavailable(request: RelayRequest) -> ConnectRefusal {
+    ConnectRefusal::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "EnvironmentCloudMintKeysUnavailableError",
+        format!("Could not fetch cloud {} signing keys.", request.name()),
+    )
+}
+
 struct Inner {
     secrets: Arc<ServerSecretStore>,
     environment_id: String,
@@ -250,6 +259,7 @@ impl ConnectCredentials {
         request: RelayRequest,
         proof: String,
     ) -> Result<Value, ConnectRefusal> {
+        self.ensure_mint_keys(request, &proof).await?;
         let spent = self
             .blocking(request, move |inner| inner.spend(request, &proof))
             .await??;
@@ -257,6 +267,120 @@ impl ConnectCredentials {
             RelayRequest::Health => self.health(spent).await,
             RelayRequest::Mint => self.mint(spent).await,
         }
+    }
+
+    async fn ensure_mint_keys(
+        &self,
+        request: RelayRequest,
+        proof: &str,
+    ) -> Result<(), ConnectRefusal> {
+        let Some(kid) = super::relay_proof::token_kid(proof) else {
+            return Ok(());
+        };
+        let inner = Arc::clone(&self.inner);
+        let lookup = tokio::task::spawn_blocking(move || {
+            let public_key = inner
+                .secret(CLOUD_MINT_PUBLIC_KEY)
+                .map_err(|error| request.failed(error.tag()))?
+                .ok_or_else(|| {
+                    ConnectRefusal::from(
+                        ServerAuthInternalError::ServerAuthCloudMintPublicKeyMissingError,
+                    )
+                })?;
+            let stored = inner
+                .secrets
+                .get(CLOUD_MINT_KEY_MANIFEST)
+                .map_err(|error| request.failed(error.tag()))?;
+            let Some(set) = MintKeySet::load(&public_key, stored.as_deref()) else {
+                return Ok(None);
+            };
+            if set.has_kid(&kid) {
+                return Ok(None);
+            }
+            let Some(relay_url) = inner
+                .secret(RELAY_URL_SECRET)
+                .map_err(|error| request.failed(error.tag()))?
+            else {
+                return Ok(None);
+            };
+            Ok::<_, ConnectRefusal>(Some((
+                normalize_relay_issuer(&relay_url),
+                set.generation(),
+                public_key,
+            )))
+        })
+        .await
+        .map_err(|_| request.failed("task"))??;
+        let Some((relay_url, generation, pinned)) = lookup else {
+            return Ok(());
+        };
+        let url = format!("{relay_url}/v1/cloud-mint-keys?after={generation}");
+        let client = ortres_provider::outbound_client::client_builder()
+            .timeout(std::time::Duration::from_secs(3))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|_| request.failed("keys"))?;
+        let response = client
+            .get(url)
+            .send()
+            .await
+            .map_err(|_| keys_unavailable(request))?;
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        if !response.status().is_success() {
+            return Err(keys_unavailable(request));
+        }
+        let body = response
+            .bytes()
+            .await
+            .map_err(|_| keys_unavailable(request))?;
+        if body.len() > 1024 * 1024 {
+            return Err(keys_unavailable(request));
+        }
+        let body: Value = serde_json::from_slice(&body).map_err(|_| keys_unavailable(request))?;
+        let manifests: Vec<String> = body
+            .get("manifests")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .take(256)
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        if manifests.is_empty() {
+            return Ok(());
+        }
+        let inner = Arc::clone(&self.inner);
+        tokio::task::spawn_blocking(move || -> Result<(), ConnectRefusal> {
+            let current = inner
+                .secret(CLOUD_MINT_PUBLIC_KEY)
+                .map_err(|error| request.failed(error.tag()))?;
+            if current.as_deref() != Some(pinned.as_str()) {
+                return Ok(());
+            }
+            let stored = inner
+                .secrets
+                .get(CLOUD_MINT_KEY_MANIFEST)
+                .map_err(|error| request.failed(error.tag()))?;
+            let Some(mut set) = MintKeySet::load(&pinned, stored.as_deref()) else {
+                return Ok(());
+            };
+            let mut changed = false;
+            for token in manifests {
+                changed |= set.follow(&token);
+            }
+            if changed && let Some(value) = set.stored_value() {
+                inner
+                    .secrets
+                    .set(CLOUD_MINT_KEY_MANIFEST, &value)
+                    .map_err(|error| request.failed(error.tag()))?;
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|_| request.failed("task"))??;
+        Ok(())
     }
 
     async fn blocking<T: Send + 'static>(
@@ -402,8 +526,14 @@ impl Inner {
             names_client_key: request == RelayRequest::Mint,
             now_seconds: now_ms.div_euclid(1000),
         };
-        let proof = import_relay_public_key(&public_key)
-            .and_then(|key| verify_relay_proof(&key, proof, &expected))
+        let stored_manifest = self
+            .secrets
+            .get(CLOUD_MINT_KEY_MANIFEST)
+            .map_err(unreadable)?;
+        let keys = MintKeySet::load(&public_key, stored_manifest.as_deref())
+            .ok_or_else(|| request.rejected())?;
+        let proof = keys
+            .verify(proof, &expected)
             .ok_or_else(|| request.rejected())?;
         // Both are made whatever the other met, so that a proof refused here is spent as a whole.
         let at = format_iso_millis(now_ms);

@@ -5,6 +5,7 @@
 //! only JavaScript reads as JSON, such as a lone surrogate, is refused too.
 
 use ortres_shared::js_text::js_trim;
+use ring::digest;
 use ring::signature::{ED25519, UnparsedPublicKey};
 use serde_json::{Map, Value};
 use tokio_rustls::rustls::pki_types::SubjectPublicKeyInfoDer;
@@ -25,7 +26,57 @@ const CLOCK_SKEW_SECONDS: i64 = 60;
 /// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
+#[derive(Clone)]
 pub struct RelayPublicKey([u8; 32]);
+
+impl RelayPublicKey {
+    /// RFC 7638 thumbprint: base64url SHA-256 of `{"crv":"Ed25519","kty":"OKP","x":"..."}`.
+    pub fn thumbprint(&self) -> String {
+        let x = base64_url_encode(&self.0);
+        let canonical = format!("{{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"{x}\"}}");
+        base64_url_encode(digest::digest(&digest::SHA256, canonical.as_bytes()).as_ref())
+    }
+}
+
+/// `token`'s header `kid`, when it names a key.
+pub fn token_kid(token: &str) -> Option<String> {
+    let header = token.split('.').next()?;
+    let header = json_segment(header)?;
+    header.get("kid")?.as_str().map(str::to_owned)
+}
+
+/// An Ed25519 JWK (`kty: OKP`, `crv: Ed25519`).
+pub fn import_relay_jwk(jwk: &Value) -> Option<RelayPublicKey> {
+    let object = jwk.as_object()?;
+    if object.get("kty")?.as_str()? != "OKP" || object.get("crv")?.as_str()? != "Ed25519" {
+        return None;
+    }
+    let x = object.get("x")?.as_str()?;
+    let bytes = segment(x)?;
+    <[u8; 32]>::try_from(bytes.as_slice())
+        .ok()
+        .map(RelayPublicKey)
+}
+
+/// A signed key manifest payload, after its signature checked out.
+pub(crate) fn verify_signed_manifest(
+    key: &RelayPublicKey,
+    token: &str,
+    typ: &str,
+) -> Option<Map<String, Value>> {
+    let mut segments = token.split('.');
+    let (header, payload, signature) = (segments.next()?, segments.next()?, segments.next()?);
+    if segments.next().is_some() || !is_accepted_header(&json_segment(header)?, typ) {
+        return None;
+    }
+    UnparsedPublicKey::new(&ED25519, key.0)
+        .verify(
+            format!("{header}.{payload}").as_bytes(),
+            &segment(signature)?,
+        )
+        .ok()?;
+    json_segment(payload)
+}
 
 /// `importRelayPublicKey`: an SPKI PEM, whose newlines may be escaped.
 pub fn import_relay_public_key(pem: &str) -> Option<RelayPublicKey> {
@@ -72,7 +123,13 @@ pub fn verify_relay_proof(
 ) -> Option<RelayProof> {
     let mut segments = token.split('.');
     let (header, payload, signature) = (segments.next()?, segments.next()?, segments.next()?);
-    if segments.next().is_some() || !is_accepted_header(&json_segment(header)?, expected.typ) {
+    let parsed_header = json_segment(header)?;
+    if segments.next().is_some() || !is_accepted_header(&parsed_header, expected.typ) {
+        return None;
+    }
+    if let Some(kid) = parsed_header.get("kid").and_then(Value::as_str)
+        && kid != key.thumbprint()
+    {
         return None;
     }
     UnparsedPublicKey::new(&ED25519, key.0)

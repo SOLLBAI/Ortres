@@ -192,6 +192,7 @@ mod cloud {
     pub mod boot_service;
     pub mod cli_credential;
     pub mod cloud_link;
+    pub mod cloud_mint_keys;
     #[path = "config.rs"]
     pub mod config;
     pub mod connect_credentials;
