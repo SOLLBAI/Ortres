@@ -43,12 +43,15 @@ pub(crate) fn veil(
                     }
                 })
                 .detach();
-                Behind(soft_page(window).and_then(|soft| image_of(&soft, cx)))
+                Behind(soft_page(window).and_then(|soft| image_of(&framed(&soft), cx)))
             });
             held.read(cx).0.clone()
         },
         move |bounds, image, window, _| {
             let page = Bounds::new(Point::default(), window.viewport_size());
+            let page = image
+                .as_ref()
+                .map_or(page, |image| around(page, image.size(0)));
             for part in parts(bounds, left_out) {
                 if let Some(image) = &image {
                     // Without it the shade alone covers the page.
@@ -76,6 +79,35 @@ fn parts(bounds: Bounds<Pixels>, left_out: Size<Pixels>) -> Vec<Bounds<Pixels>> 
     let rest = size(bounds.size.width, bounds.size.height - left_out.height);
     let under = point(bounds.origin.x, bounds.origin.y + left_out.height);
     vec![Bounds::new(bounds.origin, top), Bounds::new(under, rest)]
+}
+
+/// The picture with its edge repeated once around it: the engine fades the outermost pixels out.
+fn framed(soft: &Soft) -> Soft {
+    let (width, height) = (soft.width + 2, soft.height + 2);
+    let mut pixels = Vec::with_capacity(width * height * 3);
+    for row in 0..height {
+        let row = row.saturating_sub(1).min(soft.height - 1);
+        for column in 0..width {
+            let column = column.saturating_sub(1).min(soft.width - 1);
+            let at = (row * soft.width + column) * 3;
+            pixels.extend_from_slice(&soft.pixels[at..at + 3]);
+        }
+    }
+    Soft {
+        width,
+        height,
+        pixels,
+    }
+}
+
+/// Where a framed picture of `image` pixels goes, so that its frame lies outside of `page`.
+fn around(page: Bounds<Pixels>, image: Size<DevicePixels>) -> Bounds<Pixels> {
+    let across = page.size.width / (image.width.0 - 2).max(1) as f32;
+    let down = page.size.height / (image.height.0 - 2).max(1) as f32;
+    Bounds::new(
+        point(page.origin.x - across, page.origin.y - down),
+        size(page.size.width + across * 2., page.size.height + down * 2.),
+    )
 }
 
 /// What `window` shows now, small and blurred.
@@ -255,6 +287,22 @@ mod tests {
             .flat_map(|pixel| pixel[..3].to_vec())
             .collect();
         assert_eq!(colors, soft.pixels);
+    }
+
+    #[test]
+    fn the_frame_repeats_the_edge_and_lies_outside() {
+        let soft = Soft {
+            width: 2,
+            height: 1,
+            pixels: vec![1, 2, 3, 4, 5, 6],
+        };
+        let framed = framed(&soft);
+        assert_eq!((framed.width, framed.height), (4, 3));
+        let row = [1, 2, 3, 1, 2, 3, 4, 5, 6, 4, 5, 6];
+        assert_eq!(framed.pixels, row.repeat(3));
+        let page = Bounds::new(Point::default(), size(px(200.), px(100.)));
+        let wide = Bounds::new(point(px(-100.), px(-100.)), size(px(400.), px(300.)));
+        assert_eq!(around(page, size(DevicePixels(4), DevicePixels(3))), wide);
     }
 
     #[test]
