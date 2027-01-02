@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used)]
+
 use ring::digest;
 use ring::signature::{Ed25519KeyPair, KeyPair as _};
 use serde_json::{Value, json};

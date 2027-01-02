@@ -299,7 +299,8 @@ async fn a_waiting_run_older_than_500_newer_runs_is_still_listed() {
                 )
                 .map(|_| ())
         })
-        .await;
+        .await
+        .unwrap();
     fixture.adjust(1);
     for index in 0..501 {
         let run_id = format!("new-{index}");

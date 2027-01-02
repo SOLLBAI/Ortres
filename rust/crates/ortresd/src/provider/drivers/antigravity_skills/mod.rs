@@ -1569,7 +1569,7 @@ mod tests {
     fn skips_a_symlink_loop_in_a_skills_folder() -> TestResult {
         let input = workspace()?;
         let root = path_join(&input.cwd, &[".agents", "skills"]);
-        let skill_path = write_skill(&path_join(&root, &["review"]), "---\nname: review\n---\n")?;
+        let skill_path = write_skill(path_join(&root, &["review"]), "---\nname: review\n---\n")?;
         fs::create_dir_all(&root)?;
         let loop_a = Path::new(&root).join("loop-a");
         let loop_b = Path::new(&root).join("loop-b");

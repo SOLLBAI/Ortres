@@ -252,86 +252,6 @@ fn turn_item_text(item: &Value) -> Result<Option<String>> {
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn user_input_request_shows_pending_and_answered_questions() {
-        let questions = json!([{
-            "id": "choice",
-            "header": "Choice",
-            "question": "Choose a color",
-            "options": [{ "label": "Blue", "description": "Use blue" }],
-        }]);
-        let pending = json!({ "type": "user_input_request", "questions": questions });
-        assert_eq!(
-            turn_item_text(&pending).unwrap(),
-            Some(json_text(&questions).unwrap())
-        );
-
-        let answered = json!({
-            "type": "user_input_request",
-            "questions": questions,
-            "questionAnswer": {
-                "requestId": "request-1",
-                "answers": { "choice": "blue" },
-                "attachmentsByQuestionId": {
-                    "choice": [{
-                        "type": "file",
-                        "id": "attachment-1",
-                        "name": "notes.txt",
-                        "mimeType": "text/plain",
-                        "sizeBytes": 12,
-                        "source": { "_tag": "pasted-text" },
-                    }],
-                },
-                "questionTextById": { "choice": "Choose a color" },
-            },
-        });
-        let Some(text) = turn_item_text(&answered).unwrap() else {
-            panic!("an answered request has text");
-        };
-        assert!(text.starts_with("{\n  \"answers\":"), "{text}");
-        let shown: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(
-            shown,
-            json!({
-                "answers": { "choice": "blue" },
-                "attachmentsByQuestionId": {
-                    "choice": [{
-                        "type": "file",
-                        "id": "attachment-1",
-                        "name": "notes.txt",
-                        "mimeType": "text/plain",
-                        "sizeBytes": 12,
-                    }],
-                },
-                "questions": questions,
-            })
-        );
-
-        let empty = json!({
-            "type": "user_input_request",
-            "questions": questions,
-            "questionAnswer": {
-                "requestId": "request-2",
-                "answers": { "choice": "red" },
-                "attachmentsByQuestionId": {},
-            },
-        });
-        let text = turn_item_text(&empty).unwrap().unwrap();
-        let shown: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(
-            shown,
-            json!({
-                "answers": { "choice": "red" },
-                "questions": questions,
-            })
-        );
-    }
-}
-
 /// `textPageEnd`, in UTF-16 units: a cut inside a surrogate pair would leave half an emoji on each
 /// page.
 fn text_page_end(text: &[u16], offset: usize, max_chars: usize) -> usize {
@@ -544,4 +464,86 @@ pub(super) fn items_within_budget(
     let start = inputs.len() - items.len();
     items.reverse();
     Ok((items, start))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
+
+    use super::*;
+
+    #[test]
+    fn user_input_request_shows_pending_and_answered_questions() {
+        let questions = json!([{
+            "id": "choice",
+            "header": "Choice",
+            "question": "Choose a color",
+            "options": [{ "label": "Blue", "description": "Use blue" }],
+        }]);
+        let pending = json!({ "type": "user_input_request", "questions": questions });
+        assert_eq!(
+            turn_item_text(&pending).unwrap(),
+            Some(json_text(&questions).unwrap())
+        );
+
+        let answered = json!({
+            "type": "user_input_request",
+            "questions": questions,
+            "questionAnswer": {
+                "requestId": "request-1",
+                "answers": { "choice": "blue" },
+                "attachmentsByQuestionId": {
+                    "choice": [{
+                        "type": "file",
+                        "id": "attachment-1",
+                        "name": "notes.txt",
+                        "mimeType": "text/plain",
+                        "sizeBytes": 12,
+                        "source": { "_tag": "pasted-text" },
+                    }],
+                },
+                "questionTextById": { "choice": "Choose a color" },
+            },
+        });
+        let Some(text) = turn_item_text(&answered).unwrap() else {
+            panic!("an answered request has text");
+        };
+        assert!(text.starts_with("{\n  \"answers\":"), "{text}");
+        let shown: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            shown,
+            json!({
+                "answers": { "choice": "blue" },
+                "attachmentsByQuestionId": {
+                    "choice": [{
+                        "type": "file",
+                        "id": "attachment-1",
+                        "name": "notes.txt",
+                        "mimeType": "text/plain",
+                        "sizeBytes": 12,
+                    }],
+                },
+                "questions": questions,
+            })
+        );
+
+        let empty = json!({
+            "type": "user_input_request",
+            "questions": questions,
+            "questionAnswer": {
+                "requestId": "request-2",
+                "answers": { "choice": "red" },
+                "attachmentsByQuestionId": {},
+            },
+        });
+        let text = turn_item_text(&empty).unwrap().unwrap();
+        let shown: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            shown,
+            json!({
+                "answers": { "choice": "red" },
+                "questions": questions,
+            })
+        );
+    }
 }
