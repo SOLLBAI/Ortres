@@ -498,12 +498,32 @@ pub static SCREENSHOTS: &[ScreenShot] = &[
         build: crate::screens::issues_list,
     },
     ScreenShot {
+        id: "issues.full",
+        build: crate::screens::issues_full,
+    },
+    ScreenShot {
+        id: "issues.beside",
+        build: crate::screens::issues_beside,
+    },
+    ScreenShot {
         id: "issue.detail",
         build: crate::screens::issue_detail,
     },
     ScreenShot {
+        id: "issue.comments",
+        build: crate::screens::issue_comments,
+    },
+    ScreenShot {
         id: "pull-request.summary",
         build: crate::screens::pull_request_summary,
+    },
+    ScreenShot {
+        id: "pull-request.comments",
+        build: crate::screens::pull_request_comments,
+    },
+    ScreenShot {
+        id: "pull-request.no-comments",
+        build: crate::screens::pull_request_no_comments,
     },
     ScreenShot {
         id: "pull-request.guide",

@@ -591,10 +591,52 @@ pub fn issues_list(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView 
         .into()
 }
 
+pub fn issues_full(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|cx| screens::issues::list::IssueList::recorded_full(theme, window, cx))
+        .into()
+}
+
+pub fn issues_beside(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::issues::list::IssueList;
+    let theme = theme.clone();
+    cx.new(|cx| IssueList::recorded_full(theme, window, cx).with_recorded_issue(window, cx))
+        .into()
+}
+
 pub fn issue_detail(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     let theme = theme.clone();
     cx.new(|cx| screens::issues::detail::IssueScreen::recorded(theme, window, cx))
         .into()
+}
+
+pub fn issue_comments(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|cx| {
+        let screen = screens::issues::detail::IssueScreen::recorded(theme, window, cx);
+        screen.show_recorded_comments();
+        screen
+    })
+    .into()
+}
+
+fn pull_request_end(theme: &Theme, cx: &mut App, without: bool) -> AnyView {
+    use screens::pull_requests::detail::{PullRequestScreen, Tab};
+    let theme = theme.clone();
+    cx.new(|_| {
+        let mut screen = PullRequestScreen::recorded(theme, Tab::Summary);
+        screen.show_recorded_comments(without);
+        screen
+    })
+    .into()
+}
+
+pub fn pull_request_comments(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    pull_request_end(theme, cx, false)
+}
+
+pub fn pull_request_no_comments(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {
+    pull_request_end(theme, cx, true)
 }
 
 pub fn pull_request_summary(theme: &Theme, _: &mut Window, cx: &mut App) -> AnyView {

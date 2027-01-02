@@ -157,7 +157,7 @@ fn post(cx: &mut TestAppContext, refuse: Vec<&'static str>, left: &str) {
             screen
                 .composer
                 .update(cx, |text, cx| text.set_value("Thanks", window, cx));
-            screen.post_comment(window, cx);
+            screen.post_comment(None, window, cx);
             // Locked while posting, because success empties it.
             assert!(screen.composer.read(cx).is_disabled());
         })
@@ -286,4 +286,52 @@ fn an_address_without_a_key_names_no_issue() {
         Some(reference())
     );
     assert_eq!(reference_of(&Route::parse("/issues?tracker=github")), None);
+}
+
+#[gpui_kit::test]
+fn closing_with_a_comment_posts_it_first(cx: &mut TestAppContext) {
+    let (_runtime, server, window) = open(cx, Vec::new());
+    window
+        .update(cx, |screen, window, cx| {
+            let detail = screen.detail.value.clone().unwrap();
+            assert_eq!(screen.rows.rows.last(), Some(&Row::Write));
+            let access = detail.access(true);
+            let state = detail.other_end(&access).unwrap().name.clone();
+            assert_eq!(state, "Closed");
+            screen
+                .composer
+                .update(cx, |text, cx| text.set_value("Done", window, cx));
+            screen.post_comment(Some(state), window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(sent(&server, "issues.comment")["body"], "Done");
+    assert_eq!(sent(&server, "issues.setState")["state"], "Closed");
+    let calls = server.calls.lock().unwrap();
+    let at = |method: &str| calls.iter().position(|(it, _)| it == method);
+    assert!(at("issues.comment") < at("issues.setState"));
+}
+
+#[test]
+fn a_closed_issue_opens_again() {
+    let mut closed = detail();
+    closed.state.category = "closed".to_owned();
+    closed.state.name = "Closed".to_owned();
+    let access = closed.access(true);
+    assert_eq!(closed.other_end(&access).unwrap().name, "Open");
+}
+
+#[gpui_kit::test]
+fn an_issue_nobody_answered_has_only_the_box(cx: &mut TestAppContext) {
+    let (_runtime, _server, window) = open(cx, Vec::new());
+    window
+        .update(cx, |screen, _, _| {
+            screen.comments.clear();
+            screen.cursor = None;
+            screen.detail.value.as_mut().unwrap().events.clear();
+            screen.rebuild();
+            assert!(!screen.rows.rows.contains(&Row::ActivityHead));
+            assert_eq!(screen.rows.rows.last(), Some(&Row::Write));
+        })
+        .unwrap();
 }

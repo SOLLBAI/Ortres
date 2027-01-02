@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use super::model::IssueRef;
 use crate::live::{self, Live};
 use crate::screens::pull_requests::comment::editor::{EditorEvent, EditorStart, MarkdownEditor};
+use crate::screens::pull_requests::comment::form::CommentForm;
 use crate::screens::pull_requests::comment::reactions::PendingReaction;
 use crate::screens::pull_requests::comment::textarea::{
     MarkdownTextarea, TextStart, TextareaChange,
@@ -71,14 +72,20 @@ enum Row {
     LinkedPullRequests,
     ActivityHead,
     Older,
-    Nothing,
     Item(Item),
+    /// Where a comment is written.
+    Write,
 }
 
 struct Editor {
     view: Entity<MarkdownEditor>,
     _events: Subscription,
 }
+
+/// The tracker took a change, so a list that shows the issue is out of date.
+pub struct Written;
+
+impl EventEmitter<Written> for IssueScreen {}
 
 pub struct IssueScreen {
     theme: Theme,
@@ -102,7 +109,8 @@ pub struct IssueScreen {
     reactions: Vec<PendingReaction>,
     composer: Entity<MarkdownTextarea>,
     comment_key: String,
-    _composing: Subscription,
+    form: Entity<CommentForm>,
+    _composing: [Subscription; 2],
     posting: bool,
     rows: TabList<Row>,
     toasts: ToastManager,
@@ -127,20 +135,24 @@ impl IssueScreen {
         let text_theme = theme.clone();
         let composer =
             cx.new(|cx| MarkdownTextarea::new(text_theme, "issue-comment", start, window, cx));
-        composer.update(cx, |text, cx| text.fit_lines(cx));
-        let composing = cx.subscribe_in(
+        let text = composer.clone();
+        let form = cx.new(|cx| CommentForm::new("issue-comment-form", text, String::new(), cx));
+        let typing = cx.subscribe_in(
             &composer,
             window,
             |this, _, event, window, cx| match event {
-                TextareaChange::Submit => this.post_comment(window, cx),
+                TextareaChange::Submit => this.post_comment(None, window, cx),
                 TextareaChange::Edited => {
-                    this.composer.update(cx, |text, cx| text.fit_lines(cx));
+                    if this.composer.update(cx, |text, cx| text.fit_lines(cx)) {
+                        this.rows.show_last();
+                    }
                     let text = this.composer.read(cx).value(cx);
                     this.keep_comment(&text, cx);
                     cx.notify();
                 }
             },
         );
+        let composing = [typing, cx.observe(&form, |this, _, cx| this.changed(cx))];
         let comment_key = match &reference {
             Some(reference) => json!([
                 "issue",
@@ -173,6 +185,7 @@ impl IssueScreen {
             candidates: Loaded::default(),
             reactions: Vec::new(),
             composer,
+            form,
             comment_key,
             _composing: composing,
             posting: false,
@@ -240,6 +253,11 @@ impl IssueScreen {
         screen
     }
 
+    /// The recorded issue where its comments end.
+    pub fn show_recorded_comments(&self) {
+        self.rows.state.scroll_to_end();
+    }
+
     fn follow(&mut self, cx: &mut Context<Self>) {
         let Some(live) = Live::get(cx) else {
             return;
@@ -290,7 +308,7 @@ impl IssueScreen {
     }
 
     /// Forgets the older pages too, as the web page's refresh does.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.connected && !self.detail.pending {
             self.comments.clear();
             self.load(cx);
@@ -316,16 +334,19 @@ impl IssueScreen {
         if !detail.linked_pull_requests.is_empty() {
             rows.push(Row::LinkedPullRequests);
         }
-        rows.push(Row::ActivityHead);
+        let items = timeline(&self.comments, &detail.events);
+        // Nobody wants a heading over nothing.
+        if self.cursor.is_some() || !items.is_empty() {
+            rows.push(Row::ActivityHead);
+        }
         if !self.folded.contains("activity") {
             if self.cursor.is_some() {
                 rows.push(Row::Older);
             }
-            let items = timeline(&self.comments, &detail.events);
-            if items.is_empty() {
-                rows.push(Row::Nothing);
-            }
             rows.extend(items.into_iter().map(Row::Item));
+        }
+        if detail.capabilities.comment {
+            rows.push(Row::Write);
         }
         self.rows.sync(rows);
     }
@@ -395,6 +416,7 @@ impl IssueScreen {
             done(this, result.is_ok(), cx);
             if result.is_ok() {
                 this.load(cx);
+                cx.emit(Written);
             }
             this.changed(cx);
         });
@@ -504,7 +526,8 @@ impl IssueScreen {
         self.changed(cx);
     }
 
-    fn post_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Posts what is written, and then moves the issue to `then`.
+    fn post_comment(&mut self, then: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(detail) = &self.detail.value else {
             return;
         };
@@ -529,16 +552,21 @@ impl IssueScreen {
                 if !posted {
                     return;
                 }
-                let composer = this.composer.clone();
                 this.keep_comment("", cx);
+                if let Some(state) = then {
+                    this.move_to(state, cx);
+                }
+                let (composer, form) = (this.composer.clone(), this.form.clone());
                 // Clearing the field needs the window, which is free once this update is over.
-                cx.spawn(async move |_, cx| {
+                cx.spawn(async move |this, cx| {
                     let _ = handle.update(cx, |_, window, cx| {
                         composer.update(cx, |text, cx| {
                             text.set_value("", window, cx);
                             text.fit_lines(cx);
                         });
+                        form.update(cx, |form, cx| form.write(cx));
                     });
+                    let _ = this.update(cx, |this, cx| this.changed(cx));
                 })
                 .detach();
             },

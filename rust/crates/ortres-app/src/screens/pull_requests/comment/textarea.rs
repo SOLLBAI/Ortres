@@ -48,6 +48,7 @@ pub struct MarkdownTextarea {
     active: usize,
     height: Pixels,
     disabled: bool,
+    plain: bool,
     search: Option<Task<()>>,
     _changes: Subscription,
 }
@@ -102,6 +103,7 @@ impl MarkdownTextarea {
             active: 0,
             height: px(120.),
             disabled: false,
+            plain: false,
             search: None,
             _changes: changes,
         }
@@ -146,14 +148,24 @@ impl MarkdownTextarea {
         self.state.update(cx, |state, cx| state.focus(window, cx));
     }
 
-    /// Escape and the arrows belong to the list of suggestions while it is open.
-    /// As tall as its lines, from two to twelve of them (`min-h-[2lh] max-h-64`).
-    pub fn fit_lines(&mut self, cx: &mut Context<Self>) {
-        let lines = self.value(cx).split('\n').count().clamp(2, 12);
-        self.height = px(20. * lines as f32 + 16.);
-        cx.notify();
+    /// Without its own frame, inside something that has one.
+    pub fn set_plain(&mut self) {
+        self.plain = true;
     }
 
+    /// As tall as its lines, from four to twelve of them; says whether that changed.
+    pub fn fit_lines(&mut self, cx: &mut Context<Self>) -> bool {
+        let lines = self.value(cx).split('\n').count().clamp(4, 12);
+        let height = px(20. * lines as f32 + 16.);
+        let changed = self.height != height;
+        if changed {
+            self.height = height;
+            cx.notify();
+        }
+        changed
+    }
+
+    /// Escape and the arrows belong to the list of suggestions while it is open.
     pub fn is_completing(&self) -> bool {
         self.trigger
             .as_ref()
@@ -394,6 +406,7 @@ impl Render for MarkdownTextarea {
                 TextareaField::new(self.id.clone(), self.state.clone())
                     .height(self.height)
                     .disabled(self.disabled)
+                    .plain(self.plain)
                     .aria_label(self.label.clone()),
             )
             .when(open, |area| {
