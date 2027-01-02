@@ -298,6 +298,29 @@ async fn takes_the_record_back_from_the_relay() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn unlink_hints_keep_the_base_dir() {
+    let machine = Machine::new().await;
+    let mut answers = signs_in();
+    answers.push(Some((500, json!({ "nothing": true }))));
+    let (outside, _) = outside(answers, Tool::Installed);
+    told(&machine, &outside, &["connect", "link"], None)
+        .await
+        .0
+        .unwrap();
+    let base = machine.home.base_dir.to_string_lossy().into_owned();
+    let args = ["connect", "unlink", "--base-dir", &base];
+    let (result, said) = told(&machine, &outside, &args, None).await;
+    assert_eq!(result, Ok(()));
+    let unlink =
+        super::super::service::command(&invocation(&args), &machine.host, "connect unlink", &[]);
+    assert!(unlink.contains("--base-dir"));
+    assert!(said.contains(&format!("Run `{unlink}` again")), "{said}");
+    let login =
+        super::super::service::command(&invocation(&args), &machine.host, "connect login", &[]);
+    assert!(said.contains(&format!("run `{login}` and retry")), "{said}");
+}
+
 #[tokio::test]
 async fn asks_the_server_that_runs() {
     let reachable = r#"{"status":"reachable","checkedAt":"2026-01-01T00:00:00.000Z","readyConnections":4,"protocol":"quic"}"#;

@@ -62,6 +62,7 @@ impl Machine {
             cgroups: path.join("cgroup"),
             processes: path.join("proc"),
             system_unit_dir: with_slashes(&path.join("system")),
+            restart_command: "t3 service restart".to_owned(),
         };
         Self { folder, protector }
     }
@@ -171,6 +172,45 @@ async fn lowers_no_score_before_the_default_of_the_manager_is_in_place() {
     protector.remove(&plan).await.unwrap();
     assert_eq!(present(&plan), (false, 0));
     assert_eq!(*seen.lock().unwrap(), vec![(true, 0); 4]);
+}
+
+#[tokio::test]
+async fn protect_and_undo_name_the_restart_hint_for_the_same_home() {
+    let machine = Machine::new(DEBIAN, Box::new(|_| Ok(Some(0))));
+    let unit_path = machine.unit_path();
+    let protector = machine
+        .protector
+        .with_restart("t3 service restart --base-dir /tmp/other".to_owned());
+    let mut said = Vec::new();
+    let mut say = |line: &str| said.push(line.to_owned());
+    let mut confirm = |_: &str| Ok(true);
+    protector
+        .protect(1000, &unit_path, false, &mut say, &mut confirm)
+        .await
+        .unwrap();
+    assert!(
+        said.last()
+            .unwrap()
+            .contains("`t3 service restart --base-dir /tmp/other`"),
+        "{said:?}"
+    );
+    said.clear();
+    protector
+        .protect(1000, &unit_path, true, &mut say, &mut confirm)
+        .await
+        .unwrap();
+    assert!(
+        said.last()
+            .unwrap()
+            .contains("`t3 service restart --base-dir /tmp/other`"),
+        "{said:?}"
+    );
+    assert!(
+        said.last()
+            .unwrap()
+            .contains("Undo with `t3 service protect --undo`"),
+        "{said:?}"
+    );
 }
 
 #[tokio::test]

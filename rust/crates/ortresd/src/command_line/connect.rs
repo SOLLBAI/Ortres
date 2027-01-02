@@ -230,6 +230,12 @@ pub struct LinkOptions {
     pub installs_quietly: bool,
 }
 
+/// Commands named by the disconnect output, for this run's home.
+pub struct DisconnectHints {
+    pub unlink: String,
+    pub login: String,
+}
+
 /// Ortres Connect of one home.
 pub struct Connect<'a> {
     home: &'a Home,
@@ -463,14 +469,14 @@ impl<'a> Connect<'a> {
     }
 
     /// `unlinkRelayEnvironment`.
-    async fn unlink_relay(&self) -> Result<RelayUnlink, String> {
+    async fn unlink_relay(&self, login: &str) -> Result<RelayUnlink, String> {
         let token = match self.credential.existing().await {
             Ok(Some(token)) => token,
             Ok(None) => return Ok(RelayUnlink::NotSignedIn),
             Err(CliCredentialError::RequiresLogin) => {
-                return Err(
-                    "The sign-in expired. Run `t3 connect login` to authorize again.".to_owned(),
-                );
+                return Err(format!(
+                    "The sign-in expired. Run `{login}` to authorize again."
+                ));
             }
             Err(CliCredentialError::Failed(why)) => {
                 return Err(format!("The stored sign-in cannot be used: {why}."));
@@ -507,12 +513,13 @@ impl<'a> Connect<'a> {
     pub async fn disconnect(
         &self,
         signs_out: bool,
+        hints: &DisconnectHints,
         terminal: &mut Terminal,
     ) -> Result<LiveUnlink, Failure> {
         let removed = self.link.remove(CLOUD_CLI_DESIRED_LINK_SECRET);
         removed.map_err(not_stored)?;
         let live = self.unlink_server().await;
-        let relay = self.unlink_relay().await;
+        let relay = self.unlink_relay(&hints.login).await;
         self.link
             .clear()
             .map_err(|_| Failure("Could not remove environment relay configuration.".to_owned()))?;
@@ -536,13 +543,21 @@ impl<'a> Connect<'a> {
         match relay {
             Err(why) => {
                 let text = if signs_out {
-                    "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally."
+                    "Could not revoke the relay-side environment record before signing out.\nThe stored CLI authorization was still removed locally.".to_owned()
                 } else {
-                    "Could not revoke the relay-side environment record yet.\nRun `t3 connect unlink` again when the relay is reachable, or deregister it from the Ortres Connect page of your T3 account."
+                    format!(
+                        "Could not revoke the relay-side environment record yet.\nRun `{}` again when the relay is reachable, or deregister it from the Ortres Connect page of your T3 account.",
+                        hints.unlink
+                    )
                 };
                 terminal.warn(&format!("{text}\nReason: {why}"));
             }
-            Ok(RelayUnlink::NotSignedIn) => terminal.warn("The relay-side environment record was not revoked.\nDeregister it from the Ortres Connect page of your T3 account, or run `t3 connect login` and retry."),
+            Ok(RelayUnlink::NotSignedIn) => {
+                terminal.warn(&format!(
+                    "The relay-side environment record was not revoked.\nDeregister it from the Ortres Connect page of your T3 account, or run `{}` and retry.",
+                    hints.login
+                ));
+            }
             Ok(RelayUnlink::Revoked) => {
                 terminal.say("Revoked the relay-side environment record.");
             }
@@ -820,7 +835,13 @@ async fn answer(
             }
         }
         [_, name] => {
-            connect.disconnect(name == "logout", terminal).await?;
+            let hints = DisconnectHints {
+                unlink: command("connect unlink"),
+                login: command("connect login"),
+            };
+            connect
+                .disconnect(name == "logout", &hints, terminal)
+                .await?;
         }
         _ => {}
     }

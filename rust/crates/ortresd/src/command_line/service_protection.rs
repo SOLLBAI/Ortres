@@ -10,7 +10,7 @@ use ortres_shared::host_process;
 use super::Failure;
 use super::home::{Home, Host};
 use super::parse::Invocation;
-use super::service::Machine;
+use super::service::{Machine, command};
 use crate::cloud::boot_service::BOOT_SERVICE_UNIT_FILE;
 use crate::cloud::boot_service::takeover::System;
 use crate::cloud::user_manager_oom::RESTORE_OOMD_WATCH_SCRIPT;
@@ -309,6 +309,7 @@ pub struct Protector {
     cgroups: PathBuf,
     processes: PathBuf,
     system_unit_dir: String,
+    restart_command: String,
 }
 
 impl Protector {
@@ -319,7 +320,14 @@ impl Protector {
             cgroups: PathBuf::from("/sys/fs/cgroup"),
             processes: PathBuf::from("/proc"),
             system_unit_dir: SYSTEM_UNIT_DIR.to_owned(),
+            restart_command: "t3 service restart".to_owned(),
         }
+    }
+
+    /// The command the protect and undo messages name, for the home this run manages.
+    pub fn with_restart(mut self, restart: String) -> Self {
+        self.restart_command = restart;
+        self
     }
 
     async fn run(&self, step: &str, command: &str, args: &[&str]) -> Result<String, Failure> {
@@ -473,9 +481,10 @@ impl Protector {
             return Ok(());
         }
         self.remove(&installed).await?;
-        say(
-            "Removed Ortres service protection. The server's OOM score returns to normal after `t3 service restart`.",
-        );
+        say(&format!(
+            "Removed Ortres service protection. The server's OOM score returns to normal after `{}`.",
+            self.restart_command
+        ));
         Ok(())
     }
 
@@ -529,10 +538,16 @@ impl Protector {
             return Ok(());
         }
         self.apply(&plan).await?;
-        say(if has_memory_controller {
-            "Protected Ortres. Memory protection applies now; the server takes its OOM score after `t3 service restart`. Undo with `t3 service protect --undo`."
+        say(&if has_memory_controller {
+            format!(
+                "Protected Ortres. Memory protection applies now; the server takes its OOM score after `{}`. Undo with `t3 service protect --undo`.",
+                self.restart_command
+            )
         } else {
-            "Protected Ortres's OOM score; the server takes it after `t3 service restart`. Memory protection applies once the kernel's memory controller is enabled. Undo with `t3 service protect --undo`."
+            format!(
+                "Protected Ortres's OOM score; the server takes it after `{}`. Memory protection applies once the kernel's memory controller is enabled. Undo with `t3 service protect --undo`.",
+                self.restart_command
+            )
         });
         Ok(())
     }
@@ -578,14 +593,23 @@ pub async fn run(invocation: &Invocation, host: &Host) -> Result<(), Failure> {
     let uid = host_process::user_id();
     let refusal = refusal(host_process::platform(), uid);
     let (None, Some(uid)) = (refusal, uid) else {
-        println!("{}", refusal.unwrap_or(UNSUPPORTED));
+        let text = if refusal == Some(NOT_AS_ROOT) {
+            format!(
+                "Run `{}` as the user that runs Ortres, without sudo. It asks for sudo when it needs root.",
+                command(invocation, host, "service protect", &[])
+            )
+        } else {
+            refusal.unwrap_or(UNSUPPORTED).to_owned()
+        };
+        println!("{text}");
         return Ok(());
     };
     let home = Home::find(host, invocation.flag("base-dir"))?;
     let machine = Machine::of_process(&home).await;
     let unit_path = machine.status().await?.unit_path;
     let says_yes = invocation.is_on("yes");
-    let protector = Protector::new(Arc::clone(&machine.system));
+    let restart = command(invocation, host, "service restart", &[]);
+    let protector = Protector::new(Arc::clone(&machine.system)).with_restart(restart);
     let mut say = |line: &str| println!("{line}");
     let mut confirm = |question: &str| {
         if says_yes {
