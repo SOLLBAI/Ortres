@@ -112,7 +112,7 @@ fn names_the_address_that_other_devices_reach() {
     assert_eq!(host(None, false), "127.0.0.1");
     assert_eq!(host(Some("[::1]"), false), "::1");
     assert_eq!(host(Some("10.0.0.7"), true), "10.0.0.7");
-    assert_eq!(host(Some("0.0.0.0"), false), "100.64.0.1");
+    assert_eq!(host(Some("0.0.0.0"), false), "192.168.1.5");
     assert_eq!(host(Some("0.0.0.0"), true), "192.168.1.5");
 
     let only_six = interfaces(&[("lo", "::1", ""), ("eth0", "2001:db8::5", "")]);

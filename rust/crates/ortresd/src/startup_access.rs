@@ -9,11 +9,31 @@ use ortres_shared::remote::{build_pairing_app_link, set_pairing_token_on_url};
 use reqwest::Url;
 
 use crate::direct_endpoints::{
-    NetworkInterfacesMap, is_loopback_host, is_virtual_interface, is_windows_host_adapter_mac,
+    NetworkInterfaceInfo, NetworkInterfacesMap, is_loopback_host, is_virtual_interface,
+    is_windows_host_adapter_mac,
 };
 use crate::net::is_private_network_address;
 
 const QR_MARGIN: i32 = 2;
+
+fn is_link_local_address(address: &str) -> bool {
+    let plain = address
+        .strip_prefix('[')
+        .and_then(|address| address.strip_suffix(']'))
+        .unwrap_or(address);
+    match plain.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(address)) => address.is_link_local(),
+        Ok(std::net::IpAddr::V6(address)) => address.segments()[0] & 0xffc0 == 0xfe80,
+        Err(_) => false,
+    }
+}
+
+fn is_tunnel_interface(name: &str) -> bool {
+    let lowered = name.to_ascii_lowercase();
+    ["tun", "utun", "wg", "ppp", "tap", "ipsec", "vpn"]
+        .iter()
+        .any(|prefix| lowered.starts_with(prefix))
+}
 
 /// `resolveHeadlessConnectionHost`: the address that other devices reach this server at.
 pub fn resolve_headless_connection_host(
@@ -38,11 +58,11 @@ pub fn resolve_headless_connection_host(
     if !is_wildcard_host(Some(host)) {
         return plain(host);
     }
-    let entries: Vec<_> = interfaces
+    let entries: Vec<(&str, &NetworkInterfaceInfo)> = interfaces
         .iter()
         .filter(|(name, _)| !(is_private_only && is_virtual_interface(name, platform)))
-        .flat_map(|(_, entries)| entries)
-        .filter(|entry| !entry.internal)
+        .flat_map(|(name, entries)| entries.iter().map(move |entry| (name.as_str(), entry)))
+        .filter(|(_, entry)| !entry.internal)
         .collect();
     let reaches_devices = |address: &str, mac: &str| {
         let is_private = address.parse().is_ok_and(is_private_network_address);
@@ -50,21 +70,64 @@ pub fn resolve_headless_connection_host(
     };
     let ipv4: Vec<_> = entries
         .iter()
-        .filter(|entry| entry.family == "IPv4")
-        .filter(|entry| !is_private_only || reaches_devices(&entry.address, &entry.mac))
+        .filter(|(_, entry)| entry.family == "IPv4")
+        .filter(|(_, entry)| !is_private_only || reaches_devices(&entry.address, &entry.mac))
+        .copied()
         .collect();
-    // A tailnet address reaches fewer devices than the one of the local network.
-    let nearest = ipv4
+    // A listener on an IPv4 wildcard cannot serve an IPv6 address. Link-local addresses do not
+    // route off the link, and virtual or tunnel interfaces usually reach fewer devices than the
+    // machine's own NIC; both are kept as a last resort rather than dropping to loopback.
+    let routable_ipv4: Vec<_> = ipv4
         .iter()
-        .find(|entry| is_private_only && !is_shared_address_space_host(&entry.address));
-    if let Some(entry) = nearest.or_else(|| ipv4.first()) {
+        .filter(|entry| !is_link_local_address(&entry.1.address))
+        .copied()
+        .collect();
+    let external_ipv4 = if routable_ipv4.is_empty() {
+        &ipv4
+    } else {
+        &routable_ipv4
+    };
+    let nearest = external_ipv4
+        .iter()
+        .enumerate()
+        .min_by_key(|(index, (name, entry))| {
+            let virtual_interface =
+                is_virtual_interface(name, platform) || is_tunnel_interface(name);
+            let shared = is_shared_address_space_host(&entry.address);
+            let private = entry.address.parse().is_ok_and(is_private_network_address);
+            let rank = if virtual_interface {
+                3
+            } else if shared {
+                2
+            } else if private {
+                0
+            } else {
+                1
+            };
+            (rank, shared, *index)
+        });
+    if let Some((_, (_, entry))) = nearest {
         return entry.address.clone();
     }
     if is_private_only {
         return loopback();
     }
-    let ipv6 = entries.iter().find(|entry| entry.family == "IPv6");
-    ipv6.map_or_else(loopback, |entry| plain(&entry.address))
+    let ipv6: Vec<_> = entries
+        .iter()
+        .filter(|(_, entry)| entry.family == "IPv6")
+        .copied()
+        .collect();
+    let nearest_ipv6 = ipv6
+        .iter()
+        .enumerate()
+        .min_by_key(|(index, (name, entry))| {
+            (
+                is_link_local_address(&entry.address),
+                is_virtual_interface(name, platform) || is_tunnel_interface(name),
+                *index,
+            )
+        });
+    nearest_ipv6.map_or_else(loopback, |(_, (_, entry))| plain(&entry.address))
 }
 
 /// `resolveHeadlessConnectionString`.
@@ -167,6 +230,68 @@ mod tests {
                 (name.clone(), entries)
             })
             .collect()
+    }
+
+    fn listed(entries: &[(&str, &str)]) -> NetworkInterfacesMap {
+        let mut interfaces = NetworkInterfacesMap::default();
+        for (name, address) in entries {
+            interfaces
+                .entry((*name).to_owned())
+                .or_default()
+                .push(NetworkInterfaceInfo {
+                    address: (*address).to_owned(),
+                    netmask: String::new(),
+                    family: if address.contains(':') {
+                        "IPv6"
+                    } else {
+                        "IPv4"
+                    }
+                    .to_owned(),
+                    mac: "3c:22:fb:12:34:56".to_owned(),
+                    internal: false,
+                    cidr: None,
+                    scopeid: None,
+                });
+        }
+        interfaces
+    }
+
+    #[test]
+    fn prefers_routable_physical_addresses_over_link_local_and_tunnels() {
+        let host = |interfaces: NetworkInterfacesMap| {
+            resolve_headless_connection_host(Some("0.0.0.0"), &interfaces, false, "linux")
+        };
+        assert_eq!(
+            host(listed(&[
+                ("link", "169.254.83.10"),
+                ("Wi-Fi", "192.168.1.5"),
+            ])),
+            "192.168.1.5"
+        );
+        assert_eq!(
+            host(listed(&[("utun3", "10.8.0.5"), ("Wi-Fi", "192.168.1.5"),])),
+            "192.168.1.5"
+        );
+        assert_eq!(
+            host(listed(&[("tailscale0", "100.101.102.103")])),
+            "100.101.102.103"
+        );
+        assert_eq!(
+            resolve_headless_connection_host(
+                Some("::"),
+                &listed(&[("eth0", "fe80::1c2:3ff:fe04:506"), ("eth0", "2001:db8::5"),]),
+                false,
+                "linux",
+            ),
+            "2001:db8::5"
+        );
+        assert_eq!(
+            host(listed(&[
+                ("eth0", "169.254.83.10"),
+                ("eth0", "2001:db8::5"),
+            ])),
+            "169.254.83.10"
+        );
     }
 
     #[test]
