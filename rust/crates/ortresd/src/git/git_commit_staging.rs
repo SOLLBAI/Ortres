@@ -148,6 +148,15 @@ impl CommitGit<'_> {
         GitRun::new(operation, self.cwd, strings(args))
     }
 
+    pub async fn config(&self, key: &str) -> Result<Option<String>, Stop> {
+        let mut run = self.command("GitVcsDriver.commit.config", &["config", "--get", key]);
+        run.allow_non_zero_exit = true;
+        let result = self.run(run).await?;
+        Ok((result.exit_code == Some(0))
+            .then(|| result.stdout.trim().to_owned())
+            .filter(|value| !value.is_empty()))
+    }
+
     /// Runs Git unless the caller left. A run that began is not cut off.
     pub async fn run(&self, run: GitRun<'_>) -> Result<GitResult, Stop> {
         self.progress.still_wanted()?;

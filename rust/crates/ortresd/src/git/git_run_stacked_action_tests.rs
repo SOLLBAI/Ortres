@@ -14,6 +14,13 @@ fn with(mut payload: Value, key: &str, value: Value) -> Value {
 }
 
 #[test]
+fn a_body_keeps_the_indentation_of_its_first_line() {
+    let message = super::Message::read("Subject\n\n    four spaces\nbody");
+    assert_eq!(message.subject, "Subject");
+    assert_eq!(message.body, "    four spaces\nbody");
+}
+
+#[test]
 fn says_why_the_checkout_was_not_given() {
     let told =
         |detail: &str| Failure::Fail(StepError::manager("runStackedAction", "/a", detail).error);

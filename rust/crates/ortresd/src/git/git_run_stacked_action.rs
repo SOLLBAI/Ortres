@@ -130,6 +130,19 @@ struct Message {
     body: String,
 }
 
+fn trim_blank_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let start = lines
+        .iter()
+        .position(|line| !line.trim().is_empty())
+        .unwrap_or(lines.len());
+    let end = lines
+        .iter()
+        .rposition(|line| !line.trim().is_empty())
+        .map_or(start, |index| index + 1);
+    lines[start..end].join("\n")
+}
+
 impl Message {
     /// `parseCustomCommitMessage`.
     fn read(text: &str) -> Self {
@@ -137,7 +150,7 @@ impl Message {
         let (subject, body) = text.split_once('\n').unwrap_or((&text, ""));
         Self {
             subject: js_trim(subject).to_owned(),
-            body: js_trim(body).to_owned(),
+            body: trim_blank_lines(body),
         }
     }
 }
@@ -1048,10 +1061,27 @@ impl Action {
     ) -> Result<(), Stop> {
         self.progress.still_wanted()?;
         let cwd = self.input.cwd.clone();
-        let mut args = strings(&["commit", "-m", &message.subject]);
-        let body = js_trim(&message.body);
+        let body = trim_blank_lines(&message.body);
+        let git_for_config = self.commit_git();
+        let prefix = git_for_config
+            .config("core.commentChar")
+            .await?
+            .filter(|prefix| !prefix.eq_ignore_ascii_case("auto"))
+            .unwrap_or_else(|| "#".to_owned());
+        let strips_message_line = git_for_config.config("commit.cleanup").await?.as_deref()
+            == Some("strip")
+            && message
+                .subject
+                .split('\n')
+                .chain(body.split('\n'))
+                .any(|line| line.starts_with(&prefix));
+        let mut args = strings(&["commit"]);
+        if strips_message_line {
+            args.push("--cleanup=whitespace".to_owned());
+        }
+        args.extend(strings(&["-m", &message.subject]));
         if !body.is_empty() {
-            args.extend(strings(&["-m", body]));
+            args.extend(strings(&["-m", &body]));
         }
         if let Some(only) = only {
             args.push("--only".to_owned());
