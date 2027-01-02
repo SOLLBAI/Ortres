@@ -869,6 +869,15 @@ export function isUsageLimitsCommand(prompt: string): boolean {
   return prompt.trim().toLowerCase() === "/usage-limits";
 }
 
+/** A failed hub source covers every driver since its accounts cannot be read; an HTTP source does not. */
+function failedHubSource(source: UsageLimitSourceSnapshot): boolean {
+  return (
+    source.kind !== "http" &&
+    source.error !== undefined &&
+    source.accounts.length === 0
+  );
+}
+
 export function hasProviderUsageLimits(
   driver: ServerProvider["driver"],
   providers: readonly ServerProvider[],
@@ -879,7 +888,7 @@ export function hasProviderUsageLimits(
     sources.some(
       (source) =>
         source.accounts.some((account) => account.driver === driver) ||
-        (source.error !== undefined && source.accounts.length === 0),
+        failedHubSource(source),
     )
   );
 }
@@ -891,7 +900,7 @@ export function sameUsageLimitCommandCoverage(
   const coverage = (sources: UsageLimitSourceSnapshots) =>
     new Set(
       sources.flatMap((source) =>
-        source.error !== undefined && source.accounts.length === 0
+        failedHubSource(source)
           ? ["*"]
           : source.accounts.map((account) => String(account.driver)),
       ),
@@ -929,9 +938,7 @@ export function withUsageLimitsCommands(
     ...providersWithLimits(providers).map((provider) => provider.driver),
     ...sources.flatMap((source) => source.accounts.map((account) => account.driver)),
   ]);
-  const unreadableSource = sources.some(
-    (source) => source.error !== undefined && source.accounts.length === 0,
-  );
+  const unreadableSource = sources.some(failedHubSource);
   return providers.map((provider) =>
     unreadableSource || supportedDrivers.has(provider.driver)
       ? withUsageLimitsCommand(provider)
