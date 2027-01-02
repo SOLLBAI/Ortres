@@ -17,7 +17,7 @@ use super::{
     AgentProfileUpdateInput, StoredAgentProfile, decode_profile_fields, is_agent_profile_id, layer,
     to_wire_agent_profile, trimmed,
 };
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::watch_directory_replacements::AbortOnDrop;
 
@@ -104,7 +104,7 @@ fn failure(error: AgentProfileError) -> Failure {
     // Its `cause` is a Node error; Node repeats what failed and words it, unless that would write
     // a second time.
     if error.reason == AgentProfileErrorReason::Unavailable && !error.written {
-        return hand_back_because(HandBack::Io);
+        return hand_back_because(Deferred::Io);
     }
     let mut encoded = json!({ "_tag": "AgentProfileError", "reason": error.reason });
     if let Some(profile_id) = error.profile_id {
@@ -121,7 +121,7 @@ pub async fn answer(
     payload: &Value,
     instructions_visible: bool,
 ) -> Result<Value, Failure> {
-    let call = read(tag, payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let call = read(tag, payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
     let host = Arc::clone(host);
     let profile = move |stored: StoredAgentProfile| json!({ "profile": to_wire_agent_profile(&stored, instructions_visible) });
     // An interrupted request must not stop between the files a write touches, so it has its own

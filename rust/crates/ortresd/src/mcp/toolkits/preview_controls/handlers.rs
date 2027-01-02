@@ -88,7 +88,7 @@ async fn run(call: ToolCall, decode: fn(&Map<String, Value>) -> Option<Input>) -
         sessions_rpc::manager(),
         decode(&call.arguments),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let broker = rpc::broker();
     let controls = Controls {

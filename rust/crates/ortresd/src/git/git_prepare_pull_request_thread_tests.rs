@@ -1434,6 +1434,38 @@ async fn creates_a_merge_request_worktree_from_the_hosts_own_head_ref() {
 }
 
 #[tokio::test]
+async fn starts_a_closed_fork_request_worktree_at_its_recorded_head() {
+    let mut repo = Repo::new();
+    repo.with_origin();
+    let fork = repo.bare();
+    repo.git(&["remote", "add", "fork-seed", &fork]);
+    repo.git(&["checkout", "-b", "feature/pr-closed"]);
+    repo.commit("closed.txt", "closed\n", "Head at closure");
+    let head = repo.git(&["rev-parse", "HEAD"]);
+    repo.commit("closed.txt", "later\n", "Pushed after closure");
+    repo.git(&["push", "-u", "fork-seed", "feature/pr-closed"]);
+    repo.git(&["checkout", "-b", "feature/root-work", "main"]);
+    let mut pull = from_fork(
+        pull_request(82, "feature/pr-closed"),
+        "octocat/codething-mvp",
+    );
+    pull.state = "closed".to_owned();
+    pull.head_sha = Some(head.clone());
+    let mut told = scenario(pull);
+    told.clone_urls = HashMap::from([("octocat/codething-mvp".to_owned(), fork)]);
+    let manager = Manager::new(&repo, told);
+
+    let result = manager
+        .run_thread(&repo, 82, "worktree", Some("thread-pr-closed"))
+        .await
+        .unwrap();
+
+    let worktree = path_of(&result);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), head);
+    assert_eq!(result["isOnPullRequestHead"], true);
+}
+
+#[tokio::test]
 async fn opens_a_fork_pull_request_in_its_own_worktree_when_another_worktree_holds_its_head_name() {
     let mut repo = Repo::new();
     repo.with_origin();

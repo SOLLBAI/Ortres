@@ -596,7 +596,7 @@ async fn a_subscriber_sees_its_project_change_whoever_writes() {
 #[tokio::test]
 async fn a_newer_databases_tasks_are_nodes() {
     let tables = tables_expecting(HEAD - 1);
-    let deferred = hand_back_because(HandBack::Db);
+    let deferred = hand_back_because(Deferred::Db);
     let input = list_input(&json!({ "projectId": PROJECT })).expect("input");
     let mut lists = subscribe_list(tables.owned.clone(), tables.store(), input);
     assert_eq!(lists.next().await, Some(Err(deferred.clone())));

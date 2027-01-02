@@ -28,7 +28,7 @@ use super::provider_auth_service::{
     ProviderAuthCompleteInput, ProviderAuthService, ProviderAuthStartInput,
 };
 use crate::mcp_apps::mcp_app_rpc::is_sign_in_url;
-use crate::methods::{HandBack, hand_back_because, setup_failure};
+use crate::methods::{Deferred, hand_back_because, setup_failure};
 use crate::settings_plain::utf16_len;
 
 /// `SetupOperationId`.
@@ -344,7 +344,7 @@ pub async fn reconnect_profile(
         .reconnect_profile(&instance_id, &method_id)
         .await
         .map_err(|error| setup_failure(&error))?;
-    serde_json::to_value(profile).map_err(|_| hand_back_because(HandBack::Unsupported))
+    serde_json::to_value(profile).map_err(|_| hand_back_because(Deferred::Unsupported))
 }
 
 /// `provider.chatgpt.import-profile`.

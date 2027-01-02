@@ -450,7 +450,7 @@ async fn a_team_with_a_running_request_stays() {
 async fn a_newer_databases_workspaces_are_nodes() {
     let tables = tables_expecting(HEAD - 1);
     let payload = json!({ "projectId": "p", "state": "{}" });
-    let deferred = crate::methods::hand_back_because(crate::methods::HandBack::Db);
+    let deferred = crate::methods::hand_back_because(crate::methods::Deferred::Db);
     assert_eq!(call(&tables, "save", payload).await, Err(deferred));
 }
 

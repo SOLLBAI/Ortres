@@ -18,7 +18,7 @@ pub fn handler(tool: &str) -> Option<ToolHandler> {
 
 async fn run(call: ToolCall) -> ToolOutcome {
     let Some(threads) = call.host.threads() else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     send(
         &call.scope,
@@ -38,7 +38,7 @@ async fn send(
         let length = message.encode_utf16().count();
         arguments.len() == 1 && (1..=MAX_MESSAGE_LENGTH).contains(&length)
     }) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     if let Err(failure) = check_here(&Access::ActsAsCaller, scope, threads).await {
         return failure.into();
@@ -80,7 +80,7 @@ mod tests {
             json!({ "message": 1 }),
             json!({ "message": "a", "other": true }),
         ] {
-            assert!(matches!(sent(arguments).await, ToolOutcome::ToNode));
+            assert!(matches!(sent(arguments).await, ToolOutcome::DeferredTool));
         }
     }
 

@@ -495,12 +495,24 @@ impl Chat {
             None => face,
         };
         let stored = words::shown_text(text(message, "text"));
+        let assignments = words::assignments(message);
+        let compact_bubble = assignments.is_empty()
+            && matches!(self.conversation, Conversation::Team(_))
+            && !stored.trim().contains('\n');
         let cards = self
             .cards
             .iter()
             .map(|(number, (stage, _))| (*number, *stage))
             .collect();
-        let source = words::linked(&words::without_task_blocks(stored), &members, &cards);
+        let words = if assignments.is_empty() {
+            words::without_task_blocks(stored)
+        } else {
+            stored.to_owned()
+        };
+        let source = words::linked(&words, &members, &cards);
+        let has_message = !source.trim().is_empty();
+        let assignments = (!assignments.is_empty())
+            .then(|| self.assignment_rows(assignments, has_message, theme, cx));
         let follow = self.workspace.downgrade();
         let options = MarkdownOptions {
             cwd: workspace.project().map(|project| project.root.clone()),
@@ -602,6 +614,7 @@ impl Chat {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .when(compact_bubble, |column| column.flex().flex_col())
                     .child(
                         div()
                             .flex()
@@ -632,6 +645,10 @@ impl Chat {
                         div()
                             .mt(px(2.))
                             .min_w_0()
+                            .when(assignments.is_some(), |bubble| bubble.max_w(px(660.)))
+                            .when(compact_bubble, |bubble| {
+                                bubble.self_start().max_w_full().flex().flex_col()
+                            })
                             .rounded(theme.sizes.radius_2xl)
                             .rounded_tl(theme.sizes.radius_sm)
                             .border_1()
@@ -643,7 +660,8 @@ impl Chat {
                             .text_sm()
                             .line_height(px(22.75))
                             .text_color(theme.colors.foreground.opacity(0.9))
-                            .child(markdown),
+                            .children(has_message.then_some(markdown))
+                            .children(assignments),
                     )
                     .children(self.question(message, theme, cx))
                     .child(under(time_of(message), theme).pl_1())
@@ -651,6 +669,76 @@ impl Chat {
                     .children(apply),
             )
             .into_any_element()
+    }
+
+    fn assignment_rows(
+        &self,
+        assignments: &[Value],
+        has_message: bool,
+        theme: &Theme,
+        cx: &Context<Self>,
+    ) -> Div {
+        let colors = &theme.colors;
+        div()
+            .when(has_message, |section| {
+                section
+                    .mt_2()
+                    .border_t_1()
+                    .border_color(colors.border)
+                    .pt_2()
+            })
+            .child(
+                div()
+                    .mb_1()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(colors.muted_foreground)
+                    .child(s::ASSIGNMENTS),
+            )
+            .children(assignments.iter().map(|assignment| {
+                let task_id = text(assignment, "taskId");
+                let name = text(assignment, "name");
+                let card = assignment["card"].as_u64();
+                let board = card.and_then(|number| self.cards.get(&number));
+                let title = some_text(assignment, "title")
+                    .or_else(|| board.map(|(_, title)| title.as_str()))
+                    .filter(|title| !title.trim().is_empty())
+                    .unwrap_or(s::NO_ASSIGNMENT_DESCRIPTION);
+                let card_link = card.map(|number| {
+                    pressable(
+                        SharedString::from(format!("team-send-card-{task_id}")),
+                        theme,
+                    )
+                    .aria_label(format!("Open card #{number}"))
+                    .text_color(colors.info_foreground)
+                    .rounded(theme.sizes.radius_sm)
+                    .hover(|style| style.underline())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.emit(PageEvent::OpenTaskCard(number), cx);
+                    }))
+                    .child(format!("card #{number}"))
+                });
+                div()
+                    .py_1()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap_2()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(format!("@{name}")),
+                            )
+                            .children(card_link)
+                            .children(board.map(|(stage, _)| {
+                                div().text_color(colors.muted_foreground).child(*stage)
+                            })),
+                    )
+                    .child(div().child(title.to_owned()))
+            }))
     }
 
     /// What the manager asks the user, with the answers it suggests; what came of it after that.

@@ -118,7 +118,7 @@ impl Host {
     }
 
     /// Takes the tables over, recovers interrupted runs and starts the ticks. Fails with
-    /// `OrtresdDefer`, and Node keeps them, when the database is not this build's.
+    /// `ServerOperationUnsupportedError`, and Node keeps them, when the database is not this build's.
     pub async fn activate(
         &self,
         tables: &OwnedTables,

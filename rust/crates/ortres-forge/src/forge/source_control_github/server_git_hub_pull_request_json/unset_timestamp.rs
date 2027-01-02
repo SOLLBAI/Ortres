@@ -170,6 +170,12 @@ mod shared {
             skip_serializing_if = "Option::is_none"
         )]
         pub auto_merge_method: Option<PullRequestMergeMethod>,
+        #[serde(
+            rename = "mergeQueue",
+            default,
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub merge_queue: Option<crate::server_pull_request_provider::PullRequestMergeQueueEntry>,
     }
 
     pub fn trimmed(value: Option<&str>) -> Option<String> {
@@ -766,6 +772,8 @@ pub struct DetailFields {
     pub changed_files: Option<u64>,
     pub closed_at: Option<String>,
     pub auto_merge_request: Option<Option<String>>,
+    pub is_in_merge_queue: Option<bool>,
+    pub merge_queue_entry: Option<crate::server_git_hub_pull_request_json::MergeQueueEntryFields>,
 }
 
 pub fn to_detail(raw: &DetailFields) -> GitHubPullRequestDetail {
@@ -787,8 +795,12 @@ pub fn to_detail(raw: &DetailFields) -> GitHubPullRequestDetail {
         auto_merge_enabled: raw
             .auto_merge_request
             .as_ref()
-            .map(|_| raw.auto_merge_request.is_some()),
+            .map(|_| raw.auto_merge_request.is_some() || raw.is_in_merge_queue == Some(true)),
         auto_merge_method,
+        merge_queue: crate::server_git_hub_pull_request_json::merge_queue_entry(
+            raw.is_in_merge_queue,
+            raw.merge_queue_entry.as_ref(),
+        ),
     }
 }
 

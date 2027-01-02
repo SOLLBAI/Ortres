@@ -302,7 +302,7 @@ async fn answers_and_writes_like_node_in_the_recorded_cases() {
 }
 
 fn is_deferral(answer: &Result<Value, CallError>) -> bool {
-    matches!(answer, Err(CallError::Die(defect)) if defect["_tag"] == "OrtresdDefer")
+    matches!(answer, Err(CallError::Fail(error)) if error["_tag"] == "ServerOperationUnsupportedError")
 }
 
 #[tokio::test]

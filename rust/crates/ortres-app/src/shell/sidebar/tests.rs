@@ -13,10 +13,10 @@ use serde_json::{Value, json};
 use super::actions::{
     encode, has_local_changes, may_remove_worktree, orphaned_worktree, worktree_name,
 };
-use super::commands::{Op, top_of_pinned_order_key};
+use super::commands::{Op, can_reorder, plan_reorder, top_of_pinned_order_key};
 use super::list::{self, Dot, Entry, Settings, View, build, instance_name};
 use super::menu::{Pick, ThreadMenu, thread_entries};
-use super::model::Status;
+use super::model::{Section, Status};
 use super::*;
 use crate::data::{Data, EnvironmentTransport};
 use crate::live::commands::from_local;
@@ -75,6 +75,7 @@ fn outline(snapshot: &ShellSnapshot, settings: &Settings, view: &View<'_>) -> Ve
         .iter()
         .map(|entry| match entry {
             Entry::Project { title, .. } => format!("# {title}"),
+            Entry::Group { name, count, .. } => format!("g {name} {count}"),
             Entry::Snoozed { count, .. } => format!("z {count}"),
             Entry::Older { count, .. } => format!("+ {count}"),
             Entry::Shelf { shelf, count, .. } => format!("{shelf:?} {count}"),
@@ -89,6 +90,55 @@ fn outline(snapshot: &ShellSnapshot, settings: &Settings, view: &View<'_>) -> Ve
 
 fn status(changes: Value) -> Status {
     model::row_status(&thread("t", "p", changes), None)
+}
+
+#[test]
+fn orders_grouped_threads_together_at_the_first_member() {
+    let snapshot = snapshot(
+        vec![project("p", "App", json!({}))],
+        vec![
+            thread(
+                "a",
+                "p",
+                json!({ "latestUserMessageAt": "2026-12-22T11:04:00.000Z" }),
+            ),
+            thread(
+                "b",
+                "p",
+                json!({
+                    "latestUserMessageAt": "2026-12-22T11:03:00.000Z",
+                    "group": { "id": "release", "name": "Release" },
+                }),
+            ),
+            thread(
+                "c",
+                "p",
+                json!({ "latestUserMessageAt": "2026-12-22T11:02:00.000Z" }),
+            ),
+            thread(
+                "d",
+                "p",
+                json!({
+                    "latestUserMessageAt": "2026-12-22T11:01:00.000Z",
+                    "group": { "id": "release", "name": "Release" },
+                }),
+            ),
+        ],
+    );
+    let view = View::default();
+    assert_eq!(
+        outline(&snapshot, &loaded(), &view),
+        ["# App", "  - a", "g Release 2", "  - b", "  - d", "  - c"]
+    );
+    let collapsed: HashSet<String> = ["group:release".to_owned()].into_iter().collect();
+    let view = View {
+        collapsed: Some(&collapsed),
+        ..View::default()
+    };
+    assert_eq!(
+        outline(&snapshot, &loaded(), &view),
+        ["# App", "  - a", "g Release 2", "  - c"]
+    );
 }
 
 #[test]
@@ -493,6 +543,20 @@ fn payloads_match_the_web_commands() {
         Op::Unpin.payload("t"),
         json!({ "type": "thread.unpin", "threadId": "t" })
     );
+    assert_eq!(
+        Op::ReorderPin {
+            order_key: "m".to_owned(),
+        }
+        .payload("t"),
+        json!({ "type": "thread.pin.reorder", "threadId": "t", "orderKey": "m" })
+    );
+    assert_eq!(
+        Op::ReorderActive {
+            order_key: "m".to_owned(),
+        }
+        .payload("t"),
+        json!({ "type": "thread.active.reorder", "threadId": "t", "orderKey": "m" })
+    );
     assert_eq!(Op::Archive.payload("t")["type"], "thread.archive");
     let rename = Op::Rename {
         title: "New".to_owned(),
@@ -501,6 +565,31 @@ fn payloads_match_the_web_commands() {
         rename.payload("t"),
         json!({ "type": "thread.metadata.update", "threadId": "t", "title": "New" })
     );
+}
+
+#[test]
+fn a_drop_between_two_rows_gets_a_key_between_them() {
+    let ordered: Vec<String> = ["a", "b", "c"].map(str::to_owned).to_vec();
+    let keys = [
+        ("a".to_owned(), Some("f".to_owned())),
+        ("b".to_owned(), Some("t".to_owned())),
+        ("c".to_owned(), Some("z".to_owned())),
+    ];
+    let assignments = plan_reorder(&ordered, &keys, "c", "b");
+    assert_eq!(assignments.len(), 1);
+    assert_eq!(assignments[0].id, "c");
+    assert!(assignments[0].order_key.as_str() > "f");
+    assert!(assignments[0].order_key.as_str() < "t");
+
+    // Search shows matches in rank order; folders' Active rows and the Working shelf are time-ordered.
+    assert!(!can_reorder(Section::Pinned, true, true, false));
+    assert!(!can_reorder(Section::Active, true, true, false));
+    assert!(can_reorder(Section::Pinned, false, true, false));
+    assert!(can_reorder(Section::Pinned, false, false, false));
+    assert!(can_reorder(Section::Active, false, true, false));
+    assert!(!can_reorder(Section::Active, false, false, false));
+    assert!(!can_reorder(Section::Active, false, true, true));
+    assert!(!can_reorder(Section::Settled, false, true, false));
 }
 
 fn with_older(mut snapshot: ShellSnapshot, counts: &[(&str, u64)]) -> ShellSnapshot {
@@ -679,6 +768,7 @@ fn the_thread_menu_keeps_the_web_order() {
             "Mark unread",
             "Filter by App",
             "Auto-settle behavior",
+            "Group",
             "Copy",
             "Project settings",
             "Archive thread",

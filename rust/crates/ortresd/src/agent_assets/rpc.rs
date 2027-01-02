@@ -19,7 +19,7 @@ use super::agent_assets_scanner::is_offered_skill_directory::{
 use super::agent_assets_scanner::{
     AgentAssetsProjectRoot, AgentAssetsResult, AgentAssetsScanInput, scan_agent_assets,
 };
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 use crate::node_calls::NodeCalls;
 use crate::shared_file_turn::{SharedFileTurn, SharedFiles, take_turn};
 
@@ -77,7 +77,7 @@ pub struct AgentAssetsHost {
 }
 
 fn unsupported() -> Failure {
-    hand_back_because(HandBack::Unsupported)
+    hand_back_because(Deferred::Unsupported)
 }
 
 fn text<'a>(payload: &'a Value, key: &str) -> Option<&'a str> {
@@ -162,7 +162,7 @@ pub async fn answer(tag: &str, host: &AgentAssetsHost, payload: Value) -> Result
     let tag = canonical(tag);
     let requested = requested_roots(&payload)
         .filter(|_| is_valid_input(tag, &payload))
-        .ok_or_else(|| hand_back_because(HandBack::Gate))?;
+        .ok_or_else(|| hand_back_because(Deferred::Gate))?;
     let needs_projects = !requested.is_empty()
         || matches!(
             tag,
@@ -177,7 +177,7 @@ pub async fn answer(tag: &str, host: &AgentAssetsHost, payload: Value) -> Result
         tokio::task::spawn_blocking(move || db.read(project_roots))
             .await
             .map_err(|join| Failure::Die(json!(join.to_string())))?
-            .ok_or_else(|| hand_back_because(HandBack::Db))?
+            .ok_or_else(|| hand_back_because(Deferred::Db))?
     } else {
         Vec::new()
     };
@@ -186,14 +186,14 @@ pub async fn answer(tag: &str, host: &AgentAssetsHost, payload: Value) -> Result
         let result = scan.run().await;
         return encode(&result);
     }
-    let edit = Edit::read(tag, &payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let edit = Edit::read(tag, &payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
     let node = host.node.clone();
     // Node finishes an edit whose request is interrupted, so this one has its own task.
     tokio::spawn(async move {
         // Edits read, change and write whole files that Node and the marketplace also write.
         let turn = take_turn(node.as_ref(), SharedFiles::Library)
             .await
-            .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+            .ok_or_else(|| hand_back_because(Deferred::Lease))?;
         let edited = scan.edit(edit, &turn).await;
         turn.release().await;
         edited
@@ -395,7 +395,7 @@ impl Scan {
 
     async fn edit(self, edit: Edit, turn: &SharedFileTurn) -> Result<Value, Failure> {
         if !turn.is_held() {
-            return Err(hand_back_because(HandBack::Lease));
+            return Err(hand_back_because(Deferred::Lease));
         }
         let scanner = AgentAssetsScanner::make(
             Some(self.home),
@@ -719,7 +719,7 @@ mod tests {
                 json!({ "projectRoots": roots })
             )
             .await,
-            Err(hand_back_because(HandBack::Db))
+            Err(hand_back_because(Deferred::Db))
         );
         assert!(
             answer(LIST_AGENT_ASSETS, &fixture.host, json!({}))
@@ -787,6 +787,6 @@ mod tests {
 
         node.refuse(true);
         let refused = answer(SET_AGENT_MCP_SERVER_ENABLED, &fixture.host, payload).await;
-        assert_eq!(refused, Err(hand_back_because(HandBack::Lease)));
+        assert_eq!(refused, Err(hand_back_because(Deferred::Lease)));
     }
 }

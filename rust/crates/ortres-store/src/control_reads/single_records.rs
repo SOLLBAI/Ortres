@@ -153,7 +153,7 @@ pub fn is_node_stored(connection: &Connection, node: &Value) -> Read<bool> {
     let encoded = execution_node(node).map_err(|fail| {
         let cause = match fail {
             Fail::Reject => ReadCause::Rejected,
-            Fail::HandBack => ReadCause::HandBack,
+            Fail::Deferred => ReadCause::Deferred,
         };
         ControlReadError::read(thread_id, cause)
     })?;
@@ -299,8 +299,8 @@ pub fn get_thread_snapshot(connection: &Connection, thread_id: &str) -> Read<Val
             ThreadProjectionRead::ReadError(id) => {
                 return Err(ControlReadError::read(&id, ReadCause::Rejected));
             }
-            ThreadProjectionRead::HandBack => {
-                return Err(ControlReadError::read(thread_id, ReadCause::HandBack));
+            ThreadProjectionRead::Deferred => {
+                return Err(ControlReadError::read(thread_id, ReadCause::Deferred));
             }
         };
         if !projection["thread"]["deletedAt"].is_null() {

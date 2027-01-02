@@ -198,6 +198,7 @@ fn post_opening(state: &mut State, input: &StartRequest, name: &str, at: &str) {
     };
     if let Some(handoff) = &input.handoff {
         let task = state.task(&handoff.task_id);
+        message.handoff_task_id = Some(handoff.task_id.clone());
         let shown = task
             .and_then(|task| task.chat_text.as_deref())
             .or_else(|| without_card_words(task?, &input.text));

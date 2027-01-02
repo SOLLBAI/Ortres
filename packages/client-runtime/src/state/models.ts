@@ -206,6 +206,7 @@ export interface EnvironmentThreadShell {
   readonly pinOrderKey: string | null;
   /** The thread's tags; absent on threads written before tags existed. */
   readonly tags?: ReadonlyArray<string>;
+  readonly group?: import("@ortres/contracts").ThreadGroup | null;
   readonly activeOrderKey: string | null;
   readonly pullRequests: ReadonlyArray<import("@ortres/contracts").ThreadPullRequestLink>;
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
@@ -367,6 +368,7 @@ export function presentThreadShell(
     autoSettleDisabledAt: nullableIso(thread.autoSettleDisabledAt ?? null),
     pinOrderKey: thread.pinOrderKey ?? null,
     ...(thread.tags === undefined || thread.tags.length === 0 ? {} : { tags: thread.tags }),
+    ...(thread.group == null ? {} : { group: thread.group }),
     activeOrderKey: thread.activeOrderKey ?? null,
     ...(thread.lastVisitedAt === undefined
       ? {}

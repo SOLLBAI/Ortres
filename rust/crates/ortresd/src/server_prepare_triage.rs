@@ -13,7 +13,7 @@ use tokio::sync::OnceCell;
 
 use crate::forge::source_control_definitions::registry::built_in_source_control_definitions;
 use crate::git_execute::GitRun;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::node_calls::NodeCalls;
 use crate::source_control::server_source_control_host::git::HostGit;
 use crate::triage_service::{
@@ -88,12 +88,12 @@ fn execute_with(git: HostGit) -> GitExecuteFn {
 }
 
 async fn make(node: &Arc<NodeCalls>, git: &str) -> Result<TriageService, Failure> {
-    let unavailable = || hand_back_because(HandBack::NodeCall);
+    let unavailable = || hand_back_because(Deferred::NodeCall);
     let answer = node.call(HOST, json!({}), HOST_TIMEOUT).await;
     let host: NodeHost =
         serde_json::from_value(answer.map_err(|_| unavailable())?).map_err(|_| unavailable())?;
     let definitions = built_in_source_control_definitions()
-        .map_err(|_| hand_back_because(HandBack::Unsupported))?;
+        .map_err(|_| hand_back_because(Deferred::Unsupported))?;
     let config = ServerConfig {
         base_dir: host.base_dir,
         paths: ServerDerivedPaths {
@@ -125,8 +125,8 @@ pub async fn handler(
     git: Option<&str>,
     payload: &Value,
 ) -> Result<Value, Failure> {
-    let input = read_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
-    let git = git.ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+    let input = read_input(payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
+    let git = git.ok_or_else(|| hand_back_because(Deferred::NoGit))?;
     let triage = TRIAGE.get_or_try_init(|| make(node, git)).await?;
     prepare(triage, &input).await
 }
@@ -141,7 +141,7 @@ async fn prepare(
             .await
             .map_err(|error| match serde_json::to_value(error) {
                 Ok(error) => Failure::Fail(error),
-                _ => hand_back_because(HandBack::Io),
+                _ => hand_back_because(Deferred::Io),
             })?;
     serde_json::to_value(prepared).map_err(|error| Failure::Die(json!(error.to_string())))
 }

@@ -258,7 +258,7 @@ impl EffectThreadTitles for ThreadTitles {
 }
 
 fn unreadable(thread_id: &str) -> ControlReadError {
-    ControlReadError::read(thread_id, ReadCause::HandBack)
+    ControlReadError::read(thread_id, ReadCause::Deferred)
 }
 
 impl RunFinalizationProjections for SqlClient {

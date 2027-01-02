@@ -377,7 +377,7 @@ async fn hands_back_before_anything_is_written() {
     let silent = fake_node(|_, _| None);
     assert_eq!(
         f.prepare(&silent).await,
-        Err(hand_back_because(HandBack::NodeCall))
+        Err(hand_back_because(Deferred::NodeCall))
     );
     let refusing = fake_node(|tag, _| {
         (tag == SEARCH_HOST)
@@ -405,7 +405,7 @@ async fn hands_back_before_anything_is_written() {
         .catalog
         .prepare_in(&node().calls, &json!({ "agentId": "../x" }), HashMap::new())
         .await;
-    assert_eq!(escaping, Err(hand_back_because(HandBack::Gate)));
+    assert_eq!(escaping, Err(hand_back_because(Deferred::Gate)));
     assert_eq!(f.downloads.load(Ordering::SeqCst), 0);
     assert!(!f.tools().exists());
 }

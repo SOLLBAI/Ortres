@@ -21,10 +21,7 @@ fn ready<T: 'static>(task: Task<T>) -> T {
 #[gpui_kit::test]
 fn a_popped_thread_opens_in_its_own_window_and_returns_after_restart(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    let folder = std::env::temp_dir().join(format!(
-        "ortres-popout-{}",
-        std::process::id()
-    ));
+    let folder = std::env::temp_dir().join(format!("ortres-popout-{}", std::process::id()));
     let path = folder.join(FILE);
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(&folder).unwrap();

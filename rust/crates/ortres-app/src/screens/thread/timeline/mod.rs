@@ -47,9 +47,19 @@ pub fn part(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) 
 
 /// The messages of a thread that the reader only watches: none of them can be forked, answered
 /// or edited.
-pub fn watched(context: &Entity<ThreadContext>, window: &mut Window, cx: &mut App) -> AnyView {
+pub type OpenSubagent = std::rc::Rc<dyn Fn(&str, &mut Window, &mut App)>;
+
+pub fn watched(
+    context: &Entity<ThreadContext>,
+    open_subagent: OpenSubagent,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     let view = view(context, window, cx);
-    view.update(cx, |view, _| view.is_watched = true);
+    view.update(cx, |view, _| {
+        view.is_watched = true;
+        view.on_subagent = Some(open_subagent);
+    });
     view.into()
 }
 

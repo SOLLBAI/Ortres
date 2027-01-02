@@ -35,7 +35,7 @@ const UNTRACKED_MAX_BYTES: u64 = 256 * 1024 * 1024;
 /// git command failed the way Node turns into an error its caller may absorb.
 #[derive(Debug, PartialEq)]
 pub(super) enum Stop {
-    HandBack,
+    Deferred,
     Failed,
 }
 
@@ -124,10 +124,10 @@ impl Runner<'_> {
     ) -> Read<GitOutput> {
         let mut env = driver_env();
         env.extend_from_slice(extra_env);
-        let _permit = GIT_PROCESSES.acquire().await.map_err(|_| Stop::HandBack)?;
+        let _permit = GIT_PROCESSES.acquire().await.map_err(|_| Stop::Deferred)?;
         capture_input(self.git, args, cwd, &env, stdin, timeout, max)
             .await
-            .ok_or(Stop::HandBack)
+            .ok_or(Stop::Deferred)
     }
 
     /// `executeGit` with `allowNonZeroExit`.
@@ -246,14 +246,14 @@ async fn read(runner: &Runner<'_>, cwd: &str, include_branch_changes: bool) -> R
         .collect();
     // Node falls back to separate lookups here; they are not ported.
     let [index, common_dir, root] = fields.as_slice() else {
-        return Err(Stop::HandBack);
+        return Err(Stop::Deferred);
     };
     if !paths.success || !fields.iter().all(|field| is_absolute(field)) {
-        return Err(Stop::HandBack);
+        return Err(Stop::Deferred);
     }
     // Node fails while the index is locked.
     if std::path::Path::new(&format!("{}.lock", native(index))).exists() {
-        return Err(Stop::HandBack);
+        return Err(Stop::Deferred);
     }
     let untracked_hidden = untracked_files_hidden(config?.as_deref());
     let mut status_args = vec!["status", "--porcelain=2", "--branch", "-z"];
@@ -274,9 +274,9 @@ async fn read(runner: &Runner<'_>, cwd: &str, include_branch_changes: bool) -> R
         if is_non_repository_stderr(&status.stderr) {
             return Ok(non_repository());
         }
-        return Err(Stop::HandBack);
+        return Err(Stop::Deferred);
     }
-    let numstat = numstat.map_err(|_| Stop::HandBack)?;
+    let numstat = numstat.map_err(|_| Stop::Deferred)?;
     let (has_primary_remote, default_branch) = primary?;
     let parsed = parse_status(&status.stdout);
     let ref_name = parsed.ref_name.clone();
@@ -302,7 +302,7 @@ async fn read(runner: &Runner<'_>, cwd: &str, include_branch_changes: bool) -> R
         {
             Ok(totals) => Some(totals),
             Err(Stop::Failed) => None,
-            Err(Stop::HandBack) => return Err(Stop::HandBack),
+            Err(Stop::Deferred) => return Err(Stop::Deferred),
         }
     } else {
         None
@@ -313,7 +313,7 @@ async fn read(runner: &Runner<'_>, cwd: &str, include_branch_changes: bool) -> R
     for entry in numstat {
         match positions.get(&entry.path) {
             Some(&at) => {
-                let stat = stats.get_mut(at).ok_or(Stop::HandBack)?;
+                let stat = stats.get_mut(at).ok_or(Stop::Deferred)?;
                 stat.1 += entry.additions;
                 stat.2 += entry.deletions;
             }
@@ -330,12 +330,12 @@ async fn read(runner: &Runner<'_>, cwd: &str, include_branch_changes: bool) -> R
             stats.push((path, 0, 0));
         }
     }
-    let collator = ortres_fs::browse::COLLATOR.as_ref().ok_or(Stop::HandBack)?;
+    let collator = ortres_fs::browse::COLLATOR.as_ref().ok_or(Stop::Deferred)?;
     if !stats
         .iter()
         .all(|stat| ortres_fs::collation::sortable(&stat.0))
     {
-        return Err(Stop::HandBack);
+        return Err(Stop::Deferred);
     }
     stats.sort_by(|left, right| collator.compare(&left.0, &right.0));
     let files: Vec<Value> = stats
@@ -384,7 +384,7 @@ async fn read(runner: &Runner<'_>, cwd: &str, include_branch_changes: bool) -> R
         .as_deref()
         .is_some_and(|name| trim_ascii(name).is_empty())
     {
-        return Err(Stop::HandBack);
+        return Err(Stop::Deferred);
     }
     Ok(Value::Object(result))
 }
@@ -399,7 +399,7 @@ async fn read_numstat(runner: &Runner<'_>, cwd: &str) -> Read<Vec<NumstatEntry>>
     if !result.success {
         return Err(Stop::Failed);
     }
-    parse_numstat(&result.stdout).ok_or(Stop::HandBack)
+    parse_numstat(&result.stdout).ok_or(Stop::Deferred)
 }
 
 /// `primaryRemoteExistsCache` and, when a remote exists, `defaultBranchCache`.
@@ -419,7 +419,7 @@ async fn primary_remote(runner: &Runner<'_>, common_dir: &str) -> Read<(bool, Op
             branch
         }
         Err(Stop::Failed) => None,
-        Err(Stop::HandBack) => return Err(Stop::HandBack),
+        Err(Stop::Deferred) => return Err(Stop::Deferred),
     };
     Ok((true, default_branch))
 }
@@ -750,7 +750,7 @@ async fn base_for_no_upstream(
             trace.degraded = true;
             None
         }
-        Err(Stop::HandBack) => return Err(Stop::HandBack),
+        Err(Stop::Deferred) => return Err(Stop::Deferred),
     };
     let remote_prefix = primary
         .as_deref()
@@ -877,7 +877,7 @@ async fn review_merge_base(
             match cached_base(runner, cwd, common_dir, branch, has_remote, true).await {
                 Ok(base) => base,
                 Err(Stop::Failed) => None,
-                Err(Stop::HandBack) => return Err(Stop::HandBack),
+                Err(Stop::Deferred) => return Err(Stop::Deferred),
             }
         }
         None => None,
@@ -985,7 +985,7 @@ async fn branch_change_totals(
     if !result.success {
         return Err(Stop::Failed);
     }
-    let entries = parse_numstat(&result.stdout).ok_or(Stop::HandBack)?;
+    let entries = parse_numstat(&result.stdout).ok_or(Stop::Deferred)?;
     let insertions = entries.iter().map(|entry| entry.additions).sum();
     let deletions = entries.iter().map(|entry| entry.deletions).sum();
     Ok((base_ref, insertions, deletions))
@@ -1110,14 +1110,14 @@ async fn untracked_index(
         uuid::Uuid::new_v4().simple()
     ));
     let index = TempIndex {
-        path: temp.to_str().ok_or(Stop::HandBack)?.to_string(),
+        path: temp.to_str().ok_or(Stop::Deferred)?.to_string(),
     };
-    std::fs::File::create(&index.path).map_err(|_| Stop::HandBack)?;
+    std::fs::File::create(&index.path).map_err(|_| Stop::Deferred)?;
     let env = [("GIT_INDEX_FILE", index.path.as_str())];
     let real_index = native(index_path);
     match std::fs::metadata(&real_index) {
         Ok(meta) => {
-            std::fs::copy(&real_index, &index.path).map_err(|_| Stop::HandBack)?;
+            std::fs::copy(&real_index, &index.path).map_err(|_| Stop::Deferred)?;
             // Node floors the index's mtime to seconds, so no entry turns racy.
             let seconds = meta
                 .modified()
@@ -1128,13 +1128,13 @@ async fn untracked_index(
             let file = std::fs::OpenOptions::new()
                 .write(true)
                 .open(&index.path)
-                .map_err(|_| Stop::HandBack)?;
+                .map_err(|_| Stop::Deferred)?;
             file.set_times(
                 std::fs::FileTimes::new()
                     .set_accessed(time)
                     .set_modified(time),
             )
-            .map_err(|_| Stop::HandBack)?;
+            .map_err(|_| Stop::Deferred)?;
         }
         Err(_) => {
             let output = runner
@@ -1214,7 +1214,7 @@ async fn hosting_provider(
     let Some(remote_url) = remote_url else {
         return Ok(None);
     };
-    recognize_remote(&remote_url).ok_or(Stop::HandBack)
+    recognize_remote(&remote_url).ok_or(Stop::Deferred)
 }
 
 /// GitManager's `readRemoteUrl`: the first configured url, trimmed.
@@ -1228,7 +1228,7 @@ async fn remote_url(runner: &Runner<'_>, cwd: &str, remote: &str) -> Read<Option
     let line = output.stdout.split('\n').next().unwrap_or_default();
     // JavaScript's `trim` strips more than ASCII whitespace.
     if !line.is_ascii() {
-        return Err(Stop::HandBack);
+        return Err(Stop::Deferred);
     }
     let line = line.trim();
     Ok((!line.is_empty()).then(|| line.to_string()))

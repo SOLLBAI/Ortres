@@ -177,6 +177,13 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
+  // A word-leading `(` opens the mention, as in `(@src`; the range begins at the `@`.
+  if (token.startsWith("(@")) {
+    const query = token.slice(2);
+    // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
+    if (query.split(")").length > query.split("(").length) return null;
+    return { kind: "path", query, rangeStart: tokenStart + 1, rangeEnd: cursor };
+  }
   return null;
 }
 

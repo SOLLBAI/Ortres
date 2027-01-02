@@ -310,6 +310,9 @@ pub async fn read_sections(
     put("mergeability", detail["mergeability"].clone());
     put("behindBy", detail["behindBy"].clone());
     put("autoMergeEnabled", detail["autoMergeEnabled"].clone());
+    if !detail["mergeQueue"].is_null() {
+        put("mergeQueue", detail["mergeQueue"].clone());
+    }
     put("checks", checks_summary(items(&detail, "checks")));
     let unresolved = items(&activity, "reviewThreads")
         .iter()

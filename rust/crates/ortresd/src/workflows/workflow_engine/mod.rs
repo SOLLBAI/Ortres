@@ -33,12 +33,13 @@ use ortres_orchestration::run_output::rejection_text;
 use ortres_orchestration::sql_client::{Clock, SqlClient};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use tokio::sync::{Semaphore, TryAcquireError, watch};
 
 use crate::milestones::milestone_hub::MilestoneHub;
 use crate::pull_request::pull_request_service::pull_request_merge_event::Sleep;
 use crate::source_control::thread_pull_requests::{ThreadPullRequests, thread_pull_requests};
 use crate::workflows::step_services::{
-    EngineLink, EngineLinkCurrent, KeyValues, layer_engine_link, layer_key_values,
+    EngineLink, EngineLinkCurrent, KeyValues, PoolTicket, layer_engine_link, layer_key_values,
 };
 use crate::workflows::workflow::ask_kinds::{DefinitionServices, RunHandler, engine_tag};
 use crate::workflows::workflow::{Cause, text};
@@ -238,6 +239,10 @@ struct Core {
     no_checks_since: Mutex<HashMap<String, i64>>,
     /// Scheduled triggers whose next time cannot be written, warned about once.
     unrepresentable_schedules: Mutex<HashSet<String>>,
+    /// Semaphores of each definition's named pools, by `engineTag:pool`.
+    pools: HashMap<String, Arc<Semaphore>>,
+    /// Runs whose body was cancelled, watched by steps waiting for a pool slot.
+    cancelled_runs: Mutex<HashMap<String, watch::Sender<bool>>>,
 }
 
 impl std::ops::Deref for Core {
@@ -258,6 +263,59 @@ fn execution_id(tag: &str, key: &str) -> String {
 }
 
 impl Core {
+    fn cancellation_watch(&self, run_id: &str) -> watch::Receiver<bool> {
+        lock(&self.cancelled_runs)
+            .entry(run_id.to_owned())
+            .or_insert_with(|| watch::channel(false).0)
+            .subscribe()
+    }
+
+    pub(super) fn mark_cancelled(&self, run_id: &str) {
+        lock(&self.cancelled_runs)
+            .entry(run_id.to_owned())
+            .or_insert_with(|| watch::channel(false).0)
+            .send_replace(true);
+    }
+
+    /// Takes a slot in one of the run's workflow pools, marking the run as waiting for a slot
+    /// while none is free. A cancelled wait leaves nothing taken.
+    pub(super) async fn acquire_pool(
+        self: &Arc<Self>,
+        tag: &str,
+        run_id: &str,
+        pool: &str,
+    ) -> Result<PoolTicket, Cause> {
+        let Some(semaphore) = self.pools.get(&format!("{tag}:{pool}")).cloned() else {
+            return Err(Cause::die(format!(
+                "A step names pool \"{pool}\", but workflow {tag} does not declare it."
+            )));
+        };
+        let cancelled = self.cancellation_watch(run_id);
+        if *cancelled.borrow() {
+            return Err(Cause::die(DOWN));
+        }
+        let permit = match semaphore.clone().try_acquire_owned() {
+            Ok(permit) => permit,
+            Err(TryAcquireError::NoPermits) => {
+                let detail = format!("Waiting for a slot in pool \"{pool}\"");
+                let _ = self
+                    .store
+                    .run_status(run_id, "waiting", Some(&detail))
+                    .await;
+                let mut cancelled = cancelled;
+                let permit = tokio::select! {
+                    biased;
+                    acquired = semaphore.acquire_owned() => acquired.map_err(|_| Cause::die(DOWN))?,
+                    _ = cancelled.wait_for(|cancelled| *cancelled) => return Err(Cause::die(DOWN)),
+                };
+                let _ = self.store.run_resumed(run_id).await;
+                permit
+            }
+            Err(TryAcquireError::Closed) => return Err(Cause::die(DOWN)),
+        };
+        Ok(Box::new(permit) as PoolTicket)
+    }
+
     fn latest(&self, name: &str) -> Option<usize> {
         (self.latest.iter().copied()).find(|&at| self.registered[at].name == name)
     }
@@ -416,6 +474,19 @@ fn link_of(core: &Weak<Core>) -> EngineLinkCurrent {
             let (run_id, wait): (String, String) = (run_id, wait);
             Ok(core.watch_turn(&run_id, &wait).await?)
         }),
+        pool: {
+            let weak = Weak::clone(core);
+            Arc::new(move |tag: String, run_id: String, pool: String| {
+                let weak = Weak::clone(&weak);
+                async move {
+                    let Some(core) = weak.upgrade().filter(|core| !core.scope.is_closed()) else {
+                        return Err(Cause::die(DOWN));
+                    };
+                    core.acquire_pool(&tag, &run_id, &pool).await
+                }
+                .boxed()
+            })
+        },
     }
 }
 
@@ -454,6 +525,13 @@ async fn make(
     for one in registered {
         let tag = engine_tag(&one.name, one.version);
         handlers.insert(tag, one.definition.layer(services.clone()));
+    }
+    let mut pools = HashMap::new();
+    for one in registered {
+        let tag = engine_tag(&one.name, one.version);
+        for (pool, slots) in one.definition.pools() {
+            pools.insert(format!("{tag}:{pool}"), Arc::new(Semaphore::new(slots)));
+        }
     }
     let kept: Vec<String> = latest
         .iter()
@@ -533,6 +611,8 @@ async fn make(
         turned_down: Mutex::default(),
         no_checks_since: Mutex::default(),
         unrepresentable_schedules: Mutex::default(),
+        pools,
+        cancelled_runs: Mutex::default(),
     });
     for run_id in strays {
         core.store

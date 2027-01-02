@@ -227,8 +227,8 @@ async fn a_write_needs_its_scope_and_an_object() {
         assert_eq!(error["requiredPermission"], "source-control:write");
         let handed_back = answer("source-control:write").await;
         assert_eq!(
-            handed_back["exit"]["cause"][0]["defect"]["_tag"],
-            "OrtresdDefer"
+            handed_back["exit"]["cause"][0]["error"]["_tag"],
+            "ServerOperationUnsupportedError"
         );
 
         let session = Session::new(Arc::new(Router::new()), Vec::new());

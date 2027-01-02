@@ -25,7 +25,7 @@ use rusqlite::types::ValueRef;
 use serde_json::{Map, Value, json};
 use tokio::sync::OnceCell;
 
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::owned_tables::OwnedTables;
 use crate::provider::provider_maintenance_command_coordinator::node_tmpdir;
 
@@ -46,11 +46,11 @@ pub struct Activation {
 }
 
 impl Host {
-    /// Fails with `OrtresdDefer` until Node handed the maintenance over: Node answers then, and
+    /// Fails with `ServerOperationUnsupportedError` until Node handed the maintenance over: Node answers then, and
     /// for good when the database is newer than this build.
     pub fn get(&self) -> Result<DatabaseStorage, Failure> {
         let storage = self.storage.get().cloned();
-        storage.ok_or_else(|| hand_back_because(HandBack::Db))
+        storage.ok_or_else(|| hand_back_because(Deferred::Db))
     }
 
     /// Maintains the database from now on. Only for the process that runs its threads: compaction

@@ -41,7 +41,7 @@ async fn list(call: ToolCall) -> ToolOutcome {
         decoded(&call, "list_scheduled_tasks", &declared, decode),
         SCHEDULED_TASKS.get(),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let (project_id, task_id) = &call.input;
     let run = call.service.list_scheduled_tasks(
@@ -60,7 +60,7 @@ async fn delete(call: ToolCall) -> ToolOutcome {
         decoded(&call, "delete_scheduled_task", &["scheduledTaskId"], decode),
         SCHEDULED_TASKS.get(),
     ) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = call
         .service

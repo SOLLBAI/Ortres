@@ -244,7 +244,7 @@ async fn leaves_a_client_to_node_until_it_has_started() {
     let node = node_with(&Arc::default());
     let host = host_over(&node);
     let credit = json!({ "sourceId": "hub", "accountId": "a", "creditId": "c" });
-    let handed_back = Err(hand_back_because(HandBack::Unsupported));
+    let handed_back = Err(hand_back_because(Deferred::Unsupported));
     assert_eq!(consume_for_client(None, &credit).await, handed_back);
     assert_eq!(consume_for_client(Some(&host), &credit).await, handed_back);
     assert_eq!(host.receive_settings(&json!({ "settings": null })), None);

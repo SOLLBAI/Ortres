@@ -312,10 +312,7 @@ async fn serve_home(
         tracing::warn!(cause = %error.message(), "the desktop app was not told that the server is ready");
     }
     let port = address.port();
-    println!(
-        "Serving the web app at {} without Node.",
-        options.local_origin(port)
-    );
+    println!("Serving the web app at {}.", options.local_origin(port));
     if let Some(parts) = crate::server_get_config::parts().await {
         parts.set_interfaces(tokio::task::spawn_blocking(facts::network_interfaces).await?);
     }

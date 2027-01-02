@@ -105,6 +105,8 @@ pub(super) struct LayerTest {
     pub(super) installation_gate: Option<Arc<dyn ProviderSessionInstallationGate>>,
     pub(super) host_memory: Option<Arc<FakeHostResources>>,
     pub(super) agent_scope: Option<Arc<dyn AgentScopeShape>>,
+    /// A database to share with another layer, for testing a restart.
+    pub(super) projections: Option<SqlClient>,
 }
 
 pub(super) struct World {
@@ -124,7 +126,10 @@ impl LayerTest {
             let clock = Arc::clone(&clock);
             Arc::new(move || clock.now())
         };
-        let projections = SqlClient::new(database());
+        let projections = self
+            .projections
+            .clone()
+            .unwrap_or_else(|| SqlClient::new(database()));
         let sink = Arc::new(sql_context::layer(
             projections.clone(),
             EventSinkOptions {
@@ -366,7 +371,7 @@ impl World {
             ThreadProjectionRead::Projection(projection) => projection,
             ThreadProjectionRead::ThreadNotFound(id) => panic!("no thread {id}"),
             ThreadProjectionRead::ReadError(id) => panic!("no projection of {id}"),
-            ThreadProjectionRead::HandBack => panic!("handed back {thread_id}"),
+            ThreadProjectionRead::Deferred => panic!("handed back {thread_id}"),
         }
     }
 

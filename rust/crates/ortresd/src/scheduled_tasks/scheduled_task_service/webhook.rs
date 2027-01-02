@@ -890,7 +890,7 @@ impl Inner {
             dispatched: Arc::clone(&dispatched),
         };
         let failure = match self
-            .run_task(task.clone(), Trigger::Webhook, Some(webhook))
+            .run_task(task.clone(), Trigger::Webhook, Some(webhook), None)
             .await
         {
             Ok(result) if !result.dispatch_failed => return Ok(true),

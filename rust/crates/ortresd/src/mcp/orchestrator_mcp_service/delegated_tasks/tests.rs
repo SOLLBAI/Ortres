@@ -117,6 +117,8 @@ struct State {
     subscribed: Notify,
     accepted: AtomicBool,
     skip_filter: AtomicBool,
+    model_delisted: AtomicBool,
+    skip_advertised: AtomicBool,
     resolved: AtomicUsize,
     /// Dispatches of these types wait here for a permit.
     gated: Mutex<HashSet<String>>,
@@ -332,7 +334,18 @@ impl TaskThreads for Fake {
             .skip_filter
             .store(input.skip_project_enablement_filter, Ordering::SeqCst);
         *self.0.resolved_project.lock().unwrap() = input.project_id.map(str::to_owned);
-        Box::pin(async {
+        self.0
+            .skip_advertised
+            .store(input.skip_advertised_model_check, Ordering::SeqCst);
+        let delisted = self.0.model_delisted.load(Ordering::SeqCst);
+        let skip_advertised = input.skip_advertised_model_check;
+        Box::pin(async move {
+            if delisted && !skip_advertised {
+                return Err(failure(
+                    "model_unavailable",
+                    "Model gone is not advertised by provider codex.",
+                ));
+            }
             Ok(ResolvedTarget {
                 model_selection: json!({ "instanceId": "codex", "model": "gpt-5.4" }),
                 supported_runtime_modes: None,
@@ -433,7 +446,7 @@ async fn beside_node_a_task_in_a_linked_environment_is_nodes() {
     let open = task(json!({ "childThreadId": null, "remoteChild": remote }));
     let fake = Fake::new(parent_of(vec![open]), child_of(Vec::new()));
     let read = task_status(&fake, &scope(), TASK).await;
-    assert!(matches!(read, Err(OrchestratorMcpError::ToNode)));
+    assert!(matches!(read, Err(OrchestratorMcpError::DeferredTool)));
     let input = DelegateTaskInput {
         target: Some(McpTarget {
             environment_id: Some("box".to_owned()),
@@ -443,7 +456,7 @@ async fn beside_node_a_task_in_a_linked_environment_is_nodes() {
     };
     let workspaces = Arc::new(Workspaces::default());
     let delegated = delegate_task(&fake, workspaces, &scope(), input).await;
-    assert!(matches!(delegated, Err(OrchestratorMcpError::ToNode)));
+    assert!(matches!(delegated, Err(OrchestratorMcpError::DeferredTool)));
     assert!(fake.dispatched().is_empty());
 }
 
@@ -1047,7 +1060,51 @@ async fn an_accepted_delegation_replays_without_current_settings_or_a_new_checko
         .await
         .unwrap();
     assert!(fake.0.skip_filter.load(Ordering::SeqCst));
+    assert!(fake.0.skip_advertised.load(Ordering::SeqCst));
     assert_eq!(fake.dispatched()[0].get("workspaceStrategy"), None);
+}
+
+#[tokio::test]
+async fn an_accepted_delegation_replays_after_its_model_leaves_the_catalog() {
+    let fake = delegating(json!({}));
+    fake.0.accepted.store(true, Ordering::SeqCst);
+    fake.0.model_delisted.store(true, Ordering::SeqCst);
+    let target = Some(McpTarget {
+        provider_instance_id: Some("codex".to_owned()),
+        model: Some("gone".to_owned()),
+        ..McpTarget::default()
+    });
+    let workspaces = Arc::new(Workspaces::default());
+    let retried = delegate_task(
+        &fake,
+        Arc::clone(&workspaces),
+        &scope(),
+        DelegateTaskInput {
+            target: target.clone(),
+            ..delegation(false)
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(retried["taskId"], TASK);
+    assert!(fake.0.skip_advertised.load(Ordering::SeqCst));
+
+    fake.0.accepted.store(false, Ordering::SeqCst);
+    let (code, message) = refused(
+        delegate_task(
+            &fake,
+            workspaces,
+            &scope(),
+            DelegateTaskInput {
+                target,
+                client_request_id: Some("delegate-fresh".to_owned()),
+                ..delegation(false)
+            },
+        )
+        .await,
+    );
+    assert_eq!(code, "model_unavailable");
+    assert_eq!(message, "Model gone is not advertised by provider codex.");
 }
 
 #[tokio::test]

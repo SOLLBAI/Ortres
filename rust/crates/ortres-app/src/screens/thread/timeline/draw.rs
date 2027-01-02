@@ -625,11 +625,7 @@ impl TimelineView {
         })
     }
 
-    fn quote_action(
-        &self,
-        viewport: Size<Pixels>,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    fn quote_action(&self, viewport: Size<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
         let quote = self.quote.as_ref()?;
         let x = (quote.position.x + px(8.))
             .max(px(8.))
@@ -637,19 +633,15 @@ impl TimelineView {
         let y = (quote.position.y + px(18.))
             .max(px(8.))
             .min((viewport.height - px(32.)).max(px(8.)));
-        let action = div()
-            .keep_text_selection("quote-selection-keep")
-            .child(
-                Button::new("quote-selection")
-                    .icon(IconName::Reply)
-                    .label(strings::QUOTE)
-                    .tooltip(strings::QUOTE)
-                    .variant(ButtonVariant::Glass)
-                    .size(ButtonSize::Xs)
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.quote_selection(window, cx)),
-                    ),
-            );
+        let action = div().keep_text_selection("quote-selection-keep").child(
+            Button::new("quote-selection")
+                .icon(IconName::Reply)
+                .label(strings::QUOTE)
+                .tooltip(strings::QUOTE)
+                .variant(ButtonVariant::Glass)
+                .size(ButtonSize::Xs)
+                .on_click(cx.listener(|this, _, window, cx| this.quote_selection(window, cx))),
+        );
         Some(
             deferred(anchored().position(point(x, y)).child(action))
                 .with_priority(20)

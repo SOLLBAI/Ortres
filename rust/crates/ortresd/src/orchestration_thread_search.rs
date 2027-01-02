@@ -26,7 +26,7 @@ use ortres_store::timeline_page::{VisibleIndexRead, read_visible_index};
 use serde_json::{Value, json};
 
 use crate::mcp_apps::mcp_app_rpc::cause_defect;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 
 const QUERY_MAX_LENGTH: usize = 200;
 const SKILL_NAME_MAX_LENGTH: usize = 200;
@@ -76,7 +76,7 @@ pub fn read_index() -> ReadIndex {
                 .collect()),
             VisibleIndexRead::ThreadNotFound(id) => Err(ControlReadError::thread_not_found(&id)),
             VisibleIndexRead::ReadError(_) => Err(failed(ReadCause::Rejected)),
-            VisibleIndexRead::HandBack => Err(failed(ReadCause::HandBack)),
+            VisibleIndexRead::Deferred => Err(failed(ReadCause::Deferred)),
         }
     })
 }
@@ -174,7 +174,7 @@ fn hands_back(error: &(dyn Error + 'static)) -> bool {
     iter::successors(Some(error), |error| (*error).source()).any(|error| {
         matches!(
             error.downcast_ref(),
-            Some(ControlReadError::Read(read)) if matches!(read.cause, ReadCause::HandBack)
+            Some(ControlReadError::Read(read)) if matches!(read.cause, ReadCause::Deferred)
         )
     })
 }
@@ -182,7 +182,7 @@ fn hands_back(error: &(dyn Error + 'static)) -> bool {
 /// `OrchestrationV2SearchThreadError`, or the request handed back to Node.
 fn search_error(error: &OrchestratorError) -> Failure {
     if hands_back(error) && !ortres_fs::collation::alone() {
-        return hand_back_because(HandBack::Unsupported);
+        return hand_back_because(Deferred::Unsupported);
     }
     Failure::Fail(json!({
         "_tag": "OrchestrationV2SearchThreadError",

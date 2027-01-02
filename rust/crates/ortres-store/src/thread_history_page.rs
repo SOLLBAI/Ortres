@@ -12,7 +12,7 @@
 //! decoded.
 //!
 //! Only the orchestrator makes this read, so it takes rows by value. It is handed back to Node
-//! (`HandBack`) for text that is not JSON to this port and for a cursor that is not plain base64url
+//! (`Deferred`) for text that is not JSON to this port and for a cursor that is not plain base64url
 //! JSON.
 
 use std::collections::{HashMap, HashSet};
@@ -81,7 +81,7 @@ pub enum ThreadHistoryPageRead {
     /// `ProjectionStoreReadError` for this thread id.
     ReadError(String),
     /// A row or a case this port does not cover; let Node read it.
-    HandBack,
+    Deferred,
 }
 
 /// The arguments of `getThreadHistoryPage`.
@@ -98,7 +98,7 @@ pub struct ThreadHistoryPageRequest<'a> {
 enum Stop {
     NotFound(String),
     ReadError,
-    HandBack,
+    Deferred,
 }
 
 type Step<T> = Result<T, Stop>;
@@ -114,7 +114,7 @@ pub fn get_thread_history_page(
         Ok(page) => ThreadHistoryPageRead::Page(page),
         Err(Stop::NotFound(thread_id)) => ThreadHistoryPageRead::ThreadNotFound(thread_id),
         Err(Stop::ReadError) => ThreadHistoryPageRead::ReadError(request.thread_id.to_owned()),
-        Err(Stop::HandBack) => ThreadHistoryPageRead::HandBack,
+        Err(Stop::Deferred) => ThreadHistoryPageRead::Deferred,
     })
 }
 
@@ -318,10 +318,10 @@ fn read_timeline_index(
                 // Node's windowed read takes only columns of runs and attempts, so it can still
                 // answer a thread that inherits no rows when one of their payloads is unreadable.
                 ReadCause::Rejected if seen.is_empty() && !inherits_rows(connection, thread_id) => {
-                    Ok(Err(Stop::HandBack))
+                    Ok(Err(Stop::Deferred))
                 }
                 ReadCause::Rejected => Ok(Err(Stop::ReadError)),
-                ReadCause::HandBack => Ok(Err(Stop::HandBack)),
+                ReadCause::Deferred => Ok(Err(Stop::Deferred)),
             };
         }
     };
@@ -342,7 +342,7 @@ fn read_timeline_index(
     let mut items = Vec::with_capacity(columns.len());
     for column in columns {
         let Some(column) = column else {
-            return Ok(Err(Stop::HandBack));
+            return Ok(Err(Stop::Deferred));
         };
         let run_status = column
             .run_id
@@ -406,7 +406,7 @@ fn read_timeline_index(
             }));
         }
         Some((Some(fork_thread_id), Some(fork_run_id))) => (fork_thread_id, fork_run_id),
-        Some(_) => return Ok(Err(Stop::HandBack)),
+        Some(_) => return Ok(Err(Stop::Deferred)),
     };
     if seen.contains(&fork_thread_id) {
         return Ok(Ok(TimelineIndex {
@@ -422,14 +422,14 @@ fn read_timeline_index(
         Err(stop) => return Ok(Err(stop)),
     };
     let Some(inherited) = inherited_rows(&records, &source, &fork_thread_id, &fork_run_id) else {
-        return Ok(Err(Stop::HandBack));
+        return Ok(Err(Stop::Deferred));
     };
     let Some(marker) = make_fork_marker_turn_item(&records.thread, &fork_thread_id, &fork_run_id)
     else {
-        return Ok(Err(Stop::HandBack));
+        return Ok(Err(Stop::Deferred));
     };
     let Some(marker_item) = synthetic_index_item(&marker) else {
-        return Ok(Err(Stop::HandBack));
+        return Ok(Err(Stop::Deferred));
     };
     let mut all = inherited;
     all.push(IndexRow {
@@ -542,14 +542,14 @@ struct Cursor {
 }
 
 /// `decodeThreadHistoryCursor(cursor)`: `Err(ReadError)` where Node throws
-/// `InvalidThreadHistoryCursorError`, `Err(HandBack)` where this port cannot tell.
+/// `InvalidThreadHistoryCursorError`, `Err(Deferred)` where this port cannot tell.
 fn decode_cursor(cursor: &str) -> Step<Cursor> {
     if cursor.is_empty() || utf16_len(cursor) > THREAD_HISTORY_CURSOR_MAX_LENGTH {
         return Err(Stop::ReadError);
     }
     // `Buffer.from(cursor, "base64url")` also takes the other alphabet, padding and stray
     // characters; only plain base64url is decoded here.
-    let bytes = base64url_decode(cursor).ok_or(Stop::HandBack)?;
+    let bytes = base64url_decode(cursor).ok_or(Stop::Deferred)?;
     // `toString("utf8")` replaces ill-formed sequences as `from_utf8_lossy` does.
     let json = String::from_utf8_lossy(&bytes);
     let parsed: Value = match serde_json::from_str(&json) {
@@ -563,7 +563,7 @@ fn decode_cursor(cursor: &str) -> Step<Cursor> {
                     || message.contains("recursion")
                     || message.contains("number")
                 {
-                    Stop::HandBack
+                    Stop::Deferred
                 } else {
                     Stop::ReadError
                 },
@@ -1343,7 +1343,7 @@ fn history_page(
                     subagents.push(subagent);
                 }
                 ProjectionPayload::Rejected => return Ok(Err(Stop::ReadError)),
-                ProjectionPayload::HandBack => return Ok(Err(Stop::HandBack)),
+                ProjectionPayload::Deferred => return Ok(Err(Stop::Deferred)),
             }
         }
     }
@@ -1411,7 +1411,7 @@ fn materialize(
                 match decode_turn_item_payload(payload) {
                     TurnItemPayload::Item(item) | TurnItemPayload::ByValue(item) => item,
                     TurnItemPayload::Rejected => return Err(Stop::ReadError),
-                    TurnItemPayload::HandBack => return Err(Stop::HandBack),
+                    TurnItemPayload::Deferred => return Err(Stop::Deferred),
                 }
             }
         };
@@ -1419,7 +1419,7 @@ fn materialize(
             Some(deferred_work) => with_deferred_work(item, deferred_work.clone()),
             None => item,
         };
-        let projected = project_turn_item(&item).ok_or(Stop::HandBack)?;
+        let projected = project_turn_item(&item).ok_or(Stop::Deferred)?;
         Ok(WireRow {
             position: row.canonical_position,
             visibility: row.visibility,
@@ -1476,7 +1476,7 @@ mod tests {
                 "error": "ProjectionStoreReadError",
                 "threadId": thread_id,
             }),
-            ThreadHistoryPageRead::HandBack => return "hand back".to_owned(),
+            ThreadHistoryPageRead::Deferred => return "hand back".to_owned(),
         };
         serde_json::to_string(&value).unwrap()
     }
@@ -1654,7 +1654,7 @@ mod tests {
             if matches!(thread_id, "hf1" | "hf2") {
                 assert_eq!(node_output(page), node["page"].to_string());
             } else {
-                assert_eq!(page, ThreadHistoryPageRead::HandBack);
+                assert_eq!(page, ThreadHistoryPageRead::Deferred);
             }
             answers.push((thread_id.to_owned(), node_answers));
         }
@@ -1700,7 +1700,7 @@ mod tests {
                 },
             )
             .unwrap();
-            assert_eq!(read, ThreadHistoryPageRead::HandBack, "{cursor}");
+            assert_eq!(read, ThreadHistoryPageRead::Deferred, "{cursor}");
         }
     }
 

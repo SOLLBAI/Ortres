@@ -281,6 +281,29 @@ fn reads_the_merge_commit_auto_merge_and_queue_removal() {
     let off = detail_of(vec![], json!({ "autoMergeRequest": null }));
     assert_eq!(off.detail.auto_merge_enabled, Some(false));
 
+    let queued = detail_of(
+        vec![],
+        json!({
+            "autoMergeRequest": null,
+            "isInMergeQueue": true,
+            "mergeQueueEntry": { "state": "AWAITING_CHECKS", "position": 1 },
+        }),
+    );
+    assert_eq!(queued.detail.auto_merge_enabled, Some(true));
+    let entry = queued.detail.merge_queue.unwrap();
+    assert_eq!(
+        (entry.state.as_str(), entry.position),
+        ("awaiting-checks", 1)
+    );
+    let stale = detail_of(
+        vec![],
+        json!({
+            "isInMergeQueue": false,
+            "mergeQueueEntry": { "state": "QUEUED", "position": 2 },
+        }),
+    );
+    assert!(stale.detail.merge_queue.is_none());
+
     let removed = detail_of(
         vec![],
         json!({ "mergeQueueRemovals": { "nodes": [{

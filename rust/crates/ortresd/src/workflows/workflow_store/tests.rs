@@ -1172,6 +1172,45 @@ async fn run_tags_replace_what_the_run_had_and_filter_lists_with_the_kind_of_an_
 }
 
 #[tokio::test]
+async fn a_list_by_tag_keeps_real_runs_apart_from_more_than_500_newer_skipped_ones() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    store
+        .run_started(&run("kept", "sorter", "kept"))
+        .await
+        .unwrap();
+    store.run_tags("kept", &["pr".to_owned()]).await.unwrap();
+    fixture
+        .sql
+        .run(|connection| {
+            connection
+                .execute_batch(
+                    "
+          WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 500)
+          INSERT INTO workflow_runs (
+            run_id, workflow, version, engine_tag, idempotency_key, title, status, pauses,
+            started_at, updated_at, ended_at, held, tags_json
+          )
+          SELECT 'skip-' || i, workflow, version, engine_tag, 'skip-' || i, title, 'skipped', 0,
+            '2999-01-01T00:00:00.000Z', '2999-01-01T00:00:00.000Z',
+            '2999-01-01T00:00:00.000Z', 0, tags_json
+          FROM n, workflow_runs WHERE run_id = 'kept'
+        ",
+                )
+                .unwrap();
+        })
+        .await;
+    let tagged = RunsWhere {
+        tag: Some("pr".to_owned()),
+        ..RunsWhere::default()
+    };
+    let listed = store.runs_where(&tagged).await.unwrap();
+    assert_eq!(listed.len(), 501);
+    assert_eq!(ids(&listed).last().map(String::as_str), Some("kept"));
+    assert!(ids(&store.runs(None).await.unwrap()).contains(&"kept".to_owned()));
+}
+
+#[tokio::test]
 async fn a_key_prefix_is_text_and_no_pattern() {
     let Fixture { store, .. } = Fixture::new();
     for key in ["a%1", "ab1", "a%2"] {

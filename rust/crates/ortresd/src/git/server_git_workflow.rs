@@ -101,7 +101,7 @@ pub fn is_hand_back(message: &str) -> bool {
 fn failed(failure: GitFailure, operation: &str, command: &str, cwd: &str) -> Value {
     match failure {
         GitFailure::Error(error) => error,
-        GitFailure::HandBack => plain_error(operation, command, cwd, HAND_BACK),
+        GitFailure::Deferred => plain_error(operation, command, cwd, HAND_BACK),
     }
 }
 

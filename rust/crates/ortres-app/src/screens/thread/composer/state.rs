@@ -1249,12 +1249,18 @@ impl Composer {
         }
     }
 
-    fn run_command(&mut self, command: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn run_command(
+        &mut self,
+        command: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         match command {
             "thread.stop" => self.stop(window, cx),
             "side_chat.open" => self.open_side_chat(window, cx),
             "composer.increaseEffort" => self.step_effort(true, window, cx),
             "composer.decreaseEffort" => self.step_effort(false, window, cx),
+            "composer.effort" => self.open_effort(window, cx),
             "modelPicker.toggle" if self.popup_is(&PopupKind::Models) => {
                 self.close_popup(window, cx);
             }

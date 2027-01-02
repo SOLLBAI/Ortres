@@ -374,7 +374,11 @@ impl FileExplorer {
             None => self.tree.rows(),
         };
         self.at = at.and_then(|path| self.rows.iter().position(|row| row.entry.path == path));
-        let shown: HashSet<&str> = self.rows.iter().map(|row| row.entry.path.as_str()).collect();
+        let shown: HashSet<&str> = self
+            .rows
+            .iter()
+            .map(|row| row.entry.path.as_str())
+            .collect();
         self.selected.retain(|path| shown.contains(path.as_str()));
         if self
             .anchor
@@ -468,11 +472,7 @@ impl FileExplorer {
             }
         }
         if additive {
-            if let Some(at) = self
-                .selected
-                .iter()
-                .position(|selected| selected == &path)
-            {
+            if let Some(at) = self.selected.iter().position(|selected| selected == &path) {
                 self.selected.remove(at);
             } else {
                 self.selected.push(path.clone());
@@ -493,12 +493,7 @@ impl FileExplorer {
         let Some(row) = self.rows.get(index) else {
             return Vec::new();
         };
-        if self
-            .selected
-            .iter()
-            .any(|path| path == &row.entry.path)
-            && !self.selected.is_empty()
-        {
+        if self.selected.iter().any(|path| path == &row.entry.path) && !self.selected.is_empty() {
             self.selected.clone()
         } else {
             vec![row.entry.path.clone()]
@@ -583,12 +578,10 @@ impl FileExplorer {
         };
         let (view, context) = (cx.entity(), self.context.clone());
         tree_row(("file", index), shown, theme)
-            .on_click(cx.listener(move |this, event: &ClickEvent, _, cx| {
-                this.clicked(index, event, cx)
-            }))
-            .on_drag(dragged, |dragged, _, _, cx| {
-                cx.new(|_| dragged.clone())
-            })
+            .on_click(
+                cx.listener(move |this, event: &ClickEvent, _, cx| this.clicked(index, event, cx)),
+            )
+            .on_drag(dragged, |dragged, _, _, cx| cx.new(|_| dragged.clone()))
             .context_menu(move |menu, window, cx| {
                 file_menu(menu, &path, &cwd, &view, &context, window, cx)
             })

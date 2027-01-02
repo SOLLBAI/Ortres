@@ -301,39 +301,50 @@ impl TeamTasks {
                     .child(line.clone())
                     .into_any_element()
             })
-            .chain(card.branch.iter().map(|branch| {
-                div()
-                    .flex()
-                    .min_w_0()
-                    .items_center()
-                    .gap(px(2.))
-                    .font_family(theme.typography.code_font_family.clone())
-                    .child(Icon::new(IconName::GitBranch).size(px(10.)))
-                    .child(div().truncate().child(branch.clone()))
-                    .into_any_element()
-            }))
             .collect();
         let small = theme.typography.text_3xs;
-        let body = div()
-            .id(SharedString::from(format!("card-{}", card.task_id)))
-            .rounded(theme.sizes.radius_lg)
-            .border_1()
-            .border_color(colors.border)
-            .bg(colors.card)
-            .px_3()
-            .py(px(10.))
-            .shadow_xs()
-            .child(self.draw_top(card, inline, &theme, cx))
+        let id = card.task_id.clone();
+        let key_id = id.clone();
+        let selection = self.selected_card.as_deref() == Some(id.as_str());
+        let open = pressable(SharedString::from(format!("task-details-{id}")), &theme)
+            .w_full()
+            .rounded(theme.sizes.radius_sm)
+            .aria_label(with(s::OPEN_DETAILS, "title", &card.title))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_detail(&id, window, cx);
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                    cx.stop_propagation();
+                    this.open_detail(&key_id, window, cx);
+                }
+            }))
             .child(
                 div()
                     .mt(px(2.))
                     .line_clamp(2)
                     .text_ellipsis()
+                    .font_weight(FontWeight::MEDIUM)
                     .text_xs()
                     .line_height(relative(1.375))
                     .when(done, |this| this.text_color(colors.muted_foreground))
-                    .child(title(card, &theme)),
+                    .child(card.title.clone()),
             )
+            .child(draw_holder(card, &theme));
+        let highlight = colors.primary.opacity(0.55);
+        let over = colors.muted_foreground.opacity(0.55);
+        let body = div()
+            .id(SharedString::from(format!("card-{}", card.task_id)))
+            .rounded(theme.sizes.radius_lg)
+            .border_1()
+            .border_color(if selection { highlight } else { colors.border })
+            .hover(move |style| style.border_color(if selection { highlight } else { over }))
+            .bg(colors.card)
+            .px_3()
+            .py(px(10.))
+            .shadow_xs()
+            .child(self.draw_top(card, inline, &theme, cx))
+            .child(open)
             .when(!details.is_empty(), |this| {
                 this.child(
                     div()
@@ -347,12 +358,10 @@ impl TeamTasks {
                         .children(details),
                 )
             })
-            .child(draw_holder(card, &theme))
             .when(
                 inline && (card.can_send || card.can_complete || card.can_return),
                 |this| this.child(self.draw_actions(card, cx)),
-            )
-            .children(self.draw_answers(card, &theme, cx));
+            );
         let body = match (&card.queued, card.place) {
             (Some(_), Some(place)) => {
                 let dragged = Dragged {
@@ -389,6 +398,17 @@ impl TeamTasks {
             .text_size(theme.typography.text_3xs)
             .line_height(px(14.))
             .text_color(theme.colors.muted_foreground)
+            .child(
+                div()
+                    .id("status")
+                    .role(Role::Image)
+                    .aria_label(card.status)
+                    .tooltip(crate::screens::agents::kit::hint(card.status))
+                    .flex_none()
+                    .size_2()
+                    .rounded_full()
+                    .bg(card.tone.dot(theme)),
+            )
             .children(card.place.map(|place| {
                 div()
                     .id("place")
@@ -403,6 +423,19 @@ impl TeamTasks {
                 div()
                     .font_family(theme.typography.code_font_family.clone())
                     .child(format!("#{number}"))
+            }))
+            .children(card.issue.as_ref().map(|issue| {
+                div()
+                    .id(SharedString::from(format!("task-github-{}", card.task_id)))
+                    .role(Role::Image)
+                    .aria_label(format!("GitHub issue #{}", issue.number))
+                    .test_support()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(Icon::new(IconName::Github).size(px(13.)))
+                    .child(format!("#{}", issue.number))
             }))
             .children(
                 card.part_of
@@ -463,7 +496,12 @@ impl TeamTasks {
     }
 
     /// What the member answered, folded to a few lines until opened.
-    fn draw_answers(&self, card: &Card, theme: &Theme, cx: &mut Context<Self>) -> Vec<Div> {
+    pub(super) fn draw_answers(
+        &self,
+        card: &Card,
+        theme: &Theme,
+        cx: &mut Context<Self>,
+    ) -> Vec<Div> {
         let colors = &theme.colors;
         let open = self.opened.contains(&card.task_id);
         card.answers
@@ -536,18 +574,6 @@ fn send_words(card: &Card) -> String {
     with(s::SEND_TASK_TO, "name", name)
 }
 
-/// The issue the title names, then the title.
-fn title(card: &Card, theme: &Theme) -> StyledText {
-    let Some(issue) = &card.issue else {
-        return StyledText::new(card.title.clone());
-    };
-    let font = HighlightStyle {
-        color: Some(theme.colors.muted_foreground),
-        ..HighlightStyle::default()
-    };
-    StyledText::new(format!("{issue} {}", card.title)).with_highlights([(0..issue.len(), font)])
-}
-
 /// Who has the card, or who may take it, and what they are doing with it.
 fn draw_holder(card: &Card, theme: &Theme) -> Div {
     let colors = &theme.colors;
@@ -580,16 +606,6 @@ fn draw_holder(card: &Card, theme: &Theme) -> Div {
         .gap(px(6.))
         .text_size(theme.typography.text_3xs)
         .text_color(colors.muted_foreground)
-        .child(
-            div()
-                .id("status")
-                .role(Role::Image)
-                .aria_label(card.status)
-                .flex_none()
-                .size_2()
-                .rounded_full()
-                .bg(card.tone.dot(theme)),
-        )
         .child(holder)
         .when(card.urgent, |this| {
             this.child(
@@ -603,10 +619,4 @@ fn draw_holder(card: &Card, theme: &Theme) -> Div {
                     .child(s::URGENT),
             )
         })
-        .children(card.status_word.map(|word| {
-            div()
-                .flex_none()
-                .text_color(card.tone.words(theme))
-                .child(word)
-        }))
 }

@@ -486,11 +486,8 @@ async fn converse<S, E>(
             reply = session.next() => vec![reply],
             _ = heartbeat.tick() => vec![FromServer::Pong],
         };
-        for mut reply in replies {
+        for reply in replies {
             calls.log(&reply);
-            if let Some(id) = methods::deferred_request(&reply) {
-                reply = failed(id.clone(), without_node());
-            }
             let frames = encode_frames(&reply, split_frames);
             // The values are not needed while the text goes out.
             drop(reply);
@@ -518,12 +515,6 @@ fn failed(request_id: RequestId, failure: Failure) -> FromServer {
         Failure::Die(defect) => Exit::die(defect),
     };
     FromServer::Exit { request_id, exit }
-}
-
-/// The answer where a method ported to Rust would leave the request to Node.
-fn without_node() -> Failure {
-    let message = "This server runs without Node and cannot answer this request yet.";
-    Failure::Die(error_defect("Error", message))
 }
 
 /// Starts the requests in one frame and returns what is answered at once.

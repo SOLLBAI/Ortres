@@ -9,7 +9,7 @@ use ortres_protocol::{Failure, Router};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::workflows::host::{Hosted, WORKFLOWS};
 use crate::workflows::workflows::WorkflowError;
 use crate::{
@@ -56,7 +56,7 @@ pub fn is_local(tag: &str, payload: &Value) -> bool {
 fn hosted() -> Result<Hosted, Failure> {
     WORKFLOWS
         .get()
-        .ok_or_else(|| hand_back_because(HandBack::Db))
+        .ok_or_else(|| hand_back_because(Deferred::Db))
 }
 
 pub fn routes(mut router: Router, scopes: &Arc<Vec<String>>) -> Router {
@@ -122,7 +122,7 @@ pub fn optional_string<'a>(payload: &'a Value, key: &str) -> Option<Option<&'a s
 
 /// For a payload `is_valid_input` refuses.
 pub fn refused_input() -> Failure {
-    hand_back_because(HandBack::Gate)
+    hand_back_because(Deferred::Gate)
 }
 
 /// Never hands back: the change may have been made by now.

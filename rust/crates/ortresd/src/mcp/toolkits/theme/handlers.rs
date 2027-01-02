@@ -38,17 +38,17 @@ async fn read(call: ToolCall) -> ToolOutcome {
     let theme_id = match call.arguments.get("themeId") {
         None => None,
         Some(Value::String(id)) if is_environment_theme_id(id) => Some(id.clone()),
-        Some(_) => return ToolOutcome::ToNode,
+        Some(_) => return ToolOutcome::DeferredTool,
     };
     if !call.takes_only(&["themeId"]) {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     }
     let settings = NodeServerSettings(call.host.node.clone());
     let Ok(settings) = settings.get_settings().await else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let Some(current) = settings.get("defaultTheme").and_then(Value::as_str) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let current = current.to_owned();
     let themes_dir = std::path::Path::new(&call.host.state_dir).join("themes");
@@ -57,13 +57,13 @@ async fn read(call: ToolCall) -> ToolOutcome {
         tokio::task::spawn_blocking(move || read_themes(themes_dir, current, theme_id.as_deref()))
             .await;
     match themes {
-        Ok(Ok(themes)) => result(&themes).map_or(ToolOutcome::ToNode, ToolOutcome::Success),
+        Ok(Ok(themes)) => result(&themes).map_or(ToolOutcome::DeferredTool, ToolOutcome::Success),
         Ok(Err(refused @ EnvironmentThemeError::Refused { .. })) => OrchestratorMcpFailure {
             code: "invalid_request",
             message: refused.message(),
         }
         .into(),
-        Ok(Err(_)) | Err(_) => ToolOutcome::ToNode,
+        Ok(Err(_)) | Err(_) => ToolOutcome::DeferredTool,
     }
 }
 
@@ -121,7 +121,7 @@ fn missing_theme_id(arguments: &Map<String, Value>) -> bool {
 
 async fn set(call: ToolCall) -> ToolOutcome {
     let Some(choice) = choice(&call.arguments) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     if missing_theme_id(&call.arguments) {
         return invalid_request(
@@ -129,7 +129,7 @@ async fn set(call: ToolCall) -> ToolOutcome {
         );
     }
     let Some(running) = call.host.threads() else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     detached(async move {
         let has_theme = choice.get("theme").is_some();
@@ -140,7 +140,7 @@ async fn set(call: ToolCall) -> ToolOutcome {
         match write_environment(&call.scope, threads, executor, write).await {
             Ok(outcome) => outcome,
             // Node refuses a theme file it cannot read before it checks the caller.
-            Err(_) if has_theme => ToolOutcome::ToNode,
+            Err(_) if has_theme => ToolOutcome::DeferredTool,
             Err(failure) => failure.into(),
         }
     })
@@ -168,7 +168,7 @@ async fn apply(node: &NodeCalls, choice: Value) -> ToolOutcome {
     let answer = match node.call(APPLY_THEME, choice, APPLY_TIMEOUT).await {
         Ok(answer) => answer,
         // It was not sent.
-        Err(NodeCallError::NotConnected) => return ToolOutcome::ToNode,
+        Err(NodeCallError::NotConnected) => return ToolOutcome::DeferredTool,
         Err(_) => return unavailable().into(),
     };
     match answer.get("outcome").and_then(Value::as_str) {
@@ -183,7 +183,7 @@ async fn apply(node: &NodeCalls, choice: Value) -> ToolOutcome {
             result.insert("published".to_owned(), Value::Bool(published));
             ToolOutcome::Success(Value::Object(result))
         }
-        Some("unreadable") => ToolOutcome::ToNode,
+        Some("unreadable") => ToolOutcome::DeferredTool,
         Some("refused") => {
             let message = answer.get("message").and_then(Value::as_str);
             message.map_or_else(|| unavailable().into(), invalid_request)

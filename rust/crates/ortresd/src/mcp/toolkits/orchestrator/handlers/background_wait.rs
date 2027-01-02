@@ -95,7 +95,7 @@ async fn mark<R: ThreadAccessReads + ?Sized>(
 async fn background_wait(call: ToolCall) -> ToolOutcome {
     let declared = ["taskIds", "waiting"];
     let Some(mut call) = decoded(&call, "t3_background_wait", &declared, decode) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let threads = Arc::clone(&call.service.threads);
     let wait = std::mem::replace(
@@ -125,7 +125,7 @@ pub async fn call_over<R: ThreadAccessReads + ?Sized>(
     let tool = "t3_background_wait";
     let Some(wait) = arguments_of(arguments, scope, tool, &declared).and_then(|own| decode(&own))
     else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let run = async { mark(threads, waits, scope, wait).await.map_err(Into::into) };
     checked_for(scope, threads, Access::ReadsAsCaller, run).await

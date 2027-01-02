@@ -445,6 +445,7 @@ async fn resolved(world: &World, providers: &[Value], target: Value) -> Result<V
         target: Some(&target),
         providers,
         skip_project_enablement_filter: false,
+        skip_advertised_model_check: false,
     };
     let resolved = world.service.resolve_target(input).await;
     resolved.map(|resolved| resolved.model_selection)

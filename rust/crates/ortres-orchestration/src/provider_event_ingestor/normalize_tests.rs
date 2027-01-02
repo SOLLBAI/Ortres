@@ -204,7 +204,7 @@ impl World {
             ThreadProjectionRead::ThreadNotFound(id) | ThreadProjectionRead::ReadError(id) => {
                 panic!("no projection of {id}")
             }
-            ThreadProjectionRead::HandBack => panic!("handed back {THREAD}"),
+            ThreadProjectionRead::Deferred => panic!("handed back {THREAD}"),
         }
     }
 

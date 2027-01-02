@@ -59,7 +59,7 @@ pub async fn pull_current_branch(git: &str, cwd: &str) -> Result<Value, GitFailu
 }
 
 /// `pullCurrentBranch`, which reads `branch.<b>.remote` once the prechecks pass and claims
-/// that remote's status fetch before the pull. Every `GitFailure::HandBack` it returns is
+/// that remote's status fetch before the pull. Every `GitFailure::Deferred` it returns is
 /// from before the pull ran.
 pub async fn pull_current_branch_claimed<C: StatusFetchClaim>(
     git: &str,
@@ -97,7 +97,7 @@ pub async fn pull_current_branch_claimed<C: StatusFetchClaim>(
         execute_git(git, &upstream_run)
     );
 
-    // HandBack before step 5 returns as is
+    // Deferred before step 5 returns as is
     let branch_result = match branch_result {
         Ok(r) => r,
         Err(e) => return Err(e),
@@ -214,7 +214,7 @@ pub async fn pull_current_branch_claimed<C: StatusFetchClaim>(
     };
     let remote = parse_config_value(&execute_git(git, &remote_run).await?.stdout);
     let guard = match remote {
-        Some(remote) => Some(claim.claim(&remote).await.ok_or(GitFailure::HandBack)?),
+        Some(remote) => Some(claim.claim(&remote).await.ok_or(GitFailure::Deferred)?),
         None => None,
     };
     let mut fetched_upstream_only = false;
@@ -279,7 +279,7 @@ async fn pull_claimed(
     };
     let mut result = match execute_git(git, &pull_run).await {
         Ok(r) => r,
-        Err(GitFailure::HandBack) => {
+        Err(GitFailure::Deferred) => {
             return Err(handback_as_context_error(
                 "GitVcsDriver.pullCurrentBranch.pull",
                 cwd,
@@ -352,7 +352,7 @@ async fn pull_claimed(
 
         let remote_r = match remote_r {
             Ok(r) => r,
-            Err(GitFailure::HandBack) => {
+            Err(GitFailure::Deferred) => {
                 return Err(handback_as_context_error(
                     "GitVcsDriver.readConfigValue",
                     cwd,
@@ -363,7 +363,7 @@ async fn pull_claimed(
         };
         let merge_refs_r = match merge_refs_r {
             Ok(r) => r,
-            Err(GitFailure::HandBack) => {
+            Err(GitFailure::Deferred) => {
                 return Err(handback_as_context_error(
                     "GitVcsDriver.pullCurrentBranch.mergeRefs",
                     cwd,
@@ -374,7 +374,7 @@ async fn pull_claimed(
         };
         let current_branch_r = match current_branch_r {
             Ok(r) => r,
-            Err(GitFailure::HandBack) => {
+            Err(GitFailure::Deferred) => {
                 return Err(handback_as_context_error(
                     "GitVcsDriver.pullCurrentBranch.currentBranch",
                     cwd,
@@ -385,7 +385,7 @@ async fn pull_claimed(
         };
         let current_sha_r = match current_sha_r {
             Ok(r) => r,
-            Err(GitFailure::HandBack) => {
+            Err(GitFailure::Deferred) => {
                 return Err(handback_as_context_error(
                     "GitVcsDriver.pullCurrentBranch.currentSha",
                     cwd,
@@ -426,7 +426,7 @@ async fn pull_claimed(
             };
             result = match execute_git(git, &retry_run).await {
                 Ok(r) => r,
-                Err(GitFailure::HandBack) => {
+                Err(GitFailure::Deferred) => {
                     return Err(handback_as_context_error(
                         "GitVcsDriver.pullCurrentBranch.pull",
                         cwd,
@@ -467,7 +467,7 @@ async fn pull_claimed(
     };
     let after_res = match execute_git(git, &after_run).await {
         Ok(r) => r,
-        Err(GitFailure::HandBack) => {
+        Err(GitFailure::Deferred) => {
             return Err(handback_as_context_error(
                 "GitVcsDriver.pullCurrentBranch.afterSha",
                 cwd,
@@ -590,7 +590,7 @@ mod tests {
             .expect_err("should err no upstream");
         let err_val = match err {
             GitFailure::Error(v) => v,
-            GitFailure::HandBack => panic!("handback"),
+            GitFailure::Deferred => panic!("handback"),
         };
         // Exact match required – unexpected stderrLength fails
         let expected_no_upstream = json!({

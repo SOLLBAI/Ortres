@@ -304,10 +304,10 @@ async fn act(workflows: &dyn WorkflowsService, input: Input) -> Result<Value, Re
 
 async fn workflow(call: ToolCall) -> ToolOutcome {
     let Some(input) = decode(call.arguments) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let (Some(running), Some(hosted)) = (call.host.threads(), WORKFLOWS.get()) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let threads = running.runtime.threads.as_ref();
     let access = input.action.access();
@@ -396,10 +396,10 @@ async fn stop_in<R: ThreadAccessReads + ?Sized>(
 
 async fn stop(call: ToolCall) -> ToolOutcome {
     let Some(input) = decode_stop(call.arguments, &call.scope.environment_id) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let Some(running) = call.host.threads() else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let threads: &ThreadManagement = &running.runtime.threads;
     stop_in(threads, threads, &call.scope, &input).await

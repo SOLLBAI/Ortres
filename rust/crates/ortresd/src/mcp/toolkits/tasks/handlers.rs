@@ -14,7 +14,7 @@ use crate::mcp::mcp_invocation_context::{McpInvocationScope, OrchestratorMcpFail
 use crate::mcp::mcp_tool_access::{Access, check_here};
 use crate::mcp::thread_access::ThreadAccessReads;
 use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::owned_tables::{Caller, OwnedTables};
 use crate::task_input::{Source, TaskWrite, list_input};
 use crate::task_service::GONE;
@@ -83,20 +83,20 @@ async fn read(
     read: impl FnOnce(&rusqlite::Connection) -> Option<Value> + Send + 'static,
 ) -> ToolOutcome {
     let Some(store) = store else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let answer = tokio::task::spawn_blocking(move || store.read(read)).await;
     answer
         .ok()
         .flatten()
-        .map_or(ToolOutcome::ToNode, ToolOutcome::Success)
+        .map_or(ToolOutcome::DeferredTool, ToolOutcome::Success)
 }
 
 async fn list(call: ToolCall) -> ToolOutcome {
     let takes = call.takes_only(LIST_KEYS);
     let input = list_input(&Value::Object(call.arguments)).filter(|_| takes);
     let Some(input) = input else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     read(call.host.services.store.clone(), move |connection| {
         crate::task_row::read_list(connection, &input).ok()
@@ -108,7 +108,7 @@ async fn get(call: ToolCall) -> ToolOutcome {
     let id = call.arguments.get("id").and_then(Value::as_str);
     let Some(id) = id.filter(|id| call.takes_only(&["id"]) && !id.is_empty() && js_trim(id) == *id)
     else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     detail(call.host.services.store.clone(), id.to_owned()).await
 }
@@ -119,14 +119,14 @@ async fn detail(store: Option<Arc<Store>>, id: String) -> ToolOutcome {
         crate::task_detail::answer(connection, &id)
     })
     .await;
-    let (ToolOutcome::ToNode, (Some(store), id)) = (&answer, missing) else {
+    let (ToolOutcome::DeferredTool, (Some(store), id)) = (&answer, missing) else {
         return answer;
     };
     let is_missing = tokio::task::spawn_blocking(move || {
         store.read(|connection| Some(crate::task_detail::is_missing(connection, &id)))
     });
     if is_missing.await.ok().flatten() != Some(true) {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     }
     OrchestratorMcpFailure {
         code: "invalid_request",
@@ -137,11 +137,11 @@ async fn detail(store: Option<Arc<Store>>, id: String) -> ToolOutcome {
 
 async fn change(call: ToolCall, method: &'static str, keys: &'static [&str]) -> ToolOutcome {
     if !call.takes_only(keys) {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     }
     let (Some(threads), Some(tables)) = (call.host.threads(), call.host.services.tables.clone())
     else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let threads = threads.runtime.threads.as_ref();
     write(&call.scope, call.arguments, method, threads, &tables).await
@@ -169,7 +169,7 @@ async fn write(
     arguments.insert("actor".to_owned(), caller_actor(scope));
     let payload = Value::Object(arguments);
     let Some(write) = TaskWrite::read(method, &payload, Source::Client) else {
-        return ToolOutcome::ToNode;
+        return ToolOutcome::DeferredTool;
     };
     let access = Access::Writes {
         linked_callers_allowed: false,
@@ -180,7 +180,7 @@ async fn write(
     match crate::task_service::write(tables, Caller::Client, write).await {
         Ok(task) => ToolOutcome::Success(task),
         // Nothing was written.
-        Err(failure) if failure == hand_back_because(HandBack::Db) => ToolOutcome::ToNode,
+        Err(failure) if failure == hand_back_because(Deferred::Db) => ToolOutcome::DeferredTool,
         Err(Failure::Fail(error)) => match error.get("message").and_then(Value::as_str) {
             Some(message) => OrchestratorMcpFailure {
                 code: "invalid_request",
@@ -326,13 +326,13 @@ pub(crate) mod tests {
         let tables = tables();
         let untrimmed = json!({ "projectId": "p", "title": " padded " });
         let outcome = call(&tables, "create", untrimmed).await;
-        assert!(matches!(outcome, ToolOutcome::ToNode));
+        assert!(matches!(outcome, ToolOutcome::DeferredTool));
         let nowhere = OwnedTables::default();
         let threads = Threads::of([live_thread_shell(THREAD)]);
         let arguments = json!({ "id": "a", "teamId": "t" });
         let arguments = arguments.as_object().unwrap().clone();
         let outcome = write(&scope(), arguments, "claim", &threads, &nowhere).await;
-        assert!(matches!(outcome, ToolOutcome::ToNode));
+        assert!(matches!(outcome, ToolOutcome::DeferredTool));
     }
 
     #[test]

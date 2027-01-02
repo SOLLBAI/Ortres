@@ -99,7 +99,7 @@ fn sql(cause: &rusqlite::Error) -> Value {
 fn read(error: &ProjectionStoreReadError) -> Value {
     let cause = match &error.cause {
         ReadCause::Sql(cause) => Some(sql(cause)),
-        ReadCause::Rejected | ReadCause::HandBack => None,
+        ReadCause::Rejected | ReadCause::Deferred => None,
     };
     link(error, cause)
 }

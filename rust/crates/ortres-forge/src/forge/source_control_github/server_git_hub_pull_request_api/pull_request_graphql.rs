@@ -105,7 +105,7 @@ pub const PULL_REQUEST_SUMMARY: Template = Template {
             "name",
             "){pullRequest(number:$",
             "number",
-            "){number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}latestReviews(first:20){nodes{state isMinimized author{__typename login}}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}stack@include(if:$",
+            "){number title url state isDraft mergeable reviewDecision additions deletions changedFiles updatedAt mergedAt closedAt headRefName baseRefName author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}isInMergeQueue mergeQueueEntry{state position}latestReviews(first:20){nodes{state isMinimized author{__typename login}}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}stack@include(if:$",
             "stacks",
             "){number size baseRefName}stackEntry@include(if:$",
             "stacks",
@@ -490,7 +490,7 @@ pub const MERGE_PULL_REQUEST: Template = Template {
     fragments: &[(
         "PullRequestActionSummary",
         &[
-            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}}",
+            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}isInMergeQueue mergeQueueEntry{state position}}",
         ],
     )],
 };
@@ -511,7 +511,7 @@ pub const ENABLE_PULL_REQUEST_AUTO_MERGE: Template = Template {
     fragments: &[(
         "PullRequestActionSummary",
         &[
-            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}}",
+            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}isInMergeQueue mergeQueueEntry{state position}}",
         ],
     )],
 };
@@ -532,7 +532,7 @@ pub const DISABLE_PULL_REQUEST_AUTO_MERGE: Template = Template {
     fragments: &[(
         "PullRequestActionSummary",
         &[
-            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}}",
+            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}isInMergeQueue mergeQueueEntry{state position}}",
         ],
     )],
 };
@@ -553,7 +553,7 @@ pub const DISABLE_STACK_AUTO_MERGE: Template = Template {
     fragments: &[(
         "PullRequestActionSummary",
         &[
-            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}}",
+            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}isInMergeQueue mergeQueueEntry{state position}}",
         ],
     )],
 };
@@ -582,7 +582,7 @@ pub const UPDATE_PULL_REQUEST_BRANCH: Template = Template {
     fragments: &[(
         "PullRequestActionSummary",
         &[
-            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}}",
+            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}isInMergeQueue mergeQueueEntry{state position}}",
         ],
     )],
 };
@@ -603,7 +603,7 @@ pub const MARK_PULL_REQUEST_READY_FOR_REVIEW: Template = Template {
     fragments: &[(
         "PullRequestActionSummary",
         &[
-            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}}",
+            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}isInMergeQueue mergeQueueEntry{state position}}",
         ],
     )],
 };
@@ -624,7 +624,7 @@ pub const CONVERT_PULL_REQUEST_TO_DRAFT: Template = Template {
     fragments: &[(
         "PullRequestActionSummary",
         &[
-            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}}",
+            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}isInMergeQueue mergeQueueEntry{state position}}",
         ],
     )],
 };
@@ -645,7 +645,7 @@ pub const CLOSE_PULL_REQUEST: Template = Template {
     fragments: &[(
         "PullRequestActionSummary",
         &[
-            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}}",
+            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}isInMergeQueue mergeQueueEntry{state position}}",
         ],
     )],
 };
@@ -666,7 +666,7 @@ pub const REOPEN_PULL_REQUEST: Template = Template {
     fragments: &[(
         "PullRequestActionSummary",
         &[
-            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}}",
+            "on PullRequest{number title url headRefName baseRefName state isDraft updatedAt mergedAt closedAt headRefOid author{__typename login avatarUrl...on User{name}}autoMergeRequest{mergeMethod}isInMergeQueue mergeQueueEntry{state position}}",
         ],
     )],
 };
@@ -753,7 +753,7 @@ pub const PULL_REQUEST_CORE: Template = Template {
             "number",
             "){number title url body state isDraft mergeable mergeStateStatus reviewDecision additions deletions changedFiles createdAt updatedAt mergedAt mergeCommit{oid}mergedBy{__typename login avatarUrl...on User{name}}closedAt headRefName baseRefName headRefOid isCrossRepository maintainerCanModify headRepositoryOwner{__typename login}headRepository{nameWithOwner viewerPermission}headRef{id}author{__typename login avatarUrl...on User{id name}}autoMergeRequest{mergeMethod}mergeQueueRemovals:timelineItems(last:1 itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT])@include(if:$",
             "mergeQueue",
-            "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$",
+            "){nodes{__typename...on RemovedFromMergeQueueEvent{id createdAt reason}}}isInMergeQueue mergeQueueEntry{state position}viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch baseRef{compare(headRef:$",
             "headRef",
             "){behindBy}}reviewRequests(first:$",
             "requestedReviewers",
@@ -1256,7 +1256,7 @@ pub const PULL_REQUEST_ACTION_STATE: Template = Template {
             "name",
             "){pullRequest(number:$",
             "number",
-            "){id headRefOid isMergeQueueEnabled mergeStateStatus baseRef{compare(headRef:$",
+            "){id headRefOid isMergeQueueEnabled isInMergeQueue mergeStateStatus baseRef{compare(headRef:$",
             "headRef",
             "){behindBy}}}}",
         ],

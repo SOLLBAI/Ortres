@@ -14,7 +14,7 @@ use super::{MarketplaceFailure, is_plain_key};
 use crate::agent_assets::skill_library::{SKILL_FILE_NAME, sync_skills_to_directory};
 use crate::marketplace::{INHERITED, Marketplace, STATE_FILE_NAME, read_installations};
 use crate::marketplace::{stats, to_installation, with_installation};
-use crate::methods::HandBack;
+use crate::methods::Deferred;
 use crate::provider::unavailable_provider_snapshot::now_iso;
 
 const MAX_HEALTH_MESSAGE: usize = 300;
@@ -60,7 +60,7 @@ fn failed(error: io::Error) -> MarketplaceFailure {
 }
 
 fn unreadable() -> MarketplaceFailure {
-    MarketplaceFailure::HandBack(HandBack::Io)
+    MarketplaceFailure::Deferred(Deferred::Io)
 }
 
 fn unreadable_config(error: &dyn std::fmt::Display) -> MarketplaceFailure {
@@ -201,7 +201,7 @@ impl Library {
 
     fn catalog(&self) -> Outcome<&[Value]> {
         (self.marketplace.catalog.as_deref())
-            .ok_or(MarketplaceFailure::HandBack(HandBack::Unsupported))
+            .ok_or(MarketplaceFailure::Deferred(Deferred::Unsupported))
     }
 
     /// `findMarketplaceItem`.
@@ -221,7 +221,7 @@ impl Library {
             !INHERITED.contains(&id.as_str()) && to_installation(id, &Value::Null, stored).is_some()
         });
         if !known || !state.values().all(rewrites_alike) {
-            return Err(MarketplaceFailure::HandBack(HandBack::Unsupported));
+            return Err(MarketplaceFailure::Deferred(Deferred::Unsupported));
         }
         Ok(state)
     }
@@ -235,7 +235,7 @@ impl Library {
                 if ortres_fs::collation::alone() {
                     MarketplaceFailure::detail("The marketplace state file has an invalid record.")
                 } else {
-                    MarketplaceFailure::HandBack(HandBack::Unsupported)
+                    MarketplaceFailure::Deferred(Deferred::Unsupported)
                 }
             })?;
         stats::add_to(&mut items, &self.stats_file());
@@ -286,7 +286,7 @@ impl Library {
         let is_nodes =
             !config.values().all(rewrites_alike) || !config.keys().all(|key| is_plain_key(key));
         if is_nodes && !ortres_fs::collation::alone() {
-            return Err(MarketplaceFailure::HandBack(HandBack::Unsupported));
+            return Err(MarketplaceFailure::Deferred(Deferred::Unsupported));
         }
         if !config.get("mcpServers").is_some_and(Value::is_object) {
             config.insert("mcpServers".to_owned(), empty());

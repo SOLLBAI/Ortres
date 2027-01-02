@@ -4,6 +4,7 @@
 mod active_reorder;
 mod archive;
 mod auto_settle_set;
+mod group_set;
 mod interaction_mode_set;
 mod issue_link;
 mod issue_unlink;
@@ -79,6 +80,10 @@ impl Orchestrator {
                     .await
             }
             "thread.tag.set" => self.thread_tag_set(command, thread, events, effects).await,
+            "thread.group.set" => {
+                self.thread_group_set(command, thread, events, effects)
+                    .await
+            }
             "thread.mark-unread" => {
                 self.thread_mark_unread(command, thread, events, effects)
                     .await

@@ -104,7 +104,7 @@ impl Repositories {
     async fn run(&self, run: GitRun<'_>) -> Result<GitResult, String> {
         (execute_git(&self.git()?, &run).await).map_err(|failure| match failure {
             GitFailure::Error(error) => crate::git_command_error::message_of(&error),
-            GitFailure::HandBack => format!("Git could not be started for {}", run.operation),
+            GitFailure::Deferred => format!("Git could not be started for {}", run.operation),
         })
     }
 

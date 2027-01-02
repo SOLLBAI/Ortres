@@ -43,7 +43,7 @@ pub fn answer(connection: &Connection, thread_id: &str) -> Option<Result<Value, 
         ThreadSnapshotWindowRead::ThreadNotFound(missing) => {
             Some(Err(thread_not_found_error(thread_id, &missing)))
         }
-        ThreadSnapshotWindowRead::ReadError(_) | ThreadSnapshotWindowRead::HandBack => None,
+        ThreadSnapshotWindowRead::ReadError(_) | ThreadSnapshotWindowRead::Deferred => None,
     }
 }
 

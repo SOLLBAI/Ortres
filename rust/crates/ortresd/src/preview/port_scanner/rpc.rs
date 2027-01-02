@@ -12,7 +12,7 @@ use tokio::sync::mpsc;
 
 use super::discovery::PortDiscovery;
 use super::parse::{CONFIGURED_URLS_MAX_ITEMS, MAX_SAFE_INTEGER, PREVIEW_URL_MAX_LENGTH, Server};
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::provider::unavailable_provider_snapshot::now_iso;
 
 pub const STOP_LOCAL_SERVER: &str = "preview.stopLocalServer";
@@ -27,7 +27,7 @@ type Discovery = Result<Arc<PortDiscovery>, Failure>;
 
 fn discovery() -> Discovery {
     let discovery = PORT_DISCOVERY.get().cloned();
-    discovery.ok_or_else(|| hand_back_because(HandBack::Gate))
+    discovery.ok_or_else(|| hand_back_because(Deferred::Gate))
 }
 
 /// An integer from 1 to `max`.

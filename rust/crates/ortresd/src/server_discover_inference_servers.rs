@@ -13,7 +13,7 @@ use crate::fetch_client::fetch_client;
 use crate::inference::inference_discovery::{
     InferenceDiscoveryInput, InferenceDiscoveryServices, make,
 };
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 use crate::process::node_child_process_spawner::NodeChildProcessSpawner;
 use crate::source_control::source_control_services::settings_file;
 
@@ -44,11 +44,11 @@ pub async fn discover(
     settings: Arc<crate::agent_sessions::SettingsSource>,
     payload: &Value,
 ) -> Result<Value, Failure> {
-    let unsupported = || hand_back_because(HandBack::Unsupported);
-    let input = read_input(payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let unsupported = || hand_back_because(Deferred::Unsupported);
+    let input = read_input(payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
     // The servers are ordered by `localeCompare`.
     if !ortres_fs::collation::ported() {
-        return Err(hand_back_because(HandBack::Locale));
+        return Err(hand_back_because(Deferred::Locale));
     }
     let environment: HashMap<_, _> = crate::usage_instances::node_environment()
         .ok_or_else(unsupported)?

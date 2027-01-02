@@ -343,7 +343,8 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                  WHERE p.driver = ?1
                    AND p.provider_instance_id = ?2
                    AND p.thread_id IS NOT ?3
-                   AND json_extract(p.payload_json, '$.nativeThreadRef.nativeId') = ?4
+                   AND (CASE WHEN json_valid(p.payload_json)
+                     THEN json_extract(p.payload_json, '$.nativeThreadRef.nativeId') END) = ?4
                    AND NOT EXISTS (
                      SELECT 1 FROM orchestration_v2_projection_threads t
                      WHERE t.thread_id = p.thread_id AND t.deleted_at IS NOT NULL

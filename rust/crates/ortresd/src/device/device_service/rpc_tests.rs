@@ -121,7 +121,7 @@ async fn answers_clients_over_the_service() {
         // The thread's directory cannot be read here, so Node says it.
         let open = json!({ "threadId": "t1", "deviceId": "phone", "platform": "ios" });
         let handed = ask(DEVICE_OPEN, open).await;
-        assert_eq!(handed, Err(hand_back_because(HandBack::Db)));
+        assert_eq!(handed, Err(hand_back_because(Deferred::Db)));
 
         let mut states = states(&service);
         let first = states.next().await.unwrap().unwrap();

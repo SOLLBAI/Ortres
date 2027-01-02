@@ -20,13 +20,13 @@ pub enum TurnItemPayload {
     /// Node's decode fails, which fails the whole read it is part of.
     Rejected,
     /// The row needs a schema this port does not cover; let Node read it.
-    HandBack,
+    Deferred,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Fail {
     Reject,
-    HandBack,
+    Deferred,
 }
 
 pub(crate) type D = Result<Value, Fail>;
@@ -37,7 +37,7 @@ pub fn decode_turn_item_payload(payload_json: &str) -> TurnItemPayload {
         ProjectionPayload::Row(item) => TurnItemPayload::Item(item),
         ProjectionPayload::ByValue(item) => TurnItemPayload::ByValue(item),
         ProjectionPayload::Rejected => TurnItemPayload::Rejected,
-        ProjectionPayload::HandBack => TurnItemPayload::HandBack,
+        ProjectionPayload::Deferred => TurnItemPayload::Deferred,
     }
 }
 
@@ -258,7 +258,7 @@ pub(crate) fn unknown(value: &Value) -> D {
 
 /// The number JavaScript holds: integers past 2^53 round to the nearest double.
 fn js_number(number: &serde_json::Number) -> D {
-    let float = number.as_f64().ok_or(Fail::HandBack)?;
+    let float = number.as_f64().ok_or(Fail::Deferred)?;
     if float.fract() == 0.0 && float.abs() <= MAX_EXACT {
         return Ok(Value::from(float as i64));
     }
@@ -1117,7 +1117,7 @@ mod tests {
             let want = &expected[name];
             let got = decode_turn_item_payload(payload);
             if let Some((_, _reason)) = HANDED_BACK.iter().find(|(case, _)| *case == name) {
-                assert_eq!(got, TurnItemPayload::HandBack, "case {name}");
+                assert_eq!(got, TurnItemPayload::Deferred, "case {name}");
                 handed_back.push(name);
                 continue;
             }

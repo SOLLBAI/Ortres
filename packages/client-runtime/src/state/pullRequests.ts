@@ -185,6 +185,7 @@ export interface PullRequestPendingEdit {
   readonly state?: PullRequestState;
   readonly isDraft?: boolean;
   readonly autoMergeEnabled?: boolean;
+  readonly mergeQueue?: { state: string; position: number };
   readonly title?: string;
   readonly body?: string;
   readonly labels?: {
@@ -260,8 +261,11 @@ function withEdit<T extends object>(
     changed.length === 0
       ? held
       : { ...held, ...Object.fromEntries(changed.map((field) => [field, edit[field]])) };
-  if (edit.autoMergeEnabled === false && next.autoMergeMethod !== undefined) {
-    const { autoMergeMethod: _disarmed, ...withoutAutoMerge } = next;
+  if (
+    edit.autoMergeEnabled === false &&
+    (next.autoMergeMethod !== undefined || next.mergeQueue !== undefined)
+  ) {
+    const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...withoutAutoMerge } = next;
     next = withoutAutoMerge;
   }
   return next as T;
@@ -954,10 +958,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
               "closedAt",
               "autoMergeEnabled",
               "autoMergeMethod",
+              "mergeQueue",
             ]),
           };
           if (reply.autoMergeEnabled !== false) return patched;
-          const { autoMergeMethod: _disarmed, ...withoutAutoMerge } = patched;
+          const { autoMergeMethod: _disarmed, mergeQueue: _dequeued, ...withoutAutoMerge } =
+            patched;
           return withoutAutoMerge;
         },
         edit: (_input, value, edits) =>

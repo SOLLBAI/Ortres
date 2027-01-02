@@ -314,7 +314,7 @@ async fn arguments_the_schema_refuses_reach_no_browser() {
     let scope = scope();
     let browser = Browser::start(&scope, page).await;
     let outcome = browser.call(&scope, Tool::Act, json!({ "action": "click" }));
-    assert!(matches!(outcome.await, ToolOutcome::ToNode));
+    assert!(matches!(outcome.await, ToolOutcome::DeferredTool));
     assert!(browser.asked().is_empty());
 }
 

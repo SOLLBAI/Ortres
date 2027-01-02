@@ -144,6 +144,7 @@ fn summary_of(request: ProviderChangeRequest) -> ProviderChangeRequestSummary {
         stack: None,
         head_sha: None,
         auto_merge_enabled: None,
+        merge_queue: None,
         auto_merge_method: None,
     }
 }
@@ -525,6 +526,7 @@ impl GitCafePullRequestProvider {
             ),
             behind_by: None,
             auto_merge_enabled: Some(merging),
+            merge_queue: None,
             auto_merge_method: None,
             unresolved_threads_block_merge: None,
             workflow_approvals_required: None,

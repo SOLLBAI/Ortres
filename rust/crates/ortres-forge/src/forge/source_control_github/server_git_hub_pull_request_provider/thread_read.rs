@@ -516,6 +516,7 @@ impl GitHubPullRequestProvider {
             stack: None,
             head_sha: Some(summary.head_sha),
             auto_merge_enabled: Some(summary.auto_merge_enabled),
+            merge_queue: summary.merge_queue,
             auto_merge_method: summary.auto_merge_method,
         }))
     }

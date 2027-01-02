@@ -522,7 +522,11 @@ async fn leaves_to_node_what_git_hands_back_before_anything_is_written() {
             ..mocks()
         });
         let result = handoff(&harness, input("feature/left-to-node")).await;
-        assert_eq!(result.unwrap_err(), WorktreeMcpError::ToNode, "{call}");
+        assert_eq!(
+            result.unwrap_err(),
+            WorktreeMcpError::DeferredTool,
+            "{call}"
+        );
         assert!(harness.mocks.dispatched.lock().unwrap().is_empty());
     }
 }

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::assets::attachment_upload::{
     AttachmentCreateUploadUrlInput, AttachmentUploadType, issue_attachment_upload_url,
 };
-use crate::methods::{HandBack, hand_back_because, is_untrimmed};
+use crate::methods::{Deferred, hand_back_because, is_untrimmed};
 
 /// `PROVIDER_SEND_TURN_SUPPORTED_IMAGE_MIME_TYPES` in packages/contracts/src/chatAttachment.ts.
 const IMAGE_MIME_TYPES: [&str; 4] = ["image/gif", "image/jpeg", "image/png", "image/webp"];
@@ -85,7 +85,7 @@ pub async fn answer(
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
             .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
-            .ok_or_else(|| hand_back_because(HandBack::Other))?;
+            .ok_or_else(|| hand_back_because(Deferred::Other))?;
         issue(&payload, &state_dir, &secrets_dir, now_ms)
     })
     .await
@@ -98,16 +98,16 @@ fn issue(
     secrets_dir: &Path,
     now_ms: u64,
 ) -> Result<Value, Failure> {
-    let input = parse_input(payload, alone()).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let input = parse_input(payload, alone()).ok_or_else(|| hand_back_because(Deferred::Gate))?;
     let signer = std::fs::read(secrets_dir.join(SIGNING_KEY_FILE))
         .ok()
         .and_then(|key| crate::payload_signer::from_secret(&key))
-        .ok_or_else(|| hand_back_because(HandBack::Io))?;
+        .ok_or_else(|| hand_back_because(Deferred::Io))?;
     // `attachmentsDir` in apps/server/src/config.ts.
     let attachments_dir = state_dir.join("attachments");
     let issued =
         issue_attachment_upload_url(&input, &attachments_dir.to_string_lossy(), now_ms, &signer)
-            .map_err(|_| hand_back_because(HandBack::Io))?;
+            .map_err(|_| hand_back_because(Deferred::Io))?;
     Ok(json!({
         "attachmentId": issued.attachment_id,
         "relativeUrl": issued.relative_url,
@@ -279,13 +279,13 @@ mod tests {
         std::fs::write(&key, b"").unwrap();
         assert_eq!(
             issue(&payload, &state_dir, &secrets_dir, NOW_MS),
-            Err(hand_back_because(HandBack::Io))
+            Err(hand_back_because(Deferred::Io))
         );
         assert_eq!(std::fs::read(&key).unwrap(), b"");
         std::fs::remove_file(&key).unwrap();
         assert_eq!(
             issue(&payload, &state_dir, &secrets_dir, NOW_MS),
-            Err(hand_back_because(HandBack::Io))
+            Err(hand_back_because(Deferred::Io))
         );
         assert!(!key.exists());
     }

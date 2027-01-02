@@ -61,8 +61,9 @@ fn quoted_path_around(line: &[char], at: usize) -> Option<String> {
                 return None;
             }
             let after: String = line[close + 1..].iter().collect();
-            let has_position =
-                content.rsplit_once(':').is_some_and(|(_, line)| is_number(line));
+            let has_position = content
+                .rsplit_once(':')
+                .is_some_and(|(_, line)| is_number(line));
             let position = if has_position {
                 String::new()
             } else if let Some(position) = quoted_position_after(&after) {
@@ -83,7 +84,9 @@ fn quoted_position_after(after: &str) -> Option<String> {
         let rest = rest.trim_start();
         if let Some(rest) = rest.strip_prefix("line") {
             let digits = rest.trim_start();
-            let end = digits.find(|c: char| !c.is_ascii_digit()).unwrap_or(digits.len());
+            let end = digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
             if end > 0 {
                 return Some(digits[..end].to_owned());
             }
@@ -94,7 +97,9 @@ fn quoted_position_after(after: &str) -> Option<String> {
         let rest = after[1..].trim_start();
         if let Some(rest) = rest.strip_prefix("line") {
             let rest = rest.trim_start().trim_start_matches(':').trim_start();
-            let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
             if end > 0 {
                 return Some(rest[..end].to_owned());
             }
@@ -102,14 +107,18 @@ fn quoted_position_after(after: &str) -> Option<String> {
         return None;
     }
     if let Some(rest) = after.strip_prefix(':') {
-        let first_end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        let first_end = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len());
         if first_end == 0 {
             return None;
         }
         let mut position = rest[..first_end].to_owned();
         let rest = &rest[first_end..];
         if let Some(rest) = rest.strip_prefix(':') {
-            let second_end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+            let second_end = rest
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(rest.len());
             if second_end > 0 {
                 position.push(':');
                 position.push_str(&rest[..second_end]);

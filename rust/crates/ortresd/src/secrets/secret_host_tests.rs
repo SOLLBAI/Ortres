@@ -97,7 +97,7 @@ async fn node_checks_again_when_it_could_not_be_told_of_the_secret() {
     let node = start(|_, _| died());
     let op = FakeOp::new(fixture["answers"].clone());
     let host = host(&node, Some(fixture["settings"].clone()), &op);
-    let handed_back = Err(hand_back_because(HandBack::NodeCall));
+    let handed_back = Err(hand_back_because(Deferred::NodeCall));
     assert_eq!(host.check(&source(KEY)).await, handed_back);
 }
 

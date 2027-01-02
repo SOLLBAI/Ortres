@@ -1,8 +1,11 @@
 import {
   CommandId,
+  type EnvironmentContextRecord,
   type EnvironmentId,
   type ModelSelection,
+  type PreviewAnnotationPayload,
   type ScopedThreadRef,
+  type ThreadContextRecord,
   type ThreadId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "@ortres/contracts";
@@ -34,7 +37,23 @@ import {
   useComposerDraftStore,
   DraftId,
 } from "../../composerDraftStore";
-import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@ortres/shared/composerContextReferences";
+import {
+  ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+  collectComposerContextReferences,
+} from "@ortres/shared/composerContextReferences";
+import { formatInlineContextReference } from "../../lib/composerContextReferences";
+import {
+  fileContextReference,
+  imageContextReference,
+  previewAnnotationContextReference,
+  previewAnnotationFromRecord,
+  reviewCommentContextReference,
+  reviewCommentFromRecord,
+  terminalContextDraftFromRecord,
+  terminalContextReference,
+} from "../../lib/composerContextRecords";
+import type { TerminalContextDraft } from "../../lib/terminalContext";
+import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { createModelSelection } from "@ortres/shared/model";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
@@ -48,7 +67,7 @@ import {
   waitForRevertedMessage,
 } from "../ChatView.logic";
 import { readPreparedConnection } from "../../state/session";
-import { recallComposerMessage } from "./composerPromptHistory";
+import { rewindComposerMessage } from "./composerPromptHistory";
 
 // Kept per route so a send in flight, and the multiple-model selections, survive
 // ChatView remounting while the user navigates.
@@ -249,36 +268,145 @@ export async function rewindToMessage(input: {
         ),
       });
     }
-    const currentPrompt = store.getComposerDraft(draftTarget)?.prompt ?? "";
-    const { prompt: restoredPrompt, mentions } = recallComposerMessage(message);
-    const nextPrompt =
-      restoredPrompt.length === 0
-        ? currentPrompt
-        : currentPrompt.length > 0
-          ? `${currentPrompt}\n\n${restoredPrompt}`
-          : restoredPrompt;
-    store.setPrompt(draftTarget, nextPrompt);
-    // The restored prompt already carries the chips; these add only their records.
-    store.addThreadContexts(draftTarget, mentions.threadContexts, { appendReference: false });
-    store.addEnvironmentContexts(draftTarget, mentions.environmentContexts, {
-      appendReference: false,
-    });
+    const held = store.getComposerDraft(draftTarget);
+    const currentPrompt = held?.prompt ?? "";
+    const restored = rewindComposerMessage(message);
+    const chips = new Map<string, string>();
+    const terminalContexts: TerminalContextDraft[] = [];
+    for (const record of restored.records) {
+      if (record.kind !== "terminal") continue;
+      const imported = terminalContextDraftFromRecord(record, input.threadId);
+      const match = [...(held?.terminalContexts ?? []), ...terminalContexts].find(
+        (entry) =>
+          entry.terminalId === imported.terminalId &&
+          entry.lineStart === imported.lineStart &&
+          entry.lineEnd === imported.lineEnd,
+      );
+      const restoredContext =
+        match ??
+        ((held?.terminalContexts ?? []).some((entry) => entry.id === imported.id) ||
+        terminalContexts.some((entry) => entry.id === imported.id)
+          ? { ...imported, id: randomUUID() }
+          : imported);
+      if (!match) terminalContexts.push(restoredContext);
+      chips.set(
+        record.contextId,
+        formatInlineContextReference(terminalContextReference(restoredContext)),
+      );
+    }
+    const reviewComments: ReviewCommentContext[] = [];
+    for (const record of restored.records) {
+      if (record.kind !== "review-comment") continue;
+      const imported = reviewCommentFromRecord(record);
+      const collision = [...(held?.reviewComments ?? []), ...reviewComments].some(
+        (entry) => entry.id === imported.id,
+      );
+      const restoredComment = collision ? { ...imported, id: randomUUID() } : imported;
+      reviewComments.push(restoredComment);
+      chips.set(
+        record.contextId,
+        formatInlineContextReference(reviewCommentContextReference(restoredComment)),
+      );
+    }
+    const previewAnnotations: PreviewAnnotationPayload[] = [];
+    const annotationIdByScreenshot = new Map<string, string>();
+    for (const record of restored.records) {
+      if (record.kind !== "preview-annotation") continue;
+      const imported = previewAnnotationFromRecord(record);
+      const collision = [...(held?.previewAnnotations ?? []), ...previewAnnotations].some(
+        (entry) => entry.id === imported.id,
+      );
+      const restoredAnnotation = collision ? { ...imported, id: randomUUID() } : imported;
+      previewAnnotations.push(restoredAnnotation);
+      chips.set(
+        record.contextId,
+        formatInlineContextReference(previewAnnotationContextReference(restoredAnnotation)),
+      );
+      if (record.screenshotContextId) {
+        const screenshot = restored.records.find(
+          (entry) => entry.contextId === record.screenshotContextId,
+        );
+        if (
+          screenshot &&
+          "attachmentId" in screenshot &&
+          typeof screenshot.attachmentId === "string"
+        ) {
+          annotationIdByScreenshot.set(screenshot.attachmentId, restoredAnnotation.id);
+        }
+      }
+    }
+    const attachmentChips = new Map<string, string>();
     const images: ComposerImageAttachment[] = [];
     const restoredFiles: ComposerFileAttachment[] = [];
     files.forEach((file, index) => {
+      const original = message.attachments?.[index];
       const attachment = {
-        id: randomUUID(),
+        id: (original?.id && annotationIdByScreenshot.get(original.id)) || randomUUID(),
         name: file.name,
         mimeType: file.type,
         sizeBytes: file.size,
         file,
       };
-      if (message.attachments?.[index]?.type === "image") {
-        images.push({ ...attachment, type: "image", previewUrl: URL.createObjectURL(file) });
+      if (original?.type === "image") {
+        const image = { ...attachment, type: "image" as const, previewUrl: URL.createObjectURL(file) };
+        images.push(image);
+        if (original.id) {
+          attachmentChips.set(
+            original.id,
+            formatInlineContextReference(imageContextReference(image)),
+          );
+        }
       } else {
-        restoredFiles.push({ ...attachment, type: "file" });
+        const restoredFile = { ...attachment, type: "file" as const };
+        restoredFiles.push(restoredFile);
+        if (original?.id) {
+          attachmentChips.set(
+            original.id,
+            formatInlineContextReference(fileContextReference(restoredFile)),
+          );
+        }
       }
     });
+    for (const record of restored.records) {
+      if (record.kind !== "image" && record.kind !== "file") continue;
+      const chip = attachmentChips.get(record.attachmentId);
+      if (chip) chips.set(record.contextId, chip);
+    }
+    let promptWithChips = restored.prompt;
+    for (const reference of collectComposerContextReferences(promptWithChips).toReversed()) {
+      const chip = chips.get(reference.contextId);
+      if (chip === undefined) continue;
+      promptWithChips =
+        promptWithChips.slice(0, reference.start) + chip + promptWithChips.slice(reference.end);
+    }
+    const nextPrompt =
+      promptWithChips.length === 0
+        ? currentPrompt
+        : currentPrompt.length > 0
+          ? `${currentPrompt}\n\n${promptWithChips}`
+          : promptWithChips;
+    store.setPrompt(draftTarget, nextPrompt);
+    // The restored prompt already carries the chips; these add only their records.
+    const threadContexts = restored.records.filter(
+      (record): record is ThreadContextRecord => record.kind === "thread",
+    );
+    const environmentContexts = restored.records.filter(
+      (record): record is EnvironmentContextRecord => record.kind === "environment",
+    );
+    store.addThreadContexts(draftTarget, threadContexts, { appendReference: false });
+    store.addEnvironmentContexts(draftTarget, environmentContexts, {
+      appendReference: false,
+    });
+    store.addTerminalContexts(draftTarget, terminalContexts, { appendReference: false });
+    for (const comment of reviewComments) {
+      store.addReviewComment(draftTarget, comment, { appendReference: false });
+    }
+    for (const annotation of previewAnnotations) {
+      store.addPreviewAnnotation(draftTarget, annotation, { appendReference: false });
+    }
+    if (restored.replyTo && !held?.replyTo) {
+      store.setReplyTo(draftTarget, restored.replyTo);
+    }
     store.addImages(draftTarget, images, { allowDuplicates: true });
     store.addFiles(draftTarget, restoredFiles, { allowDuplicates: true });
     return { error: null, prompt: nextPrompt };

@@ -287,9 +287,16 @@ impl ProviderAdapterV2SessionRuntime for ExposedRuntime {
     }
 
     fn start_turn(&self, input: ProviderAdapterV2TurnInput) -> Answer<()> {
+        let thread_id = input.thread_id.clone();
         let busy = busy_turn_input(&input);
-        (self.manager).busy_turn(&self.runtime, busy, |runtime| {
+        let manager = Arc::clone(&self.manager);
+        let runtime = Arc::clone(&self.runtime);
+        let started = manager.busy_turn(&runtime, busy, |runtime| {
             call(runtime, |runtime| runtime.start_turn(input))
+        });
+        Box::pin(async move {
+            manager.clear_prompt_suggestion(&thread_id).await;
+            started.await
         })
     }
 

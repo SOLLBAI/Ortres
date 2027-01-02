@@ -1,4 +1,4 @@
-﻿#![allow(dead_code)]
+#![allow(dead_code)]
 
 //! Port of `apps/server/src/persistence/Migrations.ts`: the migration manifest, V2-preview history
 //! checks, the pending-migration probe and `runMigrations`.
@@ -138,7 +138,10 @@ mod m141_agent_task_statuses;
 mod m142_agent_task_ownership;
 mod m143_team_workspaces;
 mod m144_team_workspace_leases;
+mod m145_scheduled_task_run_fire_key;
+mod m146_provider_thread_native_id_index;
 mod m147_workflow_opened_run_receipts;
+mod m148_prompt_suggestions;
 mod sql_steps;
 
 use std::collections::HashMap;
@@ -278,7 +281,10 @@ pub const MIGRATION_ENTRIES: &[(i64, &str)] = &[
     (142, "AgentTaskOwnership"),
     (143, "TeamWorkspaces"),
     (144, "TeamWorkspaceLeases"),
+    (145, "ScheduledTaskRunFireKey"),
+    (146, "ProviderThreadNativeIdIndex"),
     (147, "WorkflowOpenedRunReceipts"),
+    (148, "PromptSuggestions"),
 ];
 
 /// Applies one migration of `MIGRATION_ENTRIES`.
@@ -407,7 +413,10 @@ pub fn run_migration_module(id: i64, conn: &Connection) -> Result<(), String> {
         142 => m142_agent_task_ownership::run(conn),
         143 => m143_team_workspaces::run(conn),
         144 => m144_team_workspace_leases::run(conn),
+        145 => m145_scheduled_task_run_fire_key::run(conn),
+        146 => m146_provider_thread_native_id_index::run(conn),
         147 => m147_workflow_opened_run_receipts::run(conn),
+        148 => m148_prompt_suggestions::run(conn),
         _ => Err(format!("Unknown migration {id}")),
     }
 }
@@ -752,17 +761,14 @@ mod tests {
     }
 
     #[test]
-    fn manifest_lists_every_entry_and_ends_at_workflow_opened_run_receipts() {
-        assert_eq!(MIGRATION_MANIFEST.len(), 124);
+    fn manifest_lists_every_entry_and_ends_at_prompt_suggestions() {
+        assert_eq!(MIGRATION_MANIFEST.len(), 127);
         assert_eq!(
             MIGRATION_MANIFEST.first(),
             Some(&(1, "OrchestrationEvents"))
         );
-        assert_eq!(
-            MIGRATION_MANIFEST.last(),
-            Some(&(147, "WorkflowOpenedRunReceipts"))
-        );
-        assert_eq!(LATEST_MIGRATION_ID, 147);
+        assert_eq!(MIGRATION_MANIFEST.last(), Some(&(148, "PromptSuggestions")));
+        assert_eq!(LATEST_MIGRATION_ID, 148);
         assert_eq!(FIRST_V2_MIGRATION_ID, 55);
         assert!(MIGRATION_MANIFEST.contains(&(55, "OrchestrationV2")));
         assert!(MIGRATION_MANIFEST.contains(&(81, "InferenceRequests")));
@@ -1007,7 +1013,7 @@ mod tests {
 
     #[test]
     fn logs_the_lines_the_desktop_waits_for() {
-        let conn = at(144);
+        let conn = at(147);
         let mut lines = Vec::new();
         let mut run = |conn: &Connection| {
             lines.clear();
@@ -1022,7 +1028,7 @@ mod tests {
             .unwrap();
             lines.clone()
         };
-        let migration = "147_WorkflowOpenedRunReceipts".to_owned();
+        let migration = "148_PromptSuggestions".to_owned();
         assert_eq!(
             run(&conn),
             [
@@ -1042,7 +1048,7 @@ mod tests {
             [
                 MigrationLog::Current,
                 MigrationLog::Diverged {
-                    divergent: vec!["148:NewerV2Migration (unknown to this build)".to_owned()],
+                    divergent: vec!["149:NewerV2Migration (unknown to this build)".to_owned()],
                 },
             ]
         );

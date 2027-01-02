@@ -112,10 +112,7 @@ pub(super) fn offers(detail: &Detail, primary: Option<Primary>, single: bool) ->
         draft_toggle: open
             && detail.can(if detail.is_draft { "ready" } else { "draft" })
             && !(detail.is_draft && primary == Some(Primary::Ready)),
-        merge_now: immediate_mergeable
-            && mergeable
-            && auto_primary
-            && detail.can("merge"),
+        merge_now: immediate_mergeable && mergeable && auto_primary && detail.can("merge"),
         enable_auto_merge: single
             && mergeable
             && !armed

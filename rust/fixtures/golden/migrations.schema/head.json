@@ -1,128 +1,501 @@
 {
   "migrations": [
-    [1, "OrchestrationEvents"],
-    [2, "OrchestrationCommandReceipts"],
-    [3, "CheckpointDiffBlobs"],
-    [4, "ProviderSessionRuntime"],
-    [5, "Projections"],
-    [6, "ProjectionThreadSessionRuntimeModeColumns"],
-    [7, "ProjectionThreadMessageAttachments"],
-    [8, "ProjectionThreadActivitySequence"],
-    [9, "ProviderSessionRuntimeMode"],
-    [10, "ProjectionThreadsRuntimeMode"],
-    [11, "OrchestrationThreadCreatedRuntimeMode"],
-    [12, "ProjectionThreadsInteractionMode"],
-    [13, "ProjectionThreadProposedPlans"],
-    [14, "ProjectionThreadProposedPlanImplementation"],
-    [15, "ProjectionTurnsSourceProposedPlan"],
-    [16, "CanonicalizeModelSelections"],
-    [17, "ProjectionThreadsArchivedAt"],
-    [18, "ProjectionThreadsArchivedAtIndex"],
-    [19, "ProjectionSnapshotLookupIndexes"],
-    [20, "AuthAccessManagement"],
-    [21, "AuthSessionClientMetadata"],
-    [22, "AuthSessionLastConnectedAt"],
-    [23, "ProjectionThreadShellSummary"],
-    [24, "BackfillProjectionThreadShellSummary"],
-    [25, "CleanupInvalidProjectionPendingApprovals"],
-    [26, "CanonicalizeModelSelectionOptions"],
-    [27, "ProviderSessionRuntimeInstanceId"],
-    [28, "ProjectionThreadSessionInstanceId"],
-    [29, "ProjectionThreadDetailOrderingIndexes"],
-    [30, "ProjectionThreadShellArchiveIndexes"],
-    [31, "AuthAuthorizationScopes"],
-    [32, "AuthPairingProofKeyThumbprint"],
-    [33, "ProjectionThreadsSettled"],
-    [34, "ProjectionThreadsSnoozed"],
-    [35, "ProjectionThreadTitleRegeneration"],
-    [36, "ProjectionThreadsPinned"],
-    [37, "ProjectionTurnsKeysetIndex"],
-    [38, "ProjectionThreadsPinOrderKey"],
-    [39, "ProjectionProjectsDefaultThreadEnvMode"],
-    [40, "ProjectionProjectFaviconPath"],
-    [41, "AuthSessionClientConnection"],
-    [42, "ProjectionThreadLinkedPullRequest"],
-    [43, "ProjectionThreadsUnsettledAt"],
-    [44, "ClearAutomaticProjectModelDefaults"],
-    [45, "ProjectionProjectsAutoPull"],
-    [46, "RepairAutomaticSettlementTimestamps"],
-    [47, "ProjectionProjectIcon"],
-    [48, "ProjectionThreadBranchPullRequest"],
-    [49, "ProjectionThreadsActiveOrderKey"],
-    [50, "ProjectionThreadPullRequests"],
-    [51, "ProjectionThreadMessageContext"],
-    [52, "ProjectionThreadTitleState"],
-    [53, "PullRequestFilesViewed"],
-    [54, "ProjectionThreadsAutoSettleDisabledAt"],
-    [55, "OrchestrationV2"],
-    [56, "RemoveRedundantProjectionIndexes"],
-    [57, "ScheduledTaskWebhooks"],
-    [58, "WebhookRelayDeliveries"],
-    [59, "McpAppModelContext"],
-    [60, "ThreadSnapshotWindowIndexes"],
-    [61, "PullRequestReviewGuides"],
-    [62, "ThreadFailureLookupIndex"],
-    [63, "DropUnusedV1Projections"],
-    [64, "CanonicalizeThreadPullRequestLinks"],
-    [65, "CodexUsageNativeTurnIndex"],
-    [66, "RepairClientSettlementTimestamps"],
-    [67, "WebhookDedupe"],
-    [68, "ShellStopRequestIndex"],
-    [69, "ThreadMessageSearch"],
-    [70, "PeerLinks"],
-    [71, "PeerLinkFence"],
-    [72, "WaitingLinkRequestIndex"],
-    [73, "ActiveTurnItemIndexes"],
-    [74, "ExcludeAttachmentPlaceholdersFromSearch"],
-    [75, "SubagentDeliveryState"],
-    [76, "ProjectionProjectsPinArchive"],
-    [77, "RepairBooleanSettledOverride"],
-    [78, "DropOrchestrationEventCorrelationIndex"],
-    [79, "DelegatedRecoveryIndexes"],
-    [80, "ScheduledTaskThreadMode"],
-    [81, "InferenceRequests"],
-    [82, "InferenceRequestRouting"],
-    [103, "ProjectionMessageSearchText"],
-    [104, "TurnItemConversationIndex"],
-    [105, "CommandReadIndexes"],
-    [106, "LastExecutedRunIndex"],
-    [107, "TurnItemCounts"],
-    [108, "QueuedTurnInputIndex"],
-    [109, "ProjectionProjectsCustomTitle"],
-    [110, "TurnItemTypeStatusIndex"],
-    [111, "ShellThreadReadIndexes"],
-    [112, "AuthConnectDevices"],
-    [113, "AuthConnectDeniedRequests"],
-    [114, "QueuedTurnInputIndexJsonValid"],
-    [115, "ProviderTurnAttemptIndex"],
-    [116, "TurnItemMessageOrdinalIndex"],
-    [117, "TurnItemInlineWorkOutput"],
-    [118, "RepairStaleTitleRegeneration"],
-    [119, "IssueTrackerBindings"],
-    [120, "ActiveShellIndexIndexes"],
-    [121, "BackgroundRecoveryIndexes"],
-    [122, "TurnStartReadIndexes"],
-    [123, "DelegatedTaskReadIndexes"],
-    [124, "ThreadItemCounts"],
-    [125, "InferenceDiagnostics"],
-    [126, "IssueTrackerAdditionalScopes"],
-    [127, "ProjectionProjectsTrackedFolders"],
-    [128, "TaskFolders"],
-    [129, "WorktreePathKeyIndex"],
-    [130, "DeferredSlashCommandIndex"],
-    [132, "IssueTrackerAccounts"],
-    [133, "Workflows"],
-    [134, "SupersededRunAttemptIndex"],
-    [135, "LayoutCommandApprovals"],
-    [136, "WorkflowSkippedRuns"],
-    [137, "WorkflowRunIndexes"],
-    [138, "WorkflowRunTags"],
-    [139, "AgentTaskList"],
-    [140, "AgentTaskScheduling"],
-    [141, "AgentTaskStatuses"],
-    [142, "AgentTaskOwnership"],
-    [143, "TeamWorkspaces"],
-    [144, "TeamWorkspaceLeases"]
+    [
+      1,
+      "OrchestrationEvents"
+    ],
+    [
+      2,
+      "OrchestrationCommandReceipts"
+    ],
+    [
+      3,
+      "CheckpointDiffBlobs"
+    ],
+    [
+      4,
+      "ProviderSessionRuntime"
+    ],
+    [
+      5,
+      "Projections"
+    ],
+    [
+      6,
+      "ProjectionThreadSessionRuntimeModeColumns"
+    ],
+    [
+      7,
+      "ProjectionThreadMessageAttachments"
+    ],
+    [
+      8,
+      "ProjectionThreadActivitySequence"
+    ],
+    [
+      9,
+      "ProviderSessionRuntimeMode"
+    ],
+    [
+      10,
+      "ProjectionThreadsRuntimeMode"
+    ],
+    [
+      11,
+      "OrchestrationThreadCreatedRuntimeMode"
+    ],
+    [
+      12,
+      "ProjectionThreadsInteractionMode"
+    ],
+    [
+      13,
+      "ProjectionThreadProposedPlans"
+    ],
+    [
+      14,
+      "ProjectionThreadProposedPlanImplementation"
+    ],
+    [
+      15,
+      "ProjectionTurnsSourceProposedPlan"
+    ],
+    [
+      16,
+      "CanonicalizeModelSelections"
+    ],
+    [
+      17,
+      "ProjectionThreadsArchivedAt"
+    ],
+    [
+      18,
+      "ProjectionThreadsArchivedAtIndex"
+    ],
+    [
+      19,
+      "ProjectionSnapshotLookupIndexes"
+    ],
+    [
+      20,
+      "AuthAccessManagement"
+    ],
+    [
+      21,
+      "AuthSessionClientMetadata"
+    ],
+    [
+      22,
+      "AuthSessionLastConnectedAt"
+    ],
+    [
+      23,
+      "ProjectionThreadShellSummary"
+    ],
+    [
+      24,
+      "BackfillProjectionThreadShellSummary"
+    ],
+    [
+      25,
+      "CleanupInvalidProjectionPendingApprovals"
+    ],
+    [
+      26,
+      "CanonicalizeModelSelectionOptions"
+    ],
+    [
+      27,
+      "ProviderSessionRuntimeInstanceId"
+    ],
+    [
+      28,
+      "ProjectionThreadSessionInstanceId"
+    ],
+    [
+      29,
+      "ProjectionThreadDetailOrderingIndexes"
+    ],
+    [
+      30,
+      "ProjectionThreadShellArchiveIndexes"
+    ],
+    [
+      31,
+      "AuthAuthorizationScopes"
+    ],
+    [
+      32,
+      "AuthPairingProofKeyThumbprint"
+    ],
+    [
+      33,
+      "ProjectionThreadsSettled"
+    ],
+    [
+      34,
+      "ProjectionThreadsSnoozed"
+    ],
+    [
+      35,
+      "ProjectionThreadTitleRegeneration"
+    ],
+    [
+      36,
+      "ProjectionThreadsPinned"
+    ],
+    [
+      37,
+      "ProjectionTurnsKeysetIndex"
+    ],
+    [
+      38,
+      "ProjectionThreadsPinOrderKey"
+    ],
+    [
+      39,
+      "ProjectionProjectsDefaultThreadEnvMode"
+    ],
+    [
+      40,
+      "ProjectionProjectFaviconPath"
+    ],
+    [
+      41,
+      "AuthSessionClientConnection"
+    ],
+    [
+      42,
+      "ProjectionThreadLinkedPullRequest"
+    ],
+    [
+      43,
+      "ProjectionThreadsUnsettledAt"
+    ],
+    [
+      44,
+      "ClearAutomaticProjectModelDefaults"
+    ],
+    [
+      45,
+      "ProjectionProjectsAutoPull"
+    ],
+    [
+      46,
+      "RepairAutomaticSettlementTimestamps"
+    ],
+    [
+      47,
+      "ProjectionProjectIcon"
+    ],
+    [
+      48,
+      "ProjectionThreadBranchPullRequest"
+    ],
+    [
+      49,
+      "ProjectionThreadsActiveOrderKey"
+    ],
+    [
+      50,
+      "ProjectionThreadPullRequests"
+    ],
+    [
+      51,
+      "ProjectionThreadMessageContext"
+    ],
+    [
+      52,
+      "ProjectionThreadTitleState"
+    ],
+    [
+      53,
+      "PullRequestFilesViewed"
+    ],
+    [
+      54,
+      "ProjectionThreadsAutoSettleDisabledAt"
+    ],
+    [
+      55,
+      "OrchestrationV2"
+    ],
+    [
+      56,
+      "RemoveRedundantProjectionIndexes"
+    ],
+    [
+      57,
+      "ScheduledTaskWebhooks"
+    ],
+    [
+      58,
+      "WebhookRelayDeliveries"
+    ],
+    [
+      59,
+      "McpAppModelContext"
+    ],
+    [
+      60,
+      "ThreadSnapshotWindowIndexes"
+    ],
+    [
+      61,
+      "PullRequestReviewGuides"
+    ],
+    [
+      62,
+      "ThreadFailureLookupIndex"
+    ],
+    [
+      63,
+      "DropUnusedV1Projections"
+    ],
+    [
+      64,
+      "CanonicalizeThreadPullRequestLinks"
+    ],
+    [
+      65,
+      "CodexUsageNativeTurnIndex"
+    ],
+    [
+      66,
+      "RepairClientSettlementTimestamps"
+    ],
+    [
+      67,
+      "WebhookDedupe"
+    ],
+    [
+      68,
+      "ShellStopRequestIndex"
+    ],
+    [
+      69,
+      "ThreadMessageSearch"
+    ],
+    [
+      70,
+      "PeerLinks"
+    ],
+    [
+      71,
+      "PeerLinkFence"
+    ],
+    [
+      72,
+      "WaitingLinkRequestIndex"
+    ],
+    [
+      73,
+      "ActiveTurnItemIndexes"
+    ],
+    [
+      74,
+      "ExcludeAttachmentPlaceholdersFromSearch"
+    ],
+    [
+      75,
+      "SubagentDeliveryState"
+    ],
+    [
+      76,
+      "ProjectionProjectsPinArchive"
+    ],
+    [
+      77,
+      "RepairBooleanSettledOverride"
+    ],
+    [
+      78,
+      "DropOrchestrationEventCorrelationIndex"
+    ],
+    [
+      79,
+      "DelegatedRecoveryIndexes"
+    ],
+    [
+      80,
+      "ScheduledTaskThreadMode"
+    ],
+    [
+      81,
+      "InferenceRequests"
+    ],
+    [
+      82,
+      "InferenceRequestRouting"
+    ],
+    [
+      103,
+      "ProjectionMessageSearchText"
+    ],
+    [
+      104,
+      "TurnItemConversationIndex"
+    ],
+    [
+      105,
+      "CommandReadIndexes"
+    ],
+    [
+      106,
+      "LastExecutedRunIndex"
+    ],
+    [
+      107,
+      "TurnItemCounts"
+    ],
+    [
+      108,
+      "QueuedTurnInputIndex"
+    ],
+    [
+      109,
+      "ProjectionProjectsCustomTitle"
+    ],
+    [
+      110,
+      "TurnItemTypeStatusIndex"
+    ],
+    [
+      111,
+      "ShellThreadReadIndexes"
+    ],
+    [
+      112,
+      "AuthConnectDevices"
+    ],
+    [
+      113,
+      "AuthConnectDeniedRequests"
+    ],
+    [
+      114,
+      "QueuedTurnInputIndexJsonValid"
+    ],
+    [
+      115,
+      "ProviderTurnAttemptIndex"
+    ],
+    [
+      116,
+      "TurnItemMessageOrdinalIndex"
+    ],
+    [
+      117,
+      "TurnItemInlineWorkOutput"
+    ],
+    [
+      118,
+      "RepairStaleTitleRegeneration"
+    ],
+    [
+      119,
+      "IssueTrackerBindings"
+    ],
+    [
+      120,
+      "ActiveShellIndexIndexes"
+    ],
+    [
+      121,
+      "BackgroundRecoveryIndexes"
+    ],
+    [
+      122,
+      "TurnStartReadIndexes"
+    ],
+    [
+      123,
+      "DelegatedTaskReadIndexes"
+    ],
+    [
+      124,
+      "ThreadItemCounts"
+    ],
+    [
+      125,
+      "InferenceDiagnostics"
+    ],
+    [
+      126,
+      "IssueTrackerAdditionalScopes"
+    ],
+    [
+      127,
+      "ProjectionProjectsTrackedFolders"
+    ],
+    [
+      128,
+      "TaskFolders"
+    ],
+    [
+      129,
+      "WorktreePathKeyIndex"
+    ],
+    [
+      130,
+      "DeferredSlashCommandIndex"
+    ],
+    [
+      132,
+      "IssueTrackerAccounts"
+    ],
+    [
+      133,
+      "Workflows"
+    ],
+    [
+      134,
+      "SupersededRunAttemptIndex"
+    ],
+    [
+      135,
+      "LayoutCommandApprovals"
+    ],
+    [
+      136,
+      "WorkflowSkippedRuns"
+    ],
+    [
+      137,
+      "WorkflowRunIndexes"
+    ],
+    [
+      138,
+      "WorkflowRunTags"
+    ],
+    [
+      139,
+      "AgentTaskList"
+    ],
+    [
+      140,
+      "AgentTaskScheduling"
+    ],
+    [
+      141,
+      "AgentTaskStatuses"
+    ],
+    [
+      142,
+      "AgentTaskOwnership"
+    ],
+    [
+      143,
+      "TeamWorkspaces"
+    ],
+    [
+      144,
+      "TeamWorkspaceLeases"
+    ],
+    [
+      148,
+      "PromptSuggestions"
+    ]
   ],
   "schema": [
     {
@@ -949,6 +1322,12 @@
     },
     {
       "type": "index",
+      "name": "prompt_suggestions_updated_seq",
+      "tbl_name": "prompt_suggestions",
+      "sql": "CREATE INDEX prompt_suggestions_updated_seq ON prompt_suggestions (updated_seq)"
+    },
+    {
+      "type": "index",
       "name": "sqlite_autoindex_agent_task_dependencies_1",
       "tbl_name": "agent_task_dependencies",
       "sql": null
@@ -1693,6 +2072,12 @@
     },
     {
       "type": "table",
+      "name": "prompt_suggestions",
+      "tbl_name": "prompt_suggestions",
+      "sql": "CREATE TABLE prompt_suggestions (thread_id TEXT PRIMARY KEY, run_id TEXT NOT NULL, text TEXT NOT NULL, updated_seq INTEGER NOT NULL)"
+    },
+    {
+      "type": "table",
       "name": "provider_session_runtime",
       "tbl_name": "provider_session_runtime",
       "sql": "CREATE TABLE provider_session_runtime (\n      thread_id TEXT PRIMARY KEY,\n      provider_name TEXT NOT NULL,\n      adapter_key TEXT NOT NULL,\n      runtime_mode TEXT NOT NULL DEFAULT 'full-access',\n      status TEXT NOT NULL,\n      last_seen_at TEXT NOT NULL,\n      resume_cursor_json TEXT,\n      runtime_payload_json TEXT\n    , provider_instance_id TEXT)"
@@ -1880,813 +2265,6048 @@
   ],
   "tableInfo": {
     "agent_task_dependencies": [
-      [0, "task_id", "TEXT", 1, null, 1, 0],
-      [1, "depends_on_task_id", "TEXT", 1, null, 2, 0]
+      [
+        0,
+        "task_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "depends_on_task_id",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ]
     ],
     "agent_task_updates": [
-      [0, "update_id", "TEXT", 0, null, 1, 0],
-      [1, "task_id", "TEXT", 1, null, 0, 0],
-      [2, "at", "TEXT", 1, null, 0, 0],
-      [3, "actor_json", "TEXT", 1, null, 0, 0],
-      [4, "kind", "TEXT", 1, null, 0, 0],
-      [5, "message", "TEXT", 1, null, 0, 0],
-      [6, "status", "TEXT", 0, null, 0, 0],
-      [7, "progress", "INTEGER", 0, null, 0, 0]
+      [
+        0,
+        "update_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "task_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "actor_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "kind",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "message",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "status",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "progress",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "agent_tasks": [
-      [0, "task_id", "TEXT", 0, null, 1, 0],
-      [1, "project_id", "TEXT", 1, null, 0, 0],
-      [2, "title", "TEXT", 1, null, 0, 0],
-      [3, "description", "TEXT", 1, null, 0, 0],
-      [4, "status", "TEXT", 1, null, 0, 0],
-      [5, "priority", "TEXT", 1, null, 0, 0],
-      [6, "phase", "TEXT", 1, null, 0, 0],
-      [7, "sort_index", "INTEGER", 1, null, 0, 0],
-      [8, "parent_task_id", "TEXT", 0, null, 0, 0],
-      [9, "assigned_agent", "TEXT", 0, null, 0, 0],
-      [10, "thread_id", "TEXT", 0, null, 0, 0],
-      [11, "dependencies_json", "TEXT", 1, null, 0, 0],
-      [12, "artifacts_json", "TEXT", 1, null, 0, 0],
-      [13, "criteria_json", "TEXT", 1, null, 0, 0],
-      [14, "expected_output", "TEXT", 0, null, 0, 0],
-      [15, "blocked_reason", "TEXT", 0, null, 0, 0],
-      [16, "progress", "INTEGER", 0, null, 0, 0],
-      [17, "due_at", "TEXT", 0, null, 0, 0],
-      [18, "created_at", "TEXT", 1, null, 0, 0],
-      [19, "started_at", "TEXT", 0, null, 0, 0],
-      [20, "completed_at", "TEXT", 0, null, 0, 0],
-      [21, "updated_at", "TEXT", 1, null, 0, 0],
-      [22, "created_by_json", "TEXT", 1, null, 0, 0],
-      [23, "updated_by_json", "TEXT", 1, null, 0, 0],
-      [24, "scheduled_start", "TEXT", 0, null, 0, 0],
-      [25, "scheduled_end", "TEXT", 0, null, 0, 0],
-      [26, "timezone", "TEXT", 0, null, 0, 0],
-      [27, "scheduling_type", "TEXT", 1, "'unscheduled'", 0, 0],
-      [28, "team_id", "TEXT", 0, null, 0, 0],
-      [29, "requires_confirmation", "INTEGER", 1, "0", 0, 0],
-      [30, "confirmed_at", "TEXT", 0, null, 0, 0],
-      [31, "needs_user", "INTEGER", 1, "0", 0, 0]
+      [
+        0,
+        "task_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "project_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "title",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "description",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "priority",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "phase",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "sort_index",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "parent_task_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "assigned_agent",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "dependencies_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "artifacts_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "criteria_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        14,
+        "expected_output",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        15,
+        "blocked_reason",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        16,
+        "progress",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        17,
+        "due_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        18,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        19,
+        "started_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        20,
+        "completed_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        21,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        22,
+        "created_by_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        23,
+        "updated_by_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        24,
+        "scheduled_start",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        25,
+        "scheduled_end",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        26,
+        "timezone",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        27,
+        "scheduling_type",
+        "TEXT",
+        1,
+        "'unscheduled'",
+        0,
+        0
+      ],
+      [
+        28,
+        "team_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        29,
+        "requires_confirmation",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        30,
+        "confirmed_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        31,
+        "needs_user",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ]
     ],
     "agent_team_request_claims": [
-      [0, "project_id", "TEXT", 1, null, 1, 0],
-      [1, "request_id", "TEXT", 1, null, 2, 0],
-      [2, "owner_id", "TEXT", 1, null, 0, 0],
-      [3, "lease_expires_at", "INTEGER", 1, null, 0, 0],
-      [4, "settled_at", "INTEGER", 0, null, 0, 0]
+      [
+        0,
+        "project_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "request_id",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "owner_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "lease_expires_at",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "settled_at",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "agent_team_workspaces": [
-      [0, "project_id", "TEXT", 0, null, 1, 0],
-      [1, "state_json", "TEXT", 1, null, 0, 0],
-      [2, "updated_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "project_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "state_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "auth_connect_devices": [
-      [0, "proof_key_thumbprint", "TEXT", 0, null, 1, 0],
-      [1, "client_json", "TEXT", 0, null, 0, 0],
-      [2, "approved_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "proof_key_thumbprint",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "client_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "approved_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "auth_pairing_links": [
-      [0, "id", "TEXT", 0, null, 1, 0],
-      [1, "credential", "TEXT", 1, null, 0, 0],
-      [2, "method", "TEXT", 1, null, 0, 0],
-      [3, "scopes", "TEXT", 1, null, 0, 0],
-      [4, "subject", "TEXT", 1, null, 0, 0],
-      [5, "label", "TEXT", 0, null, 0, 0],
-      [6, "created_at", "TEXT", 1, null, 0, 0],
-      [7, "expires_at", "TEXT", 1, null, 0, 0],
-      [8, "consumed_at", "TEXT", 0, null, 0, 0],
-      [9, "revoked_at", "TEXT", 0, null, 0, 0],
-      [10, "proof_key_thumbprint", "TEXT", 0, null, 0, 0],
-      [11, "requires_connect_approval", "INTEGER", 1, "0", 0, 0],
-      [12, "requested_client_json", "TEXT", 0, null, 0, 0],
-      [13, "connect_denied", "INTEGER", 1, "0", 0, 0]
+      [
+        0,
+        "id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "credential",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "method",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "scopes",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "subject",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "label",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "expires_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "consumed_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "revoked_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "proof_key_thumbprint",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "requires_connect_approval",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        12,
+        "requested_client_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "connect_denied",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ]
     ],
     "auth_sessions": [
-      [0, "session_id", "TEXT", 0, null, 1, 0],
-      [1, "subject", "TEXT", 1, null, 0, 0],
-      [2, "scopes", "TEXT", 1, null, 0, 0],
-      [3, "method", "TEXT", 1, null, 0, 0],
-      [4, "client_label", "TEXT", 0, null, 0, 0],
-      [5, "client_ip_address", "TEXT", 0, null, 0, 0],
-      [6, "client_user_agent", "TEXT", 0, null, 0, 0],
-      [7, "client_device_type", "TEXT", 1, "'unknown'", 0, 0],
-      [8, "client_os", "TEXT", 0, null, 0, 0],
-      [9, "client_browser", "TEXT", 0, null, 0, 0],
-      [10, "issued_at", "TEXT", 1, null, 0, 0],
-      [11, "expires_at", "TEXT", 1, null, 0, 0],
-      [12, "last_connected_at", "TEXT", 0, null, 0, 0],
-      [13, "revoked_at", "TEXT", 0, null, 0, 0],
-      [14, "client_surface", "TEXT", 0, null, 0, 0],
-      [15, "client_app_version", "TEXT", 0, null, 0, 0],
-      [16, "proof_key_thumbprint", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "session_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "subject",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "scopes",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "method",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "client_label",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "client_ip_address",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "client_user_agent",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "client_device_type",
+        "TEXT",
+        1,
+        "'unknown'",
+        0,
+        0
+      ],
+      [
+        8,
+        "client_os",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "client_browser",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "issued_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "expires_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "last_connected_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "revoked_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        14,
+        "client_surface",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        15,
+        "client_app_version",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        16,
+        "proof_key_thumbprint",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "effect_sql_migrations": [
-      [0, "migration_id", "INTEGER", 1, null, 1, 0],
-      [1, "created_at", "datetime", 1, "current_timestamp", 0, 0],
-      [2, "name", "VARCHAR(255)", 1, null, 0, 0]
+      [
+        0,
+        "migration_id",
+        "INTEGER",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "created_at",
+        "datetime",
+        1,
+        "current_timestamp",
+        0,
+        0
+      ],
+      [
+        2,
+        "name",
+        "VARCHAR(255)",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "inference_requests": [
-      [0, "request_id", "TEXT", 0, null, 1, 0],
-      [1, "server_id", "TEXT", 1, null, 0, 0],
-      [2, "model", "TEXT", 1, null, 0, 0],
-      [3, "thread_id", "TEXT", 0, null, 0, 0],
-      [4, "run_id", "TEXT", 0, null, 0, 0],
-      [5, "purpose", "TEXT", 1, null, 0, 0],
-      [6, "status", "TEXT", 1, null, 0, 0],
-      [7, "received_at", "INTEGER", 1, null, 0, 0],
-      [8, "queue_wait_ms", "INTEGER", 0, null, 0, 0],
-      [9, "ttft_ms", "INTEGER", 0, null, 0, 0],
-      [10, "decode_ms", "INTEGER", 0, null, 0, 0],
-      [11, "duration_ms", "INTEGER", 0, null, 0, 0],
-      [12, "prompt_tokens", "INTEGER", 0, null, 0, 0],
-      [13, "cached_prompt_tokens", "INTEGER", 0, null, 0, 0],
-      [14, "completion_tokens", "INTEGER", 0, null, 0, 0],
-      [15, "parent_run_id", "TEXT", 0, null, 0, 0],
-      [16, "fallback_from", "TEXT", 0, null, 0, 0],
-      [17, "static_prefix_hash", "TEXT", 0, null, 0, 0],
-      [18, "failure_cause", "TEXT", 0, null, 0, 0],
-      [19, "upstream_http_status", "INTEGER", 0, null, 0, 0],
-      [20, "reasoning_tokens", "INTEGER", 0, null, 0, 0]
+      [
+        0,
+        "request_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "server_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "model",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "purpose",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "received_at",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "queue_wait_ms",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "ttft_ms",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "decode_ms",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "duration_ms",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "prompt_tokens",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "cached_prompt_tokens",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        14,
+        "completion_tokens",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        15,
+        "parent_run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        16,
+        "fallback_from",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        17,
+        "static_prefix_hash",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        18,
+        "failure_cause",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        19,
+        "upstream_http_status",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        20,
+        "reasoning_tokens",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "issue_tracker_accounts": [
-      [0, "tracker", "TEXT", 1, null, 1, 0],
-      [1, "account_id", "TEXT", 1, null, 2, 0],
-      [2, "created_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "tracker",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "account_id",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "issue_tracker_bindings": [
-      [0, "project_id", "TEXT", 1, null, 1, 0],
-      [1, "tracker", "TEXT", 1, null, 0, 0],
-      [2, "scope", "TEXT", 1, null, 0, 0],
-      [3, "updated_at", "TEXT", 1, null, 0, 0],
-      [4, "additional_scopes", "TEXT", 1, "'[]'", 0, 0],
-      [5, "account_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "project_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "tracker",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "scope",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "additional_scopes",
+        "TEXT",
+        1,
+        "'[]'",
+        0,
+        0
+      ],
+      [
+        5,
+        "account_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "layout_command_approvals": [
-      [0, "project_id", "TEXT", 1, null, 1, 0],
-      [1, "kind", "TEXT", 1, null, 2, 0],
-      [2, "command_hash", "TEXT", 1, null, 0, 0],
-      [3, "approved_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "project_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "kind",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "command_hash",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "approved_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "mcp_app_model_context": [
-      [0, "thread_id", "TEXT", 1, null, 1, 0],
-      [1, "item_id", "TEXT", 1, null, 2, 0],
-      [2, "server", "TEXT", 1, null, 0, 0],
-      [3, "tool", "TEXT", 1, null, 0, 0],
-      [4, "text", "TEXT", 1, null, 0, 0],
-      [5, "updated_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "item_id",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "server",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "tool",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "text",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_command_receipts": [
-      [0, "command_id", "TEXT", 0, null, 1, 0],
-      [1, "aggregate_kind", "TEXT", 1, null, 0, 0],
-      [2, "aggregate_id", "TEXT", 1, null, 0, 0],
-      [3, "accepted_at", "TEXT", 1, null, 0, 0],
-      [4, "result_sequence", "INTEGER", 1, null, 0, 0],
-      [5, "status", "TEXT", 1, null, 0, 0],
-      [6, "error", "TEXT", 0, null, 0, 0],
-      [7, "command_type", "TEXT", 1, "'legacy'", 0, 0]
+      [
+        0,
+        "command_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "aggregate_kind",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "aggregate_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "accepted_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "result_sequence",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "error",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "command_type",
+        "TEXT",
+        1,
+        "'legacy'",
+        0,
+        0
+      ]
     ],
     "orchestration_events": [
-      [0, "sequence", "INTEGER", 0, null, 1, 0],
-      [1, "event_id", "TEXT", 1, null, 0, 0],
-      [2, "aggregate_kind", "TEXT", 1, null, 0, 0],
-      [3, "stream_id", "TEXT", 1, null, 0, 0],
-      [4, "stream_version", "INTEGER", 1, null, 0, 0],
-      [5, "event_type", "TEXT", 1, null, 0, 0],
-      [6, "occurred_at", "TEXT", 1, null, 0, 0],
-      [7, "command_id", "TEXT", 0, null, 0, 0],
-      [8, "causation_event_id", "TEXT", 0, null, 0, 0],
-      [9, "correlation_id", "TEXT", 0, null, 0, 0],
-      [10, "actor_kind", "TEXT", 1, null, 0, 0],
-      [11, "payload_json", "TEXT", 1, null, 0, 0],
-      [12, "metadata_json", "TEXT", 1, null, 0, 0],
-      [13, "application_event_version", "INTEGER", 1, "1", 0, 0]
+      [
+        0,
+        "sequence",
+        "INTEGER",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "event_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "aggregate_kind",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "stream_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "stream_version",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "event_type",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "occurred_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "command_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "causation_event_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "correlation_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "actor_kind",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "metadata_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "application_event_version",
+        "INTEGER",
+        1,
+        "1",
+        0,
+        0
+      ]
     ],
     "orchestration_v2_command_receipts": [
-      [0, "command_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "command_type", "TEXT", 1, null, 0, 0],
-      [3, "accepted_at", "TEXT", 1, null, 0, 0],
-      [4, "result_sequence", "INTEGER", 1, null, 0, 0],
-      [5, "status", "TEXT", 1, null, 0, 0],
-      [6, "error", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "command_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "command_type",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "accepted_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "result_sequence",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "error",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_effect_outbox": [
-      [0, "effect_id", "TEXT", 0, null, 1, 0],
-      [1, "command_id", "TEXT", 1, null, 0, 0],
-      [2, "thread_id", "TEXT", 1, null, 0, 0],
-      [3, "effect_type", "TEXT", 1, null, 0, 0],
-      [4, "payload_json", "TEXT", 1, null, 0, 0],
-      [5, "status", "TEXT", 1, null, 0, 0],
-      [6, "attempt_count", "INTEGER", 1, "0", 0, 0],
-      [7, "available_at", "TEXT", 1, null, 0, 0],
-      [8, "lease_owner", "TEXT", 0, null, 0, 0],
-      [9, "lease_expires_at", "TEXT", 0, null, 0, 0],
-      [10, "created_at", "TEXT", 1, null, 0, 0],
-      [11, "updated_at", "TEXT", 1, null, 0, 0],
-      [12, "completed_at", "TEXT", 0, null, 0, 0],
-      [13, "last_error", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "effect_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "command_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "effect_type",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "attempt_count",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        7,
+        "available_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "lease_owner",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "lease_expires_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "completed_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "last_error",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_events": [
-      [0, "sequence", "INTEGER", 0, null, 1, 0],
-      [1, "event_id", "TEXT", 1, null, 0, 0],
-      [2, "command_id", "TEXT", 0, null, 0, 0],
-      [3, "thread_id", "TEXT", 1, null, 0, 0],
-      [4, "run_id", "TEXT", 0, null, 0, 0],
-      [5, "node_id", "TEXT", 0, null, 0, 0],
-      [6, "provider", "TEXT", 0, null, 0, 0],
-      [7, "raw_event_id", "TEXT", 0, null, 0, 0],
-      [8, "event_type", "TEXT", 1, null, 0, 0],
-      [9, "occurred_at", "TEXT", 1, null, 0, 0],
-      [10, "payload_json", "TEXT", 1, null, 0, 0],
-      [11, "driver", "TEXT", 0, null, 0, 0],
-      [12, "provider_instance_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "sequence",
+        "INTEGER",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "event_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "command_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "node_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "provider",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "raw_event_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "event_type",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "occurred_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "driver",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_legacy_imports": [
-      [0, "thread_id", "TEXT", 0, null, 1, 0],
-      [1, "source_updated_at", "TEXT", 1, null, 0, 0],
-      [2, "shell_imported_at", "TEXT", 1, null, 0, 0],
-      [3, "transcript_imported_at", "TEXT", 0, null, 0, 0],
-      [4, "imported_message_count", "INTEGER", 1, "0", 0, 0],
-      [5, "last_error", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "source_updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "shell_imported_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "transcript_imported_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "imported_message_count",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        5,
+        "last_error",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_message_search": [
-      [0, "text", "", 0, null, 0, 0],
-      [1, "orchestration_v2_message_search", "", 0, null, 0, 1],
-      [2, "rank", "", 0, null, 0, 1]
+      [
+        0,
+        "text",
+        "",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        1,
+        "orchestration_v2_message_search",
+        "",
+        0,
+        null,
+        0,
+        1
+      ],
+      [
+        2,
+        "rank",
+        "",
+        0,
+        null,
+        0,
+        1
+      ]
     ],
     "orchestration_v2_message_search_config": [
-      [0, "k", "", 1, null, 1, 0],
-      [1, "v", "", 0, null, 0, 0]
+      [
+        0,
+        "k",
+        "",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "v",
+        "",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_message_search_data": [
-      [0, "id", "INTEGER", 0, null, 1, 0],
-      [1, "block", "BLOB", 0, null, 0, 0]
+      [
+        0,
+        "id",
+        "INTEGER",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "block",
+        "BLOB",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_message_search_docsize": [
-      [0, "id", "INTEGER", 0, null, 1, 0],
-      [1, "sz", "BLOB", 0, null, 0, 0],
-      [2, "origin", "INTEGER", 0, null, 0, 0]
+      [
+        0,
+        "id",
+        "INTEGER",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "sz",
+        "BLOB",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "origin",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_message_search_idx": [
-      [0, "segid", "", 1, null, 1, 0],
-      [1, "term", "", 1, null, 2, 0],
-      [2, "pgno", "", 0, null, 0, 0]
+      [
+        0,
+        "segid",
+        "",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "term",
+        "",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "pgno",
+        "",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_checkpoint_scopes": [
-      [0, "scope_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "run_id", "TEXT", 0, null, 0, 0],
-      [3, "node_id", "TEXT", 1, null, 0, 0],
-      [4, "parent_scope_id", "TEXT", 0, null, 0, 0],
-      [5, "provider_thread_id", "TEXT", 0, null, 0, 0],
-      [6, "kind", "TEXT", 1, null, 0, 0],
-      [7, "ordinal_within_parent", "INTEGER", 1, null, 0, 0],
-      [8, "advances_app_run_count", "INTEGER", 1, null, 0, 0],
-      [9, "created_at", "TEXT", 1, null, 0, 0],
-      [10, "payload_json", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "scope_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "node_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "parent_scope_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "provider_thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "kind",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "ordinal_within_parent",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "advances_app_run_count",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_checkpoints": [
-      [0, "checkpoint_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "scope_id", "TEXT", 1, null, 0, 0],
-      [3, "run_id", "TEXT", 0, null, 0, 0],
-      [4, "node_id", "TEXT", 1, null, 0, 0],
-      [5, "parent_checkpoint_id", "TEXT", 0, null, 0, 0],
-      [6, "ordinal_within_scope", "INTEGER", 1, null, 0, 0],
-      [7, "app_run_ordinal", "INTEGER", 0, null, 0, 0],
-      [8, "status", "TEXT", 1, null, 0, 0],
-      [9, "captured_at", "TEXT", 1, null, 0, 0],
-      [10, "payload_json", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "checkpoint_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "scope_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "node_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "parent_checkpoint_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "ordinal_within_scope",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "app_run_ordinal",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "captured_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_context_handoffs": [
-      [0, "context_handoff_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "target_run_id", "TEXT", 1, null, 0, 0],
-      [3, "to_provider_thread_id", "TEXT", 1, null, 0, 0],
-      [4, "strategy", "TEXT", 1, null, 0, 0],
-      [5, "status", "TEXT", 1, null, 0, 0],
-      [6, "updated_at", "TEXT", 1, null, 0, 0],
-      [7, "payload_json", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "context_handoff_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "target_run_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "to_provider_thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "strategy",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_context_transfers": [
-      [0, "context_transfer_id", "TEXT", 0, null, 1, 0],
-      [1, "source_thread_id", "TEXT", 1, null, 0, 0],
-      [2, "target_thread_id", "TEXT", 1, null, 0, 0],
-      [3, "target_run_id", "TEXT", 0, null, 0, 0],
-      [4, "type", "TEXT", 1, null, 0, 0],
-      [5, "status", "TEXT", 1, null, 0, 0],
-      [6, "source_provider", "TEXT", 0, null, 0, 0],
-      [7, "target_provider", "TEXT", 0, null, 0, 0],
-      [8, "updated_at", "TEXT", 1, null, 0, 0],
-      [9, "payload_json", "TEXT", 1, null, 0, 0],
-      [10, "source_provider_instance_id", "TEXT", 0, null, 0, 0],
-      [11, "target_provider_instance_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "context_transfer_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "source_thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "target_thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "target_run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "type",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "source_provider",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "target_provider",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "source_provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "target_provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_messages": [
-      [0, "message_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "run_id", "TEXT", 0, null, 0, 0],
-      [3, "node_id", "TEXT", 0, null, 0, 0],
-      [4, "role", "TEXT", 1, null, 0, 0],
-      [5, "streaming", "INTEGER", 1, null, 0, 0],
-      [6, "created_at", "TEXT", 1, null, 0, 0],
-      [7, "updated_at", "TEXT", 1, null, 0, 0],
-      [8, "payload_json", "TEXT", 1, null, 0, 0],
-      [9, "search_text", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "message_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "node_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "role",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "streaming",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "search_text",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_metadata": [
-      [0, "projection_name", "TEXT", 0, null, 1, 0],
-      [1, "schema_version", "INTEGER", 1, null, 0, 0],
-      [2, "last_sequence", "INTEGER", 1, null, 0, 0],
-      [3, "updated_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "projection_name",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "schema_version",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "last_sequence",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_nodes": [
-      [0, "node_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "run_id", "TEXT", 0, null, 0, 0],
-      [3, "parent_node_id", "TEXT", 0, null, 0, 0],
-      [4, "root_node_id", "TEXT", 1, null, 0, 0],
-      [5, "kind", "TEXT", 1, null, 0, 0],
-      [6, "status", "TEXT", 1, null, 0, 0],
-      [7, "provider_thread_id", "TEXT", 0, null, 0, 0],
-      [8, "provider_turn_id", "TEXT", 0, null, 0, 0],
-      [9, "runtime_request_id", "TEXT", 0, null, 0, 0],
-      [10, "checkpoint_scope_id", "TEXT", 0, null, 0, 0],
-      [11, "started_at", "TEXT", 0, null, 0, 0],
-      [12, "completed_at", "TEXT", 0, null, 0, 0],
-      [13, "payload_json", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "node_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "parent_node_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "root_node_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "kind",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "provider_thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "provider_turn_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "runtime_request_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "checkpoint_scope_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "started_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "completed_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_plans": [
-      [0, "plan_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "run_id", "TEXT", 0, null, 0, 0],
-      [3, "node_id", "TEXT", 1, null, 0, 0],
-      [4, "kind", "TEXT", 1, null, 0, 0],
-      [5, "status", "TEXT", 1, null, 0, 0],
-      [6, "payload_json", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "plan_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "node_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "kind",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_provider_session_bindings": [
-      [0, "provider_session_id", "TEXT", 1, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 2, 0]
+      [
+        0,
+        "provider_session_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ]
     ],
     "orchestration_v2_projection_provider_sessions": [
-      [0, "provider_session_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 0, null, 0, 0],
-      [2, "provider", "TEXT", 1, null, 0, 0],
-      [3, "status", "TEXT", 1, null, 0, 0],
-      [4, "model", "TEXT", 0, null, 0, 0],
-      [5, "updated_at", "TEXT", 1, null, 0, 0],
-      [6, "payload_json", "TEXT", 1, null, 0, 0],
-      [7, "driver", "TEXT", 0, null, 0, 0],
-      [8, "provider_instance_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "provider_session_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "provider",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "model",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "driver",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_provider_threads": [
-      [0, "provider_thread_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 0, null, 0, 0],
-      [2, "owner_node_id", "TEXT", 0, null, 0, 0],
-      [3, "provider", "TEXT", 1, null, 0, 0],
-      [4, "provider_session_id", "TEXT", 0, null, 0, 0],
-      [5, "status", "TEXT", 1, null, 0, 0],
-      [6, "first_run_ordinal", "INTEGER", 0, null, 0, 0],
-      [7, "last_run_ordinal", "INTEGER", 0, null, 0, 0],
-      [8, "updated_at", "TEXT", 1, null, 0, 0],
-      [9, "payload_json", "TEXT", 1, null, 0, 0],
-      [10, "driver", "TEXT", 0, null, 0, 0],
-      [11, "provider_instance_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "provider_thread_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "owner_node_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "provider",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "provider_session_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "first_run_ordinal",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "last_run_ordinal",
+        "INTEGER",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "driver",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_provider_turns": [
-      [0, "provider_turn_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "provider_thread_id", "TEXT", 1, null, 0, 0],
-      [3, "node_id", "TEXT", 1, null, 0, 0],
-      [4, "run_attempt_id", "TEXT", 0, null, 0, 0],
-      [5, "ordinal", "INTEGER", 1, null, 0, 0],
-      [6, "status", "TEXT", 1, null, 0, 0],
-      [7, "started_at", "TEXT", 0, null, 0, 0],
-      [8, "completed_at", "TEXT", 0, null, 0, 0],
-      [9, "payload_json", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "provider_turn_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "provider_thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "node_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "run_attempt_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "ordinal",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "started_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "completed_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_run_attempts": [
-      [0, "attempt_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "run_id", "TEXT", 1, null, 0, 0],
-      [3, "attempt_ordinal", "INTEGER", 1, null, 0, 0],
-      [4, "root_node_id", "TEXT", 1, null, 0, 0],
-      [5, "provider", "TEXT", 1, null, 0, 0],
-      [6, "provider_thread_id", "TEXT", 1, null, 0, 0],
-      [7, "provider_turn_id", "TEXT", 0, null, 0, 0],
-      [8, "status", "TEXT", 1, null, 0, 0],
-      [9, "payload_json", "TEXT", 1, null, 0, 0],
-      [10, "provider_instance_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "attempt_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "run_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "attempt_ordinal",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "root_node_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "provider",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "provider_thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "provider_turn_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_runs": [
-      [0, "run_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "ordinal", "INTEGER", 1, null, 0, 0],
-      [3, "provider", "TEXT", 1, null, 0, 0],
-      [4, "provider_thread_id", "TEXT", 0, null, 0, 0],
-      [5, "status", "TEXT", 1, null, 0, 0],
-      [6, "requested_at", "TEXT", 1, null, 0, 0],
-      [7, "completed_at", "TEXT", 0, null, 0, 0],
-      [8, "payload_json", "TEXT", 1, null, 0, 0],
-      [9, "provider_instance_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "ordinal",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "provider",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "provider_thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "requested_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "completed_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_runtime_requests": [
-      [0, "runtime_request_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "node_id", "TEXT", 1, null, 0, 0],
-      [3, "provider_turn_id", "TEXT", 0, null, 0, 0],
-      [4, "kind", "TEXT", 1, null, 0, 0],
-      [5, "status", "TEXT", 1, null, 0, 0],
-      [6, "created_at", "TEXT", 1, null, 0, 0],
-      [7, "resolved_at", "TEXT", 0, null, 0, 0],
-      [8, "payload_json", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "runtime_request_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "node_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "provider_turn_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "kind",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "resolved_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_subagents": [
-      [0, "subagent_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "run_id", "TEXT", 0, null, 0, 0],
-      [3, "parent_node_id", "TEXT", 1, null, 0, 0],
-      [4, "provider", "TEXT", 1, null, 0, 0],
-      [5, "provider_thread_id", "TEXT", 0, null, 0, 0],
-      [6, "child_thread_id", "TEXT", 0, null, 0, 0],
-      [7, "origin", "TEXT", 1, null, 0, 0],
-      [8, "status", "TEXT", 1, null, 0, 0],
-      [9, "started_at", "TEXT", 0, null, 0, 0],
-      [10, "completed_at", "TEXT", 0, null, 0, 0],
-      [11, "updated_at", "TEXT", 1, null, 0, 0],
-      [12, "payload_json", "TEXT", 1, null, 0, 0],
-      [13, "driver", "TEXT", 0, null, 0, 0],
-      [14, "provider_instance_id", "TEXT", 0, null, 0, 0],
-      [15, "completion_delivery_state", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "subagent_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "parent_node_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "provider",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "provider_thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "child_thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "origin",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "started_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "completed_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "driver",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        14,
+        "provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        15,
+        "completion_delivery_state",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_thread_item_counts": [
-      [0, "thread_id", "TEXT", 1, null, 1, 0],
-      [1, "item_count", "INTEGER", 1, null, 0, 0]
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "item_count",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_threads": [
-      [0, "thread_id", "TEXT", 0, null, 1, 0],
-      [1, "project_id", "TEXT", 1, null, 0, 0],
-      [2, "title", "TEXT", 1, null, 0, 0],
-      [3, "default_provider", "TEXT", 1, null, 0, 0],
-      [4, "runtime_mode", "TEXT", 1, null, 0, 0],
-      [5, "interaction_mode", "TEXT", 1, null, 0, 0],
-      [6, "active_provider_thread_id", "TEXT", 0, null, 0, 0],
-      [7, "created_at", "TEXT", 1, null, 0, 0],
-      [8, "updated_at", "TEXT", 1, null, 0, 0],
-      [9, "archived_at", "TEXT", 0, null, 0, 0],
-      [10, "deleted_at", "TEXT", 0, null, 0, 0],
-      [11, "payload_json", "TEXT", 1, null, 0, 0],
-      [12, "provider_instance_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "project_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "title",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "default_provider",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "runtime_mode",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "interaction_mode",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "active_provider_thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "archived_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "deleted_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_turn_item_counts": [
-      [0, "thread_id", "TEXT", 1, null, 1, 0],
-      [1, "run_key", "TEXT", 1, null, 2, 0],
-      [2, "item_count", "INTEGER", 1, null, 0, 0]
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "run_key",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "item_count",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_projection_turn_items": [
-      [0, "turn_item_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "run_id", "TEXT", 0, null, 0, 0],
-      [3, "node_id", "TEXT", 0, null, 0, 0],
-      [4, "provider_thread_id", "TEXT", 0, null, 0, 0],
-      [5, "provider_turn_id", "TEXT", 0, null, 0, 0],
-      [6, "parent_item_id", "TEXT", 0, null, 0, 0],
-      [7, "ordinal", "INTEGER", 1, null, 0, 0],
-      [8, "type", "TEXT", 1, null, 0, 0],
-      [9, "status", "TEXT", 1, null, 0, 0],
-      [10, "updated_at", "TEXT", 1, null, 0, 0],
-      [11, "payload_json", "TEXT", 1, null, 0, 0],
-      [12, "inline_work_output", "INTEGER", 1, "0", 0, 0]
+      [
+        0,
+        "turn_item_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "node_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "provider_thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "provider_turn_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "parent_item_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "ordinal",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "type",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "payload_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "inline_work_output",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ]
     ],
     "orchestration_v2_thread_launch_workflows": [
-      [0, "command_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "project_id", "TEXT", 1, null, 0, 0],
-      [3, "status", "TEXT", 1, null, 0, 0],
-      [4, "title", "TEXT", 1, null, 0, 0],
-      [5, "worktree_path", "TEXT", 0, null, 0, 0],
-      [6, "branch", "TEXT", 0, null, 0, 0],
-      [7, "setup_committed", "INTEGER", 1, "0", 0, 0],
-      [8, "thread_committed", "INTEGER", 1, "0", 0, 0],
-      [9, "message_committed", "INTEGER", 1, "0", 0, 0],
-      [10, "last_error", "TEXT", 0, null, 0, 0],
-      [11, "created_at", "TEXT", 1, null, 0, 0],
-      [12, "updated_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "command_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "project_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "title",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "worktree_path",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "branch",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "setup_committed",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        8,
+        "thread_committed",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        9,
+        "message_committed",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        10,
+        "last_error",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "orchestration_v2_turn_item_positions": [
-      [0, "thread_id", "TEXT", 1, null, 1, 0],
-      [1, "turn_item_id", "TEXT", 1, null, 2, 0],
-      [2, "ordinal", "INTEGER", 1, null, 0, 0]
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "turn_item_id",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "ordinal",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "peer_environment_links": [
-      [0, "environment_id", "TEXT", 0, null, 1, 0],
-      [1, "secret_name", "TEXT", 1, null, 0, 0],
-      [2, "label", "TEXT", 1, null, 0, 0],
-      [3, "urls_json", "TEXT", 1, null, 0, 0],
-      [4, "access", "TEXT", 1, null, 0, 0],
-      [5, "linked_at", "TEXT", 1, null, 0, 0],
-      [6, "expires_at", "TEXT", 1, null, 0, 0],
-      [7, "last_reached_at", "TEXT", 0, null, 0, 0],
-      [8, "last_error", "TEXT", 0, null, 0, 0],
-      [9, "fenced", "INTEGER", 1, "0", 0, 0]
+      [
+        0,
+        "environment_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "secret_name",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "label",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "urls_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "access",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "linked_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "expires_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "last_reached_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "last_error",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "fenced",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ]
     ],
     "projection_projects": [
-      [0, "project_id", "TEXT", 0, null, 1, 0],
-      [1, "title", "TEXT", 1, null, 0, 0],
-      [2, "workspace_root", "TEXT", 1, null, 0, 0],
-      [3, "scripts_json", "TEXT", 1, null, 0, 0],
-      [4, "created_at", "TEXT", 1, null, 0, 0],
-      [5, "updated_at", "TEXT", 1, null, 0, 0],
-      [6, "deleted_at", "TEXT", 0, null, 0, 0],
-      [7, "default_model_selection_json", "TEXT", 0, null, 0, 0],
-      [8, "default_thread_env_mode", "TEXT", 0, null, 0, 0],
-      [9, "favicon_path", "TEXT", 0, null, 0, 0],
-      [10, "auto_pull", "INTEGER", 1, "0", 0, 0],
-      [11, "project_icon_json", "TEXT", 0, null, 0, 0],
-      [12, "pinned_at", "TEXT", 0, null, 0, 0],
-      [13, "archived_at", "TEXT", 0, null, 0, 0],
-      [14, "has_custom_title", "INTEGER", 1, "0", 0, 0],
-      [15, "tracked_folders_json", "TEXT", 1, "'[]'", 0, 0]
+      [
+        0,
+        "project_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "title",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "workspace_root",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "scripts_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "deleted_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "default_model_selection_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "default_thread_env_mode",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "favicon_path",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "auto_pull",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        11,
+        "project_icon_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "pinned_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "archived_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        14,
+        "has_custom_title",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        15,
+        "tracked_folders_json",
+        "TEXT",
+        1,
+        "'[]'",
+        0,
+        0
+      ]
     ],
     "projection_thread_messages": [
-      [0, "message_id", "TEXT", 0, null, 1, 0],
-      [1, "thread_id", "TEXT", 1, null, 0, 0],
-      [2, "turn_id", "TEXT", 0, null, 0, 0],
-      [3, "role", "TEXT", 1, null, 0, 0],
-      [4, "text", "TEXT", 1, null, 0, 0],
-      [5, "is_streaming", "INTEGER", 1, null, 0, 0],
-      [6, "created_at", "TEXT", 1, null, 0, 0],
-      [7, "updated_at", "TEXT", 1, null, 0, 0],
-      [8, "attachments_json", "TEXT", 0, null, 0, 0],
-      [9, "context_json", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "message_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "turn_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "role",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "text",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "is_streaming",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "attachments_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "context_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "projection_thread_pull_requests": [
-      [0, "thread_id", "TEXT", 1, null, 1, 0],
-      [1, "host", "TEXT", 1, null, 2, 0],
-      [2, "repository", "TEXT", 1, null, 3, 0],
-      [3, "number", "INTEGER", 1, null, 4, 0],
-      [4, "url", "TEXT", 1, null, 0, 0],
-      [5, "source", "TEXT", 1, null, 0, 0],
-      [6, "linked_at", "TEXT", 1, null, 0, 0],
-      [7, "snapshot_json", "TEXT", 0, null, 0, 0],
-      [8, "stack_json", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "host",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "repository",
+        "TEXT",
+        1,
+        null,
+        3,
+        0
+      ],
+      [
+        3,
+        "number",
+        "INTEGER",
+        1,
+        null,
+        4,
+        0
+      ],
+      [
+        4,
+        "url",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "source",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "linked_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "snapshot_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "stack_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "projection_thread_sessions": [
-      [0, "thread_id", "TEXT", 0, null, 1, 0],
-      [1, "status", "TEXT", 1, null, 0, 0],
-      [2, "provider_name", "TEXT", 0, null, 0, 0],
-      [3, "provider_session_id", "TEXT", 0, null, 0, 0],
-      [4, "provider_thread_id", "TEXT", 0, null, 0, 0],
-      [5, "active_turn_id", "TEXT", 0, null, 0, 0],
-      [6, "last_error", "TEXT", 0, null, 0, 0],
-      [7, "updated_at", "TEXT", 1, null, 0, 0],
-      [8, "runtime_mode", "TEXT", 1, "'full-access'", 0, 0],
-      [9, "provider_instance_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "provider_name",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "provider_session_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "provider_thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "active_turn_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "last_error",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "runtime_mode",
+        "TEXT",
+        1,
+        "'full-access'",
+        0,
+        0
+      ],
+      [
+        9,
+        "provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "projection_threads": [
-      [0, "thread_id", "TEXT", 0, null, 1, 0],
-      [1, "project_id", "TEXT", 1, null, 0, 0],
-      [2, "title", "TEXT", 1, null, 0, 0],
-      [3, "branch", "TEXT", 0, null, 0, 0],
-      [4, "worktree_path", "TEXT", 0, null, 0, 0],
-      [5, "latest_turn_id", "TEXT", 0, null, 0, 0],
-      [6, "created_at", "TEXT", 1, null, 0, 0],
-      [7, "updated_at", "TEXT", 1, null, 0, 0],
-      [8, "deleted_at", "TEXT", 0, null, 0, 0],
-      [9, "runtime_mode", "TEXT", 1, "'full-access'", 0, 0],
-      [10, "interaction_mode", "TEXT", 1, "'default'", 0, 0],
-      [11, "model_selection_json", "TEXT", 0, null, 0, 0],
-      [12, "archived_at", "TEXT", 0, null, 0, 0],
-      [13, "latest_user_message_at", "TEXT", 0, null, 0, 0],
-      [14, "pending_approval_count", "INTEGER", 1, "0", 0, 0],
-      [15, "pending_user_input_count", "INTEGER", 1, "0", 0, 0],
-      [16, "has_actionable_proposed_plan", "INTEGER", 1, "0", 0, 0],
-      [17, "settled_override", "TEXT", 0, null, 0, 0],
-      [18, "settled_at", "TEXT", 0, null, 0, 0],
-      [19, "snoozed_until", "TEXT", 0, null, 0, 0],
-      [20, "snoozed_at", "TEXT", 0, null, 0, 0],
-      [21, "title_regeneration_request_id", "TEXT", 0, null, 0, 0],
-      [22, "title_regeneration_started_at", "TEXT", 0, null, 0, 0],
-      [23, "pinned_at", "TEXT", 0, null, 0, 0],
-      [24, "pin_order_key", "TEXT", 0, null, 0, 0],
-      [25, "linked_pull_request_json", "TEXT", 0, null, 0, 0],
-      [26, "unsettled_at", "TEXT", 0, null, 0, 0],
-      [27, "branch_pull_request_json", "TEXT", 0, null, 0, 0],
-      [28, "active_order_key", "TEXT", 0, null, 0, 0],
-      [29, "title_state_json", "TEXT", 0, null, 0, 0],
-      [30, "auto_settle_disabled_at", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "project_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "title",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "branch",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "worktree_path",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "latest_turn_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "deleted_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "runtime_mode",
+        "TEXT",
+        1,
+        "'full-access'",
+        0,
+        0
+      ],
+      [
+        10,
+        "interaction_mode",
+        "TEXT",
+        1,
+        "'default'",
+        0,
+        0
+      ],
+      [
+        11,
+        "model_selection_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "archived_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "latest_user_message_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        14,
+        "pending_approval_count",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        15,
+        "pending_user_input_count",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        16,
+        "has_actionable_proposed_plan",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        17,
+        "settled_override",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        18,
+        "settled_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        19,
+        "snoozed_until",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        20,
+        "snoozed_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        21,
+        "title_regeneration_request_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        22,
+        "title_regeneration_started_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        23,
+        "pinned_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        24,
+        "pin_order_key",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        25,
+        "linked_pull_request_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        26,
+        "unsettled_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        27,
+        "branch_pull_request_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        28,
+        "active_order_key",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        29,
+        "title_state_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        30,
+        "auto_settle_disabled_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "provider_session_runtime": [
-      [0, "thread_id", "TEXT", 0, null, 1, 0],
-      [1, "provider_name", "TEXT", 1, null, 0, 0],
-      [2, "adapter_key", "TEXT", 1, null, 0, 0],
-      [3, "runtime_mode", "TEXT", 1, "'full-access'", 0, 0],
-      [4, "status", "TEXT", 1, null, 0, 0],
-      [5, "last_seen_at", "TEXT", 1, null, 0, 0],
-      [6, "resume_cursor_json", "TEXT", 0, null, 0, 0],
-      [7, "runtime_payload_json", "TEXT", 0, null, 0, 0],
-      [8, "provider_instance_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "provider_name",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "adapter_key",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "runtime_mode",
+        "TEXT",
+        1,
+        "'full-access'",
+        0,
+        0
+      ],
+      [
+        4,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "last_seen_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "resume_cursor_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "runtime_payload_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "provider_instance_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "pull_request_files_viewed": [
-      [0, "provider", "TEXT", 1, null, 1, 0],
-      [1, "host", "TEXT", 1, null, 2, 0],
-      [2, "repository", "TEXT", 1, null, 3, 0],
-      [3, "number", "INTEGER", 1, null, 4, 0],
-      [4, "viewer", "TEXT", 1, null, 5, 0],
-      [5, "path", "TEXT", 1, null, 6, 0],
-      [6, "revision", "TEXT", 0, null, 0, 0],
-      [7, "viewed_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "provider",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "host",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "repository",
+        "TEXT",
+        1,
+        null,
+        3,
+        0
+      ],
+      [
+        3,
+        "number",
+        "INTEGER",
+        1,
+        null,
+        4,
+        0
+      ],
+      [
+        4,
+        "viewer",
+        "TEXT",
+        1,
+        null,
+        5,
+        0
+      ],
+      [
+        5,
+        "path",
+        "TEXT",
+        1,
+        null,
+        6,
+        0
+      ],
+      [
+        6,
+        "revision",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "viewed_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "pull_request_review_guides": [
-      [0, "host", "TEXT", 1, null, 1, 0],
-      [1, "repository", "TEXT", 1, null, 2, 0],
-      [2, "number", "INTEGER", 1, null, 3, 0],
-      [3, "guide_json", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "host",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "repository",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "number",
+        "INTEGER",
+        1,
+        null,
+        3,
+        0
+      ],
+      [
+        3,
+        "guide_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "scheduled_task_webhook_deliveries": [
-      [0, "delivery_id", "TEXT", 0, null, 1, 0],
-      [1, "task_id", "TEXT", 1, null, 0, 0],
-      [2, "received_at", "TEXT", 1, null, 0, 0],
-      [3, "method", "TEXT", 1, null, 0, 0],
-      [4, "query", "TEXT", 1, null, 0, 0],
-      [5, "headers_json", "TEXT", 1, null, 0, 0],
-      [6, "body", "TEXT", 1, null, 0, 0],
-      [7, "body_bytes", "INTEGER", 1, null, 0, 0],
-      [8, "body_truncated", "INTEGER", 1, null, 0, 0],
-      [9, "outcome", "TEXT", 1, null, 0, 0],
-      [10, "signature_verified", "INTEGER", 1, null, 0, 0],
-      [11, "missing_fields_json", "TEXT", 1, null, 0, 0],
-      [12, "rendered_prompt", "TEXT", 0, null, 0, 0],
-      [13, "error", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "delivery_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "task_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "received_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "method",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "query",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "headers_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "body",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "body_bytes",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "body_truncated",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "outcome",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "signature_verified",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "missing_fields_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "rendered_prompt",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "error",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "scheduled_task_webhook_pending": [
-      [0, "delivery_id", "TEXT", 0, null, 1, 0],
-      [1, "task_id", "TEXT", 1, null, 0, 0],
-      [2, "coalesce_key", "TEXT", 1, null, 0, 0],
-      [3, "due_at", "INTEGER", 1, null, 0, 0],
-      [4, "state", "TEXT", 1, "'pending'", 0, 0],
-      [5, "task_json", "TEXT", 1, null, 0, 0],
-      [6, "request_json", "TEXT", 1, null, 0, 0],
-      [7, "delivery_ids_json", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "delivery_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "task_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "coalesce_key",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "due_at",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "state",
+        "TEXT",
+        1,
+        "'pending'",
+        0,
+        0
+      ],
+      [
+        5,
+        "task_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "request_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "delivery_ids_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "scheduled_task_webhook_relay_deliveries": [
-      [0, "relay_delivery_id", "TEXT", 0, null, 1, 0],
-      [1, "task_id", "TEXT", 1, null, 0, 0],
-      [2, "seen_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "relay_delivery_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "task_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "seen_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "scheduled_task_webhook_replay_keys": [
-      [0, "task_id", "TEXT", 1, null, 1, 0],
-      [1, "replay_key", "TEXT", 1, null, 2, 0],
-      [2, "delivery_id", "TEXT", 1, null, 0, 0],
-      [3, "expires_at", "INTEGER", 1, null, 0, 0]
+      [
+        0,
+        "task_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "replay_key",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "delivery_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "expires_at",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "scheduled_tasks": [
-      [0, "task_id", "TEXT", 0, null, 1, 0],
-      [1, "title", "TEXT", 1, null, 0, 0],
-      [2, "prompt", "TEXT", 1, null, 0, 0],
-      [3, "enabled", "INTEGER", 1, null, 0, 0],
-      [4, "schedule_json", "TEXT", 1, null, 0, 0],
-      [5, "project_id", "TEXT", 1, null, 0, 0],
-      [6, "thread_id", "TEXT", 0, null, 0, 0],
-      [7, "workspace_strategy_json", "TEXT", 1, null, 0, 0],
-      [8, "model_selection_json", "TEXT", 1, null, 0, 0],
-      [9, "runtime_mode", "TEXT", 1, null, 0, 0],
-      [10, "interaction_mode", "TEXT", 1, null, 0, 0],
-      [11, "created_by", "TEXT", 1, null, 0, 0],
-      [12, "creation_source", "TEXT", 1, null, 0, 0],
-      [13, "created_at", "TEXT", 1, null, 0, 0],
-      [14, "updated_at", "TEXT", 1, null, 0, 0],
-      [15, "next_run_at", "TEXT", 0, null, 0, 0],
-      [16, "last_run_at", "TEXT", 0, null, 0, 0],
-      [17, "last_run_status", "TEXT", 1, null, 0, 0],
-      [18, "last_run_error", "TEXT", 0, null, 0, 0],
-      [19, "run_count", "INTEGER", 1, null, 0, 0],
-      [20, "webhook_token", "TEXT", 0, null, 0, 0],
-      [21, "webhook_secret", "TEXT", 0, null, 0, 0],
-      [22, "last_run_webhook_delivery_id", "TEXT", 0, null, 0, 0],
-      [23, "thread_mode", "TEXT", 1, "'new_thread'", 0, 0]
+      [
+        0,
+        "task_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "title",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "prompt",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "enabled",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "schedule_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "project_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "workspace_strategy_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "model_selection_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "runtime_mode",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "interaction_mode",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "created_by",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "creation_source",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        14,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        15,
+        "next_run_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        16,
+        "last_run_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        17,
+        "last_run_status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        18,
+        "last_run_error",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        19,
+        "run_count",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        20,
+        "webhook_token",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        21,
+        "webhook_secret",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        22,
+        "last_run_webhook_delivery_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        23,
+        "thread_mode",
+        "TEXT",
+        1,
+        "'new_thread'",
+        0,
+        0
+      ]
     ],
     "sqlite_sequence": [
-      [0, "name", "", 0, null, 0, 0],
-      [1, "seq", "", 0, null, 0, 0]
+      [
+        0,
+        "name",
+        "",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        1,
+        "seq",
+        "",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "task_folders": [
-      [0, "root", "TEXT", 0, null, 1, 0],
-      [1, "real_root", "TEXT", 1, null, 0, 0],
-      [2, "project_id", "TEXT", 1, null, 0, 0],
-      [3, "project_root", "TEXT", 1, null, 0, 0],
-      [4, "anchor", "TEXT", 1, null, 0, 0],
-      [5, "project_path", "TEXT", 1, null, 0, 0],
-      [6, "project_is_worktree", "INTEGER", 1, null, 0, 0],
-      [7, "repositories_json", "TEXT", 1, "'[]'", 0, 0],
-      [8, "created_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "root",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "real_root",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "project_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "project_root",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "anchor",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "project_path",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "project_is_worktree",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "repositories_json",
+        "TEXT",
+        1,
+        "'[]'",
+        0,
+        0
+      ],
+      [
+        8,
+        "created_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "workflow_hooks": [
-      [0, "hook_id", "TEXT", 0, null, 1, 0],
-      [1, "token", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "hook_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "token",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "workflow_mail": [
-      [0, "signal_id", "TEXT", 0, null, 1, 0],
-      [1, "address", "TEXT", 1, null, 0, 0],
-      [2, "value_json", "TEXT", 1, null, 0, 0],
-      [3, "expires_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "signal_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "address",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "value_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "expires_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "workflow_marks": [
-      [0, "run_id", "TEXT", 1, null, 1, 0],
-      [1, "name", "TEXT", 1, null, 2, 0],
-      [2, "count", "INTEGER", 1, null, 0, 0]
+      [
+        0,
+        "run_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "name",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "count",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "workflow_run_references": [
-      [0, "run_id", "TEXT", 1, null, 1, 0],
-      [1, "kind", "TEXT", 1, null, 2, 0],
-      [2, "key", "TEXT", 1, null, 3, 0],
-      [3, "address_json", "TEXT", 1, null, 0, 0],
-      [4, "title", "TEXT", 1, null, 0, 0],
-      [5, "url", "TEXT", 0, null, 0, 0],
-      [6, "state", "TEXT", 0, null, 0, 0],
-      [7, "steps_json", "TEXT", 1, null, 0, 0],
-      [8, "origin", "TEXT", 1, null, 0, 0],
-      [9, "noted_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "run_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "kind",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "key",
+        "TEXT",
+        1,
+        null,
+        3,
+        0
+      ],
+      [
+        3,
+        "address_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "title",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "url",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "state",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "steps_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "origin",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "noted_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "workflow_runs": [
-      [0, "run_id", "TEXT", 0, null, 1, 0],
-      [1, "workflow", "TEXT", 1, null, 0, 0],
-      [2, "version", "INTEGER", 1, null, 0, 0],
-      [3, "engine_tag", "TEXT", 1, null, 0, 0],
-      [4, "idempotency_key", "TEXT", 1, null, 0, 0],
-      [5, "title", "TEXT", 1, null, 0, 0],
-      [6, "status", "TEXT", 1, null, 0, 0],
-      [7, "detail", "TEXT", 0, null, 0, 0],
-      [8, "result_json", "TEXT", 0, null, 0, 0],
-      [9, "pauses", "INTEGER", 1, "0", 0, 0],
-      [10, "started_at", "TEXT", 1, null, 0, 0],
-      [11, "updated_at", "TEXT", 1, null, 0, 0],
-      [12, "ended_at", "TEXT", 0, null, 0, 0],
-      [13, "input_json", "TEXT", 0, null, 0, 0],
-      [14, "parent_run_id", "TEXT", 0, null, 0, 0],
-      [15, "parent_wait", "TEXT", 0, null, 0, 0],
-      [16, "held", "INTEGER", 1, "0", 0, 0],
-      [17, "engine_pruned_at", "TEXT", 0, null, 0, 0],
-      [18, "tags_json", "TEXT", 1, "'[]'", 0, 0]
+      [
+        0,
+        "run_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "workflow",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "version",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "engine_tag",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "idempotency_key",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "title",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "detail",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "result_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "pauses",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        10,
+        "started_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "ended_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        13,
+        "input_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        14,
+        "parent_run_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        15,
+        "parent_wait",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        16,
+        "held",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        17,
+        "engine_pruned_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        18,
+        "tags_json",
+        "TEXT",
+        1,
+        "'[]'",
+        0,
+        0
+      ]
     ],
     "workflow_signals": [
-      [0, "signal_id", "TEXT", 0, null, 1, 0],
-      [1, "kept_until", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "signal_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "kept_until",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "workflow_steps": [
-      [0, "run_id", "TEXT", 1, null, 1, 0],
-      [1, "name", "TEXT", 1, null, 2, 0],
-      [2, "kind", "TEXT", 1, null, 0, 0],
-      [3, "status", "TEXT", 1, null, 0, 0],
-      [4, "attempts", "INTEGER", 1, "0", 0, 0],
-      [5, "detail", "TEXT", 0, null, 0, 0],
-      [6, "thread_id", "TEXT", 0, null, 0, 0],
-      [7, "started_at", "TEXT", 1, null, 0, 0],
-      [8, "ended_at", "TEXT", 0, null, 0, 0],
-      [9, "environment_id", "TEXT", 0, null, 0, 0],
-      [10, "result_json", "TEXT", 0, null, 0, 0],
-      [11, "said", "TEXT", 0, null, 0, 0],
-      [12, "turn_id", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "run_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "name",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "kind",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "status",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "attempts",
+        "INTEGER",
+        1,
+        "0",
+        0,
+        0
+      ],
+      [
+        5,
+        "detail",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "started_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "ended_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "environment_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "result_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "said",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        12,
+        "turn_id",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
     ],
     "workflow_store": [
-      [0, "key", "TEXT", 0, null, 1, 0],
-      [1, "value_json", "TEXT", 1, null, 0, 0],
-      [2, "updated_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "key",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "value_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "updated_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "workflow_triggers": [
-      [0, "trigger_id", "TEXT", 0, null, 1, 0],
-      [1, "next_at", "TEXT", 1, null, 0, 0]
+      [
+        0,
+        "trigger_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "next_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ]
     ],
     "workflow_waits": [
-      [0, "run_id", "TEXT", 1, null, 1, 0],
-      [1, "name", "TEXT", 1, null, 2, 0],
-      [2, "workflow", "TEXT", 1, null, 0, 0],
-      [3, "token", "TEXT", 1, null, 0, 0],
-      [4, "key", "TEXT", 0, null, 0, 0],
-      [5, "schema_json", "TEXT", 1, null, 0, 0],
-      [6, "request_json", "TEXT", 0, null, 0, 0],
-      [7, "deadline", "TEXT", 0, null, 0, 0],
-      [8, "opened_at", "TEXT", 1, null, 0, 0],
-      [9, "signalled_at", "TEXT", 0, null, 0, 0],
-      [10, "watch_json", "TEXT", 0, null, 0, 0],
-      [11, "woke_json", "TEXT", 0, null, 0, 0]
+      [
+        0,
+        "run_id",
+        "TEXT",
+        1,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "name",
+        "TEXT",
+        1,
+        null,
+        2,
+        0
+      ],
+      [
+        2,
+        "workflow",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "token",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        4,
+        "key",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        5,
+        "schema_json",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        6,
+        "request_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        7,
+        "deadline",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        8,
+        "opened_at",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        9,
+        "signalled_at",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        10,
+        "watch_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ],
+      [
+        11,
+        "woke_json",
+        "TEXT",
+        0,
+        null,
+        0,
+        0
+      ]
+    ],
+    "prompt_suggestions": [
+      [
+        0,
+        "thread_id",
+        "TEXT",
+        0,
+        null,
+        1,
+        0
+      ],
+      [
+        1,
+        "run_id",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        2,
+        "text",
+        "TEXT",
+        1,
+        null,
+        0,
+        0
+      ],
+      [
+        3,
+        "updated_seq",
+        "INTEGER",
+        1,
+        null,
+        0,
+        0
+      ]
     ]
   },
   "rows": {
     "orchestration_v2_message_search_config": {
-      "columns": ["k", "v"],
-      "rows": [["'version'", "4"]]
+      "columns": [
+        "k",
+        "v"
+      ],
+      "rows": [
+        [
+          "'version'",
+          "4"
+        ]
+      ]
     },
     "orchestration_v2_message_search_data": {
-      "columns": ["id", "block"],
+      "columns": [
+        "id",
+        "block"
+      ],
       "rows": [
-        ["1", "X''"],
-        ["10", "X'00000000FF000001000000'"]
+        [
+          "1",
+          "X''"
+        ],
+        [
+          "10",
+          "X'00000000FF000001000000'"
+        ]
       ]
     },
     "orchestration_v2_projection_metadata": {
-      "columns": ["projection_name", "schema_version", "last_sequence", "updated_at"],
-      "rows": [["'thread-projections'", "1", "0", "<clock>"]]
+      "columns": [
+        "projection_name",
+        "schema_version",
+        "last_sequence",
+        "updated_at"
+      ],
+      "rows": [
+        [
+          "'thread-projections'",
+          "1",
+          "0",
+          "<clock>"
+        ]
+      ]
     }
   }
 }

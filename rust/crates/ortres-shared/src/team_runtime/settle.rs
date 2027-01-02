@@ -12,10 +12,10 @@ use super::recovery::{HELD_STOP_NOTICE, RunFailure, release_backup_model};
 use super::requests::{complete_superseded, stopped_task_ids};
 use super::stamp::Stamp;
 use super::state::{
-    Agent, CardBatch, Group, Mention, Message, Reply, Request, State, Task, Unfinished, WaitsFor,
-    model_key_of,
+    Agent, CardBatch, Group, Mention, Message, Reply, Request, State, Task, TeamSendAssignment,
+    Unfinished, WaitsFor, model_key_of,
 };
-use super::task_cards::take_pool_cards;
+use super::task_cards::{card_text, take_pool_cards};
 use super::task_queue::{
     QueueChange, QueueChanged, apply_queue_ops, running_work_owner, too_deep_note,
 };
@@ -763,10 +763,13 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
         }
     }
 
-    let mut assigned: Vec<Task> = handouts
+    let accepted: Vec<_> = handouts
         .wanted
         .iter()
         .filter(|(id, _)| handouts.accepted.contains(id))
+        .collect();
+    let mut assigned: Vec<Task> = accepted
+        .iter()
         .map(|(id, given)| Task {
             id: stamp.id(),
             agent_id: id.clone(),
@@ -798,6 +801,23 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
         }
     }
 
+    let mut assignments = HashMap::<usize, Vec<TeamSendAssignment>>::new();
+    for ((_, given), task) in accepted.into_iter().zip(&assigned) {
+        if let Some(index) = given
+            .send
+            .filter(|&index| !input.sends[index].tasks.is_empty())
+        {
+            assignments
+                .entry(index)
+                .or_default()
+                .push(TeamSendAssignment {
+                    task_id: task.id.clone(),
+                    name: given.to.clone(),
+                    card: task.card.or_else(|| card_reference(&given.task)),
+                    title: task_headline(&card_text(task)),
+                });
+        }
+    }
     let log = state.log(&request.group_id);
     let mut names = team.roster();
     names.push(&sender_name);
@@ -834,6 +854,7 @@ pub fn settle_request(state: &mut State, input: &Settle, stamp: &mut Stamp) -> b
                 visibility: Some(if hidden { "session" } else { "group" }.into()),
                 for_user,
                 ask: send.ask.clone().filter(|_| is_manager && !told),
+                team_send_assignments: assignments.remove(&index).unwrap_or_default(),
                 ..Message::default()
             }
         })

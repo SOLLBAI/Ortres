@@ -1063,7 +1063,7 @@ mod tests {
             ThreadProjectionRead::ReadError(id) => {
                 json!({"error": "ProjectionStoreReadError", "threadId": id})
             }
-            ThreadProjectionRead::HandBack => panic!("hands back {thread_id}"),
+            ThreadProjectionRead::Deferred => panic!("hands back {thread_id}"),
         };
         assert_eq!(text(&actual), text(&expected), "wire_{thread_id}");
     }
@@ -1093,7 +1093,7 @@ mod tests {
                 let store = &expected["error"]["cause"]["cause"];
                 assert_eq!(store["name"], "ProjectionStoreReadError", "rpc_{thread_id}");
             }
-            ThreadSnapshotWindowRead::HandBack => panic!("hands back {thread_id}"),
+            ThreadSnapshotWindowRead::Deferred => panic!("hands back {thread_id}"),
         }
     }
 

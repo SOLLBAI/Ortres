@@ -944,8 +944,9 @@ impl GitHubPullRequestProvider {
             rebase_required: None,
             stack: summary.stack.flatten(),
             head_sha: None,
-            auto_merge_enabled: None,
-            auto_merge_method: None,
+            auto_merge_enabled: summary.auto_merge_enabled,
+            auto_merge_method: summary.auto_merge_method,
+            merge_queue: summary.merge_queue,
         })
     }
 
@@ -1148,6 +1149,7 @@ impl GitHubPullRequestProvider {
             auto_merge_enabled: core.detail.auto_merge_enabled,
             auto_merge_method: core.detail.auto_merge_method,
             unresolved_threads_block_merge: None,
+            merge_queue: core.detail.merge_queue,
             workflow_approvals_required: read.workflow_approvals_required,
             merge_queue_removal: core.merge_queue_removal,
         })

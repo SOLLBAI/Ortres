@@ -172,7 +172,7 @@ pub async fn switch_ref_locked<L: ConfigLock>(
         )
         .await
         // The branch made above is taken back.
-        .unwrap_or(Err(GitFailure::HandBack));
+        .unwrap_or(Err(GitFailure::Deferred));
         if let Err(error) = track_result {
             let undo_args = steps.undo.clone();
             let mut undo_run = GitRun::new(
@@ -184,7 +184,7 @@ pub async fn switch_ref_locked<L: ConfigLock>(
             match execute_git(git, &undo_run).await {
                 Ok(_) => {}
                 Err(GitFailure::Error(undo_error)) => return Err(GitFailure::Error(undo_error)),
-                Err(GitFailure::HandBack) => {
+                Err(GitFailure::Deferred) => {
                     return Err(handback_as_context_error(
                         "GitVcsDriver.switchRef.removeUntrackedBranch",
                         cwd,
@@ -194,7 +194,7 @@ pub async fn switch_ref_locked<L: ConfigLock>(
             }
             return Err(match error {
                 GitFailure::Error(error) => GitFailure::Error(error),
-                GitFailure::HandBack => handback_as_context_error(
+                GitFailure::Deferred => handback_as_context_error(
                     "GitVcsDriver.switchRef.trackRemote",
                     cwd,
                     &steps.set_upstream,
@@ -215,7 +215,7 @@ pub async fn switch_ref_locked<L: ConfigLock>(
         let guard = lock.hold().await;
         if guard.is_none() {
             if !wrote {
-                return Err(GitFailure::HandBack);
+                return Err(GitFailure::Deferred);
             }
             if lock.required() {
                 return Err(handback_as_context_error(
@@ -236,7 +236,7 @@ pub async fn switch_ref_locked<L: ConfigLock>(
     let checkout_result = match checkout_result {
         Ok(result) => result,
         Err(GitFailure::Error(error)) => return Err(GitFailure::Error(error)),
-        Err(GitFailure::HandBack) => {
+        Err(GitFailure::Deferred) => {
             if wrote {
                 return Err(handback_as_context_error(
                     "GitVcsDriver.switchRef.checkout",
@@ -244,7 +244,7 @@ pub async fn switch_ref_locked<L: ConfigLock>(
                     &plan.checkout,
                 ));
             }
-            return Err(GitFailure::HandBack);
+            return Err(GitFailure::Deferred);
         }
     };
     if checkout_result.exit_code != Some(0) {
@@ -273,7 +273,7 @@ pub async fn switch_ref_locked<L: ConfigLock>(
     {
         Ok(result) => result,
         Err(GitFailure::Error(error)) => return Err(GitFailure::Error(error)),
-        Err(GitFailure::HandBack) => {
+        Err(GitFailure::Deferred) => {
             return Err(handback_as_context_error(
                 "GitVcsDriver.switchRef.currentBranch",
                 cwd,
@@ -303,14 +303,14 @@ pub async fn create_and_switch_ref_locked<L: ConfigLock>(
     start_point: Option<&str>,
     lock: &L,
 ) -> Result<Value, GitFailure> {
-    let guard = lock.hold().await.ok_or(GitFailure::HandBack)?;
+    let guard = lock.hold().await.ok_or(GitFailure::Deferred)?;
     let created = create_ref(git, cwd, ref_name, start_point).await;
     lock.release(guard).await;
     created?;
     match switch_ref_locked(git, cwd, ref_name, lock, true).await {
         Ok(_) => Ok(json!({ "refName": ref_name })),
         Err(GitFailure::Error(error)) => Err(GitFailure::Error(error)),
-        Err(GitFailure::HandBack) => Err(handback_as_context_error(
+        Err(GitFailure::Deferred) => Err(handback_as_context_error(
             "GitVcsDriver.switchRef",
             cwd,
             &[],
@@ -373,7 +373,7 @@ mod tests {
     fn failure_value(result: Result<Value, GitFailure>) -> Value {
         match result.expect_err("expected GitFailure") {
             GitFailure::Error(value) => value,
-            GitFailure::HandBack => Value::Null,
+            GitFailure::Deferred => Value::Null,
         }
     }
 

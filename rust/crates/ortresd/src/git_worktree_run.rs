@@ -4,7 +4,7 @@
 //! P14 (`git_worktree_add`), P15 (`git_worktree_remove`) and S15 (`git_branch_run`).
 //!
 //! Neither write can be handed to Node once git has written, so every case Rust does
-//! not own is answered with `GitFailure::HandBack` before the first write:
+//! not own is answered with `GitFailure::Deferred` before the first write:
 //!
 //! - a `t3.json` at the ref that the Rust parser may read otherwise than Node's
 //!   (`parsers_may_differ`);
@@ -328,7 +328,7 @@ fn spawn_failed(run: &GitRun<'_>) -> GitFailure {
 /// `execute_git`, turning a hand-back into Node's spawn error once git has written.
 async fn run_git(git: &str, run: &GitRun<'_>, wrote: bool) -> Result<GitResult, GitFailure> {
     match execute_git(git, run).await {
-        Err(GitFailure::HandBack) if wrote => Err(spawn_failed(run)),
+        Err(GitFailure::Deferred) if wrote => Err(spawn_failed(run)),
         other => other,
     }
 }
@@ -770,14 +770,14 @@ where
         }
     }
     if !is_plain_root(cwd) {
-        return Err(GitFailure::HandBack);
+        return Err(GitFailure::Deferred);
     }
     let branch = target_branch(input.ref_name, input.new_ref_name);
     let resolved_cwd = resolve_absolute(cwd);
     let repo_name = basename(&resolved_cwd).to_string();
 
     let worktree_path = match input.path {
-        Some(path) => resolve_in(cwd, path).ok_or(GitFailure::HandBack)?,
+        Some(path) => resolve_in(cwd, path).ok_or(GitFailure::Deferred)?,
         None => {
             let parent = match worktrees_parent(&options) {
                 Ok(Some(parent)) => parent,
@@ -789,10 +789,10 @@ where
                         &location_detail(options.worktrees_directory),
                     )));
                 }
-                Err(()) => return Err(GitFailure::HandBack),
+                Err(()) => return Err(GitFailure::Deferred),
             };
             if !is_plain_root(&parent) {
-                return Err(GitFailure::HandBack);
+                return Err(GitFailure::Deferred);
             }
             let common_dir = read_git_common_dir(git, cwd)
                 .await?
@@ -815,7 +815,7 @@ where
     );
     project_run.allow_non_zero_exit = true;
     let project = execute_git(git, &project_run).await?;
-    let file = decode_project_file(cwd, git_ref, &project).map_err(|()| GitFailure::HandBack)?;
+    let file = decode_project_file(cwd, git_ref, &project).map_err(|()| GitFailure::Deferred)?;
     let sparse_patterns = read_sparse_patterns(git, cwd, input.ref_name, file.as_ref()).await?;
 
     let lock = match input.new_ref_name {
@@ -839,7 +839,7 @@ where
     // sparse patterns it is held through `sparse-checkout set`: the `worktree add --no-checkout`
     // in between is quick, and a second wait there could no longer hand back.
     let mut config = if input.new_ref_name.is_some() || sparse_patterns.is_some() {
-        Some(config_lock.hold().await.ok_or(GitFailure::HandBack)?)
+        Some(config_lock.hold().await.ok_or(GitFailure::Deferred)?)
     } else {
         None
     };
@@ -1205,13 +1205,13 @@ async fn stock_checkout(
     run.fallback_error_detail = Some(ADD_FAILED_DETAIL);
     let error = match run_checkout(git, &mut run, progress).await {
         Ok(_) => return Ok(()),
-        Err(GitFailure::HandBack) if !wrote => return Err(GitFailure::HandBack),
-        Err(GitFailure::HandBack) => spawn_failed(&run),
+        Err(GitFailure::Deferred) if !wrote => return Err(GitFailure::Deferred),
+        Err(GitFailure::Deferred) => spawn_failed(&run),
         Err(error) => error,
     };
     let reason = match &error {
         GitFailure::Error(value) => value.get("reason").and_then(Value::as_str),
-        GitFailure::HandBack => None,
+        GitFailure::Deferred => None,
     };
     match add_retry(reason, !exists(worktree_path)) {
         AddRetry::No => Err(error),
@@ -1231,7 +1231,7 @@ async fn again(
 ) -> Result<(), GitFailure> {
     match run_checkout(git, run, progress).await {
         Ok(_) => Ok(()),
-        Err(GitFailure::HandBack) => Err(spawn_failed(run)),
+        Err(GitFailure::Deferred) => Err(spawn_failed(run)),
         Err(error) => Err(error),
     }
 }
@@ -1308,7 +1308,7 @@ async fn update_submodules(
     let on_line = |line: &str| progress.on_submodule_line(line);
     match execute_git_watched(git, &run, Some(&on_line)).await {
         Ok(_) => Ok(()),
-        Err(GitFailure::HandBack) => Err(spawn_failed(&run)),
+        Err(GitFailure::Deferred) => Err(spawn_failed(&run)),
         Err(error) => Err(error),
     }
 }
@@ -1392,7 +1392,7 @@ async fn init_submodules<L: ConfigLock>(
     if let Some(progress) = progress {
         let detail = match &error {
             GitFailure::Error(error) => message_of(error),
-            GitFailure::HandBack => SPAWN_FAILED_DETAIL.to_string(),
+            GitFailure::Deferred => SPAWN_FAILED_DETAIL.to_string(),
         };
         progress.on_submodules_finished(false, Some(&detail));
     }
@@ -1729,7 +1729,7 @@ async fn remove_linked_worktree_inner(
     let linked = std::fs::metadata(git_file).is_ok_and(|metadata| metadata.is_file());
     if !linked {
         return match run_removal(git, cwd, remove_args(worktree_path, force)).await {
-            Err(GitFailure::HandBack) if wrote => {
+            Err(GitFailure::Deferred) if wrote => {
                 let args = remove_args(worktree_path, force);
                 Err(GitFailure::Error(context_error(
                     REMOVE_OPERATION,
@@ -1755,7 +1755,7 @@ async fn remove_linked_worktree_inner(
         }
         match execute_git(git, &run).await {
             Ok(result) => Ok(result.stdout),
-            Err(GitFailure::HandBack) if wrote => Err(spawn_failed(&run)),
+            Err(GitFailure::Deferred) if wrote => Err(spawn_failed(&run)),
             Err(failure) => Err(failure),
         }
     };
@@ -1835,7 +1835,7 @@ async fn remove_linked_worktree_inner(
     }
     let args = final_remove_args(worktree_path);
     let removal = match run_removal(git, cwd, args.clone()).await {
-        Err(GitFailure::HandBack) => Err(GitFailure::Error(context_error(
+        Err(GitFailure::Deferred) => Err(GitFailure::Error(context_error(
             REMOVE_OPERATION,
             cwd,
             &args,
@@ -1916,7 +1916,7 @@ pub async fn remove_worktree(
     path: &str,
     force: bool,
 ) -> Result<(), GitFailure> {
-    let target = resolve_in(cwd, path).ok_or(GitFailure::HandBack)?;
+    let target = resolve_in(cwd, path).ok_or(GitFailure::Deferred)?;
     // The caller holds no lease of its own to lose.
     let removed = remove_linked_worktree(git, cwd, &target, force, &|| true);
     let Removal { result, args } = removed.await?;
@@ -1930,7 +1930,7 @@ pub async fn remove_worktree(
     // Threads share paths and outside Git can remove worktrees; already-gone removals are no-ops.
     if is_missing_worktree_stderr(&result.stderr) && !exists(&target) {
         return match prune_worktrees(git, cwd).await {
-            Err(GitFailure::HandBack) => Err(GitFailure::Error(context_error(
+            Err(GitFailure::Deferred) => Err(GitFailure::Error(context_error(
                 "GitVcsDriver.pruneWorktrees",
                 cwd,
                 &crate::git_worktree_remove::prune_args(),
@@ -2042,7 +2042,7 @@ mod tests {
     fn error_value(failure: GitFailure) -> Value {
         match failure {
             GitFailure::Error(value) => value,
-            GitFailure::HandBack => Value::Null,
+            GitFailure::Deferred => Value::Null,
         }
     }
 
@@ -2319,7 +2319,7 @@ mod tests {
                 options(&f.root)
             )
             .await,
-            Err(GitFailure::HandBack)
+            Err(GitFailure::Deferred)
         );
         assert!(!branch_exists(&f.repo, "b2"));
     }

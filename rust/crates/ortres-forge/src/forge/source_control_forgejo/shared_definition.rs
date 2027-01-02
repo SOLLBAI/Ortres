@@ -345,9 +345,16 @@ impl Definition {
     }
 
     pub fn change_request_actions(&self) -> HashSet<&'static str> {
-        ["merge", "close", "reopen", "update-branch"]
-            .into_iter()
-            .collect()
+        [
+            "merge",
+            "enable-auto-merge",
+            "disable-auto-merge",
+            "close",
+            "reopen",
+            "update-branch",
+        ]
+        .into_iter()
+        .collect()
     }
 
     // Neither `fj` nor `gt` checks out by number without a matching local remote.
@@ -936,7 +943,10 @@ mod tests {
         );
         assert!(helper.review_summary_required("request-changes"));
         assert!(!helper.review_summary_required("approve"));
-        assert_eq!(helper.change_request_actions().len(), 4);
+        let actions = helper.change_request_actions();
+        assert_eq!(actions.len(), 6);
+        assert!(actions.contains("enable-auto-merge"));
+        assert!(actions.contains("disable-auto-merge"));
         assert!(is_forgejo_host("codeberg.org"));
         assert!(is_forgejo_host("forgejo.example.test"));
         assert!(is_forgejo_host("gitea.example.test"));

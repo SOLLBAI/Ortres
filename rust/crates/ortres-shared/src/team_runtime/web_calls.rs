@@ -485,6 +485,10 @@ fn differences(ours: &Value, theirs: &Value, path: &str, out: &mut Vec<String>) 
                 differences(a, b, &format!("{path}[{at}]"), out);
             }
         }
+        // The native chat groups handoffs using metadata absent from the recorded web output.
+        _ if theirs.is_null()
+            && path.starts_with(".messages.")
+            && (path.ends_with(".teamSendAssignments") || path.ends_with(".handoffTaskId")) => {}
         // The web's own clock, and `NaN` for the place of an agent that a test gave none.
         _ if theirs == "now" => {}
         _ if theirs.is_null() && (path.ends_with(".x") || path.ends_with(".y")) => {}

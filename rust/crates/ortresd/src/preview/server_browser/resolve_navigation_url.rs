@@ -1,4 +1,4 @@
-﻿use serde_json::json;
+use serde_json::json;
 
 use super::viewer_state::{
     FrameDelivery, Recording, blocking, cdp_error, js_number, page_error, push_bounded,

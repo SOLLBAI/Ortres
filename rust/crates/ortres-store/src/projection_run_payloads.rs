@@ -31,7 +31,7 @@ pub enum ProjectionPayload {
     /// Node's decode fails, which fails the whole read it is part of.
     Rejected,
     /// The row needs a schema this port does not cover; let Node read it.
-    HandBack,
+    Deferred,
 }
 
 /// Parse `payload_json` and run one codec over it.
@@ -43,7 +43,7 @@ pub(crate) fn decode_payload(payload_json: &str, codec: fn(&Value) -> D) -> Proj
         Ok(row) if spelled_like_js(&row) => ProjectionPayload::Row(row),
         Ok(row) => ProjectionPayload::ByValue(row),
         Err(Fail::Reject) => ProjectionPayload::Rejected,
-        Err(Fail::HandBack) => ProjectionPayload::HandBack,
+        Err(Fail::Deferred) => ProjectionPayload::Deferred,
     }
 }
 
@@ -55,7 +55,7 @@ pub(crate) fn decode_half_emoji(
 ) -> ProjectionPayload {
     js_json::parse(payload_json)
         .and_then(|parsed| codec(&parsed).ok())
-        .map_or(ProjectionPayload::HandBack, ProjectionPayload::ByValue)
+        .map_or(ProjectionPayload::Deferred, ProjectionPayload::ByValue)
 }
 
 /// `orchestration_v2_projection_runs.payload_json` (`OrchestrationV2RunJson`).
@@ -611,7 +611,7 @@ mod tests {
             let payload = case["payload"].as_str().unwrap();
             let got = decode(payload);
             if HANDED_BACK.iter().any(|(case, _)| *case == name) {
-                assert_eq!(got, ProjectionPayload::HandBack, "case {name}");
+                assert_eq!(got, ProjectionPayload::Deferred, "case {name}");
                 handed_back += 1;
                 continue;
             }

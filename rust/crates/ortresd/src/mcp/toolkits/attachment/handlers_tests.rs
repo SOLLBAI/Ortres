@@ -93,7 +93,7 @@ fn succeeded(outcome: ToolOutcome) -> Value {
     match outcome {
         ToolOutcome::Success(value) => value,
         ToolOutcome::Failure(value) => panic!("refused: {value}"),
-        ToolOutcome::ToNode => panic!("handed to Node"),
+        ToolOutcome::DeferredTool => panic!("handed to Node"),
         _ => panic!("no result"),
     }
 }
@@ -323,7 +323,7 @@ async fn a_team_document_that_only_node_reads_is_left_to_node() {
     tools.teams = Arc::new(Teams(Some(doc.to_string())));
     let tool = "t3_thread_send_attachments";
     let outcome = call(tools, scope(Some("parent")), tool, send(PENDING)).await;
-    assert!(matches!(outcome, ToolOutcome::ToNode));
+    assert!(matches!(outcome, ToolOutcome::DeferredTool));
     let mut tools = fixture.tools();
     // Not a document for Node either.
     tools.teams = Arc::new(Teams(Some("{}".to_owned())));

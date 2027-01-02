@@ -3,6 +3,7 @@
 
 pub mod board;
 mod card;
+mod detail;
 mod proposals;
 mod single;
 mod strings;
@@ -47,14 +48,21 @@ pub fn render(
 pub fn part(
     workspace: &Entity<Workspace>,
     conversation: &Conversation,
+    card: Option<u64>,
     window: &mut Window,
     cx: &mut App,
 ) -> Option<AnyView> {
     Some(match conversation {
         Conversation::Team(id) => {
             let (workspace, id) = (workspace.clone(), id.clone());
-            cx.new(|cx| TeamTasks::new(workspace, id, window, cx))
-                .into()
+            cx.new(|cx| {
+                let mut view = TeamTasks::new(workspace, id, window, cx);
+                if let Some(number) = card {
+                    view.reveal_card(number);
+                }
+                view
+            })
+            .into()
         }
         Conversation::Agent(id) => {
             let (workspace, id) = (workspace.clone(), id.clone());
@@ -74,16 +82,6 @@ impl Tone {
             Self::Done => theme.colors.success,
         }
     }
-
-    fn words(self, theme: &Theme) -> Hsla {
-        match self {
-            Self::Idle => theme.colors.muted_foreground,
-            Self::Running => theme.colors.info_foreground,
-            Self::NeedsYou => theme.colors.warning_foreground,
-            Self::Failed => theme.colors.error_foreground,
-            Self::Done => theme.colors.success_foreground,
-        }
-    }
 }
 
 /// The form that adds one card to To do (`QueueAddForm`).
@@ -101,6 +99,9 @@ pub struct TeamTasks {
     board: Board,
     columns: [Rows; 5],
     board_scroll: ScrollHandle,
+    selected_card: Option<String>,
+    detail_focus: FocusHandle,
+    detail_scroll: ScrollHandle,
     /// Only this member's cards are shown.
     member: Option<String>,
     all_done: bool,
@@ -124,6 +125,9 @@ impl TeamTasks {
             board: Board::default(),
             columns: std::array::from_fn(|_| Rows::new(ListAlignment::Top)),
             board_scroll: ScrollHandle::new(),
+            selected_card: None,
+            detail_focus: cx.focus_handle(),
+            detail_scroll: ScrollHandle::new(),
             member: None,
             all_done: false,
             adding: None,
@@ -149,8 +153,45 @@ impl TeamTasks {
             &branch,
             workspace.can_edit(),
         );
+        if self.selected_card.as_ref().is_some_and(|id| {
+            !self
+                .board
+                .columns
+                .iter()
+                .flatten()
+                .any(|card| card.task_id == *id)
+        }) {
+            self.selected_card = None;
+        }
         self.follow_rows();
         cx.notify();
+    }
+
+    fn reveal_card(&mut self, number: u64) {
+        let Some((column, row, id)) =
+            self.board
+                .columns
+                .iter()
+                .enumerate()
+                .find_map(|(column, cards)| {
+                    cards
+                        .iter()
+                        .position(|card| card.number == Some(number))
+                        .map(|row| (column, row, cards[row].task_id.clone()))
+                })
+        else {
+            return;
+        };
+        if column == Stage::Done as usize && row >= DONE_SHOWN {
+            self.all_done = true;
+            self.follow_rows();
+        }
+        self.opened.insert(id);
+        self.board_scroll.scroll_to_item(column);
+        self.columns[column].state.scroll_to(ListOffset {
+            item_ix: row,
+            offset_in_item: px(0.),
+        });
     }
 
     fn follow_rows(&mut self) {
@@ -618,25 +659,32 @@ impl Render for TeamTasks {
             }))
             .child(
                 div()
-                    .relative()
+                    .flex()
                     .flex_1()
                     .min_h_0()
                     .child(
                         div()
-                            .id("tasks-board")
-                            .size_full()
-                            .flex()
-                            .gap_2()
-                            .overflow_x_scroll()
-                            .track_scroll(&self.board_scroll)
-                            .p_3()
-                            .children(columns),
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .id("tasks-board")
+                                    .size_full()
+                                    .flex()
+                                    .gap_2()
+                                    .overflow_x_scroll()
+                                    .track_scroll(&self.board_scroll)
+                                    .p_3()
+                                    .children(columns),
+                            )
+                            .child(
+                                Scrollbar::horizontal(&self.board_scroll)
+                                    .id("tasks-board-horizontal-scrollbar")
+                                    .mode(ScrollbarMode::Always),
+                            ),
                     )
-                    .child(
-                        Scrollbar::horizontal(&self.board_scroll)
-                            .id("tasks-board-horizontal-scrollbar")
-                            .mode(ScrollbarMode::Always),
-                    ),
+                    .children(self.draw_detail(&theme, cx)),
             )
     }
 }

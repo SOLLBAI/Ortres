@@ -101,6 +101,14 @@ pub fn note_place(document: &Document, note: &Note) -> Option<(usize, usize)> {
     Some((file, line))
 }
 
+/// Where a diff was scrolled to, by the file at the top and the rows into it.
+#[derive(Clone, Debug)]
+pub struct ScrollPlace {
+    pub file: String,
+    pub rows_in: usize,
+    pub offset: Pixels,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DiffOptions {
     /// Two columns instead of one.
@@ -475,6 +483,42 @@ impl DiffView {
         }
     }
 
+    /// The file at the top and the rows into it, so another diff can put the same place back.
+    pub fn scroll_place(&self) -> Option<ScrollPlace> {
+        let top = self.list.logical_scroll_top();
+        let file = self.rows.get(top.item_ix).and_then(|row| row.file())?;
+        let start = self.rows.iter().position(|row| *row == Row::File(file))?;
+        let key = self.document.files.get(file)?.key.clone();
+        Some(ScrollPlace {
+            file: key,
+            rows_in: top.item_ix - start,
+            offset: top.offset_in_item,
+        })
+    }
+
+    pub fn restore_scroll(&mut self, place: &ScrollPlace, cx: &mut Context<Self>) {
+        let Some(file) = self
+            .document
+            .files
+            .iter()
+            .position(|file| file.key == place.file)
+        else {
+            return;
+        };
+        let Some(start) = self.rows.iter().position(|row| *row == Row::File(file)) else {
+            return;
+        };
+        let rows = self.rows[start + 1..]
+            .iter()
+            .take_while(|row| !matches!(row, Row::File(_)))
+            .count();
+        self.list.scroll_to(ListOffset {
+            item_ix: start + place.rows_in.min(rows),
+            offset_in_item: place.offset,
+        });
+        cx.notify();
+    }
+
     #[cfg(test)]
     pub fn top_row(&self) -> usize {
         self.list.logical_scroll_top().item_ix
@@ -486,10 +530,10 @@ impl DiffView {
     }
 
     #[cfg(test)]
-    pub fn scroll_to_row(&mut self, row: usize, cx: &mut Context<Self>) {
+    pub fn scroll_to_row(&mut self, item_ix: usize, cx: &mut Context<Self>) {
         self.list.scroll_to(ListOffset {
-            item_ix: row,
-            offset_in_item: px(0.),
+            item_ix,
+            offset_in_item: px(3.),
         });
         cx.notify();
     }
@@ -1069,20 +1113,22 @@ impl DiffView {
                 tint(line.kind, false, &look.theme)
             })
             .text_color(look.theme.colors.code_foreground)
-            .on_mouse_down(cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                if event.button != MouseButton::Left {
-                    return;
-                }
-                window.focus(&this.focus, cx);
-                this.selection = Some(CodeSelection {
-                    anchor_row: row,
-                    anchor_before: before,
-                    focus_row: row,
-                    focus_before: before,
-                    dragging: true,
-                });
-                cx.notify();
-            }))
+            .on_mouse_down(
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    if event.button != MouseButton::Left {
+                        return;
+                    }
+                    window.focus(&this.focus, cx);
+                    this.selection = Some(CodeSelection {
+                        anchor_row: row,
+                        anchor_before: before,
+                        focus_row: row,
+                        focus_before: before,
+                        dragging: true,
+                    });
+                    cx.notify();
+                }),
+            )
             .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
                 if event.pressed_button != Some(MouseButton::Left) {
                     return;
@@ -1120,7 +1166,10 @@ impl DiffView {
         let Some(selection) = self.selection else {
             return false;
         };
-        let (from, to) = (selection.anchor_row.min(selection.focus_row), selection.anchor_row.max(selection.focus_row));
+        let (from, to) = (
+            selection.anchor_row.min(selection.focus_row),
+            selection.anchor_row.max(selection.focus_row),
+        );
         (from..=to).contains(&row)
     }
 

@@ -173,7 +173,7 @@ const THREAD_IDS_LIMIT: usize = 1000;
 /// `ProjectListIgnoredFilesInput.query` in packages/contracts/src/project.ts.
 const IGNORED_QUERY_MAX_LENGTH: usize = 256;
 /// The defect a local method fails with to hand its request back to Node.
-const DEFER_TAG: &str = "OrtresdDefer";
+const UNSUPPORTED_TAG: &str = "ServerOperationUnsupportedError";
 /// `FILESYSTEM_PATH_MAX_LENGTH` and `FILESYSTEM_METADATA_BATCH_LIMIT` in packages/contracts/src/filesystem.ts.
 const PATH_MAX_LENGTH: usize = 512;
 const METADATA_BATCH_LIMIT: usize = 64;
@@ -848,7 +848,7 @@ fn is_device_service_method(tag: &str) -> bool {
 /// Why a local method hands its request back to Node, for the local RPC log
 /// (`rpc_log`). Only the code is recorded, never the request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HandBack {
+pub enum Deferred {
     /// The server's collation locale is not ported (`ortres_fs::collation`), and the answer
     /// is ordered by it.
     Locale,
@@ -874,7 +874,7 @@ pub enum HandBack {
     Other,
 }
 
-impl HandBack {
+impl Deferred {
     pub fn code(self) -> &'static str {
         match self {
             Self::Locale => "locale",
@@ -892,27 +892,27 @@ impl HandBack {
     }
 }
 
-/// The defect that hands a request back to Node, with its reason. `Other` carries no
-/// reason, so `hand_back()` is exactly the defect it always was.
-pub fn hand_back_because(reason: HandBack) -> Failure {
-    match reason {
-        HandBack::Other => Failure::Die(json!({ "_tag": DEFER_TAG })),
-        reason => Failure::Die(json!({ "_tag": DEFER_TAG, "reason": reason.code() })),
+/// The typed error of a method unable to answer this input.
+pub fn hand_back_because(reason: Deferred) -> Failure {
+    let mut error = json!({ "_tag": UNSUPPORTED_TAG });
+    if reason != Deferred::Other {
+        error["reason"] = json!(reason.code());
     }
+    Failure::Fail(error)
 }
 
 pub fn hand_back() -> Failure {
-    hand_back_because(HandBack::Other)
+    hand_back_because(Deferred::Other)
 }
 
 /// Whether `failure` is one of [`hand_back_because`].
 pub fn is_hand_back(failure: &Failure) -> bool {
-    matches!(failure, Failure::Die(defect) if defect["_tag"] == DEFER_TAG)
+    matches!(failure, Failure::Fail(error) if error["_tag"] == UNSUPPORTED_TAG)
 }
 
 /// A hand-back whose module had no answer like Node's.
 fn unsupported() -> Failure {
-    hand_back_because(HandBack::Unsupported)
+    hand_back_because(Deferred::Unsupported)
 }
 
 /// A port's answer to a locale-sorted method: `None` has no answer like Node's, and
@@ -922,14 +922,14 @@ pub(crate) fn sorted(
 ) -> Result<Value, Failure> {
     match answer {
         Some(Ok(value)) => Ok(value),
-        Some(Err(ortres_fs::collation::Unsortable)) => Err(hand_back_because(HandBack::Locale)),
+        Some(Err(ortres_fs::collation::Unsortable)) => Err(hand_back_because(Deferred::Locale)),
         None => Err(unsupported()),
     }
 }
 
 /// A hand-back of a payload `is_local` took but the handler does not read.
 pub(crate) fn gate() -> Failure {
-    hand_back_because(HandBack::Gate)
+    hand_back_because(Deferred::Gate)
 }
 
 fn deferral(reply: &FromServer) -> Option<(&RequestId, &Value)> {
@@ -941,10 +941,10 @@ fn deferral(reply: &FromServer) -> Option<(&RequestId, &Value)> {
         return None;
     };
     match reasons.as_slice() {
-        [CauseReason::Die(defect)]
-            if defect.get("_tag").and_then(Value::as_str) == Some(DEFER_TAG) =>
+        [CauseReason::Fail(error)]
+            if error.get("_tag").and_then(Value::as_str) == Some(UNSUPPORTED_TAG) =>
         {
-            Some((request_id, defect))
+            Some((request_id, error))
         }
         _ => None,
     }
@@ -961,7 +961,7 @@ pub fn deferred_reason(reply: &FromServer) -> Option<&str> {
         defect
             .get("reason")
             .and_then(Value::as_str)
-            .unwrap_or(HandBack::Other.code())
+            .unwrap_or(Deferred::Other.code())
     })
 }
 
@@ -1004,12 +1004,12 @@ async fn answer_turn_diff(
     })
     .await
     .map_err(|join| Failure::Die(json!(join.to_string())))?
-    .ok_or_else(|| hand_back_because(HandBack::Db))?
+    .ok_or_else(|| hand_back_because(Deferred::Db))?
     .ok_or_else(|| request.unread())?;
     let needs_git = matches!(plan, crate::turn_diff::Plan::Diff(_));
     let git = match git.as_ref() {
         Some(git) => git.clone(),
-        None if needs_git => return Err(hand_back_because(HandBack::NoGit)),
+        None if needs_git => return Err(hand_back_because(Deferred::NoGit)),
         None => String::new(),
     };
     match crate::turn_diff::answer(&git, &request, plan).await {
@@ -1087,7 +1087,7 @@ async fn read_store(
     match tokio::task::spawn_blocking(move || db.read(|connection| Some(read(connection)))).await {
         Ok(Some(Some(value))) => Ok(value),
         Ok(Some(None)) => Err(unsupported()),
-        Ok(None) => Err(hand_back_because(HandBack::Db)),
+        Ok(None) => Err(hand_back_because(Deferred::Db)),
         Err(join) => Err(Failure::Die(json!(join.to_string()))),
     }
 }
@@ -1101,7 +1101,7 @@ async fn read_sorted_store(
 ) -> Result<Value, Failure> {
     match tokio::task::spawn_blocking(move || db.read(|connection| Some(read(connection)))).await {
         Ok(Some(answer)) => sorted(answer),
-        Ok(None) => Err(hand_back_because(HandBack::Db)),
+        Ok(None) => Err(hand_back_because(Deferred::Db)),
         Err(join) => Err(Failure::Die(json!(join.to_string()))),
     }
 }
@@ -1371,7 +1371,7 @@ pub fn router(
                 require_scope(&scopes, "source-control:write")?;
                 let git = git
                     .as_deref()
-                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+                    .ok_or_else(|| hand_back_because(Deferred::NoGit))?;
                 let answer = crate::vcs_write::create_ref(&vcs, git, &payload).await;
                 refusals::settle("GitWorkflowService.createRef", &payload, answer).await
             }
@@ -1395,7 +1395,7 @@ pub fn router(
                 require_scope(&scopes, "source-control:write")?;
                 let git = git
                     .as_deref()
-                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+                    .ok_or_else(|| hand_back_because(Deferred::NoGit))?;
                 let answer =
                     crate::vcs_write::create_worktree(&vcs, git, &payload, &tables, &scopes).await;
                 refusals::settle("GitWorkflowService.createWorktree", &payload, answer).await
@@ -1411,7 +1411,7 @@ pub fn router(
                 require_scope(&scopes, "source-control:write")?;
                 let git = git
                     .as_deref()
-                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+                    .ok_or_else(|| hand_back_because(Deferred::NoGit))?;
                 let answer =
                     crate::vcs_write::remove_worktree(&vcs, git, &payload, &tables, &scopes).await;
                 refusals::settle("GitWorkflowService.removeWorktree", &payload, answer).await
@@ -1426,7 +1426,7 @@ pub fn router(
                 require_scope(&scopes, "source-control:write")?;
                 let git = git
                     .as_deref()
-                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+                    .ok_or_else(|| hand_back_because(Deferred::NoGit))?;
                 let answer = crate::vcs_write::pull(&vcs, git, &payload).await;
                 refusals::settle("GitWorkflowService.pullCurrentBranch", &payload, answer).await
             }
@@ -1440,7 +1440,7 @@ pub fn router(
                 require_scope(&scopes, "source-control:write")?;
                 let git = git
                     .as_deref()
-                    .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+                    .ok_or_else(|| hand_back_because(Deferred::NoGit))?;
                 let answer = crate::vcs_write::switch_ref(&vcs, git, &payload).await;
                 refusals::settle("GitWorkflowService.switchRef", &payload, answer).await
             }
@@ -1461,7 +1461,7 @@ pub fn router(
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let Some(git) = git.as_deref() else {
-                    return Err(hand_back_because(HandBack::NoGit));
+                    return Err(hand_back_because(Deferred::NoGit));
                 };
                 let input = crate::file_search::parse_input(&payload).ok_or_else(gate)?;
                 let found = crate::file_search::search(&indexes, git, &files.home, &input).await;
@@ -1495,7 +1495,7 @@ pub fn router(
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 if !collation_ported {
-                    return Err(hand_back_because(HandBack::Locale));
+                    return Err(hand_back_because(Deferred::Locale));
                 }
                 tokio::task::spawn_blocking(move || {
                     let partial_path = payload["partialPath"].as_str().unwrap_or_default();
@@ -1517,10 +1517,10 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 let Some(git) = git.as_deref() else {
-                    return Err(hand_back_because(HandBack::NoGit));
+                    return Err(hand_back_because(Deferred::NoGit));
                 };
                 if !collation_ported {
-                    return Err(hand_back_because(HandBack::Locale));
+                    return Err(hand_back_because(Deferred::Locale));
                 }
                 match crate::list_refs::answer(git, &payload).await {
                     None if ortres_fs::collation::alone() => {
@@ -1539,7 +1539,7 @@ pub fn router(
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let Some(git) = git.as_deref() else {
-                    return Err(hand_back_because(HandBack::NoGit));
+                    return Err(hand_back_because(Deferred::NoGit));
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 bounds.review(BRANCH_COMMITS, &cwd).await?;
@@ -1557,7 +1557,7 @@ pub fn router(
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let Some(git) = git.as_deref() else {
-                    return Err(hand_back_because(HandBack::NoGit));
+                    return Err(hand_back_because(Deferred::NoGit));
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 bounds.review(DIFF_CONTENTS, &cwd).await?;
@@ -1574,7 +1574,7 @@ pub fn router(
             async move {
                 require_scope(&scopes, "filesystem:read")?;
                 let Some(git) = git.as_deref() else {
-                    return Err(hand_back_because(HandBack::NoGit));
+                    return Err(hand_back_because(Deferred::NoGit));
                 };
                 let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
                 let query = payload["query"].as_str().unwrap_or_default().to_string();
@@ -1602,7 +1602,7 @@ pub fn router(
                     crate::git::GitRun::Defer if ortres_fs::collation::alone() => {
                         return Ok(ortres_fs::ignored::empty());
                     }
-                    crate::git::GitRun::Defer => return Err(hand_back_because(HandBack::Io)),
+                    crate::git::GitRun::Defer => return Err(hand_back_because(Deferred::Io)),
                 };
                 tokio::task::spawn_blocking(move || {
                     ortres_fs::ignored::select(&stdout, &query, &root)
@@ -1823,7 +1823,7 @@ pub fn router(
                 let request = crate::turn_diff::Request::turn(&payload).ok_or_else(gate)?;
                 // Files are ordered by `localeCompare` (apps/server/src/checkpointing/Diffs.ts:34).
                 if !collation_ported {
-                    return Err(hand_back_because(HandBack::Locale));
+                    return Err(hand_back_because(Deferred::Locale));
                 }
                 answer_turn_diff(db, git, request).await
             }
@@ -1838,7 +1838,7 @@ pub fn router(
                 let request = crate::turn_diff::Request::full_thread(&payload).ok_or_else(gate)?;
                 // Files are ordered by `localeCompare` (apps/server/src/checkpointing/Diffs.ts:34).
                 if !collation_ported {
-                    return Err(hand_back_because(HandBack::Locale));
+                    return Err(hand_back_because(Deferred::Locale));
                 }
                 answer_turn_diff(db, git, request).await
             }
@@ -1957,7 +1957,7 @@ pub fn router(
         .stream(TASKS_SUBSCRIBE, move |payload, _| {
             let input = require_scope(&subscribe_scopes, "orchestration:read").and_then(|()| {
                 crate::task_input::list_input(&payload)
-                    .ok_or_else(|| hand_back_because(HandBack::Gate))
+                    .ok_or_else(|| hand_back_because(Deferred::Gate))
             });
             match input {
                 Ok(input) => crate::task_service::subscribe_list(
@@ -2098,7 +2098,7 @@ pub fn router(
                 require_scope(&scopes, "orchestration:read")?;
                 // `localeCompare` orders the rows; only ported collations answer.
                 if !collation_ported {
-                    return Err(hand_back_because(HandBack::Locale));
+                    return Err(hand_back_because(Deferred::Locale));
                 }
                 let window = payload["window"].as_str().unwrap_or_default().to_string();
                 let now = std::time::SystemTime::now()
@@ -2130,7 +2130,7 @@ pub fn router(
                 // (usageAggregation.ts, antigravityUsageReader.ts); `None` below also covers a
                 // key `ortres_fs::collation::sortable` refuses.
                 if !collation_ported {
-                    return Err(hand_back_because(HandBack::Locale));
+                    return Err(hand_back_because(Deferred::Locale));
                 }
                 crate::usage_instances::answer(payload, sources)
                     .await
@@ -2170,7 +2170,7 @@ pub fn router(
             async move {
                 require_scope(&scopes, "orchestration:read")?;
                 // Forwarded until Rust records stops: a fresh local instance would always answer null.
-                Err(hand_back_because(HandBack::Unsupported))
+                Err(hand_back_because(Deferred::Unsupported))
             }
             .boxed()
         })
@@ -2232,10 +2232,10 @@ pub fn router(
                 if !payload["directoryPath"].is_string() {
                     // `localeCompare` orders the listing; other locales go to Node.
                     let Some(git) = git.as_deref() else {
-                        return Err(hand_back_because(HandBack::NoGit));
+                        return Err(hand_back_because(Deferred::NoGit));
                     };
                     if !collation_ported {
-                        return Err(hand_back_because(HandBack::Locale));
+                        return Err(hand_back_because(Deferred::Locale));
                     }
                     let cwd = payload["cwd"].as_str().ok_or_else(gate)?;
                     let listed = crate::file_search::list(&indexes, git, &files.home, cwd).await;
@@ -2422,7 +2422,7 @@ fn with_pull_request_thread(
             services.require_settings_for(GIT_PREPARE_PULL_REQUEST_THREAD, &payload)?;
             let git = git
                 .as_deref()
-                .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+                .ok_or_else(|| hand_back_because(Deferred::NoGit))?;
             let host = HostGit::new(git.to_owned(), Arc::clone(&services.definitions))
                 .locked_by(Arc::clone(vcs.node()));
             let services = PreparePullRequestServices {
@@ -2613,7 +2613,7 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
             async move {
                 require_scope(&scopes, "orchestration:operate")?;
                 let write =
-                    task_write(tag, &payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+                    task_write(tag, &payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
                 crate::task_service::write(&tables, Caller::Client, write).await
             }
             .boxed()
@@ -2632,7 +2632,7 @@ fn with_table_writes(mut router: Router, scopes: &Arc<Vec<String>>, state: &AppS
             async move {
                 require_scope(&scopes, "orchestration:operate")?;
                 let write = workspace_write(tag, &payload)
-                    .ok_or_else(|| hand_back_because(HandBack::Gate))?;
+                    .ok_or_else(|| hand_back_because(Deferred::Gate))?;
                 // The write holds its own copy of the document.
                 drop(payload);
                 crate::team_workspace_service::write(&tables, &node, Caller::Client, write).await
@@ -2727,7 +2727,7 @@ pub(crate) fn with_scheduled_tasks(mut router: Router, scopes: &Arc<Vec<String>>
     fn hosted() -> Result<Hosted, Failure> {
         SCHEDULED_TASKS
             .get()
-            .ok_or_else(|| hand_back_because(HandBack::Db))
+            .ok_or_else(|| hand_back_because(Deferred::Db))
     }
     let subscribe_scopes = scopes.clone();
     router = router.stream(SCHEDULED_TASKS_SUBSCRIBE, move |_, _| {
@@ -2798,7 +2798,7 @@ fn with_task_folder_additions(
             require_scope(&scopes, "source-control:write")?;
             let git = git
                 .as_deref()
-                .ok_or_else(|| hand_back_because(HandBack::NoGit))?;
+                .ok_or_else(|| hand_back_because(Deferred::NoGit))?;
             let input = AddRepository::read(&payload).ok_or_else(gate)?;
             let task_folders = LiveTaskFolders::open(&vcs, &tables, git).await?;
             task_folders.add(input).await
@@ -2842,7 +2842,7 @@ fn with_environment_tools(
         async move {
             require_scope(&scopes, "filesystem:read")?;
             let Some(git) = git.as_deref() else {
-                return Err(hand_back_because(HandBack::NoGit));
+                return Err(hand_back_because(Deferred::NoGit));
             };
             let input = crate::file_search::contents::parse_input(&payload).ok_or_else(gate)?;
             let found =
@@ -2868,7 +2868,7 @@ fn with_environment_tools(
         async move {
             require_scope(&scopes, "filesystem:read")?;
             let Some(git) = git.as_deref() else {
-                return Err(hand_back_because(HandBack::NoGit));
+                return Err(hand_back_because(Deferred::NoGit));
             };
             let cwd = payload["cwd"].as_str().unwrap_or_default().to_string();
             bounds.review(DIFF_PREVIEW, &cwd).await?;
@@ -2988,7 +2988,7 @@ fn with_environment_tools(
             require_scope(&scopes, "providers:manage")?;
             // An administrator's policy may forbid the driver; Node words that.
             if prepare_managed_policy {
-                return Err(hand_back_because(HandBack::Unsupported));
+                return Err(hand_back_because(Deferred::Unsupported));
             }
             if let Some(refusal) = acp_registry_refusal(managed_policy::in_force()) {
                 return Err(refusal);
@@ -3326,7 +3326,7 @@ fn provider_install_routes(
     let host = move || {
         provider_install::host()
             .filter(|_| !managed_policy)
-            .ok_or_else(|| hand_back_because(HandBack::Unsupported))
+            .ok_or_else(|| hand_back_because(Deferred::Unsupported))
     };
     for tag in [
         provider_install::START,
@@ -3339,7 +3339,7 @@ fn provider_install_routes(
             async move {
                 require_scope(&scopes, "providers:manage")?;
                 let host = host()?;
-                let invalid = || hand_back_because(HandBack::Unsupported);
+                let invalid = || hand_back_because(Deferred::Unsupported);
                 if tag == provider_install::CANCEL {
                     let input = provider_installation_rpc::read_cancel(&payload);
                     let input = input.ok_or_else(invalid)?;
@@ -3357,7 +3357,7 @@ fn provider_install_routes(
     }
     router.stream(provider_install::SUBSCRIBE, move |payload, _| {
         let watched = require_scope(&scopes, "orchestration:read").and_then(|()| {
-            let invalid = || hand_back_because(HandBack::Unsupported);
+            let invalid = || hand_back_because(Deferred::Unsupported);
             let instance_id = read_instance(&payload).ok_or_else(invalid)?;
             Ok(provider_installation_rpc::subscribe(&host()?, &instance_id))
         });
@@ -3496,9 +3496,12 @@ mod tests {
         let error = &refused["exit"]["cause"][0]["error"];
         assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{refused}");
         assert_eq!(error["requiredPermission"], "terminal:operate");
-        // No database is open yet, so Node still answers.
+        // No database is open yet, so the request is not supported.
         let handed_back = answer(&["terminal:operate"]).await;
-        assert_eq!(handed_back["exit"]["cause"][0]["defect"]["_tag"], DEFER_TAG);
+        assert_eq!(
+            handed_back["exit"]["cause"][0]["error"]["_tag"],
+            UNSUPPORTED_TAG
+        );
     }
 
     #[tokio::test]
@@ -3520,9 +3523,12 @@ mod tests {
         let error = &refused["exit"]["cause"][0]["error"];
         assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{refused}");
         assert_eq!(error["requiredPermission"], "source-control:write");
-        // No Git was found, so Node still answers.
+        // No Git was found, so the request is not supported.
         let handed_back = answer(&["source-control:write"]).await;
-        assert_eq!(handed_back["exit"]["cause"][0]["defect"]["_tag"], DEFER_TAG);
+        assert_eq!(
+            handed_back["exit"]["cause"][0]["error"]["_tag"],
+            UNSUPPORTED_TAG
+        );
     }
 
     #[tokio::test]
@@ -3553,10 +3559,10 @@ mod tests {
             let error = &refused["exit"]["cause"][0]["error"];
             assert_eq!(error["_tag"], "EnvironmentAuthorizationError", "{refused}");
             assert_eq!(error["requiredPermission"], *scope, "{tag}");
-            // Nothing was handed over yet, so Node still answers.
+            // Nothing was opened, so the request is not supported.
             let handed_back = answer(tag, scope).await;
-            let defect = &handed_back["exit"]["cause"][0]["defect"];
-            assert_eq!(defect["_tag"], DEFER_TAG, "{handed_back}");
+            let error = &handed_back["exit"]["cause"][0]["error"];
+            assert_eq!(error["_tag"], UNSUPPORTED_TAG, "{handed_back}");
         }
     }
 
@@ -4481,37 +4487,40 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_a_hand_back() {
+    fn recognizes_an_unsupported_error() {
         let id = RequestId::String("7".into());
-        let Failure::Die(defect) = hand_back_because(HandBack::Io) else {
-            panic!("a hand-back is a defect");
+        let Failure::Fail(error) = hand_back_because(Deferred::Io) else {
+            panic!("an unsupported answer is a typed error");
         };
         let handed_back = FromServer::Exit {
             request_id: id.clone(),
-            exit: Exit::die(defect),
+            exit: Exit::fail(error),
         };
         assert_eq!(deferred_request(&handed_back), Some(&id));
         let failed = FromServer::Exit {
             request_id: id,
-            exit: Exit::die(json!({ "_tag": "Other" })),
+            exit: Exit::fail(json!({ "_tag": "Other" })),
         };
         assert_eq!(deferred_request(&failed), None);
         assert_eq!(deferred_reason(&failed), None);
     }
 
     fn exit_with(failure: Failure) -> FromServer {
-        let Failure::Die(defect) = failure else {
-            panic!("a hand-back is a defect");
+        let Failure::Fail(error) = failure else {
+            panic!("an unsupported answer is a typed error");
         };
         FromServer::Exit {
             request_id: RequestId::String("8".into()),
-            exit: Exit::die(defect),
+            exit: Exit::fail(error),
         }
     }
 
     #[test]
-    fn hand_back_without_a_reason_is_the_defect_it_always_was() {
-        assert_eq!(hand_back(), Failure::Die(json!({ "_tag": "OrtresdDefer" })));
+    fn hand_back_without_a_reason_is_a_typed_error() {
+        assert_eq!(
+            hand_back(),
+            Failure::Fail(json!({ "_tag": UNSUPPORTED_TAG }))
+        );
         let reply = exit_with(hand_back());
         assert!(deferred_request(&reply).is_some());
         assert_eq!(deferred_reason(&reply), Some("other"));
@@ -4520,16 +4529,16 @@ mod tests {
     #[test]
     fn a_hand_back_carries_its_reason_and_is_still_recognized() {
         for (reason, code) in [
-            (HandBack::Locale, "locale"),
-            (HandBack::NoGit, "no_git"),
-            (HandBack::Db, "db"),
-            (HandBack::Gate, "gate"),
-            (HandBack::NodeCall, "node_call"),
-            (HandBack::NotInProject, "not_in_project"),
-            (HandBack::Lease, "lease"),
-            (HandBack::Busy, "busy"),
-            (HandBack::Unsupported, "unsupported"),
-            (HandBack::Io, "io"),
+            (Deferred::Locale, "locale"),
+            (Deferred::NoGit, "no_git"),
+            (Deferred::Db, "db"),
+            (Deferred::Gate, "gate"),
+            (Deferred::NodeCall, "node_call"),
+            (Deferred::NotInProject, "not_in_project"),
+            (Deferred::Lease, "lease"),
+            (Deferred::Busy, "busy"),
+            (Deferred::Unsupported, "unsupported"),
+            (Deferred::Io, "io"),
         ] {
             let reply = exit_with(hand_back_because(reason));
             assert!(deferred_request(&reply).is_some(), "{code}");

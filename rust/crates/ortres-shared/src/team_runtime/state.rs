@@ -434,8 +434,22 @@ pub struct Message {
     pub for_user: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<Ask>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub team_send_assignments: Vec<TeamSendAssignment>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff_task_id: Option<String>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TeamSendAssignment {
+    pub task_id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub card: Option<u64>,
+    pub title: String,
 }
 
 impl Message {

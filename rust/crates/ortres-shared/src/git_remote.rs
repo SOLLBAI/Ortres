@@ -144,21 +144,34 @@ fn starts_with_drive(text: &str) -> bool {
     bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
 }
 
-/// `/^(?:[a-zA-Z0-9._-]+@)?(\[[0-9a-f:.]+\]|[^@:/\\\s[\]]+):\/?([^/\s]+(?:\/[^/\s]+)+)$/i`,
-/// returning the host and path groups.
-fn scp_host_and_path(text: &str) -> Option<(&str, &str)> {
-    let mut rest = text;
-    if let Some(at) = text.find('@') {
-        let user = &text[..at];
-        // Neither host form may hold `@`, so a match must consume a valid user before it.
-        if !user.is_empty()
-            && user
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-        {
-            rest = &text[at + 1..];
+/// Where the path after the host starts, ignoring colons inside a bracketed IPv6 host.
+fn host_colon(text: &str) -> Option<usize> {
+    let mut bracketed = false;
+    for (index, character) in text.char_indices() {
+        match character {
+            '[' if !bracketed => bracketed = true,
+            ']' if bracketed => bracketed = false,
+            ':' if !bracketed => return Some(index),
+            _ => {}
         }
     }
+    None
+}
+
+/// `scp` syntax: any user before the last `@` that precedes the host, as ssh reads it.
+fn scp_host_and_path(text: &str) -> Option<(&str, &str)> {
+    let colon = host_colon(text)?;
+    for (at, _) in text[..colon].match_indices('@').rev() {
+        if at > 0
+            && let Some(parts) = scp_host_and_path_after_user(&text[at + 1..])
+        {
+            return Some(parts);
+        }
+    }
+    scp_host_and_path_after_user(text)
+}
+
+fn scp_host_and_path_after_user(rest: &str) -> Option<(&str, &str)> {
     let (host, after_host) = if rest.starts_with('[') {
         let close = rest.find(']')?;
         let inner = &rest[1..close];
@@ -475,6 +488,24 @@ mod tests {
                 "{remote}"
             );
             assert_eq!(normalize_git_remote_url(remote), normalized, "{remote}");
+        }
+    }
+
+    #[test]
+    fn scp_remotes_accept_any_user_name_before_the_host() {
+        for (remote, host, path) in [
+            ("user+tag@host:a/b", "host", "a/b"),
+            ("user@domain@host:a/b", "host", "a/b"),
+            ("name+tag@domain@host:a/b", "host", "a/b"),
+            ("user+tag@[::1]:a/b", "[::1]", "a/b"),
+            ("host:a@b/c", "host", "a%40b/c"),
+            ("host:a@b:c/d", "host", "a%40b%3Ac/d"),
+        ] {
+            assert_eq!(
+                parse_git_remote_repository(remote, false),
+                repo(host, path),
+                "{remote}"
+            );
         }
     }
 

@@ -18,12 +18,14 @@ use super::active_open_code_turn::{
     date_time_from_epoch, now_iso, reconcile_open_code_prompt_admission_status,
     top_level_request_owner,
 };
+use super::open_code_retry::{ActiveOpenCodeRetry, with_retry_reset_at};
 use super::settle_launched_subagents::OpenCodeNativeRequest;
 use super::task_session_id::unwrap_data;
 use crate::adapter_event::{
     FailedTurnStatus, OrchestrationV2ProviderFailure, OrchestrationV2ProviderFailureClass,
     SettledTurnStatus, ThreadDisposition, TurnTerminal, TurnTerminalFailed, TurnTerminalSettled,
 };
+use crate::provider_failure::RetryTurnItemStatus;
 use crate::provider_failure_text::{ProviderFailureInput, make_provider_failure};
 use crate::provider_opencode::server_open_code_runtime::{
     OpenCodeRuntimeError, parse_open_code_model_slug,
@@ -59,6 +61,7 @@ struct FinalizedTurn {
     terminal: Option<OpenCodeTurnTerminal>,
     last_error: Option<String>,
     completed_at: String,
+    retry: Option<ActiveOpenCodeRetry>,
 }
 
 pub fn is_active_turn(state: &OpenCodeThreadState, turn: &Arc<ActiveOpenCodeTurn>) -> bool {
@@ -224,7 +227,7 @@ impl OpenCodeSession {
                 str_field(&session.session_entity, "lastError").map(str::to_owned),
             )
         };
-        let parts = {
+        let (parts, retry) = {
             let mut active = lock(&turn.state);
             if active.finalized {
                 return;
@@ -247,11 +250,20 @@ impl OpenCodeSession {
                 last_error = Some(failure.message.clone());
                 terminal = Some(OpenCodeTurnTerminal::reusable(failure));
             }
+            if status == TerminalTurnStatus::Failed
+                && let Some(terminal) = &mut terminal
+            {
+                terminal.failure = with_retry_reset_at(
+                    &terminal.failure,
+                    active.retry.as_ref().map(|retry| &retry.failure),
+                );
+            }
+            let retry = active.retry.clone();
             active.finalized = true;
             if let Some(prior) = &active.prior_wake_settled {
                 settle(prior);
             }
-            active.parts.clone()
+            (active.parts.clone(), retry)
         };
         let completed_at = now_iso();
         for part in &parts {
@@ -283,6 +295,7 @@ impl OpenCodeSession {
                     terminal,
                     last_error,
                     completed_at,
+                    retry,
                 },
             );
         });
@@ -307,7 +320,18 @@ impl OpenCodeSession {
             terminal,
             last_error,
             completed_at,
+            retry,
         } = finalized;
+        let retry_status = match status {
+            TerminalTurnStatus::Completed => RetryTurnItemStatus::Completed,
+            TerminalTurnStatus::Interrupted => RetryTurnItemStatus::Interrupted,
+            TerminalTurnStatus::Cancelled => RetryTurnItemStatus::Cancelled,
+            TerminalTurnStatus::Failed => RetryTurnItemStatus::Failed,
+        };
+        let retry_failure = (status == TerminalTurnStatus::Failed)
+            .then(|| terminal.as_ref().map(|terminal| &terminal.failure))
+            .flatten();
+        self.emit_retry(state, turn, retry_status, retry_failure);
         self.emit_provider_turn(state, turn, status.as_str(), Some(&completed_at));
         let thread_disposition = terminal
             .as_ref()
@@ -376,19 +400,8 @@ impl OpenCodeSession {
             TerminalTurnStatus::Completed => settled(SettledTurnStatus::Completed),
             TerminalTurnStatus::Interrupted => settled(SettledTurnStatus::Interrupted),
             TerminalTurnStatus::Cancelled => settled(SettledTurnStatus::Cancelled),
-            TerminalTurnStatus::Failed => TurnTerminal::Failed(TurnTerminalFailed {
-                driver: self.driver.clone(),
-                provider_thread_id: turn.provider_thread_id.clone(),
-                provider_turn_id: turn.provider_turn_id.clone(),
-                run_ordinal,
-                failure_item_ordinal: u64::try_from(item_ordinal(
-                    turn,
-                    &format!("terminal-failure:{}", turn.provider_turn_id),
-                ))
-                .unwrap_or_default(),
-                failure_item_id: None,
-                status: FailedTurnStatus::Failed,
-                failure: terminal.map_or_else(
+            TerminalTurnStatus::Failed => {
+                let failure = terminal.map_or_else(
                     || {
                         make_provider_failure(&ProviderFailureInput {
                             message: last_error.as_deref(),
@@ -397,14 +410,30 @@ impl OpenCodeSession {
                         })
                     },
                     |terminal| terminal.failure,
-                ),
-                retry: None,
-                retry_started_at: None,
-                thread_disposition,
-                prompt_dropped: None,
-                child_turns_continue: None,
-                retained_runtime_request_ids: None,
-            }),
+                );
+                let failure =
+                    with_retry_reset_at(&failure, retry.as_ref().map(|retry| &retry.failure));
+                TurnTerminal::Failed(TurnTerminalFailed {
+                    driver: self.driver.clone(),
+                    provider_thread_id: turn.provider_thread_id.clone(),
+                    provider_turn_id: turn.provider_turn_id.clone(),
+                    run_ordinal,
+                    failure_item_ordinal: u64::try_from(item_ordinal(
+                        turn,
+                        &format!("terminal-failure:{}", turn.provider_turn_id),
+                    ))
+                    .unwrap_or_default(),
+                    failure_item_id: None,
+                    status: FailedTurnStatus::Failed,
+                    failure,
+                    retry: retry.as_ref().map(|retry| retry.retry),
+                    retry_started_at: retry.as_ref().map(|retry| retry.started_at.clone()),
+                    thread_disposition,
+                    prompt_dropped: None,
+                    child_turns_continue: None,
+                    retained_runtime_request_ids: None,
+                })
+            }
         });
     }
 

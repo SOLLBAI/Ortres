@@ -74,6 +74,8 @@ pub struct WorkflowDefinition<P, A> {
     /// How long a paused run rests before it is resumed by itself, per pause in a row.
     pub resume_after: Vec<Duration>,
     pub triggers: Vec<Trigger<P>>,
+    /// Named pools: how many steps of this workflow may run in each at once.
+    pub pools: std::collections::HashMap<String, usize>,
     /// The kinds of question it asks, each with the label a list shows, in the order to show them.
     pub asks: AskKinds,
     /// Fails with the reason as text: by here nothing reads the error but a person.
@@ -157,6 +159,7 @@ pub async fn invoke<P, A>(
     let started = StepOptions {
         returns: codec_of::<String>(),
         retry: None,
+        pool: None,
     };
     let start = Arc::new(move |services: InStep| {
         let (child, input, start) = (child.clone(), input.clone(), start.clone());
@@ -224,6 +227,8 @@ pub struct WorkflowOptions<P, A> {
     pub resume_after: Option<Vec<Value>>,
     /// What starts a run by itself. Each must give what `payload` takes.
     pub triggers: Vec<Trigger<P>>,
+    /// Named pools: how many steps of this workflow may run in each at once.
+    pub pools: Option<Value>,
     /// The kinds of question this workflow asks, each with the label a list shows, in the order to
     /// show them: an `ask` names one as its `kind`. A question of a kind that is not here is listed
     /// as Other.
@@ -260,10 +265,45 @@ pub fn workflow<P, A>(
         returns: options.returns,
         resume_after,
         triggers: options.triggers,
+        pools: check_pools(name, options.pools.as_ref())?,
         asks: check_ask_kinds(name, options.asks.as_ref())?,
         on_end: options.on_end,
         body,
     })
+}
+
+/// Named pools: each takes a whole number of slots of at least one.
+fn check_pools(
+    workflow: &str,
+    pools: Option<&Value>,
+) -> Result<std::collections::HashMap<String, usize>, String> {
+    let mut out = std::collections::HashMap::new();
+    let Some(pools) = pools else {
+        return Ok(out);
+    };
+    let Some(pools) = pools.as_object() else {
+        return Err(format!(
+            "workflow(\"{workflow}\")'s pools is each pool with its number of slots, as in pools: {{ browser: 1 }}."
+        ));
+    };
+    for (name, size) in pools {
+        if js_trim(name).is_empty() {
+            return Err(format!(
+                "workflow(\"{workflow}\")'s pools gives a pool no name."
+            ));
+        }
+        let size = size
+            .as_u64()
+            .filter(|size| *size > 0)
+            .and_then(|size| usize::try_from(size).ok());
+        let Some(size) = size else {
+            return Err(format!(
+                "workflow(\"{workflow}\")'s pool \"{name}\" needs a whole number of slots of at least one."
+            ));
+        };
+        out.insert(name.clone(), size);
+    }
+    Ok(out)
 }
 
 /// `version` is a definition's, or a stored run's, which may be one such as 1.5.
@@ -324,7 +364,8 @@ where
     Arc::new(move |payload, run_id, instance| {
         let (definition, services) = (Arc::clone(&definition), services.clone());
         async move {
-            let run = run_context(&definition.name, &services, run_id, instance);
+            let workflow_tag = engine_tag(&definition.name, definition.version);
+            let run = run_context(&workflow_tag, &definition.name, &services, run_id, instance);
             let ended = run_once(&definition, &services.link, &run, payload).await;
             if let Err(cause) = &ended {
                 // A failing step paused the run itself, and never comes here. What does is the body
@@ -340,6 +381,7 @@ where
 }
 
 pub(super) fn run_context(
+    workflow_tag: &str,
     workflow: &str,
     services: &DefinitionServices,
     run_id: String,
@@ -371,6 +413,22 @@ pub(super) fn run_context(
             .boxed()
         }
     };
+    let pool = {
+        let (link, run_id, tag) = (
+            services.link.clone(),
+            run_id.clone(),
+            workflow_tag.to_owned(),
+        );
+        move |pool: String| {
+            let Some(engine) = link.current() else {
+                return std::future::ready(Err(super::Cause::die(
+                    "The workflow engine is not up.",
+                )))
+                .boxed();
+            };
+            (engine.pool)(tag.clone(), run_id.clone(), pool)
+        }
+    };
     RunContext {
         run_id,
         workflow: workflow.to_owned(),
@@ -379,6 +437,7 @@ pub(super) fn run_context(
         for_step: Arc::new(step),
         in_flight: services.link.in_flight.clone(),
         watch_turn: Arc::new(watch_turn),
+        pool: Arc::new(pool),
         instance,
         clock: Arc::clone(&services.clock),
         sleep: Arc::clone(&services.sleep),
@@ -484,6 +543,7 @@ async fn clean_up<P: Clone + Send + 'static>(
     let options = StepOptions {
         returns: codec_of::<()>(),
         retry: Some(end_retry()),
+        pool: None,
     };
     let on_end = Arc::clone(on_end);
     let input = Mutex::new(input);

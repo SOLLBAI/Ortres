@@ -45,7 +45,7 @@ use serde_json::{Value, json};
 use crate::acp_registry_catalog::{LeaseTags, NodeLease};
 use crate::acp_registry_host::agent_process_host;
 use crate::db::Store;
-use crate::methods::{HandBack, hand_back_because, require_scope};
+use crate::methods::{Deferred, hand_back_because, require_scope};
 use crate::node_calls::NodeCalls;
 use crate::project::agent_session_importer::native_history::is_native_history_pending;
 use crate::provider::acp_registry_sessions::imported_thread_id;
@@ -218,7 +218,7 @@ fn configuration_refusal(message: impl Into<String>) -> Failure {
 }
 
 pub(crate) fn failure(error: &AcpRegistryOperationError) -> Failure {
-    serde_json::to_value(error).map_or_else(|_| hand_back_because(HandBack::Other), Failure::Fail)
+    serde_json::to_value(error).map_or_else(|_| hand_back_because(Deferred::Other), Failure::Fail)
 }
 
 /// For a change of a session that did not get its turn.
@@ -348,7 +348,7 @@ struct AcpManagement {
 
 impl AcpManagement {
     async fn answer(self, tag: &'static str, payload: Value) -> Result<Value, Failure> {
-        let gate = || hand_back_because(HandBack::Gate);
+        let gate = || hand_back_because(Deferred::Gate);
         let target = read_target(&payload).ok_or_else(gate)?;
         match tag {
             LIST_PROVIDERS => self.list_providers(&target).await,
@@ -381,7 +381,7 @@ impl AcpManagement {
             .await
             .ok()
             .flatten()
-            .ok_or_else(|| hand_back_because(HandBack::Db))
+            .ok_or_else(|| hand_back_because(Deferred::Db))
     }
 
     /// `acpRegistrySessions.project`: its folder.
@@ -401,7 +401,7 @@ impl AcpManagement {
         project["workspaceRoot"]
             .as_str()
             .map(str::to_owned)
-            .ok_or_else(|| hand_back_because(HandBack::Db))
+            .ok_or_else(|| hand_back_because(Deferred::Db))
     }
 
     /// Asks Node, and passes its refusal on.
@@ -421,7 +421,7 @@ impl AcpManagement {
         if let Some(refused) = answer.get_mut("refused") {
             return Err(Failure::Fail(refused.take()));
         }
-        serde_json::from_value(answer).map_err(|_| hand_back_because(HandBack::NodeCall))
+        serde_json::from_value(answer).map_err(|_| hand_back_because(Deferred::NodeCall))
     }
 
     /// `acpRegistrySessions.sessionManager`.
@@ -485,7 +485,7 @@ impl AcpManagement {
         let agent = self.open(target, root).await?;
         let listed = list_acp_registry_providers(&agent.services, &agent.input).await;
         serde_json::to_value(listed.map_err(|error| failure(&error))?)
-            .map_err(|_| hand_back_because(HandBack::Other))
+            .map_err(|_| hand_back_because(Deferred::Other))
     }
 
     /// The listed provider, as `providers/list` names it.
@@ -703,7 +703,8 @@ fn find_owner(
                ON thread.thread_id = provider.thread_id
              WHERE provider.driver = ?
                AND provider.provider_instance_id = ?
-               AND json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') = ?
+               AND (CASE WHEN json_valid(provider.payload_json)
+                 THEN json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') END) = ?
                AND thread.deleted_at IS NULL
              ORDER BY thread.updated_at DESC
              LIMIT 1",
@@ -715,6 +716,51 @@ fn find_owner(
         })
         .ok()
 }
+
+/// `findOwners`; the outer `None` is a read that failed.
+fn find_owners(
+    connection: &Connection,
+    driver: &str,
+    instance_id: &str,
+    session_ids: &[String],
+) -> Option<HashMap<String, String>> {
+    if session_ids.is_empty() {
+        return Some(HashMap::new());
+    }
+    #[cfg(test)]
+    OWNERSHIP_QUERIES.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let wanted = serde_json::to_string(session_ids).ok()?;
+    let mut statement = connection
+        .prepare_cached(
+            "SELECT wanted.value, provider.thread_id
+             FROM json_each(?3) AS wanted
+             JOIN orchestration_v2_projection_provider_threads AS provider
+               ON provider.driver = ?1
+              AND provider.provider_instance_id = ?2
+              AND (CASE WHEN json_valid(provider.payload_json)
+                THEN json_extract(provider.payload_json, '$.nativeThreadRef.nativeId') END) = wanted.value
+             JOIN orchestration_v2_projection_threads AS thread
+               ON thread.thread_id = provider.thread_id
+             WHERE thread.deleted_at IS NULL
+             ORDER BY wanted.value, thread.updated_at DESC",
+        )
+        .ok()?;
+    let rows = statement
+        .query_map([driver, instance_id, wanted.as_str()], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .ok()?;
+    let mut owners = HashMap::new();
+    for row in rows {
+        let (session_id, thread_id) = row.ok()?;
+        owners.entry(session_id).or_insert(thread_id);
+    }
+    Some(owners)
+}
+
+#[cfg(test)]
+pub(crate) static OWNERSHIP_QUERIES: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
 
 /// The thread a native session was imported to, with its shell.
 fn imported_thread(
@@ -735,14 +781,25 @@ fn with_imported_threads(
     instance_id: &str,
     listed: AcpRegistryListSessionsResult,
 ) -> Option<Value> {
+    let session_ids: Vec<String> = listed
+        .sessions
+        .iter()
+        .map(|session| session.session_id.clone())
+        .collect();
+    let owners = find_owners(connection, driver, instance_id, &session_ids)?;
     let mut answer = serde_json::to_value(&listed).ok()?;
     for (session, encoded) in listed
         .sessions
         .iter()
         .zip(answer["sessions"].as_array_mut()?)
     {
-        let imported = imported_thread(connection, driver, instance_id, &session.session_id)?;
-        let Some((thread_id, shell)) = imported else {
+        let thread_id = owners
+            .get(&session.session_id)
+            .cloned()
+            .unwrap_or_else(|| imported_thread_id(driver, instance_id, &session.session_id));
+        let Some(shell) =
+            ortres_store::shell_snapshot::get_thread_shell_by_value(connection, &thread_id)?
+        else {
             continue;
         };
         encoded["importedThreadId"] = json!(thread_id);

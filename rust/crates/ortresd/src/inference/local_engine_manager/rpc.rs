@@ -16,7 +16,7 @@ use super::control::{LocalEngineControlAction, LocalEngineModelAction};
 use super::{LOCAL_ENGINES, LocalEngineManager};
 use crate::inference::js_number;
 use crate::local_engine_adapters::LOCAL_ENGINE_ADAPTERS;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 
 pub const LOCAL_ENGINES_LIST: &str = "localEngines.list";
 pub const LOCAL_ENGINES_CONTROL: &str = "localEngines.control";
@@ -197,7 +197,7 @@ pub async fn answer(
     manager: &Arc<LocalEngineManager>,
     payload: &Value,
 ) -> Result<Value, Failure> {
-    let (kind, call) = read(tag, payload).ok_or_else(|| hand_back_because(HandBack::Gate))?;
+    let (kind, call) = read(tag, payload).ok_or_else(|| hand_back_because(Deferred::Gate))?;
     let manager = Arc::clone(manager);
     // An interrupted request must not leave a half-started engine, so it has its own task.
     let answered = tokio::spawn(async move {

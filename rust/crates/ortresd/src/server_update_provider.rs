@@ -18,7 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use crate::node_calls::{NodeCallError, NodeCalls};
 use crate::process::node_child_process_spawner::await_group_exit;
 use crate::process_runner::{ChildProcessHandle, ChildProcessSpawner};
@@ -284,7 +284,7 @@ impl Updates {
             // Node did not take the update up.
             Err(NodeCallError::NotConnected | NodeCallError::Failed(_)) => {
                 return Err(if self.installations.active_keys().is_empty() {
-                    hand_back_because(HandBack::NodeCall)
+                    hand_back_because(Deferred::NodeCall)
                 } else {
                     update_error(&provider, ALREADY_RUNNING)
                 });
@@ -299,7 +299,7 @@ impl Updates {
             }
         };
         if answer["unsupported"] == true {
-            return Err(hand_back_because(HandBack::Unsupported));
+            return Err(hand_back_because(Deferred::Unsupported));
         }
         let Some(run) = answer.get_mut("run").map(Value::take) else {
             return settled(answer, &provider);
@@ -317,7 +317,7 @@ impl Updates {
 /// away: an installer cannot be safely stopped half way.
 pub async fn update_here(payload: Value) -> Result<Value, Failure> {
     let host = HOST.get().cloned();
-    let host = host.ok_or_else(|| hand_back_because(HandBack::Unsupported))?;
+    let host = host.ok_or_else(|| hand_back_because(Deferred::Unsupported))?;
     outlive(host, payload).await
 }
 

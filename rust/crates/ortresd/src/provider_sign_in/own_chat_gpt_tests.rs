@@ -1,4 +1,4 @@
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 use futures::future::{BoxFuture, ready};
 use ortres_orchestration::provider_session_manager::{
     ProviderSessionManagerV2Result, ReleaseProviderSessionInput,
@@ -32,10 +32,10 @@ fn request(tag: &str, payload: &Value) -> Value {
 }
 
 fn handed_back() -> Value {
-    let Failure::Die(defect) = hand_back_because(HandBack::Unsupported) else {
-        panic!("a hand-back dies");
+    let Failure::Fail(error) = hand_back_because(Deferred::Unsupported) else {
+        panic!("an unsupported answer is a typed error");
     };
-    Exit::die(defect).encode()
+    Exit::fail(error).encode()
 }
 
 struct Instances {

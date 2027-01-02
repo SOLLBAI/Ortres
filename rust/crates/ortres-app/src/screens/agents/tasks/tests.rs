@@ -58,7 +58,10 @@ fn cards_stand_where_their_work_does() {
     let board = read(&doc);
     assert_eq!(
         titles(&board, Stage::Todo),
-        ["Draw the payment form", "Let people pay with a saved card"]
+        [
+            "Draw the payment form",
+            "Let people pay with a saved card #412"
+        ]
     );
     assert_eq!(
         titles(&board, Stage::Working),
@@ -68,12 +71,41 @@ fn cards_stand_where_their_work_does() {
     assert_eq!((board.done, board.count), (3, 8));
     let saved = card(&doc, "t8");
     assert_eq!(saved.place, Some(2));
-    assert_eq!(saved.issue.as_deref(), Some("#412"));
+    assert!(saved.issue.is_none());
     assert_eq!(saved.lines[0].0, "Waiting: #2 must finish first");
     let stopped = card(&doc, "t9");
     assert_eq!(stopped.status_word, Some("blocked"));
     assert!(stopped.can_complete && stopped.can_return);
     assert_eq!(stopped.can_remove, Some(8));
+}
+
+#[test]
+fn only_a_github_issue_url_adds_the_issue_badge() {
+    let mut doc = doc();
+    let task = doc["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|task| text(task, "id") == "t1")
+        .unwrap();
+    task["title"] = json!(
+        "#12: Fix it\n\nhttps://github.com/example/shop/issues/12\n\nReproduce with an empty cart."
+    );
+    let linked = card(&doc, "t1");
+    assert_eq!(linked.title, "Fix it");
+    assert_eq!(linked.issue.as_ref().unwrap().number, 12);
+    assert!(linked.description.contains("Reproduce with an empty cart."));
+
+    let task = doc["tasks"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|task| text(task, "id") == "t1")
+        .unwrap();
+    task["title"] = json!("#12: Fix it\n\nhttps://github.com.example.com/example/shop/issues/12");
+    let internal = card(&doc, "t1");
+    assert_eq!(internal.title, "#12: Fix it");
+    assert!(internal.issue.is_none());
 }
 
 #[test]

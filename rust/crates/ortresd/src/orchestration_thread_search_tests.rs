@@ -9,7 +9,7 @@ use pretty_assertions::assert_eq;
 use rusqlite::Connection;
 
 use super::*;
-use crate::methods::{HandBack, hand_back_because};
+use crate::methods::{Deferred, hand_back_because};
 
 struct Fake {
     frames: Mutex<Vec<SearchFrame>>,
@@ -387,7 +387,7 @@ async fn hands_back_with_an_unreadable_row(table: &str, key: &str, id: &str) {
     assert_eq!(changed, 1);
     let world = Arc::new(stored(connection));
     let input = read_search_thread(&json!({ "threadId": "tl", "query": "hello" })).unwrap();
-    let handed_back = hand_back_because(HandBack::Unsupported);
+    let handed_back = hand_back_because(Deferred::Unsupported);
     let answer = search_thread(&*world, input.clone()).await;
     assert_eq!(answer, Err(handed_back.clone()));
     let chunks: Vec<_> = search_thread_stream(world, input).collect().await;
@@ -437,6 +437,6 @@ async fn searches_the_database_unless_node_still_has_a_transcript_to_import() {
             [payload["threadId"].as_str().unwrap()],
         )
         .unwrap();
-    let handed_back = hand_back_because(HandBack::Unsupported);
+    let handed_back = hand_back_because(Deferred::Unsupported);
     assert_eq!(ask().await, Err(handed_back));
 }
