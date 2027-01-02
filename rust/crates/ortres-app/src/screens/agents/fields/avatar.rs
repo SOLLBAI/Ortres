@@ -9,7 +9,7 @@ use gpui_kit::component::popover::Popover;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::super::kit::{AvatarSize, avatar, pressable, stored_color};
+use super::super::kit::{AvatarSize, avatar, hint, pressable, stored_color};
 use super::super::strings as page;
 use super::super::workspace::form::ROLE_COLORS;
 use super::strings as s;
@@ -31,8 +31,20 @@ pub struct AvatarPicker {
     color: String,
     value: Option<String>,
     failed: bool,
-    face: bool,
+    look: Look,
     open: bool,
+}
+
+/// How the choices of a picture are shown.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    /// The ready-made icons and the buttons beside the picture.
+    #[default]
+    Row,
+    /// A large picture that opens its choices in a menu.
+    Face,
+    /// The picture of a team, which has no ready-made icons: a press asks for a file.
+    Team,
 }
 
 impl EventEmitter<Picked> for AvatarPicker {}
@@ -44,13 +56,13 @@ impl AvatarPicker {
             color: String::new(),
             value: None,
             failed: false,
-            face: false,
+            look: Look::default(),
             open: false,
         }
     }
 
-    pub fn as_face(&mut self) {
-        self.face = true;
+    pub fn look(&mut self, look: Look) {
+        self.look = look;
     }
 
     pub fn follow(&mut self, name: &str, color: &str, value: Option<&str>) {
@@ -148,6 +160,75 @@ impl AvatarPicker {
                     })
             });
         div().flex().child(popover)
+    }
+
+    fn team(&self, theme: &Theme, cx: &Context<Self>) -> Div {
+        const GROUP: &str = "team-picture";
+        let corner = if self.value.is_some() {
+            px(28.)
+        } else {
+            theme.sizes.radius_lg
+        };
+        let shade = black().opacity(0.6);
+        let ring = theme.colors.ring;
+        let part = |id: &'static str, label: &'static str, icon: IconName| {
+            pressable(id, theme)
+                .aria_label(label)
+                .tooltip(hint(label))
+                .flex_1()
+                .h_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(2.))
+                .rounded(corner)
+                .text_size(theme.typography.text_3xs)
+                .line_height(px(14.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(white().opacity(0.7))
+                .opacity(0.)
+                .group_hover(GROUP, |style| style.opacity(1.))
+                .hover(|style| style.text_color(white()))
+                .focus_visible(move |style| style.opacity(1.).bg(shade).border_color(ring))
+                .child(Icon::new(icon).size_4())
+        };
+        let change = part("team-picture-change", s::CHANGE_PICTURE, IconName::Camera)
+            .when(self.value.is_none(), |this| this.child(s::UPLOAD))
+            .on_click(cx.listener(|this, _, _, cx| this.upload(cx)));
+        let remove = self.value.is_some().then(|| {
+            part("team-picture-remove", s::REMOVE_PICTURE, IconName::X)
+                .on_click(cx.listener(|this, _, _, cx| this.pick(None, cx)))
+        });
+        div()
+            .group(GROUP)
+            .relative()
+            .flex_none()
+            .child(avatar(
+                &self.name,
+                &self.color,
+                self.value.as_deref(),
+                AvatarSize::Xl,
+                true,
+                theme,
+            ))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(corner)
+                    .bg(shade)
+                    .opacity(0.)
+                    .group_hover(GROUP, |style| style.opacity(1.)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .child(change)
+                    .children(remove),
+            )
     }
 
     fn row(&self, theme: &Theme, cx: &Context<Self>) -> Div {
@@ -260,7 +341,7 @@ impl RenderOnce for Face {
                 &self.name,
                 &self.color,
                 self.value.as_deref(),
-                AvatarSize::Xl,
+                AvatarSize::Xxl,
                 false,
                 theme,
             ))
@@ -306,15 +387,16 @@ impl RenderOnce for Face {
 impl Render for AvatarPicker {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
-        let choices = if self.face {
-            self.face(&theme, cx)
-        } else {
-            self.row(&theme, cx)
+        let choices = match self.look {
+            Look::Row => self.row(&theme, cx),
+            Look::Face => self.face(&theme, cx),
+            Look::Team => self.team(&theme, cx),
         };
         div()
             .flex()
             .flex_col()
             .gap_2()
+            .when(self.look == Look::Team, Styled::items_center)
             .child(choices)
             .when(self.failed, |this| {
                 this.child(super::controls::problem(s::IMAGE_UNREADABLE, &theme))

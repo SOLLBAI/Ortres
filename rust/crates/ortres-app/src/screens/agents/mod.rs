@@ -388,7 +388,7 @@ impl AgentsPage {
     fn rename_team(&mut self, team_id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.open_overview(team_id, window, cx);
         if let Some((_, overview)) = &self.overview {
-            overview.update(cx, |overview, cx| overview.edit_team(window, cx));
+            overview.update(cx, |overview, cx| overview.rename(window, cx));
         }
     }
 

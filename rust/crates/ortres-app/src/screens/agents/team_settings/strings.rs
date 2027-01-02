@@ -3,6 +3,7 @@
 pub const TEAM_SETTINGS: &str = "Team settings";
 pub const SETTINGS: &str = "Settings";
 pub const NO_DESCRIPTION: &str = "A coordinated team of agents.";
+pub const EDIT_DESCRIPTION: &str = "Edit description";
 pub const UNSAVED: &str = "Unsaved changes";
 pub const CLOSE: &str = "Close";
 pub const SAVE: &str = "Save";

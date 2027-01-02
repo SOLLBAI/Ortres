@@ -1,7 +1,6 @@
 //! The window that makes a team (`CreateTeamForm.tsx`). You lead it; you pick the members, and
 //! one of them is the manager.
 
-pub mod details;
 pub mod member;
 pub mod picker;
 pub mod strings;
@@ -15,7 +14,6 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::Value;
 
-use self::details::team_name;
 use self::member::{Done, MemberDialog};
 use self::picker::{MemberPicker, Picked};
 use self::strings as s;
@@ -30,7 +28,7 @@ use super::workspace::document::{self, some_text, text};
 use super::workspace::form::{self, ROLE_COLORS, merge};
 use super::workspace::team_form::{
     Entry, NameProblem, TeamDraft, build_team, entries_for_roles, entry_values, manager_defaults,
-    team_name_problem,
+    team_name, team_name_problem,
 };
 use super::workspace::{Conversation, Workspace, edits, now_ms};
 use crate::shell::Shell;

@@ -1075,11 +1075,11 @@ pub fn agents_add_member(_: &Theme, window: &mut Window, cx: &mut App) -> AnyVie
         .into()
 }
 
-pub fn agents_edit_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+pub fn agents_rename_team(_: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     agents_opened(
         "team-shop",
         |page, window, cx| {
-            page.show_panel(window, cx, |panel, window, cx| panel.edit_team(window, cx))
+            page.show_panel(window, cx, |panel, window, cx| panel.rename(window, cx))
         },
         window,
         cx,

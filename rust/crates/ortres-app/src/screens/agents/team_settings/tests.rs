@@ -77,3 +77,30 @@ fn the_settings_say_what_they_do_in_plain_words() {
         }
     }
 }
+
+#[gpui_kit::test]
+fn the_description_is_saved_by_itself(cx: &mut TestAppContext) {
+    let (page, cx) = open(cx);
+    for (typed, key, kept) in [
+        ("Sells boats.", "enter", "Sells boats."),
+        ("Sells cars.", "escape", "Sells boats."),
+    ] {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            page.update(cx, |page, cx| {
+                page.describe(window, cx);
+                let block = page.describing.as_ref().unwrap();
+                block.follow(typed, window, cx);
+            });
+            window.render_frame(cx);
+            window.press(key, cx);
+        });
+        page.read_with(cx, |page, cx| {
+            let doc = page.workspace.read(cx).doc();
+            let group = document::group(doc, "team-shop").unwrap();
+            assert_eq!(text(group, "description"), kept);
+            assert!(page.describing.is_none());
+            assert!(!page.unsaved(cx));
+        });
+    }
+}

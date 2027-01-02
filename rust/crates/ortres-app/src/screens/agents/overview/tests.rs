@@ -73,3 +73,68 @@ fn earlier_sessions_are_listed_from_the_newest() {
         .collect();
     assert_eq!(ids, ["b", "a"]);
 }
+
+fn team_text(panel: &Entity<Overview>, key: &str, cx: &mut VisualTestContext) -> String {
+    panel.read_with(cx, |panel, cx| {
+        let doc = panel.workspace.read(cx).doc();
+        text(document::group(doc, TEAM).unwrap(), key).to_owned()
+    })
+}
+
+#[gpui_kit::test]
+fn the_name_of_a_team_changes_in_place(cx: &mut TestAppContext) {
+    let (panel, cx) = open(cx);
+    let before = team_text(&panel, "name", cx);
+    for (typed, key, shown, open) in [
+        ("Harbour", "escape", before.as_str(), false),
+        ("  ", "enter", before.as_str(), true),
+        ("Harbour", "enter", "Harbour", false),
+    ] {
+        cx.update(|window, cx| {
+            panel.update(cx, |panel, cx| {
+                panel.rename(window, cx);
+                panel.naming.as_ref().unwrap().follow(typed, window, cx);
+            });
+            window.render_frame(cx);
+            window.press(key, cx);
+        });
+        assert_eq!(team_text(&panel, "name", cx), shown, "{typed} {key}");
+        panel.read_with(cx, |panel, _| assert_eq!(panel.naming.is_some(), open));
+    }
+}
+
+#[gpui_kit::test]
+fn leaving_a_name_that_cannot_be_used_keeps_the_old_one(cx: &mut TestAppContext) {
+    let (panel, cx) = open(cx);
+    let before = team_text(&panel, "name", cx);
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.rename(window, cx);
+            panel.naming.as_ref().unwrap().follow("", window, cx);
+            panel.end_rename(true, cx);
+            assert!(panel.naming.is_none());
+        });
+    });
+    assert_eq!(team_text(&panel, "name", cx), before);
+}
+
+#[gpui_kit::test]
+fn a_team_picture_can_be_removed_and_has_no_ready_made_icons(cx: &mut TestAppContext) {
+    let (panel, cx) = open(cx);
+    panel.update(cx, |panel, cx| {
+        panel.change_team(json!({ "avatar": "🦊" }), cx)
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("avatar-🦊").is_none());
+        window.click("team-picture-remove", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(team_text(&panel, "avatar", cx), "");
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("team-picture-remove").is_none());
+        window.click("team-picture-change", cx);
+    });
+    assert!(cx.did_prompt_for_paths());
+}
