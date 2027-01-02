@@ -35,6 +35,25 @@ pub mod authenticate_fj;
 
 /// A Gitea list page can hold 50 pull request bodies; CLI output is otherwise capped at 1 MB.
 pub const API_MAX_OUTPUT_BYTES: usize = 16 * 1024 * 1024;
+
+const API_REQUEST_TIMEOUT_MS: u64 = 30_000;
+
+fn api_timeout_error(cwd: &str, timeout_ms: u64) -> ForgejoCliError {
+    ForgejoCliError::new(
+        "fj",
+        cwd,
+        &format!("Forgejo API request timed out after {timeout_ms}ms."),
+    )
+    .with_reason("timeout")
+}
+
+fn api_request_error(cwd: &str, cause: String) -> ForgejoCliError {
+    let lower = cause.to_ascii_lowercase();
+    if lower.contains("timed out") || lower.contains("timeout") {
+        return api_timeout_error(cwd, API_REQUEST_TIMEOUT_MS);
+    }
+    ForgejoCliError::new("fj", cwd, "Forgejo API request failed.")
+}
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
 
 /// `Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))`: any value -> JSON string.
@@ -568,6 +587,13 @@ impl ForgejoCli {
             if tag == "VcsProcessSpawnError" {
                 error.reason = Some("missing-cli".to_owned());
                 error.detail = "Install Forgejo CLI (`fj` 0.6 or later) or Gitea CLI (`gt`) and retry.".to_owned();
+            } else if tag == "VcsProcessTimeoutError" {
+                let timeout_ms = cause
+                    .get("timeoutMs")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(API_REQUEST_TIMEOUT_MS);
+                error.reason = Some("timeout".to_owned());
+                error.detail = format!("Forgejo CLI command timed out after {timeout_ms}ms.");
             } else if tag == "VcsProcessExitError" && cause.get("failureKind").and_then(Value::as_str) == Some("authentication") {
                 error.reason = Some("authentication".to_owned());
                 error.detail = "Authenticate this server with `fj auth login`, `fj auth add-token`, or `gt auth login`.".to_owned();
@@ -759,9 +785,9 @@ impl ForgejoCli {
                 })
             };
 
-            let mut response = send(&url).await.map_err(|_| {
-                ForgejoCliError::new("fj", cwd, "Forgejo API request failed or timed out.")
-            })?;
+            let mut response = send(&url)
+                .await
+                .map_err(|cause| api_request_error(cwd, cause))?;
             // Forgejo redirects a renamed repository's API paths before running the handler,
             // so the same method and body are re-sent. The token never leaves the API base.
             for _hop in 0..5 {
@@ -775,9 +801,9 @@ impl ForgejoCli {
                 };
                 let Some(next) = next else { break };
                 url = next;
-                response = send(&url).await.map_err(|_| {
-                    ForgejoCliError::new("fj", cwd, "Forgejo API request failed or timed out.")
-                })?;
+                response = send(&url)
+                    .await
+                    .map_err(|cause| api_request_error(cwd, cause))?;
             }
             let status = response.status;
             let link_header = response.headers.get("link").cloned();
@@ -787,13 +813,7 @@ impl ForgejoCli {
                 let (text, truncated, invalid_utf8) =
                     collect_uint8_stream_text(response.body, MAX_RESPONSE_BYTES)
                         .await
-                        .map_err(|_| {
-                            ForgejoCliError::new(
-                                "fj",
-                                cwd,
-                                "Forgejo API request failed or timed out.",
-                            )
-                        })?;
+                        .map_err(|_| api_request_error(cwd, String::new()))?;
                 if truncated || invalid_utf8 {
                     return Err(ForgejoCliError::new(
                         "fj",
@@ -842,11 +862,12 @@ impl ForgejoCli {
                 stderr_invalid_utf8: None,
             })
         };
-        tokio::time::timeout(Duration::from_millis(30_000), request_fj_inner)
-            .await
-            .map_err(|_| {
-                ForgejoCliError::new("fj", cwd, "Forgejo API request failed or timed out.")
-            })?
+        tokio::time::timeout(
+            Duration::from_millis(API_REQUEST_TIMEOUT_MS),
+            request_fj_inner,
+        )
+        .await
+        .map_err(|_| api_timeout_error(cwd, API_REQUEST_TIMEOUT_MS))?
     }
 }
 
