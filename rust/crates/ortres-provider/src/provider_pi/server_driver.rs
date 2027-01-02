@@ -189,6 +189,7 @@ pub async fn create_pi_provider_instance(
     let identity = DriverIdentity::new(flavor.driver_kind, &input);
     let effective_config = PiSettings {
         enabled: input.enabled,
+        binary_path: ortres_paths::expand_home_path(&input.config.binary_path, &adapter.home),
         ..input.config.clone()
     };
     let resolve_maintenance = maintenance_resolution(
