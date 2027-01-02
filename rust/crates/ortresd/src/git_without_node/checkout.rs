@@ -10,10 +10,13 @@ use ortres_store::shell_snapshot::get_shell_snapshot;
 use ortres_store::shell_thread_rows::ShellRowOptions;
 use serde_json::{Value, json};
 
+use super::pull_request_status::real_path;
 use super::{Answer, Server, text};
 use crate::git_command_error::plain_error;
+use crate::list_refs::same_path;
 use crate::project::project_service::blocking;
 use crate::project_shells::list_shells;
+use ortres_shared::path::workspace_relative_file_path;
 
 /// The first line of a cache directory tag (<https://bford.info/cachedir/>).
 const CACHEDIR_SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
@@ -96,6 +99,24 @@ impl Server {
             .await
     }
 
+    /// `isInsideSameRepository`: `folder` inside a root path and its own repository root is one
+    /// of `root_paths`.
+    async fn inside_same_repository(&self, folder: &str, root_paths: &[String]) -> bool {
+        let inside = root_paths.iter().any(|root| {
+            workspace_relative_file_path(folder, root).is_some_and(|relative| relative != ".")
+        });
+        if !inside {
+            return false;
+        }
+        let Some(folder_root) = self.repository_root(folder).await else {
+            return false;
+        };
+        root_paths.iter().any(|root| same_path(&folder_root, root))
+            || root_paths
+                .iter()
+                .any(|root| same_path(&real_path(&folder_root).await, root))
+    }
+
     pub(super) async fn idle_among<R>(
         &self,
         input: &Value,
@@ -107,8 +128,54 @@ impl Server {
     {
         let (operation, cwd) = (text(input, "operation")?, text(input, "cwd")?);
         let root = self.repository_root(cwd).await;
+        let mut root_paths: Vec<String> = Vec::new();
+        if let Some(root) = &root {
+            root_paths.push(root.clone());
+            let resolved = real_path(root).await;
+            if !root_paths.iter().any(|path| same_path(path, &resolved)) {
+                root_paths.push(resolved);
+            }
+        }
+        // A thread in a task folder records its project folder, which sits beside or above each
+        // checkout; symlinked checkouts keep their written path in thread records.
         let mut paths = vec![cwd.to_owned()];
-        paths.extend(root.clone().filter(|root| root != cwd));
+        for path in [cwd.to_owned()]
+            .into_iter()
+            .chain(root_paths.iter().cloned())
+        {
+            let resolved = real_path(&path).await;
+            if !paths.iter().any(|seen| same_path(seen, &path)) {
+                paths.push(path);
+            }
+            if !paths.iter().any(|seen| same_path(seen, &resolved)) {
+                paths.push(resolved);
+            }
+        }
+        let active_snapshot = read(ShellRowOptions::default()).await;
+        let mut thread_paths = paths.clone();
+        if let Some(snapshot) = active_snapshot {
+            for thread in ["threads", "archivedThreads"]
+                .into_iter()
+                .filter_map(|list| snapshot[list].as_array())
+                .flatten()
+            {
+                if thread["activityRunStatus"].is_null() {
+                    continue;
+                }
+                let Some(worktree) = thread["worktreePath"].as_str() else {
+                    continue;
+                };
+                if thread_paths.iter().any(|path| same_path(path, worktree)) {
+                    continue;
+                }
+                let resolved = real_path(worktree).await;
+                if paths.iter().any(|path| same_path(path, &resolved))
+                    || self.inside_same_repository(&resolved, &root_paths).await
+                {
+                    thread_paths.push(worktree.to_owned());
+                }
+            }
+        }
         let mut project_ids = Vec::new();
         for project in projects {
             let (Some(id), Some(folder)) =
@@ -117,19 +184,23 @@ impl Server {
                 continue;
             };
             // A project inside the checkout shares it, unless it is a repository of its own.
-            let shares = paths.iter().any(|path| path == folder)
-                || match &root {
-                    Some(root) if folder.starts_with(&format!("{root}/")) => {
-                        self.repository_root(folder).await.as_ref() == Some(root)
-                    }
-                    _ => false,
-                };
+            let resolved = real_path(folder).await;
+            let matches_path = thread_paths
+                .iter()
+                .any(|path| same_path(path, folder) || same_path(path, &resolved));
+            let shares = matches_path
+                || root
+                    .as_deref()
+                    .is_some_and(|root| same_path(&resolved, root))
+                || root.is_some()
+                    && (self.inside_same_repository(folder, &root_paths).await
+                        || self.inside_same_repository(&resolved, &root_paths).await);
             if shares {
                 project_ids.push(id.to_owned());
             }
         }
 
-        let in_paths = paths.iter().map(|path| ShellRowOptions {
+        let in_paths = thread_paths.iter().map(|path| ShellRowOptions {
             worktree_path: Some(path.clone()),
             ..ShellRowOptions::default()
         });
@@ -138,7 +209,7 @@ impl Server {
             ..ShellRowOptions::default()
         });
         let is_here = |thread: &Value| match thread["worktreePath"].as_str() {
-            Some(path) => paths.iter().any(|other| other == path),
+            Some(path) => thread_paths.iter().any(|other| same_path(other, path)),
             None => project_ids.iter().any(|id| thread["projectId"] == *id),
         };
         let mut busy = IndexMap::new();
