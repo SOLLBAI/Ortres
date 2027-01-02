@@ -434,6 +434,7 @@ async fn resolved(world: &World, providers: &[Value], target: Value) -> Result<V
     let target = inputs::target(&target).unwrap();
     let input = ResolveTarget {
         parent_thread: &parent,
+        project_id: None,
         target: Some(&target),
         providers,
         skip_project_enablement_filter: false,

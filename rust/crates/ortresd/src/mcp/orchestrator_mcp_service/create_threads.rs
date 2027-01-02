@@ -202,6 +202,7 @@ impl OrchestratorMcpService {
             .resolve_target_rechecking(
                 ResolveTarget {
                     parent_thread: &parent.thread,
+                    project_id: None,
                     target: wanted.as_ref(),
                     providers: &creation.providers,
                     skip_project_enablement_filter: is_retry,

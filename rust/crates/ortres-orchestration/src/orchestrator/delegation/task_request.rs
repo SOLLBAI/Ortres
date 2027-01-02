@@ -90,6 +90,17 @@ impl Orchestrator {
                 "interactionMode": command["interactionMode"],
             }),
         );
+        let child_thread = match command.get("projectId") {
+            Some(project_id) => spread(
+                &child_thread,
+                json!({
+                    "projectId": project_id,
+                    "branch": null,
+                    "worktreePath": null,
+                }),
+            ),
+            None => child_thread,
+        };
         let (child_thread, dispatch_mode) = match command.get("workspaceStrategy") {
             None => (child_thread, json!({"type": "start_immediately"})),
             Some(strategy) => (

@@ -343,6 +343,7 @@ fn known_fields(command_type: &str) -> Option<&'static [Known]> {
                     CREATED_BY,
                     CREATION_SOURCE,
                     required("parentThreadId", Field::Name),
+                    optional("projectId", Field::Name),
                     required("parentRunId", Field::Name),
                     required("parentNodeId", Field::Name),
                     required("task", Field::Name),
