@@ -209,6 +209,10 @@ impl MemberPicker {
             .children(tabs)
     }
 
+    fn row_height(&self) -> Pixels {
+        if self.existing_only { ROW } else { px(40.) }
+    }
+
     fn row(&self, agent: &Value, theme: &Theme, cx: &Context<Self>) -> AnyElement {
         let id = text(agent, "id").to_owned();
         let name = text(agent, "name").to_owned();
@@ -218,7 +222,7 @@ impl MemberPicker {
         let box_id = id.clone();
         div()
             .id(SharedString::from(format!("pick-row-{id}")))
-            .h(ROW)
+            .h(self.row_height())
             .flex()
             .items_center()
             .gap(px(10.))
@@ -296,7 +300,13 @@ impl MemberPicker {
         } else {
             shown.is_empty().then_some(s::NO_MATCH)
         };
-        let height = ROW * shown.len().min(MOST_ROWS) as f32;
+        let height = self.row_height() * shown.len().min(MOST_ROWS) as f32;
+        let search = self.search.field("pick-search", s::SEARCH_AGENTS);
+        let search = if self.existing_only {
+            search
+        } else {
+            search.font_size(super::FORM_FONT_SIZE)
+        };
         let rows = uniform_list(
             "agents-to-pick",
             shown.len(),
@@ -319,7 +329,7 @@ impl MemberPicker {
                     .border_b_1()
                     .border_color(theme.colors.border.opacity(0.6))
                     .p_2()
-                    .child(self.search.field("pick-search", s::SEARCH_AGENTS)),
+                    .child(search),
             )
             .child(match empty {
                 Some(words) => empty_words(words, theme),
@@ -375,7 +385,9 @@ impl MemberPicker {
             .child(field(
                 f::NAME,
                 None,
-                self.name.field("pick-name", f::NAME),
+                self.name
+                    .field("pick-name", f::NAME)
+                    .font_size(super::FORM_FONT_SIZE),
                 theme,
             ))
             .child(
@@ -395,7 +407,7 @@ impl MemberPicker {
                             .label(s::ADD_TO_TEAM)
                             .icon(IconName::Plus)
                             .variant(ButtonVariant::Outline)
-                            .size(ButtonSize::Sm)
+                            .size(ButtonSize::Xs)
                             .disabled(blocked)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.add_new(window, cx);

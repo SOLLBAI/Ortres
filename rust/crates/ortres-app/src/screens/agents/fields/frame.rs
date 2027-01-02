@@ -164,18 +164,32 @@ pub fn header(
 
 /// The scrolling middle of the window, with its content at the width of a form.
 pub fn body(id: &'static str, content: impl IntoElement, window: &Window) -> Stateful<Div> {
+    form_body(
+        id,
+        content,
+        if is_narrow(window) { px(16.) } else { px(24.) },
+        px(672.),
+    )
+}
+
+pub(in crate::screens::agents) fn form_body(
+    id: &'static str,
+    content: impl IntoElement,
+    padding: Pixels,
+    width: Pixels,
+) -> Stateful<Div> {
     div()
         .id(id)
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .p(if is_narrow(window) { px(16.) } else { px(24.) })
+        .p(padding)
         .child(
             div()
                 .w_full()
                 .flex()
                 .justify_center()
-                .child(div().w_full().max_w(px(672.)).min_w_0().child(content)),
+                .child(div().w_full().max_w(width).min_w_0().child(content)),
         )
 }
 
