@@ -261,7 +261,8 @@ pub async fn list_acp_registry_sessions(
                     "probe_failed",
                     "The ACP agent returned a session page cursor that is too long.",
                     None,
-                ));
+                )
+                .into());
             }
             let is_long = next_cursor.as_deref().is_some_and(|cursor| {
                 cursor.encode_utf16().count() > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH

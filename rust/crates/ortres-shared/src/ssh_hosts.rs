@@ -446,18 +446,8 @@ mod tests {
         assert_eq!(
             home.hosts(),
             [
-                SshHost {
-                    alias: "ca.example.com".to_owned(),
-                    hostname: "ca.example.com".to_owned(),
-                    port: None,
-                    source: SshHostSource::KnownHosts,
-                },
-                SshHost {
-                    alias: "ok.example.com".to_owned(),
-                    hostname: "ok.example.com".to_owned(),
-                    port: None,
-                    source: SshHostSource::KnownHosts,
-                },
+                row("ca.example.com", "ca.example.com", None),
+                row("ok.example.com", "ok.example.com", None),
             ]
         );
     }

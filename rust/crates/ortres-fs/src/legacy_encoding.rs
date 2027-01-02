@@ -97,13 +97,8 @@ impl Table {
             let Some((second, behind)) = rest.split_first() else {
                 return truncated.then_some(text);
             };
-            match self.pair(*byte, *second) {
-                Some(character) => {
-                    text.push(character);
-                    rest = behind;
-                }
-                None => return None,
-            }
+            text.push(self.pair(*byte, *second)?);
+            rest = behind;
         }
         Some(text)
     }
@@ -159,22 +154,21 @@ fn decode_utf8(bytes: &[u8], truncated: bool) -> Option<String> {
 }
 
 fn decode_utf16(bytes: &[u8], truncated: bool, big_endian: bool) -> Option<String> {
-    let mut units: Vec<u16> = bytes
-        .chunks_exact(2)
+    let (pairs, split) = bytes.as_chunks::<2>();
+    // Only the byte limit may split the last code unit.
+    if !split.is_empty() && !truncated {
+        return None;
+    }
+    let mut units: Vec<u16> = pairs
+        .iter()
         .map(|pair| {
             if big_endian {
-                u16::from_be_bytes([pair[0], pair[1]])
+                u16::from_be_bytes(*pair)
             } else {
-                u16::from_le_bytes([pair[0], pair[1]])
+                u16::from_le_bytes(*pair)
             }
         })
         .collect();
-    if bytes.len() % 2 == 1 {
-        if !truncated {
-            return None;
-        }
-        // The byte limit split the last code unit.
-    }
     if truncated
         && units
             .last()
