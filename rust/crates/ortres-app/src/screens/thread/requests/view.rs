@@ -536,18 +536,18 @@ impl Composer {
             .track_focus(&focus)
             // The number keys pick an option while no text field has the keyboard.
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-                let digit = event.keystroke.key.parse::<usize>().ok();
-                if !event.keystroke.modifiers.modified()
-                    && let Some(option) = digit.and_then(|digit| digit.checked_sub(1))
-                    && option < count
-                    && this.requests_focus(cx).is_focused(window)
-                {
-                    cx.stop_propagation();
-                    this.pick_option(option, window, cx);
-                } else if event.keystroke.key == "enter"
-                    && this.requests_focus(cx).is_focused(window)
-                {
-                    this.advance_question(window, cx);
+                let Some(key) = question_key(event, count) else {
+                    return;
+                };
+                if !this.requests_focus(cx).is_focused(window) {
+                    return;
+                }
+                match key {
+                    QuestionKey::Pick(option) => {
+                        cx.stop_propagation();
+                        this.pick_option(option, window, cx);
+                    }
+                    QuestionKey::Advance => this.advance_question(window, cx),
                 }
             }))
             .child(header)
@@ -555,7 +555,29 @@ impl Composer {
         Banner::new("question", Tone::Neutral, panel)
     }
 
-    /// The agent's words as Markdown, with its line breaks kept.
+    /// What a key-down on the question panel does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum QuestionKey {
+    Pick(usize),
+    Advance,
+}
+
+/// Numbers pick an option and Enter advances. Repeats of a held key do nothing.
+pub(super) fn question_key(event: &KeyDownEvent, count: usize) -> Option<QuestionKey> {
+    if event.is_held {
+        return None;
+    }
+    let digit = event.keystroke.key.parse::<usize>().ok();
+    if !event.keystroke.modifiers.modified()
+        && let Some(option) = digit.and_then(|digit| digit.checked_sub(1))
+        && option < count
+    {
+        return Some(QuestionKey::Pick(option));
+    }
+    (event.keystroke.key == "enter").then_some(QuestionKey::Advance)
+}
+
+/// The agent's words as Markdown, with its line breaks kept.
     fn prose(&self, id: String, text: &str) -> TextView {
         let options = MarkdownOptions {
             cwd: self.cwd(),
