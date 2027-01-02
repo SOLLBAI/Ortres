@@ -404,10 +404,18 @@ impl Capture<'_> {
         .into_iter()
         .chain(exclusions.iter().copied())
         .collect();
-        let ignored = self
-            .checkpoints
-            .execute(self.on_user_index(&ls_args))
-            .await?;
+        let mut run = self.on_user_index(&ls_args);
+        run.allow_non_zero_exit = true;
+        let ignored = self.checkpoints.execute(run).await?;
+        // An index that Git cannot read names no staged files; HEAD and the folder still fill the
+        // checkpoint.
+        if ignored.exit_code != 0 {
+            tracing::warn!(
+                exit_code = ignored.exit_code,
+                "Git could not read the index, so a checkpoint leaves out ignored staged files."
+            );
+            return Ok(());
+        }
         if ignored.stdout.is_empty() {
             return Ok(());
         }
