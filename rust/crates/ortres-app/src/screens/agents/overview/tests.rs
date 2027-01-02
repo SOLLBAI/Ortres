@@ -95,6 +95,43 @@ fn the_rules_have_a_way_back(cx: &mut TestAppContext) {
 }
 
 #[test]
+fn sums_usage_across_a_members_current_and_earlier_sessions() {
+    let member = json!({
+        "threadId": "current",
+        "pastSessions": [
+            { "threadId": "earlier", "endedAt": "2026-12-28T15:05:00.000Z" },
+            { "threadId": "current" },
+        ],
+    });
+    let threads = std::collections::HashMap::from([
+        (
+            "current",
+            json!({
+                "providerThreads": [{
+                    "id": "pt-1",
+                    "contextUsage": { "usedTokens": 20_000, "maxTokens": 100_000 }
+                }],
+                "activeProviderThreadId": "pt-1",
+            }),
+        ),
+        (
+            "earlier",
+            json!({
+                "providerTurns": [{
+                    "id": "turn-1",
+                    "tokenUsage": { "usedTokens": 40_000, "maxTokens": 100_000,
+                        "updatedAt": "2026-12-28T15:00:00.000Z" }
+                }],
+            }),
+        ),
+    ]);
+    let usage = usage::member_usage(&member, |id| threads.get(id)).unwrap();
+    assert_eq!(usage.used_tokens, 60_000.);
+    assert_eq!(usage.max_tokens, Some(200_000.));
+    assert_eq!(usage.percent(), Some(30.));
+}
+
+#[test]
 fn earlier_sessions_are_listed_from_the_newest() {
     let agent = json!({ "pastSessions": [
         { "threadId": "a", "endedAt": "2026-12-01T00:00:00.000Z" },
