@@ -134,6 +134,22 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["see https://en.wikipedia.org/wiki/Foo_(bar) now", "https://en.wikipedia.org/wiki/Foo_(bar)"],
+    ["see https://example.com/path。next", "https://example.com/path"],
+    ["see https://example.com/path）next", "https://example.com/path"],
+    ["see **https://example.com/path** now", "https://example.com/path"],
+    ["see _https://example.com/path_ now", "https://example.com/path"],
+    ["see *https://example.com/path* now", "https://example.com/path"],
+    ["see “https://example.com/path” now", "https://example.com/path"],
+    ["see https://example.com/path… now", "https://example.com/path"],
+  ])("keeps the URL whole without surrounding punctuation or emphasis in %s", (line, url) => {
+    const start = line.indexOf(url);
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "url", text: url, start, end: start + url.length },
+    ]);
+  });
+
+  it.each([
     ["https://example.com/a(b)c)", "https://example.com/a(b)c"],
     ["https://example.com/(docs)", "https://example.com/(docs)"],
     ["https://example.com/docs)}])", "https://example.com/docs)"],

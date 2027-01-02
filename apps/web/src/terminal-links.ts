@@ -27,7 +27,8 @@ export interface WrappedTerminalLinkLine {
   segments: ReadonlyArray<WrappedTerminalLinkLineSegment>;
 }
 
-const URL_PATTERN = /https?:\/\/[^\s"'`<>]+/giu;
+const URL_PATTERN =
+  /https?:\/\/[^\s"'`<>|\u2018-\u201F\u2026\u3000-\u303F\uFF01-\uFF0F\uFF1A-\uFF20\uFF3B-\uFF40\uFF5B-\uFF65]+/giu;
 // The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
 // Bare paths start only at a segment boundary: hover detection runs this on
@@ -50,6 +51,26 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 // Nor is the tail of an SCP-style Git remote such as `git@github.com:acme/widgets.git`. Only a
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
+
+function trimTrailingEmphasis(value: string, before: string): string {
+  let end = value.length;
+  const budget = (mark: string) => {
+    let count = 0;
+    for (let index = before.length - 1; index >= 0 && before[index] === mark; index -= 1) {
+      count += 1;
+    }
+    return count;
+  };
+  const budgets: Record<string, number> = { "*": budget("*"), _: budget("_") };
+  while (end > 0) {
+    const mark = value.charAt(end - 1);
+    const remaining = budgets[mark];
+    if ((mark !== "*" && mark !== "_") || remaining === undefined || remaining === 0) break;
+    budgets[mark] = remaining - 1;
+    end -= 1;
+  }
+  return value.slice(0, end);
+}
 
 function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
   const output = value.replace(
@@ -94,7 +115,12 @@ function collectMatches(
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
     if (start < 0 || raw.length === 0) continue;
 
-    const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind) : raw;
+    const candidateValue =
+      kind === "url" && quotedPath === undefined
+        ? trimTrailingEmphasis(raw, line.slice(0, start))
+        : raw;
+    const trimmed =
+      quotedPath === undefined ? trimClosingDelimiters(candidateValue, kind) : raw;
     if (trimmed.length === 0) continue;
     if (kind === "path" && isTerminalUrl(trimmed)) continue;
 

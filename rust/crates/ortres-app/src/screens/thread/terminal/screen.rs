@@ -233,8 +233,23 @@ impl Screen {
     }
 }
 
+fn ends_link(c: char) -> bool {
+    c.is_whitespace()
+        || "\"'<>`|".contains(c)
+        || matches!(
+            c,
+            '\u{2018}'..='\u{201F}'
+                | '\u{2026}'
+                | '\u{3000}'..='\u{303F}'
+                | '\u{FF01}'..='\u{FF0F}'
+                | '\u{FF1A}'..='\u{FF20}'
+                | '\u{FF3B}'..='\u{FF40}'
+                | '\u{FF5B}'..='\u{FF65}'
+        )
+}
+
 fn link_around(line: &[char], at: usize) -> Option<String> {
-    let ends = |c: char| c.is_whitespace() || "\"'<>`|".contains(c);
+    let ends = ends_link;
     if line.get(at).is_none_or(|c| ends(*c)) {
         return None;
     }
@@ -248,8 +263,51 @@ fn link_around(line: &[char], at: usize) -> Option<String> {
         .map_or(line.len(), |i| at + i);
     let word: String = line[start..end].iter().collect();
     let from = word.find("https://").or_else(|| word.find("http://"))?;
-    let link = word[from..].trim_end_matches(['.', ',', ';', ':', ')', ']', '}']);
-    Some(link.to_owned())
+    let mut link = word[from..].to_owned();
+    while link.chars().last().is_some_and(ends) {
+        link.pop();
+    }
+
+    // Markdown emphasis that wraps the address belongs to the prose, not the URL.
+    let prefix = &word[..from];
+    let mut budgets = [
+        (
+            '*',
+            prefix.chars().rev().take_while(|c| *c == '*').count(),
+        ),
+        (
+            '_',
+            prefix.chars().rev().take_while(|c| *c == '_').count(),
+        ),
+    ];
+    while let Some(last) = link.chars().last() {
+        let Some((_, budget)) = budgets.iter_mut().find(|(mark, _)| *mark == last) else {
+            break;
+        };
+        if *budget == 0 {
+            break;
+        }
+        *budget -= 1;
+        link.pop();
+    }
+
+    while link
+        .chars()
+        .last()
+        .is_some_and(|c| matches!(c, '.' | ',' | ';' | ':'))
+    {
+        link.pop();
+    }
+    // Closing brackets end the link only while they have no opener inside it.
+    for (open, close) in [('(', ')'), ('[', ']'), ('{', '}')] {
+        let mut excess = link.chars().filter(|c| *c == close).count() as isize
+            - link.chars().filter(|c| *c == open).count() as isize;
+        while excess > 0 && link.ends_with(close) {
+            link.pop();
+            excess -= 1;
+        }
+    }
+    Some(link)
 }
 
 /// `getTerminalLabel`
@@ -337,6 +395,57 @@ mod tests {
                 screen.link_at(at).as_deref(),
                 Some("https://example.com/authorize?id=42"),
                 "{at:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_web_link_keeps_balanced_brackets_and_drops_punctuation_and_emphasis() {
+        let cases = [
+            (
+                "see https://en.wikipedia.org/wiki/Foo_(bar) now",
+                "https://en.wikipedia.org/wiki/Foo_(bar)",
+            ),
+            (
+                "see https://example.com/path。next",
+                "https://example.com/path",
+            ),
+            (
+                "see https://example.com/path）next",
+                "https://example.com/path",
+            ),
+            (
+                "see **https://example.com/path** now",
+                "https://example.com/path",
+            ),
+            (
+                "see _https://example.com/path_ now",
+                "https://example.com/path",
+            ),
+            (
+                "see *https://example.com/path* now",
+                "https://example.com/path",
+            ),
+            (
+                "see “https://example.com/path” now",
+                "https://example.com/path",
+            ),
+            (
+                "see https://example.com/path… now",
+                "https://example.com/path",
+            ),
+            (
+                "see https://example.com/a(b)c) now",
+                "https://example.com/a(b)c",
+            ),
+        ];
+        for (line, expected) in cases {
+            let chars: Vec<char> = line.chars().collect();
+            let at = line[..line.find("https").unwrap()].chars().count() + 4;
+            assert_eq!(
+                link_around(&chars, at).as_deref(),
+                Some(expected),
+                "{line}"
             );
         }
     }
