@@ -174,6 +174,53 @@ fn tabs_open_from_other_parts_and_from_the_keyboard(cx: &mut TestAppContext) {
     assert!(opened.open_tabs(cx).is_empty() || cfg!(target_os = "macos"));
 }
 
+fn two_files(method: &str, payload: &Value) -> Result<Value, RpcError> {
+    Ok(match method {
+        "projects.listEntries" => json!({"entries": [
+            {"path": "README.md", "kind": "file"},
+            {"path": "Cargo.toml", "kind": "file"}], "truncated": false}),
+        "projects.readFile" | "projects.writeFile" => {
+            json!({"relativePath": payload["relativePath"], "contents": "text", "byteLength": 4,
+                "truncated": false})
+        }
+        _ => json!({}),
+    })
+}
+
+#[gpui_kit::test]
+fn dragging_one_of_two_selected_files_carries_both_mentions(cx: &mut TestAppContext) {
+    let opened = open_panel(None, two_files, cx);
+    opened.show(PanelTab::Files, cx);
+    let explorer = opened
+        .panel
+        .read_with(cx, |panel, _| panel.files.clone().unwrap())
+        .downcast::<files::FileExplorer>()
+        .unwrap();
+    explorer.update(cx, |explorer, cx| {
+        explorer.select_with(0, false, false, cx);
+        explorer.select_with(1, false, true, cx);
+        assert_eq!(
+            files::dragged_mentions(&explorer.dragged_paths(1)),
+            "[README.md](README.md) [Cargo.toml](Cargo.toml)"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn dragging_a_row_outside_the_selection_carries_only_that_row(cx: &mut TestAppContext) {
+    let opened = open_panel(None, two_files, cx);
+    opened.show(PanelTab::Files, cx);
+    let explorer = opened
+        .panel
+        .read_with(cx, |panel, _| panel.files.clone().unwrap())
+        .downcast::<files::FileExplorer>()
+        .unwrap();
+    explorer.update(cx, |explorer, cx| {
+        explorer.select_with(0, false, false, cx);
+        assert_eq!(explorer.dragged_paths(1), ["Cargo.toml"]);
+    });
+}
+
 #[gpui_kit::test]
 fn what_a_new_thread_opened_stays_with_the_thread_made_of_it(cx: &mut TestAppContext) {
     let draft = open_panel_at("/new?project=p", None, files, cx);
