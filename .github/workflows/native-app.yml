@@ -109,7 +109,7 @@ jobs:
         run: |
           sudo apt-get install -y gdb >/dev/null
           cargo test --locked -p ortres-app --features shots --lib --no-run 2>&1 | tee built.txt
-          bin=$(grep -o 'target/debug/deps/ortres_app-[0-9a-f]*' built.txt | head -1)
+          bin=$(grep -o 'target/debug[^ )]*/ortres_app-[0-9a-f]*' built.txt | tail -1)
           "./$bin" a_popped_thread_opens_in_its_own_window_and_returns_after_restart --nocapture > hang.txt 2>&1 &
           pid=$!
           sleep 40
