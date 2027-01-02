@@ -73,6 +73,7 @@ vi.mock("./useAgentsWorkspace", () => ({
     },
     settleGroupSessionRequest: mock.settle,
     claimGroupRequest: vi.fn(),
+    claimEndedRequest: vi.fn(),
     startQueuedTurn: vi.fn(),
     cancelQueuedTurn: vi.fn(),
     heldTeamIds: new Set(),

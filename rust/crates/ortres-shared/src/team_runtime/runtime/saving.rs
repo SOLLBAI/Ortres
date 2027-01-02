@@ -96,16 +96,18 @@ impl Runtime {
 
     /// Reads the document again and takes what other clients changed in it.
     pub fn refresh(&self, now: i64) {
-        self.at(now, |this| {
-            if this.is_ready() && !std::mem::replace(&mut this.0.borrow_mut().refresh_waits, true) {
-                let runtime = this.clone();
-                this.spawn(async move {
-                    let lane = runtime.lane().await;
-                    runtime.0.borrow_mut().refresh_waits = false;
-                    runtime.take_server_copy(&lane, &HashSet::new()).await;
-                });
-            }
-        });
+        self.at(now, Self::read_again);
+    }
+
+    pub(super) fn read_again(&self) {
+        if self.is_ready() && !std::mem::replace(&mut self.0.borrow_mut().refresh_waits, true) {
+            let runtime = self.clone();
+            self.spawn(async move {
+                let lane = runtime.lane().await;
+                runtime.0.borrow_mut().refresh_waits = false;
+                runtime.take_server_copy(&lane, &HashSet::new()).await;
+            });
+        }
     }
 
     /// `refreshFromServer`: the teams in `scope` take what their manager's tools wrote.

@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 //! Port of `apps/server/src/team/teamDocument.ts` lines 632–936 (part 3).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use ortres_shared::js_text::{js_trim, js_trim_end};
 use ortres_shared::team_planning::TeamMemberStatus;
@@ -477,16 +477,14 @@ pub(super) fn card_list(cards: &[u64]) -> String {
 }
 
 /// Why cards a call names cannot be used: none of them may be missing from the team's board.
-/// `promised` are the numbers told to the manager whose cards the team chat has not made yet.
 pub fn missing_card_refusal(
     doc: &TeamDocument,
     group: &TeamDocumentGroup,
     tool: &str,
     cards: &[u64],
-    promised: &BTreeMap<u64, String>,
 ) -> Option<String> {
     let mut missing = unique_cards(cards);
-    missing.retain(|card| !promised.contains_key(card) && card_tasks(doc, group, *card).is_empty());
+    missing.retain(|card| card_tasks(doc, group, *card).is_empty());
     if missing.is_empty() {
         return None;
     }
@@ -508,7 +506,7 @@ pub fn return_refusal(
     if manager_id_of(group).as_deref() != Some(member_id) {
         return Some("Only the team manager can return a card.".to_string());
     }
-    if let Some(missing) = missing_card_refusal(doc, group, "hand", cards, &BTreeMap::new()) {
+    if let Some(missing) = missing_card_refusal(doc, group, "hand", cards) {
         return Some(missing);
     }
     let latest_on = |card: u64| {
@@ -906,12 +904,9 @@ mod tests {
     fn refuses_a_card_that_is_not_on_the_teams_board() {
         let mut doc = base_doc();
         doc.tasks = vec![on_card("t1", "w", 3, "running")];
-        assert_eq!(
-            missing_card_refusal(&doc, &group(), "hand", &[3], &BTreeMap::new()),
-            None
-        );
+        assert_eq!(missing_card_refusal(&doc, &group(), "hand", &[3]), None);
         assert!(
-            missing_card_refusal(&doc, &group(), "hand", &[3, 9], &BTreeMap::new())
+            missing_card_refusal(&doc, &group(), "hand", &[3, 9])
                 .expect("refusal")
                 .contains("card #9 is not on")
         );

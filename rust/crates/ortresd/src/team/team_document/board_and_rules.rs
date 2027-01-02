@@ -1,10 +1,10 @@
 //! Port of `apps/server/src/team/teamDocument.ts` from `numberNewCards` to the end: the cards a
 //! manager queues, moves and removes, and the team's rules.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 
 use ortres_shared::js_text::{is_js_space, js_trim};
-use ortres_shared::team_work::{card_holders, card_of_key, card_reference};
+use ortres_shared::team_work::{card_holders, card_of_key};
 use serde_json::Value;
 
 use super::workflow_proposal::{
@@ -12,111 +12,37 @@ use super::workflow_proposal::{
 };
 use super::{TeamDocument, TeamDocumentGroup, TeamDocumentTask, manager_id_of};
 
-/// Card numbers told to a manager in its turn, before the team chat has made the cards.
-pub type PromisedCards = BTreeMap<u64, String>;
-
 fn plain_key(key: &str) -> String {
     js_trim(key).to_lowercase()
 }
 
-/// Numbers the new cards of a `team_queue_add` call, `(key, task)` pairs, so the manager can hand
-/// them out in the same turn. The refusal is the error.
-pub fn number_new_cards(
-    doc: &TeamDocument,
-    group: &TeamDocumentGroup,
-    promised: &mut PromisedCards,
-    tasks: &[(&str, &str)],
-) -> Result<String, String> {
-    let in_group: HashSet<&str> = doc
-        .agents
-        .iter()
-        .filter(|agent| agent.group_id.as_deref() == Some(group.id.as_str()))
-        .map(|agent| agent.id.as_str())
-        .collect();
-    let parents = doc
-        .extra
-        .get("cards")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|card| field(card, "groupId") == Some(group.id.as_str()))
-        .filter_map(|card| card.get("number").and_then(Value::as_u64));
-    let on_tasks = doc.tasks.iter().filter_map(|task| {
-        let ours = task
-            .queue
-            .as_ref()
-            .is_some_and(|queue| queue.group_id == group.id)
-            || in_group.contains(task.agent_id.as_str());
-        task.card.filter(|_| ours)
-    });
-    let used: Vec<u64> = std::iter::once(group.card_count.unwrap_or(0))
-        .chain(parents)
-        .chain(on_tasks)
-        .collect();
-    let on_board: HashSet<u64> = used.iter().copied().collect();
-    promised.retain(|card, _| !on_board.contains(card));
-    let waiting: HashSet<String> = doc
+/// Why a `team_queue_add` call cannot go through: a key it gives already names a waiting card.
+pub fn add_refusal(doc: &TeamDocument, group: &TeamDocumentGroup, keys: &[&str]) -> Option<String> {
+    let mut taken: HashSet<String> = doc
         .tasks
         .iter()
         .filter_map(|task| {
             let queue = task.queue.as_ref()?;
             (queue.group_id == group.id && task.status == "queued").then(|| plain_key(&queue.key))
         })
-        .chain(promised.values().map(|key| plain_key(key)))
         .collect();
-    let mut seen = HashSet::new();
-    let twice = tasks.iter().find(|(key, _)| {
-        let key = plain_key(key);
-        let known = waiting.contains(&key) || seen.contains(&key);
-        seen.insert(key);
-        known
-    });
-    if let Some((key, _)) = twice {
-        return Err(format!(
-            "Nothing was queued: a card called \"{key}\" is already waiting in To do. Change it with team_queue_edit, or give the new work another key."
-        ));
-    }
-    let highest = used.iter().chain(promised.keys()).copied().max();
-    let first = highest.unwrap_or(0).saturating_add(1);
-    let mut made = 0;
-    let numbers: Vec<String> = tasks
-        .iter()
-        .zip(first..)
-        .map(|((key, task), next)| {
-            let joins = card_reference(task).filter(|named| on_board.contains(named));
-            if joins.is_none() {
-                promised.insert(next, (*key).to_owned());
-                made += 1;
-            }
-            let verb = if joins.is_some() { "goes on" } else { "is" };
-            format!("\"{key}\" {verb} card #{}", joins.unwrap_or(next))
-        })
-        .collect();
-    // The team chat reads the first number of this text (firstNewCard), so it stays in front.
-    let head = if made == 0 {
-        String::new()
-    } else if tasks.len() == 1 {
-        format!("Card #{first}. ")
-    } else {
-        let last = first.saturating_add(tasks.len() as u64 - 1);
-        format!("Cards #{first} to #{last}. ")
-    };
-    Ok(format!("{head}{}.", numbers.join(", ")))
+    let twice = keys.iter().find(|key| !taken.insert(plain_key(key)))?;
+    Some(format!(
+        "Nothing was queued: a card called \"{twice}\" is already waiting in To do. Change it with team_queue_edit, or give the new work another key."
+    ))
 }
 
-/// Why cards cannot be moved in To do: each must wait there, or have been queued this turn.
+/// Why cards cannot be moved in To do: each must wait there.
 pub fn move_refusal(
     doc: &TeamDocument,
     group: &TeamDocumentGroup,
     cards: &[u64],
-    promised: &PromisedCards,
 ) -> Option<String> {
     let mut not_waiting = unique_cards(cards);
     not_waiting.retain(|&card| {
-        !promised.contains_key(&card)
-            && !card_tasks(doc, group, card)
-                .iter()
-                .any(|task| task.queue.is_some() && task.status == "queued")
+        !card_tasks(doc, group, card)
+            .iter()
+            .any(|task| task.queue.is_some() && task.status == "queued")
     });
     if not_waiting.is_empty() {
         return None;
@@ -170,12 +96,12 @@ pub fn running_handoff_task<'a>(doc: &'a TeamDocument, member_id: &str) -> Optio
     field(request, "handoffTaskId")
 }
 
-/// The card a `team_queue_remove` key names, with the tasks that hold it.
+/// The tasks that hold the card a `team_queue_remove` key names.
 fn removal_target<'a>(
     doc: &'a TeamDocument,
     group: &TeamDocumentGroup,
     key: &str,
-) -> (Option<u64>, Vec<&'a TeamDocumentTask>) {
+) -> Vec<&'a TeamDocumentTask> {
     let wanted = plain_key(key);
     let keyed = doc.tasks.iter().rev().find(|task| {
         task.queue
@@ -183,28 +109,13 @@ fn removal_target<'a>(
             .is_some_and(|queue| queue.group_id == group.id && plain_key(&queue.key) == wanted)
     });
     let card = card_of_key(key).or_else(|| keyed.and_then(|task| task.card));
-    let tasks = match card {
+    match card {
         None => keyed.into_iter().collect(),
         Some(card) => card_holders(
             &card_tasks(doc, group, card),
             manager_id_of(group).as_deref(),
         ),
-    };
-    (card, tasks)
-}
-
-fn promised_key_set(promised: &PromisedCards) -> HashSet<String> {
-    promised.values().map(|key| plain_key(key)).collect()
-}
-
-fn not_promised(
-    promised: &PromisedCards,
-    promised_keys: &HashSet<String>,
-    key: &str,
-    card: Option<u64>,
-) -> bool {
-    !promised_keys.contains(&plain_key(key))
-        && card.is_none_or(|card| !promised.contains_key(&card))
+    }
 }
 
 /// Why `team_queue_remove` would leave cards on the board, or `None` when all of them can go.
@@ -212,9 +123,7 @@ pub fn remove_refusal(
     doc: &TeamDocument,
     group: &TeamDocumentGroup,
     keys: &[&str],
-    promised: &PromisedCards,
 ) -> Option<String> {
-    let promised_keys = promised_key_set(promised);
     // A run that waits for the user's Continue still has its card, though its task reads as stopped.
     let waiting_runs: HashSet<&str> = group_requests(doc)
         .iter()
@@ -230,11 +139,9 @@ pub fn remove_refusal(
         if !seen.insert(key) {
             continue;
         }
-        let (card, tasks) = removal_target(doc, group, key);
+        let tasks = removal_target(doc, group, key);
         if tasks.is_empty() {
-            if not_promised(promised, &promised_keys, key, card) {
-                unknown.push(key);
-            }
+            unknown.push(key);
             continue;
         }
         // A waiting task can go even while a member works on earlier work of the same card.

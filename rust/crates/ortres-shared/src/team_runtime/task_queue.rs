@@ -474,6 +474,7 @@ pub fn apply_queue_ops(
     board.drop_leftovers();
     for op in ops {
         match op {
+            QueueOp::Done => {}
             QueueOp::Unreadable { tool } => board.note(
                 "A {tool} call was too large to read, so the queue did not change. Queue fewer tasks per call.",
                 &[("tool", json!(tool))],

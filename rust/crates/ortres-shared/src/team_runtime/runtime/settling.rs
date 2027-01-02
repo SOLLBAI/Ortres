@@ -21,7 +21,7 @@ use super::super::settle::{Settle, keep_user_messages, settle_request};
 use super::super::state::{KeptWorktree, Message, Request, State, Task, Worktree};
 use super::super::taking_back::{apply_cancels, return_cards};
 use super::super::task_queue::manager_wakes;
-use super::super::turn::{Cancel, Mark, QueueOp, Return, RuleChange, Send};
+use super::super::turn::{Cancel, Mark, QueueOp, Return, RuleChange, Send, board_updates};
 use super::super::user_rules::apply_rule_changes;
 use super::super::words::msg;
 use super::delivery::{Outgoing, Stopped};
@@ -111,6 +111,11 @@ impl Runtime {
             branch: session.branch.clone(),
         });
         let thread_id = request.thread_id.clone().unwrap_or_default();
+        let updates = board_updates(&session.view);
+        let read = (self.0.borrow_mut().board_updates).insert(thread_id.clone(), updates);
+        if updates > read.unwrap_or(0) {
+            self.read_again();
+        }
         match turn_outcome(&session.view, &turn, request.takeover) {
             Outcome::Queued { run_id, .. } if request.stop_requested => {
                 // A message that never started leaves the queue; nothing else will end it.
@@ -182,7 +187,19 @@ impl Runtime {
     /// Only the holder of the lease settles, so two clients that watch one run post one answer.
     fn settle_once(&self, request_id: &str, key: String, end: End) {
         let id = request_id.to_owned();
-        self.with_lease(request_id, key, move |this| this.settle(&id, end));
+        self.with_lease(request_id, key, move |this| {
+            if !end.queue_ops.contains(&QueueOp::Done) {
+                return this.settle(&id, end);
+            }
+            // Cards the turn made on the server and hands out now must be here first.
+            let runtime = this.clone();
+            this.spawn(async move {
+                let lane = runtime.lane().await;
+                runtime.take_server_copy(&lane, &HashSet::new()).await;
+                drop(lane);
+                runtime.settle(&id, end);
+            });
+        });
     }
 
     fn with_lease(&self, request_id: &str, key: String, run: impl FnOnce(&Self) + 'static) {

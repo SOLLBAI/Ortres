@@ -24637,7 +24637,7 @@
     {
       "name": "team_queue_add",
       "enabledWhen": "hiddenOutsideTeams",
-      "description": "Team manager only: put the team's work on its board, in To do, one card per piece of work, each with everything a member needs. This is where team work starts: plan the cards first, then hand them out. The answer gives each card's number at once: use it in the same turn with one team_send `tasks: [{ card: N, to: name }]`. Put all the work there, also what nobody can start yet: one issue, fix or part is one card, never several bundled into one. Every card waits until you hand it out, one per free member; each member's reply comes back to you, so you can hand out the next card then.",
+      "description": "Team manager only: put the team's work on its board, in To do, one card per piece of work, each with everything a member needs. This is where team work starts: plan the cards first, then hand them out. The answer gives each card's number at once: use it in the same turn with one team_send `tasks: [{ card: N, to: name }]`. Put all the work there, also what nobody can start yet. One card is one issue, fix or part. 14 issues are 14 cards: never put a list of issues on one card, and never make one card per member. Every card waits until you hand it out, one per free member; each member's reply comes back to you, so you can hand out the next card then.",
       "inputSchema": {
         "type": "object",
         "properties": {

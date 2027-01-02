@@ -248,6 +248,8 @@ struct Inner {
     purging_teams: bool,
 
     sessions: HashMap<String, Rc<Session>>,
+    /// How many changes of the board by each session's tools were read from the server.
+    board_updates: HashMap<String, usize>,
     /// The requests this client holds the lease of.
     mine: HashSet<String>,
     /// Turns whose end was written here, and turns whose lease is being asked for.
@@ -308,6 +310,7 @@ impl Runtime {
             purging: HashSet::new(),
             purging_teams: false,
             sessions: HashMap::new(),
+            board_updates: HashMap::new(),
             mine: HashSet::new(),
             settled_turns: HashSet::new(),
             settling: HashSet::new(),
