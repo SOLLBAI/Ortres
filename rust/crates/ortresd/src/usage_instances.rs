@@ -18,12 +18,13 @@ use crate::usage_codex::CodexDirectoryConfig;
 use crate::usage_service::{DriverInstances, UsageInstance};
 use ortres_provider::provider_cursor::server_account_usage::CursorAccountUsageReader;
 use ortres_provider::provider_cursor::server_credential_store::unexpired_api_key;
+use ortres_provider::provider_cursor::server_cursor_account_reader::CursorAccountReader;
 use ortres_provider::provider_cursor::server_cursor_usage_accounts::{
     CursorUsageAccounts, ProviderUsageScan, ScanInput, UsageInstanceInput,
 };
 use ortres_shared::app_image_runtime_env::strip_app_image_runtime_env;
 use ortres_shared::host_process::repaired_environment;
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -562,7 +563,8 @@ fn driver_instances_for(
     };
     let muse = decoded("muse", MUSE_FIELDS)?;
     let mut muse_installed = false;
-    for (instance, config) in &muse {
+    let mut muse_binaries = Vec::new();
+    for (instance, config) in muse {
         // `config?.binaryPath ?? "muse"`; `makeBinaryPathSetting` turns "" into "muse".
         let binary = config
             .as_ref()
@@ -571,7 +573,11 @@ fn driver_instances_for(
             .unwrap_or_else(|| "muse".to_string());
         let binary = ortres_paths::expand_home_path(&binary, host.home);
         match may_resolve_executable(&binary, &instance.environment, host.windows) {
-            Some(resolves) => muse_installed |= resolves,
+            Some(true) => {
+                muse_installed = true;
+                muse_binaries.push((instance, binary));
+            }
+            Some(false) => {}
             None if is_alone => {}
             None => return None,
         }
@@ -595,6 +601,7 @@ fn driver_instances_for(
         omp: launch_args("omp")?,
         opencode: plain("opencode")?,
         muse_installed: Some(muse_installed),
+        muse: muse_binaries,
         antigravity: plain("antigravity")?,
         cursor,
         cursor_has_api_key: Some(cursor_has_api_key),
@@ -819,6 +826,7 @@ async fn cursor_scans(
     sources: &SummarySources,
     prepared: &Prepared,
     read_only: bool,
+    reader: std::sync::Arc<dyn CursorAccountReader>,
 ) -> Option<Vec<ProviderUsageScan>> {
     let now_ms = now_millis()?;
     let server = &sources.files.server;
@@ -840,7 +848,7 @@ async fn cursor_scans(
         let secrets_dir = server.secrets_dir.clone();
         CursorUsageAccounts::make(
             state_dir.to_owned(),
-            std::sync::Arc::new(CursorAccountUsageReader::default()),
+            reader,
             std::sync::Arc::new(move |instance_id: &str| {
                 unexpired_api_key(
                     &std::fs::read(cursor_sign_in_file(&secrets_dir, instance_id)).ok()?,
@@ -866,6 +874,160 @@ fn add_local_usage_models(found: &mut HashSet<String>, models: &Value, key: &str
         }
         found.insert(key);
     }
+}
+
+async fn resolve_muse_home(
+    binary: &str,
+    environment: &HashMap<String, String>,
+    home: &str,
+) -> Option<Option<String>> {
+    if let Some(muse_home) = environment
+        .get("MUSE_HOME")
+        .map(|home| js_trim(home))
+        .filter(|home| !home.is_empty())
+    {
+        return Some(Some(muse_home.to_owned()));
+    }
+    let mut command = tokio::process::Command::new(binary);
+    command
+        .args([
+            "serve",
+            "--disable-shell",
+            "--disable-write",
+            "--no-session-log",
+        ])
+        .env_clear()
+        .env("MUSE_NO_AUTO_UPDATE", "1")
+        .envs(
+            environment
+                .iter()
+                .filter(|(name, _)| !name.eq_ignore_ascii_case("META_API_KEY")),
+        )
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    if !home.is_empty() {
+        command.current_dir(home);
+    }
+    let mut child = command.spawn().ok()?;
+    let result = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+        let request = json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "clientInfo": {"name": "t3_code", "title": "Ortres", "version": "1"},
+                "capabilities": {"requestedCapabilities": []}
+            }
+        });
+        let stdin = child.stdin.as_mut()?;
+        stdin
+            .write_all(format!("{request}\n").as_bytes())
+            .await
+            .ok()?;
+        stdin.flush().await.ok()?;
+        let stdout = child.stdout.take()?;
+        let mut lines = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let Ok(frame) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if frame.get("method").is_none() && frame.get("id").and_then(Value::as_i64) == Some(1) {
+                let result = frame.get("result")?;
+                if !result.is_object() {
+                    return None;
+                }
+                let muse_home = result
+                    .get("museHome")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned);
+                if let Some(stdin) = child.stdin.as_mut() {
+                    let _ = stdin
+                        .write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"initialized\"}\n")
+                        .await;
+                    let _ = stdin.flush().await;
+                }
+                return Some(muse_home);
+            }
+        }
+        None
+    })
+    .await
+    .ok()??;
+    let _ = child.kill().await;
+    Some(result)
+}
+
+async fn resolve_muse_directories(instances: &mut DriverInstances, home: &str) {
+    let mut directories = Vec::new();
+    for (instance, binary) in &instances.muse {
+        if let Some(Some(muse_home)) = resolve_muse_home(binary, &instance.environment, home).await
+            && !js_trim(&muse_home).is_empty()
+        {
+            directories.push(ortres_paths::expand_home_path(
+                "~/sessions",
+                js_trim(&muse_home),
+            ));
+        }
+    }
+    if !directories.is_empty() {
+        instances.muse_directories = directories;
+        instances.unread.retain(|provider| *provider != "muse");
+    }
+}
+
+async fn live_inference_models(settings: &Value) -> HashSet<String> {
+    let servers: Map<String, Value> = match settings.get("inferenceServers") {
+        Some(Value::Object(servers)) => servers.clone(),
+        Some(Value::Array(servers)) => servers
+            .iter()
+            .filter_map(|server| Some((server["id"].as_str()?.to_owned(), server.clone())))
+            .collect(),
+        _ => return HashSet::new(),
+    };
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(3))
+        .build()
+    else {
+        return HashSet::new();
+    };
+    let mut found = HashSet::new();
+    for server in servers.values().filter(|server| server["enabled"] == true) {
+        let Some(base) = server
+            .get("baseUrl")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|base| !base.is_empty())
+        else {
+            continue;
+        };
+        let url = format!("{}/models", base.trim_end_matches('/'));
+        let mut request = client.get(url);
+        if let Some(key) = server
+            .get("apiKey")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+        {
+            request = request.bearer_auth(key);
+        }
+        let Ok(response) = request.send().await else {
+            continue;
+        };
+        if !response.status().is_success() {
+            continue;
+        }
+        let Ok(body) = response.text().await else {
+            continue;
+        };
+        let Some(list) = crate::inference::inference_server_registry::read_model_list(&body) else {
+            continue;
+        };
+        add_local_usage_models(&mut found, &Value::Array(list.models), "id");
+    }
+    found
 }
 
 /// `collectLocalUsageModels` from what the CLI can see: settings and cached provider snapshots.
@@ -1035,7 +1197,15 @@ pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
             .await
             .ok()??
     };
-    prepared.instances.cursor_scans = cursor_scans(&payload, &sources, &prepared, false).await?;
+    prepared.instances.cursor_scans = cursor_scans(
+        &payload,
+        &sources,
+        &prepared,
+        false,
+        std::sync::Arc::new(CursorAccountUsageReader::default()),
+    )
+    .await?;
+    resolve_muse_directories(&mut prepared.instances, &sources.files.home).await;
     let plan = sources
         .node
         .call(USAGE_SUMMARY_PLAN, payload.clone(), PLAN_TIMEOUT)
@@ -1072,6 +1242,21 @@ pub async fn local_answer(
     sources: SummarySources,
     environment: HostEnvironment,
 ) -> Option<Value> {
+    local_answer_with_reader(
+        payload,
+        sources,
+        environment,
+        std::sync::Arc::new(CursorAccountUsageReader::default()),
+    )
+    .await
+}
+
+pub async fn local_answer_with_reader(
+    payload: Value,
+    sources: SummarySources,
+    environment: HostEnvironment,
+    reader: std::sync::Arc<dyn CursorAccountReader>,
+) -> Option<Value> {
     let started = std::time::Instant::now();
     let sources = std::sync::Arc::new(sources);
     let mut prepared = {
@@ -1095,7 +1280,9 @@ pub async fn local_answer(
         .await
         .ok()??
     };
-    prepared.instances.cursor_scans = cursor_scans(&payload, &sources, &prepared, true).await?;
+    prepared.instances.cursor_scans =
+        cursor_scans(&payload, &sources, &prepared, true, reader).await?;
+    resolve_muse_directories(&mut prepared.instances, &sources.files.home).await;
     let cache_dir = sources
         .files
         .server
@@ -1103,7 +1290,8 @@ pub async fn local_answer(
         .parent()
         .map(|parent| parent.join("caches"))
         .unwrap_or_default();
-    let local_models = cached_local_models(&prepared.settings, &cache_dir);
+    let mut local_models = cached_local_models(&prepared.settings, &cache_dir);
+    local_models.extend(live_inference_models(&prepared.settings).await);
     let (answered, answer) = tokio::sync::oneshot::channel();
     tokio::task::spawn_blocking(move || {
         let Some((summary, _)) = scan(&payload, &sources, &prepared, &local_models, started) else {
@@ -1475,5 +1663,237 @@ mod tests {
         assert_eq!(host_id(&none, &base, "renamed"), "renamed");
         let explicit: HostEnvironment = vec![("ORTRES_HOST_ID".into(), " id ".into())];
         assert_eq!(host_id(&explicit, &base, "renamed"), "id");
+    }
+
+    #[tokio::test]
+    async fn local_scan_fixture_reads_muse_cursor_and_inference_models_without_writing() {
+        use ortres_fs::metadata::{MetadataHost, ServerDirs};
+        use ortres_provider::provider_cursor::server_account_cache::CursorCredentialSource;
+        use ortres_provider::provider_cursor::server_cursor_account_reader::{
+            CursorAccountReadFuture, CursorAccountReader, CursorAccountUsageReadResult,
+        };
+        use ortres_provider::usage_record::{
+            UsageProviderKind, UsageRecord, UsageSpeed, UsageTokenTotals,
+        };
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        struct Reader(f64);
+
+        impl CursorAccountReader for Reader {
+            fn read<'a>(
+                &'a self,
+                _credential: &'a CursorCredentialSource,
+                _since_ms: f64,
+                _until_ms: f64,
+            ) -> CursorAccountReadFuture<'a> {
+                Box::pin(async move {
+                    CursorAccountUsageReadResult {
+                        account_key: Some("cursor-account".to_string()),
+                        records: vec![UsageRecord {
+                            provider: UsageProviderKind::Cursor,
+                            timestamp_ms: self.0,
+                            model: "cursor-model".to_string(),
+                            rate_model: None,
+                            session_id: "cursor-session".to_string(),
+                            totals: UsageTokenTotals {
+                                uncached_input_tokens: 30,
+                                cached_input_tokens: 0,
+                                cache_creation_tokens: 0,
+                                output_tokens: 20,
+                                reasoning_tokens: 0,
+                            },
+                            cache_creation_1h_tokens: None,
+                            reported_cost_usd: None,
+                            speed: UsageSpeed::Standard,
+                            unresolved_service_tier_turn_id: None,
+                            dedupe_key: None,
+                        }],
+                        missing: false,
+                        error: None,
+                    }
+                })
+            }
+        }
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buffer = [0_u8; 2048];
+                let _ = stream.read(&mut buffer).await;
+                let body = r#"{"data":[{"id":"local-model","owned_by":"llama"}]}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+
+        let scenario: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/golden/usage.claudeSummary/scenario.json"
+        ))
+        .unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let home = root.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let muse_home = root.join("muse");
+        let sessions = muse_home.join("sessions").join("session-1");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let stamp_ms = crate::iso::parse("2026-07-31T12:00:00.000Z").unwrap();
+        let muse_line = json!({
+            "schema_version": 1,
+            "payload_schema_version": 1,
+            "record_type": "event",
+            "payload_type": "runtime.session",
+            "id": "muse-record-1",
+            "recorded_at": stamp_ms * 1000,
+            "stream": {"kind": "session", "id": "muse-session"},
+            "payload": {
+                "event": {
+                    "kind": "model_completed",
+                    "model": "local-model",
+                    "usage": {
+                        "input_tokens": 100,
+                        "output_tokens": 50,
+                        "reasoning_tokens": 0
+                    }
+                }
+            }
+        })
+        .to_string();
+        std::fs::write(sessions.join("session.jsonl"), format!("{muse_line}\n")).unwrap();
+        let base = root.join("base");
+        let state_dir = base.join("userdata");
+        std::fs::create_dir_all(&state_dir).unwrap();
+        let settings = json!({
+            "projectSettingsFolded": true,
+            "providerInstances": {
+                "muse": {
+                    "driver": "muse",
+                    "enabled": true,
+                    "config": {"binaryPath": std::env::current_exe().unwrap().to_str().unwrap()}
+                },
+                "cursor": {"driver": "cursor", "enabled": true, "config": {}}
+            },
+            "inferenceServers": {
+                "local": {
+                    "enabled": true,
+                    "baseUrl": format!("http://{address}/v1")
+                }
+            }
+        });
+        std::fs::write(state_dir.join("settings.json"), settings.to_string()).unwrap();
+        std::fs::write(
+            state_dir.join("usage-model-rates.json"),
+            json!({
+                "fetchedAtMs": scenario["ratesFetchedAtMs"],
+                "document": scenario["rates"],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(
+            live_inference_models(&settings)
+                .await
+                .contains("local-model")
+        );
+
+        let home_text = home.to_str().unwrap().to_owned();
+        let environment: HostEnvironment = vec![
+            ("HOME".to_owned(), home_text.clone()),
+            ("USERPROFILE".to_owned(), home_text.clone()),
+            ("ORTRES_HOME".to_owned(), base.to_str().unwrap().to_owned()),
+            ("ORTRES_HOST_ID".to_owned(), "fixture-host".to_owned()),
+            (
+                "MUSE_HOME".to_owned(),
+                muse_home.to_str().unwrap().to_owned(),
+            ),
+            ("CURSOR_API_KEY".to_owned(), "cursor-key".to_owned()),
+            ("PATH".to_owned(), String::new()),
+        ];
+        let sources = SummarySources {
+            settings: std::sync::Arc::new(crate::agent_sessions::SettingsSource {
+                path: state_dir.join("settings.json"),
+                managed_policy: false,
+            }),
+            files: std::sync::Arc::new(MetadataHost {
+                home: home_text,
+                server: ServerDirs {
+                    state_dir: state_dir.clone(),
+                    secrets_dir: state_dir.join("secrets"),
+                    mtls_dir: state_dir.join("mtls"),
+                },
+            }),
+            db: std::sync::Arc::new(crate::db::Store::new(
+                state_dir.join("statev2.sqlite"),
+                ortres_store::migrations::LATEST_MIGRATION_ID,
+            )),
+            node: std::sync::Arc::new(crate::node_calls::NodeCalls::default()),
+            state: std::sync::Arc::new(crate::usage_state::UsageState::default()),
+        };
+        let payload = json!({
+            "sinceDay": "2026-07-30",
+            "untilDay": "2026-08-01",
+            "timeZone": "UTC"
+        });
+        let summary = local_answer_with_reader(
+            payload,
+            sources,
+            environment,
+            std::sync::Arc::new(Reader(stamp_ms as f64 + 3_600_000.0)),
+        )
+        .await
+        .unwrap();
+        let buckets = summary["buckets"].as_array().unwrap();
+        let muse = buckets
+            .iter()
+            .find(|bucket| bucket["provider"] == "muse")
+            .expect("muse bucket");
+        assert_eq!(
+            [
+                "uncachedInputTokens",
+                "cachedInputTokens",
+                "cacheCreationTokens",
+                "outputTokens"
+            ]
+            .map(|key| muse["totals"][key].as_u64().unwrap())
+            .into_iter()
+            .sum::<u64>(),
+            150
+        );
+        assert_eq!(muse["model"], json!("local-model"));
+        let cursor = buckets
+            .iter()
+            .find(|bucket| bucket["provider"] == "cursor")
+            .expect("cursor bucket");
+        assert_eq!(
+            [
+                "uncachedInputTokens",
+                "cachedInputTokens",
+                "cacheCreationTokens",
+                "outputTokens"
+            ]
+            .map(|key| cursor["totals"][key].as_u64().unwrap())
+            .into_iter()
+            .sum::<u64>(),
+            50
+        );
+        assert!(
+            !summary["sources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|source| source["fingerprint"]["provider"] == "muse"
+                    && source["status"] == "failed")
+        );
+        assert!(
+            !state_dir
+                .join("usage-cursor-account-cache-v2.json")
+                .exists()
+        );
+        server.abort();
     }
 }

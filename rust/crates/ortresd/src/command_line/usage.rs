@@ -78,7 +78,7 @@ async fn answer(invocation: &Invocation, host: &Host) -> Result<String, Failure>
             let summary = crate::usage_instances::local_answer(payload, sources, environment)
                 .await
                 .ok_or_else(|| Failure::from("Could not read the usage history.".to_owned()))?;
-            let report = usage_report(name, &summary, &usage_notices(&summary, &home));
+            let report = usage_report(name, &summary, &usage_notices(&summary));
             Ok(if invocation.is_on("json") {
                 json_text(&report)
             } else {
@@ -178,7 +178,7 @@ fn bucket_token_total(bucket: &Value) -> u64 {
     .sum()
 }
 
-fn usage_notices(summary: &Value, home: &Home) -> Vec<String> {
+fn usage_notices(summary: &Value) -> Vec<String> {
     let mut notices: Vec<String> = Vec::new();
     for source in summary["sources"].as_array().into_iter().flatten() {
         let provider = text(&source["fingerprint"], "provider");
@@ -198,21 +198,6 @@ fn usage_notices(summary: &Value, home: &Home) -> Vec<String> {
         if !notices.contains(&notice) {
             notices.push(notice);
         }
-    }
-    let settings = fs::read_to_string(home.state_dir.join("settings.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .unwrap_or(Value::Null);
-    let has_inference_servers = match settings.get("inferenceServers") {
-        Some(Value::Object(servers)) => servers.values().any(|server| server["enabled"] == true),
-        Some(Value::Array(servers)) => servers.iter().any(|server| server["enabled"] == true),
-        _ => false,
-    };
-    if has_inference_servers {
-        notices.push(
-            "Local models on enabled inference servers are not loaded without the running server; their usage may be priced differently from the Usage page."
-                .to_owned(),
-        );
     }
     notices
 }
@@ -637,11 +622,11 @@ mod tests {
     #[tokio::test]
     async fn reads_fixture_history_like_the_usage_page() {
         let scenario: Value = serde_json::from_str(include_str!(
-            "../../../fixtures/golden/usage.claudeSummary/scenario.json"
+            "../../../../fixtures/golden/usage.claudeSummary/scenario.json"
         ))
         .unwrap();
         let golden: Vec<Value> =
-            include_str!("../../../fixtures/golden/usage.claudeSummary/node.ndjson")
+            include_str!("../../../../fixtures/golden/usage.claudeSummary/node.ndjson")
                 .lines()
                 .map(|line| serde_json::from_str(line).unwrap())
                 .collect();
@@ -669,7 +654,6 @@ mod tests {
         claude["config"]["homePath"] = json!(at("claude").to_str().unwrap());
         settings["providerInstances"] = json!({
             "claudeAgent": claude,
-            "cursor": {"driver": "cursor", "enabled": true, "config": {}},
         });
         std::fs::write(state_dir.join("settings.json"), settings.to_string()).unwrap();
         std::fs::write(
@@ -687,7 +671,6 @@ mod tests {
             ("USERPROFILE", Some(home_text.clone())),
             ("ORTRES_HOME", Some(base.to_str().unwrap().to_owned())),
             ("ORTRES_HOST_ID", Some("cli-test-host".to_owned())),
-            ("CURSOR_API_KEY", Some("test-key".to_owned())),
             (
                 "GROK_HOME",
                 Some(home.join("grok").to_str().unwrap().to_owned()),
@@ -749,15 +732,7 @@ mod tests {
             tokens["buckets"].as_array().unwrap().len(),
             expected_buckets.len()
         );
-        let notices = tokens["notices"].as_array().unwrap();
-        assert!(
-            notices.iter().any(|notice| {
-                notice
-                    .as_str()
-                    .is_some_and(|notice| notice.starts_with("cursor: "))
-            }),
-            "cursor's unread cached source is not surfaced: {notices:?}"
-        );
+        assert_eq!(tokens["notices"], json!([]));
         assert!(
             !state_dir
                 .join("usage-cursor-account-cache-v2.json")
@@ -835,35 +810,24 @@ mod tests {
     }
 
     #[test]
-    fn notices_surface_unread_sources_and_inference_servers() {
-        let temp = tempfile::tempdir().unwrap();
-        let base = temp.path();
-        let state_dir = base.join("userdata");
-        std::fs::create_dir_all(&state_dir).unwrap();
-        std::fs::write(
-            state_dir.join("settings.json"),
-            json!({
-                "projectSettingsFolded": true,
-                "inferenceServers": {"gpu": {"enabled": true}},
-            })
-            .to_string(),
-        )
-        .unwrap();
-        let home = Home::at(base);
+    fn notices_surface_unread_sources() {
         let summary = json!({
-            "sources": [{
-                "fingerprint": {"provider": "muse"},
-                "status": "failed",
-                "message": "This server cannot read the usage of this provider yet."
-            }]
+            "sources": [
+                {
+                    "fingerprint": {"provider": "muse"},
+                    "status": "failed",
+                    "message": "This server cannot read the usage of this provider yet."
+                },
+                {
+                    "fingerprint": {"provider": "cursor"},
+                    "status": "missing",
+                    "message": "Cursor account usage could not be read."
+                }
+            ]
         });
-        let notices = usage_notices(&summary, &home);
+        let notices = usage_notices(&summary);
         assert!(notices.iter().any(|notice| notice.starts_with("muse: ")));
-        assert!(
-            notices
-                .iter()
-                .any(|notice| notice.contains("inference servers"))
-        );
+        assert!(notices.iter().any(|notice| notice.starts_with("cursor: ")));
     }
 
     #[test]

@@ -381,6 +381,60 @@ impl CursorUsageAccounts {
         refresh
     }
 
+    /// Reads an account now without touching the in-memory state or the cache file.
+    async fn read_account_inline(
+        &self,
+        credential: &CursorCredentialSource,
+        retention_start_ms: f64,
+        now_ms: f64,
+        mut cache: Option<CursorAccountCache>,
+    ) -> Result<CursorAccountCache, Option<String>> {
+        let mut span = f64::INFINITY;
+        let mut widening = true;
+        let mut widened = false;
+        loop {
+            let range = cursor_fetch_range(cache.as_ref(), retention_start_ms, now_ms, span);
+            let result = self
+                .reader
+                .read(credential, range.since_ms, range.until_ms)
+                .await;
+            if result.missing || result.error.is_some() || result.account_key.is_none() {
+                span = f64::max(
+                    CURSOR_MIN_FETCH_SPAN_MS,
+                    (range.until_ms - range.since_ms) / 2.0,
+                );
+                if widened {
+                    widened = false;
+                    widening = false;
+                    continue;
+                }
+                let error = if result.missing || result.error.is_some() {
+                    result.error.clone()
+                } else {
+                    Some(CURSOR_ACCOUNT_READ_ERROR.to_string())
+                };
+                return Err(error);
+            }
+            let account_key = result.account_key.clone().unwrap_or_default();
+            let (_, merged_cache) = merge_cursor_fetch(
+                cache.as_ref(),
+                &account_key,
+                &range,
+                &result.records,
+                now_ms,
+                retention_start_ms,
+            );
+            if merged_cache.since_ms <= retention_start_ms && merged_cache.until_ms >= now_ms {
+                return Ok(merged_cache);
+            }
+            widened = widening && span.is_finite();
+            if widened {
+                span *= 2.0;
+            }
+            cache = Some(merged_cache);
+        }
+    }
+
     async fn account_source(
         &self,
         credential: CursorCredentialSource,
@@ -392,7 +446,7 @@ impl CursorUsageAccounts {
     ) -> Option<ProviderUsageScan> {
         self.ensure_loaded().await;
         let credential_key = credential_key_for(credential.api_key());
-        let (cache, recent_failure) = {
+        let (mut cache, recent_failure) = {
             let Ok(state) = self.state.lock() else {
                 return None;
             };
@@ -401,66 +455,89 @@ impl CursorUsageAccounts {
                 state.failures.get(&credential_key).cloned(),
             )
         };
-        let mut refreshing = false;
+        let mut failure_message = recent_failure.as_ref().map(|record| record.error.clone());
         let cache_fresh = is_cursor_cache_fresh(cache.as_ref(), now_ms, retention_start_ms);
         let failure_expired = recent_failure
             .as_ref()
             .is_none_or(|failure| now_ms - failure.at_ms >= CURSOR_ACCOUNT_TTL_MS);
-        if failure_expired && !cache_fresh && !read_only {
-            let refresh = self.start_refresh(
-                credential.clone(),
-                credential_key.clone(),
-                retention_start_ms,
-                now_ms,
-            );
-            if await_refresh {
-                refresh.await;
-                let (still_fresh, still_failing) = match self.state.lock() {
-                    Ok(state) => (
-                        is_cursor_cache_fresh(
-                            state.caches.get(&credential_key),
-                            now_ms,
-                            retention_start_ms,
-                        ),
-                        state.failures.contains_key(&credential_key),
-                    ),
-                    Err(_) => (false, false),
-                };
-                if !still_failing && !still_fresh {
-                    let retry = self.start_refresh(
-                        credential.clone(),
-                        credential_key.clone(),
-                        retention_start_ms,
-                        now_ms,
-                    );
-                    retry.await;
+        let mut refreshing = false;
+        if failure_expired && !cache_fresh {
+            if read_only {
+                failure_message = None;
+                match self
+                    .read_account_inline(&credential, retention_start_ms, now_ms, cache.clone())
+                    .await
+                {
+                    Ok(fetched) => cache = Some(fetched),
+                    Err(None) => return None,
+                    Err(error) => failure_message = Some(error),
                 }
             } else {
-                refreshing = true;
+                let refresh = self.start_refresh(
+                    credential.clone(),
+                    credential_key.clone(),
+                    retention_start_ms,
+                    now_ms,
+                );
+                if await_refresh {
+                    refresh.await;
+                    let (still_fresh, still_failing) = match self.state.lock() {
+                        Ok(state) => (
+                            is_cursor_cache_fresh(
+                                state.caches.get(&credential_key),
+                                now_ms,
+                                retention_start_ms,
+                            ),
+                            state.failures.contains_key(&credential_key),
+                        ),
+                        Err(_) => (false, false),
+                    };
+                    if !still_failing && !still_fresh {
+                        let retry = self.start_refresh(
+                            credential.clone(),
+                            credential_key.clone(),
+                            retention_start_ms,
+                            now_ms,
+                        );
+                        retry.await;
+                    }
+                } else {
+                    refreshing = true;
+                }
             }
         }
-
-        let cache = {
-            let Ok(state) = self.state.lock() else {
-                return None;
-            };
-            state.caches.get(&credential_key).cloned()
-        };
-        let failure = if refreshing {
-            None
-        } else {
-            self.state
-                .lock()
-                .ok()
-                .and_then(|state| state.failures.get(&credential_key).cloned())
-        };
-        let failure_message = failure.as_ref().map(|record| record.error.clone());
-        // `failure.error === null` means no login: the account source is null.
-        if failure
-            .as_ref()
-            .is_some_and(|record| record.error.is_none())
+        if read_only
+            && failure_expired
+            && recent_failure.is_some()
+            && cache.is_some()
+            && cache_fresh
         {
-            return None;
+            failure_message = None;
+        }
+
+        if !read_only {
+            cache = {
+                let Ok(state) = self.state.lock() else {
+                    return None;
+                };
+                state.caches.get(&credential_key).cloned()
+            };
+            let failure = if refreshing {
+                None
+            } else {
+                self.state
+                    .lock()
+                    .ok()
+                    .and_then(|state| state.failures.get(&credential_key).cloned())
+            };
+            failure_message = failure.as_ref().map(|record| record.error.clone());
+            // `failure.error === null` means no login: the account source is null.
+            if failure
+                .as_ref()
+                .is_some_and(|record| record.error.is_none())
+            {
+                return None;
+            }
         }
         let Some(cache) = cache else {
             return Some(if refreshing {
@@ -798,13 +875,18 @@ mod tests {
             let reads = Arc::clone(&self.0);
             Box::pin(async move {
                 reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                CursorAccountUsageReadResult::default()
+                CursorAccountUsageReadResult {
+                    account_key: Some("account".to_string()),
+                    records: Vec::new(),
+                    missing: false,
+                    error: None,
+                }
             })
         }
     }
 
     #[tokio::test]
-    async fn read_only_scan_never_refreshes_or_writes_cache() {
+    async fn read_only_scan_reads_uncached_account_without_refreshing_or_writing_cache() {
         let directory = tempfile::tempdir().expect("tempdir");
         let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let accounts = CursorUsageAccounts::make(
@@ -826,14 +908,11 @@ mod tests {
                 1_700_000_000_000.0,
             )
             .await;
-        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(scans.len(), 1);
         assert!(scans[0].refreshing.is_none());
-        assert_eq!(scans[0].status.as_deref(), Some("failed"));
-        assert_eq!(
-            scans[0].message.as_deref(),
-            Some(CURSOR_ACCOUNT_UNREAD_MESSAGE)
-        );
+        assert_eq!(scans[0].status.as_deref(), Some("ok"));
+        assert!(scans[0].files.is_some());
         accounts.await_persisted().await;
         assert!(
             !directory

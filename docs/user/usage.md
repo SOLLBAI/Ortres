@@ -274,15 +274,15 @@ t3 usage limits [--json]
 ```
 
 `tokens` and `cost` scan the same local history as the Usage page, so the
-totals for the same days match it for readable sources. Days are inclusive UTC
+totals for the same days match it, including Muse session history, Cursor
+account usage (cached or fetched inline), and local models from cached provider
+snapshots and enabled inference servers' model lists. Days are inclusive UTC
 calendar days and default to today; `--since` must not be after `--until`. Each
 command prints a table by default and JSON with `--json`. Use `--base-dir` to
-select an Ortres data folder other than the default. The commands never refresh
-providers: Cursor uses its cached account history, and sources the CLI cannot
-read (such as Muse, or model lists of enabled inference servers that only the
-running server knows) are listed in `notices` and marked failed in `sources`.
-Local models from cached provider snapshots keep the same pricing as the Usage
-page.
+select an Ortres data folder other than the default. The commands only read:
+they never refresh provider snapshots or write Cursor/provider state. Any
+source that is genuinely unread or fails is marked failed in `sources` and
+listed in `notices`.
 
 The JSON for `tokens` contains the Usage page summary fields (`contractVersion`,
 `readAt`, `timeZone`, `sinceDay`, `untilDay`, `buckets`, `sources`, `pricing`,
