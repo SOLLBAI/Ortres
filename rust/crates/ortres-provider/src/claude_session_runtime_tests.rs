@@ -2455,6 +2455,83 @@ fn subagent_frames_wait_for_their_task_started() {
 }
 
 #[test]
+fn a_nested_named_agent_gets_its_model_from_its_transcript() {
+    let mut runtime = started(1);
+    runtime.handle_message(&json!({
+        "type": "assistant",
+        "uuid": "launch-outer",
+        "parent_tool_use_id": null,
+        "message": {
+            "id": "msg-root",
+            "model": "claude-opus-5-6",
+            "content": [{
+                "type": "tool_use",
+                "id": "toolu_outer",
+                "name": "Agent",
+                "input": { "description": "Review", "prompt": "Review", "model": "opus" }
+            }]
+        }
+    }));
+    runtime.handle_message(&json!({
+        "type": "assistant",
+        "uuid": "launch-inner",
+        "parent_tool_use_id": "toolu_outer",
+        "message": {
+            "id": "msg-outer",
+            "model": "opus",
+            "content": [{
+                "type": "tool_use",
+                "id": "toolu_inner",
+                "name": "Agent",
+                "input": { "description": "Test", "prompt": "Test", "subagent_type": "worker" }
+            }]
+        }
+    }));
+    runtime.handle_message(&task_started("outer", "toolu_outer"));
+    runtime.handle_message(&json!({
+        "type": "system", "subtype": "task_started", "uuid": "started-inner",
+        "task_id": "inner", "tool_use_id": "toolu_inner", "description": "Test",
+        "prompt": "Test", "task_type": "local_agent", "spawn_depth": 2
+    }));
+    event_values(&mut runtime);
+    runtime.handle_message(&json!({
+        "type": "system", "subtype": "task_progress", "uuid": "progress-1",
+        "task_id": "inner", "description": "First progress"
+    }));
+    let events = event_values(&mut runtime);
+    let first = of_type(&events, "subagent.updated")
+        .into_iter()
+        .find(|event| event["subagent"]["nativeTaskRef"]["nativeId"] == "inner")
+        .expect("the nested subagent");
+    assert_eq!(first["subagent"]["model"], Value::Null);
+    assert!(first["subagent"].get("modelSelection").is_none());
+
+    let next = runtime
+        .subagent_lookups(std::iter::once(&json!({
+            "type": "system", "subtype": "task_progress", "uuid": "progress-2",
+            "task_id": "inner", "description": "Later progress"
+        })))
+        .models;
+    assert_eq!(next, vec!["inner".to_owned()]);
+    runtime.provide_subagent_model("inner", "claude-haiku-4-5-20251001".to_owned());
+    runtime.handle_message(&json!({
+        "type": "system", "subtype": "task_progress", "uuid": "progress-2",
+        "task_id": "inner", "description": "Later progress"
+    }));
+    let events = event_values(&mut runtime);
+    let running = of_type(&events, "subagent.updated")
+        .into_iter()
+        .find(|event| event["subagent"]["nativeTaskRef"]["nativeId"] == "inner")
+        .expect("the nested subagent update");
+    assert_eq!(running["subagent"]["status"], "running");
+    assert_eq!(running["subagent"]["model"], "claude-haiku-4-5");
+    assert_eq!(
+        running["subagent"]["modelSelection"]["model"],
+        "claude-haiku-4-5"
+    );
+}
+
+#[test]
 fn subagent_tool_calls_run_in_the_child_thread_and_end_with_the_process() {
     let mut runtime = started(1);
     runtime.handle_message(&agent_launch("toolu_agent"));
