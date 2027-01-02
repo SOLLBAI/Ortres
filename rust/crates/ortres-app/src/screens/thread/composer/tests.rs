@@ -8,11 +8,11 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
 use ortres_client::connection::{ConnectionStatus, RpcError, RpcStream};
 use ortres_client::store::Row;
-use ortres_shared::composer_context_legacy::upgrade_legacy_context_message::format_composer_context_reference;
 use ortres_client::supervisor::reducer::{
     ConnectionAttemptError, ConnectionTransientReason, NetworkStatus, SupervisorConnectionPhase,
     SupervisorConnectionState,
 };
+use ortres_shared::composer_context_legacy::upgrade_legacy_context_message::format_composer_context_reference;
 use serde_json::{Value, json};
 
 use super::draft::used_contexts;
@@ -210,7 +210,10 @@ fn rewinding_restores_every_context_record_with_a_chip(cx: &mut TestAppContext) 
         "itemId": "item-1",
         "citation": {"version": 1, "text": "Quote", "start": 0, "end": 5},
     });
-    let links: Vec<String> = records.iter().map(format_composer_context_reference).collect();
+    let links: Vec<String> = records
+        .iter()
+        .map(format_composer_context_reference)
+        .collect();
     let expected = format!("Review {}", links.join(" "));
     let reply_link = format_composer_context_reference(&response);
     let mut all = records.clone();

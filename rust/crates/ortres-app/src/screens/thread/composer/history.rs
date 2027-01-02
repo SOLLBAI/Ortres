@@ -87,7 +87,9 @@ fn rewind_entry(message: &Row) -> (HistoryEntry<Value>, Option<Value>) {
             record["kind"] == "response"
                 && collect_composer_context_references(&prompt)
                     .iter()
-                    .any(|reference| Some(reference.context_id.as_str()) == record["contextId"].as_str())
+                    .any(|reference| {
+                        Some(reference.context_id.as_str()) == record["contextId"].as_str()
+                    })
         })
         .cloned();
     if let Some(reply) = &response {
@@ -150,7 +152,8 @@ fn rewind_entry(message: &Row) -> (HistoryEntry<Value>, Option<Value>) {
     )
 }
 
-fn entries(projection: &ThreadProjection) -> Vec<HistoryEntry<Value>> {    let mut entries = Vec::new();
+fn entries(projection: &ThreadProjection) -> Vec<HistoryEntry<Value>> {
+    let mut entries = Vec::new();
     for row in projection.visible_turn_items.iter() {
         if row.item.str("type") == Some("user_message") && is_typed(&row.item) {
             push_history_entry(&mut entries, entry(&row.item));
