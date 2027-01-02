@@ -80,3 +80,18 @@ pub const DEFAULT_BADGE: &str = "Default";
 pub const SET_AS_DEFAULT: &str = "Set as default";
 pub const NOT_SET_UP_SERVE: &str = "Could not set up Tailscale HTTPS";
 pub const NOT_DISABLED_SERVE: &str = "Could not disable Tailscale HTTPS";
+pub const ENABLE_SERVE_LABEL: &str = "Enable Tailscale HTTPS";
+pub const USE_SERVE: &str =
+    "Use Tailscale Serve to expose this backend through a MagicDNS HTTPS URL.";
+pub const TURN_ON_NETWORK: &str = "Turn on Network access to detect Tailscale.";
+pub const START_TAILSCALE: &str = "Start Tailscale to set up HTTPS access through MagicDNS.";
+pub const SET_UP_SERVE_TITLE: &str = "Set up Tailscale HTTPS?";
+pub const SET_UP_SERVE_DESCRIPTION: &str = "Ortres will restart the local backend with Tailscale Serve enabled and ask Tailscale to proxy HTTPS traffic to this backend.";
+pub const DISABLE_SERVE_TITLE: &str = "Disable Tailscale HTTPS?";
+pub const DISABLE_SERVE_DESCRIPTION: &str =
+    "Ortres will restart the local backend without Tailscale Serve.";
+pub const HTTPS_PORT: &str = "HTTPS port";
+pub const INVALID_PORT: &str = "Enter a port from 1 to 65535.";
+pub const HTTPS_ENDPOINT: &str = "HTTPS endpoint";
+pub const PENDING_ENDPOINT: &str = "Pending MagicDNS endpoint";
+pub const ENABLE: &str = "Enable";

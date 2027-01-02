@@ -12,6 +12,7 @@ use crate::app::own_server::{self, Change};
 use crate::data::LOCAL_ENVIRONMENT;
 use crate::live::{self, Live};
 use crate::screens::settings::connected::{Notice, holds_scope, ready_config, text};
+use crate::ui::input::input_state;
 use crate::ui::{
     Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, SettingsRow, SettingsSection, Switch,
 };
@@ -30,7 +31,7 @@ fn shows_own_server(cx: &App) -> bool {
 }
 
 /// `managedCapabilityDenial(policy, "remoteClients")`
-pub(super) fn remote_denial(config: &Value) -> Option<String> {
+pub(in crate::screens::settings::access) fn remote_denial(config: &Value) -> Option<String> {
     let policy = &config["managedPolicy"];
     let clients = policy["limits"]["clients"].as_array()?;
     if clients.iter().any(|client| client == "remote") {
@@ -167,7 +168,90 @@ impl AccessScreen {
                 section = section.child(row);
             }
         }
-        section
+        self.serve_row(section, &reach, cx)
+    }
+
+    fn serve_row(
+        &self,
+        section: SettingsSection,
+        reach: &Reach,
+        cx: &mut Context<Self>,
+    ) -> SettingsSection {
+        let https = reach
+            .endpoints
+            .iter()
+            .find(|it| it.kind == endpoints::Kind::TailscaleHttps);
+        let description = match https {
+            Some(https) if https.available => https.url.clone(),
+            Some(_) => copy::USE_SERVE.to_owned(),
+            None if !reach.exposure.network && !reach.exposure.serve => {
+                copy::TURN_ON_NETWORK.to_owned()
+            }
+            None => copy::START_TAILSCALE.to_owned(),
+        };
+        let mut row = SettingsRow::new("access-serve", copy::TAILSCALE_HTTPS);
+        row = row.description(description);
+        if let Some(https) = https {
+            let available = https.available;
+            let denial = reach.denial.clone().filter(|_| !available);
+            let port = reach.exposure.serve_port;
+            row = row.managed(denial.is_some(), denial.clone()).control(
+                Switch::new("access-serve-switch")
+                    .checked(available)
+                    .disabled(denial.is_some())
+                    .aria_label(copy::ENABLE_SERVE_LABEL)
+                    .on_change(cx.listener(move |this, on: &bool, window, cx| {
+                        if *on {
+                            this.ask_serve_port(port, window, cx);
+                        } else {
+                            this.open = Some(Open::ServeOff);
+                            cx.notify();
+                        }
+                    })),
+            );
+        }
+        section.child(row)
+    }
+
+    pub(in crate::screens::settings::access) fn ask_serve_port(
+        &mut self,
+        port: u16,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = input_state(window, cx, "");
+        input.update(cx, |input, cx| {
+            input.set_value(port.to_string(), window, cx);
+        });
+        let typed = cx.observe(&input, |_, _, cx| cx.notify());
+        self.open = Some(Open::ServeOn {
+            input,
+            _typed: typed,
+        });
+        cx.notify();
+    }
+
+    pub(in crate::screens::settings::access) fn set_up_serve(&mut self, cx: &mut Context<Self>) {
+        let Some(Open::ServeOn { input, .. }) = &self.open else {
+            return;
+        };
+        let Some(serve_port) = port_of(&input.read(cx).value()) else {
+            return;
+        };
+        let exposure = Exposure {
+            serve: true,
+            serve_port,
+            ..chosen(cx)
+        };
+        self.apply(exposure, Change::ServeOn, cx);
+    }
+
+    pub(in crate::screens::settings::access) fn disable_serve(&mut self, cx: &mut Context<Self>) {
+        let exposure = Exposure {
+            serve: false,
+            ..chosen(cx)
+        };
+        self.apply(exposure, Change::ServeOff, cx);
     }
 
     pub(super) fn set_default(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -187,7 +271,11 @@ impl AccessScreen {
     }
 
     /// The answer to the question about network access.
-    pub(super) fn choose_network(&mut self, on: bool, cx: &mut Context<Self>) {
+    pub(in crate::screens::settings::access) fn choose_network(
+        &mut self,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
         let exposure = Exposure {
             network: on,
             ..chosen(cx)
@@ -201,6 +289,12 @@ impl AccessScreen {
         let detail = format!("{}. {}", refusal.reason, copy::WENT_BACK);
         Some(Notice::error(title_of(refusal.change), detail))
     }
+}
+
+pub(in crate::screens::settings::access) fn port_of(text: &str) -> Option<u16> {
+    let text = text.trim();
+    let digits = text.bytes().all(|byte| byte.is_ascii_digit());
+    text.parse().ok().filter(|port| digits && *port > 0)
 }
 
 /// The running server's exposure; without one, the saved choice.

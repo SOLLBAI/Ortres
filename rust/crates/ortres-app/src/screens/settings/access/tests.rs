@@ -3,7 +3,9 @@ use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use serde_json::json;
 
+use super::view::{port_of, remote_denial};
 use super::*;
+use crate::app::local_server::Exposure;
 
 fn recorded() -> Access {
     let recorded: Value = serde_json::from_str(include_str!("fixture.json")).unwrap();
@@ -57,4 +59,55 @@ fn the_recorded_page_draws_light_and_dark(cx: &mut TestAppContext) {
         window.run_until_parked();
         window.update(|window, cx| window.render_frame(cx));
     }
+}
+
+fn saved(cx: &App) -> Exposure {
+    Exposure::saved(crate::live::Live::get(cx).unwrap().preferences().values())
+}
+
+#[gpui_kit::test]
+fn only_a_confirmed_question_changes_who_is_let_in(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(crate::live::Live::offline());
+        let theme = crate::theme::Theme::light();
+        crate::theme::apply_to_gpui_kit(&theme, cx);
+    });
+    let (screen, window) = cx.add_window_view(|_, cx| AccessScreen::new(cx));
+    window.update(|window, cx| {
+        screen.update(cx, |screen, cx| screen.choose_network(true, cx));
+        assert!(saved(cx).network);
+
+        screen.update(cx, |screen, cx| screen.ask_serve_port(443, window, cx));
+        screen.update(cx, |screen, cx| screen.dismiss(cx));
+        assert!(!saved(cx).serve);
+
+        screen.update(cx, |screen, cx| {
+            screen.ask_serve_port(8443, window, cx);
+            screen.set_up_serve(cx);
+        });
+        let up = saved(cx);
+        assert!(up.network && up.serve);
+        assert_eq!(up.serve_port, 8443);
+
+        screen.update(cx, |screen, cx| screen.disable_serve(cx));
+        let off = saved(cx);
+        assert!(off.network && !off.serve);
+        assert_eq!(off.serve_port, 8443);
+    });
+}
+
+#[test]
+fn a_port_and_a_policy_are_read_strictly() {
+    assert_eq!(port_of(" 8443 "), Some(8443));
+    for bad in ["", "0", "-1", "+5", "65536", "443a"] {
+        assert_eq!(port_of(bad), None, "{bad}");
+    }
+    let policy = |clients: Value| json!({ "managedPolicy": { "organization": "Acme", "limits": { "clients": clients } } });
+    assert_eq!(remote_denial(&json!({})), None);
+    assert_eq!(remote_denial(&policy(json!(["desktop", "remote"]))), None);
+    assert_eq!(
+        remote_denial(&policy(json!(["desktop"]))).unwrap(),
+        "Acme's policy does not allow connecting from other devices."
+    );
 }

@@ -5,11 +5,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui_kit::component::IconName;
+use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use serde_json::{Value, json};
 
 use super::{ACCESS_READ, Access, client_name, copy};
-use crate::app::local_server::Exposure;
+use crate::app::local_server::{Exposure, magic_dns_name};
 use crate::app::own_server;
 use crate::data::{ACCESS_WRITE, Data, DataError};
 use crate::live::commands::{Question, ask, now_ms, reason};
@@ -25,6 +26,8 @@ use crate::ui::{
 
 #[path = "network.rs"]
 mod network;
+#[cfg(test)]
+pub(super) use network::{port_of, remote_denial};
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 const LOOKS: u32 = 5;
@@ -52,6 +55,12 @@ enum Open {
     Show(String),
     /// Whether to let other devices in, before the restart that does it.
     Network(bool),
+    /// The HTTPS port to set Tailscale Serve up with; the subscription redraws as it is typed.
+    ServeOn {
+        input: Entity<InputState>,
+        _typed: Subscription,
+    },
+    ServeOff,
 }
 
 pub struct AccessScreen {
@@ -160,10 +169,22 @@ impl AccessScreen {
         let Some((_, exposure)) = seen else {
             return;
         };
+        // Looking for Tailscale can make the system ask for access, so only for a server that
+        // others are to reach.
         if !exposure.network && !exposure.serve {
+            self.dns_name = None;
             return;
         }
         self.looking = Some(cx.spawn(async move |this, cx| {
+            let name = cx.background_executor().spawn(async { magic_dns_name() });
+            let name = name.await;
+            let named = this.update(cx, |this, cx| {
+                this.dns_name = name;
+                cx.notify();
+            });
+            if named.is_err() {
+                return;
+            }
             // Serve is set up after the server is ready, so its address takes a moment.
             for _ in 0..LOOKS {
                 let asked = this.update(cx, |_, cx| {
@@ -593,6 +614,12 @@ impl AccessScreen {
             }))
     }
 
+    /// Closes the question or the dialog without doing what it asks.
+    pub(super) fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.open = None;
+        cx.notify();
+    }
+
     fn dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Dialog> {
         let close = cx.listener(|this, open: &bool, _: &mut Window, cx| {
             if !*open {
@@ -605,15 +632,53 @@ impl AccessScreen {
                 .label(label)
                 .variant(ButtonVariant::Outline)
                 .size(ButtonSize::Sm)
-                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.open = None;
-                    cx.notify();
-                }))
+                .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.dismiss(cx)))
         };
         let mut body = div().px_6().pb_4().flex().flex_col().gap_3().text_sm();
         let mut footer = div().flex().justify_end().gap_2();
         let (title, description) = match &self.open {
             None => return None,
+            Some(Open::ServeOn { input, .. }) => {
+                let input = input.clone();
+                let port = network::port_of(&input.read(cx).value());
+                let url = self.dns_name.as_deref().zip(port);
+                let url = url.map_or_else(
+                    || copy::PENDING_ENDPOINT.to_owned(),
+                    |(name, port)| super::endpoints::https_url(name, port),
+                );
+                body = body.child(copy::INTERRUPTS).child(copy::HTTPS_PORT).child(
+                    InputField::new("access-serve-port", input)
+                        .size(InputSize::Sm)
+                        .aria_label(copy::HTTPS_PORT),
+                );
+                if port.is_none() {
+                    body = body.child(div().text_xs().child(copy::INVALID_PORT));
+                }
+                body = body.child(copy::HTTPS_ENDPOINT).child(url);
+                let confirm = Button::new("access-dialog-serve")
+                    .label(copy::ENABLE)
+                    .size(ButtonSize::Sm)
+                    .disabled(port.is_none())
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.set_up_serve(cx)));
+                footer = footer.child(dismiss(copy::CANCEL, cx)).child(confirm);
+                (
+                    copy::SET_UP_SERVE_TITLE,
+                    Some(copy::SET_UP_SERVE_DESCRIPTION),
+                )
+            }
+            Some(Open::ServeOff) => {
+                body = body.child(copy::INTERRUPTS);
+                let confirm = Button::new("access-dialog-serve-off")
+                    .label(copy::RESTART_AND_DISABLE)
+                    .variant(ButtonVariant::Destructive)
+                    .size(ButtonSize::Sm)
+                    .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.disable_serve(cx)));
+                footer = footer.child(dismiss(copy::CANCEL, cx)).child(confirm);
+                (
+                    copy::DISABLE_SERVE_TITLE,
+                    Some(copy::DISABLE_SERVE_DESCRIPTION),
+                )
+            }
             Some(Open::Network(on)) => {
                 let on = *on;
                 let (title, description, confirm, variant) = if on {

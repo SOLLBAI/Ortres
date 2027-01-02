@@ -11,6 +11,7 @@ mod keeper;
 mod log;
 mod protocol;
 mod sign_in;
+mod tailscale;
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ pub use exposure::{
 };
 pub use home::{Home, HomeError};
 pub use keeper::keep;
+pub use tailscale::magic_dns_name;
 
 use crate::app::quiet;
 use protocol::{Event, Secrets, Start};
