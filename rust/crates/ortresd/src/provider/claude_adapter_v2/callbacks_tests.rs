@@ -21,6 +21,7 @@ fn form(properties: Value, required: Option<&[&str]>) -> Value {
         schema["required"] = json!(required);
     }
     json!({
+        "subtype": "elicitation",
         "mcp_server_name": "deploys",
         "message": "Deploy web?",
         "mode": "form",
