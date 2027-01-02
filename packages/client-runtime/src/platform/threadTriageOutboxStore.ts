@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
 
 export const PendingThreadTriage = Schema.Struct({
   environmentId: EnvironmentId,
@@ -45,6 +46,8 @@ export interface ThreadTriageOutboxStoreShape {
   readonly clearEnvironment: (
     environmentId: EnvironmentId,
   ) => Effect.Effect<void, ThreadTriageOutboxStorageError>;
+  /** Emits when another tab or process may have changed the stored entries. */
+  readonly changes: Stream.Stream<void>;
 }
 
 /**
@@ -55,6 +58,7 @@ export function makeThreadTriageOutboxStore(
   modify: (
     next: (stored: string | null) => string | null,
   ) => Effect.Effect<void, ThreadTriageOutboxStorageError>,
+  changes: Stream.Stream<void> = Stream.empty,
 ): ThreadTriageOutboxStoreShape {
   // Platforms whose `modify` reads and writes in separate steps rely on this to not interleave.
   const lock = Semaphore.makeUnsafe(1);
@@ -79,6 +83,7 @@ export function makeThreadTriageOutboxStore(
           ? stored.filter((entry) => entry.environmentId !== environmentId)
           : stored,
       ).pipe(Effect.asVoid),
+    changes,
   };
 }
 
