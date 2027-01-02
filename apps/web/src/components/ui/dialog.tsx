@@ -22,6 +22,7 @@ import {
   DIALOG_POPUP_CLASS,
 } from "~/components/ui/dialog-styles";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { CloseOnBack, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 
 const ControlledOpenContext = createContext<boolean | undefined>(undefined);
 
@@ -38,15 +39,19 @@ function RetainedWhileClosed({ open, children }: { open: boolean; children: Reac
 function renderRetainedPopup(props: ComponentProps<"div">, state: { open: boolean }) {
   return (
     <div {...props}>
+      <CloseOnBack open={state.open} />
       <RetainedWhileClosed open={state.open}>{props.children}</RetainedWhileClosed>
     </div>
   );
 }
 
 function Dialog<Payload>(props: DialogPrimitive.Root.Props<Payload>) {
+  const actionsRef = usePopupActionsRef(props.actionsRef);
   return (
     <ControlledOpenContext value={props.open}>
-      <DialogPrimitive.Root {...props} />
+      <PopupActionsProvider value={actionsRef}>
+        <DialogPrimitive.Root {...props} actionsRef={actionsRef} />
+      </PopupActionsProvider>
     </ControlledOpenContext>
   );
 }
