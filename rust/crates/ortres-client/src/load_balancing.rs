@@ -58,8 +58,10 @@ pub fn choose_load_balanced_environment(
         if memory_available <= 0.05 {
             continue;
         }
-        let score =
-            weight * resources.cpu_count as f64 * (1.0 - cpu_utilization) * memory_available;
+        let score = weight
+            * resources.cpu_count as f64
+            * (1.0 - cpu_utilization)
+            * resources.available_memory_bytes as f64;
         if score > best_score {
             selected = Some(candidate.environment_id.clone());
             best_score = score;
@@ -263,6 +265,34 @@ mod tests {
         ];
         assert_eq!(choose_load_balanced_environment(&skipped, 10_000), None);
         assert_eq!(choose_load_balanced_environment(&[], 10_000), None);
+    }
+
+    #[test]
+    fn weighs_free_memory_by_amount_rather_than_share() {
+        let large = normal(
+            "large",
+            HostResourcesSnapshot {
+                available_memory_bytes: 60_000_000_000,
+                total_memory_bytes: 256_000_000_000,
+                ..res()
+            },
+        );
+        let small = normal(
+            "small",
+            HostResourcesSnapshot {
+                available_memory_bytes: 12_000_000_000,
+                total_memory_bytes: 16_000_000_000,
+                ..res()
+            },
+        );
+        assert_eq!(
+            choose_load_balanced_environment(&[small.clone(), large.clone()], 10_000),
+            Some("large".to_owned())
+        );
+        assert_eq!(
+            choose_load_balanced_environment(&[large, small], 10_000),
+            Some("large".to_owned())
+        );
     }
 
     #[test]
