@@ -64,6 +64,9 @@ pub fn refuses_as_node_does(parsed: &Value) {
                 lines.filter(|line| !line.starts_with("  stop ") && !line.starts_with("  start "));
             stdout = of_node.collect();
         }
+        let lines = stdout.split_inclusive('\n');
+        let of_node = lines.filter(|line| !line.starts_with("  usage "));
+        stdout = of_node.collect();
         assert_eq!(stdout, expected, "stdout of {args:?}");
         let stderr = stderr.map_or_else(String::new, |stderr| format!("{stderr}\n"));
         assert_eq!(json!(stderr), case["stderr"], "stderr of {args:?}");

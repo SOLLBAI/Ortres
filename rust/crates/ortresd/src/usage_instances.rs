@@ -851,12 +851,23 @@ async fn cursor_scans(
 }
 
 fn prepare(sources: &SummarySources) -> Option<Prepared> {
+    prepare_with(sources, node_environment()?)
+}
+
+fn prepare_with(sources: &SummarySources, environment: HostEnvironment) -> Option<Prepared> {
     let settings = crate::server_settings::get_settings(
         &sources.settings.path,
         sources.settings.managed_policy,
         crate::server_settings::SettingsClient::default(),
     )?;
-    let environment = node_environment()?;
+    prepare_from(sources, environment, settings)
+}
+
+fn prepare_from(
+    sources: &SummarySources,
+    environment: HostEnvironment,
+    settings: Value,
+) -> Option<Prepared> {
     let state_dir = &sources.files.server.state_dir;
     let host = Host {
         environment: &environment,
@@ -988,6 +999,48 @@ pub async fn answer(payload: Value, sources: SummarySources) -> Option<Value> {
         }
         let _ = answered.send(summary);
         sources.state.persist(state_dir);
+    });
+    answer.await.ok()
+}
+
+/// `server.getUsageSummary` from the local history alone, without Node or a running server.
+/// Reads the same scan as the Usage page, with no local-model registry and no persisted state.
+pub async fn local_answer(
+    payload: Value,
+    sources: SummarySources,
+    environment: HostEnvironment,
+) -> Option<Value> {
+    let started = std::time::Instant::now();
+    let sources = std::sync::Arc::new(sources);
+    let mut prepared = {
+        let sources = sources.clone();
+        tokio::task::spawn_blocking(move || {
+            let settings = crate::server_settings::get_settings(
+                &sources.settings.path,
+                sources.settings.managed_policy,
+                crate::server_settings::SettingsClient::default(),
+            )
+            .or_else(|| {
+                let secrets_dir = sources.settings.path.parent()?.join("secrets");
+                crate::server_settings::answer_from_file(
+                    r#"{"projectSettingsFolded":true}"#,
+                    &secrets_dir,
+                    crate::server_settings::SettingsClient::default(),
+                )
+            })?;
+            prepare_from(&sources, environment, settings)
+        })
+        .await
+        .ok()??
+    };
+    prepared.instances.cursor_scans = cursor_scans(&payload, &sources, &prepared).await?;
+    let local_models = std::collections::HashSet::new();
+    let (answered, answer) = tokio::sync::oneshot::channel();
+    tokio::task::spawn_blocking(move || {
+        let Some((summary, _)) = scan(&payload, &sources, &prepared, &local_models, started) else {
+            return;
+        };
+        let _ = answered.send(summary);
     });
     answer.await.ok()
 }
