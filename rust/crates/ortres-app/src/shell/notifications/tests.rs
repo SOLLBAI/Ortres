@@ -98,6 +98,10 @@ fn reads_the_settings_values_of_the_web() {
     assert!(shows_on_desktop("notifications-and-sound"));
     assert!(!shows_on_desktop("sound"));
     assert!(!shows_on_desktop("off"));
+    assert!(plays_sound("sound"));
+    assert!(plays_sound("notifications-and-sound"));
+    assert!(!plays_sound("notifications"));
+    assert!(!plays_sound("off"));
 }
 
 #[test]
@@ -108,14 +112,41 @@ fn keeps_one_tag_per_thread() {
 }
 
 fn finish(id: &str, cx: &mut TestAppContext) {
+    finish_with_mode(id, "notifications", cx);
+}
+
+fn finish_with_mode(id: &str, mode: &str, cx: &mut TestAppContext) {
     cx.update(|cx| {
         shared(cx).update(cx, |this, cx| {
-            this.mode = "notifications".to_owned();
+            this.mode = mode.to_owned();
+            this.sound = plays_sound(mode);
             this.environment_id = "env".to_owned();
             this.seen.insert(id.to_owned(), thread(finished()));
             this.present(id, Kind::Completion, cx);
         });
     });
+}
+
+#[gpui_kit::test]
+fn sound_only_chimes_without_a_banner_and_with_sound_does_both(cx: &mut TestAppContext) {
+    use crate::shell::notifications::sound::{self, Chime};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_app_identity("com.example.app", "Example");
+    });
+    let _ = cx.update(shared);
+    cx.update(|_| drop(sound::take_played()));
+
+    finish_with_mode("a", "sound", cx);
+    cx.run_until_parked();
+    assert_eq!(sound::take_played(), [Chime::Completion]);
+    assert!(cx.shown_system_notifications().is_empty());
+
+    finish_with_mode("b", "notifications-and-sound", cx);
+    cx.run_until_parked();
+    assert_eq!(sound::take_played(), [Chime::Completion]);
+    assert_eq!(cx.shown_system_notifications().len(), 1);
 }
 
 #[gpui_kit::test]

@@ -228,6 +228,16 @@ pub fn shows_on_desktop(mode: &str) -> bool {
     matches!(mode, "notifications" | "notifications-and-sound")
 }
 
+/// `hasNotificationSound`: the mode asks for a chime.
+pub fn plays_sound(mode: &str) -> bool {
+    matches!(mode, "sound" | "notifications-and-sound")
+}
+
+/// The web's name for [`plays_sound`].
+pub fn has_notification_sound(mode: &str) -> bool {
+    plays_sound(mode)
+}
+
 /// `threadNotificationTag`: one short tag per thread, so a newer notification replaces the
 /// older one.
 pub fn tag(environment_id: &str, thread_id: &str) -> String {
