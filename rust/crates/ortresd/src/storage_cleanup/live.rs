@@ -328,7 +328,7 @@ impl StorageCleanupInputs for LiveInputs {
     fn get_shell_snapshot(&self) -> Answer<'_, Vec<Value>> {
         Box::pin(async {
             self.sql
-                .read(|connection| get_worktree_cleanup_threads(connection))
+                .read(get_worktree_cleanup_threads)
                 .await
                 .ok_or_else(|| failed("Could not read the threads"))
         })

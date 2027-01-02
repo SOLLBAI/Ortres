@@ -151,6 +151,7 @@ pub type ListRuns = Arc<dyn Fn(RunFilter) -> Reply<Vec<RunSummary>> + Send + Syn
 
 /// Held for as long as a step keeps its pool slot.
 pub type PoolTicket = Box<dyn Send + 'static>;
+pub type TakePoolSlot = Arc<dyn Fn(String, String, String) -> Reply<PoolTicket> + Send + Sync>;
 
 /// What `EngineLink.current` holds once the engine is up.
 #[derive(Clone)]
@@ -165,11 +166,7 @@ pub struct EngineLinkCurrent {
     /// Watch the agent turn behind an open wait of a run until it ends: the run, then the wait.
     pub watch_turn: Arc<dyn Fn(String, String) -> Reply<()> + Send + Sync>,
     /// Take a slot from a workflow's named pool: workflow tag, run id, pool name.
-    pub pool: Arc<
-        dyn Fn(String, String, String) -> BoxFuture<'static, Result<PoolTicket, Cause>>
-            + Send
-            + Sync,
-    >,
+    pub pool: TakePoolSlot,
 }
 
 /// What a step needs of the engine, which exists only once the engine does, while the workflows

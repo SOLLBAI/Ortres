@@ -1353,9 +1353,10 @@ mod tests {
                         "id": 9, "name": "unit", "status": "completed", "conclusion": "failure",
                     }])
                     .to_string()
-                } else if path.ends_with("/rerun") && method.as_deref() == Some("POST") {
-                    "{}".to_owned()
                 } else {
+                    if path.ends_with("/rerun") {
+                        assert_eq!(method.as_deref(), Some("POST"));
+                    }
                     "{}".to_owned()
                 };
                 Ok(SourceControlProcessOutput {

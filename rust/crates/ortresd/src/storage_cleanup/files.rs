@@ -172,6 +172,7 @@ impl Visit<'_> {
 }
 
 /// `cleanFiles`. `removed` holds what went even when it fails part of the way.
+#[allow(clippy::too_many_arguments)]
 pub async fn clean_files(
     inputs: &dyn StorageCleanupInputs,
     root: &str,

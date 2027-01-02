@@ -10,7 +10,6 @@ use super::relay_proof::{
 
 pub const CLOUD_MINT_KEY_MANIFEST: &str = "cloud-mint-key-manifest";
 pub const MANIFEST_TYP: &str = "t3-relay-key-manifest+jwt";
-pub const MINT_KEY_ALGORITHMS: [&str; 1] = ["EdDSA"];
 const MAX_MANIFEST_KEYS: usize = 256;
 const SUPPORTED_KEY_ALGORITHMS: [&str; 2] = ["EdDSA", "Ed25519"];
 

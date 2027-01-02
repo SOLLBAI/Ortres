@@ -175,7 +175,7 @@ fn read_token_rates(
             standard.and_then(|standard| {
                 let standard_read = standard.cache_read_cost_per_token?;
                 (standard.input_cost_per_token > 0.0)
-                    .then(|| (standard_read / standard.input_cost_per_token) * input)
+                    .then_some((standard_read / standard.input_cost_per_token) * input)
             })
         });
     let cache_creation_1h_cost_per_token = cache_rate(

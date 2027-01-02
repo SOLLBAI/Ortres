@@ -800,8 +800,7 @@ fn is_grep_filter_word(word: &str) -> bool {
     if word.starts_with('\\') {
         return false;
     }
-    if word.starts_with('*') {
-        let rest = &word[1..];
+    if let Some(rest) = word.strip_prefix('*') {
         let extension = rest.starts_with('.')
             && rest[1..]
                 .chars()

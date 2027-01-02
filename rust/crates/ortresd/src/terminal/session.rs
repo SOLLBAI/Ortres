@@ -512,10 +512,6 @@ impl Viewers {
 
     /// `acceptsQueryReply`: the first attached viewer to answer a terminal query keeps answering
     /// until it detaches or falls behind. A reply from another shifts ownership to it.
-    pub fn accepts_reply(&mut self, key: &str, viewer: Option<&str>) -> bool {
-        self.accepts_reply_while(key, viewer, |_| false)
-    }
-
     pub fn accepts_reply_while(
         &mut self,
         key: &str,

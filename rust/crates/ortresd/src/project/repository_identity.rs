@@ -497,10 +497,7 @@ impl RepositoryIdentityResolver {
             .get(&cache_key, async {
                 let identity = self
                     .resolve_repository_identity_from_cache_key(&cache_key, &identity_failed)
-                    .await;
-                let Some(identity) = identity else {
-                    return None;
-                };
+                    .await?;
                 match &self.refine {
                     Some(refine) => Some(refine(identity.clone()).await.unwrap_or(identity)),
                     None => Some(identity),
