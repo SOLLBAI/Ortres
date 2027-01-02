@@ -1123,7 +1123,6 @@ async fn replayed_tools_follow_the_live_rules() {
         "state": {
             "status": "error",
             "input": { "path": "notes.txt" },
-            "content": [],
             "metadata": {},
             "error": { "type": "aborted", "message": "The tool was cancelled." },
         },
