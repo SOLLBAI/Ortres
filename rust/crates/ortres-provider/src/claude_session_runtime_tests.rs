@@ -1155,6 +1155,73 @@ fn a_permission_request_without_a_turn_waits_for_a_continuation_and_shows_its_ca
 }
 
 #[test]
+fn an_elicitation_without_a_turn_waits_for_a_continuation_and_shows_its_card() {
+    let mut runtime = started_with_approvals();
+    runtime.handle_message(&result_frame("r-1", &[], 1));
+    assert_eq!(runtime.active_provider_turn_id(), None);
+    runtime.take_events();
+    let request = json!({
+        "mcp_server_name": "docs",
+        "display_name": "Docs",
+        "message": "Choose a folder"
+    });
+    let acceptance = json!({ "action": "accept", "content": { "folder": "src" } });
+    assert_eq!(
+        runtime
+            .handle_elicitation("elicitation-1", &request, Some(acceptance.clone()))
+            .unwrap(),
+        ClaudeToolPermissionOutcome::AwaitingTurn
+    );
+    assert!(
+        runtime.take_events().is_empty(),
+        "no card is shown before the continuation turn"
+    );
+    assert!(runtime.pending_runtime_request_ids().is_empty());
+    let requests = runtime.take_continuation_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].thread_id, "thread:1");
+    assert_eq!(requests[0].native_thread_id, "native-1");
+
+    let mut input = turn_input(2);
+    input["providerThread"]["providerSessionId"] = json!("provider-session:1");
+    input["message"] = json!({
+        "text": "Background task completed.", "attachments": [],
+        "createdBy": "agent", "creationSource": "provider"
+    });
+    runtime
+        .start_turn(ClaudeTurnStart {
+            input,
+            prompt: ClaudePromptReservation::plain_text(""),
+            session_title_renamed: None,
+            query_policy: ClaudeTurnQueryPolicy {
+                permission_mode: "default".to_owned(),
+                install_permission_callback: true,
+            },
+            prompt_uuid: None,
+        })
+        .unwrap();
+    let events = event_values(&mut runtime);
+    let card = events
+        .iter()
+        .find(|event| event["turnItem"]["type"] == "approval_request")
+        .expect("the continuation turn shows the elicitation card");
+    assert_eq!(card["turnItem"]["runId"], "run:2");
+    assert_eq!(card["turnItem"]["requestKind"], "mcp-elicitation");
+    assert_eq!(card["turnItem"]["prompt"], "Choose a folder");
+    assert_eq!(card["turnItem"]["appName"], "Docs");
+    let ids = runtime.pending_runtime_request_ids();
+    assert_eq!(ids.len(), 1);
+    let answer = runtime
+        .respond_to_runtime_request(&json!({ "requestId": ids[0], "decision": "accept" }))
+        .unwrap();
+    let ClaudeRequestAnswer::Callback { request_id, result } = answer else {
+        panic!("an elicitation answers its callback");
+    };
+    assert_eq!(request_id, "elicitation-1");
+    assert_eq!(result, acceptance);
+}
+
+#[test]
 fn a_permission_request_without_a_turn_is_allowed_when_the_mode_allows_it() {
     let mut runtime = runtime();
     runtime.open_query("native-1", Some("acceptEdits"));

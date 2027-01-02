@@ -7,7 +7,7 @@ use ortres_shared::claude_compaction::{
 };
 use serde_json::{Map, Value, json};
 
-use super::requests::{PendingKind, RequestArtifactsInput};
+use super::requests::{ClaudeRequestAnswer, HeldElicitation, PendingKind, RequestArtifactsInput};
 use super::{
     ClaudeSessionHost, ClaudeSessionRuntime, ClaudeSessionRuntimeError,
     ClaudeToolPermissionOutcome, protocol,
@@ -70,13 +70,45 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         acceptance: Option<Value>,
     ) -> Result<ClaudeToolPermissionOutcome, ClaudeSessionRuntimeError> {
         let server_name = first_text(request, &["mcp_server_name"]).unwrap_or_default();
-        let cancelled = || ClaudeToolPermissionOutcome::Answer(json!({ "action": "cancel" }));
-        if self.active.is_none() {
-            // No card was shown, so the user made no choice. MCP reserves "decline" for an
-            // explicit no; "cancel" tells the server the request may be asked another way.
-            return Ok(cancelled());
-        }
         let message = first_text(request, &["message"]).unwrap_or_default();
+        let cancelled = || ClaudeToolPermissionOutcome::Answer(json!({ "action": "cancel" }));
+        let grant_key = format!("{server_name}\0{message}");
+        if let Some(acceptance) = acceptance.as_ref()
+            && self.elicitation_grants.contains(&grant_key)
+        {
+            return Ok(ClaudeToolPermissionOutcome::Answer(acceptance.clone()));
+        }
+        if self.active.is_none() {
+            let form = (request["mode"] == "form")
+                .then(|| {
+                    request
+                        .get("requested_schema")
+                        .filter(|schema| !schema.is_null())
+                })
+                .flatten()
+                .and_then(|schema| parse_elicitation_form(schema, message, false))
+                .filter(|form| !form.questions.is_empty());
+            if acceptance.is_none() && form.is_none() {
+                return Ok(cancelled());
+            }
+            let Some(native_thread_id) = self
+                .query
+                .as_ref()
+                .map(|query| query.native_thread_id.clone())
+            else {
+                return Ok(cancelled());
+            };
+            if !self.offer_wake_continuation(&native_thread_id) {
+                return Ok(cancelled());
+            }
+            self.held_elicitations.push(HeldElicitation {
+                native_thread_id,
+                cli_request_id: cli_request_id.to_owned(),
+                request: request.clone(),
+                acceptance,
+            });
+            return Ok(ClaudeToolPermissionOutcome::AwaitingTurn);
+        }
         if acceptance.is_none() {
             let form = (request["mode"] == "form")
                 .then(|| {
@@ -123,10 +155,6 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         let Some(acceptance) = acceptance else {
             return Ok(cancelled());
         };
-        let grant_key = format!("{server_name}\0{message}");
-        if self.elicitation_grants.contains(&grant_key) {
-            return Ok(ClaudeToolPermissionOutcome::Answer(acceptance));
-        }
         if self.holds_frames_for_echo() {
             // The CLI waits on this answer and echoes no prompt meanwhile.
             self.release_held_root_frames();
@@ -159,6 +187,45 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         );
         self.active = Some(context);
         opened
+    }
+
+    /// Shows the cards of elicitations that arrived while no turn was open in the turn that just
+    /// opened, or answers them at once when their grant already allows them.
+    pub(super) fn process_held_elicitations(&mut self, native_thread_id: &str) {
+        let mut held = Vec::new();
+        let mut kept = Vec::new();
+        for entry in self.held_elicitations.drain(..) {
+            if entry.native_thread_id == native_thread_id {
+                held.push(entry);
+            } else {
+                kept.push(entry);
+            }
+        }
+        self.held_elicitations = kept;
+        for entry in held {
+            match self.handle_elicitation(
+                &entry.cli_request_id,
+                &entry.request,
+                entry.acceptance.clone(),
+            ) {
+                Ok(ClaudeToolPermissionOutcome::Answer(result)) => {
+                    self.deferred_answers.push(ClaudeRequestAnswer::Callback {
+                        request_id: entry.cli_request_id,
+                        result,
+                    });
+                }
+                Ok(
+                    ClaudeToolPermissionOutcome::Pending { .. }
+                    | ClaudeToolPermissionOutcome::AwaitingTurn,
+                ) => {}
+                Err(_) => {
+                    self.deferred_answers.push(ClaudeRequestAnswer::Callback {
+                        request_id: entry.cli_request_id,
+                        result: json!({ "action": "cancel" }),
+                    });
+                }
+            }
+        }
     }
 
     /// `onUserDialog` for a `resume_return` dialog that idle compaction does not answer.

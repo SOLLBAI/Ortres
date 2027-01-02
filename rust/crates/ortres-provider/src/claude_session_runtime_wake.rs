@@ -812,7 +812,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             None => self.wakes.absorbed.remove(native_thread_id),
         };
         if drained.is_empty() {
-            if !resume && !self.has_held_permissions(native_thread_id) {
+            if !resume && !self.has_held_requests(native_thread_id) {
                 let completed_at = self.now();
                 self.finalize_active_turn(RuntimeTurnState::Completed, completed_at, None, None);
             }

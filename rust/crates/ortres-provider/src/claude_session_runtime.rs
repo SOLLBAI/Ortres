@@ -549,6 +549,8 @@ pub struct ClaudeSessionRuntime<H: ClaudeSessionHost> {
     pending_requests: Vec<requests::PendingRuntimeRequest>,
     /// Permission requests waiting for a turn to open before they can show their card.
     held_permissions: Vec<requests::HeldPermissionRequest>,
+    /// MCP elicitations waiting for a turn to open before they can show their card.
+    held_elicitations: Vec<requests::HeldElicitation>,
     /// Answers for held requests that resolved at once when their turn opened.
     deferred_answers: Vec<requests::ClaudeRequestAnswer>,
     /// `mcpElicitationSessionGrants`.
@@ -616,6 +618,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
             requested_turns: HashSet::new(),
             pending_requests: Vec::new(),
             held_permissions: Vec::new(),
+            held_elicitations: Vec::new(),
             deferred_answers: Vec::new(),
             elicitation_grants: HashSet::new(),
             latest_plan_by_kind: HashMap::new(),
@@ -1003,6 +1006,7 @@ impl<H: ClaudeSessionHost> ClaudeSessionRuntime<H> {
         }
         // A permission request that arrived while no turn was open shows in the turn that opened now.
         self.process_held_permissions(&native_thread_id);
+        self.process_held_elicitations(&native_thread_id);
         if continuation {
             // No prompt is offered; the reservation's scope still persists the budget.
             self.persist_attachment_budget(&native_thread_id);
