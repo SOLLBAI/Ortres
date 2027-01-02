@@ -238,6 +238,62 @@ async fn opens_the_booted_device_and_binds_the_command_to_it() {
 }
 
 #[tokio::test]
+async fn open_picks_a_booted_device_no_other_thread_uses_and_honours_an_explicit_one() {
+    let mut devices = opening();
+    let mut table = state();
+    table["devices"] = json!([
+        device("local", "busy", "ios", true),
+        device("local", "free", "ios", true),
+    ]);
+    table["sessions"] = json!([
+        { "threadId": "other", "hostId": "local", "deviceId": "busy" },
+    ]);
+    let listed = table.clone();
+    devices.answers.insert("state", Ok(table));
+    devices.answers.insert("list", Ok(listed));
+    devices.answers.insert(
+        "open",
+        Ok(json!({ "threadId": THREAD, "hostId": "local", "deviceId": "free" })),
+    );
+    devices.answers.insert(
+        "agentTarget",
+        Ok(json!({ "agentDeviceId": "free", "session": "s-1", "args": [] })),
+    );
+    success(devices.call_tool(Tool::Open, json!({})).await);
+    assert_eq!(devices.sent("open")["input"]["deviceId"], "free");
+
+    let mut explicit = opening();
+    let mut table = state();
+    table["devices"] = json!([
+        device("local", "busy", "ios", true),
+        device("local", "free", "ios", true),
+    ]);
+    table["sessions"] = json!([
+        { "threadId": "other", "hostId": "local", "deviceId": "busy" },
+    ]);
+    let listed = table.clone();
+    explicit.answers.insert("state", Ok(table));
+    explicit.answers.insert("list", Ok(listed));
+    explicit
+        .answers
+        .insert("locateDevice", Ok(device("local", "busy", "ios", true)));
+    explicit.answers.insert(
+        "open",
+        Ok(json!({ "threadId": THREAD, "hostId": "local", "deviceId": "busy" })),
+    );
+    explicit.answers.insert(
+        "agentTarget",
+        Ok(json!({ "agentDeviceId": "busy", "session": "s-1", "args": [] })),
+    );
+    success(
+        explicit
+            .call_tool(Tool::Open, json!({ "deviceId": "busy" }))
+            .await,
+    );
+    assert_eq!(explicit.sent("open")["input"]["deviceId"], "busy");
+}
+
+#[tokio::test]
 async fn open_names_why_there_is_no_device() {
     let open = async |devices: &Fake, arguments: Value| {
         message(devices.call_tool(Tool::Open, arguments).await)
