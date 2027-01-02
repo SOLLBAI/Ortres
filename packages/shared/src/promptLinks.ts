@@ -4,12 +4,25 @@ import { parseUrl } from "./url.ts";
 export const PROMPT_LINK_MAX_PROMPT_LENGTH = 8_000;
 
 export interface PromptLinkRepository {
-  readonly owner: string;
-  readonly name: string;
+  /** Lower case, as repository keys spell it. */
+  readonly host: string;
+  /** The repository's path below the host, as written in the link. */
+  readonly path: string;
+  /** The repository's browser URL, which also clones it. */
+  readonly url: string;
 }
 
-export interface PromptLinkPullRequest extends PromptLinkRepository {
+export interface PromptLinkPullRequest {
+  readonly repository: PromptLinkRepository;
   readonly number: number;
+  readonly url: string;
+}
+
+/** How a link names its repository to the person opening it: the host too, unless GitHub. */
+export function promptLinkRepositoryName(repository: PromptLinkRepository): string {
+  return repository.host === "github.com"
+    ? repository.path
+    : `${repository.host}/${repository.path}`;
 }
 
 export interface LinkedPrompt {
@@ -67,39 +80,101 @@ export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
   return { text: text.trim(), hiddenCharacters };
 }
 
+const SHORT_FORM_HOST = "github.com";
 const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
+const SEGMENT = /^[^/?#\s]+$/;
 
-function repositoryOf(owner: string, name: string): PromptLinkRepository | null {
+function shortFormRepository(owner: string, name: string): PromptLinkRepository | null {
   const trimmedName = name.replace(/\.git$/i, "");
   if (!OWNER.test(owner) || !NAME.test(trimmedName) || /^\.+$/.test(trimmedName)) return null;
-  return { owner, name: trimmedName };
+  return {
+    host: SHORT_FORM_HOST,
+    path: `${owner}/${trimmedName}`,
+    url: `https://${SHORT_FORM_HOST}/${owner}/${trimmedName}`,
+  };
+}
+
+function repositoryOf(host: string, path: string): PromptLinkRepository | null {
+  const cleanHost = host.toLowerCase().replace(/^www\./, "");
+  const segments = path.replace(/^\/+|\/+$/g, "").split("/");
+  if (
+    segments.length < 2 ||
+    segments.some((segment) => !SEGMENT.test(segment) || /^\.+$/.test(segment))
+  ) {
+    return null;
+  }
+  const clean = [...segments];
+  clean[clean.length - 1] = clean[clean.length - 1]!.replace(/\.git$/i, "");
+  if (
+    cleanHost === "dev.azure.com" &&
+    !(clean.length >= 4 && clean[clean.length - 3] === "_git")
+  ) {
+    return null;
+  }
+  const repositoryPath = clean.join("/");
+  return {
+    host: cleanHost,
+    path: repositoryPath,
+    url: `https://${cleanHost}/${repositoryPath}`,
+  };
 }
 
 export function parsePromptLinkRepository(value: string): PromptLinkRepository | null {
   const trimmed = value.trim();
-  const url = /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)\/?$/i.exec(trimmed);
   const short = /^([^/\s]+)\/([^/\s]+)$/.exec(trimmed);
-  const match = url ?? short;
-  return match?.[1] && match[2] ? repositoryOf(match[1], match[2]) : null;
+  if (short?.[1] && short[2]) return shortFormRepository(short[1], short[2]);
+  const url = parseUrl(trimmed);
+  if (!url || !/^https?:$/.test(url.protocol) || !url.hostname) return null;
+  return repositoryOf(url.hostname, url.pathname);
 }
 
 function parsePromptLinkPullRequest(value: string): PromptLinkPullRequest | null {
   const trimmed = value.trim();
-  const match =
-    /^https?:\/\/(?:www\.)?github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(
-      trimmed,
-    ) ?? /^([^/\s#]+)\/([^/\s#]+)(?:\/|#)(\d+)$/.exec(trimmed);
-  if (!match?.[1] || !match[2] || !match[3]) return null;
-  const repository = repositoryOf(match[1], match[2]);
-  const number = Number(match[3]);
-  return repository && Number.isSafeInteger(number) && number > 0
-    ? { ...repository, number }
-    : null;
+  const short = /^([^/\s#:]+)\/([^/\s#]+)(?:\/|#)(\d+)$/.exec(trimmed);
+  if (short?.[1] && short[2] && short[3]) {
+    const repository = shortFormRepository(short[1], short[2]);
+    const number = Number(short[3]);
+    if (repository && Number.isSafeInteger(number) && number > 0) {
+      return { repository, number, url: `${repository.url}/pull/${number}` };
+    }
+    return null;
+  }
+  const url = parseUrl(trimmed);
+  if (!url || !/^https?:$/.test(url.protocol) || !url.hostname) return null;
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  const path = url.pathname.replace(/^\/+|\/+$/g, "");
+  const patterns: Array<{ pattern: RegExp; repository: (match: RegExpExecArray) => string }> = [
+    { pattern: /^(.*?)\/-/merge_requests\/(\d+)(?:\/.*)?$/i, repository: (m) => m[1]! },
+    { pattern: /^(.*?)\/pull-requests\/(\d+)(?:\/.*)?$/i, repository: (m) => m[1]! },
+    { pattern: /^(.*?)\/pull\/(\d+)(?:\/.*)?$/i, repository: (m) => m[1]! },
+    { pattern: /^(.+?_git\/[^/]+)\/pullrequest\/(\d+)(?:\/.*)?$/i, repository: (m) => m[1]! },
+  ];
+  for (const { pattern, repository: repositoryPath } of patterns) {
+    const match = pattern.exec(path);
+    if (!match?.[1] || !match[2]) continue;
+    const number = Number(match[2]);
+    if (!Number.isSafeInteger(number) || number <= 0) return null;
+    const repository = repositoryOf(host, repositoryPath(match));
+    if (repository === null) return null;
+    return {
+      repository,
+      number,
+      url:
+        host === "github.com"
+          ? `${repository.url}/pull/${number}`
+          : host === "bitbucket.org"
+            ? `${repository.url}/pull-requests/${number}`
+            : host === "dev.azure.com"
+              ? `${repository.url}/pullrequest/${number}`
+              : `${repository.url}/-/merge_requests/${number}`,
+    };
+  }
+  return null;
 }
 
 export function promptLinkPullRequestUrl(pullRequest: PromptLinkPullRequest): string {
-  return `https://github.com/${pullRequest.owner}/${pullRequest.name}/pull/${pullRequest.number}`;
+  return pullRequest.url;
 }
 
 export type PromptLinkError =
@@ -199,7 +274,8 @@ export function buildNewThreadLink(input: {
   const url = new URL("/new", input.origin ?? DEFAULT_HOSTED_APP_URL);
   url.searchParams.set("prompt", input.prompt);
   if (input.repository) {
-    url.searchParams.set("repo", `${input.repository.owner}/${input.repository.name}`);
+    const { host, path, url: repositoryUrl } = input.repository;
+    url.searchParams.set("repo", host === SHORT_FORM_HOST ? path : repositoryUrl);
   }
   if (input.provider) url.searchParams.set("provider", input.provider);
   if (input.provider && input.model) url.searchParams.set("model", input.model);

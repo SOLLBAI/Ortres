@@ -91,7 +91,7 @@ export function latestThreadEnvironmentIds<Id extends string>(
 }
 
 export const promptLinkRepositoryName = (repository: PromptLinkRepository) =>
-  `${repository.owner}/${repository.name}`;
+  repository.host === "github.com" ? repository.path : `${repository.host}/${repository.path}`;
 
 /**
  * Advances a parsed link at each navigation state; `resolve` is the link to apply. The first
