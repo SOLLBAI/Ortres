@@ -721,6 +721,54 @@ where
             detail,
         )));
     }
+    // Git reports the prefix from its physical cwd, so aliases and 8.3 names need no comparison.
+    let mut prefix_run = stable(GitRun::new(
+        "GitVcsDriver.createWorktree.checkRoot",
+        cwd,
+        vec!["rev-parse".to_string(), "--show-prefix".to_string()],
+    ));
+    prefix_run.timeout = Some(Duration::from_secs(5));
+    let prefix = execute_git(git, &prefix_run).await?;
+    // A tracked subfolder is a monorepo package; an untracked one only sits inside the repository.
+    if !prefix.stdout.trim().is_empty() {
+        let mut tracked_run = stable(GitRun::new(
+            "GitVcsDriver.createWorktree.checkTracked",
+            cwd,
+            vec![
+                "rev-parse".to_string(),
+                "--verify".to_string(),
+                "--quiet".to_string(),
+                "HEAD:./".to_string(),
+            ],
+        ));
+        tracked_run.timeout = Some(Duration::from_secs(5));
+        tracked_run.allow_non_zero_exit = true;
+        let tracked = execute_git(git, &tracked_run).await?;
+        if tracked.exit_code != Some(0) {
+            let mut root_run = stable(GitRun::new(
+                "GitVcsDriver.createWorktree.findRoot",
+                cwd,
+                vec!["rev-parse".to_string(), "--show-toplevel".to_string()],
+            ));
+            root_run.timeout = Some(Duration::from_secs(5));
+            root_run.allow_non_zero_exit = true;
+            let repository_root = execute_git(git, &root_run)
+                .await
+                .ok()
+                .filter(|result| result.exit_code == Some(0))
+                .map(|result| result.stdout.trim().to_owned())
+                .filter(|root| !root.is_empty())
+                .unwrap_or_else(|| "an ancestor folder".to_owned());
+            return Err(GitFailure::Error(plain_error(
+                CREATE_OPERATION,
+                ADD_COMMAND,
+                cwd,
+                &format!(
+                    "Cannot create a worktree from \"{cwd}\" because it is not tracked by the Git repository at \"{repository_root}\" that contains it. Add the repository root as a project to create a worktree of that repository, or run git init in the project folder to give it its own repository."
+                ),
+            )));
+        }
+    }
     if !is_plain_root(cwd) {
         return Err(GitFailure::HandBack);
     }
@@ -2173,6 +2221,48 @@ mod tests {
             created,
             json!({"worktree": {"path": other, "refName": "other"}})
         );
+    }
+
+    #[tokio::test]
+    async fn refuses_worktrees_from_folders_the_repository_does_not_track() {
+        let f = fixture();
+        let nested = join(&f.repo, "nested");
+        std::fs::create_dir(&nested).expect("nested dir");
+        std::fs::write(join(&nested, "b.txt"), "b\n").expect("b.txt");
+        let target = join(&f.root, "cold");
+
+        let failure = create_worktree(
+            "git",
+            input(&nested, "main", Some("feature/cold"), Some(&target)),
+            options(&f.root),
+        )
+        .await
+        .expect_err("untracked folder refused");
+        let value = error_value(failure);
+        assert_eq!(value["operation"], "GitVcsDriver.createWorktree");
+        assert_eq!(value["command"], "git worktree add");
+        assert_eq!(value["cwd"], nested);
+        let detail = value["detail"].as_str().expect("detail");
+        assert!(detail.contains(&nested), "{detail}");
+        assert!(detail.contains(&f.repo), "{detail}");
+        assert!(!exists(&target));
+        assert!(!branch_exists(&f.repo, "feature/cold"));
+
+        let package = join(&f.repo, "packages/pkg");
+        std::fs::create_dir_all(&package).expect("package dir");
+        std::fs::write(join(&package, "p.txt"), "p\n").expect("p.txt");
+        run(&f.repo, &["add", "."]);
+        run(&f.repo, &["commit", "-q", "-m", "package"]);
+        let tracked_target = join(&f.root, "tracked");
+        create_worktree(
+            "git",
+            input(&package, "main", Some("feature/pkg"), Some(&tracked_target)),
+            options(&f.root),
+        )
+        .await
+        .expect("tracked subfolder creates a worktree");
+        assert!(exists(&join(&tracked_target, "p.txt")));
+        assert!(branch_exists(&f.repo, "feature/pkg"));
     }
 
     #[tokio::test]
