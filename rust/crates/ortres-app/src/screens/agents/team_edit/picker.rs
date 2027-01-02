@@ -297,11 +297,6 @@ impl MemberPicker {
         };
         let height = self.row_height() * shown.len().min(most) as f32;
         let search = self.search.field("pick-search", s::SEARCH_AGENTS);
-        let search = if self.existing_only {
-            search
-        } else {
-            search.font_size(super::FORM_FONT_SIZE)
-        };
         let rows = uniform_list(
             "agents-to-pick",
             shown.len(),
@@ -381,9 +376,7 @@ impl MemberPicker {
             .child(field(
                 f::NAME,
                 None,
-                self.name
-                    .field("pick-name", f::NAME)
-                    .font_size(super::FORM_FONT_SIZE),
+                self.name.field("pick-name", f::NAME),
                 theme,
             ))
             .child(columns(

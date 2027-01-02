@@ -35,8 +35,6 @@ use crate::shell::Shell;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
 
-const FORM_FONT_SIZE: Rems = rems(0.8125);
-
 pub const SCREEN_ID: &str = "A7";
 pub const IMPLEMENTED: bool = true;
 
@@ -84,7 +82,7 @@ impl CreateTeam {
         name.focus(window, cx);
         let logo = cx.new(|_| {
             let mut picker = AvatarPicker::new();
-            picker.look(Look::Team);
+            picker.look(Look::TeamLarge);
             picker
         });
         cx.subscribe(&logo, |this, _, AvatarPicked(picture), cx| {
@@ -273,7 +271,7 @@ impl CreateTeam {
             "team-color",
             s::TEAM_COLOR,
             self.color,
-            true,
+            false,
             theme,
             move |color, _, cx| {
                 let _ = this.update(cx, |this, cx| {
@@ -282,14 +280,11 @@ impl CreateTeam {
                 });
             },
         );
-        let name = self
-            .name
-            .field("team-name", s::TEAM_NAME)
-            .font_size(FORM_FONT_SIZE);
+        let name = self.name.field("team-name", s::TEAM_NAME);
         div()
             .flex()
             .items_center()
-            .gap_3()
+            .gap_5()
             .child(self.logo.clone())
             .child(
                 div()
@@ -298,7 +293,7 @@ impl CreateTeam {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap_3()
                     .child(name)
                     .children(taken.map(|words| problem(words, theme)))
                     .child(colors),
@@ -562,12 +557,11 @@ impl CreateTeam {
         let failed = self.error.is_some();
         let blocked = wrong.is_some() || manager.is_none() || !self.workspace.read(cx).can_edit();
         frame::footer(theme)
-            .h_12()
             .child(
                 Button::new("team-cancel")
                     .label(s::CANCEL)
                     .variant(ButtonVariant::GhostMuted)
-                    .size(ButtonSize::Xs)
+                    .size(ButtonSize::Sm)
                     .on_click(|_, _, cx| crate::shell::close_modal(cx)),
             )
             .child(
@@ -582,7 +576,7 @@ impl CreateTeam {
                 Button::new("team-create")
                     .label(s::CREATE)
                     .icon(IconName::Check)
-                    .size(ButtonSize::Xs)
+                    .size(ButtonSize::Sm)
                     .disabled(blocked)
                     .on_click(cx.listener(|this, _, _, cx| this.create(cx))),
             )
@@ -607,8 +601,7 @@ impl Render for CreateTeam {
             Some(s::TITLE_HINT.into()),
             Some(close.into_any_element()),
             &theme,
-        )
-        .h(px(44.));
+        );
         if let Some(state) = kit::without_workspace(&self.workspace, &theme, cx) {
             let content = div()
                 .child(header)
@@ -642,7 +635,7 @@ impl Render for CreateTeam {
         let body = div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_5()
             .child(self.identity(wrong, &theme, cx))
             .child(members)
             .child(self.advanced(&theme, cx));
@@ -655,7 +648,7 @@ impl Render for CreateTeam {
                 if frame::is_narrow(window) {
                     px(16.)
                 } else {
-                    px(20.)
+                    px(24.)
                 },
                 px(744.),
             ))
