@@ -116,7 +116,10 @@ fn copy_user_config_file(
     target: &str,
 ) -> std::io::Result<()> {
     let current = read_optional(link);
-    if current.is_some() && current.as_deref() != copies.get(key).and_then(Value::as_str) {
+    if let Some(current) = current.as_deref()
+        && !current.is_empty()
+        && Some(current) != copies.get(key).and_then(Value::as_str)
+    {
         copies.shift_remove(key);
         return Ok(());
     }
@@ -155,6 +158,11 @@ fn link_antigravity_user_config(profile_directory: &str, user_home: &str, platfo
             .zip(antigravity_user_skill_directories(&user_gemini))
             .map(|(link, target)| (link, target, directory_type))
             .collect();
+    links.push((
+        join(profile_directory, &["config", "rules"]),
+        join(&user_gemini, &["config", "rules"]),
+        directory_type,
+    ));
     // File symlinks need elevation or Developer Mode on Windows, so config files are copied there.
     if !windows {
         links.extend(ANTIGRAVITY_USER_CONFIG_FILES.iter().map(|segments| {
@@ -186,9 +194,16 @@ fn link_user_config(link: &str, target: &str, link_type: LinkType) -> std::io::R
         Ok(value) if resolve(&dirname(link).join(&value)) == target => return Ok(()),
         Ok(_) => remove_link(link)?,
         Err(error) if error.kind() == ErrorKind::NotFound => {}
-        // An empty folder is the harness's placeholder from a launch without the link. rmdir
-        // refuses a non-empty folder, so content added meanwhile is never deleted.
-        Err(error) => std::fs::remove_dir(link).map_err(|_| error)?,
+        // An empty folder or file is the harness's placeholder from a launch without the link
+        // (the CLI writes a 0-byte mcp_config.json). rmdir refuses a non-empty folder.
+        Err(error) => {
+            let metadata = std::fs::symlink_metadata(link).map_err(|_| error)?;
+            if metadata.file_type().is_file() && metadata.len() == 0 {
+                std::fs::remove_file(link)?;
+            } else {
+                std::fs::remove_dir(link).map_err(|_| error)?;
+            }
+        }
     }
     std::fs::create_dir_all(dirname(link))?;
     create_link(link, target, link_type).map_err(|cause| {
@@ -1559,6 +1574,16 @@ mod tests {
         let fixture = Fixture::new();
         fixture.write(&["home", ".gemini", "AGENTS.md"], "global agents rule");
         fixture.write(&["home", ".gemini", "GEMINI.md"], "global gemini rule");
+        fixture.write(&["home", ".gemini", "config", "AGENTS.md"], "config agents");
+        fixture.write(&["home", ".gemini", "config", "GEMINI.md"], "config gemini");
+        fixture.write(
+            &["home", ".gemini", "config", "rules", "custom.md"],
+            "global custom rule",
+        );
+        fixture.write(
+            &["home", ".gemini", "config", "mcp_config.json"],
+            r#"{"mcpServers":{}}"#,
+        );
         fixture.write(
             &["home", ".gemini", "config", "skills.json"],
             r#"{"entries":[{"path":"/tmp/shared-skills"}]}"#,
@@ -1570,6 +1595,10 @@ mod tests {
                 PathBuf::from(join(&fixture.path(&["home", ".gemini"]), segments))
             );
         }
+        assert_eq!(
+            std::fs::read_link(fixture.path(&["profile", "config", "rules"])).unwrap(),
+            PathBuf::from(fixture.path(&["home", ".gemini", "config", "rules"]))
+        );
 
         for segments in [
             &["home", ".gemini", "AGENTS.md"][..],
@@ -1578,11 +1607,13 @@ mod tests {
         ] {
             std::fs::remove_file(fixture.path(segments)).unwrap();
         }
+        std::fs::remove_dir_all(fixture.path(&["home", ".gemini", "config", "rules"])).unwrap();
         fixture.write(&["profile", "GEMINI.md"], "profile's own rule");
         fixture.prepare().await;
         for segments in [
             &["profile", "AGENTS.md"][..],
             &["profile", "config", "skills.json"],
+            &["profile", "config", "rules"],
         ] {
             assert!(std::fs::symlink_metadata(fixture.path(segments)).is_err());
         }
@@ -1590,6 +1621,66 @@ mod tests {
             fixture.read(&["profile", "GEMINI.md"]).as_deref(),
             Some("profile's own rule")
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn links_the_users_mcp_config_over_the_cli_placeholder_only() {
+        let fixture = Fixture::new();
+        let user_mcp = fixture.path(&["home", ".gemini", "config", "mcp_config.json"]);
+        let profile_mcp = fixture.path(&["profile", "config", "mcp_config.json"]);
+        fixture.write(
+            &["home", ".gemini", "config", "mcp_config.json"],
+            r#"{"mcpServers":{"hub":{"serverUrl":"x"}}}"#,
+        );
+        fixture.write(&["profile", "config", "mcp_config.json"], "");
+
+        fixture.prepare().await;
+        assert_eq!(
+            std::fs::read_link(&profile_mcp).unwrap(),
+            PathBuf::from(&user_mcp)
+        );
+
+        std::fs::remove_file(&profile_mcp).unwrap();
+        fixture.write(
+            &["profile", "config", "mcp_config.json"],
+            r#"{"mcpServers":{"own":{"command":"x"}}}"#,
+        );
+        fixture.prepare().await;
+        assert_eq!(
+            fixture
+                .read(&["profile", "config", "mcp_config.json"])
+                .as_deref(),
+            Some(r#"{"mcpServers":{"own":{"command":"x"}}}"#)
+        );
+    }
+
+    #[tokio::test]
+    async fn copies_the_users_mcp_config_on_windows_and_keeps_the_session_entry_isolated() {
+        let fixture = Fixture::new();
+        let prepare = async || {
+            let input = PrepareAntigravityProfileInput {
+                platform: Some("win32".to_owned()),
+                ..fixture.input()
+            };
+            prepare_antigravity_profile(input, &services(&[]).0)
+                .await
+                .unwrap();
+        };
+        let user_mcp = ["home", ".gemini", "config", "mcp_config.json"];
+        let profile_mcp = ["profile", "config", "mcp_config.json"];
+        let user_text = r#"{"mcpServers":{"hub":{"serverUrl":"x"}}}"#;
+        let session_text = r#"{"mcpServers":{"hub":{"serverUrl":"x"},"t3-code":{"command":"y"}}}"#;
+        fixture.write(&user_mcp, user_text);
+        fixture.write(&profile_mcp, "");
+
+        prepare().await;
+        assert_eq!(fixture.read(&profile_mcp).as_deref(), Some(user_text));
+
+        fixture.write(&profile_mcp, session_text);
+        prepare().await;
+        assert_eq!(fixture.read(&profile_mcp).as_deref(), Some(session_text));
+        assert_eq!(fixture.read(&user_mcp).as_deref(), Some(user_text));
     }
 
     #[tokio::test]
