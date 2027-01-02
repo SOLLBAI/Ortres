@@ -21,6 +21,7 @@ pub enum Item {
     Branch,
     GitActions,
     Changes,
+    AgentTasks,
     Servers,
     Automations,
     Lineage,
@@ -30,13 +31,14 @@ pub enum Item {
 }
 
 /// Each part with its name in the preferences, which never changes, and its words.
-pub const ITEMS: [(Item, &str, &str); 12] = [
+pub const ITEMS: [(Item, &str, &str); 13] = [
     (Item::Environment, "environment", "Environment and worktree"),
     (Item::OpenIn, "openIn", "Open in editor"),
     (Item::Scripts, "scripts", "Project scripts"),
     (Item::Branch, "branch", "Branch and pull request"),
     (Item::GitActions, "gitActions", "Git actions"),
     (Item::Changes, "changes", "Changes"),
+    (Item::AgentTasks, "agentTasks", "Agent tasks"),
     (Item::Servers, "servers", "Servers"),
     (Item::Automations, "automations", "Automations"),
     (Item::Lineage, "lineage", "Lineage"),

@@ -36,7 +36,61 @@ fn only_what_differs_from_the_default_is_stored() {
     assert_eq!(with_item(Item::Branch, "branch", true, &held), json!({}));
     let old_switch = json!({ "threadDetailsUsageEnabled": true });
     assert!(is_shown(Item::Usage, &old_switch) && !is_default(&old_switch));
-    assert_eq!(ITEMS.len(), 12);
+    assert_eq!(ITEMS.len(), 13);
+}
+
+#[test]
+fn agent_tasks_follow_the_current_turns_list_and_hide_when_there_is_none() {
+    use super::{TaskStep, latest_task_steps};
+
+    let state = crate::screens::thread::timeline::recorded::state(&json!({
+        "thread": { "id": "thread-1", "latestRunId": "r2" },
+        "runs": [{ "id": "r1", "ordinal": 1 }, { "id": "r2", "ordinal": 2 }],
+        "items": [
+            { "id": "old", "type": "todo_list", "threadId": "thread-1", "runId": "r1",
+              "steps": [{ "status": "completed", "text": "Old step" }] },
+            { "id": "now", "type": "todo_list", "threadId": "thread-1", "runId": "r2",
+              "steps": [
+                { "status": "completed", "text": "Read the plan" },
+                { "status": "running", "text": "Edit the file" }
+              ] }
+        ]
+    }));
+    let projection = state.projection.as_ref().unwrap();
+    assert_eq!(
+        latest_task_steps(projection).unwrap(),
+        [
+            TaskStep {
+                status: "completed".to_owned(),
+                text: "Read the plan".to_owned(),
+            },
+            TaskStep {
+                status: "running".to_owned(),
+                text: "Edit the file".to_owned(),
+            },
+        ]
+    );
+
+    let updated = crate::screens::thread::timeline::recorded::state(&json!({
+        "thread": { "id": "thread-1", "latestRunId": "r2" },
+        "runs": [{ "id": "r2", "ordinal": 2 }],
+        "items": [{ "id": "now", "type": "todo_list", "threadId": "thread-1", "runId": "r2",
+                    "steps": [{ "status": "completed", "text": "Edit the file" }] }]
+    }));
+    assert_eq!(
+        latest_task_steps(updated.projection.as_ref().unwrap()).unwrap(),
+        [TaskStep {
+            status: "completed".to_owned(),
+            text: "Edit the file".to_owned(),
+        }]
+    );
+
+    let empty = crate::screens::thread::timeline::recorded::state(&json!({
+        "thread": { "id": "thread-1", "latestRunId": "r2" },
+        "runs": [{ "id": "r2", "ordinal": 2 }],
+        "items": [{ "id": "m", "type": "message", "threadId": "thread-1", "text": "hi" }]
+    }));
+    assert_eq!(latest_task_steps(empty.projection.as_ref().unwrap()), None);
 }
 
 #[test]
