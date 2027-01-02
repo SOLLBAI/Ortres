@@ -244,7 +244,11 @@ pub fn parse_claude_background_task_entry(
 fn sleep_duration_len(text: &[char]) -> Option<usize> {
     let word = |c: &char| c.is_ascii_alphanumeric() || *c == '_';
     let number_len = |text: &[char]| -> Option<usize> {
-        text.first().filter(|c| c.is_ascii_digit())?;
+        match text.first()? {
+            c if c.is_ascii_digit() => {}
+            '.' if text.get(1).is_some_and(|c| c.is_ascii_digit()) => {}
+            _ => return None,
+        }
         Some(text.iter().take_while(|c| word(c) || **c == '.').count())
     };
     let words = |text: &[char]| text.iter().take_while(|c| word(c)).count();
@@ -296,21 +300,34 @@ fn after_sleep(command: &[char]) -> Option<&[char]> {
         return None;
     }
     let rest = &rest[gap..];
-    let length = match rest.first()? {
-        quote @ ('"' | '\'') => {
-            if *quote == '\'' && !rest.get(1)?.is_ascii_digit() {
-                return None;
+    let duration_len = |rest: &[char]| -> Option<usize> {
+        match rest.first()? {
+            quote @ ('"' | '\'') => {
+                if *quote == '\'' {
+                    let first = rest.get(1)?;
+                    let fraction = rest.get(2).is_some_and(|c| c.is_ascii_digit());
+                    if !(first.is_ascii_digit() || (*first == '.' && fraction)) {
+                        return None;
+                    }
+                }
+                let inner = sleep_duration_len(&rest[1..])?;
+                (rest.get(inner + 1) == Some(quote)).then_some(inner + 2)
             }
-            let inner = sleep_duration_len(&rest[1..])?;
-            if rest.get(inner + 1) != Some(quote) {
-                return None;
-            }
-            inner + 2
+            _ => sleep_duration_len(rest),
         }
-        _ => sleep_duration_len(rest)?,
     };
-    let rest = &rest[length..];
-    let rest = &rest[blank(rest)..];
+    let length = duration_len(rest)?;
+    let mut rest = &rest[length..];
+    loop {
+        let candidate = &rest[blank(rest)..];
+        match duration_len(candidate) {
+            Some(length) => rest = &candidate[length..],
+            None => {
+                rest = candidate;
+                break;
+            }
+        }
+    }
     match rest {
         [] => Some(rest),
         [';' | '\n', tail @ ..] | ['&', '&', tail @ ..] => Some(tail),
@@ -423,6 +440,23 @@ mod tests {
     fn encoded(entry: Value) -> Option<String> {
         parse_claude_background_task_entry(&entry, &monitor_tasks(), &tool_use_ids())
             .map(|task| serde_json::to_string(&task).expect("encode entry"))
+    }
+
+    #[test]
+    fn recognises_sleep_timers_with_multiple_durations_and_leading_dots() {
+        for (command, expected) in [
+            ("sleep 1m 30s && printf done", true),
+            ("sleep 0.01s 0.02s; date", true),
+            ("sleep .5; date", true),
+            ("sleep '.5m'; date", true),
+            (r#"sleep ".5m" && date"#, true),
+            ("sleep 5 && npm run dev", false),
+            ("sleep 1m 30s && npm run dev", false),
+            ("sleep .5 && npm run dev", false),
+            ("sleep .", false),
+        ] {
+            assert_eq!(is_claude_sleep_timer(command), expected, "{command}");
+        }
     }
 
     #[test]
