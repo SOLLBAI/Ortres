@@ -2124,15 +2124,33 @@ fn render_off(theme: &Theme) -> AnyElement {
 /// Applies the shell's `Theme` to GPUI Kit so the `crate::ui` controls in the
 /// title bar, rail and sidebar share the same tokens as the screens.
 pub fn open_shell_window(cx: &mut App) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
+    open_shell_window_at(cx, "/")
+}
+
+/// Opens a shell window showing `route`; a popped-out thread opens its side panel.
+pub fn open_shell_window_at(
+    cx: &mut App,
+    route: &str,
+) -> Task<Result<(AnyWindowHandle, Entity<Shell>)>> {
     let theme = themes::Library::read(cx).theme().with_installed_fonts(cx);
     let options = window::options(cx);
+    let route = route.to_owned();
+    if let Some(route::ThreadRouteTarget::Server { thread_id, .. }) =
+        Route::parse(&route).thread_target()
+    {
+        cx.default_global::<Layout>().open_panels.insert(thread_id);
+    }
     gpui_kit::open_window(options, cx, move |window, cx| {
         crate::theme::apply_to_gpui_kit(&theme, cx);
         let shell_theme = theme.clone();
         window.set_window_title("Ortres");
         cx.new(move |cx| {
             window::watch(window, cx);
-            Shell::new(window, cx).with_theme(shell_theme)
+            let mut shell = Shell::new(window, cx).with_theme(shell_theme);
+            if route != "/" {
+                shell.navigate_to_path(&route, cx);
+            }
+            shell
         })
     })
 }

@@ -29,6 +29,7 @@ pub enum Pick {
     SnoozeCustom,
     Wake,
     Rename,
+    OpenInNewWindow,
     RegenerateTitle,
     MarkUnread,
     FilterByProject,
@@ -178,6 +179,14 @@ pub fn thread_entries(state: &ThreadMenu) -> Vec<Entry> {
         Entry::new(strings::RENAME, IconName::Pencil, Pick::Rename)
             .disabled(denied || !state.can_rename)
             .after_separator(),
+    );
+    entries.push(
+        Entry::new(
+            strings::OPEN_IN_NEW_WINDOW,
+            IconName::SquareArrowOutUpRight,
+            Pick::OpenInNewWindow,
+        )
+        .disabled(denied),
     );
     if state.config_loaded {
         let label = if state.regenerating {

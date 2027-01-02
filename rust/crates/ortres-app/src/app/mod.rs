@@ -10,6 +10,7 @@ pub mod instance;
 pub mod local_server;
 pub mod menu;
 pub mod own_server;
+pub mod popout;
 pub mod quit;
 pub mod quit_hold;
 mod start;
