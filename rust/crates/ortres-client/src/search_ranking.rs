@@ -21,14 +21,31 @@ pub fn js_trim(value: &str) -> &str {
     value.trim_matches(is_js_whitespace)
 }
 
-/// `normalizeSearchQuery(input)` without `trimLeadingPattern`: `js_trim`, then lowercase.
-/// `""` when the trimmed text is empty.
+/// `normalizeSearchQuery(input)` without `trimLeadingPattern`: `js_trim`, lowercase, and fold
+/// accents by decomposing and dropping combining marks. `""` when the trimmed text is empty.
 pub fn normalize_search_query(input: &str) -> String {
+    use unicode_normalization::UnicodeNormalization;
+
     let trimmed = js_trim(input);
     if trimmed.is_empty() {
         return String::new();
     }
-    trimmed.to_lowercase()
+    trimmed
+        .to_lowercase()
+        .nfd()
+        .filter(|character| !is_combining_mark(*character))
+        .collect()
+}
+
+fn is_combining_mark(character: char) -> bool {
+    matches!(
+        u32::from(character),
+        0x0300..=0x036F
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x20D0..=0x20FF
+            | 0xFE20..=0xFE2F
+    )
 }
 
 fn utf16(value: &str) -> Vec<u16> {
@@ -190,7 +207,9 @@ mod tests {
     fn normalizes_queries_like_javascript() {
         assert_eq!(normalize_search_query("  Hello World  "), "hello world");
         assert_eq!(normalize_search_query("   "), "");
-        assert_eq!(normalize_search_query("\u{a0}ÉCOLE\t"), "école");
+        assert_eq!(normalize_search_query("\u{a0}ÉCOLE\t"), "ecole");
+        assert_eq!(normalize_search_query("  Café Noël  "), "cafe noel");
+        assert_eq!(normalize_search_query("e\u{301}"), "e");
         assert_eq!(normalize_search_query("\u{feff}Abc"), "abc");
         assert_eq!(js_trim("\u{85}a"), "\u{85}a");
     }
