@@ -1,3 +1,4 @@
+use ortres_provider::claude_model_catalog::ServerProviderModel;
 use ortres_provider::codex_developer_instructions::T3CodeToolAvailability;
 use ortres_provider::provider_adapter_input::{
     ProviderAdapterV2AppContextEntry, ProviderAdapterV2RuntimePolicy, ProviderInteractionMode,
@@ -53,6 +54,7 @@ fn input<'a>(
         codex_input,
         runtime_policy,
         model_selection,
+        models: &[],
         t3_mcp: None,
         omit_service_tier: false,
         app_context: &[],
@@ -316,6 +318,57 @@ fn sends_the_chosen_cyber_access_program_else_the_models_default() {
     // An unread config leaves no default, but an explicit Standard still goes.
     assert_eq!(build(None, Some(None)), None);
     assert_eq!(build(Some("standard"), Some(None)), Some(json!("standard")));
+}
+
+// CodexAdapterV2.test.ts:329
+#[test]
+fn falls_back_to_the_models_default_reasoning_effort_when_none_is_picked() {
+    let model = |slug: &str, default: &str| ServerProviderModel {
+        slug: slug.to_owned(),
+        name: slug.to_owned(),
+        short_name: None,
+        sub_provider: None,
+        aliases: None,
+        badge: None,
+        is_custom: false,
+        is_default: None,
+        is_legacy: None,
+        supports_text_generation: None,
+        capabilities: Some(json!({
+            "optionDescriptors": [{
+                "id": "reasoningEffort",
+                "label": "Reasoning",
+                "type": "select",
+                "options": [{ "id": default, "label": default, "isDefault": true }],
+                "currentValue": default,
+            }],
+        })),
+    };
+    let models = [model("gpt-5.4", "medium"), model("custom-model", "low")];
+    let build = |selection: &ModelSelection, models: &[ServerProviderModel]| {
+        build_codex_turn_start_params(&CodexTurnStartInput {
+            models,
+            ..input(&policy(RuntimeMode::FullAccess), selection, &[])
+        })
+        .unwrap()
+    };
+
+    let unselected = build(&model_selection(), &models);
+    assert_eq!(unselected["effort"], "medium");
+    assert_eq!(
+        unselected["collaborationMode"]["settings"]["reasoning_effort"],
+        "medium"
+    );
+
+    let selected = build(&selection(&[("reasoningEffort", "high")]), &models);
+    assert_eq!(selected["effort"], "high");
+    assert_eq!(
+        selected["collaborationMode"]["settings"]["reasoning_effort"],
+        "high"
+    );
+
+    let without_catalog = build(&model_selection(), &[]);
+    assert!(without_catalog.get("effort").is_none());
 }
 
 // CodexAdapterV2.test.ts:329

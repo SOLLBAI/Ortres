@@ -318,6 +318,7 @@ async fn pauses_a_goal_at_once_while_a_delegated_task_will_wake_the_thread() {
             codex_input: &[json!({ "type": "text", "text": text })],
             runtime_policy: &runtime_policy(),
             model_selection: &model_selection(),
+            models: &[],
             t3_mcp: Some(T3CodeToolAvailability {
                 browser: true,
                 device: false,
