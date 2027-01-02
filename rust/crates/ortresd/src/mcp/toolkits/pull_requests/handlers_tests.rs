@@ -950,6 +950,7 @@ fn detail() -> Value {
             check("Deploy", "pending"),
             approval,
             check("Docs", "skipped"),
+            check("Preview", "neutral"),
         ],
     })
 }
@@ -1008,7 +1009,8 @@ async fn reads_the_threads_branch_pr_compactly_adding_only_the_sections_asked() 
             "visibility": "private",
             "headSha": "abc123",
             "checks": {
-                "passed": 2, "pending": 1, "failed": ["Lint", "E2E"], "incomplete": true,
+                "passed": 1, "skipped": 1, "neutral": 1, "pending": 1,
+                "failed": ["Lint", "E2E"], "incomplete": true,
             },
             "unresolvedThreads": 1,
         }),
