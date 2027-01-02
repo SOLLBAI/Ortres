@@ -19,7 +19,7 @@
 //! `ortres-types` yet, so the fields this part reads/returns are modelled
 //! locally with the same JSON field names.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
