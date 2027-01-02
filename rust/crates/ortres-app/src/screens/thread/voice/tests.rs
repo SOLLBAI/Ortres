@@ -57,6 +57,62 @@ fn the_transcript_is_spaced_from_the_words_around_it() {
 }
 
 #[test]
+fn the_transcript_is_spaced_after_symbols_quotes_and_emoji() {
+    let inserted = |before: &str, after: &str, text: &str, language: &str| {
+        format!(
+            "{before}{}{after}",
+            pcm::spaced(before, after, text, language)
+        )
+    };
+    assert_eq!(
+        inserted("50%", "", "of the files", "en-US"),
+        "50% of the files"
+    );
+    assert_eq!(inserted("50٪", "", "من الملفات", "auto"), "50٪ من الملفات");
+    assert_eq!(inserted("20°", "", "warmer", "en"), "20° warmer");
+    assert_eq!(
+        inserted("5 €", "", "par mois", "fr-FR"),
+        "5 € par mois"
+    );
+    assert_eq!(inserted("5 $", "", "PATH", "en-US"), "5 $PATH");
+    assert_eq!(inserted("👍", "", "sounds good", "auto"), "👍 sounds good");
+    assert_eq!(
+        inserted("मैं ठीक हूँ।", "", "आप कैसे हैं", "hi-IN"),
+        "मैं ठीक हूँ। आप कैसे हैं"
+    );
+    assert_eq!(
+        inserted("श्लोक॥", "", "अगला", "hi-IN"),
+        "श्लोक॥ अगला"
+    );
+    assert_eq!(
+        inserted("He said “hi”", "", "then", "en-US"),
+        "He said “hi” then"
+    );
+    assert_eq!(
+        inserted("He said “hi”", "", ".", "en-US"),
+        "He said “hi”."
+    );
+    assert_eq!(inserted("Han sa: ”", "", "hej", "sv-SE"), "Han sa: ”hej");
+    assert_eq!(
+        inserted("Il dit «", "", "bonjour", "fr-FR"),
+        "Il dit « bonjour"
+    );
+    assert_eq!(
+        inserted("«bonjour»", "", "puis", "fr-FR"),
+        "«bonjour» puis"
+    );
+    assert_eq!(inserted("", "«bonjour»", "puis", "auto"), "puis «bonjour»");
+    assert_eq!(
+        inserted("Han sagde »", "", "hej", "da-DK"),
+        "Han sagde »hej"
+    );
+    assert_eq!(
+        inserted("„Hallo ", "“", "Welt", "de-DE"),
+        "„Hallo Welt“"
+    );
+}
+
+#[test]
 fn a_server_that_cannot_transcribe_says_why() {
     let unsupported = json!({ "supported": false, "reason": "No engine for this system." });
     assert_eq!(
