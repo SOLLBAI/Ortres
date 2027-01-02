@@ -86,6 +86,7 @@ async fn open_error(setup: Setup) -> ProviderAdapterV2Error {
 async fn retires_the_shared_session_after_the_process_exits() {
     let numeric = CodexAppServerError::ProcessExited {
         code: Some(17),
+        signal: None,
         pid: Some(52),
         stderr: None,
     };

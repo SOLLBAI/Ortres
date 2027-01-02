@@ -268,6 +268,7 @@ async fn check(settings: &CodexSettings, snapshot: CodexAppServerProviderSnapsho
 fn process_exited() -> CodexAppServerError {
     CodexAppServerError::ProcessExited {
         code: Some(1),
+        signal: None,
         pid: None,
         stderr: None,
     }

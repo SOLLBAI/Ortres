@@ -369,23 +369,38 @@ pub fn stderr_excerpt(tail: &str) -> Option<String> {
     if lines.is_empty() {
         return None;
     }
-    let mut error_index: Option<usize> = None;
-    for (idx, line) in lines.iter().enumerate() {
-        if is_error_line(line) {
-            error_index = Some(idx);
-        }
-    }
+    let error_index: Option<usize> = lines.iter().rposition(|line| is_error_line(line));
+    let is_trailing_note = |line: &str| {
+        line.get(..5)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("note:"))
+            && line
+                .get(5..)
+                .and_then(|rest| rest.chars().next())
+                .is_some_and(js_space)
+    };
+    let cause_index = lines.iter().rposition(|line| !is_trailing_note(line));
+    let ends_with_note = cause_index.is_some_and(|cause| cause < lines.len() - 1);
     let last_line = lines.last()?;
     let last_is_exit_summary = is_exit_summary(last_line);
-    let line_index = match error_index {
-        None => lines.len() - 1,
-        Some(_idx) if last_is_exit_summary => lines.len() - 1,
-        Some(idx) => idx,
+    let line_index = if error_index.is_none() || last_is_exit_summary {
+        if ends_with_note {
+            cause_index.unwrap_or(lines.len() - 1)
+        } else {
+            lines.len() - 1
+        }
+    } else {
+        error_index.unwrap_or(lines.len() - 1)
     };
     let line = &lines[line_index];
-    let excerpt = if is_exit_summary(line) {
-        let start = line_index.saturating_sub(2);
-        lines[start..=line_index].join(" | ")
+    let context_lines = if is_exit_summary(line) {
+        2
+    } else if Some(line_index) == cause_index && ends_with_note {
+        1
+    } else {
+        0
+    };
+    let excerpt = if context_lines > 0 {
+        lines[line_index.saturating_sub(context_lines)..=line_index].join(" | ")
     } else {
         line.clone()
     };
@@ -512,6 +527,33 @@ mod tests {
         assert!(tail.starts_with("aaa"));
         assert!(tail.ends_with("Error: last"));
         assert_eq!(stderr_excerpt(&tail), Some("Error: last".to_owned()));
+    }
+
+    #[test]
+    fn rust_crash_excerpts_keep_the_cause_before_the_backtrace_note() {
+        let cases = [
+            (
+                [
+                    "thread 'tokio-rt-worker' (51304) has overflowed its stack",
+                    "memory allocation of 45408 bytes failed",
+                    "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+                ]
+                .join("\n"),
+                "thread 'tokio-rt-worker' (51304) has overflowed its stack | memory allocation of 45408 bytes failed",
+            ),
+            (
+                [
+                    "thread 'main' panicked at codex-rs/core/src/codex.rs:120:5:",
+                    "called `Option::unwrap()` on a `None` value",
+                    "note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace",
+                ]
+                .join("\n"),
+                "thread 'main' panicked at codex-rs/core/src/codex.rs:120:5: | called `Option::unwrap()` on a `None` value",
+            ),
+        ];
+        for (tail, expected) in cases {
+            assert_eq!(stderr_excerpt(&tail), Some(expected.to_owned()));
+        }
     }
 
     #[test]
