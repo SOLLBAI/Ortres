@@ -142,6 +142,13 @@ pub struct PullRequestViewerPermissions {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PullRequestMergeQueueEntry {
+    pub state: String,
+    pub position: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PullRequestMergeQueueRemoval {
     pub id: String,
     pub removed_at: String,
@@ -334,6 +341,9 @@ pub struct ProviderChangeRequestSummary {
     pub auto_merge_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_merge_method: Option<String>,
+    /// Set while the pull request waits in the host's merge queue; it also counts as auto-merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_queue: Option<PullRequestMergeQueueEntry>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -595,6 +605,9 @@ pub struct ProviderChangeRequestDetail {
     pub auto_merge_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_merge_method: Option<String>,
+    /// Set while the pull request waits in the host's merge queue; it also counts as auto-merge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_queue: Option<PullRequestMergeQueueEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_approvals_required: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]

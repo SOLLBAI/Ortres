@@ -1,4 +1,4 @@
-//! Port of `packages/source-control-gitcafe/src/server/GitCafePullRequestProvider.ts`,
+﻿//! Port of `packages/source-control-gitcafe/src/server/GitCafePullRequestProvider.ts`,
 //! lines 814-1396: the listing, the reads and the review writes.
 #![allow(dead_code)]
 // The error carries the whole TS error value.
@@ -144,6 +144,7 @@ fn summary_of(request: ProviderChangeRequest) -> ProviderChangeRequestSummary {
         stack: None,
         head_sha: None,
         auto_merge_enabled: None,
+        merge_queue: None,
         auto_merge_method: None,
     }
 }
@@ -524,6 +525,7 @@ impl GitCafePullRequestProvider {
             ),
             behind_by: None,
             auto_merge_enabled: Some(merging),
+            merge_queue: None,
             auto_merge_method: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,

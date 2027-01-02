@@ -1,5 +1,5 @@
-//! Port of `packages/source-control-github/src/server/GitHubPullRequestProvider.ts`.
-//! This file is lines 1–544; `thread_read.rs` is the rest.
+﻿//! Port of `packages/source-control-github/src/server/GitHubPullRequestProvider.ts`.
+//! This file is lines 1â€“544; `thread_read.rs` is the rest.
 //!
 //! Like the other hosts, the provider answers with async methods of its own:
 //! `PullRequestProviderApi` is synchronous.
@@ -131,7 +131,7 @@ pub fn capabilities() -> PullRequestCapabilities {
 pub fn unavailable_requirement() -> UnavailableRequirement {
     UnavailableRequirement {
         missing: "No GitHub credential on the server. Set GH_TOKEN, or install the GitHub CLI (https://cli.github.com/) and run `gh auth login`.".to_string(),
-        unauthenticated: "GitHub has no working credential for this host. Run `gh auth login`, or check the account and hosts in Settings → Source control & issues.".to_string(),
+        unauthenticated: "GitHub has no working credential for this host. Run `gh auth login`, or check the account and hosts in Settings â†’ Source control & issues.".to_string(),
     }
 }
 
@@ -187,13 +187,13 @@ fn repository_access_hint(source: GitHubCredentialSource) -> Option<&'static str
     match source {
         GitHubCredentialSource::App => None,
         GitHubCredentialSource::Settings => Some(
-            "Your saved GitHub token can't see it. Give it access, or change it in Settings → Source control & issues.",
+            "Your saved GitHub token can't see it. Give it access, or change it in Settings â†’ Source control & issues.",
         ),
         GitHubCredentialSource::Env => {
             Some("The server's environment token can't see it. Give it access, or unset it.")
         }
         GitHubCredentialSource::Gh => Some(
-            "Your gh login can't see it. Give it access, or save a token in Settings → Source control & issues.",
+            "Your gh login can't see it. Give it access, or save a token in Settings â†’ Source control & issues.",
         ),
     }
 }
@@ -941,8 +941,9 @@ impl GitHubPullRequestProvider {
             rebase_required: None,
             stack: summary.stack.flatten(),
             head_sha: None,
-            auto_merge_enabled: None,
-            auto_merge_method: None,
+            auto_merge_enabled: summary.auto_merge_enabled,
+            auto_merge_method: summary.auto_merge_method,
+            merge_queue: summary.merge_queue,
         })
     }
 
@@ -1144,6 +1145,7 @@ impl GitHubPullRequestProvider {
             behind_by,
             auto_merge_enabled: core.detail.auto_merge_enabled,
             auto_merge_method: core.detail.auto_merge_method,
+            merge_queue: core.detail.merge_queue,
             workflow_approvals_required: read.workflow_approvals_required,
             merge_queue_removal: core.merge_queue_removal,
         })

@@ -1,4 +1,4 @@
-#![allow(dead_code)]
+﻿#![allow(dead_code)]
 // The error carries the whole TS error value.
 #![allow(clippy::result_large_err)]
 
@@ -727,6 +727,7 @@ impl TanStackSourcePullRequestProvider {
             stack: None,
             head_sha: summary.head_sha,
             auto_merge_enabled: Some(summary.auto_merge_enabled),
+            merge_queue: None,
             auto_merge_method: summary.auto_merge_method,
         })
     }
@@ -848,6 +849,7 @@ impl TanStackSourcePullRequestProvider {
             base_comparison: Some(base_comparison.to_owned()),
             behind_by: None,
             auto_merge_enabled: Some(summary.auto_merge_enabled),
+            merge_queue: None,
             auto_merge_method: summary.auto_merge_method,
             workflow_approvals_required: None,
             merge_queue_removal: None,

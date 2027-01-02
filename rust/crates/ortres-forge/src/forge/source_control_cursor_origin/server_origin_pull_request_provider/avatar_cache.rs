@@ -1,4 +1,4 @@
-//! Lines 471–1016 of `OriginPullRequestProvider.ts`: the avatars, the list positions and the
+﻿//! Lines 471â€“1016 of `OriginPullRequestProvider.ts`: the avatars, the list positions and the
 //! provider's operations. As for the other hosts, `PullRequestProviderApi` in Rust is synchronous
 //! and `OriginCli` is not, so the operations are inherent methods.
 
@@ -426,6 +426,7 @@ impl OriginPullRequestProvider {
             stack: None,
             head_sha: None,
             auto_merge_enabled: None,
+            merge_queue: None,
             auto_merge_method: None,
         })
     }
@@ -532,6 +533,7 @@ impl OriginPullRequestProvider {
             base_comparison: None,
             behind_by: None,
             auto_merge_enabled: None,
+            merge_queue: None,
             auto_merge_method: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,

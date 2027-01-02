@@ -1,4 +1,4 @@
-//! Port of `packages/source-control-bitbucket/src/server/BitbucketPullRequestProvider.ts`.
+﻿//! Port of `packages/source-control-bitbucket/src/server/BitbucketPullRequestProvider.ts`.
 //!
 //! `PullRequestProviderApi` in Rust is synchronous and the API is not, so, as for the other
 //! hosts, the operations are inherent methods.
@@ -96,8 +96,8 @@ pub fn capabilities() -> PullRequestCapabilities {
 /// `UNAVAILABLE_REQUIREMENT`.
 pub fn unavailable_requirement() -> UnavailableRequirement {
     UnavailableRequirement {
-        missing: "Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.".to_owned(),
-        unauthenticated: "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.".to_owned(),
+        missing: "Bitbucket needs API credentials on the server. Add them in Settings â†’ Source control & issues.".to_owned(),
+        unauthenticated: "Bitbucket rejected the configured credentials. Check them in Settings â†’ Source control & issues.".to_owned(),
     }
 }
 
@@ -305,6 +305,7 @@ fn to_action_summary(pull_request: BitbucketPullRequest) -> ProviderChangeReques
         stack: None,
         head_sha: pull_request.head_sha.filter(|sha| !sha.is_empty()),
         auto_merge_enabled: None,
+        merge_queue: None,
         auto_merge_method: None,
     }
 }
@@ -524,6 +525,7 @@ impl BitbucketPullRequestProvider {
             base_comparison: None,
             behind_by: None,
             auto_merge_enabled: None,
+            merge_queue: None,
             auto_merge_method: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,

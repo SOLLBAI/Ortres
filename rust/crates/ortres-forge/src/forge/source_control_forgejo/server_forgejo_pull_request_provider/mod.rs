@@ -1,4 +1,4 @@
-//! Port of `packages/source-control-forgejo/src/server/ForgejoPullRequestProvider.ts`,
+﻿//! Port of `packages/source-control-forgejo/src/server/ForgejoPullRequestProvider.ts`,
 //! lines 1-462, plus the rest of `getChangeRequestActivity`, which starts inside that range.
 //!
 //! `PullRequestProviderApi` in Rust is synchronous and `ForgejoCli.api` is not, so the reads
@@ -312,6 +312,7 @@ pub fn forgejo_action_summary(stdout: &str) -> Option<ProviderChangeRequestSumma
         stack: None,
         head_sha: Some(pr.head.sha.clone()).filter(|sha| !js_trim(sha).is_empty()),
         auto_merge_enabled: None,
+        merge_queue: None,
         auto_merge_method: None,
     })
 }
@@ -833,6 +834,7 @@ impl ForgejoPullRequestProvider {
             },
             behind_by: None,
             auto_merge_enabled: None,
+            merge_queue: None,
             auto_merge_method: None,
             workflow_approvals_required: None,
             merge_queue_removal: None,

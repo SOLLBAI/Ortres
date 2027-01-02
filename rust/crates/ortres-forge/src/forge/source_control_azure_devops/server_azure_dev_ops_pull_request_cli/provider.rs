@@ -1,4 +1,4 @@
-//! Port of `packages/source-control-azure-devops/src/server/AzureDevOpsPullRequestProvider.ts`.
+﻿//! Port of `packages/source-control-azure-devops/src/server/AzureDevOpsPullRequestProvider.ts`.
 //!
 //! `PullRequestProviderApi` in Rust is synchronous and the CLI is not, so, as for the other
 //! hosts, the operations are inherent methods.
@@ -306,6 +306,7 @@ fn summary(pr: &AzureDevOpsPullRequest) -> ProviderChangeRequestSummary {
         stack: None,
         head_sha: None,
         auto_merge_enabled: None,
+        merge_queue: None,
         auto_merge_method: None,
     }
 }
@@ -835,6 +836,7 @@ impl AzureDevOpsPullRequestProvider {
             base_comparison: None,
             behind_by: None,
             auto_merge_enabled: Some(pr.auto_merge_enabled),
+            merge_queue: None,
             auto_merge_method: pr.auto_merge_method.clone(),
             workflow_approvals_required: None,
             merge_queue_removal: None,
@@ -1123,6 +1125,7 @@ impl AzureDevOpsPullRequestProvider {
             .map_err(fail("runAction"))?;
         Ok(left.map(|pr| ProviderChangeRequestSummary {
             auto_merge_enabled: Some(pr.auto_merge_enabled),
+            merge_queue: None,
             auto_merge_method: pr.auto_merge_method.clone(),
             ..summary(&pr)
         }))

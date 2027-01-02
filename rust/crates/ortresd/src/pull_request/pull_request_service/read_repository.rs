@@ -351,7 +351,7 @@ pub fn to_summary(
     copy_fields(
         change_request,
         &mut summary,
-        &["autoMergeEnabled", "autoMergeMethod"],
+        &["autoMergeEnabled", "autoMergeMethod", "mergeQueue"],
     );
     summary
 }

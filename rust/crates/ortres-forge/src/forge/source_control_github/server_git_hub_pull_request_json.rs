@@ -28,8 +28,45 @@ use crate::server_git_hub_pull_request_json_review_events as review_events;
 use crate::server_git_hub_pull_request_json_unset_timestamp as unset_timestamp;
 use crate::server_pull_request_provider::provider_diff_file_contents::PullRequestReactionContent;
 use crate::server_pull_request_provider::{
-    PullRequestActor, PullRequestOmittedFileStat, PullRequestReaction,
+    PullRequestActor, PullRequestMergeQueueEntry, PullRequestOmittedFileStat, PullRequestReaction,
 };
+
+/// `MergeQueueEntryFields` as GitHub spells it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MergeQueueEntryFields {
+    pub state: Option<String>,
+    pub position: Option<i64>,
+}
+
+pub fn to_merge_queue_entry(
+    state: Option<&str>,
+    position: Option<i64>,
+) -> Option<PullRequestMergeQueueEntry> {
+    let state = match state? {
+        "AWAITING_CHECKS" => "awaiting-checks",
+        "LOCKED" => "locked",
+        "MERGEABLE" => "mergeable",
+        "QUEUED" => "queued",
+        "UNMERGEABLE" => "unmergeable",
+        _ => return None,
+    };
+    Some(PullRequestMergeQueueEntry {
+        state: state.to_owned(),
+        position: u64::try_from(position?).ok()?,
+    })
+}
+
+pub fn merge_queue_entry(
+    is_in_merge_queue: Option<bool>,
+    entry: Option<&MergeQueueEntryFields>,
+) -> Option<PullRequestMergeQueueEntry> {
+    if is_in_merge_queue != Some(true) {
+        return None;
+    }
+    let entry = entry?;
+    to_merge_queue_entry(entry.state.as_deref(), entry.position)
+}
 
 /// `ActorFields`.
 pub use crate::server_git_hub_pull_request_json_unset_timestamp::ActorFields;
