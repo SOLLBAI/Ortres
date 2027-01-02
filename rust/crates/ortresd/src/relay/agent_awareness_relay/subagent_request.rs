@@ -184,7 +184,7 @@ pub(super) struct RelayState {
     /// Threads last published as starting or running, the only ones the heartbeat renews. True
     /// once the sweep owes one a re-publish, and until that publish succeeds, so a failed one is
     /// retried.
-    heartbeat_due_by_working_thread: HashMap<String, bool>,
+    pub(super) heartbeat_due_by_working_thread: HashMap<String, bool>,
     /// Android keys alerts by phase and time, so a child's unchanged request keeps its first alert
     /// time through parent renames, relinks and the parent's own requests.
     child_alert_by_thread: HashMap<String, SubagentAlert>,
@@ -198,7 +198,7 @@ pub(super) struct RelayState {
     /// still alerts.
     held_completions: HashSet<String>,
     pub(super) publish_retries: HashMap<String, PublishRetry>,
-    heartbeat_timer: Option<Box<dyn Send>>,
+    pub(super) heartbeat_timer: Option<Box<dyn Send>>,
     pub(super) confirm_timers: HashMap<u64, Box<dyn Send>>,
     pub(super) next_timer: u64,
 }
