@@ -41,6 +41,10 @@ pub trait EngineDefinition: Send + Sync + 'static {
     fn resume_after(&self) -> &[Duration];
     fn triggers(&self) -> Vec<EngineTrigger>;
     fn asks(&self) -> &AskKinds;
+    /// Named pools with how many steps may run in each at once.
+    fn pools(&self) -> std::collections::HashMap<String, usize> {
+        std::collections::HashMap::new()
+    }
     fn has_on_end(&self) -> bool;
     /// `payload` as the journal keeps it, or why the value does not fit.
     fn encode_payload(&self, input: Value) -> BoxFuture<'static, Result<Value, String>>;
@@ -95,6 +99,10 @@ where
 
     fn asks(&self) -> &AskKinds {
         &self.asks
+    }
+
+    fn pools(&self) -> std::collections::HashMap<String, usize> {
+        self.pools.clone()
     }
 
     fn has_on_end(&self) -> bool {

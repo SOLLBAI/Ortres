@@ -225,6 +225,7 @@ where
         payload: ANY_JSON.clone(),
         returns: ANY_JSON.clone(),
         resume_after: Some(Vec::new()),
+        pools: None,
         triggers: Vec::new(),
         asks: None,
         on_end: None,
@@ -237,6 +238,7 @@ fn returning() -> StepOptions<Value> {
     StepOptions {
         returns: ANY_JSON.clone(),
         retry: None,
+        pool: None,
     }
 }
 
@@ -530,6 +532,138 @@ async fn of_two_answers_at_once_the_first_wins() {
     second.unwrap();
     let run = reached(&service, &id, "completed").await;
     assert_eq!(run["result"], json!("first"));
+}
+
+#[tokio::test]
+async fn pooled_steps_of_two_runs_take_turns_in_a_pool_of_one() {
+    let rig = Rig::new();
+    let tries = Arc::new(AtomicUsize::new(0));
+    let open = gate(false);
+    let (flow_tries, flow_gate) = (Arc::clone(&tries), Arc::clone(&open));
+    let options = WorkflowOptions {
+        version: 1,
+        payload: ANY_JSON.clone(),
+        returns: ANY_JSON.clone(),
+        resume_after: Some(Vec::new()),
+        pools: Some(json!({ "one": 1 })),
+        triggers: Vec::new(),
+        asks: None,
+        on_end: None,
+    };
+    let body = Arc::new(move |_: Value, run: RunContext| {
+        let (tries, open) = (Arc::clone(&flow_tries), Arc::clone(&flow_gate));
+        async move {
+            let code: StepCode<Value> = Arc::new(move |_: InStep| {
+                let first = tries.fetch_add(1, Ordering::SeqCst) == 0;
+                let mut open = open.subscribe();
+                async move {
+                    if first {
+                        let _ = open.wait_for(|open| *open).await;
+                    }
+                    Ok::<Value, Cause>(json!("done"))
+                }
+                .boxed()
+            });
+            step(
+                &run,
+                "work",
+                StepOptions {
+                    returns: ANY_JSON.clone(),
+                    retry: None,
+                    pool: Some("one".to_owned()),
+                },
+                code,
+            )
+            .await
+        }
+    });
+    let pooled: Def = Arc::new(workflow("pooled", options, body).unwrap());
+    let (_engine, service) = rig.build(vec![pooled]).await;
+    let first = started(&service, "pooled", "first").await;
+    spin().await;
+    assert_eq!(count(&tries), 1);
+    let second = started(&service, "pooled", "second").await;
+    let waiting = reached(&service, &second, "waiting").await;
+    assert!(
+        waiting["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("pool \"one\""),
+        "{waiting}"
+    );
+    spin().await;
+    assert_eq!(count(&tries), 1);
+
+    open.send_replace(true);
+    reached(&service, &first, "completed").await;
+    reached(&service, &second, "completed").await;
+    assert_eq!(count(&tries), 2);
+}
+
+#[tokio::test]
+async fn cancelling_a_step_waiting_for_a_pool_slot_leaves_the_queue() {
+    let rig = Rig::new();
+    let tries = Arc::new(AtomicUsize::new(0));
+    let open = gate(false);
+    let (flow_tries, flow_gate) = (Arc::clone(&tries), Arc::clone(&open));
+    let options = WorkflowOptions {
+        version: 1,
+        payload: ANY_JSON.clone(),
+        returns: ANY_JSON.clone(),
+        resume_after: Some(Vec::new()),
+        pools: Some(json!({ "one": 1 })),
+        triggers: Vec::new(),
+        asks: None,
+        on_end: None,
+    };
+    let body = Arc::new(move |_: Value, run: RunContext| {
+        let (tries, open) = (Arc::clone(&flow_tries), Arc::clone(&flow_gate));
+        async move {
+            let code: StepCode<Value> = Arc::new(move |_: InStep| {
+                let first = tries.fetch_add(1, Ordering::SeqCst) == 0;
+                let mut open = open.subscribe();
+                async move {
+                    if first {
+                        let _ = open.wait_for(|open| *open).await;
+                    }
+                    Ok::<Value, Cause>(json!("done"))
+                }
+                .boxed()
+            });
+            step(
+                &run,
+                "work",
+                StepOptions {
+                    returns: ANY_JSON.clone(),
+                    retry: None,
+                    pool: Some("one".to_owned()),
+                },
+                code,
+            )
+            .await
+        }
+    });
+    let pooled: Def = Arc::new(workflow("pooled", options, body).unwrap());
+    let (_engine, service) = rig.build(vec![pooled]).await;
+    let first = started(&service, "pooled", "first").await;
+    spin().await;
+    let second = started(&service, "pooled", "second").await;
+    reached(&service, &second, "waiting").await;
+    spin().await;
+    assert_eq!(count(&tries), 1);
+
+    service.cancel(&second, Some("no")).await.unwrap();
+    reached(&service, &second, "cancelled").await;
+    // Cancelling the waiter takes nothing from the holder and leaves no waiter in the queue.
+    let third = started(&service, "pooled", "third").await;
+    reached(&service, &third, "waiting").await;
+    spin().await;
+    assert_eq!(count(&tries), 1);
+
+    open.send_replace(true);
+    reached(&service, &first, "completed").await;
+    reached(&service, &third, "completed").await;
+    assert_eq!(count(&tries), 2);
 }
 
 #[tokio::test]

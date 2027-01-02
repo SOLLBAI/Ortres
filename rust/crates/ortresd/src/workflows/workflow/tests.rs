@@ -198,7 +198,7 @@ impl Bench {
     /// What a body is called with, new for each pass.
     pub(super) fn context(&self) -> RunContext {
         let instance = Arc::new(self.engine.clone());
-        run_context("fix", &self.services, RUN.to_owned(), instance)
+        run_context("fix@1", "fix", &self.services, RUN.to_owned(), instance)
     }
 
     async fn row(&self) -> RunRow {
@@ -246,6 +246,7 @@ fn returning<A: Serialize + DeserializeOwned + 'static>() -> StepOptions<A> {
     StepOptions {
         returns: codec_of(),
         retry: None,
+        pool: None,
     }
 }
 
@@ -477,6 +478,7 @@ async fn a_failure_is_tried_again_as_often_as_asked_and_a_defect_never() {
         let options = StepOptions {
             returns: codec_of(),
             retry: Some(StepRetry { times, schedule }),
+            pool: None,
         };
         let run = bench.context();
         let ended = bench.engine.pass(step(&run, "push", options, code)).await;
@@ -549,6 +551,7 @@ async fn a_result_that_does_not_encode_fails_its_step_before_it_is_marked_done()
     let options = StepOptions {
         returns: refuses,
         retry: None,
+        pool: None,
     };
     let (code, _) = answering(vec![Ok(1)]);
     let run = bench.context();
@@ -599,6 +602,7 @@ async fn a_retried_step_sends_the_signals_it_sent_before_under_the_same_ids() {
             times: 1,
             schedule: None,
         }),
+        pool: None,
     };
     let run = bench.context();
     let sending = bench.engine.pass(step(&run, "tell", options, code)).await;
@@ -888,6 +892,7 @@ fn options() -> WorkflowOptions<u32, Value> {
         payload: codec_of(),
         returns: ANY_JSON.clone(),
         resume_after: None,
+        pools: None,
         triggers: Vec::new(),
         asks: None,
         on_end: None,
@@ -911,6 +916,7 @@ fn a_workflow_is_refused_for_an_option_it_cannot_use() {
     assert_eq!(
         refused(WorkflowOptions {
             resume_after: Some(vec![json!("5 minutes"), json!("later")]),
+            pools: None,
             ..options()
         }),
         "workflow(\"fix\")'s resumeAfter cannot read \"later\" as a duration. Write one such as \"5 minutes\"."
@@ -953,6 +959,7 @@ fn a_workflow_is_refused_for_an_option_it_cannot_use() {
         ),
         returns: ANY_JSON.clone(),
         resume_after: None,
+        pools: None,
         triggers: vec![hourly(), hourly()],
         asks: None,
         on_end: None,
@@ -977,6 +984,7 @@ fn a_workflow_keeps_its_options_and_rests_longer_after_each_pause() {
     let kinds = json!({ "review": "Review?", "feature": "Feature wanted?" });
     let own = WorkflowOptions {
         resume_after: Some(vec![json!("1 minute")]),
+        pools: None,
         asks: Some(kinds.clone()),
         ..options()
     };
@@ -1187,6 +1195,7 @@ async fn invoke_child(
             payload: codec_of::<String>(),
             returns: codec_of::<u32>(),
             resume_after: None,
+            pools: None,
             triggers: Vec::new(),
             asks: None,
             on_end: None,

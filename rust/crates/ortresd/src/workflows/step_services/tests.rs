@@ -311,6 +311,7 @@ async fn a_step_starts_a_run_with_its_payload_as_the_schema_writes_it() {
         payload: day,
         returns: ANY_JSON.clone(),
         resume_after: None,
+        pools: None,
         triggers: Vec::new(),
         asks: None,
         on_end: None,
