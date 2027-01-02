@@ -173,6 +173,10 @@ fn is_text(value: &Value) -> bool {
         .is_some_and(|text| !text.is_empty() && is_untrimmed(text))
 }
 
+fn is_non_blank(value: &Value) -> bool {
+    value.as_str().is_some_and(|text| !text.trim().is_empty())
+}
+
 fn is_terminal_id(value: &Value) -> bool {
     is_text(value)
         && value
@@ -221,7 +225,7 @@ fn is_provider_instance_id(value: &Value) -> bool {
 
 fn is_launch(payload: &Value) -> bool {
     let optional = |key: &str, is_valid: fn(&Value) -> bool| payload.get(key).is_none_or(is_valid);
-    optional("worktreePath", |path| path.is_null() || is_text(path))
+    optional("worktreePath", |path| path.is_null() || is_non_blank(path))
         && optional("cols", is_cols)
         && optional("rows", is_rows)
         && optional("env", is_env)
@@ -251,9 +255,9 @@ pub fn is_valid_input(tag: &str, payload: &Value) -> bool {
         return false;
     }
     match tag {
-        OPEN => required("cwd", is_text) && is_launch(payload),
+        OPEN => required("cwd", is_non_blank) && is_launch(payload),
         ATTACH => {
-            optional("cwd", is_text)
+            optional("cwd", is_non_blank)
                 && is_launch(payload)
                 && optional("restartIfNotRunning", Value::is_boolean)
                 && optional("resume", Value::is_boolean)
