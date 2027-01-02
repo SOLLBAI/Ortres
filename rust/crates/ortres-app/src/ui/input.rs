@@ -65,6 +65,7 @@ pub struct InputField {
     state: Entity<InputState>,
     size: InputSize,
     font: InputFont,
+    font_size: Option<Rems>,
     disabled: bool,
     readonly: bool,
     invalid: bool,
@@ -80,6 +81,7 @@ impl InputField {
             state,
             size: InputSize::Default,
             font: InputFont::Default,
+            font_size: None,
             disabled: false,
             readonly: false,
             invalid: false,
@@ -111,6 +113,11 @@ impl InputField {
         self
     }
 
+    pub fn font_size(mut self, size: Rems) -> Self {
+        self.font_size = Some(size);
+        self
+    }
+
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
         self
@@ -136,7 +143,8 @@ impl RenderOnce for InputField {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
         let mut input = KitInput::new(&self.state)
             .disabled(self.disabled)
-            .readonly(self.readonly);
+            .readonly(self.readonly)
+            .when_some(self.font_size, |input, size| input.text_size(size));
         if self.borderless {
             input = input.appearance(false).bordered(false);
         }
@@ -169,6 +177,7 @@ pub struct TextareaField {
     id: SharedString,
     state: Entity<TextareaState>,
     height: Pixels,
+    font_size: Option<Rems>,
     disabled: bool,
     readonly: bool,
     invalid: bool,
@@ -181,6 +190,7 @@ impl TextareaField {
             id: id.into(),
             state,
             height: px(96.),
+            font_size: None,
             disabled: false,
             readonly: false,
             invalid: false,
@@ -190,6 +200,11 @@ impl TextareaField {
 
     pub fn height(mut self, height: Pixels) -> Self {
         self.height = height;
+        self
+    }
+
+    pub fn font_size(mut self, size: Rems) -> Self {
+        self.font_size = Some(size);
         self
     }
 
@@ -219,7 +234,8 @@ impl RenderOnce for TextareaField {
         let mut textarea = KitTextarea::new(&self.state)
             .h(self.height)
             .disabled(self.disabled)
-            .readonly(self.readonly);
+            .readonly(self.readonly)
+            .when_some(self.font_size, |textarea, size| textarea.text_size(size));
         if let Some(label) = self.aria_label {
             textarea = textarea.aria_label(label);
         }

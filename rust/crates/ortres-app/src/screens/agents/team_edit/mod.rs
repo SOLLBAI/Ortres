@@ -37,6 +37,8 @@ use crate::shell::Shell;
 use crate::theme::Theme;
 use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton};
 
+const FORM_FONT_SIZE: Rems = rems(0.8125);
+
 pub const SCREEN_ID: &str = "A7";
 pub const IMPLEMENTED: bool = true;
 
@@ -250,7 +252,7 @@ impl CreateTeam {
     ) -> Div {
         let typed = self.typed_name(cx);
         let shown = if typed.is_empty() { s::TEAM } else { &typed };
-        let face = avatar(shown, self.color, None, AvatarSize::Lg, true, theme);
+        let face = avatar(shown, self.color, None, AvatarSize::Md, true, theme);
         let taken = match wrong {
             Some(NameProblem::Duplicate) => Some(s::NAME_TAKEN),
             Some(NameProblem::Deleted) => Some(s::NAME_DELETED),
@@ -270,12 +272,15 @@ impl CreateTeam {
                 });
             },
         );
-        let name = self.name.field("team-name", s::TEAM_NAME);
+        let name = self
+            .name
+            .field("team-name", s::TEAM_NAME)
+            .font_size(FORM_FONT_SIZE);
         div()
             .flex()
             .when(narrow, |this| this.flex_col())
             .items_start()
-            .gap_3()
+            .gap_2()
             .child(face)
             .child(
                 div()
@@ -292,7 +297,8 @@ impl CreateTeam {
                     .child(colors)
                     .child(
                         self.description
-                            .field("team-description", s::TEAM_PURPOSE, px(56.)),
+                            .field("team-description", s::TEAM_PURPOSE, px(48.))
+                            .font_size(FORM_FONT_SIZE),
                     ),
             )
     }
@@ -388,11 +394,11 @@ impl CreateTeam {
         div()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap_2()
             .border_t_1()
             .border_color(theme.colors.border.opacity(0.6))
             .px_3()
-            .py_2()
+            .py(px(6.))
             .child(radio)
             .child(avatar(
                 &name,
@@ -413,7 +419,7 @@ impl CreateTeam {
                 IconButton::new(format!("edit-{key}"), IconName::Pencil)
                     .label(with(s::EDIT, "name", &name))
                     .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::IconSm)
+                    .size(ButtonSize::IconXs)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.edit_member(&edit, window, cx);
                     })),
@@ -422,7 +428,7 @@ impl CreateTeam {
                 IconButton::new(format!("remove-{key}"), IconName::X)
                     .label(with(s::REMOVE, "name", &name))
                     .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::IconSm)
+                    .size(ButtonSize::IconXs)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.members.retain(|member| member.key != remove);
                         cx.notify();
@@ -434,20 +440,20 @@ impl CreateTeam {
         let you = div()
             .flex()
             .items_center()
-            .gap(px(10.))
+            .gap_2()
             .px_3()
-            .py(px(10.))
+            .py_2()
             .child(
                 div()
                     .flex_none()
-                    .size_8()
+                    .size_7()
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
                     .bg(theme.colors.primary.opacity(0.15))
                     .text_color(theme.colors.primary)
-                    .child(Icon::new(IconName::Crown).size_4()),
+                    .child(Icon::new(IconName::Crown).size_3p5()),
             )
             .child(
                 div()
@@ -472,7 +478,7 @@ impl CreateTeam {
                         .border_t_1()
                         .border_color(theme.colors.border.opacity(0.6))
                         .px_3()
-                        .py_4()
+                        .py_3()
                         .text_center()
                         .text_size(theme.typography.text_2xs)
                         .text_color(theme.colors.muted_foreground)
@@ -503,7 +509,7 @@ impl CreateTeam {
                     .gap_3()
                     .rounded(theme.sizes.radius_xl)
                     .px_3()
-                    .py(px(10.))
+                    .py_2()
                     .on_click(cx.listener(|this, _, window, cx| this.show_advanced(window, cx)))
                     .child(
                         div()
@@ -518,7 +524,7 @@ impl CreateTeam {
                         } else {
                             IconName::ChevronDown
                         })
-                        .size_4()
+                        .size_3p5()
                         .text_color(theme.colors.muted_foreground),
                     ),
             )
@@ -553,11 +559,12 @@ impl CreateTeam {
         let failed = self.error.is_some();
         let blocked = wrong.is_some() || manager.is_none() || !self.workspace.read(cx).can_edit();
         frame::footer(theme)
+            .h_12()
             .child(
                 Button::new("team-cancel")
                     .label(s::CANCEL)
                     .variant(ButtonVariant::GhostMuted)
-                    .size(ButtonSize::Sm)
+                    .size(ButtonSize::Xs)
                     .on_click(|_, _, cx| crate::shell::close_modal(cx)),
             )
             .child(
@@ -572,7 +579,7 @@ impl CreateTeam {
                 Button::new("team-create")
                     .label(s::CREATE)
                     .icon(IconName::Check)
-                    .size(ButtonSize::Sm)
+                    .size(ButtonSize::Xs)
                     .disabled(blocked)
                     .on_click(cx.listener(|this, _, _, cx| this.create(cx))),
             )
@@ -589,14 +596,16 @@ fn small(words: impl Into<SharedString>, theme: &Theme) -> Div {
 impl Render for CreateTeam {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = Theme::installed(cx).clone();
-        let close =
-            close_button("team-close", s::CLOSE).on_click(|_, _, cx| crate::shell::close_modal(cx));
+        let close = close_button("team-close", s::CLOSE)
+            .size(ButtonSize::IconXs)
+            .on_click(|_, _, cx| crate::shell::close_modal(cx));
         let header = frame::header(
             s::TITLE,
             Some(s::TITLE_HINT.into()),
             Some(close.into_any_element()),
             &theme,
-        );
+        )
+        .h(px(44.));
         if let Some(state) = kit::without_workspace(&self.workspace, &theme, cx) {
             let content = div()
                 .child(header)
@@ -630,19 +639,28 @@ impl Render for CreateTeam {
         let body = div()
             .flex()
             .flex_col()
-            .gap_5()
+            .gap_4()
             .child(self.identity(wrong, frame::is_narrow(window), &theme, cx))
             .child(members)
             .child(self.advanced(&theme, cx));
         let content = div()
             .child(header)
             .when(read_only, |this| this.child(kit::read_only(&theme)))
-            .child(frame::body("team-form", body, window))
+            .child(frame::form_body(
+                "team-form",
+                body,
+                if frame::is_narrow(window) {
+                    px(16.)
+                } else {
+                    px(20.)
+                },
+                px(620.),
+            ))
             .child(self.footer(wrong, &theme, cx));
         let icon = div()
             .mt(px(2.))
             .flex_none()
-            .size_8()
+            .size_7()
             .flex()
             .items_center()
             .justify_center()
@@ -652,7 +670,7 @@ impl Render for CreateTeam {
             .bg(theme.colors.background)
             .child(
                 Icon::new(IconName::Users)
-                    .size_4()
+                    .size_3p5()
                     .text_color(theme.colors.primary),
             );
         let rail = vec![

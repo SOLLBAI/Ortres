@@ -9,7 +9,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::shell::layout;
-use crate::theme::Theme;
+use crate::theme::{Appearance, Theme};
+use crate::ui::dialog::{fade_backdrop, miniwindow_border, miniwindow_shade};
 use crate::ui::{ButtonSize, ButtonVariant, IconButton};
 
 const CLOSE: &str = "Close";
@@ -49,6 +50,9 @@ pub fn frame(
         0.
     };
     let bar = layout::TITLEBAR_HEIGHT;
+    let dark = theme.appearance == Appearance::Dark;
+    let shade = miniwindow_shade(colors.background, dark);
+    let border = miniwindow_border(colors.foreground, dark);
     let card = h_flex()
         .id("modal-sheet")
         .role(Role::Dialog)
@@ -65,15 +69,15 @@ pub fn frame(
         .when(inset > 0., |card| {
             card.rounded(theme.sizes.radius_2xl)
                 .border_1()
-                .border_color(colors.border)
+                .border_color(border)
                 .shadow_lg()
         })
         .child(content)
         .focus_trap("modal-trap", focus);
-    div()
+    let shade_layer = div()
         .absolute()
         .inset_0()
-        // With no id or handler, the title bar under it still takes the pointer.
+        // The caption buttons remain bright and keep taking pointer input.
         .child(
             div()
                 .absolute()
@@ -81,8 +85,13 @@ pub fn frame(
                 .left_0()
                 .right(px(WINDOW_BUTTONS))
                 .h(px(bar))
-                .bg(theme.dialog_backdrop()),
+                .bg(shade),
         )
+        .child(div().absolute().inset_0().top(px(bar)).bg(shade));
+    div()
+        .absolute()
+        .inset_0()
+        .child(fade_backdrop(shade_layer, "modal-shade-in"))
         .child(
             div()
                 .id("modal-backdrop")
@@ -98,7 +107,6 @@ pub fn frame(
                 .px(px(inset))
                 .pt(px((inset - bar).max(0.)))
                 .pb(px(inset))
-                .bg(theme.dialog_backdrop())
                 .on_click(|_, _, cx| crate::shell::close_modal(cx))
                 .child(card),
         )
