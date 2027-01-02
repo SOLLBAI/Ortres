@@ -12,7 +12,6 @@ use ortres_client::composer_dispatch::{ActiveTurnComposerAction, ComposerDispatc
 use ortres_client::composer_list_continuation::{
     ComposerListEdit, list_continuation_for_enter, list_indent_for_tab, list_outdent_for_tab,
 };
-use ortres_shared::composer_trigger::serialize_composer_file_link;
 use serde_json::Value;
 
 use super::banner::{self, Banner, NoticeCard, Tone};
@@ -107,8 +106,8 @@ impl Composer {
             }))
             .drag_over::<DraggedFile>(move |style, _, _, _| style.border_color(colors.ring))
             .on_drop(cx.listener(|this, file: &DraggedFile, window, cx| {
-                let mention = serialize_composer_file_link(&file.path);
-                this.insert(&format!("{mention} "), window, cx);
+                let mentions = crate::screens::thread::panel::files::dragged_mentions(&file.paths);
+                this.insert(&format!("{mentions} "), window, cx);
                 this.focus(window, cx);
             }))
             .child(
