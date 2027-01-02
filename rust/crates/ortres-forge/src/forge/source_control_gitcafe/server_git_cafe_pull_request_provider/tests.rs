@@ -1215,6 +1215,7 @@ async fn reads_line_counts_open_merge_strategies_reviewers_and_labels() {
             squash: false,
             rebase: true,
             fast_forward: None,
+            merge_trains_enabled: None,
         }
     );
     let checks: Vec<&str> = detail

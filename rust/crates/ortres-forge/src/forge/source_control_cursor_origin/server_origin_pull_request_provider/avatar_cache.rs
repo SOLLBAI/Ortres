@@ -527,6 +527,7 @@ impl OriginPullRequestProvider {
                 squash: allowed(|repository| repository.allow_squash_merge),
                 rebase: false,
                 fast_forward: None,
+                merge_trains_enabled: None,
             },
             viewer_permissions: viewer_permissions(),
             base_comparison: None,

@@ -165,6 +165,12 @@ pub struct PullRequestMergeCapabilities {
         skip_serializing_if = "Option::is_none"
     )]
     pub fast_forward: Option<bool>,
+    #[serde(
+        rename = "mergeTrainsEnabled",
+        default,
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub merge_trains_enabled: Option<bool>,
 }
 
 /// `PullRequestReactionContent`.

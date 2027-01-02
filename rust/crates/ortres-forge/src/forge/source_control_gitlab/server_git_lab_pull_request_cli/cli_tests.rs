@@ -636,6 +636,7 @@ fn action(
         target: MR,
         action,
         merge_method,
+        merge_trains_enabled: false,
         expected_head_sha: None,
         remove_agent_credits_on_merge: false,
     }

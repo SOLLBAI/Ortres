@@ -894,6 +894,7 @@ impl BitbucketPullRequestProvider {
                 squash: true,
                 rebase: true,
                 fast_forward: None,
+                merge_trains_enabled: None,
             },
             viewer_permissions: bitbucket_viewer_permissions(can_write),
             base_comparison: None,
