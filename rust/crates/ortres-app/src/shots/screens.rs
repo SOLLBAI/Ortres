@@ -591,6 +591,19 @@ pub fn issues_list(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView 
         .into()
 }
 
+pub fn issues_full(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    let theme = theme.clone();
+    cx.new(|cx| screens::issues::list::IssueList::recorded_full(theme, window, cx))
+        .into()
+}
+
+pub fn issues_beside(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
+    use screens::issues::list::IssueList;
+    let theme = theme.clone();
+    cx.new(|cx| IssueList::recorded_full(theme, window, cx).with_recorded_issue(window, cx))
+        .into()
+}
+
 pub fn issue_detail(theme: &Theme, window: &mut Window, cx: &mut App) -> AnyView {
     let theme = theme.clone();
     cx.new(|cx| screens::issues::detail::IssueScreen::recorded(theme, window, cx))

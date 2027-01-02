@@ -80,6 +80,11 @@ struct Editor {
     _events: Subscription,
 }
 
+/// The tracker took a change, so a list that shows the issue is out of date.
+pub struct Written;
+
+impl EventEmitter<Written> for IssueScreen {}
+
 pub struct IssueScreen {
     theme: Theme,
     reference: Option<IssueRef>,
@@ -244,7 +249,7 @@ impl IssueScreen {
     }
 
     /// Forgets the older pages too, as the web page's refresh does.
-    fn refresh(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.connected && !self.detail.pending {
             self.comments.clear();
             self.load(cx);
@@ -349,6 +354,7 @@ impl IssueScreen {
             done(this, result.is_ok(), cx);
             if result.is_ok() {
                 this.load(cx);
+                cx.emit(Written);
             }
             this.changed(cx);
         });

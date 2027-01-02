@@ -4,7 +4,7 @@ pub mod strings;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +19,8 @@ use ortres_client::issue_list::{
 };
 use serde_json::{Value, json};
 
-use super::model::{Issue, tracker_name};
+use super::detail::{IssueScreen, Written};
+use super::model::{Issue, IssueRef, tracker_name};
 use crate::live::{self, Live};
 use crate::screens::pull_requests::detail::model::{readable_failure, relative_time};
 use crate::screens::pull_requests::detail::parts::{hinted, icon};
@@ -43,7 +44,9 @@ pub const SCREEN_ID: &str = "P9";
 pub const IMPLEMENTED: bool = true;
 
 const LIST: &str = "issues.list";
-const PAGE: usize = 10;
+const PAGE: usize = 30;
+/// How many opened issues keep what was typed in them.
+const OPENED: usize = 5;
 const SEARCH_WAIT: Duration = Duration::from_millis(300);
 const POLL_MS: u64 = 45_000;
 /// `ortres_client::issue_list` holds one page per server; this app reads one server.
@@ -183,6 +186,15 @@ impl Search {
         }
     }
 
+    /// As it is without the filters of the bar; the quick filter stays.
+    fn unfiltered(&self) -> Self {
+        let mut search = self.cleared();
+        if let Some(quick) = self.quick() {
+            search.set_quick(quick);
+        }
+        search
+    }
+
     /// What `issues.list` is asked for.
     fn payload(&self) -> Value {
         let mut payload = json!({
@@ -233,6 +245,13 @@ enum Row {
     },
 }
 
+/// An issue that was opened beside the list.
+struct Opened {
+    reference: IssueRef,
+    screen: Entity<IssueScreen>,
+    _written: Subscription,
+}
+
 pub struct IssueList {
     theme: Theme,
     search: Search,
@@ -254,6 +273,15 @@ pub struct IssueList {
     /// The filter came from the last visit, and gives way to everything when it holds nothing.
     remembered: bool,
     rows: TabList<Row>,
+    /// The labels and people seen so far. A filter must still offer the others once it is set.
+    labels: BTreeSet<String>,
+    people: BTreeSet<String>,
+    common_labels: HashSet<String>,
+    /// The newest last.
+    opened: Vec<Opened>,
+    beside: Option<IssueRef>,
+    /// The rows have room for no more than their title.
+    tight: bool,
     debounce: Option<Task<()>>,
     poll: Option<Task<()>>,
     fixed_now: Option<i64>,
@@ -295,6 +323,12 @@ impl IssueList {
             counts: HashMap::new(),
             remembered: false,
             rows: TabList::default(),
+            labels: BTreeSet::new(),
+            people: BTreeSet::new(),
+            common_labels: HashSet::new(),
+            opened: Vec::new(),
+            beside: None,
+            tight: false,
             debounce: None,
             poll: None,
             fixed_now: None,
@@ -321,6 +355,56 @@ impl IssueList {
         }]);
         screen.fixed_now = ortres_shared::date_parse::date_parse("2026-03-04T12:00:00Z");
         screen.list = Loaded::known(recorded_fixture());
+        screen.hold();
+        screen.rebuild();
+        screen
+    }
+
+    /// The list with a screen full of made-up issues of one tracker, for the pictures.
+    pub fn recorded_full(theme: Theme, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        const TITLES: [&str; 8] = [
+            "The greenhouse vents close too early on warm evenings",
+            "Show how much water each bed used this week",
+            "The pump starts twice when two timers end together",
+            "Keep the old seed list",
+            "Frost warnings arrive an hour late",
+            "Let two people share one garden",
+            "The moisture chart is empty after midnight",
+            "Name a bed by its plants when nobody named it",
+        ];
+        const KINDS: [(&str, &str); 2] = [("bug", "d73a4a"), ("enhancement", "a2eeef")];
+        const DIFFICULTIES: [(&str, &str); 3] = [
+            ("difficulty: easy", "0e8a16"),
+            ("difficulty: medium", "fbca04"),
+            ("difficulty: hard", "d93f0b"),
+        ];
+        let mut answer = recorded_fixture();
+        let label = |(name, color): (&str, &str)| json!({ "name": name, "color": color });
+        let entries: Vec<_> = (0..24)
+            .map(|index| {
+                let mut entry = answer["entries"][index % 3].clone();
+                let number = (512 - index * 3).to_string();
+                entry["title"] = json!(TITLES[index % TITLES.len()]);
+                entry["displayKey"] = json!(format!("#{number}"));
+                entry["key"] = json!(number);
+                entry["url"] = json!(format!("https://github.com/example/garden/issues/{number}"));
+                entry["labels"] = json!([
+                    label(("needs-triage", "fbca04")),
+                    label(KINDS[index % KINDS.len()]),
+                    label(DIFFICULTIES[index % DIFFICULTIES.len()]),
+                ]);
+                let (day, hour) = (4 - index / 12, 11 - index % 12);
+                entry["updatedAt"] = json!(format!("2026-03-0{day}T{hour:02}:00:00Z"));
+                entry
+            })
+            .collect();
+        let trackers = answer["trackers"].as_array().cloned().unwrap_or_default();
+        answer["entries"] = json!(entries);
+        answer["trackers"] = json!(trackers.into_iter().take(1).collect::<Vec<_>>());
+        let mut screen = Self::recorded(theme, window, cx);
+        screen.pages.clear();
+        screen.labels.clear();
+        screen.list = Loaded::known(answer);
         screen.hold();
         screen.rebuild();
         screen
@@ -396,6 +480,11 @@ impl IssueList {
         };
         if without_quick(&before) != without_quick(&self.search) {
             self.counts.clear();
+        }
+        let place = |it: &Search| (it.project.clone(), it.host.clone(), it.hidden.clone());
+        if place(&before) != place(&self.search) {
+            self.labels.clear();
+            self.people.clear();
         }
         self.list.value = None;
         self.list.error = None;
@@ -555,11 +644,13 @@ impl IssueList {
         for group in groups {
             let text = |key: &str| group.tracker[key].as_str().unwrap_or_default().to_owned();
             let host = text("host");
-            rows.push(Row::Tracker {
-                name: tracker_name(&text("tracker")),
-                host: host.clone(),
-                projects: group.tracker["projectCount"].as_u64().unwrap_or(0),
-            });
+            if show_tracker {
+                rows.push(Row::Tracker {
+                    name: tracker_name(&text("tracker")),
+                    host: host.clone(),
+                    projects: group.tracker["projectCount"].as_u64().unwrap_or(0),
+                });
+            }
             let configured = group.tracker["configured"] == true;
             if !configured {
                 let detail = text("detail");
@@ -613,6 +704,16 @@ impl IssueList {
             }
         }
         self.rows.sync(rows);
+        let common = parts::common_labels(self.issues().map(|it| it.labels.as_slice()));
+        let labels: Vec<_> = self.issues().flat_map(|it| &it.labels).cloned().collect();
+        let people: Vec<_> = self
+            .issues()
+            .flat_map(|it| &it.assignees)
+            .map(|it| it.login.clone())
+            .collect();
+        self.common_labels = common;
+        self.labels.extend(labels.into_iter().map(|it| it.name));
+        self.people.extend(people);
         self.count();
     }
 
@@ -707,7 +808,7 @@ impl IssueList {
         let search = &self.search;
         let mut filters = vec![
             Some(Filter {
-                label: copy::STATE,
+                label: copy::STATE.into(),
                 choices: vec![
                     Choice::new("open", copy::OPEN, AssetIcon::CircleDot),
                     Choice::new("closed", copy::CLOSED, AssetIcon::CircleCheck),
@@ -717,7 +818,7 @@ impl IssueList {
                 pick: Self::pick(cx, |search, value| search.status = value.to_owned()),
             }),
             Some(Filter {
-                label: copy::INVOLVEMENT,
+                label: copy::INVOLVEMENT.into(),
                 choices: vec![
                     Choice::new("all", copy::EVERYONE, AssetIcon::Users),
                     Choice::new("authored", copy::OPENED_BY_ME, AssetIcon::PenLine),
@@ -740,7 +841,7 @@ impl IssueList {
                 .filter(|id| !search.hidden.contains(id))
                 .collect();
             filters.push(Some(Filter {
-                label: copy::PROJECTS,
+                label: copy::PROJECTS.into(),
                 choices,
                 values: shown,
                 pick: Self::pick(cx, |search, value| parts::toggle(&mut search.hidden, value)),
@@ -755,27 +856,20 @@ impl IssueList {
                     .map(|(host, label)| Choice::new(host, label, AssetIcon::Ticket)),
             );
             filters.push(Some(Filter {
-                label: copy::TRACKER,
+                label: copy::TRACKER.into(),
                 choices,
                 values: vec![search.host.clone().unwrap_or_default()],
                 pick: Self::pick(cx, |search, value| search.host = chosen(value)),
             }));
         }
-        let distinct = |names: Vec<&String>| {
-            let mut names: Vec<_> = names.into_iter().cloned().collect();
+        let sorted = |names: &BTreeSet<String>| {
+            let mut names: Vec<_> = names.iter().cloned().collect();
             names.sort_by_key(|name| name.to_lowercase());
-            names.dedup();
             names
         };
-        let people = distinct(
-            self.issues()
-                .flat_map(|it| &it.assignees)
-                .map(|it| &it.login)
-                .collect(),
-        );
         let mut people = parts::named_choices(
             copy::ANYONE,
-            people,
+            sorted(&self.people),
             search.assignee.as_slice(),
             AssetIcon::UserRound,
         );
@@ -787,7 +881,7 @@ impl IssueList {
         };
         filters.push(None);
         filters.push(Some(Filter {
-            label: copy::ASSIGNED_TO_FILTER,
+            label: copy::ASSIGNED_TO_FILTER.into(),
             choices: people,
             values: vec![who],
             pick: Self::pick(cx, |search, value| {
@@ -802,25 +896,72 @@ impl IssueList {
                 }
             }),
         }));
-        let labels = distinct(
-            self.issues()
-                .flat_map(|it| &it.labels)
-                .map(|it| &it.name)
-                .collect(),
-        );
+        let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut single = Vec::new();
+        for label in sorted(&self.labels) {
+            match parts::grouped_label(&label) {
+                Some((group, _)) => groups.entry(group.to_owned()).or_default().push(label),
+                None => single.push(label),
+            }
+        }
+        // A group of one is no choice.
+        groups.retain(|_, labels| {
+            let several = labels.len() > 1;
+            if !several {
+                single.append(labels);
+            }
+            several
+        });
+        single.sort_by_key(|label| label.to_lowercase());
+        let in_group = |label: &String| {
+            parts::grouped_label(label).is_some_and(|(group, _)| groups.contains_key(group))
+        };
+        let (grouped, plain): (Vec<_>, Vec<_>) = search.labels.iter().cloned().partition(in_group);
+        let held = grouped.clone();
         filters.push(Some(Filter {
-            label: copy::LABELS,
-            choices: parts::named_choices(copy::ANY, labels, &search.labels, AssetIcon::Tag),
-            values: if search.labels.is_empty() {
+            label: copy::LABELS.into(),
+            choices: parts::named_choices(copy::ANY, single, &plain, AssetIcon::Tag),
+            values: if plain.is_empty() {
                 vec![String::new()]
             } else {
-                search.labels.clone()
+                plain
             },
-            pick: Self::pick(cx, |search, value| parts::toggle(&mut search.labels, value)),
+            pick: Self::pick(cx, move |search, value| {
+                if value.is_empty() {
+                    search.labels.clone_from(&held);
+                } else {
+                    parts::toggle(&mut search.labels, value);
+                }
+            }),
         }));
+        for (group, labels) in &groups {
+            let of_group = |label: &String| {
+                parts::grouped_label(label).is_some_and(|(it, _)| it == group.as_str())
+            };
+            let mut choices = vec![Choice::new("", copy::ANY, AssetIcon::Layers)];
+            choices.extend(labels.iter().map(|label| {
+                let name = parts::grouped_label(label).map_or(label.as_str(), |(_, name)| name);
+                Choice::new(label, name, AssetIcon::Tag)
+            }));
+            let value = grouped.iter().find(|label| of_group(label));
+            let group = group.clone();
+            filters.push(Some(Filter {
+                label: parts::capitalized(&group).into(),
+                choices,
+                values: vec![value.cloned().unwrap_or_default()],
+                // A tracker looks for every label at once, and an issue has one of a group.
+                pick: Self::pick(cx, move |search, value| {
+                    search.labels.retain(|label| {
+                        parts::grouped_label(label).is_none_or(|(it, _)| it != group)
+                    });
+                    search.labels.extend(chosen(value));
+                }),
+            }));
+        }
         filters
     }
 
+    /// The filters that have no button of their own on the page.
     fn chips(&self, cx: &Context<Self>) -> Vec<Chip> {
         let search = &self.search;
         let mut chips = Vec::new();
@@ -832,18 +973,6 @@ impl IssueList {
                 remove: Rc::new(move |window, cx| remove("", window, cx)),
             });
         };
-        let status = match search.status.as_str() {
-            "all" => Some(copy::OPEN_AND_CLOSED),
-            "closed" => Some(copy::CLOSED),
-            _ => None,
-        };
-        if let Some(label) = status {
-            add(
-                "status".to_owned(),
-                label.to_owned(),
-                Box::new(|it| it.status = Search::default().status),
-            );
-        }
         let who = match search.who.as_str() {
             // The quick filter in force is seen above the list.
             _ if search.quick().is_some() => None,
@@ -857,21 +986,6 @@ impl IssueList {
                 "who".to_owned(),
                 label,
                 Box::new(|it| it.who = Search::default().who),
-            );
-        }
-        if let Some(who) = &search.assignee {
-            add(
-                "assignee".to_owned(),
-                copy::ASSIGNED_TO.replace("{who}", who),
-                Box::new(|it| it.assignee = None),
-            );
-        }
-        for label in &search.labels {
-            let off = label.clone();
-            add(
-                format!("label-{label}"),
-                copy::LABEL_FILTER.replace("{label}", label),
-                Box::new(move |it| it.labels.retain(|label| *label != off)),
             );
         }
         if let Some(host) = &search.host {
@@ -920,7 +1034,6 @@ impl IssueList {
                 search.created_first = value == "created"
             }),
         ));
-        buttons.push(parts::filter_button(copy::FILTER, self.filters(cx)));
         buttons.push(
             IconButton::new("list-refresh", Icon::new(AssetIcon::RefreshCw))
                 .label(copy::REFRESH_ISSUES)
@@ -942,6 +1055,64 @@ impl IssueList {
                     .aria_label(copy::SEARCH_ISSUES),
             );
         parts::toolbar(field, buttons)
+    }
+
+    fn filter_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let without = self.search.unfiltered();
+        let clear = (without != self.search).then(|| {
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.change(cx, |search| *search = without.clone());
+            })
+        });
+        let menu = [copy::INVOLVEMENT, copy::PROJECTS, copy::TRACKER];
+        parts::filter_bar(self.filters(cx), &menu, clear)
+    }
+
+    /// Opens an issue beside the list. One that was open before has what was typed in it.
+    fn open_beside(&mut self, reference: IssueRef, window: &mut Window, cx: &mut Context<Self>) {
+        let held = self.opened.iter().position(|it| it.reference == reference);
+        let opened = match held {
+            Some(index) => {
+                let opened = self.opened.remove(index);
+                opened.screen.update(cx, |screen, cx| screen.refresh(cx));
+                opened
+            }
+            None => {
+                let (theme, named) = (self.theme.clone(), Some(reference.clone()));
+                let screen = cx.new(|cx| IssueScreen::live(theme, named, window, cx));
+                let written = cx.subscribe(&screen, |this, _, _: &Written, cx| {
+                    this.load(true, cx);
+                });
+                Opened {
+                    reference: reference.clone(),
+                    screen,
+                    _written: written,
+                }
+            }
+        };
+        self.opened.push(opened);
+        if self.opened.len() > OPENED {
+            self.opened.remove(0);
+        }
+        self.beside = Some(reference);
+        cx.notify();
+    }
+
+    /// The list with the recorded issue beside it, for the pictures.
+    pub fn with_recorded_issue(mut self, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let Some(reference) = self.issues().next().map(Issue::reference) else {
+            return self;
+        };
+        let theme = self.theme.clone();
+        let screen = cx.new(|cx| IssueScreen::recorded(theme, window, cx));
+        let written = cx.subscribe(&screen, |_, _, _: &Written, _| {});
+        self.opened.push(Opened {
+            reference: reference.clone(),
+            screen,
+            _written: written,
+        });
+        self.beside = Some(reference);
+        self
     }
 
     fn body(&mut self, cx: &mut Context<Self>) -> AnyElement {
@@ -1048,7 +1219,7 @@ impl IssueList {
                 issue,
                 show_scope,
                 show_tracker,
-            } => self.issue(issue, *show_scope, *show_tracker),
+            } => self.issue(issue, *show_scope, *show_tracker, cx.entity().downgrade()),
             Row::More { host, failed } => {
                 let loading = self.loading_more.as_ref() == Some(host);
                 let label = match (loading, failed) {
@@ -1070,10 +1241,16 @@ impl IssueList {
                     .into_any_element()
             }
         };
-        parts::column(div().pb_1().child(content)).into_any_element()
+        parts::column(content).into_any_element()
     }
 
-    fn issue(&self, issue: &Issue, show_scope: bool, show_tracker: bool) -> AnyElement {
+    fn issue(
+        &self,
+        issue: &Issue,
+        show_scope: bool,
+        show_tracker: bool,
+        screen: WeakEntity<Self>,
+    ) -> AnyElement {
         let theme = &self.theme;
         let id = format!("{}-{}-{}", issue.host, issue.scope, issue.key);
         let (glyph, color) = issue.state.look(theme);
@@ -1082,16 +1259,33 @@ impl IssueList {
             issue.state.name.clone(),
             icon(glyph, 16., color),
         );
-        let truncated = |text: String| div().min_w_0().truncate().child(text).into_any_element();
-        let mut meta = vec![parts::row_author(theme, &id, issue.author.as_ref())];
-        meta.extend(parts::row_assignees(theme, &id, &issue.assignees));
-        if show_tracker {
-            meta.push(truncated(tracker_name(&issue.tracker)));
+        let truncated = |text: String| {
+            div()
+                .max_w(px(160.))
+                .truncate()
+                .child(text)
+                .into_any_element()
+        };
+        let mut meta = Vec::new();
+        if !self.tight {
+            if show_tracker {
+                meta.push(truncated(tracker_name(&issue.tracker)));
+            }
+            if show_scope {
+                meta.push(truncated(issue.scope.clone()));
+            }
+            meta.extend(parts::row_labels(
+                theme,
+                &id,
+                &issue.labels,
+                &self.common_labels,
+                3,
+            ));
+            // Every row of "Assigned to me" would show the same person.
+            if self.search.quick() != Some("assigned") {
+                meta.extend(parts::row_assignees(theme, &id, &issue.assignees));
+            }
         }
-        if show_scope {
-            meta.push(truncated(issue.scope.clone()));
-        }
-        meta.extend(parts::row_labels(theme, &issue.labels, 3));
         let comments = (issue.comment_count > 0).then(|| {
             div()
                 .flex()
@@ -1113,22 +1307,27 @@ impl IssueList {
             status: comments,
             meta,
             age: relative_time(&issue.updated_at, self.fixed_now.unwrap_or_else(now_ms)),
+            open: self.beside.as_ref() == Some(&issue.reference()),
         };
-        let route = issue.reference().route();
+        let reference = issue.reference();
         parts::list_row(
             theme,
             format!("row-{id}"),
             format!("{} {}", issue.display_key, issue.title),
             glyph.into_any_element(),
             lines,
-            move |_, _, cx| crate::shell::navigate(route.clone(), cx),
+            move |_, window, cx| {
+                let reference = reference.clone();
+                let _ = screen.update(cx, |this, cx| this.open_beside(reference, window, cx));
+            },
         )
     }
 }
 
 impl Render for IssueList {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.theme = Theme::installed(cx).clone();
+        self.tight = parts::is_tight(window, self.beside.is_some());
         let screen = cx.entity().downgrade();
         let chips = parts::filter_chips(self.chips(cx), move |_, _, cx| {
             let _ = screen.update(cx, |this, cx| {
@@ -1157,17 +1356,45 @@ impl Render for IssueList {
         let head = div()
             .flex()
             .flex_col()
-            .gap_4()
+            .gap_3()
             .pt_6()
             .pb_4()
             .child(self.toolbar(cx))
             .child(self.quick_filters(cx))
+            .child(self.filter_bar(cx))
             .children(chips)
             .children(alert);
-        parts::page(&self.theme)
+        let list = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
             .child(parts::header(parts::ISSUES, self.search.project.as_deref()))
             .child(parts::column(head))
-            .child(div().flex_1().min_h_0().child(self.body(cx)))
+            .child(div().flex_1().min_h_0().child(self.body(cx)));
+        let panel = self.beside.as_ref().and_then(|reference| {
+            let opened = self.opened.iter().find(|it| it.reference == *reference)?;
+            let close = cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.beside = None;
+                cx.notify();
+            });
+            Some(parts::beside(
+                &self.theme,
+                window,
+                Some(reference.route()),
+                close,
+                opened.screen.clone(),
+            ))
+        });
+        parts::page(&self.theme).child(
+            div()
+                .relative()
+                .flex()
+                .size_full()
+                .min_h_0()
+                .child(list)
+                .children(panel),
+        )
     }
 }
 

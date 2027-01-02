@@ -140,6 +140,12 @@ pub struct PullRequestList {
     /// The pull request open beside the list, and whether the panel shows it.
     detail: Option<Entity<PullRequestScreen>>,
     detail_shown: bool,
+    /// The address of the pull request in `detail`.
+    beside: Option<String>,
+    /// The rows have room for no more than their title.
+    tight: bool,
+    common_labels: HashSet<String>,
+    several_repositories: bool,
     detail_changes: Option<Subscription>,
     /// The page was left and is only kept, so it does not ask on a timer.
     away: bool,
@@ -190,6 +196,10 @@ impl PullRequestList {
             views: Views::default(),
             detail: None,
             detail_shown: false,
+            beside: None,
+            tight: false,
+            common_labels: HashSet::new(),
+            several_repositories: false,
             detail_changes: None,
             away: false,
             fixed_now: None,
@@ -528,6 +538,18 @@ impl PullRequestList {
             rows.extend(self.footer(answer));
         }
         self.rows.sync(rows);
+        let entries = || {
+            self.rows.rows.iter().filter_map(|row| match row {
+                Row::Entry(entry) => Some(entry.as_ref()),
+                _ => None,
+            })
+        };
+        let common = parts::common_labels(entries().map(|it| it.labels.as_slice()));
+        let several = entries()
+            .zip(entries().skip(1))
+            .any(|(one, next)| one.repository != next.repository);
+        self.common_labels = common;
+        self.several_repositories = several;
     }
 
     fn footer(&self, answer: &Answer) -> Option<Row> {
@@ -560,7 +582,7 @@ impl PullRequestList {
         let one = |value: &Option<String>| vec![value.clone().unwrap_or_default()];
         let mut filters = vec![
             Some(Filter {
-                label: copy::STATE,
+                label: copy::STATE.into(),
                 choices: vec![
                     Choice::new("all", copy::ALL, AssetIcon::Layers),
                     Choice::new("open", copy::OPEN, AssetIcon::GitPullRequestArrow),
@@ -571,7 +593,7 @@ impl PullRequestList {
                 pick: Self::pick(cx, |search, value| search.state = value.to_owned()),
             }),
             Some(Filter {
-                label: copy::INVOLVEMENT,
+                label: copy::INVOLVEMENT.into(),
                 choices: vec![
                     Choice::new("reviewing", copy::REVIEW_REQUESTED, AssetIcon::Eye),
                     Choice::new("authored", copy::MINE, AssetIcon::PenLine),
@@ -582,7 +604,7 @@ impl PullRequestList {
             }),
             None,
             Some(Filter {
-                label: copy::ASSIGNED_TO_FILTER,
+                label: copy::ASSIGNED_TO_FILTER.into(),
                 choices: parts::named_choices(
                     copy::ANYONE,
                     model::assignees(entries),
@@ -593,7 +615,7 @@ impl PullRequestList {
                 pick: Self::pick(cx, |search, value| search.assigned_to = chosen(value)),
             }),
             Some(Filter {
-                label: copy::AUTHOR,
+                label: copy::AUTHOR.into(),
                 choices: parts::named_choices(
                     copy::ANYONE,
                     model::authors(entries),
@@ -604,7 +626,7 @@ impl PullRequestList {
                 pick: Self::pick(cx, |search, value| search.author = chosen(value)),
             }),
             Some(Filter {
-                label: copy::LABELS,
+                label: copy::LABELS.into(),
                 choices: parts::named_choices(
                     copy::ALL,
                     model::labels(entries),
@@ -619,7 +641,7 @@ impl PullRequestList {
                 pick: Self::pick(cx, |search, value| parts::toggle(&mut search.labels, value)),
             }),
             Some(Filter {
-                label: copy::DRAFT,
+                label: copy::DRAFT.into(),
                 choices: vec![
                     Choice::new("", copy::ALL, AssetIcon::Layers),
                     Choice::new("only", copy::DRAFTS_ONLY, AssetIcon::GitPullRequestDraft),
@@ -629,7 +651,7 @@ impl PullRequestList {
                 pick: Self::pick(cx, |search, value| search.draft = chosen(value)),
             }),
             Some(Filter {
-                label: copy::REVIEW,
+                label: copy::REVIEW.into(),
                 choices: vec![
                     Choice::new("", copy::ALL, AssetIcon::Layers),
                     Choice::new("approved", copy::APPROVED, AssetIcon::CircleCheck),
@@ -646,7 +668,7 @@ impl PullRequestList {
                 pick: Self::pick(cx, |search, value| search.review = chosen(value)),
             }),
             Some(Filter {
-                label: copy::CHECKS,
+                label: copy::CHECKS.into(),
                 choices: vec![
                     Choice::new("", copy::ALL, AssetIcon::Layers),
                     Choice::new("passing", copy::PASSING, AssetIcon::CircleCheck),
@@ -669,7 +691,7 @@ impl PullRequestList {
                     .map(|it| Choice::new(&it.host, &it.host, AssetIcon::Server)),
             );
             filters.push(Some(Filter {
-                label: copy::HOST,
+                label: copy::HOST.into(),
                 choices,
                 values: one(&search.host),
                 pick: Self::pick(cx, |search, value| search.host = chosen(value)),
@@ -678,6 +700,7 @@ impl PullRequestList {
         filters
     }
 
+    /// The filters that have no button of their own on the page.
     fn chips(&self, cx: &Context<Self>) -> Vec<Chip> {
         let mut search = self.search.clone();
         // The quick filter in force is seen above the list.
@@ -694,21 +717,6 @@ impl PullRequestList {
                 remove: Rc::new(move |window, cx| remove("", window, cx)),
             });
         };
-        match search.state.as_str() {
-            "open" => {}
-            state => {
-                let label = match state {
-                    "closed" => copy::CLOSED,
-                    "merged" => copy::MERGED,
-                    _ => copy::OPEN_CLOSED_MERGED,
-                };
-                add(
-                    "state",
-                    label.to_owned(),
-                    Box::new(|it| it.state = Search::default().state),
-                );
-            }
-        }
         if search.involvement != "all" {
             let label = match search.involvement.as_str() {
                 "authored" => copy::MINE,
@@ -727,48 +735,12 @@ impl PullRequestList {
                 Box::new(|it| it.assigned_to = None),
             );
         }
-        if let Some(author) = &search.author {
-            add(
-                "author",
-                copy::AUTHOR_FILTER.replace("{author}", author),
-                Box::new(|it| it.author = None),
-            );
-        }
-        for label in &search.labels {
-            let off = label.clone();
-            add(
-                &format!("label-{label}"),
-                copy::LABEL_FILTER.replace("{label}", label),
-                Box::new(move |it| it.labels.retain(|label| *label != off)),
-            );
-        }
         if let Some(draft) = &search.draft {
             let label = match draft.as_str() {
                 "only" => copy::DRAFTS_ONLY,
                 _ => copy::HIDE_DRAFTS,
             };
             add("draft", label.to_owned(), Box::new(|it| it.draft = None));
-        }
-        if let Some(review) = &search.review {
-            let label = match review.as_str() {
-                "approved" => copy::APPROVED,
-                "changes-requested" => copy::CHANGES_REQUESTED,
-                "undecided" => copy::NEEDS_REVIEW,
-                "review-required" => copy::REVIEW_REQUIRED,
-                _ => copy::NO_REVIEWS,
-            };
-            add("review", label.to_owned(), Box::new(|it| it.review = None));
-        }
-        if let Some(checks) = &search.checks {
-            let result = match checks.as_str() {
-                "passing" => copy::PASSING,
-                _ => copy::FAILING,
-            };
-            add(
-                "checks",
-                copy::CHECKS_FILTER.replace("{result}", result),
-                Box::new(|it| it.checks = None),
-            );
         }
         if let Some(host) = &search.host {
             add("host", host.clone(), Box::new(|it| it.host = None));
@@ -811,7 +783,6 @@ impl PullRequestList {
             self.search.sort.name().to_owned(),
             Self::pick(cx, |search, value| search.sort = Sort::parse(value)),
         ));
-        buttons.push(parts::filter_button(copy::FILTER, self.filters(cx)));
         buttons.push(self.views_button(cx));
         buttons.push(
             IconButton::new("list-refresh", Icon::new(AssetIcon::RefreshCw))
@@ -831,6 +802,25 @@ impl PullRequestList {
                     .aria_label(copy::SEARCH_LABEL),
             );
         parts::toolbar(field, buttons)
+    }
+
+    fn filter_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut without = self.search.cleared();
+        if let Some(quick) = Quick::of(&self.search) {
+            quick.apply(&mut without);
+        }
+        let clear = (without != self.search).then(|| {
+            cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.change(cx, |search| *search = without.clone());
+            })
+        });
+        let menu = [
+            copy::INVOLVEMENT,
+            copy::ASSIGNED_TO_FILTER,
+            copy::DRAFT,
+            copy::HOST,
+        ];
+        parts::filter_bar(self.filters(cx), &menu, clear)
     }
 
     fn quick_filters(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1079,7 +1069,7 @@ impl PullRequestList {
                 .into_any_element(),
             Row::Note(busy, text) => parts::note(&self.theme, *busy, text),
         };
-        parts::column(div().pb(px(2.)).child(content)).into_any_element()
+        parts::column(content).into_any_element()
     }
 
     fn entry(&self, entry: &Entry, screen: WeakEntity<Self>) -> AnyElement {
@@ -1174,16 +1164,21 @@ impl PullRequestList {
                 .to_owned();
             meta.push(div().flex_none().child(name).into_any_element());
         }
-        meta.push(parts::row_author(theme, &id, entry.author.as_ref()));
-        meta.extend(parts::row_assignees(theme, &id, &entry.assignees));
-        meta.push(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(entry.repository.clone())
-                .into_any_element(),
-        );
-        meta.extend(parts::row_labels(theme, &entry.labels, 3));
+        if !self.tight {
+            if self.several_repositories {
+                let name = div().max_w(px(160.)).truncate();
+                meta.push(name.child(entry.repository.clone()).into_any_element());
+            }
+            meta.extend(parts::row_labels(
+                theme,
+                &id,
+                &entry.labels,
+                &self.common_labels,
+                2,
+            ));
+            meta.push(parts::row_author(theme, &id, entry.author.as_ref()));
+            meta.extend(parts::row_assignees(theme, &id, &entry.assignees));
+        }
 
         let changed = entry.additions + entry.deletions > 0;
         let lines = RowLines {
@@ -1197,6 +1192,7 @@ impl PullRequestList {
                 .then(|| diff_stat(theme, entry.additions, entry.deletions).into_any_element()),
             meta,
             age: relative_time(&entry.updated_at, self.fixed_now.unwrap_or_else(now_ms)),
+            open: self.detail_shown && self.beside.as_ref() == Some(&reference(entry).route()),
         };
         let route = reference(entry).route();
         let name = format!("#{} {}", entry.number, entry.title);
@@ -1232,6 +1228,7 @@ impl PullRequestList {
             }
         }));
         self.detail = Some(detail);
+        self.beside = Some(route.to_owned());
         self.detail_shown = true;
         cx.notify();
     }
@@ -1270,6 +1267,7 @@ impl Kept for PullRequestList {
 impl Render for PullRequestList {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.theme = Theme::installed(cx).clone();
+        self.tight = parts::is_tight(window, self.detail_shown);
         let chips = self.chips(cx);
         let screen = cx.entity().downgrade();
         let chips = parts::filter_chips(chips, move |_, _, cx| {
@@ -1283,6 +1281,7 @@ impl Render for PullRequestList {
             .pb_4()
             .child(self.toolbar(cx))
             .child(self.quick_filters(cx))
+            .child(self.filter_bar(cx))
             .children(chips)
             .children(self.alert(cx));
         let toggle = IconButton::new("list-panel", Icon::new(AssetIcon::PanelRight))
@@ -1309,31 +1308,13 @@ impl Render for PullRequestList {
             )
             .child(parts::column(head))
             .child(div().flex_1().min_h_0().child(self.body(cx)));
-        // A narrow window has no room for both.
-        let width = f32::from(window.viewport_size().width);
-        let narrow = width <= 760.;
         let panel = self
             .detail
             .clone()
             .filter(|_| self.detail_shown)
             .map(|detail| {
-                let panel = div()
-                    .flex_none()
-                    .min_h_0()
-                    .border_l_1()
-                    .border_color(self.theme.colors.border)
-                    .child(detail);
-                if narrow {
-                    panel
-                        .occlude()
-                        .absolute()
-                        .top(px(38.))
-                        .bottom_0()
-                        .right_0()
-                        .w(px((width * 0.88).min(384.)))
-                } else {
-                    panel.w(px((width * 0.7).min(540.)))
-                }
+                let close = cx.listener(|this, _: &ClickEvent, _, cx| this.toggle_panel(cx));
+                parts::beside(&self.theme, window, self.beside.clone(), close, detail)
             });
         let dialog = self.view_dialog(&self.theme.clone(), window, cx);
         parts::page(&self.theme)

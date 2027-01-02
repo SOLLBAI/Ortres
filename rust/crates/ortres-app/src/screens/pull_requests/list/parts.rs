@@ -1,12 +1,13 @@
 //! What the lists of pull requests and of issues share: the page around them, their menus, the
-//! chips of the filters in force, and the two lines of a row.
+//! filters and their chips, the line of a row, and the panel beside the list.
 
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::assets::IconName as AssetIcon;
-use gpui_kit::component::Icon;
 use gpui_kit::component::button::{Button as KitButton, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use gpui_kit::component::{Icon, Sizable as _};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -19,8 +20,8 @@ use crate::screens::pull_requests::detail::model::{Actor, Label};
 use crate::screens::pull_requests::detail::parts::{avatar, hinted, icon};
 use crate::theme::Theme;
 use crate::ui::{
-    Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, Skeleton, Spinner,
-    SpinnerSize, TabItem, Tabs,
+    Badge, BadgeSize, BadgeVariant, Button, ButtonSize, ButtonVariant, IconButton, Skeleton,
+    Spinner, SpinnerSize, TabItem, Tabs,
 };
 
 /// `max-w-6xl`, the width the web page lets a list grow to.
@@ -67,7 +68,7 @@ fn choice_items(
 /// One filter: a line of the menu that opens its choices, with the ones in force ticked.
 #[derive(Clone)]
 pub struct Filter {
-    pub label: &'static str,
+    pub label: SharedString,
     pub choices: Vec<Choice>,
     pub values: Vec<String>,
     pub pick: Pick,
@@ -94,7 +95,8 @@ pub fn choice_button(
 
 /// The filter menu; `None` is a line between two groups of filters.
 pub fn filter_button(name: impl Into<SharedString>, filters: Vec<Option<Filter>>) -> AnyElement {
-    menu_button("list-filter", AssetIcon::ListFilter, copy::FILTER, name)
+    menu_button("list-filter", AssetIcon::ListFilter, copy::MORE, name)
+        .small()
         .dropdown_menu(move |mut menu, window, cx| {
             for filter in &filters {
                 let Some(filter) = filter.clone() else {
@@ -107,15 +109,111 @@ pub fn filter_button(name: impl Into<SharedString>, filters: Vec<Option<Filter>>
                     .find(|choice| filter.values.contains(&choice.value))
                     .or(filter.choices.first())
                     .map(|choice| Icon::new(choice.icon));
-                menu =
-                    menu.submenu_with_icon(current, filter.label, window, cx, move |menu, _, _| {
+                menu = menu.submenu_with_icon(
+                    current,
+                    filter.label.clone(),
+                    window,
+                    cx,
+                    move |menu, _, _| {
                         let menu = menu.scrollable(true).max_h(px(MENU_HEIGHT));
                         choice_items(menu, &filter.choices, &filter.values, &filter.pick)
-                    });
+                    },
+                );
             }
             menu
         })
         .into_any_element()
+}
+
+/// The state to one side, then the filters people reach for with what is in force written on them.
+/// Those named in `menu` stay in one menu; `clear` is there while something is narrowed.
+pub fn filter_bar(
+    filters: Vec<Option<Filter>>,
+    menu: &[&str],
+    clear: Option<impl Fn(&ClickEvent, &mut Window, &mut App) + 'static>,
+) -> AnyElement {
+    let (mut states, mut shown, mut rest) = (None, Vec::new(), Vec::new());
+    for filter in filters.into_iter().flatten() {
+        if &*filter.label == copy::STATE {
+            states = Some(filter);
+        } else if menu.contains(&&*filter.label) {
+            rest.push(Some(filter));
+        } else {
+            shown.push(filter);
+        }
+    }
+    let states = states.into_iter().flat_map(|filter| {
+        let Filter {
+            choices,
+            values,
+            pick,
+            ..
+        } = filter;
+        choices.into_iter().map(move |choice| {
+            let (pick, value) = (pick.clone(), choice.value.clone());
+            Button::new(format!("state-{}", choice.value))
+                .label(choice.label)
+                .size(ButtonSize::Xs)
+                .variant(if values.contains(&choice.value) {
+                    ButtonVariant::Secondary
+                } else {
+                    ButtonVariant::GhostMuted
+                })
+                .on_click(move |_, window, cx| pick(&value, window, cx))
+        })
+    });
+    let shown = shown.into_iter().map(|filter| {
+        let id = SharedString::from(format!("filter-{}", filter.label));
+        KitButton::new(id)
+            .secondary()
+            .outline()
+            .small()
+            .label(filter_label(&filter))
+            .dropdown_caret(true)
+            .dropdown_menu(move |menu, _, _| {
+                let menu = menu.scrollable(true).max_h(px(MENU_HEIGHT));
+                choice_items(menu, &filter.choices, &filter.values, &filter.pick)
+            })
+            .into_any_element()
+    });
+    div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(6.))
+        .children(states)
+        .children(shown)
+        .when(!rest.is_empty(), |row| {
+            row.child(filter_button(copy::MORE_FILTERS, rest))
+        })
+        .children(clear.map(|clear| {
+            Button::new("filters-clear")
+                .label(copy::CLEAR)
+                .icon(AssetIcon::X)
+                .size(ButtonSize::Xs)
+                .variant(ButtonVariant::GhostMuted)
+                .on_click(clear)
+        }))
+        .into_any_element()
+}
+
+/// `Label`, `Label: bug` or `Label: bug +1`.
+pub fn filter_label(filter: &Filter) -> String {
+    let named = |value: &String| {
+        let choice = filter.choices.iter().find(|choice| choice.value == *value);
+        choice.map_or_else(|| value.clone(), |choice| choice.label.clone())
+    };
+    let chosen: Vec<_> = filter
+        .values
+        .iter()
+        .filter(|value| !value.is_empty())
+        .map(named)
+        .collect();
+    match chosen.as_slice() {
+        [] => filter.label.to_string(),
+        [one] => format!("{}: {one}", filter.label),
+        [first, more @ ..] => format!("{}: {first} +{}", filter.label, more.len()),
+    }
 }
 
 fn menu_button(
@@ -287,7 +385,6 @@ pub fn filter_chips(
 /// The shapes of the rows to come.
 pub fn ghost(theme: &Theme, rows: usize, caption: Option<String>) -> AnyElement {
     const TITLES: [f32; 7] = [480., 320., 400., 530., 320., 480., 400.];
-    const METAS: [f32; 7] = [320., 260., 320., 200., 260., 320., 260.];
     let muted = theme.colors.muted_foreground;
     let bar =
         |name: String, width: f32, height: f32| Skeleton::new(name).size(px(width), px(height));
@@ -318,25 +415,11 @@ pub fn ghost(theme: &Theme, rows: usize, caption: Option<String>) -> AnyElement 
                 .px_3()
                 .py(px(10.))
                 .child(bar(format!("list-loading-{index}-state"), 16., 16.))
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .flex_col()
-                        .gap(px(6.))
-                        .child(bar(
-                            format!("list-loading-{index}-title"),
-                            TITLES[index % TITLES.len()],
-                            16.,
-                        ))
-                        .child(bar(
-                            format!("list-loading-{index}-meta"),
-                            METAS[index % METAS.len()],
-                            14.,
-                        )),
-                )
+                .child(div().flex_1().min_w_0().overflow_hidden().child(bar(
+                    format!("list-loading-{index}-title"),
+                    TITLES[index % TITLES.len()],
+                    16.,
+                )))
                 .child(bar(format!("list-loading-{index}-age"), 56., 12.))
         }))
         .into_any_element()
@@ -348,8 +431,11 @@ pub struct RowLines {
     pub title: String,
     pub signals: Vec<AnyElement>,
     pub status: Option<AnyElement>,
+    /// What stands between the title and the age.
     pub meta: Vec<AnyElement>,
     pub age: String,
+    /// The row is the one open beside the list.
+    pub open: bool,
 }
 
 /// One row of a list, opened with a click or the keyboard.
@@ -363,7 +449,7 @@ pub fn list_row(
 ) -> AnyElement {
     let colors = theme.colors;
     let small = theme.typography.text_2xs;
-    div()
+    let row = div()
         .id(SharedString::from(id))
         .role(Role::Button)
         .aria_label(name)
@@ -372,83 +458,53 @@ pub fn list_row(
         .flex()
         .items_center()
         .gap_2()
+        .h(px(36.))
         .px_3()
-        .py(px(10.))
         .rounded(theme.sizes.radius_md)
         .border_1()
         .border_color(colors.transparent)
         .cursor_pointer()
+        .when(lines.open, |row| row.bg(colors.accent))
         .hover(|row| row.bg(colors.accent.opacity(0.6)))
         .focus_visible(|row| row.border_color(colors.ring))
         .on_click(open)
+        .child(div().flex_none().w(px(16.)).child(glyph))
         .child(
             div()
                 .flex_none()
-                .w(px(16.))
-                .mt(px(3.))
-                .self_start()
-                .child(glyph),
+                .min_w(px(44.))
+                .text_size(small)
+                .font_family(theme.typography.code_font_family.clone())
+                .text_color(colors.muted_foreground)
+                .child(lines.number),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(
-                            div()
-                                .flex_none()
-                                .text_size(small)
-                                .font_weight(FontWeight::MEDIUM)
-                                .font_family(theme.typography.code_font_family.clone())
-                                .text_color(colors.muted_foreground)
-                                .child(lines.number),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(rems(0.8125))
-                                .line_height(px(18.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(lines.title),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_none()
-                                .items_center()
-                                .gap_1()
-                                .children(lines.signals),
-                        )
-                        .child(div().flex_1())
-                        .children(
-                            lines
-                                .status
-                                .map(|status| div().flex_none().text_size(small).child(status)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .min_w_0()
-                        .items_center()
-                        .gap(px(6.))
-                        .overflow_hidden()
-                        .text_size(small)
-                        .line_height(px(16.))
-                        .text_color(colors.muted_foreground)
-                        .children(lines.meta)
-                        .child(div().flex_1())
-                        .child(div().flex_none().child(lines.age)),
-                ),
+                .truncate()
+                .text_size(rems(0.8125))
+                .font_weight(FontWeight::MEDIUM)
+                .child(lines.title),
         )
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap_2()
+                .text_size(small)
+                .text_color(colors.muted_foreground)
+                .children(lines.signals)
+                .children(lines.meta)
+                .children(lines.status)
+                .child(div().flex().justify_end().min_w(px(56.)).child(lines.age)),
+        );
+    div()
+        .w_full()
+        .border_b_1()
+        .border_color(colors.border.opacity(0.5))
+        .child(row)
         .into_any_element()
 }
 
@@ -470,11 +526,13 @@ pub fn row_author(theme: &Theme, id: &str, actor: Option<&Actor>) -> AnyElement 
     .into_any_element()
 }
 
-/// Who it is assigned to; nothing when nobody is.
+/// Who it is assigned to, as pictures; nothing when nobody is.
 pub fn row_assignees(theme: &Theme, id: &str, assignees: &[Actor]) -> Option<AnyElement> {
-    let first = assignees.first()?;
+    if assignees.is_empty() {
+        return None;
+    }
     let names: Vec<_> = assignees.iter().map(|it| it.login.as_str()).collect();
-    let more = assignees.len() - 1;
+    let more = assignees.len().saturating_sub(3);
     Some(
         hinted(
             format!("row-assignees-{id}"),
@@ -483,52 +541,154 @@ pub fn row_assignees(theme: &Theme, id: &str, assignees: &[Actor]) -> Option<Any
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap_1()
-                .child(icon(
-                    AssetIcon::ArrowRight,
-                    12.,
-                    theme.colors.muted_foreground,
-                ))
-                .child(avatar(theme, Some(first), 14.))
-                .child(div().max_w(px(128.)).truncate().child(first.login.clone()))
+                .gap(px(2.))
+                .children(
+                    assignees
+                        .iter()
+                        .take(3)
+                        .map(|it| avatar(theme, Some(it), 16.)),
+                )
                 .when(more > 0, |row| row.child(format!("+{more}"))),
         )
         .into_any_element(),
     )
 }
 
-/// The first labels, and how many more there are.
-pub fn row_labels(theme: &Theme, labels: &[Label], room: usize) -> Option<AnyElement> {
+/// `difficulty: easy` is the choice `easy` of the group `difficulty`.
+pub fn grouped_label(label: &str) -> Option<(&str, &str)> {
+    let (group, name) = label.split_once(": ")?;
+    (!group.trim().is_empty() && !name.trim().is_empty()).then_some((group, name))
+}
+
+/// `difficulty` as the name of a button.
+pub fn capitalized(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters
+        .next()
+        .map(|letter| letter.to_uppercase().to_string());
+    first.unwrap_or_default() + letters.as_str()
+}
+
+/// The labels that nine rows in ten have. They tell no row from another, so rows leave them out.
+pub fn common_labels<'a>(rows: impl Iterator<Item = &'a [Label]>) -> HashSet<String> {
+    let mut total = 0;
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    for labels in rows {
+        total += 1;
+        for label in labels {
+            *seen.entry(&label.name).or_default() += 1;
+        }
+    }
+    seen.into_iter()
+        .filter(|(_, count)| total >= 5 && count * 10 >= total * 9)
+        .map(|(name, _)| name.to_owned())
+        .collect()
+}
+
+/// The first labels that are not `common`, and how many more there are.
+pub fn row_labels(
+    theme: &Theme,
+    id: &str,
+    labels: &[Label],
+    common: &HashSet<String>,
+    room: usize,
+) -> Option<AnyElement> {
+    let labels: Vec<_> = labels
+        .iter()
+        .filter(|label| !common.contains(&label.name))
+        .collect();
     if labels.is_empty() {
         return None;
     }
     let more = labels.len().saturating_sub(room);
-    let chips = labels.iter().take(room).map(|label| {
+    let chips = labels.into_iter().take(room).map(|label| {
         let dot = label_color(label.color.as_deref()).unwrap_or(theme.colors.muted_foreground);
-        div()
-            .flex()
-            .flex_none()
-            .max_w(px(160.))
-            .items_center()
-            .gap_1()
-            .px(px(6.))
-            .rounded_full()
-            .border_1()
-            .border_color(theme.colors.border)
-            .text_size(theme.typography.text_3xs)
-            .child(div().flex_none().size(px(6.)).rounded_full().bg(dot))
-            .child(div().min_w_0().truncate().child(label.name.clone()))
+        let name = grouped_label(&label.name).map_or(label.name.as_str(), |(_, name)| name);
+        hinted(
+            format!("row-label-{id}-{}", label.name),
+            label.name.clone(),
+            div()
+                .flex()
+                .flex_none()
+                .max_w(px(120.))
+                .items_center()
+                .gap_1()
+                .child(div().flex_none().size(px(6.)).rounded_full().bg(dot))
+                .child(div().min_w_0().truncate().child(name.to_owned())),
+        )
     });
     Some(
         div()
             .flex()
-            .min_w_0()
             .items_center()
-            .gap_1()
+            .gap_2()
             .children(chips)
             .when(more > 0, |row| row.child(format!("+{more}")))
             .into_any_element(),
     )
+}
+
+/// The narrowest window that shows one row's page beside the list.
+const BESIDE: f32 = 760.;
+
+/// Whether the rows have room for no more than their title.
+pub fn is_tight(window: &Window, beside: bool) -> bool {
+    beside || f32::from(window.viewport_size().width) < 900.
+}
+
+/// What is open beside the list, over it in a narrow window. `full` is its address as a page.
+pub fn beside(
+    theme: &Theme,
+    window: &Window,
+    full: Option<String>,
+    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    page: impl IntoElement,
+) -> AnyElement {
+    let width = f32::from(window.viewport_size().width);
+    let button = |id: &'static str, glyph: AssetIcon, label: &'static str| {
+        IconButton::new(id, Icon::new(glyph))
+            .label(label)
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::IconSm)
+    };
+    let panel = div()
+        .flex_none()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .border_l_1()
+        .border_color(theme.colors.border)
+        .bg(theme.colors.background)
+        .child(
+            div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .justify_end()
+                .gap_1()
+                .h(px(38.))
+                .px_2()
+                .children(full.map(|full| {
+                    button("beside-full", AssetIcon::Maximize2, copy::OPEN_FULL_PAGE)
+                        .on_click(move |_, _, cx| crate::shell::navigate(full.clone(), cx))
+                }))
+                .child(button("beside-close", AssetIcon::X, copy::CLOSE_DETAILS).on_click(close)),
+        )
+        .child(div().flex_1().min_h_0().child(page));
+    if width <= BESIDE {
+        panel
+            .occlude()
+            .absolute()
+            .top(px(38.))
+            .bottom_0()
+            .right_0()
+            .w(px((width * 0.88).min(384.)))
+            .into_any_element()
+    } else {
+        panel
+            .w(px((width * 0.52).clamp(400., 900.)))
+            .into_any_element()
+    }
 }
 
 /// The heading over a group of rows, with how many there are.
@@ -665,5 +825,49 @@ pub fn toggle(values: &mut Vec<String>, value: &str) {
         values.remove(index);
     } else {
         values.push(value.to_owned());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::prelude::v1::test;
+
+    use super::*;
+
+    fn label(name: &str) -> Label {
+        Label {
+            name: name.to_owned(),
+            ..Label::default()
+        }
+    }
+
+    #[test]
+    fn a_label_on_nearly_every_row_is_left_out() {
+        let mut rows = vec![vec![label("needs-triage"), label("bug")]; 2];
+        rows.extend(vec![vec![label("needs-triage")]; 3]);
+        let common = common_labels(rows.iter().map(Vec::as_slice));
+        assert_eq!(common, HashSet::from(["needs-triage".to_owned()]));
+        let few = common_labels(rows[..3].iter().map(Vec::as_slice));
+        assert!(few.is_empty());
+    }
+
+    #[test]
+    fn a_filter_says_what_is_in_force() {
+        let filter = |values: &[&str]| {
+            filter_label(&Filter {
+                label: "Label".into(),
+                choices: vec![Choice::new("difficulty: easy", "easy", AssetIcon::Tag)],
+                values: values.iter().map(|it| (*it).to_owned()).collect(),
+                pick: Rc::new(|_, _, _| {}),
+            })
+        };
+        assert_eq!(filter(&[""]), "Label");
+        assert_eq!(filter(&["difficulty: easy"]), "Label: easy");
+        assert_eq!(filter(&["bug", "difficulty: easy"]), "Label: bug +1");
+        assert_eq!(
+            grouped_label("difficulty: easy"),
+            Some(("difficulty", "easy"))
+        );
+        assert_eq!(grouped_label("bug"), None);
     }
 }

@@ -196,3 +196,49 @@ fn a_filter_picked_before_the_first_answer_is_remembered(cx: &mut TestAppContext
     let next = cx.update(|_, cx| Search::opening(&Route::parse("/issues"), cx));
     assert_eq!(next.who, "mentioned");
 }
+
+#[gpui_kit::test]
+fn an_issue_opens_beside_the_list_and_is_still_there_after_another(cx: &mut TestAppContext) {
+    let (_runtime, _server, window) = open(cx, true);
+    window
+        .update(cx, |screen, window, cx| {
+            let named: Vec<_> = screen.issues().map(Issue::reference).collect();
+            screen.open_beside(named[0].clone(), window, cx);
+            let first = screen.opened[0].screen.entity_id();
+            screen.open_beside(named[1].clone(), window, cx);
+            assert_eq!(screen.beside.as_ref(), Some(&named[1]));
+            screen.open_beside(named[0].clone(), window, cx);
+            assert_eq!(screen.opened.len(), 2);
+            assert_eq!(screen.opened[1].screen.entity_id(), first);
+        })
+        .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_grouped_label_takes_the_place_of_the_one_before(cx: &mut TestAppContext) {
+    let (_runtime, _server, window) = open(cx, true);
+    let pick = window
+        .update(cx, |screen, _, cx| {
+            let known = ["difficulty: easy", "difficulty: medium"];
+            screen.labels.extend(known.map(str::to_owned));
+            screen.search.labels = vec!["bug".to_owned()];
+            let mut filters = screen.filters(cx).into_iter().flatten();
+            let group = filters.find(|it| &*it.label == "Difficulty").unwrap();
+            assert_eq!(group.choices.len(), 3);
+            group.pick
+        })
+        .unwrap();
+    for label in ["difficulty: easy", "difficulty: medium"] {
+        cx.update_window(window.into(), |_, window, cx| pick(label, window, cx))
+            .unwrap();
+    }
+    cx.run_until_parked();
+    window
+        .update(cx, |screen, _, _| {
+            assert_eq!(screen.search.labels, ["bug", "difficulty: medium"]);
+            let unfiltered = screen.search.unfiltered();
+            assert!(unfiltered.labels.is_empty());
+        })
+        .unwrap();
+}
