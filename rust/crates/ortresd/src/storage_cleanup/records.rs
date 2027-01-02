@@ -257,9 +257,7 @@ pub async fn clean_checkpoint_refs(
         }
     }
     for (_, cwd, prefixes) in &repositories {
-        if let Err(cause) = delete_refs(inputs, cwd, prefixes, None).await {
-            tracing::warn!(%cause, "checkpoint ref cleanup failed");
-        }
+        delete_refs_with_submodules(inputs, cwd, prefixes, None).await;
     }
     let Some(days) = retention_days else {
         return Ok(());
@@ -313,9 +311,7 @@ pub async fn clean_checkpoint_refs(
         }
     }
     for (_, cwd, prefixes) in &aged_repositories {
-        if let Err(cause) = delete_refs(inputs, cwd, prefixes, Some(cutoff_ms)).await {
-            tracing::warn!(%cause, "checkpoint ref cleanup failed");
-        }
+        delete_refs_with_submodules(inputs, cwd, prefixes, Some(cutoff_ms)).await;
     }
     Ok(())
 }
@@ -376,6 +372,58 @@ fn is_ordinal(text: &str) -> bool {
     !text.is_empty()
         && text.bytes().all(|byte| byte.is_ascii_digit())
         && (text == "0" || !text.starts_with('0'))
+}
+
+/// Folders of the repository's registered submodules, nested ones included.
+async fn submodule_paths(
+    inputs: &dyn StorageCleanupInputs,
+    cwd: &str,
+) -> Result<Vec<String>, CleanupError> {
+    let mut run = GitRun::new(
+        "StorageCleanup.submodules",
+        cwd,
+        super::measure::SUBMODULE_FOREACH
+            .iter()
+            .map(|arg| (*arg).to_owned())
+            .collect(),
+    );
+    run.max_output = 16 * 1024 * 1024;
+    run.allow_non_zero_exit = true;
+    let result = inputs.execute(run).await?;
+    let mut paths: Vec<&str> = result
+        .stdout
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .collect();
+    if result.stdout_truncated {
+        // The last entry may be cut mid-path and name no folder.
+        paths.pop();
+        tracing::warn!(cwd, "checkpoint submodule listing was truncated");
+    }
+    Ok(paths.into_iter().map(super::resolve).collect())
+}
+
+async fn delete_refs_with_submodules(
+    inputs: &dyn StorageCleanupInputs,
+    cwd: &str,
+    prefixes: &HashSet<String>,
+    before_ms: Option<i64>,
+) {
+    if let Err(cause) = delete_refs(inputs, cwd, prefixes, before_ms).await {
+        tracing::warn!(%cause, "checkpoint ref cleanup failed");
+    }
+    let submodules = match submodule_paths(inputs, cwd).await {
+        Ok(submodules) => submodules,
+        Err(cause) => {
+            tracing::warn!(%cause, "checkpoint submodule inspection failed");
+            return;
+        }
+    };
+    for submodule in submodules {
+        if let Err(cause) = delete_refs(inputs, &submodule, prefixes, before_ms).await {
+            tracing::warn!(%cause, "checkpoint ref cleanup failed");
+        }
+    }
 }
 
 async fn delete_refs(

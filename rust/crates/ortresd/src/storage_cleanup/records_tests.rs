@@ -558,6 +558,61 @@ async fn prunes_refs_owned_by_deleted_threads_after_their_worktree_is_removed() 
 }
 
 #[tokio::test]
+async fn prunes_refs_of_deleted_threads_inside_nested_submodules() {
+    let fixture = checkpoints().await;
+    let library_source = repository(fixture.folder.path(), "library-source").await;
+    let nested_source = repository(fixture.folder.path(), "nested-source").await;
+    let allow = ["-c", "protocol.file.allow=always", "submodule"];
+    git(
+        &library_source,
+        &[&allow[..], &["add", "-q", nested_source.as_str(), "nested"]].concat(),
+        None,
+    )
+    .await;
+    git(&library_source, &["add", "."], None).await;
+    git(&library_source, &["commit", "-q", "-m", "add nested"], None).await;
+    git(
+        &fixture.worktree,
+        &[
+            &allow[..],
+            &["add", "-q", library_source.as_str(), "library"],
+        ]
+        .concat(),
+        None,
+    )
+    .await;
+    git(
+        &fixture.worktree,
+        &[&allow[..], &["update", "-q", "--init", "--recursive"]].concat(),
+        None,
+    )
+    .await;
+    let library = path_text(&fixture.folder.path().join("worktree").join("library"));
+    let nested = path_text(
+        &fixture
+            .folder
+            .path()
+            .join("worktree")
+            .join("library")
+            .join("nested"),
+    );
+    let deleted = fixture.add_thread("deleted", true, None).await;
+    let live = fixture.add_thread("live", false, None).await;
+    let folders = [&fixture.worktree, &library, &nested];
+    for folder in folders {
+        for name in deleted.iter().chain(&live) {
+            update_ref(folder, name).await;
+        }
+    }
+
+    fixture.clean().await;
+
+    for folder in folders {
+        assert_eq!(list_refs(folder).await, sorted(live.clone()), "{folder}");
+    }
+}
+
+#[tokio::test]
 async fn keeps_deleted_fork_ancestry_while_a_live_or_archived_descendant_needs_it() {
     let fixture = checkpoints().await;
     let mut all = fixture.add_thread("root", true, None).await;
