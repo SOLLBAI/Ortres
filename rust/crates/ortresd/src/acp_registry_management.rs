@@ -28,10 +28,12 @@ use ortres_provider::provider_acp_registry::server_probe::acp_registry_probe_res
     AcpRegistryCatalog, AcpRegistryManagementInput, AcpRegistryOperationError,
     AcpRegistryProbeServices, SetProviderRequest,
 };
+use ortres_provider::provider_acp_registry::server_probe::management_timeout::ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH;
 use ortres_provider::provider_acp_registry::server_probe::management_timeout::{
     AcpRegistryListSessionsResult, delete_acp_registry_session, disable_acp_registry_provider,
     list_acp_registry_providers, list_acp_registry_sessions, set_acp_registry_provider,
 };
+use ortres_provider::provider_acp_registry::server_probe::session_pages::AcpRegistrySessionPages;
 use ortres_provider::provider_acp_registry::server_runtime_factories::AcpRegistryRuntimes;
 use ortres_provider::server_acp_session_runtime::spawn::AcpProcessHost;
 use ortres_provider::settings::AcpRegistrySettings;
@@ -101,6 +103,7 @@ fn is_text(value: &Value, max: usize) -> bool {
     value.as_str().is_some_and(|text| utf16_len(text) <= max)
 }
 
+#[derive(Clone)]
 struct Target {
     instance_id: String,
     project_id: String,
@@ -119,7 +122,9 @@ fn read_target(payload: &Value) -> Option<Target> {
 fn read_cursor(payload: &Value) -> Option<Option<String>> {
     match payload.get("cursor") {
         None => Some(None),
-        Some(cursor) if is_text(cursor, 2_048) => Some(cursor.as_str().map(str::to_owned)),
+        Some(cursor) if is_text(cursor, ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH) => {
+            Some(cursor.as_str().map(str::to_owned))
+        }
         Some(_) => None,
     }
 }
@@ -184,6 +189,7 @@ pub(crate) fn routes_with(
         db: db.clone(),
         node: node.clone(),
         process_host,
+        session_pages: Arc::new(AcpRegistrySessionPages::new()),
     };
     for (tag, scope) in METHODS {
         let (scopes, management) = (scopes.clone(), management.clone());
@@ -337,6 +343,7 @@ struct AcpManagement {
     db: Arc<Store>,
     node: Arc<NodeCalls>,
     process_host: fn() -> AcpProcessHost,
+    session_pages: Arc<AcpRegistrySessionPages>,
 }
 
 impl AcpManagement {
@@ -582,11 +589,40 @@ impl AcpManagement {
                 "The ACP agent does not advertise session listing.",
             ));
         }
-        let agent = self.open(target, &root).await?;
-        let listed = list_acp_registry_sessions(&agent.services, &agent.input, cursor)
+        let management = self.clone();
+        let fetch_target = target.clone();
+        let fetch_root = root.clone();
+        let listed = self
+            .session_pages
+            .list(&root, cursor, move |cursor| async move {
+                let agent =
+                    management
+                        .open(&fetch_target, &fetch_root)
+                        .await
+                        .map_err(|failure| {
+                            let message = match failure {
+                                Failure::Fail(value) | Failure::Die(value) => value
+                                    .get("message")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("The ACP agent could not list its sessions.")
+                                    .to_owned(),
+                            };
+                            AcpRegistryOperationError {
+                                reason: "probe_failed".to_owned(),
+                                message,
+                                auth_methods: None,
+                                auth_action: None,
+                                cause: None,
+                            }
+                        })?;
+                let listed =
+                    list_acp_registry_sessions(&agent.services, &agent.input, cursor.as_deref())
+                        .await?;
+                drop(agent);
+                Ok(listed)
+            })
             .await
             .map_err(|error| failure(&error))?;
-        drop(agent);
         let instance_id = target.instance_id.clone();
         self.read(move |connection| {
             with_imported_threads(connection, &instance.driver, &instance_id, listed)
@@ -637,6 +673,7 @@ impl AcpManagement {
         delete_acp_registry_session(&agent.services, &agent.input, &session_id)
             .await
             .map_err(|error| failure(&error))?;
+        self.session_pages.forget_session(&session_id);
         Ok(json!({ "deleted": true }))
     }
 }

@@ -187,12 +187,18 @@ pub struct AcpRegistrySession {
     pub imported_thread_id: Option<String>,
 }
 
+/// ACP cursors are opaque; agents may encode the pages they already returned in them.
+pub const ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH: usize = 65_536;
+pub const ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH: usize = 2_048;
+
 /// `AcpRegistryListSessionsResult`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpRegistryListSessionsResult {
     pub sessions: Vec<AcpRegistrySession>,
     pub next_cursor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub long_next_cursor: Option<String>,
     pub can_load: bool,
     pub can_resume: bool,
     pub can_delete: bool,
@@ -244,13 +250,30 @@ pub async fn list_acp_registry_sessions(
         |runtime| async move {
             let initialized = runtime.initialize().await?;
             let listed = runtime.list_sessions(cursor).await?;
+            // Cursors are opaque, so one that does not fit is rejected rather than altered.
+            let next_cursor = text(&listed, "nextCursor")
+                .filter(|cursor| !cursor.is_empty())
+                .map(str::to_owned);
+            if next_cursor.as_deref().is_some_and(|cursor| {
+                cursor.encode_utf16().count() > ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH
+            }) {
+                return Err(AcpRegistryOperationError::new(
+                    "probe_failed",
+                    "The ACP agent returned a session page cursor that is too long.",
+                    None,
+                ));
+            }
+            let is_long = next_cursor.as_deref().is_some_and(|cursor| {
+                cursor.encode_utf16().count() > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH
+            });
+            let sessions: Vec<AcpRegistrySession> = array(&listed, "sessions")
+                .iter()
+                .filter_map(listed_session)
+                .collect();
             Ok(AcpRegistryListSessionsResult {
-                sessions: array(&listed, "sessions")
-                    .iter()
-                    .take(256)
-                    .filter_map(listed_session)
-                    .collect(),
-                next_cursor: bounded_non_empty(&listed, "nextCursor", 2_048),
+                sessions,
+                next_cursor: if is_long { None } else { next_cursor.clone() },
+                long_next_cursor: if is_long { next_cursor } else { None },
                 can_load: can_load_session(&initialized),
                 can_resume: has_capability(
                     &initialized,
@@ -475,8 +498,51 @@ mod tests {
         let result = list_acp_registry_sessions(&services, &probe_input(), None)
             .await
             .unwrap();
-        assert_eq!(result.sessions.len(), 256);
+        // Uncapped: the driver's session pages split a large agent page into list results.
+        assert_eq!(result.sessions.len(), 300);
         assert_eq!(result.next_cursor, None);
+        assert_eq!(result.long_next_cursor, None);
+    }
+
+    #[tokio::test]
+    async fn passes_long_session_cursors_through_unchanged() {
+        let cursor = format!(
+            " {} ",
+            "c".repeat(ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH - 2)
+        );
+        let (_, services) = management(FakeRuntime {
+            listed: json!({ "sessions": [], "nextCursor": cursor }),
+            ..FakeRuntime::default()
+        });
+        let result = list_acp_registry_sessions(&services, &probe_input(), None)
+            .await
+            .unwrap();
+        assert_eq!(result.next_cursor.as_deref(), Some(cursor.as_str()));
+        assert_eq!(result.long_next_cursor, None);
+
+        let long = "o".repeat(4_000);
+        let (_, services) = management(FakeRuntime {
+            listed: json!({ "sessions": [], "nextCursor": long }),
+            ..FakeRuntime::default()
+        });
+        let result = list_acp_registry_sessions(&services, &probe_input(), None)
+            .await
+            .unwrap();
+        assert_eq!(result.next_cursor, None);
+        assert_eq!(result.long_next_cursor.as_deref(), Some(long.as_str()));
+
+        let too_long = "c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH + 1);
+        let (_, services) = management(FakeRuntime {
+            listed: json!({ "sessions": [], "nextCursor": too_long }),
+            ..FakeRuntime::default()
+        });
+        let error = list_acp_registry_sessions(&services, &probe_input(), None)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.message,
+            "The ACP agent returned a session page cursor that is too long."
+        );
     }
 
     #[tokio::test]
