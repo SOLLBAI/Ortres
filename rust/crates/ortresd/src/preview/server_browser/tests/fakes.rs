@@ -1704,6 +1704,7 @@ impl ServerBrowserPageOperations for FakeOperations {
 
     fn evaluate(
         &self,
+        _page: Arc<dyn BrowserPage>,
         cdp: Arc<dyn BrowserCdpSession>,
         input: Value,
         _timeout_ms: u64,
