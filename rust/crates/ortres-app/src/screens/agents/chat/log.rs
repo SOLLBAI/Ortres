@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui_kit::assets::IconName;
-use gpui_kit::base::text::TextView;
+use gpui_kit::base::{SelectableText, text::TextView};
 use gpui_kit::component::Icon;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -42,6 +42,25 @@ fn under(words: impl IntoElement, theme: &Theme) -> Div {
         .line_height(px(8.))
         .text_color(theme.colors.muted_foreground)
         .child(words)
+}
+
+fn copy_message(id: &str, body: &str, group: SharedString) -> Div {
+    let body = body.to_owned();
+    div()
+        .flex_none()
+        .opacity(0.)
+        .group_hover(group, |style| style.opacity(1.))
+        .in_focus(|style| style.opacity(1.))
+        .child(
+            IconButton::new(format!("team-chat-copy-{id}"), IconName::Copy)
+                .label(s::COPY_MESSAGE)
+                .tooltip(s::COPY_MESSAGE)
+                .variant(ButtonVariant::GhostMuted)
+                .size(ButtonSize::IconXs)
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(body.clone()));
+                }),
+        )
 }
 
 impl Chat {
@@ -287,6 +306,9 @@ impl Chat {
         let doc = workspace.doc();
         let id = text(message, "id");
         let words = words::shown_text(text(message, "text")).to_owned();
+        let hover = SharedString::from(format!("team-chat-hover-{id}"));
+        let copy = (!words.trim().is_empty() && matches!(self.conversation, Conversation::Team(_)))
+            .then(|| copy_message(id, &words, hover.clone()));
         let on_primary = theme.colors.primary_foreground;
         let content = if text(message, "kind") == "task" {
             pressable(SharedString::from(format!("chat-task-{id}")), theme)
@@ -320,8 +342,15 @@ impl Chat {
                 .filter(|(_, is_mention)| *is_mention)
                 .map(|(range, _)| (range, mark))
                 .collect();
-            StyledText::new(words)
-                .with_highlights(marks)
+            let id = SharedString::from(format!("team-chat-select-{id}"));
+            div()
+                .id(id.clone())
+                .test_support()
+                .child(
+                    SelectableText::new(id, words)
+                        .in_paint_order()
+                        .highlights(marks),
+                )
                 .into_any_element()
         };
         let time = time_of(message);
@@ -360,6 +389,7 @@ impl Chat {
             .justify_end()
             .child(
                 div()
+                    .group(hover)
                     .max_w(relative(0.78))
                     .flex()
                     .flex_col()
@@ -379,9 +409,9 @@ impl Chat {
                     .child(
                         under(said, theme)
                             .flex()
-                            .flex_row_reverse()
                             .items_center()
                             .gap(px(6.))
+                            .children(copy)
                             .children(take_back),
                     ),
             )
@@ -509,6 +539,9 @@ impl Chat {
         } else {
             stored.to_owned()
         };
+        let hover = SharedString::from(format!("team-chat-hover-{id}"));
+        let copy = (!words.trim().is_empty() && matches!(self.conversation, Conversation::Team(_)))
+            .then(|| copy_message(id, &words, hover.clone()));
         let source = words::linked(&words, &members, &cards);
         let has_message = !source.trim().is_empty();
         let assignments = (!assignments.is_empty())
@@ -575,7 +608,11 @@ impl Chat {
             }),
             Conversation::Agent(_) => extensions,
         };
-        let markdown = chat_markdown(TextView::markdown(markdown_id, source), extensions, options);
+        let markdown = chat_markdown(
+            TextView::markdown(markdown_id, source).selectable(true),
+            extensions,
+            options,
+        );
         let is_applied = flag(message, "workflowApplied");
         let can_apply = !is_applied
             && workspace.can_edit()
@@ -606,6 +643,7 @@ impl Chat {
         div()
             .w_full()
             .max_w(relative(0.92))
+            .group(hover)
             .flex()
             .items_start()
             .gap_2()
@@ -664,7 +702,14 @@ impl Chat {
                             .children(assignments),
                     )
                     .children(self.question(message, theme, cx))
-                    .child(under(time_of(message), theme).pl_1())
+                    .child(
+                        under(time_of(message), theme)
+                            .pl_1()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .children(copy),
+                    )
                     .children(applied)
                     .children(apply),
             )

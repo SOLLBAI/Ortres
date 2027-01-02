@@ -116,3 +116,5 @@ pub const BUILT_IN: [(&str, &str); 3] = [
     ),
 ];
 pub const RUN_COMMAND: &str = "Run provider command";
+
+pub const COPY_MESSAGE: &str = "Copy message";
