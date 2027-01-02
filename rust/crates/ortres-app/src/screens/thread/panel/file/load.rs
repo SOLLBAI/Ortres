@@ -110,7 +110,10 @@ impl Place {
 
 pub enum Content {
     /// The whole file, which can be edited.
-    Text(String),
+    Text {
+        text: String,
+        hash: Option<String>,
+    },
     /// Too long to edit here.
     Long(Arc<Lines>),
     Table {

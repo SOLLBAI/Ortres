@@ -572,7 +572,7 @@ mod tests {
             "cwd": root, "relativePath": "a.txt", "contents": "mine\n",
             "expectedHash": "not-the-current-hash"
         });
-        assert_eq!(super::write(&stale).unwrap_err(), WriteFailure::Stale);
+        assert_eq!(super::write(&stale), Err(WriteFailure::Stale));
         let fresh = json!({
             "cwd": root, "relativePath": "a.txt", "contents": "mine\n",
             "expectedHash": content_hash("old\n")

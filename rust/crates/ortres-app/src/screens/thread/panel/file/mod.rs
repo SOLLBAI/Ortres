@@ -657,7 +657,7 @@ impl FileView {
             cx,
             move |data| async move { Ok(read(data, place).await) },
             move |this, answer, cx| {
-                if let Ok(Content::Text { text, hash }) = answer {
+                if let Ok(Ok(Content::Text { text, hash })) = answer {
                     this.saved = text;
                     this.saved_hash = hash;
                     this.conflict = true;
