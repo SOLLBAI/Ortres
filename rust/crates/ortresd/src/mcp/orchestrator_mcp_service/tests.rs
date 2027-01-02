@@ -161,7 +161,7 @@ fn capabilities() -> Value {
     })
 }
 
-fn codex_provider() -> Value {
+pub(crate) fn codex_provider() -> Value {
     json!({
         "instanceId": "codex",
         "driver": "codex",
@@ -274,6 +274,12 @@ pub(crate) struct World {
 }
 
 impl World {
+    pub(crate) async fn with_providers(providers: Vec<Value>) -> Self {
+        let mut world = Self::new().await;
+        world.service.providers = Arc::new(Providers(Mutex::new(providers)));
+        world
+    }
+
     pub(crate) async fn new() -> Self {
         let clock = Arc::new(RuntimeClock(Arc::new(|| AT_MS)));
         let stores =

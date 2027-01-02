@@ -61,6 +61,14 @@ pub use provider_target::{
     McpTarget, ResolveTarget, ResolvedTarget, require_advertised_model, validate_model_options,
     with_workspace_models,
 };
+
+/// `OrchestratorMcpTarget`, including providers that send it as JSON text.
+pub(crate) fn target_argument(value: &Value) -> Option<McpTarget> {
+    match value {
+        Value::String(text) => inputs::target(&serde_json::from_str(text).ok()?),
+        value => inputs::target(value),
+    }
+}
 pub use read_thread::{AcknowledgeTaskRead, ThreadReadInput};
 pub use request_secret::{RequestSecretInput, request_secret};
 pub use scheduled_tasks::summary as scheduled_task_summary;

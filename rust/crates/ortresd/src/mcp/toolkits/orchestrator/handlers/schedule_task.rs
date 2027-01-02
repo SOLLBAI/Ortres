@@ -17,8 +17,8 @@ use crate::git_worktree_base_run::resolve_default_branch_name;
 use crate::mcp::mcp_invocation_context::{ClientModes, McpInvocationScope};
 use crate::mcp::mcp_tool_access::{Access, LinkedStart, RequestedModes};
 use crate::mcp::orchestrator_mcp_service::{
-    OrchestratorMcpError, OrchestratorMcpService, Result, failure, scheduled_task_summary,
-    stable_command_id,
+    McpTarget, OrchestratorMcpError, OrchestratorMcpService, ResolveTarget, Result, failure,
+    scheduled_task_summary, stable_command_id, target_argument,
 };
 use crate::mcp::tool_handler::{ToolCall, ToolHandler, ToolOutcome};
 use crate::scheduled_tasks::host::{Hosted, SCHEDULED_TASKS};
@@ -30,10 +30,11 @@ use crate::scheduled_tasks::scheduled_task_service::{
 };
 use crate::server_source_control_host::SourceControlHost;
 
-const DECLARED: [&str; 9] = [
+const DECLARED: [&str; 10] = [
     "projectId",
     "prompt",
     "schedule",
+    "target",
     "title",
     "enabled",
     "bindToCurrentThread",
@@ -56,6 +57,7 @@ struct SaveInput {
     project_id: Option<String>,
     prompt: Option<String>,
     schedule: Option<UpsertSchedule>,
+    target: Option<McpTarget>,
     title: Option<String>,
     enabled: Option<bool>,
     bind_to_current_thread: Option<bool>,
@@ -98,6 +100,7 @@ impl SaveInput {
             project_id: id("projectId")?,
             prompt: optional(arguments, "prompt", |value| text(value, MAX_PROMPT))?,
             schedule: optional(arguments, "schedule", schedule)?,
+            target: optional(arguments, "target", target_argument)?,
             title: optional(arguments, "title", |value| text(value, MAX_TITLE))?,
             enabled: flag("enabled")?,
             bind_to_current_thread: flag("bindToCurrentThread")?,
@@ -281,6 +284,29 @@ fn owned_thread_id(parent: Option<&ThreadRecords>) -> Option<String> {
     parent?.thread["id"].as_str().map(str::to_owned)
 }
 
+async fn resolve_model_selection(
+    service: &OrchestratorMcpService,
+    parent_thread: &Value,
+    cwd: Option<String>,
+    target: Option<&McpTarget>,
+    is_retry: bool,
+) -> Result<Value> {
+    let providers = service.providers.get_providers().await;
+    let resolved = service
+        .resolve_target_rechecking(
+            ResolveTarget {
+                parent_thread,
+                target,
+                providers: &providers,
+                skip_project_enablement_filter: is_retry,
+            },
+            cwd.as_deref(),
+            true,
+        )
+        .await?;
+    Ok(resolved.model_selection)
+}
+
 /// `scheduleTask`.
 async fn create(
     service: &OrchestratorMcpService,
@@ -292,6 +318,16 @@ async fn create(
         return Err(invalid_request(
             "A new scheduled task needs `prompt` and `schedule`.",
         ));
+    };
+    // The session is part of the key, so two callers with the same clientRequestId cannot collide
+    // on one task row.
+    let command_id = input
+        .client_request_id
+        .as_deref()
+        .map(|key| stable_command_id(scope, key, "schedule-task", None));
+    let is_retry = match &command_id {
+        Some(id) => service.threads.has_receipt(id).await,
+        None => false,
     };
     let caller = service
         .load_caller(scope, &[ProjectionRecordField::Runs])
@@ -309,15 +345,36 @@ async fn create(
     if bind {
         require_bindable(parent, &project_id)?;
     }
-    let model_selection = match parent.map(|parent| &parent.thread["modelSelection"]) {
+    let inherited = match parent.map(|parent| &parent.thread["modelSelection"]) {
         Some(selection) if !selection.is_null() => selection.clone(),
         _ => service.project_default_model_selection(&project).await?,
     };
-    // The session is part of the key, so two callers with the same clientRequestId cannot collide
-    // on one task row.
-    let command_id = input
-        .client_request_id
-        .map(|key| stable_command_id(scope, &key, "schedule-task", None));
+    let parent_thread = match parent {
+        Some(parent) => {
+            let mut thread = parent.thread.clone();
+            thread["projectId"] = json!(project_id);
+            if thread["modelSelection"].is_null() {
+                thread["modelSelection"] = inherited.clone();
+            }
+            thread
+        }
+        None => json!({
+            "projectId": project_id,
+            "modelSelection": inherited,
+        }),
+    };
+    let cwd = match parent {
+        Some(parent) => service.parent_workspace_cwd(parent).await,
+        None => Some(project.workspace_root.clone()),
+    };
+    let model_selection = resolve_model_selection(
+        service,
+        &parent_thread,
+        cwd,
+        input.target.as_ref(),
+        is_retry,
+    )
+    .await?;
     let modes = (
         parse_runtime_mode(limits.runtime_mode.as_str()),
         parse_interaction_mode(limits.interaction_mode.as_str()),
@@ -494,6 +551,30 @@ async fn update(
     } else {
         workspace_strategy(service, schedules, bound, &existing.project_id).await?
     };
+    let model_selection = match input.target.as_ref() {
+        None => existing.model_selection.clone(),
+        Some(target) => {
+            let inherited = if existing.model_selection.is_null() {
+                let project = service.require_project(&existing.project_id).await?;
+                service.project_default_model_selection(&project).await?
+            } else {
+                existing.model_selection.clone()
+            };
+            let parent_thread = json!({
+                "projectId": existing.project_id,
+                "modelSelection": inherited,
+            });
+            let cwd = match parent {
+                Some(parent) => service.parent_workspace_cwd(parent).await,
+                None => service
+                    .require_project(&existing.project_id)
+                    .await
+                    .ok()
+                    .map(|project| project.workspace_root),
+            };
+            resolve_model_selection(service, &parent_thread, cwd, Some(target), false).await?
+        }
+    };
     let upsert = ScheduledTaskUpsertInput {
         thread_mode: Some(updated_thread_mode(&input, &existing, bound)),
         id: Some(existing.id),
@@ -509,7 +590,7 @@ async fn update(
         thread_id,
         unbind_thread: false,
         workspace_strategy,
-        model_selection: existing.model_selection,
+        model_selection,
         runtime_mode: existing.runtime_mode,
         interaction_mode: existing.interaction_mode,
         created_by: Some(existing.created_by),
