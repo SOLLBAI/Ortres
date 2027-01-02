@@ -745,15 +745,50 @@ impl OpenCode2Session {
                     if !same || !unread || next.cursor <= cursor {
                         return;
                     }
+                    let chunk = appended_output(cursor, next.cursor, &next.output);
                     fields.cursor = next.cursor;
                     fields.output = next.output;
+                    drop(fields);
+                    if !chunk.is_empty() {
+                        session.emit_shell_delta(&id, &chunk);
+                    }
                 }
-                session.emit_shell(&id, WorkStatus::Running, None);
             }));
         }
         stream::iter(reads)
             .buffer_unordered(4)
             .for_each(std::future::ready)
             .await;
+    }
+}
+
+fn appended_output(previous_cursor: u64, cursor: u64, output: &str) -> String {
+    let added = usize::try_from(cursor.saturating_sub(previous_cursor)).unwrap_or(usize::MAX);
+    let mut start = output.len().saturating_sub(added);
+    while start < output.len() && !output.is_char_boundary(start) {
+        start += 1;
+    }
+    output[start..].to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::appended_output;
+
+    #[test]
+    fn polls_only_publish_the_bytes_they_added() {
+        let mut output = String::new();
+        let mut cursor = 0_u64;
+        let mut persisted = 0_usize;
+        for part in ["first\n", "second\n", "third\n"] {
+            output.push_str(part);
+            let next = cursor + part.len() as u64;
+            let chunk = appended_output(cursor, next, &output);
+            assert_eq!(chunk, part);
+            persisted += chunk.len();
+            cursor = next;
+        }
+        assert_eq!(persisted, output.len());
+        assert_eq!(appended_output(0, 4, "a??b"), "a??b");
     }
 }
