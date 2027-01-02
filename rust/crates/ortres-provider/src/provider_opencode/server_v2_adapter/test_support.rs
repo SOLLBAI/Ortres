@@ -126,7 +126,7 @@ impl Harness {
             "startedAt": now,
             "completedAt": null,
         });
-        let turn = make_turn(owner(), provider_turn, "", false);
+        let turn = make_turn(owner(), provider_turn, "attempt:1:", false);
         state.fields().active = Some(Arc::clone(&turn));
         session.state().threads.insert(SESSION, Arc::clone(&state));
         Self {
@@ -151,9 +151,9 @@ impl Harness {
     }
 
     pub fn call(&self, tool_id: &str, background: bool) -> Arc<SubagentCall> {
+        let native_id = format!("{}{tool_id}", self.turn.scope);
         let call = Arc::new(SubagentCall {
-            tool_id: tool_id.to_owned(),
-            native_id: tool_id.to_owned(),
+            native_id: native_id.clone(),
             state: Arc::clone(&self.state),
             turn: Arc::clone(&self.turn),
             ordinal: 2,
@@ -173,7 +173,7 @@ impl Harness {
             }),
         });
         let mut fields = self.state.fields();
-        fields.calls.insert(tool_id, Arc::clone(&call));
+        fields.calls.insert(native_id, Arc::clone(&call));
         call
     }
 

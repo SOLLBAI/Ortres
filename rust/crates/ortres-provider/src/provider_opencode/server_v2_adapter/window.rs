@@ -456,9 +456,8 @@ impl OpenCode2Session {
     fn start_call(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, tool_id: &str) {
         let native_id = format!("{}{tool_id}", turn.scope);
         let call = Arc::new(SubagentCall {
-            tool_id: tool_id.to_owned(),
             ordinal: ordinal_of(turn, &native_id),
-            native_id,
+            native_id: native_id.clone(),
             state: Arc::clone(state),
             turn: Arc::clone(turn),
             started_at: now_iso(),
@@ -477,7 +476,7 @@ impl OpenCode2Session {
             }),
         });
         turn.fields().used_subagents = true;
-        state.fields().calls.insert(tool_id, Arc::clone(&call));
+        state.fields().calls.insert(native_id, Arc::clone(&call));
         self.emit_subagent(&call);
     }
 
@@ -511,7 +510,7 @@ impl OpenCode2Session {
             "session.tool.input.started" => self.on_tool_started(state, turn, data),
             "session.tool.called" => self.on_tool_called(state, turn, data),
             "session.tool.progress" => {
-                let call = call_of(state, data);
+                let call = call_of(state, turn, data);
                 let child_id = string_field(data.get("metadata"), "sessionID");
                 if let (Some(call), Some(child_id)) = (call, child_id) {
                     self.attach_child(&call, child_id).await;
@@ -606,7 +605,7 @@ impl OpenCode2Session {
 
     fn on_tool_called(&self, state: &Arc<ThreadState>, turn: &Arc<ActiveTurn>, data: &Value) {
         let id = text_at(data, "id");
-        if let Some(call) = call_of(state, data) {
+        if let Some(call) = call_of(state, turn, data) {
             let input = data.get("input");
             let field = |key: &str| string_field(input, key).map(str::to_owned);
             {
@@ -636,7 +635,7 @@ impl OpenCode2Session {
     ) {
         let id = text_at(data, "id");
         let metadata = data.get("metadata");
-        if let Some(call) = call_of(state, data) {
+        if let Some(call) = call_of(state, turn, data) {
             if let Some(child_id) = string_field(metadata, "sessionID") {
                 self.attach_child(&call, child_id).await;
             }
@@ -757,7 +756,7 @@ impl OpenCode2Session {
     ) {
         let aborted = data["error"]["type"] == "aborted";
         let message = text_at(&data["error"], "message");
-        if let Some(call) = call_of(state, data) {
+        if let Some(call) = call_of(state, turn, data) {
             let status = if aborted {
                 CallStatus::Interrupted
             } else {
@@ -795,8 +794,9 @@ impl OpenCode2Session {
 }
 
 /// `state.calls.get(event.data.id)`.
-fn call_of(state: &ThreadState, data: &Value) -> Option<Arc<SubagentCall>> {
-    state.fields().calls.get(data["id"].as_str()?).cloned()
+fn call_of(state: &ThreadState, turn: &ActiveTurn, data: &Value) -> Option<Arc<SubagentCall>> {
+    let key = format!("{}{}", turn.scope, data["id"].as_str()?);
+    state.fields().calls.get(&key).cloned()
 }
 
 /// How a turn whose execution succeeded ends.
