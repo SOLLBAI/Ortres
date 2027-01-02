@@ -675,11 +675,76 @@ function serializeShellTokens(tokens: ReadonlyArray<string>): string {
   return tokens.map((token) => `'${token.replaceAll("'", "'\\''")}'`).join(" ");
 }
 
+const OPTION_WRAPPERS: ReadonlyMap<string, { complete: RegExp; valued: RegExp }> = new Map([
+  [
+    "stdbuf",
+    {
+      complete: /^(?:-[ioe].+|--(?:input|output|error)=.+)$/u,
+      valued: /^-[ioe]$|^--(?:input|output|error)$/u,
+    },
+  ],
+  ["setsid", { complete: /^(?:-[cfw]+|--(?:ctty|fork|wait))$/u, valued: /^$/u }],
+  ["caffeinate", { complete: /^-(?:[dimsu]+|[dimsu]*[tw]\d+)$/u, valued: /^-[dimsu]*[tw]$/u }],
+  [
+    "ionice",
+    {
+      complete: /^(?:-t|-t?[cn].+|--ignore|--class(?:data)?=.+)$/u,
+      valued: /^(?:-t?[cn]|--class(?:data)?)$/u,
+    },
+  ],
+]);
+const TIME_OPTION =
+  /^(?:-(?:[ahlpqv]+|[ahlpqv]*[fo].+)|--(?:append|portability|quiet|verbose)|--(?:format|output)=.+)$/u;
+
+function optionWrapperCommandIndex(
+  wrapper: string,
+  tokens: ReadonlyArray<string>,
+  index: number,
+): number | null {
+  const options = OPTION_WRAPPERS.get(wrapper);
+  if (!options) return null;
+  let targetIndex = index + 1;
+  while (true) {
+    const option = tokens[targetIndex];
+    if (option === "--") return tokens[targetIndex + 1] ? targetIndex + 1 : null;
+    if (!option?.startsWith("-")) return option ? targetIndex : null;
+    if (options.valued.test(option)) targetIndex += 2;
+    else if (options.complete.test(option)) targetIndex += 1;
+    else return null;
+  }
+}
+
+function timeWrapperCommandIndex(tokens: ReadonlyArray<string>, index: number): number | null {
+  let targetIndex = index + 1;
+  while (true) {
+    const option = tokens[targetIndex];
+    const redirection = indexAfterShellRedirection(tokens, targetIndex);
+    if (redirection !== null) {
+      if (redirection > tokens.length) return null;
+      targetIndex = redirection;
+      continue;
+    }
+    if (option === "--") return tokens[targetIndex + 1] ? targetIndex + 1 : null;
+    if (!option?.startsWith("-")) return option ? targetIndex : null;
+    if (/^(?:-[ahlpqv]*[fo]|--(?:format|output))$/u.test(option)) targetIndex += 2;
+    else if (TIME_OPTION.test(option)) targetIndex += 1;
+    else return null;
+  }
+}
+
 function transparentWrapperCommandIndex(
   wrapper: string,
   tokens: ReadonlyArray<string>,
   index: number,
 ): number | null {
+  if (wrapper === "stdbuf" || wrapper === "setsid" || wrapper === "caffeinate" || wrapper === "ionice") {
+    return optionWrapperCommandIndex(wrapper, tokens, index);
+  }
+
+  if (wrapper === "time" || wrapper === "gtime") {
+    return timeWrapperCommandIndex(tokens, index);
+  }
+
   if (wrapper === "bundle") {
     return tokens[index + 1] === "exec" && tokens[index + 2] !== undefined ? index + 2 : null;
   }
@@ -1261,7 +1326,7 @@ function parseCommandProgramName(
       if (tokens[index]?.startsWith("-")) return null;
       continue;
     }
-    if (isUnqualifiedToken && tokenProgram) {
+    if (tokenProgram) {
       const targetIndex = transparentWrapperCommandIndex(tokenProgram, tokens, index);
       if (targetIndex !== null) {
         const wrappedProgram = commandProgramNameInternal(
