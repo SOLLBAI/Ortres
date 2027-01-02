@@ -1492,6 +1492,24 @@ async fn retains_retryable_state_when_the_agent_session_does_not_close() {
 
 /// `DeviceService.test.ts:2094`.
 #[tokio::test]
+async fn closing_an_unknown_device_with_shutdown_reports_not_found() {
+    in_time(async {
+        let (service, _) = fixture(answering(|| "missing")).await;
+        let error = service
+            .close(json!({ "threadId": "missing", "deviceId": "missing", "shutdown": true }))
+            .await
+            .unwrap_err();
+        assert_eq!(error.0["reason"], "command_failed");
+        assert!(error.message().contains("no shutdown was attempted"));
+        service
+            .close(json!({ "threadId": "missing", "deviceId": "missing" }))
+            .await
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn accepts_a_missing_agent_session() {
     in_time(async {
         for shutdown in [false, true] {
