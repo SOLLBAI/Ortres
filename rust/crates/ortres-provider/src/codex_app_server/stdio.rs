@@ -131,17 +131,41 @@ pub fn make_termination_error(
         match exit_code.await {
             Ok(code) => CodexAppServerError::ProcessExited {
                 code: Some(code),
+                signal: None,
                 pid,
                 stderr: stderr_excerpt(&stderr_tail()).filter(|stderr| !stderr.is_empty()),
             },
-            Err(cause) => CodexAppServerError::Transport {
-                operation: CodexAppServerTransportOperation::ReadProcessExitStatus,
-                pid,
-                cause,
-            },
+            Err(cause) => {
+                if let Some(signal) = signal_from_exit_cause(&cause) {
+                    return CodexAppServerError::ProcessExited {
+                        code: None,
+                        signal: Some(signal),
+                        pid,
+                        stderr: stderr_excerpt(&stderr_tail()).filter(|stderr| !stderr.is_empty()),
+                    };
+                }
+                CodexAppServerError::Transport {
+                    operation: CodexAppServerTransportOperation::ReadProcessExitStatus,
+                    pid,
+                    cause,
+                }
+            }
         }
     }
     .boxed()
+}
+
+/// The Node spawner reports a signal exit as an error message naming the signal.
+fn signal_from_exit_cause(cause: &str) -> Option<String> {
+    let rest = cause.strip_prefix("Process interrupted due to receipt of signal: '")?;
+    let end = rest.find('\'')?;
+    let signal = &rest[..end];
+    let name = signal.strip_prefix("SIG")?;
+    (!name.is_empty()
+        && name
+            .chars()
+            .all(|character| character.is_ascii_uppercase() || character.is_ascii_digit()))
+    .then(|| signal.to_owned())
 }
 
 #[cfg(test)]
@@ -198,6 +222,31 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn a_signal_exit_reports_the_signal_and_the_last_stderr_line() {
+        let error = make_termination_error(
+            Some(52),
+            ready(Err(
+                "Process interrupted due to receipt of signal: 'SIGKILL'".to_owned(),
+            )),
+            || "Starting\nError: crashed hard\n".to_owned(),
+        )
+        .await;
+        assert_eq!(
+            error,
+            CodexAppServerError::ProcessExited {
+                code: None,
+                signal: Some("SIGKILL".to_owned()),
+                pid: Some(52),
+                stderr: Some("Error: crashed hard".to_owned()),
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "Codex App Server process exited after signal SIGKILL: Error: crashed hard"
+        );
+    }
+
     // packages/effect-codex-app-server/src/_internal/stdio.test.ts:71
     #[tokio::test]
     async fn retains_the_process_identifier_and_exact_exit_status_cause() {
@@ -242,6 +291,7 @@ mod tests {
             error,
             CodexAppServerError::ProcessExited {
                 code: Some(1),
+                signal: None,
                 pid: Some(54),
                 stderr: None,
             }

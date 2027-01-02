@@ -155,8 +155,13 @@ fn app_server_error_cause(error: &CodexAppServerError) -> Value {
         CodexAppServerError::Spawn { command, cause } => {
             json!({ "command": command, "cause": cause })
         }
-        CodexAppServerError::ProcessExited { code, pid, stderr } => {
-            json!({ "code": code, "pid": pid, "stderr": stderr })
+        CodexAppServerError::ProcessExited {
+            code,
+            signal,
+            pid,
+            stderr,
+        } => {
+            json!({ "code": code, "signal": signal, "pid": pid, "stderr": stderr })
         }
         CodexAppServerError::ProtocolParse(error) => {
             json!({ "operation": error.operation.as_str(), "method": error.method })

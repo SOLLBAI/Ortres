@@ -642,6 +642,7 @@ mod tests {
         };
         let exited = CodexAppServerError::ProcessExited {
             code: Some(1),
+            signal: None,
             pid: None,
             stderr: None,
         };
