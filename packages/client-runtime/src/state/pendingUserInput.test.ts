@@ -51,6 +51,33 @@ describe("resolvePendingUserInputAnswer", () => {
     ).toEqual({ customAnswer: "" });
   });
 
+  it("rejects a multi-select outside its limits and needs checked options", () => {
+    const question = {
+      id: "targets",
+      header: "Targets",
+      question: "Which targets?",
+      options: [
+        { label: "A", description: "A" },
+        { label: "B", description: "B" },
+        { label: "C", description: "C" },
+      ],
+      multiSelect: true,
+      required: true,
+      minSelections: 2,
+      maxSelections: 2,
+    } as const;
+    expect(resolvePendingUserInputAnswer(question, { customAnswer: "A and B" })).toBeNull();
+    expect(
+      resolvePendingUserInputAnswer(question, { selectedOptionValues: ["A"] }),
+    ).toBeNull();
+    expect(
+      resolvePendingUserInputAnswer(question, { selectedOptionValues: ["A", "B"] }),
+    ).toEqual(["A", "B"]);
+    expect(
+      resolvePendingUserInputAnswer(question, { selectedOptionValues: ["A", "B", "C"] }),
+    ).toBeNull();
+  });
+
   it("prefers a custom answer over selected options", () => {
     expect(
       resolvePendingUserInputAnswer(singleSelectQuestion, {

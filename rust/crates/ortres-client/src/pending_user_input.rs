@@ -10,6 +10,8 @@ pub struct PendingUserInputQuestion {
     pub id: String,
     pub options: Vec<PendingUserInputOption>,
     pub multi_select: Option<bool>,
+    pub min_selections: Option<u32>,
+    pub max_selections: Option<u32>,
     pub allow_custom_answer: Option<bool>,
     pub initial_answer: Option<String>,
     pub required: Option<bool>,
@@ -94,6 +96,10 @@ pub fn resolve_pending_user_input_answer(
         return None;
     }
 
+    // Text or attachments cannot stand in for a required minimum of checked options.
+    let selections_required = question.multi_select == Some(true)
+        && question.required == Some(true)
+        && question.min_selections.is_some();
     let custom_answer = if question.allow_custom_answer == Some(false) {
         None
     } else if question.initial_answer.is_some() {
@@ -104,6 +110,7 @@ pub fn resolve_pending_user_input_answer(
     };
     if let Some(answer) = custom_answer.as_deref()
         && !answer.is_empty()
+        && !selections_required
     {
         return Some(PendingUserInputAnswer::Text(answer.to_string()));
     }
@@ -125,17 +132,25 @@ pub fn resolve_pending_user_input_answer(
         None
     };
     if question.multi_select == Some(true) {
-        if !selected.is_empty() {
-            return Some(PendingUserInputAnswer::Values(selected));
+        if selected.is_empty() {
+            if selections_required {
+                return None;
+            }
+            if let Some(answer) = fallback {
+                return Some(PendingUserInputAnswer::Text(answer));
+            }
+            return if question.required == Some(true) {
+                None
+            } else {
+                Some(PendingUserInputAnswer::Values(Vec::new()))
+            };
         }
-        if let Some(answer) = fallback {
-            return Some(PendingUserInputAnswer::Text(answer));
-        }
-        return if question.required == Some(true) {
-            None
-        } else {
-            Some(PendingUserInputAnswer::Values(Vec::new()))
-        };
+        let min = question.min_selections.unwrap_or(1) as usize;
+        let max = question
+            .max_selections
+            .map_or(usize::MAX, |max| max as usize);
+        return (selected.len() >= min && selected.len() <= max)
+            .then_some(PendingUserInputAnswer::Values(selected));
     }
     selected
         .into_iter()
@@ -276,6 +291,8 @@ mod tests {
             id: id.to_string(),
             options,
             multi_select: None,
+            min_selections: None,
+            max_selections: None,
             allow_custom_answer: None,
             initial_answer: None,
             required: None,
@@ -285,6 +302,8 @@ mod tests {
     fn single() -> PendingUserInputQuestion {
         PendingUserInputQuestion {
             multi_select: Some(false),
+            min_selections: None,
+            max_selections: None,
             ..question(
                 "scope",
                 vec![option("Orchestration-first"), option("Node.js")],
@@ -296,6 +315,8 @@ mod tests {
         PendingUserInputQuestion {
             allow_custom_answer: Some(false),
             multi_select: Some(false),
+            min_selections: None,
+            max_selections: None,
             ..question(
                 "result",
                 vec![valued("Result", " first\t"), valued("Result", "second")],
@@ -443,6 +464,8 @@ mod tests {
     fn resolve_multiselect_defaults_and_required() {
         let multi = PendingUserInputQuestion {
             multi_select: Some(true),
+            min_selections: None,
+            max_selections: None,
             ..single()
         };
         let empty = PendingUserInputDraftAnswer::default();
@@ -464,6 +487,8 @@ mod tests {
     fn resolve_multiselect_deduplicates_and_drops_unknown() {
         let multi = PendingUserInputQuestion {
             multi_select: Some(true),
+            min_selections: None,
+            max_selections: None,
             ..single()
         };
         assert_eq!(
@@ -551,6 +576,8 @@ mod tests {
     fn toggle_chain_on_multiselect_native_question() {
         let question = PendingUserInputQuestion {
             multi_select: Some(true),
+            min_selections: None,
+            max_selections: None,
             ..native()
         };
         let first = toggle_pending_user_input_option_selection(&question, None, " first\t");
@@ -667,6 +694,8 @@ mod tests {
     fn build_returns_none_while_any_question_is_unanswered() {
         let extras = PendingUserInputQuestion {
             multi_select: Some(true),
+            min_selections: None,
+            max_selections: None,
             ..question("extras", vec![option("Lint")])
         };
         let answers = build_pending_user_input_answers(
@@ -725,6 +754,8 @@ mod tests {
             id: "__proto__".to_string(),
             options: vec![option("Server"), option("Web")],
             multi_select: Some(true),
+            min_selections: None,
+            max_selections: None,
             ..single()
         };
         let name = PendingUserInputQuestion {

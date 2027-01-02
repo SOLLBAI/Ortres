@@ -485,6 +485,8 @@ mod tests {
             id: "q".into(),
             options: Vec::new(),
             multi_select: Some(false),
+            min_selections: None,
+            max_selections: None,
             allow_custom_answer: None,
             initial_answer: None,
             required: None,

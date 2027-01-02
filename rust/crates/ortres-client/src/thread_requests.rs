@@ -119,6 +119,14 @@ fn question(value: &Value) -> ThreadQuestion {
             id: text(value, "id").unwrap_or_default(),
             options: array(value, "options").map(option).collect(),
             multi_select: Some(flag(value, "multiSelect").unwrap_or(false)),
+            min_selections: value
+                .get("minSelections")
+                .and_then(Value::as_u64)
+                .and_then(|count| u32::try_from(count).ok()),
+            max_selections: value
+                .get("maxSelections")
+                .and_then(Value::as_u64)
+                .and_then(|count| u32::try_from(count).ok()),
             allow_custom_answer: flag(value, "allowCustomAnswer"),
             initial_answer: value
                 .get("initialAnswer")
