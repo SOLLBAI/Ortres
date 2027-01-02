@@ -1041,7 +1041,8 @@ impl Action {
                 "--only",
             ]);
             args.extend(selection.args.iter().cloned());
-            let mut staged = git.command(STAGED, &args);
+            let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+            let mut staged = git.command(STAGED, &borrowed);
             staged.stdin.clone_from(&selection.stdin);
             staged.allow_non_zero_exit = true;
             staged.append_truncation_marker = true;

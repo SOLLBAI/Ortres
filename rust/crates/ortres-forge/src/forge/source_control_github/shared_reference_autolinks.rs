@@ -175,15 +175,11 @@ impl<'a> Scanner<'a> {
             Some('.') if self.at(end + 1).is_some_and(is_word) => return false,
             _ => {}
         }
-        if !includes_slash
-            && "[bot]"
+        includes_slash
+            || !"[bot]"
                 .chars()
                 .enumerate()
                 .all(|(offset, character)| self.at(end + offset) == Some(character))
-        {
-            return false;
-        }
-        true
     }
 
     fn gh_issue_match(&self, start: usize) -> Option<usize> {

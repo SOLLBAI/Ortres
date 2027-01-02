@@ -236,7 +236,7 @@ pub async fn expire_old_tool_outputs(
             if auto_vacuum == 2 {
                 connection.execute("PRAGMA incremental_vacuum", [])?;
             }
-            Ok(())
+            Ok::<(), rusqlite::Error>(())
         })
         .await
         .map_err(failed)?;

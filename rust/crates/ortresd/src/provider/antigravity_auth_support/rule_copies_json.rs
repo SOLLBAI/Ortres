@@ -197,11 +197,13 @@ fn link_user_config(link: &str, target: &str, link_type: LinkType) -> std::io::R
         // An empty folder or file is the harness's placeholder from a launch without the link
         // (the CLI writes a 0-byte mcp_config.json). rmdir refuses a non-empty folder.
         Err(error) => {
-            let metadata = std::fs::symlink_metadata(link).map_err(|_| error)?;
+            let Ok(metadata) = std::fs::symlink_metadata(link) else {
+                return Err(error);
+            };
             if metadata.file_type().is_file() && metadata.len() == 0 {
                 std::fs::remove_file(link)?;
-            } else {
-                std::fs::remove_dir(link).map_err(|_| error)?;
+            } else if std::fs::remove_dir(link).is_err() {
+                return Err(error);
             }
         }
     }

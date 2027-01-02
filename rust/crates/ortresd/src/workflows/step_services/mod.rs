@@ -149,10 +149,11 @@ pub type StartRun =
 pub type CancelRun = Arc<dyn Fn(String, String) -> Reply<()> + Send + Sync>;
 pub type ListRuns = Arc<dyn Fn(RunFilter) -> Reply<Vec<RunSummary>> + Send + Sync>;
 
-/// What `EngineLink.current` holds once the engine is up.
-#[derive(Clone)]
+/// Held for as long as a step keeps its pool slot.
 pub type PoolTicket = Box<dyn Send + 'static>;
 
+/// What `EngineLink.current` holds once the engine is up.
+#[derive(Clone)]
 pub struct EngineLinkCurrent {
     pub signal: SendSignal,
     pub signal_all: SendSignalToAll,

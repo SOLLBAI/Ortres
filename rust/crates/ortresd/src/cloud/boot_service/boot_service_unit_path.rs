@@ -20,7 +20,7 @@ use super::default_systemd_unit_dir::{
     schtasks_path, select_boot_service_manager,
 };
 use super::{
-    BOOT_SERVICE_LOG_FILE, BOOT_SERVICE_TASK_FILE, BOOT_SERVICE_UNIT_FILE,
+    BOOT_SERVICE_LOG_FILE, BOOT_SERVICE_PLIST_FILE, BOOT_SERVICE_TASK_FILE, BOOT_SERVICE_UNIT_FILE,
     BootServiceBaseDirUnsupportedError, BootServiceCommandError, BootServiceManager,
     BootServicePlan, BootServiceStepRun, WINDOWS_TASK_NOT_FOUND, boot_service_base_dir_of,
 };

@@ -53,6 +53,10 @@ impl<V> OrderedMap<V> {
         self.0.iter().map(|(key, value)| (key, value))
     }
 
+    pub(super) fn keys(&self) -> impl Iterator<Item = &String> {
+        self.0.iter().map(|(key, _)| key)
+    }
+
     pub(super) fn values(&self) -> impl Iterator<Item = &V> {
         self.0.iter().map(|(_, value)| value)
     }

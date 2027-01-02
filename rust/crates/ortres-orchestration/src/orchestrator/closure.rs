@@ -125,10 +125,11 @@ pub(crate) fn thread_id(command: &Value) -> &str {
 }
 
 #[cfg(test)]
+type ReadFilters = HashMap<String, Vec<(Vec<ProjectionRecordField>, ProjectionRecordFilter)>>;
+
+#[cfg(test)]
 thread_local! {
-    static COMMAND_READ_FILTERS: RefCell<
-        HashMap<String, Vec<(Vec<ProjectionRecordField>, ProjectionRecordFilter)>>,
-    > = RefCell::new(HashMap::new());
+    static COMMAND_READ_FILTERS: RefCell<ReadFilters> = RefCell::new(HashMap::new());
 }
 
 #[cfg(test)]

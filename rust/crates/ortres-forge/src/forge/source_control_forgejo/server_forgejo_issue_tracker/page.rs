@@ -506,16 +506,12 @@ mod tests {
             }
         });
         let target = target();
-        let comments = |cursor: Option<&str>| async {
-            let page = IssueTrackerApi::get_comments(
-                &api,
-                &IssueCommentsQuery {
-                    target: target.clone(),
-                    cursor: cursor.unwrap_or_default().to_owned(),
-                },
-            )
-            .await
-            .unwrap();
+        let comments = async |cursor: Option<&str>| {
+            let query = IssueCommentsQuery {
+                target: target.clone(),
+                cursor: cursor.unwrap_or_default().to_owned(),
+            };
+            let page = IssueTrackerApi::get_comments(&api, &query).await.unwrap();
             (
                 page.comments
                     .iter()

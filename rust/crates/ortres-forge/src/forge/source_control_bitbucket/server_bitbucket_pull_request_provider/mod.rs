@@ -616,12 +616,7 @@ impl BitbucketPullRequestProvider {
                 .copied()
                 .collect()
         } else {
-            listed
-                .iter()
-                .filter(|step| step.ran)
-                .next_back()
-                .into_iter()
-                .collect()
+            listed.iter().rfind(|step| step.ran).into_iter().collect()
         };
         if shown.is_empty() {
             return Ok(no_log("No step of this pipeline has run.".to_owned()));

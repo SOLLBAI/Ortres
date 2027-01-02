@@ -522,7 +522,7 @@ impl Viewers {
         viewer: Option<&str>,
         behind: impl Fn(&str) -> bool,
     ) -> bool {
-        let viewers = self.0.get_mut(key);
+        let mut viewers = self.0.get_mut(key);
         let entry = viewer.and_then(|viewer| viewers.as_ref()?.get(viewer));
         if viewer.is_some() && entry.is_none() {
             return false;
@@ -546,7 +546,9 @@ impl Viewers {
                 other.answers_queries = false;
             }
         }
-        if let Some(entry) = viewer.and_then(|viewer| viewers.as_mut()?.get_mut(viewer)) {
+        if let (Some(viewer), Some(viewers)) = (viewer, viewers)
+            && let Some(entry) = viewers.get_mut(viewer)
+        {
             entry.answers_queries = true;
         }
         true

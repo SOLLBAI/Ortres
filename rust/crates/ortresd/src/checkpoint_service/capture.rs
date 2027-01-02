@@ -282,7 +282,8 @@ impl Service {
                 head: head.to_owned(),
                 seen_at: None,
             };
-            store.capture_head_checkpoint(&input).await
+            let captured = store.capture_head_checkpoint(&input).await;
+            captured.map(|()| Vec::new())
         } else {
             let folder = CheckpointFolder {
                 cwd: cwd.to_owned(),

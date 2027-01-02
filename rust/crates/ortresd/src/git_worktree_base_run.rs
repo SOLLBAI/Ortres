@@ -9,7 +9,7 @@ use std::time::Duration;
 use ortres_shared::js_text::js_trim;
 use serde_json::Value;
 
-use crate::git_command_error::{context_error, exit_error, plain_error, utf16_len};
+use crate::git_command_error::{exit_error, plain_error, utf16_len};
 use crate::git_execute::{GitFailure, GitResult, GitRun, execute_git};
 use crate::git_failure_detail::{fetch_failure_detail, is_ref_lock_failure};
 use crate::git_switch_ref::{parse_remote_names, parse_remote_ref_with_remote_names};

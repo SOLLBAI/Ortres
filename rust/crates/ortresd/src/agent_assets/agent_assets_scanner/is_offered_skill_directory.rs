@@ -607,12 +607,13 @@ impl AgentAssetsScanner {
         Ok(self.scan(requested_roots).await)
     }
 
-    /// Rewrites the `mcpServers` map of the library or a project's `.mcp.json`.
+    /// Rewrites the `mcpServers` map of the library or a project's `.mcp.json`. Answers what
+    /// `edit` did: whether it changed anything.
     async fn edit_mcp_servers_file(
         &self,
         project_root: Option<&str>,
         edit: impl FnOnce(&mut Map<String, Value>) -> bool,
-    ) -> Result<(), AgentAssetsError> {
+    ) -> Result<bool, AgentAssetsError> {
         let path = match project_root {
             Some(root) => {
                 let known = self
@@ -658,11 +659,11 @@ impl AgentAssetsScanner {
             *servers = Value::Object(Map::new());
         }
         let Some(servers) = servers.as_object_mut() else {
-            return Ok(());
+            return Ok(false);
         };
         let changed = edit(servers);
         if !changed {
-            return Ok(());
+            return Ok(false);
         }
         self.check_turn()?;
         if let Some(parent) = path.parent() {
@@ -673,7 +674,8 @@ impl AgentAssetsScanner {
         let written = format!("{}\n", Value::Object(config));
         tokio::fs::write(&path, written)
             .await
-            .map_err(|cause| error(cause.to_string()))
+            .map_err(|cause| error(cause.to_string()))?;
+        Ok(true)
     }
 }
 

@@ -120,7 +120,7 @@ fn an_unsent_comment_survives_rebuilding_the_issue_page(cx: &mut TestAppContext)
         .add_window(|window, cx| IssueScreen::live(Theme::light(), Some(reference()), window, cx));
     cx.run_until_parked();
     reopened
-        .update(cx, |screen, _, _| {
+        .update(cx, |screen, _, cx| {
             assert_eq!(screen.composer.read(cx).value(cx), "Held comment");
         })
         .unwrap();
@@ -328,7 +328,9 @@ fn an_issue_nobody_answered_has_only_the_box(cx: &mut TestAppContext) {
         .update(cx, |screen, _, _| {
             screen.comments.clear();
             screen.cursor = None;
-            screen.detail.value.as_mut().unwrap().events.clear();
+            Arc::make_mut(screen.detail.value.as_mut().unwrap())
+                .events
+                .clear();
             screen.rebuild();
             assert!(!screen.rows.rows.contains(&Row::ActivityHead));
             assert_eq!(screen.rows.rows.last(), Some(&Row::Write));

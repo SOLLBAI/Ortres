@@ -296,9 +296,11 @@ async fn resolve_model_selection(
         .resolve_target_rechecking(
             ResolveTarget {
                 parent_thread,
+                project_id: None,
                 target,
                 providers: &providers,
                 skip_project_enablement_filter: is_retry,
+                skip_advertised_model_check: is_retry,
             },
             cwd.as_deref(),
             true,

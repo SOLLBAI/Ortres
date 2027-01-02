@@ -202,7 +202,7 @@ fn skips_routine_vercel_deployments_but_reports_actionable_edits() {
         "summary",
         "vercel",
         &body.replace(
-            &button,
+            button,
             &format!("<a href=\"https://vercel.com/app\">Action required</a> {button}"),
         ),
     );

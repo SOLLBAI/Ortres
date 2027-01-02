@@ -454,6 +454,7 @@ impl Render for LinesView {
 mod tests {
     use core::prelude::v1::test;
 
+    use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{AnyWindowHandle, TestAppContext};
 
     use super::*;
@@ -477,7 +478,7 @@ mod tests {
     ) -> (AnyWindowHandle, Entity<LinesView>) {
         cx.update(gpui_kit::init);
         let lines = Arc::new(Lines::new(text));
-        let handle = cx.add_window(move |_, cx| cx.new(|cx| LinesView::new(lines, cx)));
+        let handle = cx.add_window(move |_, cx| LinesView::new(lines, cx));
         let view = handle.root(cx).unwrap();
         let window: AnyWindowHandle = handle.into();
         cx.update_window(window, |_, window, cx| {

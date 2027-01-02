@@ -402,14 +402,14 @@ impl InferenceDiscovery {
                 .base_url
                 .as_deref()
                 .and_then(|base_url| match parse_base_url(base_url) {
-                    Some(Endpoint::Usable { base, .. }) => endpoint_key(&base, hostname),
-                    _ => None,
+                    Endpoint::Usable { base, .. } => endpoint_key(&base, hostname),
+                    Endpoint::Refused { .. } => None,
                 })
                 .into_iter()
                 .chain(registered.iter().filter_map(|(_, base_url)| {
                     match parse_base_url(base_url) {
-                        Some(Endpoint::Usable { base, .. }) => endpoint_key(&base, hostname),
-                        _ => None,
+                        Endpoint::Usable { base, .. } => endpoint_key(&base, hostname),
+                        Endpoint::Refused { .. } => None,
                     }
                 }))
                 .collect();

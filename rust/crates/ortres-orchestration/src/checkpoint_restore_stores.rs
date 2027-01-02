@@ -209,9 +209,7 @@ impl RestoreSafetyStores for SqlClient {
     async fn get_restore_isolation_paths(
         &self,
     ) -> Result<Option<Vec<RestoreIsolationPaths>>, Self::Error> {
-        let rows = self
-            .read(|connection| read_restore_isolation_paths(connection))
-            .await?;
+        let rows = self.read(read_restore_isolation_paths).await?;
         Ok(Some(
             rows.into_iter()
                 .map(|row| RestoreIsolationPaths {

@@ -134,8 +134,7 @@ struct ScanBudget {
 
 /// A symlink loop resolves nowhere, like a dangling link.
 fn is_symlink_loop(error: &std::io::Error) -> bool {
-    error.kind() == ErrorKind::FilesystemLoop
-        || matches!(error.raw_os_error(), Some(40) | Some(62))
+    matches!(error.raw_os_error(), Some(40 | 62))
         || (cfg!(windows) && error.raw_os_error() == Some(1921))
 }
 

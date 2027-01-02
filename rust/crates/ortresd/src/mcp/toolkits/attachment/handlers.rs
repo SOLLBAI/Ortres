@@ -470,7 +470,7 @@ fn management_error_stop(error: &ThreadManagementError) -> Stop {
             tracing::error!(%cause, "an MCP tool could not read a sent message");
             Stop::Defect
         }
-        OrchestratorMcpError::ToNode => unavailable().into(),
+        OrchestratorMcpError::DeferredTool => unavailable().into(),
     }
 }
 
