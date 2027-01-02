@@ -31,6 +31,7 @@ const REVIEWS = {
   approved: msg("Approved", { $context: "review status filter" }),
   "changes-requested": msg("Changes requested"),
   "review-required": msg("Review required"),
+  undecided: msg("Needs review"),
   none: msg("No reviews"),
 };
 const CHECKS = {
