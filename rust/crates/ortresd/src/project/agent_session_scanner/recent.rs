@@ -250,7 +250,7 @@ impl<'a> Import<'a> {
         let worktree = self.root_worktree(&cwd);
         let inherited = match source {
             Source::Codex => self.inherited_records(instance_id, &snapshot),
-            Source::Claude | Source::Pi => None,
+            Source::Claude | Source::Pi | Source::OpenCode => None,
         };
         let has_whole_history = source != Source::Codex || inherited.is_some();
         let mut records = inherited.unwrap_or_default();

@@ -233,7 +233,7 @@ fn without_wake_envelope(text: &str) -> String {
 fn derive_title(source: Source, text: &str) -> Option<String> {
     let request = without_wake_envelope(match source {
         Source::Codex => without_codex_preamble(text),
-        Source::Claude | Source::Pi => text,
+        Source::Claude | Source::Pi | Source::OpenCode => text,
     });
     let line = js_trim(&request).split('\n').next().unwrap_or_default();
     non_blank(Some(utf16_prefix(line, 100))).map(str::to_owned)
@@ -438,11 +438,18 @@ pub fn parse_records(
                 .session_id
                 .unwrap_or(input.fallback_session_id),
         ),
+        Source::OpenCode => Some(input.fallback_session_id),
     };
     // Pi titles a session by its latest session_info on any branch; an empty name clears it.
     let title = if source == Source::Pi {
         let info = records.iter().rfind(|record| record.is("session_info"));
         info.and_then(|info| non_blank(info.name.as_deref()))
+            .map(str::to_owned)
+    } else if source == Source::OpenCode {
+        records
+            .iter()
+            .find(|record| record.is("opencode_session"))
+            .and_then(|record| non_blank(record.custom_title.as_deref()))
             .map(str::to_owned)
     } else {
         claude_fields.title
@@ -535,6 +542,34 @@ pub fn parse_records(
                     {
                         messages.retain(record, true, text, None);
                     }
+                }
+            }
+        }
+        Source::OpenCode => {
+            for record in records {
+                if record.is("opencode_session") {
+                    if let Some(id) = non_blank(record.id.as_deref()) {
+                        provider_session_id = Some(id.to_owned());
+                    }
+                } else if record.is("opencode_message")
+                    && let Some(message) = &record.message
+                {
+                    let role = message.role.as_deref();
+                    let is_user = match role {
+                        Some("user") => HistoryRole::User,
+                        Some("assistant") => HistoryRole::Assistant,
+                        _ => continue,
+                    };
+                    let text = extract_text(message.content.as_ref());
+                    if text.is_empty() {
+                        continue;
+                    }
+                    if let Some(chosen) = message.model.as_deref().map(js_trim)
+                        && !chosen.is_empty()
+                    {
+                        model = Some(chosen.to_owned());
+                    }
+                    messages.retain(record, is_user == HistoryRole::User, text, None);
                 }
             }
         }

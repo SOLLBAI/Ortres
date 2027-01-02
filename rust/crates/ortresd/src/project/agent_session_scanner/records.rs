@@ -32,16 +32,18 @@ pub enum Source {
     Claude,
     Codex,
     Pi,
+    OpenCode,
 }
 
 impl Source {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Pi];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Pi, Self::OpenCode];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Claude => "claudeAgent",
             Self::Codex => "codex",
             Self::Pi => "pi",
+            Self::OpenCode => "opencode",
         }
     }
 }
@@ -290,6 +292,7 @@ impl Record {
                     || self.payload_of("event_msg", "user_message").is_some()
                     || matches!(role, Some("user" | "assistant"))
             }
+            Source::OpenCode => true,
         }
     }
 }
@@ -680,6 +683,27 @@ pub fn read_cwd(source: Source, identity: &Identity, budget: &mut MetadataBudget
     if identity.size == 0 {
         return Cwd::Unknown;
     }
+    if source == Source::OpenCode {
+        if budget.bytes == 0 || budget.operations < 2 || budget.records == 0 {
+            budget.truncated = true;
+            return Cwd::Unknown;
+        }
+        budget.operations -= 1;
+        let Ok(raw) = std::fs::read(&identity.file_path) else {
+            return Cwd::Unknown;
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&raw) else {
+            return Cwd::Unknown;
+        };
+        let directory = value["directory"]
+            .as_str()
+            .or_else(|| value["worktree"].as_str())
+            .map(js_trim)
+            .filter(|directory| !directory.is_empty());
+        return directory
+            .map(|directory| Cwd::At(directory.to_owned()))
+            .unwrap_or(Cwd::Unknown);
+    }
     if budget.bytes == 0 || budget.operations < 2 || budget.records == 0 {
         budget.truncated = true;
         return Cwd::Unknown;
@@ -909,9 +933,140 @@ pub fn read_transcript(
     source: Source,
     prefix: Option<Prefix>,
 ) -> Option<Snapshot> {
+    if source == Source::OpenCode {
+        return read_opencode_transcript(expected).or_else(|| {
+            tracing::warn!(
+                file_path = expected.file_path,
+                "Could not read imported OpenCode session"
+            );
+            None
+        });
+    }
     read_history(expected, source, prefix).unwrap_or_else(|cause| {
         tracing::warn!(file_path = expected.file_path, %cause, "Could not read imported transcript");
         None
+    })
+}
+
+fn read_opencode_transcript(expected: &Identity) -> Option<Snapshot> {
+    let path = std::path::Path::new(&expected.file_path);
+    let raw = std::fs::read(path).ok()?;
+    if raw.len() as u64 > MAX_IMPORTED_TRANSCRIPT_BYTES {
+        return None;
+    }
+    let stats = stats_of(&File::open(path).ok()?).ok()?;
+    if !expected.is_same(&Identity::of(&expected.file_path, &stats)) {
+        return None;
+    }
+    let session: Value = serde_json::from_slice(&raw).ok()?;
+    let session_id = session["id"].as_str().map(str::to_owned).or_else(|| {
+        path.file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_owned)
+    })?;
+    let directory = session["directory"]
+        .as_str()
+        .or_else(|| session["worktree"].as_str())
+        .map(js_trim)
+        .filter(|directory| !directory.is_empty())?
+        .to_owned();
+    let timestamp_ms = |value: &Value| value.as_i64().or_else(|| value.as_f64().map(|v| v as i64));
+    let created = timestamp_ms(&session["time"]["created"])
+        .or_else(|| timestamp_ms(&session["time"]["updated"]));
+    let iso_time = |ms: Option<i64>| ms.and_then(super::format_iso);
+    let mut records = vec![Record {
+        kind: Some("opencode_session".to_owned()),
+        id: Some(session_id.clone()),
+        cwd: Some(directory.clone()),
+        timestamp: iso_time(created),
+        custom_title: session["title"]
+            .as_str()
+            .map(js_trim)
+            .filter(|title| !title.is_empty())
+            .map(str::to_owned),
+        ..Record::default()
+    }];
+    let storage = path.parent()?.parent()?.parent()?;
+    let mut message_files = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(storage.join("message").join(&session_id)) {
+        message_files.extend(
+            entries
+                .flatten()
+                .map(|entry| entry.path())
+                .filter(|path| path.extension().is_some_and(|ext| ext == "json")),
+        );
+    }
+    message_files.sort();
+    for message_file in message_files {
+        let Ok(bytes) = std::fs::read(&message_file) else {
+            continue;
+        };
+        let Ok(message) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let info = message.get("info").unwrap_or(&message);
+        let role = info["role"].as_str().or_else(|| message["role"].as_str());
+        let Some(role @ ("user" | "assistant")) = role else {
+            continue;
+        };
+        let message_id = message["id"]
+            .as_str()
+            .or_else(|| info["id"].as_str())
+            .or_else(|| message_file.file_stem().and_then(|stem| stem.to_str()))
+            .unwrap_or_default();
+        let mut part_files = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(storage.join("part").join(message_id)) {
+            part_files.extend(
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.extension().is_some_and(|ext| ext == "json")),
+            );
+        }
+        part_files.sort();
+        let mut text = String::new();
+        for part_file in part_files {
+            let Ok(bytes) = std::fs::read(&part_file) else {
+                continue;
+            };
+            let Ok(part) = serde_json::from_slice::<Value>(&bytes) else {
+                continue;
+            };
+            if part["type"] == "text"
+                && let Some(chunk) = part["text"].as_str()
+            {
+                text.push_str(chunk);
+            }
+        }
+        let text = js_trim(&text).to_owned();
+        if text.is_empty() {
+            continue;
+        }
+        let time = info.get("time").unwrap_or(&message["time"]);
+        let message_created =
+            timestamp_ms(&time["created"]).or_else(|| timestamp_ms(&time["completed"]));
+        let model = info["modelID"]
+            .as_str()
+            .or_else(|| message["modelID"].as_str())
+            .map(str::to_owned);
+        records.push(Record {
+            kind: Some("opencode_message".to_owned()),
+            id: Some(message_id.to_owned()),
+            timestamp: iso_time(message_created),
+            message: Some(Message {
+                role: Some(role.to_owned()),
+                content: Some(Content::Text(text)),
+                model,
+            }),
+            ..Record::default()
+        });
+    }
+    Some(Snapshot {
+        records,
+        dropped_message_count: 0,
+        cwd: Some(directory),
+        claude_fields: ClaudeFields::default(),
+        history_bytes: raw.len() as u64,
     })
 }
 
