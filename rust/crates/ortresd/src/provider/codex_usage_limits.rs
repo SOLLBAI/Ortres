@@ -234,9 +234,14 @@ pub fn active_codex_usage_limit(
     now: Option<Timestamp>,
 ) -> Option<ActiveCodexUsageLimit> {
     let now = now.map(|now| now.as_millisecond());
+    let windows = codex_rate_limits_to_windows(snapshot?);
+    // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
+    let has_plan_windows = windows
+        .iter()
+        .any(|window| window.id == "primary" || window.id == "secondary");
     let mut latest: Option<String> = None;
-    for window in codex_rate_limits_to_windows(snapshot?) {
-        if window.used_percent < 100.0 {
+    for window in windows {
+        if window.used_percent < 100.0 || (window.id == "individual" && has_plan_windows) {
             continue;
         }
         let Some(resets_at) = window.resets_at else {
@@ -768,6 +773,36 @@ mod tests {
             assert_eq!(codex_usage_limit_reset_at(Some(&unknown)), None);
         }
         assert_eq!(codex_usage_limit_reset_at(None), None);
+    }
+
+    #[test]
+    fn ignores_the_credit_cap_when_a_plan_window_is_exhausted() {
+        let snapshot = json!({
+            "limitId": "codex",
+            "planType": "team",
+            "primary": { "usedPercent": 100, "resetsAt": 2_000_000_000, "windowDurationMins": 300 },
+            "secondary": { "usedPercent": 40, "resetsAt": 2_000_100_000, "windowDurationMins": 10080 },
+            "individualLimit": { "remainingPercent": 0, "resetsAt": 2_100_000_000 },
+        });
+        assert_eq!(
+            codex_usage_limit_reset_at(Some(&snapshot)).as_deref(),
+            Some("2033-05-18T03:33:20.000Z")
+        );
+    }
+
+    #[test]
+    fn waits_for_the_credit_cap_when_there_are_no_plan_windows() {
+        let snapshot = json!({
+            "limitId": "codex",
+            "planType": "enterprise_cbp_usage_based",
+            "primary": null,
+            "secondary": null,
+            "individualLimit": { "remainingPercent": 0, "resetsAt": 2_000_000_000 },
+        });
+        assert_eq!(
+            codex_usage_limit_reset_at(Some(&snapshot)).as_deref(),
+            Some("2033-05-18T03:33:20.000Z")
+        );
     }
 
     #[test]
