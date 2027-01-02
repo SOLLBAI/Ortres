@@ -93,15 +93,13 @@ fn is_server_fault(error: &Value) -> bool {
         .or_else(|| error["data"]["responseBody"].as_str());
     let reasons: Vec<String> = body
         .and_then(|body| serde_json::from_str::<Value>(body).ok())
-        .and_then(|body| {
+        .map(|body| {
             let error = &body["error"];
-            Some(
-                ["type", "code"]
-                    .into_iter()
-                    .filter_map(|key| error.get(key).and_then(Value::as_str))
-                    .map(str::to_lowercase)
-                    .collect(),
-            )
+            ["type", "code"]
+                .into_iter()
+                .filter_map(|key| error.get(key).and_then(Value::as_str))
+                .map(str::to_lowercase)
+                .collect()
         })
         .unwrap_or_default();
     reasons
