@@ -16,6 +16,7 @@ use std::collections::HashSet;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::Icon;
 use gpui_kit::component::input::InputEvent;
+use gpui_kit::component::scroll::{Scrollbar, ScrollbarMode};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -99,6 +100,7 @@ pub struct TeamTasks {
     team: String,
     board: Board,
     columns: [Rows; 5],
+    board_scroll: ScrollHandle,
     /// Only this member's cards are shown.
     member: Option<String>,
     all_done: bool,
@@ -121,6 +123,7 @@ impl TeamTasks {
             team,
             board: Board::default(),
             columns: std::array::from_fn(|_| Rows::new(ListAlignment::Top)),
+            board_scroll: ScrollHandle::new(),
             member: None,
             all_done: false,
             adding: None,
@@ -615,14 +618,25 @@ impl Render for TeamTasks {
             }))
             .child(
                 div()
-                    .id("tasks-board")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .flex()
-                    .gap_2()
-                    .overflow_x_scroll()
-                    .p_3()
-                    .children(columns),
+                    .child(
+                        div()
+                            .id("tasks-board")
+                            .size_full()
+                            .flex()
+                            .gap_2()
+                            .overflow_x_scroll()
+                            .track_scroll(&self.board_scroll)
+                            .p_3()
+                            .children(columns),
+                    )
+                    .child(
+                        Scrollbar::horizontal(&self.board_scroll)
+                            .id("tasks-board-horizontal-scrollbar")
+                            .mode(ScrollbarMode::Always),
+                    ),
             )
     }
 }
