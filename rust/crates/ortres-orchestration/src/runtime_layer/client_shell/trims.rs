@@ -251,6 +251,7 @@ pub(super) enum ShellEvent {
     Thread {
         id: String,
         sequence: i64,
+        deleted: bool,
     },
 }
 
@@ -269,7 +270,8 @@ impl ShellEvent {
         let event = &stored["event"];
         let id = event["threadId"].as_str()?;
         let payload = &event["payload"];
-        let is_transcript = match event["type"].as_str()? {
+        let event_type = event["type"].as_str()?;
+        let is_transcript = match event_type {
             "thread.created" => {
                 if payload["lineage"]["relationshipToParent"] == "subagent" {
                     subagents.insert(id.to_owned());
@@ -289,6 +291,7 @@ impl ShellEvent {
         Some(Self::Thread {
             id: id.to_owned(),
             sequence,
+            deleted: event_type == "thread.deleted",
         })
     }
 
