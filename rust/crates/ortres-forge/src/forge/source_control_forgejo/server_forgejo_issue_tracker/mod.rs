@@ -2,7 +2,8 @@
 //!
 //! Forgejo's issue tracker over `ForgejoCli.api`, which resolves the server and login from the
 //! checkout's remote. Forgejo pages by number and announces a next page in a `Link` header the
-//! CLI surfaces on stderr, so every cursor here is the next page number.
+//! CLI surfaces on stderr, so a listing's cursor is the next page number. Comments are not paged
+//! by the server; their cursor names the oldest comment already shown.
 #![allow(dead_code)]
 
 use std::future::Future;
@@ -16,6 +17,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::forge::source_control_core::server_pull_request_utils::parse_js_iso_timestamp;
 use crate::forge::source_control_forgejo::server_forgejo_cli::{
     ForgejoApiInput, ForgejoCliError, ForgejoRepositoryInput,
 };
@@ -140,6 +142,48 @@ fn parse_page(cursor: Option<&str>) -> Option<u32> {
     (is_number(cursor) && cursor.len() <= 7)
         .then(|| cursor.parse().ok())
         .flatten()
+}
+
+/// The oldest comment a page showed; the next page is the comments strictly before it in the
+/// server's order (creation time, then id), deleted or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CommentKey {
+    at: i64,
+    id: i64,
+}
+
+pub(super) fn parse_comments_cursor(cursor: &str) -> Option<CommentKey> {
+    let (at, id) = cursor.split_once('.')?;
+    let valid_at = at == "0"
+        || at
+            .strip_prefix('-')
+            .unwrap_or(at)
+            .chars()
+            .next()
+            .is_some_and(|first| ('1'..='9').contains(&first));
+    let digits = |value: &str| {
+        value.len() <= 16 && value.chars().all(|character| character.is_ascii_digit())
+    };
+    if !valid_at || !digits(at.trim_start_matches('-')) {
+        return None;
+    }
+    if !digits(id) || id.starts_with('0') {
+        return None;
+    }
+    let at = at.parse::<i64>().ok()?;
+    let id = id.parse::<i64>().ok()?;
+    Some(CommentKey { at, id })
+}
+
+pub(super) fn comment_key(comment: &ForgejoComment) -> CommentKey {
+    let at = parse_js_iso_timestamp(&comment.created_at)
+        .map(|timestamp| timestamp.as_millisecond())
+        .unwrap_or(0);
+    CommentKey { at, id: comment.id }
+}
+
+fn is_before(a: CommentKey, b: CommentKey) -> bool {
+    a.at < b.at || (a.at == b.at && a.id < b.id)
 }
 
 fn reason_for(error: &ForgejoCliError) -> IssueTrackerErrorReason {
@@ -448,23 +492,49 @@ impl ForgejoIssueTracker {
         Ok(ids.into_iter().map(|(_, id)| id).collect())
     }
 
-    /// `/comments` takes no page and answers with every comment, so the pages are cut here.
+    /// `/comments` takes no page and answers with every comment, oldest first, so the pages are cut
+    /// here from the newest backwards.
     pub(super) async fn comments_page(
         &self,
         target: &IssueScopeTarget,
         operation: &str,
         path: &str,
-        page: u32,
+        before: Option<CommentKey>,
         viewer: &str,
     ) -> Result<IssueCommentsPage, IssueTrackerError> {
         let rows: Vec<ForgejoComment> = self
             .read_array(target, operation, format!("{path}/comments"))
             .await?;
-        let end = (page as usize).saturating_mul(PAGE_SIZE);
-        let pending: Vec<_> = rows
+        let boundary = before.and_then(|before| rows.iter().position(|row| row.id == before.id));
+        // The server's order is stored seconds, then id. `created_at` carries a minute-precision
+        // offset that can misorder historical rows, so it is compared only once the boundary
+        // comment has been deleted.
+        let earlier: Vec<&ForgejoComment> = match before {
+            None => rows.iter().collect(),
+            Some(before) => match boundary {
+                Some(boundary) => rows[..boundary].iter().collect(),
+                None => rows
+                    .iter()
+                    .filter(|row| is_before(comment_key(row), before))
+                    .collect(),
+            },
+        };
+        let selected: Vec<&ForgejoComment> = earlier
             .iter()
-            .skip(end.saturating_sub(PAGE_SIZE))
+            .rev()
             .take(PAGE_SIZE)
+            .rev()
+            .copied()
+            .collect();
+        let next_cursor = selected
+            .first()
+            .filter(|_| earlier.len() > selected.len())
+            .map(|oldest| {
+                let key = comment_key(oldest);
+                format!("{}.{}", key.at, key.id)
+            });
+        let pending: Vec<_> = selected
+            .iter()
             .map(|comment| async move {
                 let reactions_path = format!(
                     "{}/issues/comments/{}/reactions",
@@ -484,7 +554,7 @@ impl ForgejoIssueTracker {
             .await?;
         Ok(IssueCommentsPage {
             comments,
-            next_cursor: (rows.len() > end).then(|| (page + 1).to_string()),
+            next_cursor,
         })
     }
 
@@ -663,7 +733,7 @@ impl ForgejoIssueTracker {
             self.read_array::<ForgejoReaction>(&target, "getIssue", format!("{path}/reactions")),
         )?;
         let (conversation, links) = tokio::try_join!(
-            self.comments_page(&target, "getIssue", &path, 1, &viewer),
+            self.comments_page(&target, "getIssue", &path, None, &viewer),
             self.linked_pull_requests(&target, &timeline),
         )?;
         Ok(TrackerIssueDetail {
