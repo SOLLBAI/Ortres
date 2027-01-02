@@ -23,7 +23,7 @@ use crate::theme::Theme;
 
 fn message(index: usize) -> Value {
     let text = format!("m{index} {}", "Words that wrap. ".repeat(1 + index % 30));
-    let kind = if index % 5 == 0 {
+    let kind = if index.is_multiple_of(5) {
         "user_message"
     } else {
         "assistant_message"
