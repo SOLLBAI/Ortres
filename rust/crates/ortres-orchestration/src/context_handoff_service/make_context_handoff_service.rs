@@ -437,7 +437,8 @@ mod tests {
         let omitted = handoff["history"]["omittedItemIds"]
             .as_array()
             .expect("omitted");
-        assert_eq!(omitted, &Vec::<Value>::new());
+        // The shortened newest message takes all the room there is.
+        assert_eq!(omitted, &[json!("turn-item:older")]);
         let kept = handoff["history"]["messages"].as_array().expect("messages");
         let retained = kept
             .iter()

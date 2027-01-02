@@ -284,12 +284,16 @@ impl Orchestrator {
                 Vec::new()
             };
         // An idle thread's first held message starts after a send releases the queue; the send
-        // itself waits behind the held messages.
-        let released_oldest_run = held_runs_to_release.iter().min_by_key(|run| {
-            run["queuePosition"]
-                .as_i64()
-                .unwrap_or_else(|| number(run, "ordinal"))
-        });
+        // itself waits behind the held messages. Resuming a run goes ahead of them.
+        let released_oldest_run =
+            held_runs_to_release
+                .iter()
+                .filter(|_| !resumes)
+                .min_by_key(|run| {
+                    run["queuePosition"]
+                        .as_i64()
+                        .unwrap_or_else(|| number(run, "ordinal"))
+                });
         // Every mode that is left starts or queues a run.
         let queue_behind_run = active_run
             .or(worktree_missing_run)

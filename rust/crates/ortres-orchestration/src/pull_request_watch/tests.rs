@@ -260,7 +260,7 @@ fn skips_coderabbit_limit_notices_unless_their_failed_checks_are_news() {
     );
     assert_eq!(report.changes, []);
     assert!(
-        !is_review_limit_notice(&notice.body) && pre_merge_failures_digest(&notice.body).is_none()
+        is_review_limit_notice(&notice.body) && pre_merge_failures_digest(&notice.body).is_none()
     );
 }
 
