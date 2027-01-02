@@ -787,8 +787,8 @@ impl IssueList {
             .map(|(id, label, _, who)| {
                 let count = self.counts.get(id).copied().filter(|_| *who != "all");
                 ViewTab {
-                    id: *id,
-                    label: *label,
+                    id,
+                    label,
                     after: parts::tab_count(&self.theme, count),
                 }
             })

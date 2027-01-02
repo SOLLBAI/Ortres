@@ -889,7 +889,7 @@ impl PullRequestList {
                 };
                 let count = self.counts.get(tab).copied().filter(|_| counted);
                 ViewTab {
-                    id: *id,
+                    id,
                     label,
                     after: parts::tab_count(&self.theme, count),
                 }
