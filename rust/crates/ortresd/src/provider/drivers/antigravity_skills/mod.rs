@@ -132,6 +132,13 @@ struct ScanBudget {
     remaining_entries: i64,
 }
 
+/// A symlink loop resolves nowhere, like a dangling link.
+fn is_symlink_loop(error: &std::io::Error) -> bool {
+    error.kind() == ErrorKind::FilesystemLoop
+        || matches!(error.raw_os_error(), Some(40) | Some(62))
+        || (cfg!(windows) && error.raw_os_error() == Some(1921))
+}
+
 fn read_if_present<T>(
     result: std::io::Result<T>,
     path: &str,
@@ -139,6 +146,10 @@ fn read_if_present<T>(
     match result {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) if is_symlink_loop(&error) => {
+            tracing::warn!(path, %error, "skipping an Antigravity skills path in a symlink loop");
+            Ok(None)
+        }
         Err(error) => Err(probe_error(
             "filesystem-error",
             path,
@@ -1553,6 +1564,31 @@ mod tests {
     #[cfg(windows)]
     fn make_dir_symlink(target: &Path, link: &Path) -> io::Result<()> {
         std::os::windows::fs::symlink_dir(target, link)
+    }
+
+    #[test]
+    fn skips_a_symlink_loop_in_a_skills_folder() -> TestResult {
+        let input = workspace()?;
+        let root = path_join(&input.cwd, &[".agents", "skills"]);
+        let skill_path = write_skill(&path_join(&root, &["review"]), "---\nname: review\n---\n")?;
+        fs::create_dir_all(&root)?;
+        let loop_a = Path::new(&root).join("loop-a");
+        let loop_b = Path::new(&root).join("loop-b");
+        if make_dir_symlink(&loop_b, &loop_a).is_err()
+            || make_dir_symlink(&loop_a, &loop_b).is_err()
+        {
+            return Ok(());
+        }
+        assert_eq!(
+            discover(&input)?,
+            vec![json!({
+                "name": "review",
+                "path": skill_path,
+                "scope": "project",
+                "enabled": true
+            })]
+        );
+        Ok(())
     }
 
     #[test]
