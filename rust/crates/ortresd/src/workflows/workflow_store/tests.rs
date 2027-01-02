@@ -53,7 +53,7 @@ pub(crate) struct Fixture {
 impl Fixture {
     pub(crate) fn new() -> Self {
         let connection = Connection::open_in_memory().unwrap();
-        for id in [133, 136, 137, 138] {
+        for id in [133, 136, 137, 138, 145] {
             run_migration_module(id, &connection).unwrap();
         }
         let now = Arc::new(AtomicI64::new(0));
@@ -834,6 +834,36 @@ async fn keeps_each_workflows_latest_skipped_runs_and_deletes_older_ones_with_th
         sorted_ids(&store.runs(None).await.unwrap()),
         ["done", "invoked", "journaled", "parent"]
     );
+}
+
+#[tokio::test]
+async fn pruning_keeps_the_keys_of_runs_opened_items_started() {
+    let fixture = Fixture::new();
+    let store = &fixture.store;
+    let keys = [
+        "trigger:intake/[\"issues\",\"app\",[],\"\"]:https://tracker.example/issues/1",
+        "trigger:intake/[\"pullRequests\",\"app\",[],\"\"]:https://forge.example/pull/1",
+        "trigger:intake/every:60000:1970-01-01T00:01:00.000Z",
+        "hook:intake/push:first",
+    ];
+    for (index, key) in keys.iter().enumerate() {
+        let run_id = format!("r{index}");
+        store
+            .run_started(&run(&run_id, "intake", key))
+            .await
+            .unwrap();
+        end_skipped(store, &run_id).await;
+        store.engine_pruned(&run_id).await.unwrap();
+    }
+    assert_eq!(store.prune_skipped(0, 100).await.unwrap(), 4);
+    assert!(ids(&store.runs(None).await.unwrap()).is_empty());
+    for (index, key) in keys.iter().enumerate() {
+        assert_eq!(
+            store.opened_run_seen("intake", key).await.unwrap(),
+            index < 2,
+            "{key}"
+        );
+    }
 }
 
 #[tokio::test]

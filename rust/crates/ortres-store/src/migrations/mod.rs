@@ -138,6 +138,7 @@ mod m141_agent_task_statuses;
 mod m142_agent_task_ownership;
 mod m143_team_workspaces;
 mod m144_team_workspace_leases;
+mod m145_workflow_opened_run_receipts;
 mod sql_steps;
 
 use std::collections::HashMap;
@@ -277,6 +278,7 @@ pub const MIGRATION_ENTRIES: &[(i64, &str)] = &[
     (142, "AgentTaskOwnership"),
     (143, "TeamWorkspaces"),
     (144, "TeamWorkspaceLeases"),
+    (145, "WorkflowOpenedRunReceipts"),
 ];
 
 /// Applies one migration of `MIGRATION_ENTRIES`.
@@ -405,6 +407,7 @@ pub fn run_migration_module(id: i64, conn: &Connection) -> Result<(), String> {
         142 => m142_agent_task_ownership::run(conn),
         143 => m143_team_workspaces::run(conn),
         144 => m144_team_workspace_leases::run(conn),
+        145 => m145_workflow_opened_run_receipts::run(conn),
         _ => Err(format!("Unknown migration {id}")),
     }
 }
@@ -749,17 +752,17 @@ mod tests {
     }
 
     #[test]
-    fn manifest_lists_every_entry_and_ends_at_team_workspace_leases() {
-        assert_eq!(MIGRATION_MANIFEST.len(), 123);
+    fn manifest_lists_every_entry_and_ends_at_workflow_opened_run_receipts() {
+        assert_eq!(MIGRATION_MANIFEST.len(), 124);
         assert_eq!(
             MIGRATION_MANIFEST.first(),
             Some(&(1, "OrchestrationEvents"))
         );
         assert_eq!(
             MIGRATION_MANIFEST.last(),
-            Some(&(144, "TeamWorkspaceLeases"))
+            Some(&(145, "WorkflowOpenedRunReceipts"))
         );
-        assert_eq!(LATEST_MIGRATION_ID, 144);
+        assert_eq!(LATEST_MIGRATION_ID, 145);
         assert_eq!(FIRST_V2_MIGRATION_ID, 55);
         assert!(MIGRATION_MANIFEST.contains(&(55, "OrchestrationV2")));
         assert!(MIGRATION_MANIFEST.contains(&(81, "InferenceRequests")));
@@ -1004,7 +1007,7 @@ mod tests {
 
     #[test]
     fn logs_the_lines_the_desktop_waits_for() {
-        let conn = at(143);
+        let conn = at(144);
         let mut lines = Vec::new();
         let mut run = |conn: &Connection| {
             lines.clear();
@@ -1019,7 +1022,7 @@ mod tests {
             .unwrap();
             lines.clone()
         };
-        let migration = "144_TeamWorkspaceLeases".to_owned();
+        let migration = "145_WorkflowOpenedRunReceipts".to_owned();
         assert_eq!(
             run(&conn),
             [
