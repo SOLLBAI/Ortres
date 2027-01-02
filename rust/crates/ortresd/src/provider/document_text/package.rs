@@ -215,6 +215,8 @@ pub struct Package<'a> {
     pub skipped: Vec<String>,
     /// How long `skipped` is, in UTF-16 units.
     pub noted: usize,
+    /// A part hit a reading limit; what it gave so far is in the tree.
+    pub truncated: bool,
 }
 
 impl<'a> Package<'a> {
@@ -235,7 +237,10 @@ impl<'a> Package<'a> {
         let part = files.part(name).filter(|part| !part.is_empty());
         let node = part.map(|part| tree::parse(part, self.extension, self.entities));
         match node {
-            Some(Ok(node)) => Ok(node),
+            Some(Ok(parsed)) => {
+                self.truncated |= parsed.truncated;
+                Ok(parsed.node)
+            }
             None | Some(Err(Stop::Rejected(_))) => {
                 self.skip(name);
                 Ok(Node::empty())
