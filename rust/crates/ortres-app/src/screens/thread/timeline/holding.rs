@@ -63,7 +63,7 @@ impl TimelineView {
                 || self.work.values().any(|load| *load == WorkLoad::Loading),
             revealing: self.revealing.is_some(),
             finding: self.finding || self.matched.is_some(),
-            rewinding: self.rewinding.is_some(),
+            rewinding: self.rewinding,
             at_minimap: self.minimap.hovered().is_some(),
             open_from: open_from.map(|row| row.item.id().into()),
         }

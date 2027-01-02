@@ -891,7 +891,8 @@ impl PullRequestScreen {
             .flex()
             .flex_col()
             .child(self.code_toolbar(detail, &document, cx));
-        if !has_files {
+        // The view also holds a comment whose file left the diff.
+        if !has_files && !diff.read(cx).is_writing() {
             return page
                 .child(div().flex_1().min_h_0().child(self.no_diff(detail, cx)))
                 .into_any_element();

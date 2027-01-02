@@ -126,7 +126,10 @@ impl Composer {
         draft.attachments.extend(files);
         draft.set_text(text, window, cx);
         self.edited(&BoxId::Thread, window, cx);
-        self.focus(window, cx);
+        // Without a page there is no box to type in, and the keys stay where they are.
+        if self.context().is_some() {
+            self.focus(window, cx);
+        }
     }
 
     /// Whether an arrow may leave the text for the history.
