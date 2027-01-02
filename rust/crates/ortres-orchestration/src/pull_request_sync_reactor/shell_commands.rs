@@ -110,6 +110,11 @@ impl ShellCommands {
             });
         self.bare_account_lookup
             .replace_all(&account, |captures: &regex::Captures| {
+                let found = captures.get_match();
+                // A captured answer can be printed in part by a later command.
+                if account[..found.start()].trim_end().ends_with('(') {
+                    return found.as_str().to_owned();
+                }
                 captures["end"].to_owned()
             })
             .into_owned()

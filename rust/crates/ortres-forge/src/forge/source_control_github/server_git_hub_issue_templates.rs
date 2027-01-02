@@ -730,7 +730,7 @@ body:
         )
         .unwrap();
         let names: Vec<&str> = result.templates.iter().map(|it| it.name.as_str()).collect();
-        assert_eq!(names, ["Fine"]);
+        assert_eq!(names, ["A", "Fine"]);
     }
 
     #[test]

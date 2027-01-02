@@ -1054,12 +1054,13 @@ mod tests {
         maintenance
             .prune_event_store(&mut || first_pages += 1)
             .unwrap();
-        assert_eq!(first_pages, 3);
+        // One of them belongs to the pass over the events.
+        assert_eq!(first_pages, 4);
         let mut second_pages = 0;
         maintenance
             .prune_event_store(&mut || second_pages += 1)
             .unwrap();
-        assert_eq!(second_pages, 1);
+        assert_eq!(second_pages, 2);
         let receipt_count: i64 = connection
             .query_row(
                 "SELECT COUNT(*) FROM orchestration_command_receipts",

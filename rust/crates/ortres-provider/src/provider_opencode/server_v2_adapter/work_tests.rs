@@ -166,7 +166,9 @@ fn calls(events: &[Value]) -> HashMap<String, (String, Value)> {
             let subagent = event["subagent"].take();
             let id = subagent["nativeTaskRef"]["nativeId"].as_str().unwrap();
             let status = subagent["status"].as_str().unwrap().to_owned();
-            (id.to_owned(), (status, subagent["result"].clone()))
+            // The id starts with the scope of its turn.
+            let id = id.rsplit(':').next().unwrap().to_owned();
+            (id, (status, subagent["result"].clone()))
         })
         .collect()
 }
@@ -2314,14 +2316,9 @@ async fn failed_reconnects_settle_the_image_tasks() {
         options.timeouts.reconnect_delay = Duration::from_millis(5);
         let (run, thread) = Run::resumed(entries, options).await;
         run.start(turn_input(&thread)).await.unwrap();
-        let native_id = if child {
-            format!("{CHILD}:call-image-lost")
-        } else {
-            "call-image-lost".to_owned()
-        };
         let events = run
             .until(|events| {
-                let items = items(events, &native_id);
+                let items = items(events, "call-image-lost");
                 items.last().is_some_and(|item| item["status"] == "failed") && roster_empty(events)
             })
             .await;

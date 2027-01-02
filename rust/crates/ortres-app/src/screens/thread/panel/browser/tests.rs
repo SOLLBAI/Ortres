@@ -173,7 +173,13 @@ fn composed_text_is_sent_once_on_commit(cx: &mut TestAppContext) {
         });
     })
     .unwrap();
-    assert!(server.sent.borrow().is_empty());
+    // The view also tells the page its size.
+    let typed = || -> Vec<Value> {
+        let sent = server.sent.borrow();
+        let typed = sent.iter().filter(|input| input["type"] == "text");
+        typed.cloned().collect()
+    };
+    assert!(typed().is_empty());
     cx.update_window(window, |_, window, cx| {
         view.update(cx, |view, cx| {
             view.replace_text_in_range(Some(0..3), "にほん", window, cx);
@@ -182,10 +188,7 @@ fn composed_text_is_sent_once_on_commit(cx: &mut TestAppContext) {
         });
     })
     .unwrap();
-    assert_eq!(
-        *server.sent.borrow(),
-        [json!({ "type": "text", "text": "にほん" })]
-    );
+    assert_eq!(typed(), [json!({ "type": "text", "text": "にほん" })]);
 }
 
 #[gpui_kit::test]

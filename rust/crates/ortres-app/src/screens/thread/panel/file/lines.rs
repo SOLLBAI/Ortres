@@ -476,7 +476,10 @@ mod tests {
         text: String,
         cx: &mut TestAppContext,
     ) -> (AnyWindowHandle, Entity<LinesView>) {
-        cx.update(gpui_kit::init);
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply_to_gpui_kit(&crate::theme::Theme::light(), cx);
+        });
         let lines = Arc::new(Lines::new(text));
         let handle = cx.add_window(move |_, cx| LinesView::new(lines, cx));
         let view = handle.root(cx).unwrap();

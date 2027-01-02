@@ -309,7 +309,12 @@ fn copies_the_highlighted_thread_link_or_the_open_thread(cx: &mut TestAppContext
     });
     cx.run_until_parked();
 
-    cx.simulate_keystrokes("mod+shift+c");
+    let copy = if cfg!(target_os = "macos") {
+        "cmd-shift-c"
+    } else {
+        "ctrl-shift-c"
+    };
+    cx.simulate_keystrokes(copy);
     assert_eq!(
         cx.update(|_, cx| cx.read_from_clipboard())
             .and_then(|item| item.text())
@@ -331,7 +336,7 @@ fn copies_the_highlighted_thread_link_or_the_open_thread(cx: &mut TestAppContext
             Some("thread:t-ssh")
         );
     });
-    cx.simulate_keystrokes("mod+shift+c");
+    cx.simulate_keystrokes(copy);
     assert_eq!(
         cx.update(|_, cx| cx.read_from_clipboard())
             .and_then(|item| item.text())

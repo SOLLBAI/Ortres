@@ -35,8 +35,9 @@ pub(super) fn user_message_markdown(text: &str) -> String {
         let (prefix, rest) = line.split_at(prefix_len);
         for character in prefix.chars() {
             match character {
-                ' ' => out.push_str("&#32;"),
-                '\t' => out.push_str("&#9;"),
+                // The text view drops ordinary white space at the start of a line.
+                ' ' => out.push_str("&nbsp;"),
+                '\t' => out.push_str("&nbsp;&nbsp;&nbsp;&nbsp;"),
                 _ => out.push(character),
             }
         }

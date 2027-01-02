@@ -334,7 +334,8 @@ fn a_user_message_shows_single_tildes_and_indentation_as_typed(cx: &mut TestAppC
             .clone();
         let source = super::texts::user_message_markdown(row.text());
         let state = view.texts.state(&row.key, &source, cx);
-        state.read(cx).rendered_text().as_str().to_owned()
+        let rendered = state.read(cx).rendered_text();
+        rendered.as_str().replace('\u{a0}', " ")
     });
     assert!(
         rendered.contains("Install ~/a/x, then read (~/a/guide.md)."),

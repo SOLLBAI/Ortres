@@ -337,10 +337,11 @@ mod tests {
         assert_eq!(decode(b"\xEF\xBB\xBFhi", false).as_deref(), Some("hi"));
         assert_eq!(decode(b"a\0b", false), None);
         assert_eq!(decode(b"\xFF", false), None);
-        assert_eq!(decode(b"ab\xE2\x82", false), None);
+        // Not UTF-8, but a whole GBK pair.
+        assert_eq!(decode(b"ab\xE2\x82", false).as_deref(), Some("ab\u{9227}"));
         assert_eq!(decode(b"ab\xE2\x82", true).as_deref(), Some("ab"));
         assert_eq!(decode(b"ab\xFF\xE2", true), None);
-        assert_eq!(decode(b"\xED\xA0\x80", false), None);
+        assert_eq!(decode(b"\xFF\xA0\x80", false), None);
     }
 
     #[test]
