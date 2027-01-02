@@ -688,7 +688,10 @@ impl AzureDevOpsIssueTracker {
         for member in all(reads, 3).await?.into_iter().flatten() {
             let identity = member.identity;
             let login = js_trim(&identity.unique_name);
-            if identity.is_container || login.is_empty() || !seen.insert(login.to_lowercase()) {
+            if identity.is_container.unwrap_or(false)
+                || login.is_empty()
+                || !seen.insert(login.to_lowercase())
+            {
                 continue;
             }
             let filled = |value: Option<&str>| {
