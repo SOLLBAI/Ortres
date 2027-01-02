@@ -274,9 +274,8 @@ impl CommitGit<'_> {
     }
 
     /// Stages what the commit takes, in the index `scratch` names or in the checkout's own.
-    /// `true`: files outside the selection stay conflicted in the index, so only the selected
-    /// paths may be committed.
-    pub async fn stage(&self, scratch: Option<&Env>) -> Result<bool, Stop> {
+    /// `Some`: the selected paths and how Git takes them, for `--only` and the index sync.
+    pub async fn stage(&self, scratch: Option<&Env>) -> Result<Option<Pathspecs>, Stop> {
         let config: &[&str] = if scratch.is_some() {
             &SCRATCH_CONFIG
         } else {
@@ -289,9 +288,9 @@ impl CommitGit<'_> {
             let mut run = self.command("GitVcsDriver.commit.addAll", &args);
             run.env = env;
             self.run(run).await?;
-            return Ok(false);
+            return Ok(None);
         }
-        let mut keeps_conflicts = false;
+        let selection = self.pathspecs().await?;
         if scratch.is_some() {
             let mut head = self.command(
                 "GitVcsDriver.prepareCommitContext.head",
@@ -313,27 +312,20 @@ impl CommitGit<'_> {
                 );
                 return Err(self.refused(COMMIT, &detail));
             }
-            let listed = ["diff", "--cached", "--name-only", "--diff-filter=U", "-z"];
-            let args = [&WHOLE_REPOSITORY[..], &listed].concat();
-            let mut run = self.command("GitVcsDriver.commit.unmergedPaths", &args);
-            run.max_output = MAX_OUTPUT;
-            let unmerged = self.run(run).await?.stdout;
-            // Reset drops every conflict stage, so the index stays while other files have one.
-            keeps_conflicts = (unmerged.split('\0'))
-                .any(|file| !file.is_empty() && !self.file_paths.iter().any(|path| path == file));
-            if !keeps_conflicts {
-                self.read("GitVcsDriver.commit.reset", &["reset", "--quiet"])
-                    .await?;
-            }
+            // Only the selection is reset: other staged files and conflicts stay as they were.
+            // Reset first so a deletion already staged still matches `add -A`.
+            let mut reset = self.command("GitVcsDriver.commit.reset", &["reset", "--quiet"]);
+            reset.args.extend(selection.args.iter().cloned());
+            reset.stdin.clone_from(&selection.stdin);
+            self.run(reset).await?;
         }
-        let pathspecs = self.pathspecs().await?;
         let args = [config, &["add", "-A"]].concat();
         let mut run = self.command("GitVcsDriver.commit.addSelected", &args);
-        run.args.extend(pathspecs.args);
-        run.stdin = pathspecs.stdin;
+        run.args.extend(selection.args.iter().cloned());
+        run.stdin.clone_from(&selection.stdin);
         run.env = env;
         self.run(run).await?;
-        Ok(keeps_conflicts)
+        Ok(Some(selection))
     }
 
     /// `add -A` marks unmerged paths resolved, so this refuses while one has conflict markers.
@@ -479,7 +471,7 @@ impl CommitGit<'_> {
         let mut run = self.command(operation, &args);
         run.env.clone_from(&env);
         self.run(run).await?;
-        self.stage(Some(&env)).await?;
+        let _ = self.stage(Some(&env)).await?;
 
         // cwd can be a subdirectory; diff.relative would hide changes outside it.
         let args = [

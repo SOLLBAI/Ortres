@@ -365,6 +365,30 @@ mod over_repositories {
     }
 
     #[tokio::test]
+    async fn a_selected_commit_keeps_other_staged_and_partly_staged_files() {
+        let fixture = fixture(false);
+        let repo = format!("{}/selected", fixture.root);
+        fixture.git("selected", &["add", "a.txt"]);
+        std::fs::write(format!("{repo}/a.txt"), "three\n").unwrap();
+        let mut payload = commit(&repo);
+        payload["filePaths"] = json!(["[new].txt"]);
+        let (_events, failure) = fixture.run(&payload).await;
+        assert_eq!(failure, None);
+        let committed = fixture.git("selected", &["show", "--format=", "--name-only"]);
+        assert_eq!(committed.trim(), "[new].txt");
+        // Other staged files stay staged, with only the staged hunk, not the later edit.
+        assert_eq!(fixture.git("selected", &["show", ":a.txt"]).trim(), "two");
+        assert_eq!(
+            fixture
+                .git("selected", &["diff", "--cached", "--name-only"])
+                .trim(),
+            "a.txt"
+        );
+        let unstaged = fixture.git("selected", &["diff", "--name-only"]);
+        assert!(unstaged.lines().any(|file| file == "a.txt"));
+    }
+
+    #[tokio::test]
     async fn names_the_hook_that_prints() {
         let fixture = fixture(false);
         let payload = commit(&format!("{}/hooked", fixture.root));
