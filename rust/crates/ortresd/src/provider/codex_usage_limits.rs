@@ -114,25 +114,36 @@ fn codex_rate_limits_to_windows(snapshot: &Value) -> Vec<ServerProviderUsageWind
 /// `codexResetCreditsToContract`.
 fn codex_reset_credits_to_contract(summary: &Value) -> Option<ServerProviderResetCredits> {
     let summary = summary.as_object()?;
-    let next_expires_at = summary
+    let next = summary
         .get("credits")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter(|credit| credit["status"] == "available" && credit["expiresAt"].is_number())
-        .map(|credit| &credit["expiresAt"])
         .min_by(|a, b| {
-            let seconds = |value: &Value| value.as_f64().unwrap_or(f64::INFINITY);
+            let seconds = |credit: &Value| credit["expiresAt"].as_f64().unwrap_or(f64::INFINITY);
             seconds(a).total_cmp(&seconds(b))
-        })
+        });
+    let next_expires_at = next
+        .map(|credit| &credit["expiresAt"])
         .and_then(iso_from_epoch_seconds);
+    let next_credit_id = next
+        .and_then(|credit| {
+            credit
+                .get("id")
+                .or_else(|| credit.get("creditId"))
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned);
     Some(ServerProviderResetCredits {
         available_count: summary
             .get("availableCount")
             .and_then(Value::as_f64)
             .map_or(0, |count| count.max(0.0) as u64),
         next_expires_at,
-        next_credit_id: None,
+        next_credit_id,
         options: None,
     })
 }
@@ -547,6 +558,31 @@ mod tests {
                 ],
             })),
             expected(2, Some("2026-07-14T03:33:20.000Z"))
+        );
+    }
+
+    #[test]
+    fn names_the_soonest_expiring_banked_reset_when_codex_reports_ids() {
+        let limits = codex_rate_limits_to_limits(&CodexRateLimitsInput {
+            snapshot: &json!({}),
+            rate_limits_by_limit_id: &Value::Null,
+            reset_credits: &json!({
+                "availableCount": 2,
+                "credits": [
+                    { "id": "later", "status": "available", "expiresAt": 1_784_500_000 },
+                    { "id": "first", "status": "available", "expiresAt": 1_784_000_000 },
+                ],
+            }),
+            checked_at: CHECKED_AT,
+        });
+        assert_eq!(
+            limits.reset_credits,
+            Some(ServerProviderResetCredits {
+                available_count: 2,
+                next_expires_at: Some("2026-07-14T03:33:20.000Z".to_owned()),
+                next_credit_id: Some("first".to_owned()),
+                options: None,
+            })
         );
     }
 

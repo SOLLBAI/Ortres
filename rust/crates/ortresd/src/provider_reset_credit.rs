@@ -65,6 +65,8 @@ enum Claim {
         home_path: String,
         launch_args: String,
         environment: HashMap<String, String>,
+        #[serde(default)]
+        credit_id: Option<String>,
     },
 }
 
@@ -107,7 +109,11 @@ impl Claim {
                 grant_id,
                 ..
             } => (account_key.clone(), grant_id.clone()),
-            Claim::Codex { account_key, .. } => (account_key.clone(), String::new()),
+            Claim::Codex {
+                account_key,
+                credit_id,
+                ..
+            } => (account_key.clone(), credit_id.clone().unwrap_or_default()),
         }
     }
 }
@@ -237,6 +243,7 @@ impl ResetCredits {
                 home_path,
                 launch_args,
                 environment,
+                credit_id,
             } => {
                 let launch = CodexAppServerLaunch {
                     binary_path: binary_path.clone(),
@@ -244,10 +251,11 @@ impl ResetCredits {
                     launch_args: launch_args.clone(),
                     environment: environment.clone(),
                 };
+                let credit_id = credit_id.clone();
                 self.coordinator
                     .redeem(
                         account_key,
-                        |key| consume_reset_credit(&self.codex, &launch, key),
+                        |key| consume_reset_credit(&self.codex, &launch, key, credit_id.clone()),
                         None,
                     )
                     .await
