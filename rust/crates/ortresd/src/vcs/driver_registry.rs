@@ -37,6 +37,8 @@ const DETECTION_CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 /// Operation of the error raised when Git cannot say whether a cwd is a work tree.
 pub const WORK_TREE_PROBE_OPERATION: &str = "GitVcsDriver.probeWorkTree";
 const DETECT_OPERATION: &str = "GitVcsDriver.detectRepository";
+/// A network drive, cold cache or loaded machine can take seconds to start Git.
+const REPOSITORY_DETECTION_TIMEOUT: Duration = Duration::from_secs(60);
 
 // ---- `packages/contracts/src/vcs.ts` ----
 
@@ -492,7 +494,7 @@ impl GitVcsDriver {
         let result = (self.run)(VcsProcessInput {
             env: vec![("LC_ALL", "C")],
             allow_non_zero_exit: true,
-            timeout: Duration::from_millis(5_000),
+            timeout: REPOSITORY_DETECTION_TIMEOUT,
             max_output_bytes,
             ..self.git_command(cwd, args)
         })
