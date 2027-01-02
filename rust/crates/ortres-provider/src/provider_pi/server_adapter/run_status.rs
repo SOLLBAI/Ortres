@@ -15,8 +15,8 @@ use super::{
 use crate::adapter_event::{
     FailedTurnStatus, NodeUpdated, OrchestrationV2ProviderFailure,
     OrchestrationV2ProviderFailureClass, ProviderAdapterV2Event, ProviderTurnUpdated,
-    RuntimeRequestUpdated, SettledTurnStatus, SteerStatus, ThreadDisposition, TurnTerminal,
-    TurnTerminalFailed, TurnTerminalSettled,
+    RuntimeRequestUpdated, SettledTurnStatus, SteerStatus, ThreadDisposition, TurnItemUpdated,
+    TurnTerminal, TurnTerminalFailed, TurnTerminalSettled,
 };
 use crate::claude_result_failure::iso_from_epoch_ms;
 use crate::provider_core::server_id_allocator::{allocate, derive};
