@@ -22,6 +22,7 @@ pub const EXPLORER: &str = "Explorer";
 pub const FILES: &str = "Files";
 
 pub const CHANGES: &str = "Changes";
+pub const AGENT_TASKS: &str = "Agent tasks";
 pub const UNCOMMITTED: &str = "Uncommitted";
 pub const VERSUS: &str = "vs {ref}";
 

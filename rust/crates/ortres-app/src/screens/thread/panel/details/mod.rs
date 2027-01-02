@@ -73,6 +73,8 @@ pub struct DetailsView {
     /// The status that [`Self::totals`] was asked for.
     counted: Option<Status>,
     last_request: Option<Value>,
+    /// The latest task list in the current turn.
+    tasks: Option<Vec<TaskStep>>,
     /// The run that [`Self::last_request`] was asked for.
     measured: Option<String>,
     preferences: Value,
@@ -105,6 +107,7 @@ impl DetailsView {
             totals: None,
             counted: None,
             last_request: None,
+            tasks: None,
             measured: None,
             preferences: Value::Null,
             scroll: ScrollHandle::new(),
@@ -168,6 +171,7 @@ impl DetailsView {
     fn follow(&mut self, cx: &mut Context<Self>) {
         self.preferences = items::preferences(cx);
         self.place = Place::read(self.context.read(cx), cx);
+        self.tasks = current_task_steps(&self.context, cx);
         let cwd = self.place.cwd().filter(|_| !self.place.is_scratch());
         let shown = self
             .checkout
@@ -423,6 +427,97 @@ impl DetailsView {
             });
         usage.map(context_row).into_iter().collect()
     }
+
+    fn render_agent_tasks(&self, theme: &Theme) -> Option<AnyElement> {
+        let tasks = self
+            .tasks
+            .as_ref()
+            .filter(|_| self.shows(Item::AgentTasks))?;
+        if tasks.is_empty() {
+            return None;
+        }
+        let rows = tasks.iter().map(|step| {
+            let (icon, color) = match step.status.as_str() {
+                "completed" => (IconName::CircleCheck, theme.colors.muted_foreground),
+                "running" => (IconName::CircleDot, theme.colors.foreground),
+                _ => (IconName::CircleDot, theme.colors.muted_foreground),
+            };
+            h_flex()
+                .gap_2()
+                .items_start()
+                .child(Icon::new(icon).size_3p5().text_color(color).flex_none())
+                .child(div().min_w_0().text_color(color).child(step.text.clone()))
+        });
+        Some(
+            row::section(
+                "details-agent-tasks",
+                strings::AGENT_TASKS,
+                None,
+                true,
+                theme,
+            )
+            .child(v_flex().px_2().py_1p5().gap_1p5().children(rows))
+            .into_any_element(),
+        )
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TaskStep {
+    pub status: String,
+    pub text: String,
+}
+
+fn current_task_steps(context: &Entity<ThreadContext>, cx: &App) -> Option<Vec<TaskStep>> {
+    let state = context
+        .read(cx)
+        .timeline()
+        .map(|timeline| timeline.state())?;
+    latest_task_steps(state.projection.as_ref()?)
+}
+
+pub(super) fn latest_task_steps(
+    projection: &ortres_client::store::ThreadProjection,
+) -> Option<Vec<TaskStep>> {
+    let latest_run = projection
+        .thread
+        .str("latestRunId")
+        .map(str::to_owned)
+        .or_else(|| {
+            projection
+                .runs
+                .iter()
+                .max_by_key(|run| run.get("ordinal").and_then(Value::as_i64).unwrap_or(0))
+                .map(|run| run.id().to_owned())
+        });
+    let item = projection
+        .visible_turn_items
+        .iter()
+        .rev()
+        .filter(|visible| visible.visibility == ortres_client::store::RowVisibility::Local)
+        .map(|visible| &visible.item)
+        .find(|item| {
+            item.str("type") == Some("todo_list")
+                && latest_run
+                    .as_deref()
+                    .is_none_or(|run| item.str("runId").is_none_or(|item_run| item_run == run))
+        })?;
+    let steps: Vec<TaskStep> = item
+        .get("steps")?
+        .as_array()?
+        .iter()
+        .filter_map(|step| {
+            let text = step["text"].as_str()?.trim();
+            if text.is_empty() {
+                return None;
+            }
+            Some(TaskStep {
+                status: step["status"].as_str().unwrap_or("pending").to_owned(),
+                text: text.to_owned(),
+            })
+        })
+        .collect();
+    (!steps.is_empty()).then_some(steps)
 }
 
 /// The totals of `review.getDiffPreview`, when it lists the files.
@@ -486,6 +581,7 @@ impl Render for DetailsView {
         );
         let workspace = self.render_workspace(&theme, cx);
         let version_control = self.render_version_control(&theme, cx);
+        let tasks = self.render_agent_tasks(&theme);
         let scroll = self.scroll.clone();
         v_flex()
             .id("thread-details")
@@ -499,6 +595,7 @@ impl Render for DetailsView {
             .text_color(theme.colors.foreground)
             .children(workspace)
             .children(version_control)
+            .children(tasks)
             .when(is_thread && self.shows(Item::Servers), |list| {
                 list.child(self.servers.clone())
             })
