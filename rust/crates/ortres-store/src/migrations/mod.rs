@@ -138,6 +138,7 @@ mod m141_agent_task_statuses;
 mod m142_agent_task_ownership;
 mod m143_team_workspaces;
 mod m144_team_workspace_leases;
+mod m148_prompt_suggestions;
 mod sql_steps;
 
 use std::collections::HashMap;
@@ -277,6 +278,7 @@ pub const MIGRATION_ENTRIES: &[(i64, &str)] = &[
     (142, "AgentTaskOwnership"),
     (143, "TeamWorkspaces"),
     (144, "TeamWorkspaceLeases"),
+    (148, "PromptSuggestions"),
 ];
 
 /// Applies one migration of `MIGRATION_ENTRIES`.
@@ -405,6 +407,7 @@ pub fn run_migration_module(id: i64, conn: &Connection) -> Result<(), String> {
         142 => m142_agent_task_ownership::run(conn),
         143 => m143_team_workspaces::run(conn),
         144 => m144_team_workspace_leases::run(conn),
+        148 => m148_prompt_suggestions::run(conn),
         _ => Err(format!("Unknown migration {id}")),
     }
 }
