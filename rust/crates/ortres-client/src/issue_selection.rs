@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::rc::Rc;
 
-use crate::pull_request_selection::{SelectionDraft, selection_changes};
+use crate::pull_request_selection::{SelectionChanges, SelectionDraft, selection_changes};
 
 /// `IssueLabelCandidate` (only `name` is read; keep the others for callers).
 #[derive(Debug, Clone, PartialEq)]
@@ -21,19 +21,44 @@ pub struct IssueAssigneeCandidate {
     pub avatar_url: Option<String>,
 }
 
-/// `detail_label_names` is `detail.labels.map((label) => label.name)`.
-pub fn issue_labels_after_picks(
+/// `IssueLabelUpdate` with the replacement set older servers read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueLabelWrite {
+    pub values: Vec<String>,
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
+}
+
+/// One person in an `assigneeChanges.add`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueAssigneeAdd {
+    pub id: String,
+    pub login: String,
+}
+
+/// `IssueAssigneeUpdate` with the replacement set older servers read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IssueAssigneeWrite {
+    pub values: Vec<String>,
+    pub add: Vec<IssueAssigneeAdd>,
+    pub remove: Vec<String>,
+}
+
+fn label_pick_changes(
     detail_label_names: &[String],
     draft: &SelectionDraft<IssueLabelCandidate>,
-) -> Option<Vec<String>> {
-    let changes = selection_changes(draft, |name, _| {
+) -> SelectionChanges<IssueLabelCandidate> {
+    selection_changes(draft, |name, _| {
         detail_label_names
             .iter()
             .any(|detail_name| detail_name == name)
-    });
-    if changes.add.is_empty() && changes.remove.is_empty() {
-        return None;
-    }
+    })
+}
+
+fn labels_after_changes(
+    detail_label_names: &[String],
+    changes: &SelectionChanges<IssueLabelCandidate>,
+) -> Vec<String> {
     let removed: HashSet<&str> = changes
         .remove
         .iter()
@@ -45,10 +70,44 @@ pub fn issue_labels_after_picks(
         .cloned()
         .collect();
     result.extend(changes.add.iter().map(|label| label.name.clone()));
-    Some(result)
+    result
 }
 
-/// `assignee_logins` is `detail.assignees.map((actor) => actor.login)`.
+/// `detail_label_names` is `detail.labels.map((label) => label.name)`.
+pub fn issue_labels_after_picks(
+    detail_label_names: &[String],
+    draft: &SelectionDraft<IssueLabelCandidate>,
+) -> Option<Vec<String>> {
+    let changes = label_pick_changes(detail_label_names, draft);
+    if changes.add.is_empty() && changes.remove.is_empty() {
+        return None;
+    }
+    Some(labels_after_changes(detail_label_names, &changes))
+}
+
+/// `issueLabelUpdate`: the set to fall back to plus the changes the server applies to the issue's
+/// current labels.
+pub fn issue_label_write(
+    detail_label_names: &[String],
+    draft: &SelectionDraft<IssueLabelCandidate>,
+) -> Option<IssueLabelWrite> {
+    let changes = label_pick_changes(detail_label_names, draft);
+    if changes.add.is_empty() && changes.remove.is_empty() {
+        return None;
+    }
+    Some(IssueLabelWrite {
+        values: labels_after_changes(detail_label_names, &changes),
+        add: changes.add.iter().map(|label| label.name.clone()).collect(),
+        remove: changes
+            .remove
+            .iter()
+            .map(|label| label.name.clone())
+            .collect(),
+    })
+}
+
+/// `assignee_logins` is `detail.assignees.map((actor) => actor.login)`. `diff` is the display
+/// label of an assignee row.
 pub fn issue_assignee_held(assignee_logins: &[String], candidate: &IssueAssigneeCandidate) -> bool {
     let login = candidate.login.to_lowercase();
     assignee_logins
@@ -56,16 +115,19 @@ pub fn issue_assignee_held(assignee_logins: &[String], candidate: &IssueAssignee
         .any(|assignee| assignee.to_lowercase() == login)
 }
 
-pub fn issue_assignees_after_picks(
+fn assignee_pick_changes(
     assignee_logins: &[String],
     draft: &SelectionDraft<IssueAssigneeCandidate>,
-) -> Option<Vec<String>> {
-    let changes = selection_changes(draft, |_, candidate| {
+) -> SelectionChanges<IssueAssigneeCandidate> {
+    selection_changes(draft, |_, candidate| {
         issue_assignee_held(assignee_logins, candidate)
-    });
-    if changes.add.is_empty() && changes.remove.is_empty() {
-        return None;
-    }
+    })
+}
+
+fn assignees_after_changes(
+    assignee_logins: &[String],
+    changes: &SelectionChanges<IssueAssigneeCandidate>,
+) -> Vec<String> {
     let removed: HashSet<String> = changes
         .remove
         .iter()
@@ -77,7 +139,46 @@ pub fn issue_assignees_after_picks(
         .cloned()
         .collect();
     result.extend(changes.add.iter().map(|candidate| candidate.id.clone()));
-    Some(result)
+    result
+}
+
+pub fn issue_assignees_after_picks(
+    assignee_logins: &[String],
+    draft: &SelectionDraft<IssueAssigneeCandidate>,
+) -> Option<Vec<String>> {
+    let changes = assignee_pick_changes(assignee_logins, draft);
+    if changes.add.is_empty() && changes.remove.is_empty() {
+        return None;
+    }
+    Some(assignees_after_changes(assignee_logins, &changes))
+}
+
+/// `issueAssigneeUpdate`: the set to fall back to plus the changes the server applies to the
+/// issue's current assignees.
+pub fn issue_assignee_write(
+    assignee_logins: &[String],
+    draft: &SelectionDraft<IssueAssigneeCandidate>,
+) -> Option<IssueAssigneeWrite> {
+    let changes = assignee_pick_changes(assignee_logins, draft);
+    if changes.add.is_empty() && changes.remove.is_empty() {
+        return None;
+    }
+    Some(IssueAssigneeWrite {
+        values: assignees_after_changes(assignee_logins, &changes),
+        add: changes
+            .add
+            .iter()
+            .map(|candidate| IssueAssigneeAdd {
+                id: candidate.id.clone(),
+                login: candidate.login.clone(),
+            })
+            .collect(),
+        remove: changes
+            .remove
+            .iter()
+            .map(|candidate| candidate.login.clone())
+            .collect(),
+    })
 }
 
 /// TS `IssuePicks<T>`. `D` is the issue detail type; only its identity is used.
@@ -366,5 +467,46 @@ mod tests {
             &strings(&["\u{c4}"]),
             &person("\u{e4}", "9")
         ));
+    }
+
+    #[test]
+    fn label_and_assignee_writes_carry_changes_for_the_servers_current_set() {
+        let labels = strings(&["bug", "needs-triage"]);
+        let draft = toggle_selection(
+            &SelectionDraft::<IssueLabelCandidate>::default(),
+            "needs-triage",
+            label("needs-triage"),
+            true,
+        );
+        let draft = toggle_selection(&draft, "area:web", label("area:web"), false);
+        assert_eq!(
+            issue_label_write(&labels, &draft),
+            Some(IssueLabelWrite {
+                values: strings(&["bug", "area:web"]),
+                add: strings(&["area:web"]),
+                remove: strings(&["needs-triage"]),
+            })
+        );
+
+        let logins = strings(&["Sam", "4321", "1234", "Alex"]);
+        let draft = toggle_selection(
+            &SelectionDraft::<IssueAssigneeCandidate>::default(),
+            "4321",
+            person("4321", "4321"),
+            true,
+        );
+        let draft = toggle_selection(&draft, "Alex", person("Alex", "alex-id"), true);
+        let draft = toggle_selection(&draft, "99", person("Pat", "99"), false);
+        assert_eq!(
+            issue_assignee_write(&logins, &draft),
+            Some(IssueAssigneeWrite {
+                values: strings(&["Sam", "1234", "99"]),
+                add: vec![IssueAssigneeAdd {
+                    id: "99".to_string(),
+                    login: "Pat".to_string(),
+                }],
+                remove: strings(&["4321", "Alex"]),
+            })
+        );
     }
 }

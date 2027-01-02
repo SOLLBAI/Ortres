@@ -438,10 +438,12 @@ impl GitLabIssueTracker {
         target: Target<'_>,
         operation: &str,
         assignees: &[String],
+        held: usize,
     ) -> Result<Vec<i64>, IssueTrackerError> {
         let mut ids = Vec::with_capacity(assignees.len());
-        for assignee in assignees {
-            if matches(&NUMBER, assignee)
+        for (index, assignee) in assignees.iter().enumerate() {
+            if index >= held
+                && matches(&NUMBER, assignee)
                 && let Ok(id) = assignee.parse()
             {
                 ids.push(id);
@@ -817,7 +819,7 @@ impl GitLabIssueTracker {
         let operation = "create";
         let target = Target::of_scope(&input.target);
         let assignee_ids = self
-            .assignee_ids(target, operation, &input.assignees)
+            .assignee_ids(target, operation, &input.assignees, 0)
             .await?;
         let path = format!("projects/{}/issues", project_path(&input.target.scope));
         let request = Request {
@@ -868,7 +870,14 @@ impl GitLabIssueTracker {
             body.insert("labels".to_owned(), json!(labels.join(",")));
         }
         if let Some(assignees) = &input.assignees {
-            let ids = self.assignee_ids(target, "update", assignees).await?;
+            let ids = self
+                .assignee_ids(
+                    target,
+                    "update",
+                    assignees,
+                    input.held_assignees.unwrap_or(0),
+                )
+                .await?;
             body.insert("assignee_ids".to_owned(), json!(ids));
         }
         self.write(target, "update", "PUT", &path, Some(Value::Object(body)))

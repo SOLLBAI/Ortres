@@ -405,6 +405,7 @@ mod tests {
             body: None,
             labels: Some(labels.iter().map(|label| (*label).to_owned()).collect()),
             assignees: None,
+            held_assignees: None,
         }
     }
 

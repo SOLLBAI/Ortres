@@ -68,7 +68,28 @@ pub struct IssueCommentInput {
     pub body: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueLabelChanges {
+    pub add: Vec<String>,
+    pub remove: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct IssueAssigneeChange {
+    pub id: String,
+    pub login: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueAssigneeChanges {
+    pub add: Vec<IssueAssigneeChange>,
+    pub remove: Vec<String>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct IssueUpdateInput {
     #[serde(flatten)]
     pub issue: IssueRef,
@@ -80,6 +101,10 @@ pub struct IssueUpdateInput {
     pub labels: Option<Vec<String>>,
     #[serde(default)]
     pub assignees: Option<Vec<String>>,
+    #[serde(default)]
+    pub label_changes: Option<IssueLabelChanges>,
+    #[serde(default)]
+    pub assignee_changes: Option<IssueAssigneeChanges>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -347,29 +372,114 @@ impl IssueService {
         interactively(async {
             let project = self.writable(&input.issue, "update").await?;
             let capabilities = project.api.capabilities();
+            let target = target_of(&project, &input.issue.key);
             let wants_words = input.title.is_some() || input.body.is_some();
-            if !wants_words && input.labels.is_none() && input.assignees.is_none() {
+            let wants_labels = input.labels.is_some() || input.label_changes.is_some();
+            let wants_assignees = input.assignees.is_some() || input.assignee_changes.is_some();
+            if !wants_words && !wants_labels && !wants_assignees {
                 return Err(IssueError::operation("update", "Nothing to change."));
             }
+            if wants_words && !capabilities.edit {
+                return Err(unsupported("update", "editing the title or body"));
+            }
+            if wants_labels && !capabilities.labels {
+                return Err(unsupported("update", "labels"));
+            }
+            if wants_assignees && !capabilities.assignees {
+                return Err(unsupported("update", "assignees"));
+            }
+            let held = if input.label_changes.is_some() || input.assignee_changes.is_some() {
+                Some(
+                    project
+                        .api
+                        .get_issue(&target)
+                        .await
+                        .map_err(|error| to_issue_error("update", error))?,
+                )
+            } else {
+                None
+            };
+            let labels = match &input.label_changes {
+                None => input.labels.clone(),
+                Some(changes) => {
+                    let held_names: Vec<&str> = held
+                        .as_ref()
+                        .map(|issue| {
+                            issue
+                                .summary
+                                .labels
+                                .iter()
+                                .map(|label| label.name.as_str())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let mut labels: Vec<String> = held_names
+                        .iter()
+                        .copied()
+                        .filter(|name| {
+                            !changes
+                                .remove
+                                .iter()
+                                .any(|removed| removed.as_str() == *name)
+                        })
+                        .map(str::to_owned)
+                        .collect();
+                    for name in &changes.add {
+                        if !held_names.contains(&name.as_str()) {
+                            labels.push(name.clone());
+                        }
+                    }
+                    Some(labels)
+                }
+            };
+            let (assignees, held_assignees) = match &input.assignee_changes {
+                None => (input.assignees.clone(), None),
+                Some(changes) => {
+                    let held_logins: Vec<&str> = held
+                        .as_ref()
+                        .map(|issue| {
+                            issue
+                                .summary
+                                .assignees
+                                .iter()
+                                .map(|actor| actor.login.as_str())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let same_login =
+                        |left: &str, right: &str| left.to_lowercase() == right.to_lowercase();
+                    let kept: Vec<String> = held_logins
+                        .iter()
+                        .copied()
+                        .filter(|login| {
+                            !changes
+                                .remove
+                                .iter()
+                                .any(|removed| same_login(removed.as_str(), *login))
+                                && !changes
+                                    .add
+                                    .iter()
+                                    .any(|person| same_login(&person.login, *login))
+                        })
+                        .map(str::to_owned)
+                        .collect();
+                    let held_count = kept.len();
+                    let mut assignees = kept;
+                    assignees.extend(changes.add.iter().map(|person| person.id.clone()));
+                    (Some(assignees), Some(held_count))
+                }
+            };
             let query = IssueUpdateQuery {
-                target: target_of(&project, &input.issue.key),
+                target,
                 title: input.title.clone(),
                 body: input.body.clone(),
-                labels: input.labels.clone(),
-                assignees: input.assignees.clone(),
+                labels,
+                assignees,
+                held_assignees,
             };
             let Some(write) = project.api.update(&query) else {
                 return Err(unsupported("update", "edits"));
             };
-            if wants_words && !capabilities.edit {
-                return Err(unsupported("update", "editing the title or body"));
-            }
-            if input.labels.is_some() && !capabilities.labels {
-                return Err(unsupported("update", "labels"));
-            }
-            if input.assignees.is_some() && !capabilities.assignees {
-                return Err(unsupported("update", "assignees"));
-            }
             write.await.map_err(|error| to_issue_error("update", error))
         })
         .await

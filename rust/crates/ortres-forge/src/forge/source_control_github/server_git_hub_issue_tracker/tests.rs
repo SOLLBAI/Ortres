@@ -406,6 +406,7 @@ async fn writes_an_issue_lifecycle_without_mutating_pull_requests_or_foreign_com
             body: body.map(Into::into),
             labels: labels.map(names),
             assignees: assignees.map(names),
+            held_assignees: None,
         }
     };
     let state = |key: &str, state: &str| IssueSetStateQuery {

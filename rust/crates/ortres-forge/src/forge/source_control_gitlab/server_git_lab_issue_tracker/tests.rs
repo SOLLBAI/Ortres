@@ -530,6 +530,7 @@ async fn writes_a_kept_assignee_by_the_id_its_username_resolves_to() {
         body: None,
         labels: None,
         assignees: Some(assignees.iter().map(|a| a.to_string()).collect()),
+        held_assignees: None,
     };
     // The issue's own assignee comes back by login; a newly picked one by id.
     api.update(&update(&["theo", "7"])).unwrap().await.unwrap();

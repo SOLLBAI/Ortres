@@ -609,6 +609,7 @@ fn update_of(
         body: body.map(str::to_owned),
         labels: labels.map(owned),
         assignees: assignees.map(owned),
+        held_assignees: None,
     }
 }
 

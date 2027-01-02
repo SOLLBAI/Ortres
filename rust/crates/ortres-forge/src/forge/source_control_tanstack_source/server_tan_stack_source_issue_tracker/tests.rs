@@ -250,6 +250,7 @@ async fn writes_each_changed_field_on_its_own_route_clearing_labels_and_assignee
             body: None,
             labels: Some(Vec::new()),
             assignees: Some(Vec::new()),
+            held_assignees: None,
         })
         .await
         .unwrap();
@@ -300,6 +301,7 @@ async fn sends_nothing_for_a_key_that_is_not_an_issue_number() {
             body: None,
             labels: Some(Vec::new()),
             assignees: Some(Vec::new()),
+            held_assignees: None,
         };
         assert!(tracker.rewrite(&update).await.is_err(), "{key}");
         let state = IssueSetStateQuery {
