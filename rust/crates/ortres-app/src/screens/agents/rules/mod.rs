@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 use self::file::RuleFile;
 use self::strings as s;
-use super::fields::controls::{Line, problem};
+use super::fields::controls::{Block, problem};
 use super::kit::{panel_section, pressable};
 use super::strings::{UNDO, with};
 use super::toast::PageToast;
@@ -30,7 +30,7 @@ use super::workspace::rules::{
 };
 use super::workspace::{Workspace, new_id};
 use crate::theme::Theme;
-use crate::ui::{Button, ButtonSize, ButtonVariant, IconButton, Switch};
+use crate::ui::{Button, ButtonSize, ButtonVariant, DraftInput, IconButton, Switch};
 
 pub const SCREEN_ID: &str = "A5";
 pub const IMPLEMENTED: bool = true;
@@ -44,11 +44,14 @@ pub fn render(
     super::render(shell, window, cx)
 }
 
-/// One line to type a rule in; Enter saves and Escape leaves it as it was.
+/// The lines the box for a rule has at least and at most. A rule of full length fits.
+const ROWS: (usize, usize) = (3, 14);
+
+/// The box to type a rule in; Enter saves and Escape leaves it as it was.
 struct RuleLine {
     /// The rule that changes; `None` for a new one.
     rule: Option<String>,
-    line: Line,
+    line: Block,
     _enter: Subscription,
 }
 
@@ -122,9 +125,10 @@ impl RulesPanel {
             },
             None => String::new(),
         };
-        let line = Line::new(
+        let line = Block::growing(
             &before,
             s::RULE_EXAMPLE,
+            ROWS,
             window,
             cx,
             |this: &mut Self, typed, window, cx| {
@@ -137,11 +141,11 @@ impl RulesPanel {
             },
         );
         let enter = cx.subscribe_in(&line.state, window, |this, _, event, window, cx| {
-            if matches!(event, InputEvent::PressEnter { .. }) {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
                 this.save_line(window, cx);
             }
         });
-        line.focus(window, cx);
+        line.state.update(cx, |state, cx| state.focus(window, cx));
         self.typing = Some(RuleLine {
             rule,
             line,
@@ -303,9 +307,22 @@ impl RulesPanel {
     fn draw_line(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<Div> {
         let typing = self.typing.as_ref()?;
         let (typed, known) = self.typed(cx);
+        let heading = typing
+            .rule
+            .as_deref()
+            .and_then(|id| {
+                let mut rules = self.items(RULES, cx).iter();
+                rules.position(|rule| text(rule, "id") == id)
+            })
+            .map_or_else(
+                || s::ADD_RULE.to_owned(),
+                |index| with(s::EDIT_RULE, "number", &(index + 1).to_string()),
+            );
+        let used = rules::length(&typing.line.state.read(cx).value());
+        let used = with(s::USED_OF, "count", &used.to_string());
         Some(
             div()
-                .flex_1()
+                .w_full()
                 .min_w_0()
                 .flex()
                 .flex_col()
@@ -318,13 +335,31 @@ impl RulesPanel {
                         cx.notify();
                     }
                 }))
-                .child(typing.line.field("rule-text", s::RULE).invalid(known))
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(theme.colors.muted_foreground)
+                        .child(heading),
+                )
+                .child(
+                    DraftInput::new("rule-text", typing.line.state.clone(), s::RULE_EXAMPLE)
+                        .height(px(72.), px(320.))
+                        .aria_label(s::RULE)
+                        .invalid(known),
+                )
                 .when(known, |this| this.child(problem(s::ALREADY_THERE, theme)))
                 .child(
                     div()
                         .flex()
-                        .justify_end()
+                        .items_center()
                         .gap_2()
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(theme.typography.text_3xs)
+                                .text_color(theme.colors.muted_foreground)
+                                .child(with(&used, "limit", &RULE_MAX.to_string())),
+                        )
                         .child(
                             Button::new("rule-cancel")
                                 .label(s::CANCEL)
@@ -357,6 +392,13 @@ impl RulesPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let id = text(rule, "id").to_owned();
+        let typed_here = self
+            .typing
+            .as_ref()
+            .is_some_and(|typing| typing.rule.as_ref() == Some(&id));
+        if typed_here {
+            return div().children(self.draw_line(theme, cx)).into_any_element();
+        }
         let number = (index + 1).to_string();
         let group = SharedString::from(format!("rule-{id}"));
         let row = div()
@@ -375,13 +417,6 @@ impl RulesPanel {
                     .text_color(theme.colors.muted_foreground)
                     .child(number.clone()),
             );
-        let typed_here = self
-            .typing
-            .as_ref()
-            .is_some_and(|typing| typing.rule.as_ref() == Some(&id));
-        if typed_here {
-            return row.children(self.draw_line(theme, cx)).into_any_element();
-        }
         let (edited, removed) = (id.clone(), id.clone());
         row.child(
             div()

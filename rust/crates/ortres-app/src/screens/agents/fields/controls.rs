@@ -83,7 +83,40 @@ impl Block {
         cx: &mut Context<V>,
         on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
     ) -> Self {
-        let state = textarea_state(window, cx, placeholder);
+        Self::over(
+            textarea_state(window, cx, placeholder),
+            value,
+            window,
+            cx,
+            on_change,
+        )
+    }
+
+    /// As tall as its text, between `rows.0` and `rows.1` lines. Enter submits.
+    pub fn growing<V: 'static>(
+        value: &str,
+        placeholder: &'static str,
+        rows: (usize, usize),
+        window: &mut Window,
+        cx: &mut Context<V>,
+        on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
+        let state = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .placeholder(placeholder)
+                .auto_grow(rows.0, rows.1)
+        });
+        state.update(cx, |state, cx| state.set_submit_on_enter(true, cx));
+        Self::over(state, value, window, cx, on_change)
+    }
+
+    fn over<V: 'static>(
+        state: Entity<TextareaState>,
+        value: &str,
+        window: &mut Window,
+        cx: &mut Context<V>,
+        on_change: impl Fn(&mut V, String, &mut Window, &mut Context<V>) + 'static,
+    ) -> Self {
         state.update(cx, |state, cx| {
             state.set_value(value.to_owned(), window, cx);
         });

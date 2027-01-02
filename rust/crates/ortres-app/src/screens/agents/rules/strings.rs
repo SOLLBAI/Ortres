@@ -9,6 +9,7 @@ pub const ALREADY_THERE: &str = "The team already has this rule.";
 pub const FROM_CHAT: &str = "Added from chat";
 pub const EDIT_RULE: &str = "Edit rule {number}";
 pub const REMOVE_RULE: &str = "Remove rule {number}";
+pub const USED_OF: &str = "{count} / {limit}";
 pub const ADD_RULE: &str = "Add a rule";
 pub const RULE_REMOVED: &str = "Rule removed";
 pub const CANCEL: &str = "Cancel";

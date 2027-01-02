@@ -107,3 +107,41 @@ fn a_rule_is_typed_and_taken_away(cx: &mut TestAppContext) {
         assert_eq!(texts(panel, cx)[..before.len()], before[..]);
     });
 }
+
+#[gpui_kit::test]
+fn a_long_rule_is_readable_while_it_is_edited(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        crate::theme::apply_to_gpui_kit(&Theme::light(), cx);
+    });
+    let workspace = cx.new(|_| recorded_workspace());
+    let (panel, cx) = cx.add_window_view(|_, cx| RulesPanel::new(workspace, TEAM.into(), cx));
+    cx.simulate_resize(size(px(340.), px(900.)));
+    let long = "Push the branch and let CI build it. ".repeat(8);
+    let long = long.trim().to_owned();
+    let change = json!({ "text": long });
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.edit(
+                move |doc, team| rules::patch(doc, team, RULES, "rule-1", &change),
+                cx,
+            );
+            panel.write(Some("rule-1".into()), window, cx);
+        });
+    });
+    for _ in 0..2 {
+        cx.update(|window, cx| window.render_frame(cx));
+    }
+    let state = panel.read_with(cx, |panel, _| {
+        panel.typing.as_ref().expect("a box").line.state.clone()
+    });
+    state.read_with(cx, |state, _| {
+        assert_eq!(state.value().as_ref(), long);
+        let (_, line) = state.cursor_layout().expect("a cursor");
+        let shown = state.input_bounds().size.height;
+        assert!(shown > line * 5., "{shown:?} of lines of {line:?}");
+        assert_eq!(state.scroll_offset().y, px(0.));
+    });
+    cx.update(|window, cx| window.press("escape", cx));
+    panel.read_with(cx, |panel, _| assert!(panel.typing.is_none()));
+}
