@@ -343,7 +343,8 @@ impl<Context: EventSinkContext> EventSinkWrites<Context> {
                  WHERE driver = ?1
                    AND provider_instance_id = ?2
                    AND thread_id IS NOT ?3
-                   AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ?4
+                   AND (CASE WHEN json_valid(payload_json)
+                     THEN json_extract(payload_json, '$.nativeThreadRef.nativeId') END) = ?4
                  LIMIT 1",
                 params![
                     imported.driver,
