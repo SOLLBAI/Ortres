@@ -1127,6 +1127,29 @@ impl PeerLinksService {
         link
     }
 
+    /// `probeClearsError`: the probe only reads the descriptor, so it cannot disprove credential,
+    /// beta-off, version or link-identity errors.
+    fn probe_clears_error(error: &str) -> bool {
+        let sticky = error
+            == "The linked environment no longer accepts this link. It may have been revoked there; link it again."
+            || error.starts_with("The linked environment has Linked environments turned off.")
+            || error.contains("cannot keep a linked agent's limits")
+            || (error.starts_with("The link to ")
+                && (error.contains(" expired.") || error.contains("lost its credential")));
+        !sticky
+    }
+
+    async fn clear_probe_error(&self, environment_id: &str) {
+        let id = environment_id.to_owned();
+        self.note(move |database| {
+            database.execute(
+                "UPDATE peer_environment_links SET last_error = NULL WHERE environment_id = ?1",
+                [id],
+            )
+        })
+        .await;
+    }
+
     async fn status_of(&self, link: StoredPeerLink, now: i64) -> (StoredPeerLink, PeerLinkStatus) {
         if link.expires_at <= now {
             return (link, PeerLinkStatus::Expired);
@@ -1140,10 +1163,18 @@ impl PeerLinksService {
         .ok()
         .flatten();
         match answered {
-            Some((_, peer)) => (
-                self.with_label(link, &peer.label).await,
-                PeerLinkStatus::Reachable,
-            ),
+            Some((_, peer)) => {
+                let mut link = self.with_label(link, &peer.label).await;
+                if link
+                    .last_error
+                    .as_deref()
+                    .is_some_and(Self::probe_clears_error)
+                {
+                    self.clear_probe_error(&link.environment_id).await;
+                    link.last_error = None;
+                }
+                (link, PeerLinkStatus::Reachable)
+            }
             None => (link, PeerLinkStatus::Unreachable),
         }
     }
@@ -1550,6 +1581,50 @@ pub(crate) mod tests {
             expected_environment_id: None,
             expected_label: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_recovered_link_lists_without_its_reachability_error() {
+        let peer = Peer::new(false);
+        let here = linking(&peer);
+        here.links.link(&pairing()).await.unwrap();
+        here.links
+            .record_outcome(BOX, Some("The linked environment stopped answering."))
+            .await;
+        assert!(
+            here.links
+                .stored(BOX)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_error
+                .is_some()
+        );
+
+        let listed = here.links.list().await.unwrap();
+        assert_eq!(listed[0].1, PeerLinkStatus::Reachable);
+        assert_eq!(listed[0].0.last_error, None);
+        assert_eq!(
+            here.links.stored(BOX).await.unwrap().unwrap().last_error,
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_reachable_link_keeps_a_revoked_credential_error() {
+        let peer = Peer::new(false);
+        let here = linking(&peer);
+        here.links.link(&pairing()).await.unwrap();
+        let revoked = "The linked environment no longer accepts this link. It may have been revoked there; link it again.";
+        here.links.record_outcome(BOX, Some(revoked)).await;
+
+        let listed = here.links.list().await.unwrap();
+        assert_eq!(listed[0].1, PeerLinkStatus::Reachable);
+        assert_eq!(listed[0].0.last_error.as_deref(), Some(revoked));
+        assert_eq!(
+            here.links.stored(BOX).await.unwrap().unwrap().last_error,
+            Some(revoked.to_owned())
+        );
     }
 
     #[tokio::test]
