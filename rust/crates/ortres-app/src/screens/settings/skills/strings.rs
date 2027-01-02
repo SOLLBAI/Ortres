@@ -48,7 +48,6 @@ pub const URL: &str = "URL";
 pub const HEADERS: &str = "Headers (Name=Value, one per line)";
 pub const COULD_NOT_SAVE_MCP: &str = "Could not save MCP server";
 pub const COULD_NOT_IMPORT_MCP: &str = "Could not import MCP servers";
-pub const NO_MCP_TO_IMPORT: &str = "No MCP servers were found in your agents' config files.";
 
 pub fn saved_name(name: &str) -> String {
     format!("Saved {name}")

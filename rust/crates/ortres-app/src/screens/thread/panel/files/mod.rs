@@ -493,7 +493,7 @@ impl FileExplorer {
         let Some(row) = self.rows.get(index) else {
             return Vec::new();
         };
-        if self.selected.iter().any(|path| path == &row.entry.path) && !self.selected.is_empty() {
+        if self.selected.iter().any(|path| path == &row.entry.path) {
             self.selected.clone()
         } else {
             vec![row.entry.path.clone()]
@@ -568,13 +568,7 @@ impl FileExplorer {
         };
         let (path, cwd) = (row.entry.path.clone(), folder.cwd.clone());
         let dragged = DraggedFile {
-            paths: if self.selected.iter().any(|selected| selected == &path)
-                && !self.selected.is_empty()
-            {
-                self.selected.clone()
-            } else {
-                vec![path.clone()]
-            },
+            paths: self.dragged_paths(index),
         };
         let (view, context) = (cx.entity(), self.context.clone());
         tree_row(("file", index), shown, theme)

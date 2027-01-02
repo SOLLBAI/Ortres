@@ -8,6 +8,7 @@ use pretty_assertions::assert_eq;
 
 use super::super::{AzureDevOpsPullRequestPage, CliFuture};
 use super::*;
+use crate::server_pull_request_provider::PullRequestCheck;
 
 const ITERATION_ID: i64 = 3;
 

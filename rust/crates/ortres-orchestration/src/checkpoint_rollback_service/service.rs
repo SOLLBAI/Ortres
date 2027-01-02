@@ -531,9 +531,7 @@ impl RollbackServices {
         };
         let worktree_path = context.thread.worktree_path.as_deref();
         let managed_worktree = match worktree_path {
-            Some(worktree_path) => {
-                (self.is_managed_worktree_path)(worktree_path.to_owned()).await?
-            }
+            Some(worktree_path) => (self.is_managed_worktree_path)(worktree_path.to_owned()).await,
             None => false,
         };
         is_checkpoint_restore_isolated(

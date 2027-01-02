@@ -286,7 +286,7 @@ async fn starts_the_agent_of_a_new_worktree_thread_only_after_its_branch_is_rena
         "thread:release-after-rename",
         "Start",
     );
-    let launched = harness.launch(launch).await.unwrap();
+    harness.launch(launch).await.unwrap();
     harness.world.ends(name_started.notified()).await;
     assert!(harness.calls.setups.lock().unwrap().is_empty());
     allow_name.notify_one();

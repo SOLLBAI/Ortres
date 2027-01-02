@@ -73,6 +73,11 @@ pub trait ThreadManagementOrchestrator: Send + Sync + 'static {
         project_id: Option<&'a str>,
     ) -> Answer<'a, Vec<ActiveThread>>;
 
+    fn list_active_thread_statuses<'a>(
+        &'a self,
+        project_id: Option<&'a str>,
+    ) -> Answer<'a, Vec<(String, String)>>;
+
     fn restart_continuation_pending<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, bool>;
 
     /// Declined continuations emit no thread event; this still wakes waiters.
@@ -128,6 +133,13 @@ impl ThreadManagementOrchestrator for OrchestratorV2 {
         project_id: Option<&'a str>,
     ) -> Answer<'a, Vec<ActiveThread>> {
         Box::pin(Self::list_active_threads(self, project_id))
+    }
+
+    fn list_active_thread_statuses<'a>(
+        &'a self,
+        project_id: Option<&'a str>,
+    ) -> Answer<'a, Vec<(String, String)>> {
+        Box::pin(Self::list_active_thread_statuses(self, project_id))
     }
 
     fn restart_continuation_pending<'a>(&'a self, run_id: &'a str) -> BoxFuture<'a, bool> {

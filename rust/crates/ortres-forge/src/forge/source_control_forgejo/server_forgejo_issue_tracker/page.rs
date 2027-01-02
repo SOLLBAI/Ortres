@@ -526,7 +526,7 @@ mod tests {
         };
         let newest = api
             .comments_page(
-                &target,
+                &scope_of(&target),
                 "getIssue",
                 "repos/acme/web/issues/42",
                 None,

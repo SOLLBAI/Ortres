@@ -79,7 +79,7 @@ fn check(check: &PullRequestCheck) -> ProviderCheck {
         status: check.status.clone(),
         description: check.description.clone(),
         url: check.url.clone(),
-        native_id: check.native_id.clone(),
+        native_id: None,
         required: check.required,
         placeholder: check.placeholder,
     }

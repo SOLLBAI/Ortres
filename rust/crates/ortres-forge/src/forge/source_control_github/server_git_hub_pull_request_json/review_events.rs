@@ -1004,6 +1004,8 @@ mod tests {
             auto_merge_request: Some(AutoMergeRequest {
                 merge_method: Some("SQUASH".to_string()),
             }),
+            is_in_merge_queue: None,
+            merge_queue_entry: None,
         }))
         .expect("summary");
         assert_eq!(summary.number, 42);

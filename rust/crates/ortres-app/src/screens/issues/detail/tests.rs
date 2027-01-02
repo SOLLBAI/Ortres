@@ -240,13 +240,13 @@ fn a_write_carries_the_whole_set_of_labels() {
     let rows = detail.label_candidates(&answer);
     assert!(rows[0].selected && !rows[1].selected);
     let mut draft = SelectionDraft::default();
-    assert_eq!(detail.labels_after(&draft), None);
+    assert_eq!(detail.labels_update(&draft), None);
     for row in &rows {
         draft = toggle_selection(&draft, &row.key, row.clone(), row.selected);
     }
     assert_eq!(
-        detail.labels_after(&draft),
-        Some(vec!["greenhouse".to_owned(), "water".to_owned()])
+        detail.labels_update(&draft).unwrap()["labels"],
+        json!(["greenhouse", "water"])
     );
 }
 

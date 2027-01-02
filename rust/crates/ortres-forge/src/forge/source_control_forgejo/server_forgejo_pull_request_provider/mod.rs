@@ -938,7 +938,7 @@ impl ForgejoPullRequestProvider {
             Ok((events, truncated)) if !truncated => Some(forgejo_auto_merge_scheduled(&events)),
             Ok(_) => None,
             Err(failed) => {
-                tracing::warn!(?failed, "could not read Forgejo auto-merge state");
+                tracing::warn!(error = ?failed.error, "could not read Forgejo auto-merge state");
                 None
             }
         }
@@ -1190,7 +1190,7 @@ impl ForgejoPullRequestProvider {
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     fn provider(
         respond: impl Fn(&str) -> Value + Send + Sync + 'static,

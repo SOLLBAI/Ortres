@@ -1,7 +1,6 @@
 use super::remote_stop_owed::remote_task_event;
 use crate::orchestrator::delegated_delivery::plan::PlanDelegatedCompletionDelivery;
 use crate::orchestrator::delegated_delivery::records::delegated_completion_plan_events;
-use crate::orchestrator::helpers::delegated::cancelled_app_owned_task;
 use crate::orchestrator::message::records::picked;
 use crate::orchestrator::prelude::*;
 

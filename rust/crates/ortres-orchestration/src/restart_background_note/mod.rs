@@ -1539,8 +1539,9 @@ pub fn merge_restart_cancelled_background_work(current: &[Work], added: &[Work])
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::panic, clippy::unwrap_used)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
-    use std::collections::{HashMap, HashSet};
 
     fn work(kind: WorkKind, label: &str) -> Work {
         Work {
@@ -2284,7 +2285,7 @@ mod tests {
             run
         };
         let delivery_message =
-            |ordinal: i64, generation: i64, task_ids: &[&str]| DelegatedCompletionMessageRef {
+            |ordinal: i64, _generation: i64, task_ids: &[&str]| DelegatedCompletionMessageRef {
                 id: format!("message:{ordinal}"),
                 parent_run_id: parent.id.clone(),
                 task_ids: task_ids.iter().map(|id| (*id).to_owned()).collect(),
@@ -2459,7 +2460,7 @@ mod tests {
                     delivery_message(5, 4, &[&task_c]),
                     delivery_message(6, 5, &[&task_b, &task_c]),
                 ],
-                &[parent, mixed1, mixed2.clone()],
+                &[parent.clone(), mixed1, mixed2.clone()],
                 &[],
                 &[error_item(&mixed2, "provider_error")],
             ),

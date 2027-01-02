@@ -175,6 +175,8 @@ impl MarkdownPlugin for MarkdownPreviewPlugin {
 
 #[cfg(test)]
 mod tests {
+    use core::prelude::v1::test;
+
     use super::*;
 
     #[test]
