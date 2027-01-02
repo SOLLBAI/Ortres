@@ -114,9 +114,19 @@ impl AcpRegistryCatalog {
         ));
         let failed = failure(&stopped_error);
         tokio::spawn(async move {
-            let lease = PrepareLease::acquire(&node, &agent.id, held, stopping, &stop)
-                .await
-                .ok_or_else(|| hand_back_because(HandBack::Lease))?;
+            let Some(lease) = PrepareLease::acquire(&node, &agent.id, held, stopping, &stop).await
+            else {
+                let error = if stop.is_stopped() {
+                    stopped_error
+                } else {
+                    AcpRegistryError {
+                        reason: "install_failed".to_owned(),
+                        detail: "Another action is still using this. Try again when it is done."
+                            .to_owned(),
+                    }
+                };
+                return Err(failure(&error));
+            };
             let installed = installer.install(&agent, &distribution).await;
             let stopped = stop.is_stopped();
             let reserved =
