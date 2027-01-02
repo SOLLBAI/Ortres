@@ -1252,6 +1252,40 @@ async fn resets_a_clean_reused_pr_worktree_onto_a_force_pushed_pull_request_head
 }
 
 #[tokio::test]
+async fn keeps_a_reused_pr_worktree_off_a_head_that_tracks_an_ignored_local_file() {
+    let mut repo = Repo::new();
+    repo.with_origin();
+    let branch = "feature/pr-ignored-local";
+    repo.git(&["checkout", "-b", branch]);
+    repo.commit("tracked.txt", "tracked\n", "Reused ignored-file PR branch");
+    repo.git(&["push", "-u", "origin", branch]);
+    repo.git(&["checkout", "main"]);
+    let worktree = repo.sibling("pr-ignored-local");
+    repo.git(&["worktree", "add", &worktree, branch]);
+    let exclude = Path::new(&repo.dir).join(".git/info/exclude");
+    std::fs::create_dir_all(exclude.parent().unwrap()).unwrap();
+    std::fs::write(&exclude, ".env\n").unwrap();
+    std::fs::write(Path::new(&worktree).join(".env"), "API_KEY=mine\n").unwrap();
+    repo.git(&["checkout", "-b", "author-env", &format!("origin/{branch}")]);
+    std::fs::write(Path::new(&repo.dir).join(".env"), "API_KEY=theirs\n").unwrap();
+    repo.git(&["add", "-f", ".env"]);
+    repo.git(&["commit", "-m", "Track .env"]);
+    repo.git(&["push", "origin", &format!("author-env:{branch}")]);
+    repo.git(&["checkout", "main"]);
+    let stale = git(&worktree, &["rev-parse", "HEAD"]);
+
+    let result = Manager::new(&repo, scenario(pull_request(91, branch)))
+        .run(&repo, 91, "worktree")
+        .await
+        .unwrap();
+
+    assert_eq!(real(&path_of(&result)), real(&worktree));
+    assert_eq!(result["isOnPullRequestHead"], false);
+    assert_eq!(git(&worktree, &["rev-parse", "HEAD"]), stale);
+    assert_eq!(read(&worktree, ".env"), "API_KEY=mine\n");
+}
+
+#[tokio::test]
 async fn keeps_a_reused_pr_worktree_that_carries_its_own_commit_off_the_rewritten_head() {
     let mut repo = Repo::new();
     let branch = "feature/pr-local-commit";

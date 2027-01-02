@@ -187,6 +187,16 @@ fn trimmed_lines(stdout: &str) -> Vec<String> {
         .collect()
 }
 
+fn paths_meet(added: &str, ignored: &str) -> bool {
+    added == ignored
+        || added
+            .strip_prefix(ignored)
+            .is_some_and(|rest| rest.starts_with('/'))
+        || ignored
+            .strip_prefix(added)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
 fn strings(values: &[&str]) -> Vec<String> {
     values.iter().map(|value| (*value).to_string()).collect()
 }
@@ -495,6 +505,22 @@ impl HostGit {
         if !is_ancestor && Some(head.as_str()) != reset_when_head {
             return Ok(unmoved(false));
         }
+        // The new commit must not replace an ignored local file (or need its path as a folder);
+        // Git treats ignored files as expendable when moving the checkout.
+        let blocked = self
+            .ignored_paths_meeting_added_paths(cwd, &head, target)
+            .await?;
+        if !blocked.is_empty() {
+            return Err(context_error(
+                "GitVcsDriver.refreshCheckedOutBranch.ignoredFiles",
+                cwd,
+                &[],
+                &format!(
+                    "Leaving the checkout where it is: the new commit would replace ignored local files: {}. Move or remove them before refreshing.",
+                    blocked.join(", ")
+                ),
+            ));
+        }
         if !is_ancestor {
             // A rewritten head leaves no other way back to the commit reset away from.
             self.checked(
@@ -525,6 +551,61 @@ impl HostGit {
             moved: true,
             on_target: true,
         })
+    }
+
+    /// Ignored local paths that the move to `target` would overwrite or need as folders.
+    async fn ignored_paths_meeting_added_paths(
+        &self,
+        cwd: &str,
+        head: &str,
+        target: &str,
+    ) -> Result<Vec<String>, Value> {
+        let added = self
+            .stdout(
+                "GitVcsDriver.refreshCheckedOutBranch.addedPaths",
+                cwd,
+                &[
+                    "diff",
+                    "--name-only",
+                    "--diff-filter=A",
+                    "--no-renames",
+                    "-z",
+                    head,
+                    target,
+                ],
+                false,
+            )
+            .await?;
+        if added.is_empty() {
+            return Ok(Vec::new());
+        }
+        let ignored = self
+            .stdout(
+                "GitVcsDriver.refreshCheckedOutBranch.ignoredPaths",
+                cwd,
+                &[
+                    "ls-files",
+                    "--others",
+                    "--ignored",
+                    "--exclude-standard",
+                    "-z",
+                ],
+                false,
+            )
+            .await?;
+        let added_paths: Vec<&str> = added.split('\0').filter(|path| !path.is_empty()).collect();
+        let ignored_paths: Vec<&str> = ignored
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .collect();
+        let mut blocked: Vec<String> = ignored_paths
+            .iter()
+            .filter(|path| added_paths.iter().any(|added| paths_meet(added, path)))
+            .map(|path| (*path).to_owned())
+            .collect();
+        blocked.sort();
+        blocked.dedup();
+        Ok(blocked)
     }
 
     pub async fn read_config_value(&self, cwd: &str, key: &str) -> Result<Option<String>, Value> {
