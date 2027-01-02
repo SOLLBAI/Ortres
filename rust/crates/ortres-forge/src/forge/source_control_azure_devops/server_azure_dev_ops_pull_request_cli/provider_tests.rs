@@ -385,6 +385,7 @@ fn check(status: &str) -> PullRequestCheck {
         status: status.to_owned(),
         description: None,
         url: None,
+        native_id: None,
         required: Some(true),
         placeholder: None,
     }

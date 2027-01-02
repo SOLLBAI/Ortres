@@ -19,6 +19,9 @@ use crate::forge::source_control_bitbucket::server_bitbucket_api::raw_bitbucket_
 };
 use crate::forge::source_control_bitbucket::server_bitbucket_api::origin_of::BitbucketApi;
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_json::decode_page_json;
+use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_json::decode_pipeline_json::{
+    BitbucketPipeline, BitbucketPipelineStep, decode_pipeline_json, decode_pipeline_steps_json,
+};
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_json::decode_pull_request_json::{
     BitbucketRawComment, build_review_threads, decode_comments_json, decode_commits_json,
     decode_conflicts_json, decode_diffstat_json, decode_pull_request_json,
@@ -514,6 +517,89 @@ impl BitbucketPullRequestApi for LiveBitbucketPullRequestApi {
             self.item_pages(context, "listChecks", url, decode_statuses_json, false)
                 .await
                 .map(sort_checks)
+        })
+    }
+
+    fn get_pipeline<'a>(
+        &'a self,
+        context: &'a BitbucketRequestContext,
+        input: PipelineInput,
+    ) -> Answer<'a, BitbucketPipeline> {
+        Box::pin(async move {
+            let path = repository_path_of(&repository_segments(&input.repository)?);
+            let url = format!("{path}/pipelines/{}", input.build_number);
+            self.read_page(context, "getPipeline", url, decode_pipeline_json)
+                .await
+        })
+    }
+
+    fn list_pipeline_steps<'a>(
+        &'a self,
+        context: &'a BitbucketRequestContext,
+        input: PipelineUuidInput,
+    ) -> Answer<'a, Vec<BitbucketPipelineStep>> {
+        Box::pin(async move {
+            let path = repository_path_of(&repository_segments(&input.repository)?);
+            let url = format!(
+                "{path}/pipelines/{}/steps?pagelen={PIPELINE_STEPS_PAGE_SIZE}",
+                encode_uri_component(&input.pipeline_uuid)
+            );
+            self.item_pages(
+                context,
+                "listPipelineSteps",
+                url,
+                decode_pipeline_steps_json,
+                false,
+            )
+            .await
+        })
+    }
+
+    fn read_pipeline_step_log<'a>(
+        &'a self,
+        context: &'a BitbucketRequestContext,
+        input: PipelineStepLogInput,
+    ) -> Answer<'a, BitbucketStepLog> {
+        Box::pin(async move {
+            let path = repository_path_of(&repository_segments(&input.repository)?);
+            let url = format!(
+                "{path}/pipelines/{}/steps/{}/log",
+                encode_uri_component(&input.pipeline_uuid),
+                encode_uri_component(&input.step_uuid)
+            );
+            let response = self
+                .send(
+                    context,
+                    BitbucketApiMethod::Get,
+                    url,
+                    None,
+                    Some(CHECK_LOG_MAX_BYTES),
+                )
+                .await?;
+            Ok(BitbucketStepLog {
+                body: response.body,
+                truncated: response.truncated,
+            })
+        })
+    }
+
+    fn rerun_pipeline<'a>(
+        &'a self,
+        context: &'a BitbucketRequestContext,
+        input: PipelineRerunInput,
+    ) -> Answer<'a, ()> {
+        Box::pin(async move {
+            let path = repository_path_of(&repository_segments(&input.repository)?);
+            let url = format!("{path}/pipelines/");
+            self.send(
+                context,
+                BitbucketApiMethod::Post,
+                url,
+                Some(input.body),
+                None,
+            )
+            .await
+            .map(drop)
         })
     }
 

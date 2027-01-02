@@ -254,6 +254,7 @@ fn check(name: &str, url: Option<String>) -> ProviderCheckReference {
     ProviderCheckReference {
         name: name.to_owned(),
         url,
+        native_id: None,
     }
 }
 

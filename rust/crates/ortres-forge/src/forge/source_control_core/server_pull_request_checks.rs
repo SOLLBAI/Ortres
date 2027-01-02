@@ -11,6 +11,7 @@ pub struct PullRequestCheck {
     pub status: String,
     pub description: Option<String>,
     pub url: Option<String>,
+    pub native_id: Option<String>,
 }
 
 /// Pull request check entry passed to `dedupeChecks`: `(check, workflowName, at, sequence)`.
@@ -325,6 +326,7 @@ mod tests {
             status: status.to_owned(),
             description: None,
             url: None,
+            native_id: None,
         }
     }
 

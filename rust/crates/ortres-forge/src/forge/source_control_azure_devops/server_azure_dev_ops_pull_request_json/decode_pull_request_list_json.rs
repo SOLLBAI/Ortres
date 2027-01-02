@@ -258,6 +258,7 @@ fn to_policy_check(raw: &RawPolicyEvaluation, is_draft: bool) -> Option<PullRequ
         status: status.to_string(),
         description: description.map(str::to_string),
         url: to_policy_check_url(raw),
+        native_id: None,
         required: Some(configuration.is_blocking == Some(Some(true))),
         placeholder: None,
     })

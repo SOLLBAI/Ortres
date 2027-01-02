@@ -739,6 +739,7 @@ pub fn to_checks(checks: &GitCafeChecks) -> Vec<PullRequestCheck> {
             status: check_status(check),
             description: check.summary.clone(),
             url: check.details_url.clone(),
+            native_id: None,
         })
         .collect();
     sort_checks(mapped)
@@ -748,6 +749,7 @@ pub fn to_checks(checks: &GitCafeChecks) -> Vec<PullRequestCheck> {
             status: check.status,
             description: check.description,
             url: check.url,
+            native_id: check.native_id,
             required: None,
             placeholder: None,
         })

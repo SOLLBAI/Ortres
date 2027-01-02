@@ -500,7 +500,13 @@ impl PullRequestService {
         let request = project.change_request_ref(input);
         let read = self.ask(project, method, request, operation).await?;
         let checks = read["checks"].as_array().cloned().unwrap_or_default();
-        let named = |check: &Value| json!({ "name": check["name"], "url": check["url"] });
+        let named = |check: &Value| {
+            let mut named = json!({ "name": check["name"], "url": check["url"] });
+            if !check["nativeId"].is_null() {
+                named["nativeId"] = check["nativeId"].clone();
+            }
+            named
+        };
         let Some(asked) = optional_text(input, "check") else {
             return Ok(checks
                 .iter()
@@ -573,11 +579,13 @@ impl PullRequestService {
                 "This host cannot re-run checks.",
             ));
         }
+        // A cached failed job may have been retried or superseded since it was displayed.
+        let reference = self.canonical_ref(input).await?;
+        self.forget_reference(&reference).await;
         let checks = self.select_checks(&project, input, OPERATION).await?;
         if checks.is_empty() {
             return Ok(Vec::new());
         }
-        let reference = self.canonical_ref(input).await?;
         let mut request = project.repository_ref();
         request["checks"] = json!(checks);
         let service = self.clone();

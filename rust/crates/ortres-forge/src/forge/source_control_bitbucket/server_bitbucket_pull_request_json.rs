@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::server_pull_request_utils::{to_iso_utc, trim_optional_string};
 
+pub mod decode_pipeline_json;
 pub mod decode_pull_request_json;
 
 #[derive(Debug, Clone, Deserialize)]

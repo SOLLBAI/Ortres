@@ -16,6 +16,10 @@ use crate::forge::source_control_bitbucket::server_bitbucket_api::origin_of::tes
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_api::search_filter::LiveBitbucketPullRequestApi;
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_api::{
     Answer, BitbucketFileRevisions, BitbucketPullRequestBatch, BitbucketPullRequestDiff,
+    BitbucketStepLog, PipelineInput, PipelineRerunInput, PipelineStepLogInput, PipelineUuidInput,
+};
+use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_json::decode_pipeline_json::{
+    BitbucketPipeline, BitbucketPipelineStep,
 };
 use crate::forge::source_control_bitbucket::server_bitbucket_pull_request_json::decode_pull_request_json::{
     BitbucketDiffStat, decode_pull_request_json,
@@ -27,6 +31,10 @@ use crate::server_pull_request_provider::PullRequestCommit;
 struct Mock {
     pull_request: BitbucketPullRequest,
     failing: Mutex<Option<(&'static str, BitbucketApiError)>>,
+    pipeline: Mutex<Option<BitbucketPipeline>>,
+    pipeline_steps: Mutex<Vec<BitbucketPipelineStep>>,
+    step_logs: Mutex<Vec<(String, BitbucketStepLog)>>,
+    rerun_bodies: Mutex<Vec<Value>>,
 }
 
 impl Mock {
@@ -125,8 +133,56 @@ impl BitbucketPullRequestApi for Mock {
             status: "failure".to_owned(),
             description: None,
             url: None,
+            native_id: None,
         };
         self.answer("listChecks", vec![build])
+    }
+
+    fn get_pipeline<'a>(
+        &'a self,
+        _context: &'a BitbucketRequestContext,
+        _input: PipelineInput,
+    ) -> Answer<'a, BitbucketPipeline> {
+        let pipeline = self.pipeline.lock().unwrap().clone();
+        match pipeline {
+            Some(pipeline) => self.answer("getPipeline", pipeline),
+            None => panic!("unexpected get_pipeline"),
+        }
+    }
+
+    fn list_pipeline_steps<'a>(
+        &'a self,
+        _context: &'a BitbucketRequestContext,
+        _input: PipelineUuidInput,
+    ) -> Answer<'a, Vec<BitbucketPipelineStep>> {
+        let steps = self.pipeline_steps.lock().unwrap().clone();
+        self.answer("listPipelineSteps", steps)
+    }
+
+    fn read_pipeline_step_log<'a>(
+        &'a self,
+        _context: &'a BitbucketRequestContext,
+        input: PipelineStepLogInput,
+    ) -> Answer<'a, BitbucketStepLog> {
+        let logs = self.step_logs.lock().unwrap();
+        let found = logs
+            .iter()
+            .find(|(step, _)| *step == input.step_uuid)
+            .map(|(_, log)| log.clone());
+        let log = found.unwrap_or(BitbucketStepLog {
+            body: String::new(),
+            truncated: false,
+        });
+        self.answer("readPipelineStepLog", log)
+    }
+
+    fn rerun_pipeline<'a>(
+        &'a self,
+        _context: &'a BitbucketRequestContext,
+        input: PipelineRerunInput,
+    ) -> Answer<'a, ()> {
+        self.rerun_bodies.lock().unwrap().push(input.body);
+        self.answer("rerunPipeline", ())
     }
 
     unexpected! {
@@ -165,6 +221,10 @@ fn mock(raw: &Value) -> Arc<Mock> {
     Arc::new(Mock {
         pull_request: decode_pull_request_json(&raw.to_string()).unwrap(),
         failing: Mutex::default(),
+        pipeline: Mutex::default(),
+        pipeline_steps: Mutex::default(),
+        step_logs: Mutex::default(),
+        rerun_bodies: Mutex::default(),
     })
 }
 
@@ -202,6 +262,65 @@ fn response_error(status: i64, retry_at: Option<f64>) -> BitbucketApiError {
 }
 
 // BitbucketPullRequestProvider.test.ts:18
+#[tokio::test]
+async fn reads_pipeline_step_logs_and_reruns_the_pipeline() {
+    const COMMIT: &str = "9f3a7c2d8b1e6f045a9c3d7e2b8f1a6c0d4e5f93";
+    let api = open_pull_request();
+    *api.pipeline.lock().unwrap() = Some(BitbucketPipeline {
+        uuid: "{pipe}".to_owned(),
+        commit: Some(COMMIT.to_owned()),
+        completed: true,
+        rerun_body: Some(
+            json!({"target": {"type": "pipeline_ref_target", "ref_type": "branch", "ref_name": "main"}})
+                .to_string(),
+        ),
+    });
+    *api.pipeline_steps.lock().unwrap() = vec![BitbucketPipelineStep {
+        uuid: "s1".to_owned(),
+        name: "Test".to_owned(),
+        ran: true,
+        failed: true,
+    }];
+    *api.step_logs.lock().unwrap() = vec![(
+        "s1".to_owned(),
+        BitbucketStepLog {
+            body: "line1\nline2\n\n".to_owned(),
+            truncated: false,
+        },
+    )];
+    let provider = provider(api.clone(), &[]);
+    let input = ProviderRepositoryRef {
+        cwd: "/repo".to_owned(),
+        repository: "acme/web".to_owned(),
+        host: "bitbucket.org".to_owned(),
+    };
+    let check = ProviderCheckReference {
+        name: "build".to_owned(),
+        url: Some("https://bitbucket.org/acme/web/pipelines/results/8126".to_owned()),
+        native_id: Some(COMMIT.to_owned()),
+    };
+
+    let logs = provider
+        .get_check_logs(&input, std::slice::from_ref(&check), 1)
+        .await
+        .unwrap();
+    assert_eq!(logs.len(), 1);
+    assert_eq!(logs[0].log.as_deref(), Some("Step: Test\nline2"));
+    assert_eq!(logs[0].detail, None);
+    assert!(logs[0].truncated);
+
+    let reruns = provider.rerun_checks(&input, &[check]).await.unwrap();
+    assert_eq!(reruns.len(), 1);
+    assert!(reruns[0].rerun);
+    assert_eq!(reruns[0].detail, None);
+    assert_eq!(
+        api.rerun_bodies.lock().unwrap().as_slice(),
+        [
+            json!({"target": {"type": "pipeline_ref_target", "ref_type": "branch", "ref_name": "main"}})
+        ]
+    );
+}
+
 #[tokio::test]
 async fn reads_the_time_of_each_state_from_closed_on() {
     let closed = "2025-06-16T23:40:46.222Z";
