@@ -125,6 +125,17 @@ fn write_metadata(
     Ok(())
 }
 
+/// Reads `$.promptSequence` only when the payload is valid JSON; a malformed payload aborts the
+/// whole statement in SQLite.
+fn prompt_sequence(column: &str) -> String {
+    format!(
+        "CASE WHEN json_valid({column}) THEN
+           CASE WHEN json_type({column}, '$.promptSequence') = 'integer'
+             THEN json_extract({column}, '$.promptSequence') END
+         END"
+    )
+}
+
 /// `readPromptReferences`.
 fn read_prompt_references(
     connection: &Connection,
@@ -134,19 +145,35 @@ fn read_prompt_references(
 ) -> rusqlite::Result<HashSet<i64>> {
     let mut referenced = HashSet::new();
     let mut cursor = after_sequence;
+    let prompt_sequence_sql = prompt_sequence("payload_json");
     while cursor < through_sequence {
         let window_end = (cursor + REFERENCE_SCAN_WINDOW).min(through_sequence);
-        let mut statement = connection.prepare(
-            "SELECT json_extract(payload_json, '$.promptSequence') AS prompt_sequence
-             FROM orchestration_events
-             WHERE sequence > ?1
-               AND sequence <= ?2
-               AND event_type IN ('subagent.updated', 'turn-item.updated')
-               AND json_type(payload_json, '$.promptSequence') = 'integer'",
-        )?;
-        let rows = statement.query_map(params![cursor, window_end], |row| row.get::<_, i64>(0))?;
+        let mut statement = connection.prepare(&format!(
+            "SELECT sequence, prompt_sequence, damaged FROM (
+               SELECT sequence,
+                 {prompt_sequence_sql} AS prompt_sequence,
+                 NOT json_valid(payload_json) AS damaged
+               FROM orchestration_events
+               WHERE sequence > ?1
+                 AND sequence <= ?2
+                 AND event_type IN ('subagent.updated', 'turn-item.updated')
+             )
+             WHERE prompt_sequence IS NOT NULL OR damaged = 1",
+        ))?;
+        let rows = statement.query_map(params![cursor, window_end], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<i64>>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?;
         for row in rows {
-            referenced.insert(row?);
+            let (sequence, prompt_sequence, damaged) = row?;
+            if damaged == 1 {
+                tracing::warn!(sequence, "Skipping an event with an invalid JSON payload");
+            } else if let Some(prompt_sequence) = prompt_sequence {
+                referenced.insert(prompt_sequence);
+            }
         }
         cursor = window_end;
         between_pages();
@@ -158,6 +185,7 @@ fn read_prompt_references(
 struct PruneRow {
     sequence: i64,
     prunable: i64,
+    damaged: i64,
 }
 
 /// `pruneEvents`.
@@ -169,8 +197,9 @@ fn prune_events(
 ) -> rusqlite::Result<i64> {
     let mut referenced = read_prompt_references(connection, through_sequence, head, between_pages)?;
     {
-        let mut statement = connection.prepare(
-            "SELECT json_extract(event.payload_json, '$.promptSequence') AS prompt_sequence
+        let prompt_sequence_sql = prompt_sequence("event.payload_json");
+        let mut statement = connection.prepare(&format!(
+            "SELECT {prompt_sequence_sql} AS prompt_sequence
              FROM (
                SELECT MAX(sequence) AS sequence FROM orchestration_events
                GROUP BY aggregate_kind, stream_id
@@ -178,8 +207,8 @@ fn prune_events(
              JOIN orchestration_events AS event ON event.sequence = heads.sequence
              WHERE heads.sequence <= ?1
                AND event.event_type IN ('subagent.updated', 'turn-item.updated')
-               AND json_type(event.payload_json, '$.promptSequence') = 'integer'",
-        )?;
+               AND {prompt_sequence_sql} IS NOT NULL",
+        ))?;
         let rows = statement.query_map(params![through_sequence], |row| row.get::<_, i64>(0))?;
         for row in rows {
             referenced.insert(row?);
@@ -196,16 +225,19 @@ fn prune_events(
                    event.sequence,
                    CASE
                      WHEN event.application_event_version = 1 THEN 0
+                     WHEN NOT json_valid(event.payload_json) THEN 0
                      WHEN event.event_type = 'thread.created' THEN 0
                      WHEN event.event_type = 'run.updated'
-                       AND json_extract(event.payload_json, '$.status') = 'running' THEN 0
+                       AND (CASE WHEN json_valid(event.payload_json)
+                         THEN json_extract(event.payload_json, '$.status') END) = 'running' THEN 0
                      WHEN event.sequence = (
                        SELECT MAX(newer.sequence) FROM orchestration_events AS newer
                        WHERE newer.aggregate_kind = event.aggregate_kind
                          AND newer.stream_id = event.stream_id
                      ) THEN 0
                      ELSE 1
-                   END AS prunable
+                   END AS prunable,
+                   NOT json_valid(event.payload_json) AS damaged
                  FROM orchestration_events AS event
                  WHERE event.sequence > ?1
                    AND event.sequence <= ?2
@@ -217,6 +249,7 @@ fn prune_events(
                     Ok(PruneRow {
                         sequence: row.get(0)?,
                         prunable: row.get(1)?,
+                        damaged: row.get(2)?,
                     })
                 })?;
             let mut collected = Vec::new();
@@ -225,6 +258,12 @@ fn prune_events(
             }
             collected
         };
+        for row in rows.iter().filter(|row| row.damaged == 1) {
+            tracing::warn!(
+                sequence = row.sequence,
+                "Skipping an event with an invalid JSON payload"
+            );
+        }
         let candidates: Vec<i64> = rows
             .iter()
             .filter(|row| row.prunable == 1)
@@ -234,18 +273,18 @@ fn prune_events(
             // It reads before it writes, and another process may write in between.
             let transaction =
                 Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+            let prompt_sequence_sql = prompt_sequence("payload_json");
             let appended: Vec<(i64, Option<i64>)> = {
-                let mut statement = transaction.prepare(
+                let mut statement = transaction.prepare(&format!(
                     "SELECT
                        sequence,
                        CASE
                          WHEN event_type IN ('subagent.updated', 'turn-item.updated')
-                           AND json_type(payload_json, '$.promptSequence') = 'integer'
-                         THEN json_extract(payload_json, '$.promptSequence')
+                         THEN {prompt_sequence_sql}
                        END AS prompt_sequence
                      FROM orchestration_events
                      WHERE sequence > ?1",
-                )?;
+                ))?;
                 let mapped = statement.query_map(params![references_through], |row| {
                     Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?))
                 })?;
@@ -750,6 +789,108 @@ mod tests {
             )
             .unwrap();
         assert_eq!(pruned_through, head);
+    }
+
+    #[test]
+    fn keeps_a_damaged_event_and_prunes_the_rest() {
+        for (recent, damaged_type) in [
+            (false, "turn-item.updated"),
+            (true, "turn-item.updated"),
+            (true, "subagent.updated"),
+            (true, "run.updated"),
+        ] {
+            let label = format!("recent={recent} {damaged_type}");
+            let connection = connection();
+            insert_event(&connection, "event:thread", "t1", "thread.created", "{}", 2);
+            insert_event(
+                &connection,
+                "event:anchor",
+                "t1",
+                "subagent.updated",
+                "{}",
+                2,
+            );
+            insert_event(
+                &connection,
+                "event:item:0",
+                "t1",
+                "turn-item.updated",
+                "{}",
+                2,
+            );
+            if !recent {
+                insert_event(&connection, "event:damaged", "t1", damaged_type, "", 2);
+            }
+            insert_event(
+                &connection,
+                "event:item:1",
+                "t1",
+                "turn-item.updated",
+                "{}",
+                2,
+            );
+            insert_event(
+                &connection,
+                "event:run-running",
+                "t1",
+                "run.updated",
+                "{\"status\":\"running\"}",
+                2,
+            );
+            let head: i64 = connection
+                .query_row(
+                    "SELECT MAX(sequence) FROM orchestration_events",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            set_projection_metadata(&connection, "thread-projections", head, 0).unwrap();
+            let maintenance = layer(&connection);
+            let mut noop = || {};
+            let first = maintenance.prune_event_store(&mut noop).unwrap();
+            assert_eq!(first.deleted_event_count, 0, "{label}");
+
+            age_mark(&connection);
+            let anchor_sequence: i64 = connection
+                .query_row(
+                    "SELECT sequence FROM orchestration_events WHERE event_id = 'event:anchor'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if recent {
+                insert_event(&connection, "event:damaged", "t1", damaged_type, "", 2);
+            }
+            insert_event(
+                &connection,
+                "event:borrower",
+                "t1",
+                "turn-item.updated",
+                &format!("{{\"promptSequence\":{anchor_sequence}}}"),
+                2,
+            );
+            insert_event(
+                &connection,
+                "event:item:2",
+                "t1",
+                "turn-item.updated",
+                "{}",
+                2,
+            );
+
+            let second = maintenance.prune_event_store(&mut noop).unwrap();
+            assert_eq!(second.deleted_event_count, 2, "{label}");
+            let mut expected = vec!["event:thread", "event:anchor"];
+            if !recent {
+                expected.push("event:damaged");
+            }
+            expected.push("event:run-running");
+            if recent {
+                expected.push("event:damaged");
+            }
+            expected.extend(["event:borrower", "event:item:2"]);
+            assert_eq!(remaining_ids(&connection, "t1"), expected, "{label}");
+        }
     }
 
     #[test]
