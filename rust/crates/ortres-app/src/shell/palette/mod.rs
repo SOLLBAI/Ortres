@@ -852,6 +852,15 @@ impl Palette {
             window.close_dialog(cx);
             return;
         }
+        if command == "thread.copyReference"
+            && let Some(run) = self
+                .item(self.highlighted)
+                .and_then(items::highlighted_thread_copy)
+        {
+            cx.stop_propagation();
+            self.run(run, window, cx);
+            return;
+        }
         let pin = self
             .item(self.highlighted)
             .and_then(|item| item.pin.clone());
