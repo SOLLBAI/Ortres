@@ -708,9 +708,17 @@ impl Request {
         }
         // Without a head ref, the remote-tracking branch, only where it is the head branch's own
         // and not whatever the checkout was cut from.
-        let (_, upstream) = self.status_details(worktree_path).await?;
-        let own = format!("/{}", self.pull_request.head_ref_name);
-        match upstream.filter(|upstream| upstream.ends_with(&own)) {
+        let expected = format!("refs/heads/{}", self.local_branch);
+        let format =
+            "--format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)";
+        let mut run = GitRun::new(
+            "GitManager.preparePullRequestThread.upstreamRef",
+            worktree_path,
+            strings(&["for-each-ref", format, &expected]),
+        );
+        run.timeout = Some(Duration::from_secs(5));
+        let stdout = self.git().run(run).await?.stdout;
+        match upstream_head_commit(&stdout, &expected, &self.pull_request.head_ref_name) {
             Some(upstream) => Ok(self.git().resolve_commit(worktree_path, &upstream).await?),
             None => Err(Fault::Git(manager_error(
                 OPERATION,
@@ -1213,6 +1221,65 @@ async fn run(
     let result = result?;
     services.inputs.refresh_git_status(&cwd).await;
     Ok(result)
+}
+
+/// The upstream of `expected` from `for-each-ref`, when it is a published remote's own copy of
+/// `head_branch` rather than another branch whose name merely ends the same way.
+fn upstream_head_commit(stdout: &str, expected: &str, head_branch: &str) -> Option<String> {
+    let line = stdout
+        .split('\n')
+        .find(|line| line.split('\0').next() == Some(expected))?;
+    let fields: Vec<&str> = line.split('\0').collect();
+    let upstream = fields.get(1).copied().unwrap_or_default();
+    let remote_name = fields.get(2).copied().unwrap_or_default();
+    let remote_ref = fields.get(3).copied().unwrap_or_default();
+    // A branch remote of "." tracks another local branch, not a change request head.
+    if upstream.is_empty() || remote_name.is_empty() || remote_name == "." {
+        return None;
+    }
+    (remote_ref == format!("refs/heads/{head_branch}")).then(|| upstream.to_owned())
+}
+
+#[cfg(test)]
+mod reused_upstream_checks {
+    use super::upstream_head_commit;
+
+    #[test]
+    fn only_the_heads_own_upstream_branch_matches() {
+        let line = |upstream: &str, remote: &str, remote_ref: &str| {
+            format!("refs/heads/fix\0{upstream}\0{remote}\0{remote_ref}\0")
+        };
+        assert_eq!(
+            upstream_head_commit(
+                &line("origin/feature/fix", "origin", "refs/heads/feature/fix"),
+                "refs/heads/fix",
+                "fix"
+            ),
+            None
+        );
+        assert_eq!(
+            upstream_head_commit(
+                &line("origin/fix", "origin", "refs/heads/fix"),
+                "refs/heads/fix",
+                "fix"
+            )
+            .as_deref(),
+            Some("origin/fix")
+        );
+        assert_eq!(
+            upstream_head_commit(
+                &line("fork/seed/fix", "fork/seed", "refs/heads/fix"),
+                "refs/heads/fix",
+                "fix"
+            )
+            .as_deref(),
+            Some("fork/seed/fix")
+        );
+        assert_eq!(
+            upstream_head_commit(&line("fix", ".", "refs/heads/fix"), "refs/heads/fix", "fix"),
+            None
+        );
+    }
 }
 
 #[cfg(test)]
