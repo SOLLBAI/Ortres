@@ -79,6 +79,7 @@ impl Options {
 enum Change {
     /// `{ keybindings, issues }`.
     Keybindings(Value),
+    HostLoad(Value),
     Settings(Value),
     Themes(Value),
     Providers(Value),
@@ -135,6 +136,7 @@ struct Outbox {
     themes: Option<Value>,
     snapshot_waits: bool,
     keybindings_wait: bool,
+    host_load_wait: bool,
     statuses_wait: bool,
     settings_wait: bool,
     themes_wait: bool,
@@ -153,6 +155,7 @@ impl Outbox {
             themes: None,
             snapshot_waits: false,
             keybindings_wait: false,
+            host_load_wait: false,
             statuses_wait: false,
             settings_wait: false,
             themes_wait: false,
@@ -171,6 +174,12 @@ impl Outbox {
                         self.config[key] = state[key].clone();
                         self.keybindings_wait = true;
                     }
+                }
+            }
+            Change::HostLoad(load) => {
+                if self.config["hostLoad"] != load {
+                    self.config["hostLoad"] = load;
+                    self.host_load_wait = true;
                 }
             }
             Change::Settings(settings) => {
@@ -263,6 +272,10 @@ impl Outbox {
                 event("providerStatuses", payload)
             });
             self.sent = next;
+        }
+        if std::mem::take(&mut self.host_load_wait) {
+            let payload = json!({ "hostLoad": self.config["hostLoad"] });
+            events.push(event("hostLoadUpdated", payload));
         }
         if std::mem::take(&mut self.settings_wait) {
             let payload = json!({ "settings": self.config["settings"] });
@@ -405,8 +418,20 @@ fn usage_limit_changes() -> BoxStream<'static, Change> {
         .boxed()
 }
 
+fn host_load_changes() -> BoxStream<'static, Change> {
+    crate::resource_monitor::host_load::start();
+    let changes = crate::resource_monitor::host_load::subscribe();
+    stream::unfold(changes, |mut changes| async move {
+        changes.changed().await.ok()?;
+        let load = changes.borrow_and_update().clone();
+        Some((Change::HostLoad(load), changes))
+    })
+    .boxed()
+}
+
 async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Failure> {
     let parts = parts().await.ok_or_else(hand_back)?;
+    crate::resource_monitor::host_load::start();
     let mut feed = host_events::follow(&caller.node, options.feed());
     let first = tokio::time::timeout(READY_TIMEOUT, feed.next()).await;
     let mut first = first.ok().flatten().ok_or_else(hand_back)?;
@@ -453,6 +478,7 @@ async fn open(caller: Arc<Caller>, options: Options) -> Result<ChunkStream, Fail
         feed.boxed(),
         keybindings,
         settings_changes,
+        host_load_changes(),
         inference_changes(),
         once(async {
             let editors = ServerParts::editor_config(LATE_DISCOVERY_TIMEOUT).await?;

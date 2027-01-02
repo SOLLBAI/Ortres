@@ -207,6 +207,7 @@ pub async fn load(
         },
         "newProjectsRoot": projects,
         "settings": settings,
+        "hostLoad": crate::resource_monitor::host_load::current_value(),
         "serverTime": format_iso_millis(Timestamp::now().as_millisecond()),
     });
     if let Some(root) = scratch {

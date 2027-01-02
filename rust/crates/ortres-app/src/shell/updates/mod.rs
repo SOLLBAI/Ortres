@@ -327,6 +327,35 @@ impl Updates {
             .on_click(cx.listener(|this, _, _, cx| this.check(cx)))
     }
 
+    fn host_load_warning(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let message = self
+            .config
+            .as_deref()?
+            .get("hostLoad")?
+            .get("warning")?
+            .get("message")?
+            .as_str()?
+            .to_owned();
+        let colors = Theme::installed(cx).colors;
+        Some(
+            h_flex()
+                .id("host-load-warning")
+                .w_full()
+                .min_h_7()
+                .gap_2()
+                .px_2()
+                .py_1p5()
+                .rounded_lg()
+                .bg(colors.warning.opacity(0.12))
+                .text_color(colors.warning)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .child(Icon::new(IconName::TriangleAlert).size_3p5())
+                .child(div().flex_1().min_w_0().child(message))
+                .into_any_element(),
+        )
+    }
+
     fn draw_app_update(&self, label: Label, cx: &mut Context<Self>) -> AnyElement {
         let colors = Theme::installed(cx).colors;
         let icon = if label.enabled {
@@ -399,6 +428,7 @@ impl Render for Updates {
             .py_2()
             .gap_1()
             .children(app_update.map(|label| self.draw_app_update(label, cx)))
+            .children(self.host_load_warning(cx))
             .children(pill.map(|pill| self.draw_pill(pill, cx)))
             .when(!offered.is_empty(), |column| {
                 column.child(self.draw_offer(offered, cx))

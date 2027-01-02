@@ -737,6 +737,14 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   providers: Schema.Array(OrchestratorMcpProviderCapability),
+  hostLoad: Schema.optional(
+    Schema.Struct({
+      memory: Schema.Literals(["ok", "elevated", "severe", "unknown"]),
+      disk: Schema.Literals(["ok", "elevated", "severe", "unknown"]),
+      cpu: Schema.Literals(["ok", "elevated", "severe", "unknown"]),
+      note: Schema.String,
+    }),
+  ),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
     asyncPolling: Schema.Boolean,

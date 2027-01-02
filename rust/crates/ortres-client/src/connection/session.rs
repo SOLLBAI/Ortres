@@ -341,6 +341,7 @@ struct ConfigStream {
 fn merge_config_event(current: &Value, event: &mut Value) -> Option<Value> {
     let fields: &[&str] = match event.get("type").and_then(Value::as_str)? {
         "settingsUpdated" => &["settings"],
+        "hostLoadUpdated" => &["hostLoad"],
         // Servers without inference servers omit the field; what the snapshot said stays.
         "providerStatuses" => &["providers", "inferenceServers"],
         "keybindingsUpdated" => &["keybindings", "issues"],

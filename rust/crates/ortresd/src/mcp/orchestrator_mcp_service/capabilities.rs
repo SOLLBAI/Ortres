@@ -380,6 +380,10 @@ impl OrchestratorMcpService {
         );
         result.insert("providers".to_owned(), Value::Array(listed));
         result.insert(
+            "hostLoad".to_owned(),
+            crate::resource_monitor::host_load::capabilities_value(),
+        );
+        result.insert(
             "features".to_owned(),
             json!({
                 "appOwnedSubagents": true,
