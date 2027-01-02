@@ -204,6 +204,28 @@ fn what_a_new_thread_opened_stays_with_the_thread_made_of_it(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn the_maximize_shortcut_opens_a_closed_panel_full_size_and_restores_its_width(
+    cx: &mut TestAppContext,
+) {
+    let opened = open_panel(None, files, cx);
+    let shortcut = if cfg!(target_os = "macos") {
+        "cmd-alt-e"
+    } else {
+        "ctrl-alt-e"
+    };
+    let width = opened.panel.read_with(cx, |panel, _| panel.tabs.width);
+    assert!(!opened.panel.read_with(cx, |panel, _| panel.is_open()));
+    opened.press(shortcut, cx);
+    assert!(opened.panel.read_with(cx, |panel, _| {
+        panel.is_open() && panel.tabs.maximized
+    }));
+    opened.press(shortcut, cx);
+    assert!(opened.panel.read_with(cx, |panel, _| {
+        panel.is_open() && !panel.tabs.maximized && panel.tabs.width == width
+    }));
+}
+
+#[gpui_kit::test]
 fn the_empty_panel_opens_a_surface_by_its_key(cx: &mut TestAppContext) {
     let opened = open_panel(None, files, cx);
     cx.update_window(opened.window, |_, window, cx| {

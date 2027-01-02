@@ -12,6 +12,7 @@ pub const DEFAULTS: &[(&str, &str, &str)] = &[
     ("mod+]", "navigation.forward", "!terminalFocus"),
     ("mod+j", "terminal.toggle", ""),
     ("mod+alt+b", "rightPanel.toggle", ""),
+    ("mod+alt+e", "rightPanel.toggleMaximized", ""),
     ("mod+shift+b", "threadPanel.toggle", "!terminalFocus"),
     (
         "mod+t",
