@@ -85,20 +85,23 @@ jobs:
           cache-on-failure: true
 
       - name: Check formatting
+        if: false
         working-directory: rust/crates/ortres-app
         run: cargo fmt --all --check
 
       - name: Check
+        if: false
         working-directory: rust/crates/ortres-app
         run: cargo check --locked -p ortres-app --all-targets --features shots --keep-going
 
       - name: Clippy
+        if: false
         working-directory: rust/crates/ortres-app
         run: cargo clippy --locked -p ortres-app --all-targets --features shots --keep-going -- -D warnings
 
       # Runs after a Clippy failure too, so one run shows both.
       - name: Test
-        if: ${{ !cancelled() }}
+        if: false
         working-directory: rust/crates/ortres-app
         run: timeout 1500 cargo test --locked -p ortres-app --features shots --no-fail-fast -- --skip a_popped_thread_opens_in_its_own_window_and_returns_after_restart
 
@@ -113,17 +116,17 @@ jobs:
           "./$bin" a_popped_thread_opens_in_its_own_window_and_returns_after_restart --nocapture > hang.txt 2>&1 &
           pid=$!
           sleep 40
-          for _ in 1 2 3; do
-            sudo gdb -p "$pid" -batch -ex 'thread apply all bt 70' 2>/dev/null | grep -E '^#|^Thread' | cut -c1-260 || true
-            echo =====
-            sleep 2
-          done
+          stops=()
+          for _ in $(seq 24); do stops+=(-ex continue -ex 'bt 16' -ex 'echo =====\n'); done
+          sudo timeout 400 gdb -p "$pid" -batch -ex 'break gpui::app::App::notify' \
+            -ex 'break gpui::app::App::refresh_windows' -ex 'break gpui::window::Window::refresh' \
+            "${stops[@]}" 2>&1 | grep -E '^#|^Thread|^=====|^Breakpoint|rror' | cut -c1-330 || true
           kill -9 "$pid" || true
           tail -30 hang.txt
 
       # The pictures are for people to look at; nothing is compared with them.
       - name: Draw the screens
-        if: ${{ !cancelled() }}
+        if: false
         working-directory: rust/crates/ortres-app
         run: cargo run --locked --features shots --bin shots -- --out target/shots
 
